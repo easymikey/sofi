@@ -32,6 +32,9 @@ pub(crate) struct Element {
     pub(crate) attributes: Vec<Attribute>,
     /// Own and inherited JS fields without an attribute.
     pub(crate) properties: Vec<Property>,
+    /// Whether the public JS `value` field is readonly, even when it reflects an attribute.
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    pub(crate) readonly_value: bool,
     /// Own and inherited events.
     pub(crate) events: Vec<Event>,
     /// Own and inherited slots.

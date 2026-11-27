@@ -1,6 +1,8 @@
 //! Rust source for the model: one struct per element, one enum per literal
 //! union.
 
+use std::collections::BTreeSet;
+
 use deunicode::deunicode_with_tofu;
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
@@ -33,6 +35,8 @@ use element::{
     struct_names,
 };
 use enums::{other_variant, union_enum, variants};
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) use files::idents;
 pub(crate) use files::{Gating, Link, Wiring, features, split_with};
 use global_attributes::{Globals, RESERVED_METHODS, globals, globals_macro, write_globals};
 pub(crate) use idents::{Names, field_base, field_ident, slot_base};
@@ -55,6 +59,7 @@ pub(crate) struct Printed {
     pub(crate) bodies: Bodies,
     /// Allocated DOM handle names in element order.
     ref_names: Vec<Option<String>>,
+    parent_import_users: BTreeSet<String>,
 }
 
 impl Printed {
@@ -128,7 +133,7 @@ pub(crate) struct Origin<'a> {
     /// What the header says the module is generated from.
     pub(crate) source: &'a str,
     /// The import map text the scripts load.
-    pub(crate) imports: &'a str,
+    pub(crate) imports: Option<&'a str>,
     /// The literal manifest tag prefix to omit from Rust element names.
     pub(crate) strip_prefix: Option<&'a str>,
 }
@@ -171,7 +176,8 @@ pub(crate) fn file(
         .iter()
         .any(|element| !element.events.is_empty())
         .then(|| json.taken.fresh("Event"));
-    let tag = (backend.scripts() == Scripts::Included).then(|| json.taken.fresh("Tag"));
+    let tag = (imports.is_some() && backend.scripts() == Scripts::Included)
+        .then(|| json.taken.fresh("Tag"));
     let style_types = StyleTypes::new(elements, &mut json.taken);
     let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     let refs: Vec<_> = structs
@@ -214,10 +220,8 @@ pub(crate) fn file(
     let fields = element::field_codes(elements, &built);
     let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &built);
     let handles = client_ref::handles(&codes, json);
-    let renders: Vec<TokenStream> =
-        codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
-    let module = json.absorb(backend.module_items(&ModuleCode { elements: &codes }));
-    let import_map = scripts::import_map(imports);
+    let (renders, module, parent_import_users) = backend_items(&codes, tag.as_ref(), backend, json);
+    let import_map = imports.map(scripts::import_map);
     let scripts = tag.as_ref().map(|tag| scripts::items(elements, &structs, dependencies, tag));
     json.helpers = std::mem::take(&mut json.helpers)
         .into_iter()
@@ -254,12 +258,35 @@ pub(crate) fn file(
                 "{GENERATED_HEADER} from {source}. Do not edit.{}\n\n{code}",
                 backend.header_note(),
             ),
+            parent_import_users,
             bodies: std::mem::take(&mut json.bodies),
             ref_names: refs.into_iter().map(|name| name.map(|name| name.to_string())).collect(),
         },
         structs,
         diagnostics,
     ))
+}
+
+/// Emits backend items and keeps the component import users for a feature-gated split.
+fn backend_items(
+    codes: &[ElementCode<'_>],
+    tag: Option<&Ident>,
+    backend: &dyn Erased,
+    json: &mut Json,
+) -> (Vec<TokenStream>, TokenStream, BTreeSet<String>) {
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    let reserved_types = Json::new(backend.interop()).taken.0.taken;
+    let renders: Vec<TokenStream> =
+        codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
+    let module = backend.module_items(&ModuleCode {
+        elements: codes,
+        tag,
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
+        parent_types: json.taken.0.taken.difference(&reserved_types).map(String::as_str).collect(),
+    });
+    let parent_import_users = module.parent_import_users;
+    let module = json.absorb(BackendOutput { parent_import_users: BTreeSet::new(), ..module });
+    (renders, module, parent_import_users)
 }
 
 /// The enum name of each attribute of each element, and the enums that

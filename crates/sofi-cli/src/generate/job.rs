@@ -261,7 +261,7 @@ impl Job {
         let elements = settings.strip_prefix.iter().fold(elements, Elements::strip_prefix);
         let elements =
             self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
-        elements.rename(settings.rename.iter().cloned())
+        elements.rename(settings.rename.iter().cloned()).loader(settings.loader)
     }
 
     fn place<B: Backend + Default + 'static>(&self, path: PathBuf, manifest: &Path) -> Codegen {
@@ -292,6 +292,7 @@ mod tests {
                 output: output.into(),
                 types: None,
                 backend: codegen::Backend::Html,
+                loader: codegen::Loader::ImportMap,
                 layout,
                 only: Vec::new(),
                 except: Vec::new(),

@@ -130,8 +130,7 @@ impl Generator for Leptos {
 
 /// `pub mod components` with a component per element.
 fn components(module: &ModuleCode<'_>) -> BackendOutput {
-    let items =
-        module.elements.iter().map(component).fold(BackendOutput::default(), BackendOutput::merge);
+    let items = module.components(attribute_name, component);
     let components = &items.tokens;
     let mounted_ref = module.elements.iter().any(|code| code.ref_name.is_some()).then(|| {
         quote! {
@@ -153,7 +152,7 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
         .iter()
         .any(|code| value_binding(code.element).is_some())
         .then(value_binding_helpers);
-    let import = module.uses_parent_types().then(|| quote! { use super::*; });
+    let import = (!items.parent_import_users.is_empty()).then(|| quote! { use super::*; });
     let tokens = quote! {
         /// Leptos components wrapping the elements, for client-side rendering.
         pub mod components {
@@ -227,29 +226,26 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     let (element, name) = (code.element, code.struct_name);
     let has_children = code.children == Children::Default;
     let (taken, _) = Names::default().thread(has_children.then_some("children"), Names::fresh);
-    let (taken, parts) = taken.thread(
-        code.fields.iter().filter(|field| attribute_name(&field.attribute.name)),
-        |taken, field| {
-            let (attribute, ty) = (field.attribute, field.ty);
-            let prop = field_ident(&taken.fresh(&field_base(&attribute.name)));
-            let doc = docs(attribute.description.as_deref());
-            let (value, called) = attribute_value(&attribute.ty.kind);
-            let key = &attribute.name;
-            (
-                quote! {
-                    #doc
-                    #[prop(optional, into)]
-                    #prop: Option<leptos::prelude::Signal<#ty>>,
-                },
-                quote! {
-                    leptos::attr::custom::custom_attribute(
-                        #key, move || #prop.map(|signal| { let value = signal.get(); #value })
-                    )
-                },
-                called,
-            )
-        },
-    );
+    let (taken, parts) = taken.thread(code.fields, |taken, field| {
+        let (attribute, ty) = (field.attribute, field.ty);
+        let prop = field_ident(&taken.fresh(&field_base(&attribute.name)));
+        let doc = docs(attribute.description.as_deref());
+        let (value, called) = attribute_value(&attribute.ty.kind);
+        let key = &attribute.name;
+        (
+            quote! {
+                #doc
+                #[prop(optional, into)]
+                #prop: Option<leptos::prelude::Signal<#ty>>,
+            },
+            quote! {
+                leptos::attr::custom::custom_attribute(
+                    #key, move || #prop.map(|signal| { let value = signal.get(); #value })
+                )
+            },
+            called,
+        )
+    });
     let helpers: BTreeSet<Helper> =
         parts.iter().flat_map(|(_, _, called)| called.iter().copied()).collect();
     let (part_props, part_attributes): (Vec<_>, Vec<_>) =

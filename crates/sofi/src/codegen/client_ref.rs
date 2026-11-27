@@ -159,7 +159,7 @@ mod tests {
             ]}]
         })).unwrap();
         let (elements, _) = elements(&manifest, None);
-        let origin = Origin { source: "widget.json", imports: "", strip_prefix: None };
+        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
         let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
         let text = printed.code();
         assert!(text.contains("pub struct XWidgetRef2(web_sys::Element)"));

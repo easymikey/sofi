@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::codegen::{RenameRule, TagGlob};
+use sofi_types::codegen::{Loader, RenameRule, TagGlob};
 use wildmatch::WildMatch;
 
 use crate::{
@@ -49,6 +49,7 @@ pub struct Elements<B> {
     pub(crate) manifest: PathBuf,
     types: Option<PathBuf>,
     imports: ImportBase,
+    loader: Loader,
     cache: Option<Cache>,
     /// The packages pinned for the library, given instead of the `sofi.toml`
     /// ones.
@@ -90,6 +91,7 @@ impl<B: Backend + Default> Elements<B> {
             manifest: manifest.into(),
             types: None,
             imports: ImportBase::default(),
+            loader: Loader::default(),
             cache: None,
             pins: None,
             tags: Tags::default(),
@@ -153,6 +155,24 @@ impl<B: Backend + Default> Elements<B> {
         Self { types: Some(dir.into()), ..self }
     }
 
+    /// Selects how the page registers its custom elements. The default emits
+    /// the import map. Choose [`Loader::Bundle`] when the page loads the
+    /// library's own bundle.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// let module = sofi::html::Elements::new("custom-elements.json")
+    ///     .loader(sofi::Loader::Bundle)
+    ///     .generate()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn loader(self, loader: Loader) -> Self {
+        Self { loader, ..self }
+    }
+
     /// Where the generated import map serves the library and its
     /// dependencies from; default: self-hosted at `/vendor`.
     pub fn import_base(self, base: ImportBase) -> Self {
@@ -190,12 +210,14 @@ impl<B: Backend + Default> Elements<B> {
     /// kept.
     fn generate_unchecked(&self) -> Result<Generated, Errors> {
         let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_ref() };
-        let inputs = read::read(&self.manifest, self.types.as_deref(), &self.imports, packages)
+        let import_base = (self.loader == Loader::ImportMap).then_some(&self.imports);
+        let inputs = read::read(&self.manifest, self.types.as_deref(), import_base, packages)
             .map_err(Errors::from)?;
         let source = self.manifest.display().to_string();
         let generation = Generation {
             source: &source,
             backend: &self.backend,
+            loader: self.loader,
             tags: &self.tags,
             rename: &self.rename,
             strip_prefix: self.strip_prefix.as_deref(),
@@ -487,6 +509,7 @@ fn rename_element(element: model::Element, rules: &Rules) -> Result<model::Eleme
 struct Generation<'a> {
     source: &'a str,
     backend: &'a dyn Erased,
+    loader: Loader,
     tags: &'a Tags,
     rename: &'a Rename,
     strip_prefix: Option<&'a str>,
@@ -496,7 +519,7 @@ struct Generation<'a> {
 /// an invalid renamed tag and a malformed manifest are all reported
 /// together.
 fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Generated, Errors> {
-    let Generation { source, backend, tags, rename, strip_prefix } = *generation;
+    let Generation { source, backend, loader, tags, rename, strip_prefix } = *generation;
     let read::Inputs { manifest, package_json: read_package_json, read_files } = inputs;
     let package_json = read_package_json.as_ref();
     let (all, lowering, missing) = match manifest {
@@ -511,8 +534,11 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
     if all.is_empty() {
         return Err(Error::NoElements { manifest: PathBuf::from(source) }.into());
     }
-    let (elements, dependencies, rename_diagnostics) =
-        emitted(all, &selection, &rules, backend.scripts())?;
+    let scripts = match loader {
+        Loader::ImportMap => backend.scripts(),
+        Loader::Bundle => Scripts::Omitted,
+    };
+    let (elements, dependencies, rename_diagnostics) = emitted(all, &selection, &rules, scripts)?;
     let interop = backend.interop();
     let unresolved: Vec<Diagnostic> =
         elements.iter().flat_map(|element| unresolved(element, interop)).collect();
@@ -539,8 +565,9 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
         .chain(unresolved)
         .chain(backend.diagnostics(&elements))
         .collect();
-    let imports = import_map(package_json, &elements, &dependencies);
-    let origin = codegen::Origin { source, imports: &imports, strip_prefix };
+    let imports =
+        (loader == Loader::ImportMap).then(|| import_map(package_json, &elements, &dependencies));
+    let origin = codegen::Origin { source, imports: imports.as_deref(), strip_prefix };
     let (printed, structs, prefix_diagnostics) =
         codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)
             .map_err(|error| crate::error::named(error, Path::new(source)))?;

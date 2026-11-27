@@ -11,7 +11,7 @@ pub(crate) use libraries::Error;
 use work::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Generations};
 
 use crate::{
-    codegen::{Backend, Diagnostic, Errors, Layout, RenameRule, TagGlob},
+    codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
     command::Command,
     plan::{Plan, Project, answer::Generated},
     report::{ExitStatus, Format, Report},
@@ -20,7 +20,7 @@ use crate::{
 /// Writes the Rust modules of each job, and the editor custom data.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Generate {
-    /// One or more custom-elements.json paths [default: every `[dependencies]` entry of the config file]
+    /// One or more custom-elements.json paths. Requires `--output`
     #[arg(long = "manifest", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., requires = "output", conflicts_with = "config")]
     pub manifests: Vec<PathBuf>,
     /// Output directory, or a `.rs` file when there is one manifest
@@ -32,6 +32,9 @@ pub struct Generate {
     /// How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
     #[arg(long, value_enum, help_heading = "Output")]
     pub layout: Option<Layout>,
+    /// How the page loads the library: `import-map` generates import map and module script helpers, `bundle` leaves loading to the library's bundle [default: import-map]
+    #[arg(long, value_enum, help_heading = "Output")]
+    pub loader: Option<Loader>,
     /// With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
     #[arg(long, help_heading = "Output")]
     pub print_features: bool,
@@ -50,7 +53,7 @@ pub struct Generate {
     /// Omit a literal tag prefix from generated Rust names, for example `sl-` for `sl-button`
     #[arg(long, value_name = "PREFIX", help_heading = "Select elements")]
     pub strip_prefix: Option<String>,
-    /// The config file read when no manifests are given. Each `[dependencies]` entry is keyed by its npm package name and takes the keys `path` (the library folder) or `version` (an npm range, for a registry package), `output` (required), `types`, `backend`, `layout`, `strip-prefix` (as the flags), `only` and `except` (lists of globs) and `rename` (a list of `FROM=TO`)
+    /// Read manifests from `[dependencies]` entries with an `output`. Use `version` for a registry package or `path` for a local directory. A package used only for vendoring can omit both the manifest and `output`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml", help_heading = "Config")]
     pub config: PathBuf,
     /// Write nothing; exit 1 with a diff for each output that differs from the generated code

@@ -2,13 +2,51 @@
 
 ## Unreleased
 
+## 0.1.0
+
+Sofi generates typed Rust bindings from a web component library's Custom Elements Manifest. Choose HTML or Maud for markup, or Leptos or Dioxus for client components.
+
+### Generate bindings
+
+- Run `sofi gen` to generate every configured output, or pass one or more files after `--manifest`. Configure libraries in `sofi.toml` or the package metadata in Cargo.toml.
+- Select elements with `--only` and `--except`. Rename HTML tags with `--rename`, or shorten their Rust names with `--strip-prefix`.
+- Generate one file per manifest, one module per element, or modules behind individual Cargo features. The features layout can print the corresponding Cargo.toml feature table.
+- Run `sofi gen --check` to diff generated files without writing. Export HTML and CSS custom data for VS Code when generating files.
+- Resolve inherited attributes and mixins, event payloads, TypeScript unions, enums, arrays, tuples and object types from the manifest and local or pinned dependency declarations.
+- Render default and named slots, set typed CSS custom properties, and reference shadow parts and custom states from Rust.
+- Handle typed events and set JavaScript properties in Leptos and Dioxus. The optional `on_ref` callback receives a mounted handle for calling element methods and reading properties.
+- Use `bind_value` to synchronize a signal with a writable value when the manifest declares a supported change or input event.
+
+### Generate from a Cargo build script
+
+- Alias the `sofi-cli` package as `sofi` in build dependencies and call `sofi::build()`. Configured output paths resolve under Cargo's `OUT_DIR`. Run `sofi fetch` first for registry libraries.
+- Use the `sofi` library's backend-specific build functions to generate directly from a manifest. Use `Elements` and `Codegen` to configure placements, inspect generated files and diagnostics, or write the output.
+- Run `sofi init` to configure a library for checked-in bindings. For a local library folder, `sofi init --build-rs` prepares a build script.
+
+### Load elements in the browser
+
+- The default import-map loader generates import map and module script helpers for the selected elements and their dependencies. Use `Tag::fouc_css()` to hide a tag until it is defined and its optional Lit hydration deferral ends.
+- Use `--loader bundle` when the page loads the library's own script. Set `bundle = "dist/ui.min.js"` to vendor a standalone bundle. Add `assets = ["dist/ui.min.js.map"]` to copy its published source map beside it.
+
+### Manage and inspect libraries
+
+- Add, update or remove local and npm registry dependencies. Sofi resolves version ranges, records exact versions and SHA-512 integrity, and supports scoped registries and credentials from `.npmrc`.
+- Run `sofi fetch` to populate the verified package cache and `sofi vendor` to copy browser files and configured assets into a static directory.
+- Inspect pinned versions with `sofi pins`, explain dependency chains with `sofi why`, and remove unused pins with `sofi prune`. Check newer versions with `sofi outdated` and known advisories with `sofi audit`.
+- Compare two manifests with `sofi diff`, or check markup against a manifest with `sofi lint`. Request JSON lines for machine-readable reports and diagnostics.
+- Generate shell completion scripts with `sofi completions` and manual pages with `sofi man`.
+
+### Pre-release migration history
+
+Use these notes when updating from a pre-release checkout. They record changes between development revisions, including flags and APIs that later revisions replaced. The sections above describe the interfaces shipped in 0.1.0.
+
 Breaking: Leptos and Dioxus named-slot component props now wrap their content in a `<span slot="…" style="display:contents">`, like the existing `_markup` props. Remove the manual slot attribute from children passed through these props. Both `::slotted()` and `assignedElements()` see the span. For a parent that accepts default children, passing a child there with an explicit `attr:slot` (Leptos) or `slot` (Dioxus) keeps its element as a direct child.
 
 Breaking: When constructing `sofi_core::cli::Update`, import `sofi_core::report::Format` and set `format` to `Format::Text` for the default output or `Format::Json` for JSON.
 
 Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`, or `--rename` after one occurrence, for example `sofi gen --manifest a.json b.json -o src/generated`. Comma-separated globs still work. Use `--config` only for config-based generation and request editor data only when writing.
 
-### Fixed
+#### Fixed
 
 - Dioxus server rendering accepts string-valued JavaScript properties. The component converts them after its DOM element mounts.
 - `sofi gen --help` describes the Cargo.toml and JSON output of `--print-features`.
@@ -36,7 +74,8 @@ Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`,
 
 - The `#[deprecated(note = ..)]` text of a manifest is one line of inert markdown, like the doc text: lines are joined and `<`, `&` and `[` are escaped outside code spans.
 
-### Added
+#### Added
+- `sofi gen --loader bundle` generates element bindings for pages that load the library’s own script. In `sofi.toml`, set `loader = "bundle"` and select a standalone file with `bundle = "dist/ui.min.js"` to vendor only that file for the library. Add `assets = ["dist/ui.min.js.map"]` to copy its published source map beside it.
 - `sofi gen --strip-prefix sl-` generates `Button` for `<sl-button>`. Set `strip-prefix` per dependency in TOML or call `Elements::strip_prefix` in a build script.
 - `sofi update --format json` prints pin changes followed by element changes on stdout and sends progress and diagnostics to stderr.
 - `sofi add --format json` prints one record per pin change on stdout and sends progress and diagnostics to stderr.
@@ -47,7 +86,7 @@ Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`,
 - `sofi man --dir <DIR>` writes the page of `sofi` and of every command into `DIR`, as `sofi.1` and `sofi-<command>.1`.
 - `sofi_types::codegen::CodegenOutput` (also `sofi::CodegenOutput`) holds the wanted state of a generation: files, `[features]`, warnings and inputs. `Codegen::output` returns it without reading the target or writing, and `sofi::reconcile` says which files to write, remove and keep on a disk. A module directory is the directory of a wanted `mod.rs`.
 
-### Changed
+#### Changed
 - Breaking: `sofi::Backend` is sealed. Change `use sofi::backend::{Backend, Diagnostic, Html, Unsupported};` to `use sofi::{Backend, Diagnostic, Html, Unsupported};`. Select `sofi::Html` or enable the matching feature and select `sofi::maud::Maud`, `sofi::leptos::Leptos`, or `sofi::dioxus::Dioxus` in place of a custom backend.
 - Breaking: the generated `importmap()`, `importmap_markup()` and `script_markup()` helpers are now `import_map()`, `import_map_markup()` and `script_tags_markup()`.
 - Breaking: generated event-detail type names omit the prefix shared with the element tag. For example, `SlTabGroupSlTabShowDetail` is now `SlTabGroupTabShowDetail`. A shortened name that is already in use falls back to the full event name.
@@ -105,7 +144,7 @@ Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`,
 - Breaking: `Written` is exported from `sofi_codegen::backend` (next to `AttributeKind`), no longer from the crate root.
 - `sofi gen` writes the files itself from the `Effect`s `Codegen::check` returns; `sofi-codegen` computes, the binary applies. `Codegen::write_to` and `Codegen::run` remain for library and build-script use.
 
-### Fixed
+#### Fixed
 - Files are written whole or not at all: each goes to a uniquely named temporary file beside its place and is renamed into it, so an interrupted write no longer leaves a truncated file that a later run refuses as `NotGenerated`, and a `<file>.tmp` of the user or a concurrent run is no longer clobbered. `Codegen::write_to` and `run` write every file first and move them in with `mod.rs` last, so a failing write leaves the earlier files as they were. `sofi gen` with flags, the editor data and every rewrite of the binary use the same replace; `sofi::replace_file` is new.
 - No write goes through a symbolic link below an output or vendor directory: a link at a generated or vendored file, or at a directory between the directory and the file, fails as `Error::Symlink` / `file::Error::Symlink` naming the link, so a vendored `run.sh` that links to `~/.bashrc` is no longer written to or given a mode. The directory itself may be a link, and `sofi.toml`, `Cargo.toml` and `.npmrc` that are links keep their link. `sofi::write_under` and `sofi::link_under` are new; `Report::generated_under` and `CodegenChanges::root` carry the directory to the shell.
 - A build script reruns after `sofi fetch` fills a missing dependency, and when a `.d.ts` or the package.json next to the manifest it looked for appears: it watches the cache directory of each uncached pin and the best candidate of each specifier that led nowhere, as `Input::Absent { path }`. Cargo reruns a script while a watched path is missing. Outside a build script (no `CARGO_MANIFEST_DIR`) the pins are no longer read from the `sofi.toml` or `Cargo.toml` of the current directory.
@@ -130,7 +169,7 @@ Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`,
 - Element modules of the `modules` and `features` layouts are named like fields: a tag such as `type-` gets `r#type` in place of a panic, `mod-` gets `mod_`, and two tags that snake-case alike (`a-b-c`, `abc-`) get `abc` and `abc_2` in place of one lost file and a double `pub mod`.
 - `--layout features` works for the leptos and dioxus backends in place of `cannot put elements behind features as an item names them`: each component of `components` is behind the feature of its element, and the imports and helpers of that module behind any feature.
 
-### Added
+#### Added
 - The config is read from the `[package.metadata.sofi]` table of the `Cargo.toml` beside `sofi.toml` when it has one (same keys; both present is an error naming both files), by every command that reads it and by the build-script API. `add`, `init`, `remove`, `update` and `prune` edit that table in place, leaving every byte outside it as it was; `sofi init` makes no `sofi.toml` beside a `Cargo.toml` that has the table. A `Cargo.toml` that is not TOML is an error naming it (`file::Error::NotToml`) rather than a missing table.
 - Script dependencies: `sofi add` of a package without `customElements` (htmx, Alpine) writes a bare `name = "^range"` entry with no `output`, pins it for `sofi vendor` and generates no Rust; `sofi gen` and `gen --check` skip such entries, and `--backend` or `--output` on one is an error.
 - How-to page `docs/how-to/use-a-library-bundle.md`: load a library through its own bundle or autoloader instead of the import map.
@@ -158,7 +197,7 @@ Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`,
 - `sofi.toml` keys are documented in `sofi gen --help` and `docs/reference/sofi-toml.md`.
 - `sofi gen --check` lists each file to be written or removed.
 
-### Changed
+#### Changed
 - `sofi vendor` names a pin the cache lacks as `lit 3.3.1 is not in the cache` with `help: run sofi fetch` on its own line; a library whose package.json is missing or unreadable says so as `does not exist` or with a `cause:` line.
 - `sofi add`, `remove`, `update`, `fetch`, `vendor` and `init` print errors as `sofi gen` does: a file they cannot read or write says why on a `cause:` line (`is a directory`, `permission denied`), `help:` is indented under the error, and a message of several lines keeps one `error:` with its further lines aligned under it.
 - `sofi gen` prints each error as `sofi diff` and `sofi lint` do, with a `cause:` line per underlying error; the texts of `sofi_codegen` errors no longer repeat their cause, which is in the `source()` chain.
@@ -257,7 +296,7 @@ Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`,
 - `sofi lint --format json` lines start with `"kind":"finding"`, so every JSON line the CLI prints has a `kind`.
 - `sofi gen` reports every problem together and writes nothing when any failed; `sofi.toml` problems name the entry (`sofi.toml [[gen]] #2: ..`) and say `output` and `layout`.
 
-### Fixed
+#### Fixed
 - `sofi gen` with `-o` and manifests draws its warnings, drift and kept files with the same code as `sofi gen` from the config file (`sofi_core::exchange::Run::report`), so both print the same.
 - `sofi gen` names the module directory, not the file in it, in the error of an existing file that sofi did not write.
 - `sofi gen` generates a job with several manifests once, not once more per manifest to tell their warnings apart; `Codegen::output_by_manifest` returns the warnings with their manifests.
@@ -312,18 +351,17 @@ Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`,
 - `sofi update` compares the elements of a moved pin with the dependency types of the `--cache` it was given, not the default cache.
 - `sofi gen` into a directory names a manifest whose file stem is not UTF-8 as a problem ("rename it") instead of writing its module to `.rs`.
 
-### Changed
+#### Changed
 - `sofi init --build-rs` for a registry package stops with "run `sofi init <name> --commit`": the `build.rs` it wrote named this machine's cache and ignored the pins. For a library folder it no longer asks for an output path and prints the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line. `--output` and `--build-rs` exclude each other.
 - `sofi init` ends with the next commands: `sofi gen` (for a committed file) and `sofi vendor <dir>`.
 
-### Removed
+#### Removed
 - Removed: the hidden `sofi debug-resolve`; `sofi add` covers it.
 
-## 0.1.0
+#### Initial development interface
 
-First release. Pre-generated crates for Shoelace, Web Awesome and Material Web are postponed until after 0.1.0.
+The earliest development revision exposed the following interfaces. The later migration notes above record their replacements.
 
-### Added
 - `sofi gen`: one Rust module per `custom-elements.json`, several manifests at once, `--tags`/`--exclude-tags` globs, `--check` with a unified diff per differing file, `--quiet`, and the `.d.ts` directory from `types` in package.json.
 - Elements: a struct per element with attributes from members, superclasses and mixins, and a `Display` that writes the element's HTML.
 - Types: literal, numeric and mixed unions as enums; arrays, readonly arrays, tuples with optional and rest elements, object types, `Record` and index signatures written as JSON; TS enums; named types resolved from the package's `.d.ts` files and from dependency packages and their dependencies; generic types instantiated with concrete arguments; `String`, `Number` and `Boolean` wrappers like the keywords.
@@ -334,7 +372,7 @@ First release. Pre-generated crates for Shoelace, Web Awesome and Material Web a
 - Backends: `--backend maud` adds `maud::Render`, `--backend dioxus` a component per element with `on_<event>` props and read-write properties set on mount, `--backend leptos` a module of leptos components.
 - Diagnostics as data from `sofi_core::generate_with`; the CLI warns one line each, including unresolved types and function members dropped from object types.
 
-### Fixed
+##### Fixed
 - Numbers are written like JS `String(n)`, including `NaN` and `Infinity`.
 - Enum values stay raw and are escaped only in HTML output.
 - Generated code keeps compiling on duplicate tags, attributes and slot names.

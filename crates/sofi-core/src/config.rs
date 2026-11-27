@@ -4,17 +4,19 @@
 //! are the binary's. The same keys may sit in the `[package.metadata.sofi]`
 //! table of a `Cargo.toml`.
 use alloc::collections::BTreeMap;
-use core::str::FromStr;
+mod vendor;
 use std::{
     ffi::OsStr,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
+pub(crate) use vendor::Bundles;
+pub use vendor::{AssetPath, AssetPathError, Assets};
 
 use sofi_types::cargo_toml::CargoToml;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 use crate::{
-    codegen::{Backend, CodegenSettings, Layout, RenameRule, TagGlob},
+    codegen::{Backend, CodegenSettings, Layout, Loader, RenameRule, TagGlob},
     file::{self, File},
     npmrc::Registries,
     package_name::PackageName,
@@ -105,82 +107,6 @@ pub struct Library {
     pub settings: CodegenSettings,
 }
 
-/// A path inside a package that `sofi vendor` copies as it is: relative to
-/// the package root, without a `..`.
-///
-/// # Examples
-///
-/// ```
-/// use sofi_core::config::AssetPath;
-///
-/// # fn main() -> Result<(), sofi_core::config::AssetPathError> {
-/// let path = "./dist/assets".parse::<AssetPath>()?;
-/// assert_eq!(path.as_path(), std::path::Path::new("dist/assets"));
-/// assert!("../dist".parse::<AssetPath>().is_err());
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
-#[serde(try_from = "String")]
-pub struct AssetPath(PathBuf);
-
-/// Why a text is no [`AssetPath`].
-#[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
-pub enum AssetPathError {
-    /// There is no path in it.
-    #[error("an asset path is empty")]
-    Empty,
-    /// It starts at a root or a drive, not in the package.
-    #[error("{path} is not relative to the package")]
-    Absolute {
-        /// The text.
-        path: String,
-    },
-    /// It goes up out of the package.
-    #[error("{path} leaves the package")]
-    Parent {
-        /// The text.
-        path: String,
-    },
-}
-
-impl AssetPath {
-    /// The path, relative to the package root.
-    #[must_use]
-    pub fn as_path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl FromStr for AssetPath {
-    type Err = AssetPathError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let path = Path::new(text);
-        let outside = path
-            .components()
-            .find(|part| !matches!(part, Component::Normal(_) | Component::CurDir));
-        let kept: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
-        match outside {
-            Some(Component::ParentDir) => Err(AssetPathError::Parent { path: text.to_owned() }),
-            Some(_) => Err(AssetPathError::Absolute { path: text.to_owned() }),
-            None if kept.as_os_str().is_empty() => Err(AssetPathError::Empty),
-            None => Ok(Self(kept)),
-        }
-    }
-}
-
-impl TryFrom<String> for AssetPath {
-    type Error = AssetPathError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-/// The paths each package lists as `assets`, by the key of its entry.
-pub type Assets = BTreeMap<PackageName, Vec<AssetPath>>;
-
 /// The keys of an entry written as a table, all optional.
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -188,10 +114,12 @@ struct RawDependency {
     path: Option<String>,
     version: Option<String>,
     assets: Vec<AssetPath>,
+    bundle: Option<AssetPath>,
     output: Option<PathBuf>,
     types: Option<PathBuf>,
     backend: Option<Backend>,
     layout: Option<Layout>,
+    loader: Option<Loader>,
     only: Vec<TagGlob>,
     except: Vec<TagGlob>,
     rename: Vec<RenameRule>,
@@ -206,6 +134,7 @@ impl RawDependency {
             ("types", self.types.is_some()),
             (BACKEND, self.backend.is_some()),
             ("layout", self.layout.is_some()),
+            ("loader", self.loader.is_some() && self.bundle.is_none()),
             ("only", !self.only.is_empty()),
             ("except", !self.except.is_empty()),
             ("rename", !self.rename.is_empty()),
@@ -222,24 +151,23 @@ impl TryFrom<RawDependency> for Dependency {
     fn try_from(raw: RawDependency) -> Result<Self, Self::Error> {
         let code_key = raw.code_key();
         let source = Source::read(raw.path, raw.version.as_deref())?;
-        match raw.output {
-            Some(output) => Ok(Self::Library(Library {
+        match (raw.output, code_key) {
+            (Some(output), _) => Ok(Self::Library(Library {
                 source,
                 settings: CodegenSettings {
                     output,
                     types: raw.types,
                     backend: raw.backend.unwrap_or_default(),
                     layout: raw.layout.unwrap_or_default(),
+                    loader: raw.loader.unwrap_or_default(),
                     only: raw.only,
                     except: raw.except,
                     rename: raw.rename,
                     strip_prefix: raw.strip_prefix,
                 },
             })),
-            None => match code_key {
-                Some(key) => Err(Error::KeyWithoutOutput { key }),
-                None => Ok(Self::Script(source)),
-            },
+            (None, Some(key)) => Err(Error::KeyWithoutOutput { key }),
+            (None, None) => Ok(Self::Script(source)),
         }
     }
 }
@@ -267,8 +195,7 @@ impl<'de> serde::de::Visitor<'de> for Reader {
 struct Written(RawDependency);
 
 impl<'de> serde::Deserialize<'de> for Written {
-    /// A string is the range of a script dependency; a table has the keys of
-    /// [`RawDependency`].
+    /// Reads a script dependency range or a table of [`RawDependency`] keys.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_any(Reader).map(Self)
     }
@@ -311,6 +238,17 @@ pub enum Error {
     KeyWithoutOutput {
         /// The key.
         key: &'static str,
+    },
+    /// A bundle would be served with incompatible loading settings.
+    #[error(
+        "bundle requires loader = \"bundle\" and assets may only list its companion .min.js.map file"
+    )]
+    BundleSettings,
+    /// The explicitly selected file is not a minified JavaScript bundle.
+    #[error("bundle {} must name a .min.js file", path.display())]
+    BundleFile {
+        /// The selected file.
+        path: PathBuf,
     },
     /// The `output` of an entry to write is not UTF-8, so TOML cannot hold it.
     #[error("the output {} is not UTF-8", path.display())]
@@ -488,6 +426,7 @@ pub fn chosen(sofi_toml: File, cargo_toml: File) -> Result<File, file::Error> {
 /// The config file, every entry checked.
 #[derive(Debug)]
 pub struct SofiToml {
+    bundles: Bundles,
     /// The entries by key.
     pub dependencies: BTreeMap<PackageName, Dependency>,
     /// The `assets` of the entries that list some.
@@ -528,26 +467,51 @@ pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, SofiToml), Vec<Pro
         together(dependencies.into_iter().map(|(name, Written(raw))| checked(path, &name, raw)))?;
     let assets = entries
         .iter()
-        .filter(|(_, _, listed)| !listed.is_empty())
-        .map(|(name, _, listed)| (name.clone(), listed.clone()))
+        .filter(|(_, _, listed, _)| !listed.is_empty())
+        .map(|(name, _, listed, _)| (name.clone(), listed.clone()))
         .collect();
-    let entries = entries.into_iter().map(|(name, dependency, _)| (name, dependency));
-    let file = SofiToml { dependencies: entries.collect(), assets, pins };
+    let bundles = Bundles {
+        files: entries
+            .iter()
+            .filter_map(|(name, _, _, bundle)| Some((name.clone(), bundle.clone()?)))
+            .collect(),
+        roots: entries.iter().map(|(name, ..)| name.clone()).collect(),
+    };
+    let entries = entries.into_iter().map(|(name, dependency, ..)| (name, dependency));
+    let file = SofiToml { dependencies: entries.collect(), assets, bundles, pins };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
 }
 
 /// The entry `name` of the config file `path` written as `raw`, checked, with
 /// the `assets` it lists.
-fn checked(
-    path: &Path,
-    key: &str,
-    mut raw: RawDependency,
-) -> Result<(PackageName, Dependency, Vec<AssetPath>), Vec<Problem>> {
+type CheckedEntry = (PackageName, Dependency, Vec<AssetPath>, Option<AssetPath>);
+
+fn checked(path: &Path, key: &str, mut raw: RawDependency) -> Result<CheckedEntry, Vec<Problem>> {
     let entry =
         |cause| vec![Problem::Entry { path: path.to_path_buf(), name: key.to_owned(), cause }];
     let name = key.parse::<PackageName>().map_err(|cause| entry(Error::from(cause)))?;
+    let valid_assets = |bundle: &AssetPath| match raw.assets.as_slice() {
+        [] => true,
+        [map] => map.as_path() == bundle.as_path().with_extension("js.map"),
+        _ => false,
+    };
+    if let Some(bundle) = &raw.bundle
+        && (raw.loader != Some(Loader::Bundle) || !valid_assets(bundle))
+    {
+        return Err(entry(Error::BundleSettings));
+    }
+    if let Some(bundle) = raw.bundle.as_ref().filter(|bundle| {
+        !bundle
+            .as_path()
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|s| s.ends_with(".min.js"))
+    }) {
+        return Err(entry(Error::BundleFile { path: bundle.as_path().to_owned() }));
+    }
+    let bundle = raw.bundle.clone();
     let assets = core::mem::take(&mut raw.assets);
-    Dependency::try_from(raw).map(|dependency| (name, dependency, assets)).map_err(entry)
+    Dependency::try_from(raw).map(|dependency| (name, dependency, assets, bundle)).map_err(entry)
 }
 
 /// The values of `results`, or every problem of the failed ones.
@@ -604,7 +568,7 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
             Source::Registry(_) => None,
         })
         .collect();
-    Ok(FetchEntries { libraries, assets: file.assets, pins: file.pins })
+    Ok(FetchEntries { libraries, bundles: file.bundles, assets: file.assets, pins: file.pins })
 }
 
 /// The path dependencies, by key and library directory, the `assets` of every
@@ -619,6 +583,7 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
 /// ```
 #[derive(Debug, Default)]
 pub struct FetchEntries {
+    pub(crate) bundles: Bundles,
     /// Each path dependency: its key and library directory.
     pub libraries: Vec<(PackageName, PathBuf)>,
     /// The paths each entry lists to copy as they are.
@@ -1085,6 +1050,7 @@ fn edited(entry: &mut dyn TableLike, edit: &Edit, fresh: bool) -> Result<(), Err
     let (backend, output) = match &edit.kind {
         Kind::Library { backend, output } => (backend, output),
         Kind::Built => {
+            drop(entry.get("bundle").is_none().then(|| entry.remove("loader")));
             [OUTPUT, BACKEND, "types", "layout", "only", "except", "rename"]
                 .into_iter()
                 .fold((), |(), key| drop(entry.remove(key)));
@@ -1179,6 +1145,7 @@ mod tests {
     #[case::types("types = \"t\"", "types")]
     #[case::backend("backend = \"maud\"", "backend")]
     #[case::layout("layout = \"modules\"", "layout")]
+    #[case::loader("loader = \"bundle\"", "loader")]
     #[case::only("only = [\"a-*\"]", "only")]
     #[case::except("except = [\"a-*\"]", "except")]
     #[case::rename("rename = [\"a-*=b-*\"]", "rename")]
@@ -1344,7 +1311,7 @@ mod tests {
     fn a_built_entry_drops_the_keys_of_generated_code() -> Outcome {
         let doc = SofiTomlMut::parse(
             Path::new("sofi.toml"),
-            "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", only = [\"x-*\"] }\n",
+            "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", loader = \"bundle\", only = [\"x-*\"] }\n",
         )?;
         let edit = Edit {
             name: "lit".parse::<PackageName>()?,

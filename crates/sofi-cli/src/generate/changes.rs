@@ -139,6 +139,7 @@ mod tests {
                 output: output.into(),
                 types: None,
                 backend: codegen::Backend::Html,
+                loader: codegen::Loader::ImportMap,
                 layout,
                 only: Vec::new(),
                 except: Vec::new(),

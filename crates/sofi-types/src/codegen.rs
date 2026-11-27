@@ -335,6 +335,27 @@ impl Backend {
     }
 }
 
+/// Selects how the page loads a web component library.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::codegen::Loader;
+///
+/// assert_eq!(Loader::default(), Loader::ImportMap);
+/// ```
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum, serde::Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Loader {
+    /// Generate import map and module script helpers.
+    #[default]
+    ImportMap,
+    /// The page loads the library's bundle itself.
+    Bundle,
+}
+
 /// How the generated module is laid out: the `--layout` value.
 ///
 /// # Examples
@@ -639,13 +660,14 @@ fn capitalised(name: &str) -> String {
 /// # Examples
 ///
 /// ```
-/// use sofi_types::codegen::{Backend, CodegenSettings, Layout};
+/// use sofi_types::codegen::{Backend, CodegenSettings, Layout, Loader};
 ///
 /// let settings = CodegenSettings {
 ///     output: "src/ui.rs".into(),
 ///     types: None,
 ///     backend: Backend::Html,
 ///     layout: Layout::File,
+///     loader: Loader::ImportMap,
 ///     only: Vec::new(),
 ///     except: Vec::new(),
 ///     rename: Vec::new(),
@@ -663,6 +685,8 @@ pub struct CodegenSettings {
     pub backend: Backend,
     /// How the module is laid out.
     pub layout: Layout,
+    /// How the page loads the library.
+    pub loader: Loader,
     /// Globs of the tags to keep.
     pub only: Vec<TagGlob>,
     /// Globs of the tags to drop.

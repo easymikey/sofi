@@ -100,11 +100,11 @@ mod tests {
     #[case::next_manifest(&["gen", "--manifest", "first.json", ""], &["second input.json", "./--config", "--output"], &["--config", "--manifest", "first.json"])]
     #[case::alias_and_prefix(&["-q", "generate", "--manifest", "first.json", "sec"], &["second input.json"], &["--output", "first.json"])]
     #[case::escaped_space(&["gen", "--manifest", "first.json", "second\\ i"], &["second input.json"], &["first.json"])]
-    #[case::flag_prefix(&["gen", "--manifest", "first.json", "--"], &["--output", "--strip-prefix"], &["--config", "--manifest", "second input.json"])]
+    #[case::flag_prefix(&["gen", "--manifest", "first.json", "--"], &["--output", "--strip-prefix", "--loader"], &["--config", "--manifest", "second input.json"])]
     #[case::first_manifest(&["gen", "--manifest", ""], &["second input.json"], &["--output"])]
     #[case::after_backend(&["gen", "--manifest", "first.json", "--backend", ""], &["maud"], &["second input.json"])]
     #[case::config_manifest_prefix(&["gen", "--config", "sofi.toml", "--man"], &[], &["--manifest"])]
-    #[case::config_flags(&["gen", "--config", "sofi.toml", "-"], &["--check", "--print-features", "--vscode-data", "--css-data", "--format"], &["-o", "--output", "--types", "--only", "--except", "--rename", "--strip-prefix", "--layout", "--backend", "--config", "--manifest"])]
+    #[case::config_flags(&["gen", "--config", "sofi.toml", "-"], &["--check", "--print-features", "--vscode-data", "--css-data", "--format"], &["-o", "--output", "--types", "--only", "--except", "--rename", "--strip-prefix", "--loader", "--layout", "--backend", "--config", "--manifest"])]
     #[case::config_alias(&["-q", "generate", "--config=sofi.toml", "--"], &["--check"], &["--config", "--manifest", "--output"])]
     #[case::config_format(&["gen", "--config", "sofi.toml", "--format", ""], &["json", "text"], &["--manifest"])]
     #[case::another_command(&["fetch", "--"], &["--config", "--manifest"], &["--output"])]
@@ -180,17 +180,19 @@ mod tests {
     }
 
     /// `sofi gen` of the button manifest into `out` for `backend`, and the file it wrote.
-    fn generated_by(out: &Path, backend: &str) -> String {
+    fn generated_by(out: &Path, backend: &str, flags: &[&str]) -> String {
         let file = out.join(format!("{backend}.rs"));
-        let output = sofi(&[
-            "--manifest".as_ref(),
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            file.as_os_str(),
-            "--backend".as_ref(),
-            backend.as_ref(),
-        ])
-        .unwrap();
+        let output = bin()
+            .args(["gen", "--manifest"])
+            .arg(fixture("button.json"))
+            .arg("-o")
+            .arg(&file)
+            .args(["--backend", backend])
+            .args(flags)
+            .arg("--cache")
+            .arg(fixture("cache"))
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         std::fs::read_to_string(file).unwrap()
     }
@@ -1207,6 +1209,7 @@ mod tests {
     #[case::except(&["--except", "x-a", "--except", "x-b"])]
     #[case::rename(&["--rename", "x-a=y-a", "--rename", "x-b=y-b"])]
     #[case::strip_prefix(&["--strip-prefix", "sl-", "--strip-prefix", "wa-"])]
+    #[case::loader(&["--loader", "bundle", "--loader", "import-map"])]
     #[case::output_alias(&["--output", "a.rs", "-o", "b.rs"])]
     fn a_generation_option_can_be_given_once(#[case] flags: &[&str]) {
         let output = bin().arg("gen").args(flags).output().unwrap();
@@ -1281,7 +1284,7 @@ mod tests {
     )]
     #[case::unknown_key(
         "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `assets`, `output`, `types`, `backend`, `layout`, `only`, `except`, `rename`, `strip-prefix`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `assets`, `bundle`, `output`, `types`, `backend`, `layout`, `loader`, `only`, `except`, `rename`, `strip-prefix`\n\n"
     )]
     #[case::backend_core(
         "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
@@ -1395,6 +1398,18 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::default(&[], true)]
+    #[case::import_map(&["--loader", "import-map"], true)]
+    #[case::bundle(&["--loader", "bundle"], false)]
+    fn loader_selects_script_helpers(#[case] flags: &[&str], #[case] has_helpers: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let code = generated_by(tmp.path(), "maud", flags);
+        assert!(code.contains("impl maud::Render for SlButton"));
+        let helpers = ["pub const IMPORT_MAP", "pub fn script_tags(", "pub fn import_map_markup("];
+        assert!(helpers.iter().all(|item| code.contains(item) == has_helpers));
+    }
+
+    #[rstest::rstest]
     #[case::maud_renders("maud", "impl maud::Render for SlButton")]
     #[case::dioxus_module("dioxus", "pub mod components")]
     #[case::dioxus_component("dioxus", "pub fn SlButton(")]
@@ -1402,7 +1417,7 @@ mod tests {
     #[case::leptos_component("leptos", "pub fn SlButton(")]
     fn a_backend_adds_its_code(#[case] backend: &str, #[case] added: &str) {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(generated_by(tmp.path(), backend).contains(added));
+        assert!(generated_by(tmp.path(), backend, &[]).contains(added));
     }
 
     #[rstest::rstest]
@@ -1410,7 +1425,7 @@ mod tests {
     #[case::components("pub mod components")]
     fn the_html_backend_adds_nothing_else(#[case] absent: &str) {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(!generated_by(tmp.path(), "html").contains(absent));
+        assert!(!generated_by(tmp.path(), "html", &[]).contains(absent));
     }
 
     #[rstest::rstest]

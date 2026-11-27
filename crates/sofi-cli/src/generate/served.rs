@@ -102,6 +102,7 @@ mod tests {
                 output: "out.rs".into(),
                 types: None,
                 backend: Backend::Html,
+                loader: sofi::Loader::ImportMap,
                 layout: Layout::File,
                 only: Vec::new(),
                 except: Vec::new(),

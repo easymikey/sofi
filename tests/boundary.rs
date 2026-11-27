@@ -46,6 +46,23 @@ mod tests {
         assert_eq!(diagnostics("inside-ok"), []);
     }
 
+    #[rstest]
+    #[case::map_only("fixtures/exports/custom-elements.json", false)]
+    #[case::type_dependency("fixtures/boundary/inside-ok/custom-elements.json", true)]
+    fn bundle_reads_cached_packages_only_for_types(#[case] manifest: &str, #[case] cached: bool) {
+        let generated = Elements::new(manifest)
+            .loader(sofi::Loader::Bundle)
+            .cache(Cache::new("fixtures/cache"))
+            .pins(dep())
+            .generate()
+            .unwrap();
+        assert_eq!(generated.diagnostics().next(), None);
+        assert_eq!(
+            generated.inputs.iter().any(|input| matches!(input, sofi::Input::Cached { .. })),
+            cached
+        );
+    }
+
     /// The pins name `dep`, but the cache lacks it: a diagnostic, not a silent
     /// `Unknown`.
     #[test]

@@ -98,7 +98,7 @@ pub enum Subcommand {
         display_order = 8,
         about = "Write Rust code for each custom-elements.json",
         long_about = "Write Rust code for each custom-elements.json\n\n\
-            Name the manifests with --manifest and an output, or name none and generate every entry of [dependencies] in sofi.toml. Files that are already up to date are left alone.\n\n\
+            Pass --manifest with --output to generate from specific manifests. By default, sofi reads sofi.toml and generates Rust for [dependencies] entries that specify an output. Files that are already up to date are left alone.\n\n\
             A tag glob of --only and --except takes `*` for any run of characters and `?` for one character. A --rename pattern takes `*` only: `?` is an error there. Every key of a [dependencies] entry is listed at https://github.com/easymikey/sofi/blob/main/docs/reference/sofi-toml.md.",
         after_help = "Examples:
   $ sofi gen

@@ -309,7 +309,7 @@ Exit status: 0 done, also when every pin is needed; 2 error.
 
 Write Rust code for each custom-elements.json
 
-Name the manifests with --manifest and an output, or name none and generate every entry of [dependencies] in sofi.toml. Files that are already up to date are left alone.
+Pass --manifest with --output to generate from specific manifests. By default, sofi reads sofi.toml and generates Rust for [dependencies] entries that specify an output. Files that are already up to date are left alone.
 
 A tag glob of --only and --except takes `*` for any run of characters and `?` for one character. A --rename pattern takes `*` only: `?` is an error there. Every key of a [dependencies] entry is listed at https://github.com/easymikey/sofi/blob/main/docs/reference/sofi-toml.md.
 
@@ -319,7 +319,7 @@ Usage: sofi gen [OPTIONS]
 
 **Options**
 
-- `--manifest <PATH>`: One or more custom-elements.json paths [default: every `[dependencies]` entry of the config file]
+- `--manifest <PATH>`: One or more custom-elements.json paths. Requires `--output`
 
 **Output**
 
@@ -333,6 +333,9 @@ Usage: sofi gen [OPTIONS]
   - `file`: A file per manifest
   - `modules`: A directory with `mod.rs` and a file per element
   - `features`: As `modules`, each module behind a cargo feature named after its tag
+- `--loader <LOADER>`: How the page loads the library: `import-map` generates import map and module script helpers, `bundle` leaves loading to the library's bundle [default: import-map]
+  - `import-map`: Generate import map and module script helpers
+  - `bundle`: The page loads the library's bundle itself
 - `--print-features`: With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
 - `--types <TYPES>`: Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
 
@@ -345,7 +348,7 @@ Usage: sofi gen [OPTIONS]
 
 **Config**
 
-- `--config <PATH>`: The config file read when no manifests are given. Each `[dependencies]` entry is keyed by its npm package name and takes the keys `path` (the library folder) or `version` (an npm range, for a registry package), `output` (required), `types`, `backend`, `layout`, `strip-prefix` (as the flags), `only` and `except` (lists of globs) and `rename` (a list of `FROM=TO`) Default: `sofi.toml`.
+- `--config <PATH>`: Read manifests from `[dependencies]` entries with an `output`. Use `version` for a registry package or `path` for a local directory. A package used only for vendoring can omit both the manifest and `output` Default: `sofi.toml`.
 
 **Report**
 

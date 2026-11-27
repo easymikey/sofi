@@ -54,9 +54,10 @@ Write the changelog by hand under `## Unreleased` in the root `CHANGELOG.md`, in
 
 ## Releases
 
-Every crate shares one version, one changelog and one tag `v<version>` until 1.0. Releases are made by hand:
+The workspace crates share one version, one changelog and one tag named `v<version>` until 1.0.
 
-1. `just release-check` runs the MSRV build, the docs, every feature alone and the full dependency check.
-2. `just release <level>` (`patch`, `minor` or `major`) bumps the version, renames `## Unreleased` to `## <version> (<date>)`, commits `chore: release` and tags. It asks before it writes and changes nothing outside the local repository.
-3. After the maintainer agrees: `just push-release`, then `just publish`.
-4. `gh release create v<version> --verify-tag --notes "$(just release-notes v<version>)"` makes the GitHub release from the changelog section.
+1. Prepare the changelog on `main`. For the first release, the manifests already declare 0.1.0 and the notes belong under `## 0.1.0`. For later releases, move the unreleased entries under the new version heading and leave an empty `## Unreleased` above it. Commit the notes.
+2. Run `just release-check` and inspect the matching section with `just release-notes v<version>`. The notes command reads the changelog and can run before the tag exists.
+3. For the first release, tag the approved commit locally with `git tag -a v0.1.0 -m v0.1.0`. For later releases, run `just release <level>` with `patch`, `minor` or `major` to bump the manifests, commit and tag locally.
+4. After explicit maintainer agreement, run `just push-release` to push main and its release tag. Publish to crates.io with `just publish` only when the maintainer explicitly approves publication.
+5. Once the maintainer approves the GitHub release, run `gh release create v<version> --verify-tag --notes "$(just release-notes v<version>)"`.

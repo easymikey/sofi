@@ -152,6 +152,7 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
         ("--strip-prefix", args.strip_prefix.is_some()),
         ("--layout", args.layout.is_some()),
         ("--backend", args.backend.is_some()),
+        ("--loader", args.loader.is_some()),
     ]
     .into_iter()
     .filter(|(_, given)| *given)
@@ -171,6 +172,7 @@ fn flag_job(input: &Explicit<'_>, args: &Generate) -> Result<Job, Vec<JobError>>
             output: input.output.to_path_buf(),
             types: args.types.clone(),
             backend: args.backend.unwrap_or(codegen::Backend::Html),
+            loader: args.loader.unwrap_or_default(),
             layout,
             only: args.only.clone(),
             except: args.except.clone(),

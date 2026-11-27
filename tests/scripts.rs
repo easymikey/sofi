@@ -30,6 +30,37 @@ mod tests {
         insta::assert_snapshot!(name, elements.generate().unwrap().to_string());
     }
 
+    #[cfg(all(feature = "maud", feature = "leptos", feature = "dioxus"))]
+    fn bundled<B: sofi::Backend + Default>() -> sofi::Elements<B> {
+        sofi::Elements::new("fixtures/button.json").loader(sofi::Loader::Bundle)
+    }
+
+    #[cfg(all(feature = "maud", feature = "leptos", feature = "dioxus"))]
+    #[rstest]
+    #[case::html(sofi::Codegen::file("elements.rs", bundled::<sofi::Html>()), "impl core::fmt::Display for SlButton {")]
+    #[case::maud(sofi::Codegen::features("elements", bundled::<sofi::maud::Maud>()), "impl maud::Render for SlButton {")]
+    #[case::leptos(sofi::Codegen::modules("elements", bundled::<sofi::leptos::Leptos>()), "pub fn SlButton(")]
+    #[case::dioxus(sofi::Codegen::features("elements", bundled::<sofi::dioxus::Dioxus>()), "pub fn SlButton(")]
+    fn bundle_keeps_rendering_and_omits_script_registration(
+        #[case] plan: sofi::Codegen,
+        #[case] renderer: &str,
+    ) {
+        let source = plan.output().unwrap().files.into_values().collect::<Vec<_>>().join("\n");
+        assert!(source.contains(renderer));
+        let helpers = [
+            "pub const IMPORT_MAP",
+            "pub const MODULE",
+            "pub const DEPENDENCIES",
+            "pub enum Tag {",
+            "fn module_imports(",
+            "fn import_map(",
+            "fn script_tags(",
+            "fn import_map_markup(",
+            "fn script_tags_markup(",
+        ];
+        assert!(helpers.iter().all(|helper| !source.contains(helper)));
+    }
+
     #[test]
     fn shoelace_dialog_pulls_in_icon_button() {
         use scripts_shoelace::{SlDialog, Tag, module_imports, script_tags};
@@ -94,6 +125,10 @@ mod tests {
         use scripts_acme::{Tag, module_imports};
         assert_eq!(Tag::SlDialog.name(), "acme-dialog");
         assert_eq!(Tag::SlIconButton.name(), "acme-icon-button");
+        assert_eq!(
+            Tag::SlDialog.fouc_css(),
+            "acme-dialog:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+        );
         assert_eq!(module_imports(&[Tag::SlDialog]), [DIALOG_JS, ICON_BUTTON_JS, ICON_JS]);
     }
 

@@ -110,25 +110,38 @@ fn home_key(
     }
 }
 
+struct FeatureGates<'a> {
+    roots: &'a BTreeMap<String, usize>,
+    elements: &'a [Element],
+    parent_import_users: &'a BTreeSet<String>,
+}
+
 /// `item` behind its element's feature when `roots` (given only with
 /// features) holds a struct it `names`.
 fn gated(
-    item: syn::Item,
-    names: &BTreeSet<String>,
-    roots: Option<&BTreeMap<String, usize>>,
-    elements: &[Element],
+    (key, names, item): NamedItem,
+    gates: Option<&FeatureGates<'_>>,
+    helper_users: &BTreeMap<String, Vec<usize>>,
 ) -> Result<syn::Item, Invalid> {
-    match roots {
-        Some(roots) if names.iter().any(|name| roots.contains_key(name)) => {
-            gate(item, roots, elements)
-        }
-        Some(_) | None => Ok(item),
+    let Some(gates) = gates else { return Ok(item) };
+    if names.iter().any(|name| gates.roots.contains_key(name)) {
+        return gate(item, gates);
     }
+    if let Some(users) = key.as_ref().and_then(|key| helper_users.get(key)) {
+        let tags = users
+            .iter()
+            .filter_map(|&index| gates.elements.get(index))
+            .map(|element| element.tag.as_str());
+        return Ok(parse_quote!(#[cfg(any(#(feature = #tags),*))] #item));
+    }
+    Ok(item)
 }
 
 /// An element file: its items, the names it exports and the names its items
 /// refer to.
 type FilePart = (Vec<syn::Item>, Vec<Ident>, BTreeSet<String>);
+
+type NamedItem = (Option<String>, BTreeSet<String>, syn::Item);
 
 /// Splits the `printed` module of `elements`, whose structs are `structs`:
 /// each element file holds its struct and the items only it closures; `mod.rs`
@@ -156,7 +169,7 @@ pub(crate) fn split_with(
         Gating::PerFeature => Some(&roots),
         Gating::Ungated => None,
     };
-    let parsed: Vec<(Option<String>, BTreeSet<String>, syn::Item)> = file
+    let parsed: Vec<NamedItem> = file
         .items
         .into_iter()
         .map(|item| (key(&item), refs(&item, &printed.bodies), item))
@@ -168,7 +181,7 @@ pub(crate) fn split_with(
         .filter(|(.., item)| !attached(item))
         .filter_map(|(key, ..)| key.clone())
         .collect();
-    let items: Vec<(Option<String>, BTreeSet<String>, syn::Item)> = parsed
+    let items: Vec<NamedItem> = parsed
         .into_iter()
         .map(|(key, names, item)| (home_key(key, &names, &item, &defined), names, item))
         .collect();
@@ -199,9 +212,18 @@ pub(crate) fn split_with(
             (parts.into_iter().chain([(mine, exported, needed)]).collect(), rest)
         },
     );
+    let rest: Vec<_> = rest.into_iter().map(|(item, _)| item).collect();
+    let helper_users = gate_by
+        .map(|feature_roots| helper_users(&rest, &parts, feature_roots, &printed.bodies))
+        .unwrap_or_default();
+    let gates = gate_by.map(|feature_roots| FeatureGates {
+        roots: feature_roots,
+        elements,
+        parent_import_users: &printed.parent_import_users,
+    });
     let shared = rest
         .into_iter()
-        .map(|((_, names, item), _)| gated(item, &names, gate_by, elements))
+        .map(|item| gated(item, gates.as_ref(), &helper_users))
         .collect::<Result<Vec<syn::Item>, Invalid>>()
         .map_err(|invalid| invalid.in_manifest(source))?;
     // Own scope, in the order of the structs: the file names stay unique too.
@@ -287,10 +309,7 @@ fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, n
 /// `None` for `mod.rs`. A type goes with the one element that closures it,
 /// or when none does with the element its name starts with (`SlButtonPart`),
 /// unless a shared item names it too.
-fn homes(
-    items: &[(Option<String>, BTreeSet<String>, syn::Item)],
-    roots: &BTreeMap<String, usize>,
-) -> Vec<Option<usize>> {
+fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usize>> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
     let deps: BTreeMap<&str, BTreeSet<&str>> = keys
         .iter()
@@ -356,6 +375,64 @@ fn homes(
         .collect()
 }
 
+/// A private shared function must exist whenever an enabled caller can reach it.
+fn helper_users(
+    shared: &[NamedItem],
+    parts: &[FilePart],
+    roots: &BTreeMap<String, usize>,
+    bodies: &Bodies,
+) -> BTreeMap<String, Vec<usize>> {
+    let helpers: BTreeMap<&str, BTreeSet<&str>> = shared
+        .iter()
+        .filter(|(_, _, item)| {
+            matches!(item, syn::Item::Fn(syn::ItemFn { vis: syn::Visibility::Inherited, .. }))
+        })
+        .filter_map(|(key, names, _)| {
+            Some((key.as_deref()?, names.iter().map(String::as_str).collect()))
+        })
+        .collect();
+    let shared_callers = shared
+        .iter()
+        .filter(|(key, _, _)| !key.as_deref().is_some_and(|key| helpers.contains_key(key)));
+    let (modules, always): (Vec<_>, Vec<_>) = shared_callers.partition(|(_, names, item)| {
+        matches!(item, syn::Item::Mod(_)) && names.iter().any(|name| roots.contains_key(name))
+    });
+    let members: Vec<_> = modules
+        .into_iter()
+        .flat_map(|(_, _, item)| module_members(item))
+        .map(|member| (member_owner(member, roots), refs(member, bodies)))
+        .collect();
+    let reachable =
+        |names| grow(&helpers, &|name| helpers.contains_key(name), BTreeSet::new(), names);
+    let always = reachable(
+        always.into_iter().flat_map(|(_, names, _)| names.iter().map(String::as_str)).collect(),
+    );
+    let enabled: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .map(|(index, (_, _, names))| {
+            let members = members
+                .iter()
+                .filter(|(owner, _)| owner.is_none_or(|owner| owner == index))
+                .flat_map(|(_, refs)| refs);
+            reachable(names.iter().chain(members).map(String::as_str).collect())
+        })
+        .collect();
+    helpers
+        .keys()
+        .filter(|name| !always.contains(**name))
+        .map(|&name| {
+            let users = enabled
+                .iter()
+                .enumerate()
+                .filter(|(_, used)| used.contains(name))
+                .map(|(index, _)| index)
+                .collect();
+            (name.to_owned(), users)
+        })
+        .collect()
+}
+
 /// `seen` and every name reached from `frontier` through `deps`, passing only
 /// names `allowed` accepts.
 fn grow<'a>(
@@ -378,14 +455,10 @@ fn grow<'a>(
 /// that element's feature, and each function of a shared module (the
 /// components) behind the feature of the element it is named after; any other
 /// shared item naming one is an error.
-fn gate(
-    item: syn::Item,
-    roots: &BTreeMap<String, usize>,
-    elements: &[Element],
-) -> Result<syn::Item, Invalid> {
+fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, Invalid> {
     let shown = key(&item).unwrap_or_else(|| "an item".to_owned());
     if let syn::Item::Mod(module) = item {
-        return gate_module(module, roots, elements);
+        return gate_module(module, gates);
     }
     if let syn::Item::Const(mut constant) = item
         && let syn::Expr::Reference(reference) = &mut *constant.expr
@@ -393,7 +466,7 @@ fn gate(
     {
         array.elems = std::mem::take(&mut array.elems)
             .into_iter()
-            .map(|entry| gate_entry(entry, roots, elements))
+            .map(|entry| gate_entry(entry, gates.roots, gates.elements))
             .collect();
         return Ok(syn::Item::Const(constant));
     }
@@ -401,33 +474,23 @@ fn gate(
 }
 
 /// `module` with each member put behind a feature by [`gate_member`].
-fn gate_module(
-    module: syn::ItemMod,
-    roots: &BTreeMap<String, usize>,
-    elements: &[Element],
-) -> Result<syn::Item, Invalid> {
+fn gate_module(module: syn::ItemMod, gates: &FeatureGates<'_>) -> Result<syn::Item, Invalid> {
     let Some((brace, members)) = module.content else {
         return Err(Invalid::SharedNamesElement(module.ident.to_string()));
     };
-    let members = members.into_iter().map(|member| gate_member(member, roots, elements)).collect();
+    let members = members.iter().map(|member| gate_member(member, gates)).collect();
     Ok(syn::Item::Mod(syn::ItemMod { content: Some((brace, members)), ..module }))
 }
 
 /// A member of a shared module: a function named after an element struct goes
-/// behind that element's feature; any other member (an import, a helper)
-/// behind any feature, as with none on nothing uses it.
-fn gate_member(
-    member: syn::Item,
-    roots: &BTreeMap<String, usize>,
-    elements: &[Element],
-) -> syn::Item {
-    let owner = if let syn::Item::Fn(function) = &member {
-        roots.get(&function.sig.ident.to_string()).and_then(|&index| elements.get(index))
-    } else {
-        None
-    };
-    let tags = elements.iter().map(|each| each.tag.as_str());
-    let member = member.into_token_stream();
+/// behind that element's feature, and a shared helper behind its users' features.
+fn gate_member(member: &syn::Item, gates: &FeatureGates<'_>) -> syn::Item {
+    let owner = member_owner(member, gates.roots).and_then(|index| gates.elements.get(index));
+    let tags = gates
+        .elements
+        .iter()
+        .filter(|element| member_uses(member, element, gates.parent_import_users))
+        .map(|element| element.tag.as_str());
     match owner {
         Some(owner) => {
             let tag = owner.tag.as_str();
@@ -435,6 +498,39 @@ fn gate_member(
         }
         None => parse_quote!(#[cfg(any(#(feature = #tags),*))] #member),
     }
+}
+
+fn member_uses(
+    member: &syn::Item,
+    element: &Element,
+    parent_import_users: &BTreeSet<String>,
+) -> bool {
+    if let syn::Item::Use(import) = member
+        && let syn::UseTree::Path(path) = &import.tree
+        && path.ident == "super"
+    {
+        return parent_import_users.contains(element.tag.as_str());
+    }
+    match key(member).as_deref() {
+        Some("Listeners" | "listen" | "use_listeners") => !element.events.is_empty(),
+        Some("SentProperties" | "set_properties") => element
+            .properties
+            .iter()
+            .any(|property| property.access == crate::model::Access::ReadWrite),
+        #[cfg(any(feature = "dioxus", feature = "leptos"))]
+        Some("write_value" | "changed_value") => crate::backend::value_binding(element).is_some(),
+        _ => true,
+    }
+}
+
+fn member_owner(member: &syn::Item, roots: &BTreeMap<String, usize>) -> Option<usize> {
+    let syn::Item::Fn(function) = member else { return None };
+    roots.get(&function.sig.ident.to_string()).copied()
+}
+
+fn module_members(item: &syn::Item) -> &[syn::Item] {
+    let syn::Item::Mod(module) = item else { return &[] };
+    module.content.as_ref().map(|(_, members)| members.as_slice()).unwrap_or_default()
 }
 
 /// The array `entry` behind the feature of the element struct it names, if
@@ -542,7 +638,7 @@ fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
 }
 
 /// Every identifier in `tokens` not right after `::`.
-fn idents(tokens: TokenStream) -> BTreeSet<String> {
+pub(crate) fn idents(tokens: TokenStream) -> BTreeSet<String> {
     tokens
         .into_iter()
         .scan(0_u8, |colons, tree| Some(tree_idents(colons, tree)))

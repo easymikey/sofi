@@ -59,7 +59,7 @@ pub(crate) struct PackageJson {
 pub(crate) fn read(
     manifest: &Path,
     types: Option<&Path>,
-    base: &ImportBase,
+    import_base: Option<&ImportBase>,
     packages: Packages<'_>,
 ) -> Result<Inputs, Error> {
     let cache = packages.cache.cloned().or_else(Cache::user);
@@ -112,7 +112,10 @@ pub(crate) fn read(
         .map_err(|source| Error::Json { path: manifest.to_path_buf(), source });
     let package_json = owning
         .map(|(path, value)| {
-            let imports = pins_imports(pins, base, cache.as_ref())?;
+            let imports = import_base
+                .map(|base| pins_imports(pins, base, cache.as_ref()))
+                .transpose()?
+                .unwrap_or_default();
             Ok::<_, Error>(PackageJson { path: places.shown(&path), value, imports })
         })
         .transpose()?;
@@ -354,7 +357,7 @@ mod tests {
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
         let cache = Cache::new(tmp.path().join("cache"));
         let packages = Packages { cache: Some(&cache), pins: Some(&pins) };
-        let inputs = read(&manifest, None, &ImportBase::default(), packages).unwrap();
+        let inputs = read(&manifest, None, Some(&ImportBase::default()), packages).unwrap();
         let absent = inputs
             .read_files
             .into_iter()

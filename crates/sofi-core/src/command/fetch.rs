@@ -60,7 +60,7 @@ pub(super) fn pinned(project: Project<'_>, fetch: Fetch) -> Plan<'_, Pinned, Loa
         .read() //                    effect: the config file
         .try_map(Fetch::libraries) // pure: its path libraries and pins
         .read() //                    effect: the package.json of every path library
-        .try_map(Libraries::checked) // pure: each is named as its entry
+        .try_map(checked_libraries) // pure: each is named as its entry
 }
 
 /// The packages and library folders to fetch or vendor, and the directory whose `.npmrc` routes them.
@@ -70,17 +70,28 @@ pub(super) struct Pinned {
     dir: PathBuf,
     libraries: Vec<PathBuf>,
     assets: config::Assets,
+    bundles: config::Bundles,
     pins: Pins,
 }
 
 impl Pinned {
     fn new(dir: PathBuf, libraries: Vec<PathBuf>, pins: Pins) -> Self {
-        Self { dir, libraries, assets: config::Assets::new(), pins }
+        Self {
+            dir,
+            libraries,
+            assets: config::Assets::new(),
+            bundles: config::Bundles::default(),
+            pins,
+        }
     }
 
     /// The paths the entries list to copy as they are.
     pub(super) const fn assets(&self) -> &config::Assets {
         &self.assets
+    }
+
+    pub(super) const fn bundles(&self) -> &config::Bundles {
+        &self.bundles
     }
 
     /// The folders of the libraries whose files go with the packages.
@@ -268,9 +279,10 @@ impl Fetch {
         let (reading, files) = read.into_parts();
         let missing = || file::Error::Missing { path: reading.config.clone() };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let config::FetchEntries { libraries, assets, pins } = config::fetch_entries(&path, &text)
-            .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Libraries { config: path, entries: libraries, assets, pins })
+        let config::FetchEntries { libraries, assets, bundles, pins } =
+            config::fetch_entries(&path, &text)
+                .map_err(|problems| error::Error::Config { problems })?;
+        Ok(Libraries { config: path, entries: libraries, assets, bundles, pins })
     }
 }
 
@@ -280,6 +292,7 @@ struct Libraries {
     config: PathBuf,
     entries: Vec<(PackageName, PathBuf)>,
     assets: config::Assets,
+    bundles: config::Bundles,
     pins: Pins,
 }
 
@@ -291,43 +304,46 @@ impl Paths for Libraries {
 
 impl Entry {
     /// The entry `name` of `config`, if the package.json `file` of its library is wrong.
-    fn of(config: &Path, name: &str, file: File) -> Option<Self> {
-        let problem = Problem::check(name, file).err()?;
+    fn of(config: &Path, name: &str, bundle: bool, file: File) -> Option<Self> {
+        let problem = check_library(name, bundle, file).err()?;
         Some(Self { config: config.to_path_buf(), name: name.to_owned(), problem })
     }
 }
 
-impl Libraries {
-    /// The package.json of every library read: each names the entry it is under.
-    fn checked(read: Read<Self>) -> Result<Pinned, Error> {
-        let (Self { config, entries, assets, pins }, files) = read.into_parts();
-        let problems: Vec<Entry> = entries
-            .iter()
-            .zip(files)
-            .filter_map(|((name, _), file)| Entry::of(&config, name.as_str(), file))
-            .collect();
-        let dir = config.parent().map(Path::to_path_buf).unwrap_or_default();
-        let libraries = entries.into_iter().map(|(_, library)| library).collect();
-        problems
-            .is_empty()
-            .then_some(Pinned { dir, libraries, assets, pins })
-            .ok_or(Error::Libraries { problems })
-    }
+/// The package.json of every library read: each names the entry it is under.
+fn checked_libraries(read: Read<Libraries>) -> Result<Pinned, Error> {
+    let (Libraries { config, entries, assets, bundles, pins }, files) = read.into_parts();
+    let problems: Vec<Entry> = entries
+        .iter()
+        .zip(files)
+        .filter_map(|((name, _), file)| {
+            Entry::of(&config, name.as_str(), bundles.files.contains_key(name), file)
+        })
+        .collect();
+    let dir = config.parent().map(Path::to_path_buf).unwrap_or_default();
+    let libraries = entries.into_iter().map(|(_, library)| library).collect();
+    problems
+        .is_empty()
+        .then_some(Pinned { dir, libraries, assets, bundles, pins })
+        .ok_or(Error::Libraries { problems })
 }
 
-impl Problem {
-    /// Whether the package.json `file` of the library under the entry `name`
-    /// names itself `name` and has `customElements`.
-    fn check(name: &str, file: File) -> Result<(), Self> {
-        let (path, text) = file.found()?;
-        let package = add::package_json(&path, &text)?;
-        let found = add::typed_name(&path, &package)?.to_string();
-        (found == name).then_some(()).ok_or(Self::NameMismatch {
-            name: name.to_owned(),
-            path,
-            found,
-        })
+/// Whether the package.json `file` of the library under the entry `name`
+/// names itself `name` and has `customElements`.
+fn check_library(name: &str, bundle: bool, file: File) -> Result<(), Problem> {
+    let (path, text) = file.found()?;
+    let package = add::package_json(&path, &text)?;
+    let found = if bundle {
+        package.name.as_ref().ok_or_else(|| add::Error::NoName { path: path.clone() })?
+    } else {
+        add::typed_name(&path, &package)?
     }
+    .to_string();
+    (found == name).then_some(()).ok_or(Problem::NameMismatch {
+        name: name.to_owned(),
+        path,
+        found,
+    })
 }
 
 /// The packages to put into the cache, and the package.json they were asked by, if any.
@@ -401,7 +417,7 @@ mod tests {
         #[case] json: &str,
         #[case] expected: Option<&str>,
     ) {
-        let problem = Problem::check("kit", package_json(json)).err();
+        let problem = check_library("kit", false, package_json(json)).err();
         assert_eq!(problem.map(|error| error.to_string()).as_deref(), expected);
     }
 
@@ -409,7 +425,7 @@ mod tests {
     fn a_library_without_package_json_does_not_exist() {
         let missing = File::Missing { path: "kit/package.json".into() };
         assert!(matches!(
-            Problem::check("kit", missing).err(),
+            check_library("kit", false, missing).err(),
             Some(Problem::File(file::Error::Missing { .. }))
         ));
     }

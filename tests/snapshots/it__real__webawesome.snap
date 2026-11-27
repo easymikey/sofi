@@ -45461,6 +45461,24 @@ impl Tag {
     pub const fn name(self) -> &'static str {
         self.row().0
     }
+    /// Returns a CSS rule that hides this tag until it is defined and
+    /// its optional Lit `defer-hydration` attribute is removed.
+    /// Put the rule in the page head to prevent a flash of unstyled content.
+    /// To defer hydration, add the `defer-hydration` attribute to the HTML start tag
+    /// and load `@lit-labs/ssr-client/lit-element-hydrate-support.js`
+    /// before importing Lit or the element definition.
+    ///
+    /// # Examples
+    ///
+    /// For `my-counter`, the generated rule is:
+    /// ```css
+    /// my-counter:is(:not(:defined),[defer-hydration]){visibility:hidden}
+    /// ```
+    #[must_use]
+    pub fn fouc_css(self) -> String {
+        let selector = self.name().replace('.', "\\.");
+        format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+    }
     /// The import specifier of the module that defines the tag.
     const fn module(self) -> &'static str {
         self.row().1

@@ -167,21 +167,39 @@ impl File {
     }
 }
 
-/// A directory of files: an unpacked package of the cache, or a folder.
+/// A directory requested by a file listing.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::file::Dir;
+/// let dir = Dir::Published("vendor/widget@1.0.0".into());
+/// assert_eq!(dir.to_string(), "vendor/widget@1.0.0");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Dir {
     /// An unpacked package of the cache.
     Cached(PackageId),
     /// A folder of the project.
     Folder(PathBuf),
+    /// The explicitly selected regular files of a bundled package.
+    Bundle {
+        /// The package directory.
+        root: PathBuf,
+        /// The package-relative bundle and any configured source map.
+        files: Vec<PathBuf>,
+    },
+    /// An optional vendor output tree whose entries must all be directories or regular files.
+    Published(PathBuf),
 }
 
 impl fmt::Display for Dir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Cached(id) => write!(f, "{id}"),
-            Self::Folder(dir) => write!(f, "{}", dir.display()),
-        }
+        let dir = match self {
+            Self::Cached(id) => return write!(f, "{id}"),
+            Self::Folder(dir) | Self::Published(dir) | Self::Bundle { root: dir, .. } => dir,
+        };
+        dir.display().fmt(f)
     }
 }
 
@@ -224,7 +242,7 @@ pub trait Dirs {
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error as _;
+    use core::error::Error as _;
     use std::io;
 
     use rstest::rstest;

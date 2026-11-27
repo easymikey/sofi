@@ -120,20 +120,17 @@ impl Generator for Dioxus {
     }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
-        let items = module
-            .elements
-            .iter()
-            .map(component)
-            .fold(BackendOutput::default(), BackendOutput::merge);
-        let tokens = components_module(&items.tokens, module);
+        let items = module.components(|_| true, component);
+        let tokens = components_module(&items, module);
         BackendOutput { tokens, ..items }
     }
 }
 
 /// The `components` module holding the element components; their props
 /// name the element types from the parent module.
-fn components_module(components: &TokenStream, module: &ModuleCode<'_>) -> TokenStream {
-    let import = module.uses_parent_types().then(|| quote! { use super::*; });
+fn components_module(items: &BackendOutput, module: &ModuleCode<'_>) -> TokenStream {
+    let components = &items.tokens;
+    let import = (!items.parent_import_users.is_empty()).then(|| quote! { use super::*; });
     let events = module.elements.iter().any(|code| !code.element.events.is_empty());
     let properties = module
         .elements

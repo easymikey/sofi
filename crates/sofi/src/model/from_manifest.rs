@@ -159,7 +159,14 @@ fn candidate_element(
         deprecated: declaration.deprecated.clone(),
         methods: members.methods,
         attributes,
-        properties: members.properties,
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
+        readonly_value: members.properties.iter().any(|(_, m)| m.name == "value" && m.readonly),
+        properties: members
+            .properties
+            .into_iter()
+            .filter(|(_, member)| member.attribute.is_none())
+            .map(|(at, member)| property(index.package, at, member))
+            .collect(),
         events: members.events,
         style: members.style,
         slots,
@@ -185,9 +192,9 @@ pub(crate) fn is_markup_name(name: &str) -> bool {
 
 /// Attributes, properties, events, methods and slots collected along the
 /// inheritance walk; the first of each name wins.
-pub(super) struct Members {
+pub(super) struct Members<'m> {
     attributes: Vec<Attribute>,
-    properties: Vec<Property>,
+    properties: Vec<(&'m str, &'m cem::Member)>,
     events: Vec<Event>,
     methods: Vec<Named>,
     slots: Vec<Slot>,
@@ -340,7 +347,7 @@ fn reflected_attribute(member: &cem::Member) -> Option<DeclaredAttribute<'_>> {
     })
 }
 
-fn members<'m>(index: &Index<'m>, path: &'m str, declaration: &'m cem::Declaration) -> Members {
+fn members<'m>(index: &Index<'m>, path: &'m str, declaration: &'m cem::Declaration) -> Members<'m> {
     let lineage = lineage(index, path, declaration);
     let public = |member: &cem::Member| member.privacy.as_deref().is_none_or(|p| p == "public");
     let attributes =
@@ -364,11 +371,7 @@ fn members<'m>(index: &Index<'m>, path: &'m str, declaration: &'m cem::Declarati
         .filter(|(_, event)| !event.name.is_empty());
     Members {
         attributes: first_by(attributes, |attribute| attribute.name.clone()),
-        properties: properties
-            .into_iter()
-            .filter(|(_, member)| member.attribute.is_none())
-            .map(|(at, member)| property(index.package, at, member))
-            .collect(),
+        properties,
         events: first_by(events, |&(_, event)| event.name.as_str())
             .into_iter()
             .map(|(at, declared)| event(index.package, at, declared))

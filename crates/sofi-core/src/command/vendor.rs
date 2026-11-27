@@ -1,7 +1,7 @@
 //! `sofi vendor`: the files a browser loads, from the cache and the library
 //! folders, into a directory a web server serves.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
         Command,
         fetch::{self, Fetch},
     },
-    config::{AssetPath, Assets},
+    config::{Assets, Bundles},
     exchange::{CacheKeys, InCache},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
@@ -77,6 +77,43 @@ pub enum Error {
         /// The listed path.
         path: PathBuf,
     },
+    /// Strict vendoring cannot identify the requested library and version.
+    #[error("cannot locate the package or version for bundle {0}")]
+    BundlePackage(PackageName),
+    /// The package does not contain its configured bundle as a regular file.
+    #[error("{name} does not contain the configured bundle {}", path.display())]
+    MissingBundle {
+        /// The configured dependency.
+        name: PackageName,
+        /// The package-relative bundle.
+        path: PathBuf,
+    },
+    /// An earlier publication or a user file would remain beside a strict bundle.
+    #[error("unexpected existing vendor file {}", path.display())]
+    #[diagnostic(help(
+        "choose a fresh vendor directory or move the existing file before retrying"
+    ))]
+    Stale {
+        /// The existing file.
+        path: PathBuf,
+    },
+    /// Another package needs the original modules from a bundle-only dependency.
+    #[error("{from} needs modules from {bundle}, which is configured to publish only its bundle")]
+    BundleRequired {
+        /// The ordinary module package.
+        from: PackageName,
+        /// Its dependency.
+        bundle: PackageName,
+    },
+    /// An ordinary package lacks readable metadata for selecting its dependencies.
+    #[error("cannot read dependencies from {}", path.display())]
+    DependencyMetadata {
+        /// The package manifest.
+        path: PathBuf,
+        /// The parse error when the manifest exists.
+        #[source]
+        source: Option<serde_json::Error>,
+    },
 }
 
 impl Command for Vendor {
@@ -110,13 +147,13 @@ fn vendored<S: Stage<Settled = S> + Settled>(
     pinned
         .map(|pinned| Sources { pinned, out, manifest }) // pure: what is to be vendored
         .cached() //                     effect: where the cache keeps each package
-        .try_map(Sources::located) //    pure:   the folder of each package and library
-        .list() //                       effect: the files of each folder
-        .map(Located::listed) //         pure:   Listed<Located> -> Listing
-        .read() //                       effect: the package.json of each folder
-        .try_map(Listing::copies) //     pure:   Read<Listing> -> Copies
-        .read() //                       effect: each file and what is at its target
-        .try_map(Copies::vendored) //    pure:   Read<Copies> -> the Report
+        .map(Sources::located)
+        .read()
+        .try_map(selected)
+        .list()
+        .try_map(copies)
+        .read()
+        .try_map(Copies::vendored)
         .report()
 }
 
@@ -136,109 +173,228 @@ impl CacheKeys for Sources {
 }
 
 /// The folder of a package that is in the cache, or of a library.
-fn in_cache((id, found): (PackageId, InCache)) -> Result<(Dir, PathBuf), Error> {
+fn in_cache(
+    (id, found): (PackageId, InCache),
+) -> Result<(Option<PackageId>, PathBuf), (PackageName, Error)> {
     match found {
-        InCache::Dir(path) => Ok((Dir::Cached(id), path)),
-        InCache::Absent => Err(file::Error::Uncached(id).into()),
-        InCache::NoCache => Err(Error::NoCache),
+        InCache::Dir(path) => Ok((Some(id), path)),
+        InCache::Absent => Err((id.name.clone(), file::Error::Uncached(id).into())),
+        InCache::NoCache => Err((id.name, Error::NoCache)),
     }
 }
 
-/// Each source folder, with what it is: a cached package or a library.
+/// Available package folders and pins whose cache entries are missing.
 #[derive(Debug)]
-#[must_use = "a value does nothing until the plan goes on from it"]
 struct Located {
-    sources: Vec<(Dir, PathBuf)>,
+    folders: Vec<(Option<PackageId>, PathBuf)>,
+    unavailable: Vec<(PackageName, Error)>,
+    pins: Vec<PackageId>,
     assets: Assets,
+    bundles: Bundles,
     out: PathBuf,
     manifest: Option<PathBuf>,
 }
 
 impl Sources {
-    /// The packages to vendor, each with the digest that names its directory.
     fn releases(&self) -> Vec<(PackageId, Integrity)> {
+        let bundles = self.pinned.bundles();
+        let only_bundles = !bundles.files.is_empty() && bundles.files.len() == bundles.roots.len();
         self.pinned
             .pins()
             .iter()
+            .filter(|(name, _)| !only_bundles || bundles.files.contains_key(*name))
             .map(|pin| (PackageId::from(pin), pin.1.integrity.clone()))
             .collect()
     }
 
-    /// The libraries, then the packages the cache holds with their digest.
-    fn located(cached: Cached<Self>) -> Result<Located, Error> {
+    fn located(cached: Cached<Self>) -> Located {
         let (sources, found) = cached.into_parts();
         let ids = sources.releases().into_iter().map(|(id, _)| id);
         let Self { pinned, out, manifest } = sources;
-        let libraries =
-            pinned.libraries().iter().map(|root| Ok((Dir::Folder(root.clone()), root.clone())));
-        let packages = ids.zip(found).map(in_cache);
-        Ok(Located {
-            sources: libraries.chain(packages).collect::<Result<_, Error>>()?,
+        let (available, unavailable): (Vec<_>, Vec<_>) =
+            ids.zip(found).map(in_cache).partition(Result::is_ok);
+        let libraries = pinned.libraries().iter().map(|root| (None, root.clone()));
+        Located {
+            folders: libraries.chain(available.into_iter().filter_map(Result::ok)).collect(),
+            unavailable: unavailable.into_iter().filter_map(Result::err).collect(),
+            pins: pinned.pins().iter().map(PackageId::from).collect(),
             assets: pinned.assets().clone(),
+            bundles: pinned.bundles().clone(),
             out,
             manifest,
-        })
+        }
     }
 }
 
-impl Dirs for Located {
-    fn dirs(&self) -> Vec<Dir> {
-        self.sources.iter().map(|(_, path)| Dir::Folder(path.clone())).collect()
+impl Paths for Located {
+    fn paths(&self) -> Vec<PathBuf> {
+        self.folders.iter().map(|(_, root)| root.join("package.json")).collect()
     }
 }
 
-/// A source folder and the files under it.
 #[derive(Debug)]
-struct Source {
-    dir: Dir,
+struct Package {
+    name: Option<PackageName>,
+    label: Option<String>,
     root: PathBuf,
-    files: Vec<PathBuf>,
+    cached: bool,
+    metadata: File,
 }
 
-/// The source folders with their files.
+fn package_of((id, root): (Option<PackageId>, PathBuf), metadata: File) -> Result<Package, Error> {
+    let (name, label, cached) = if let Some(id) = id {
+        (Some(id.name.clone()), Some(id.to_string()), true)
+    } else {
+        let json = parsed(&metadata).ok();
+        let name = json.as_ref().and_then(|j| j.get("name")?.as_str()?.parse().ok());
+        (name, library(json.as_ref(), &root)?, false)
+    };
+    Ok(Package { name, label, root, cached, metadata })
+}
+
+fn dependencies(
+    package: &Package,
+    from: &PackageName,
+    bundles: &Bundles,
+) -> Result<BTreeSet<PackageName>, Error> {
+    let json = parsed(&package.metadata)?;
+    let optional = |name: &str| {
+        package.cached
+            && (json.get("optionalDependencies").is_some_and(|deps| deps.get(name).is_some())
+                || json
+                    .get("peerDependenciesMeta")
+                    .and_then(|meta| meta.get(name))
+                    .and_then(|meta| meta.get("optional"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true))
+    };
+    let dependencies: BTreeSet<_> = ["dependencies", "peerDependencies"]
+        .into_iter()
+        .filter_map(|field| json.get(field)?.as_object())
+        .flat_map(serde_json::Map::keys)
+        .filter(|name| !optional(name))
+        .filter_map(|name| name.parse::<PackageName>().ok())
+        .collect();
+    if let Some(bundle) = dependencies.iter().find(|name| bundles.files.contains_key(*name)) {
+        return Err(Error::BundleRequired { from: from.clone(), bundle: bundle.clone() });
+    }
+    Ok(dependencies)
+}
+
+/// Ordinary roots need their transitive modules. A standalone bundle needs only itself.
+fn needed(packages: &[Package], bundles: &Bundles) -> Result<BTreeSet<PackageName>, Error> {
+    let ordinary: BTreeMap<_, _> = packages
+        .iter()
+        .filter_map(|p| Some((p.name.as_ref()?, p)))
+        .filter(|(name, _)| !bundles.files.contains_key(*name))
+        .collect();
+    let visit = |name: &PackageName,
+                 seen: &mut BTreeSet<PackageName>,
+                 pending: &mut BTreeSet<PackageName>|
+     -> Result<(), Error> {
+        let deps = ordinary
+            .get(name)
+            .map(|p| dependencies(p, name, bundles))
+            .transpose()?
+            .unwrap_or_default();
+        let mut fresh = deps.difference(seen).cloned().collect(); // mut: drained into the work list.
+        seen.append(&mut BTreeSet::clone(&fresh));
+        pending.append(&mut fresh);
+        Ok(())
+    };
+    let mut seen = bundles.roots.clone(); // mut: accumulates already scheduled names, including cycles.
+    let mut pending = seen.clone(); // mut: drives the work list until every reachable name is visited.
+    core::iter::from_fn(|| Some(visit(&pending.pop_first()?, &mut seen, &mut pending)))
+        .collect::<Result<(), Error>>()?;
+    Ok(seen)
+}
+
 #[derive(Debug)]
-#[must_use = "a value does nothing until the plan goes on from it"]
-struct Listing {
-    sources: Vec<Source>,
+struct Selected {
+    packages: Vec<Package>,
     assets: Assets,
+    destinations: BTreeMap<PathBuf, Vec<PathBuf>>,
     out: PathBuf,
     manifest: Option<PathBuf>,
 }
 
-impl Located {
-    fn listed(listed: Listed<Self>) -> Listing {
-        let (Self { sources, assets, out, manifest }, dirs) = listed.into_parts();
-        let sources = sources
-            .into_iter()
-            .zip(dirs)
-            .map(|((dir, _), (_, root, files))| Source { dir, root, files })
+fn selected(read: Read<Located>) -> Result<Selected, Error> {
+    let (Located { folders, unavailable, pins, assets, bundles, out, manifest }, jsons) =
+        read.into_parts();
+    let packages = folders
+        .into_iter()
+        .zip(jsons)
+        .map(|(folder, json)| package_of(folder, json))
+        .collect::<Result<Vec<_>, _>>()?;
+    let strict = !bundles.files.is_empty();
+    let needs = if strict { needed(&packages, &bundles)? } else { BTreeSet::new() };
+    let wanted = |name: &PackageName| !strict || needs.contains(name);
+    if let Some((_, error)) = unavailable.into_iter().find(|(name, _)| wanted(name)) {
+        return Err(error);
+    }
+    if let Some(name) = bundles
+        .files
+        .keys()
+        .find(|name| !packages.iter().any(|p| p.name.as_ref() == Some(*name) && p.label.is_some()))
+    {
+        return Err(Error::BundlePackage(name.clone()));
+    }
+    let packages: Vec<_> =
+        packages.into_iter().filter(|p| p.name.as_ref().is_none_or(&wanted)).collect();
+    let bundled = packages.iter().filter_map(|p| {
+        let name = p.name.as_ref()?;
+        let bundle = bundles.files.get(name)?;
+        let paths = core::iter::once(bundle)
+            .chain(assets.get(name).into_iter().flatten())
+            .map(|file| file.as_path().to_owned())
             .collect();
-        Listing { sources, assets, out, manifest }
+        Some((out.join(p.label.as_ref()?), paths))
+    });
+    let unused = pins
+        .into_iter()
+        .filter(|id| !wanted(&id.name))
+        .map(|id| (out.join(id.to_string()), Vec::new()));
+    let destinations = bundled.chain(unused).collect();
+    Ok(Selected { packages, assets, destinations, out, manifest })
+}
+
+fn source_dir(selection: &Selected, package: &Package) -> Dir {
+    let paths = package
+        .label
+        .as_ref()
+        .and_then(|label| selection.destinations.get(&selection.out.join(label)));
+    match paths {
+        Some(files) => Dir::Bundle { root: package.root.clone(), files: files.clone() },
+        None => Dir::Folder(package.root.clone()),
     }
 }
 
-/// The package.json of each folder is read: it says what a library is called,
-/// and what a package serves.
-impl Paths for Listing {
-    fn paths(&self) -> Vec<PathBuf> {
-        self.sources.iter().map(|source| source.root.join("package.json")).collect()
+impl Dirs for Selected {
+    fn dirs(&self) -> Vec<Dir> {
+        self.packages
+            .iter()
+            .map(|package| source_dir(self, package))
+            .chain(self.destinations.keys().cloned().map(Dir::Published))
+            .collect()
     }
 }
 
-/// The JSON of a package.json that is there and is JSON.
-fn parsed(file: &File) -> Option<serde_json::Value> {
+fn parsed(file: &File) -> Result<serde_json::Value, Error> {
     match file {
-        File::Found { bytes, .. } => serde_json::from_slice(bytes).ok(),
-        File::Missing { .. } => None,
+        File::Found { bytes, path, .. } => serde_json::from_slice(bytes).map_err(|source| {
+            Error::DependencyMetadata { path: path.clone(), source: Some(source) }
+        }),
+        File::Missing { path } => {
+            Err(Error::DependencyMetadata { path: path.clone(), source: None })
+        }
     }
 }
 
 /// The `name@version` a library is vendored under, from its package.json;
 /// none when it has no name and version. Both become a path, so a name or a
 /// version that is not one is an error.
-fn library(package_json: &File, root: &Path) -> Result<Option<String>, Error> {
-    let json = parsed(package_json);
-    let field = |key| json.as_ref().and_then(|json| json.get(key)?.as_str());
+fn library(json: Option<&serde_json::Value>, root: &Path) -> Result<Option<String>, Error> {
+    let field = |key| json.and_then(|json| json.get(key)?.as_str());
     let (Some(name), Some(version)) = (field("name"), field("version")) else {
         return Ok(None);
     };
@@ -267,72 +423,48 @@ impl Group {
     }
 }
 
-impl Source {
-    /// Each served file of the folder and each file under a listed asset, with
-    /// its place under `out/label`.
-    fn pairs(&self, label: &str, out: &Path, listed: &[AssetPath]) -> Vec<(PathBuf, PathBuf)> {
-        let to = out.join(label);
-        let under = |file: &Path| listed.iter().any(|asset| file.starts_with(asset.as_path()));
-        let files = self.files.iter().filter(|file| served(file) || under(file));
-        files.map(|file| (self.root.join(file), to.join(file))).collect()
+fn group(
+    package: &Package,
+    files: &[PathBuf],
+    selection: &Selected,
+) -> Result<Option<Group>, Error> {
+    let Some(label) = &package.label else {
+        return Ok(Some(Group { what: package.root.display().to_string(), pairs: Vec::new() }));
+    };
+    let to = selection.out.join(label);
+    let pair = |path: &Path| (package.root.join(path), to.join(path));
+    let expected = selection.destinations.get(&to);
+    if let Some(name) = &package.name
+        && let Some(path) = expected.into_iter().flatten().find(|path| !files.contains(path))
+    {
+        return Err(Error::MissingBundle { name: name.clone(), path: path.clone() });
     }
-
-    /// Whether the folder has a file at `asset` or under it.
-    fn holds(&self, asset: &AssetPath) -> bool {
-        self.files.iter().any(|file| file.starts_with(asset.as_path()))
+    if let Some(paths) = expected {
+        let pairs = paths.iter().map(|path| pair(path)).collect();
+        return Ok(Some(Group { what: label.clone(), pairs }));
     }
-
-    /// What `assets` lists for the package `name`; an error when the folder
-    /// has no file at one of the paths.
-    fn listed<'a>(&self, name: &PackageName, assets: &'a Assets) -> Result<&'a [AssetPath], Error> {
-        let listed = assets.get(name).map(Vec::as_slice).unwrap_or_default();
-        let missing =
-            |asset: &AssetPath| Error::NoAsset { name: name.clone(), path: asset.as_path().into() };
-        match listed.iter().find(|asset| !self.holds(asset)) {
-            Some(asset) => Err(missing(asset)),
-            None => Ok(listed),
-        }
+    let listed = package
+        .name
+        .as_ref()
+        .and_then(|n| selection.assets.get(n))
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if let Some((name, asset)) = package
+        .name
+        .as_ref()
+        .zip(listed.iter().find(|asset| !files.iter().any(|p| p.starts_with(asset.as_path()))))
+    {
+        return Err(Error::NoAsset { name: name.clone(), path: asset.as_path().to_owned() });
     }
-
-    /// What to copy of the source.
-    fn planned(
-        &self,
-        package_json: &File,
-        assets: &Assets,
-        out: &Path,
-    ) -> Result<Option<Group>, Error> {
-        match &self.dir {
-            Dir::Cached(id) => self.packaged(&id.name, assets, out),
-            Dir::Folder(_) => self.libraried(package_json, assets, out).map(Some),
-        }
+    if package.cached && listed.is_empty() && type_only(files.iter().map(PathBuf::as_path)) {
+        return Ok(None);
     }
-
-    /// The files of a cached package; none of one with nothing a browser
-    /// loads and no asset.
-    fn packaged(
-        &self,
-        name: &PackageName,
-        assets: &Assets,
-        out: &Path,
-    ) -> Result<Option<Group>, Error> {
-        let listed = self.listed(name, assets)?;
-        let what = self.dir.to_string();
-        let loads = !type_only(self.files.iter().map(PathBuf::as_path));
-        Ok((loads || !listed.is_empty())
-            .then(|| Group { pairs: self.pairs(&what, out, listed), what }))
-    }
-
-    /// The files of a library; none when it has no name and version.
-    fn libraried(&self, package_json: &File, assets: &Assets, out: &Path) -> Result<Group, Error> {
-        let root = &self.root;
-        let label = library(package_json, root)?;
-        let name = parsed(package_json)
-            .and_then(|json| json.get("name")?.as_str()?.parse::<PackageName>().ok());
-        let listed = name.map(|name| self.listed(&name, assets)).transpose()?.unwrap_or_default();
-        let pairs = label.as_ref().map(|label| self.pairs(label, out, listed)).unwrap_or_default();
-        // The summary is keyed as the directory the files go to is.
-        Ok(Group { what: label.unwrap_or_else(|| root.display().to_string()), pairs })
-    }
+    let pairs = files
+        .iter()
+        .filter(|file| served(file) || listed.iter().any(|a| file.starts_with(a.as_path())))
+        .map(|p| pair(p))
+        .collect();
+    Ok(Some(Group { what: label.clone(), pairs }))
 }
 
 /// A file to copy, and the group that says how many of its kind were written.
@@ -354,31 +486,35 @@ struct Copies {
     out: PathBuf,
 }
 
-impl Listing {
-    /// The files to copy. A manifest given as a flag names one group of
-    /// everything; the config file names one group for each library and pin.
-    fn copies(read: Read<Self>) -> Result<Copies, Error> {
-        let (Self { sources, assets, out, manifest }, jsons) = read.into_parts();
-        let planned = sources
-            .iter()
-            .zip(&jsons)
-            .map(|(source, json)| source.planned(json, &assets, &out))
-            .collect::<Result<Vec<_>, _>>()?;
-        let skipped = planned.iter().filter(|group| group.is_none()).count();
-        let groups: Vec<Group> = planned.into_iter().flatten().collect();
-        let whats = match &manifest {
-            Some(manifest) => vec![manifest.display().to_string()],
-            None => groups.iter().map(|group| group.what.clone()).collect(),
-        };
-        // With a manifest every pair is of group 0, the one line.
-        let each = usize::from(manifest.is_none());
-        let pairs = groups
-            .into_iter()
-            .enumerate()
-            .flat_map(|(at, group)| group.paired(at * each))
-            .collect();
-        Ok(Copies { whats, pairs, skipped, out })
+/// The files to copy. A manifest given as a flag names one group of
+/// everything; the config file names one group for each library and pin.
+fn copies(listed: Listed<Selected>) -> Result<Copies, Error> {
+    let (selection, dirs) = listed.into_parts();
+    let mut existing = dirs.iter().skip(selection.packages.len()); // mut: find_map consumes the listing iterator.
+    if let Some(path) = existing.find_map(|(_, root, files)| {
+        let expected = selection.destinations.get(root)?;
+        files.iter().find(|path| !expected.contains(path)).map(|path| root.join(path))
+    }) {
+        return Err(Error::Stale { path });
     }
+    let planned = selection
+        .packages
+        .iter()
+        .zip(&dirs)
+        .map(|(p, (_, _, files))| group(p, files, &selection))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Selected { manifest, out, .. } = selection;
+    let skipped = planned.iter().filter(|group| group.is_none()).count();
+    let groups: Vec<Group> = planned.into_iter().flatten().collect();
+    let whats = match &manifest {
+        Some(manifest) => vec![manifest.display().to_string()],
+        None => groups.iter().map(|group| group.what.clone()).collect(),
+    };
+    // With a manifest every pair is of group 0, the one line.
+    let each = usize::from(manifest.is_none());
+    let pairs =
+        groups.into_iter().enumerate().flat_map(|(at, group)| group.paired(at * each)).collect();
+    Ok(Copies { whats, pairs, skipped, out })
 }
 
 /// Each file, then its target: read in pairs.
@@ -483,6 +619,69 @@ mod tests {
     fn with_assets(answers: Responses) -> Responses {
         let config = found("sofi.toml", ASSET_CONFIG, None);
         Responses { read: answers.read.into_iter().chain([config]).collect(), ..answers }
+    }
+
+    #[rstest]
+    #[case::fresh(Vec::new(), None)]
+    #[case::already_vendored(vec![PathBuf::from("dist/kit.min.js")], None)]
+    #[case::stale(vec![PathBuf::from("kit.js")], Some("unexpected existing vendor file static/kit@1.0.0/kit.js"))]
+    fn bundle_vendoring_checks_the_destination_before_writing(
+        #[case] existing: Vec<PathBuf>,
+        #[case] error: Option<&str>,
+    ) {
+        let package = PathBuf::from("static/kit@1.0.0");
+        let config = CONFIG.replace("[dependencies]", "[dependencies]\nkit = { version = \"^1\", loader = \"bundle\", bundle = \"dist/kit.min.js\" }");
+        let relative = PathBuf::from("dist/kit.min.js");
+        let present = existing.iter().find(|file| **file == relative);
+        let path = package.join(&relative);
+        let expected = error.is_none().then_some(usize::from(present.is_none()));
+        let prior = present
+            .map(|_| found("static/kit@1.0.0/dist/kit.min.js", "min", None))
+            .unwrap_or_else(|| (path.clone(), Ok(File::Missing { path })));
+        let answers = responses(
+            "{}",
+            &["dist/kit.min.js", "kit.js", "dist/kit.min.js.map"],
+            &[("cache/kit@1.0.0/dist/kit.min.js", "min")],
+        );
+        let answers = Responses {
+            read: answers
+                .read
+                .into_iter()
+                .chain([found("sofi.toml", &config, None), prior])
+                .collect(),
+            list: answers
+                .list
+                .into_iter()
+                .chain([
+                    (
+                        Dir::Bundle { root: CACHED.into(), files: vec![relative.clone()] },
+                        Ok((CACHED.into(), vec![relative])),
+                    ),
+                    (Dir::Published(package.clone()), Ok((package, existing))),
+                ])
+                .collect(),
+            ..answers
+        };
+        let result = || run(vendor(), &answers, Verbosity::Normal);
+        assert_eq!(failed(result()).map(|err| err.to_string()).as_deref(), error);
+        assert_eq!(reported(result()).map(|report| report.files.len()), expected);
+    }
+
+    #[test]
+    fn mixed_bundle_vendoring_keeps_the_json_error_from_a_required_package() {
+        let name = "kit".parse::<PackageName>().unwrap();
+        let package = package_of(
+            (
+                Some(PackageId { name: name.clone(), version: Version::parse("1.0.0").unwrap() }),
+                CACHED.into(),
+            ),
+            found("kit/package.json", "{", None).1.unwrap(),
+        )
+        .unwrap();
+        let bundles = Bundles { roots: BTreeSet::from([name]), ..Bundles::default() };
+        let error = needed(&[package], &bundles).unwrap_err();
+        let source = core::error::Error::source(&error).unwrap();
+        assert!(source.downcast_ref::<serde_json::Error>().unwrap().is_eof());
     }
 
     #[test]
@@ -647,7 +846,7 @@ mod tests {
     fn a_library_that_is_not_one_is_not_vendored(#[case] text: &str, #[case] expected: &str) {
         let json = found("ui/package.json", text, None).1.unwrap();
 
-        let error = library(&json, Path::new("ui")).unwrap_err();
+        let error = library(parsed(&json).ok().as_ref(), Path::new("ui")).unwrap_err();
 
         assert_eq!(error.to_string(), expected);
     }
@@ -656,6 +855,6 @@ mod tests {
     fn a_library_without_name_and_version_has_no_label() {
         let json = found("ui/package.json", "{}", None).1.unwrap();
 
-        assert_eq!(library(&json, Path::new("ui")).unwrap(), None);
+        assert_eq!(library(parsed(&json).ok().as_ref(), Path::new("ui")).unwrap(), None);
     }
 }

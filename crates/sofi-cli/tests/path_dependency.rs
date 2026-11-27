@@ -209,6 +209,80 @@ mod tests {
         assert!(project.path().join("out/ui@1.0.0/f2999.js").is_file());
     }
 
+    fn bundle_config(assets: &str) -> String {
+        format!(
+            "[dependencies]\nui = {{ path = \"ui\", loader = \"bundle\", bundle = \"dist/ui.min.js\"{assets} }}\npeer = {{ path = \"peer\" }}\n"
+        )
+    }
+
+    #[rstest]
+    #[case::other_map(r#", assets = ["dist/other.min.js.map"]"#)]
+    #[case::asset_directory(r#", assets = ["dist"]"#)]
+    #[case::extra_file(r#", assets = ["dist/ui.min.js.map", "dist/ui.js"]"#)]
+    fn bundle_rejects_unrelated_assets(#[case] assets: &str) {
+        let project = project(&bundle_config(assets)).unwrap();
+        let output = vendor(project.path(), "out").unwrap();
+        assert!(!output.status.success());
+        assert!(stderr(&output).contains("companion .min.js.map"), "{}", stderr(&output));
+        assert!(!project.path().join("out").exists());
+    }
+
+    #[test]
+    fn bundle_source_map_is_explicit_and_retries_preserve_published_files() {
+        let config = bundle_config("");
+        let mapped = bundle_config(r#", assets = ["dist/ui.min.js.map"]"#);
+        let project = project(&config).unwrap();
+        let root = project.path();
+        let dist = root.join("ui/dist");
+        let map = dist.join("ui.min.js.map");
+        let published = root.join("out/ui@1.0.0/dist");
+        let bundle_bytes =
+            b"customElements.define('x-ui',UI);\n//# sourceMappingURL=ui.min.js.map\r\n";
+        let map_bytes = b"{\"version\":3,\"sources\":[\"../src/ui.js\"]}\r\n";
+        std::fs::create_dir_all(&dist).unwrap();
+        std::fs::create_dir(root.join("peer")).unwrap();
+        std::fs::write(root.join("ui/package.json"), r#"{"name":"ui","version":"1.0.0"}"#).unwrap();
+        std::fs::write(
+            root.join("peer/package.json"),
+            r#"{"name":"peer","version":"2.0.0","customElements":"c.json"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("peer/peer.js"), "peer").unwrap();
+        std::fs::write(dist.join("ui.min.js"), bundle_bytes).unwrap();
+        std::fs::write(dist.join("ui.js"), "unbundled").unwrap();
+        std::fs::write(&map, map_bytes).unwrap();
+
+        let first = vendor(root, "out").unwrap();
+        assert!(first.status.success(), "{}", stderr(&first));
+        assert_eq!(std::fs::read(published.join("ui.min.js")).unwrap(), bundle_bytes);
+        assert!(!published.join("ui.min.js.map").exists());
+        assert!(!published.join("ui.js").exists());
+        assert!(root.join("out/peer@2.0.0/peer.js").is_file());
+
+        std::fs::write(root.join("sofi.toml"), &mapped).unwrap();
+        std::fs::remove_file(&map).unwrap();
+        let missing = vendor(root, "fresh").unwrap();
+        assert!(!missing.status.success());
+        assert!(stderr(&missing).contains("dist/ui.min.js.map"), "{}", stderr(&missing));
+        assert!(!root.join("fresh").exists());
+
+        std::fs::write(&map, map_bytes).unwrap();
+        let selected = vendor(root, "out").unwrap();
+        assert!(selected.status.success(), "{}", stderr(&selected));
+        assert_eq!(std::fs::read(published.join("ui.min.js.map")).unwrap(), map_bytes);
+        let retry = vendor(root, "out").unwrap();
+        assert!(retry.status.success(), "{}", stderr(&retry));
+        assert!(crate::support::stdout(&retry).contains("ui@1.0.0: 0 files written"));
+
+        std::fs::write(root.join("sofi.toml"), config).unwrap();
+        std::fs::write(dist.join("ui.min.js"), "updated").unwrap();
+        let stale = vendor(root, "out").unwrap();
+        assert!(!stale.status.success());
+        assert!(stderr(&stale).contains("unexpected existing vendor file"), "{}", stderr(&stale));
+        assert_eq!(std::fs::read(published.join("ui.min.js")).unwrap(), bundle_bytes);
+        assert_eq!(std::fs::read(published.join("ui.min.js.map")).unwrap(), map_bytes);
+    }
+
     #[test]
     fn vendor_copies_the_listed_assets_of_a_path_library_whatever_they_are() {
         // given a path library that lists its icons directory as assets

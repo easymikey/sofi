@@ -37,6 +37,9 @@ pub(crate) struct ValueBinding<'a> {
 pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
     use quote::quote;
 
+    if element.readonly_value {
+        return None;
+    }
     let prefix = element.manifest_tag.as_str().split('-').next()?;
     let events: Vec<_> = element
         .events
@@ -48,7 +51,7 @@ pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
         return None;
     }
     let kind = if let Some(property) = element.properties.iter().find(|prop| prop.name == "value") {
-        (property.access == Access::ReadWrite).then_some(&property.kind)?
+        &property.kind
     } else {
         &element.attributes.iter().find(|attr| attr.name == "value")?.ty.kind
     };
@@ -346,10 +349,6 @@ pub(crate) enum Scripts {
     /// `MODULE`, `DEPENDENCIES`, `module_imports` and `script_tags`.
     Included,
     /// None of them.
-    #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends omit these helpers")
-    )]
     Omitted,
 }
 
@@ -406,6 +405,8 @@ pub(crate) struct BackendOutput {
     pub(crate) items: Vec<TokenStream>,
     /// Helpers `tokens` and `items` call.
     pub(crate) helpers: BTreeSet<Helper>,
+    /// Tags whose emitted components use the parent import.
+    pub(crate) parent_import_users: BTreeSet<String>,
     /// The `view!` and `rsx!` bodies behind the placeholders in `tokens`.
     pub(crate) bodies: Bodies,
 }
@@ -420,6 +421,11 @@ impl BackendOutput {
             items: self.items.into_iter().chain(other.items).collect(),
             helpers: self.helpers.into_iter().chain(other.helpers).collect(),
             bodies: self.bodies.merge(other.bodies),
+            parent_import_users: self
+                .parent_import_users
+                .into_iter()
+                .chain(other.parent_import_users)
+                .collect(),
         }
     }
 }
@@ -434,7 +440,7 @@ pub(crate) enum Children {
 }
 
 /// An attribute of an element and the field of the element struct it became.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 #[cfg_attr(
     not(feature = "dioxus"),
     expect(dead_code, reason = "only Dioxus reads every field of the shared attribute view")
@@ -474,25 +480,59 @@ pub(crate) struct ElementCode<'a> {
 
 /// Every element of the module being generated.
 #[derive(Debug)]
-#[cfg_attr(
-    not(any(feature = "leptos", feature = "dioxus")),
-    expect(dead_code, reason = "only client backends read the shared module view")
-)]
 pub(crate) struct ModuleCode<'a> {
+    /// Allocated parent type names, excluding reserved prelude names.
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    pub(crate) parent_types: BTreeSet<&'a str>,
     /// The elements, in module order.
+    #[cfg_attr(
+        not(any(feature = "leptos", feature = "dioxus")),
+        expect(dead_code, reason = "only client backends read the shared module view")
+    )]
     pub(crate) elements: &'a [ElementCode<'a>],
+    /// The tag enum used by Maud's script helpers, when generated.
+    #[cfg_attr(
+        not(feature = "maud"),
+        expect(dead_code, reason = "only Maud wraps the script helpers")
+    )]
+    pub(crate) tag: Option<&'a Ident>,
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl ModuleCode<'_> {
-    /// Whether a component of this module names a type or helper of the
-    /// parent module: only the kinds other than a flag or text do.
-    #[must_use]
-    pub(crate) fn uses_parent_types(&self) -> bool {
+    /// Renders components and records which of them import parent types or helpers.
+    pub(crate) fn components(
+        &self,
+        accepts: fn(&str) -> bool,
+        render: fn(&ElementCode<'_>) -> BackendOutput,
+    ) -> BackendOutput {
         self.elements
             .iter()
-            .flat_map(|code| &code.element.attributes)
-            .any(|a| !matches!(a.ty.kind.written(), Written::Flag | Written::Text))
+            .map(|code| self.component(code, accepts, render))
+            .fold(BackendOutput::default(), BackendOutput::merge)
+    }
+
+    fn component(
+        &self,
+        code: &ElementCode<'_>,
+        accepts: fn(&str) -> bool,
+        render: fn(&ElementCode<'_>) -> BackendOutput,
+    ) -> BackendOutput {
+        let fields: Vec<_> =
+            code.fields.iter().filter(|field| accepts(&field.attribute.name)).copied().collect();
+        let rendered = render(&ElementCode { fields: &fields, ..*code });
+        let imports = !rendered.helpers.is_empty()
+            || fields
+                .iter()
+                .flat_map(|field| crate::codegen::idents(field.ty.clone()))
+                .any(|name| self.parent_types.contains(name.as_str()));
+        BackendOutput {
+            parent_import_users: imports
+                .then(|| code.element.tag.to_string())
+                .into_iter()
+                .collect(),
+            ..rendered
+        }
     }
 }
 

@@ -368,35 +368,111 @@ pub(crate) const fn chmod(_: &Path, _: u32) -> io::Result<()> {
 /// Directories that hold no runtime file.
 const SKIPPED: &[&str] = &["node_modules", "test", "tests", "docs", "__tests__"];
 
-/// The files under `dir`, relative to it, without following symlinks or
-/// entering a directory of `SKIPPED` or `out`, the canonical directory the run
-/// writes into, which would otherwise be copied into itself.
-pub(crate) fn listed(dir: &Path, out: Option<&Path>) -> Result<Vec<PathBuf>, FileError> {
-    walk(dir, out).map(|files| {
-        files.iter().filter_map(|file| file.strip_prefix(dir).ok()).map(Path::to_path_buf).collect()
-    })
+/// Lists package files, including explicitly selected bundles in test or documentation folders.
+pub(crate) fn listed(
+    dir: &Path,
+    out: Option<&Path>,
+    selected: Option<&[PathBuf]>,
+) -> Result<Vec<PathBuf>, FileError> {
+    if selected.is_some()
+        && std::fs::symlink_metadata(dir)
+            .map_err(|error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) })?
+            .is_symlink()
+    {
+        return Ok(Vec::new());
+    }
+    let selected = selected.map(|paths| paths.iter().map(|p| dir.join(p)).collect::<Vec<_>>());
+    walk(dir, |entry| entry_files(entry, out, selected.as_deref()))
+        .map(|files| relative(dir, &files))
+}
+
+fn relative(dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    files.iter().filter_map(|file| file.strip_prefix(dir).ok()).map(Path::to_path_buf).collect()
+}
+
+/// Lists every published file under `dir`, including hidden files and source-excluded names.
+pub(crate) fn published(dir: &Path, out: &Path) -> Result<Vec<PathBuf>, FileError> {
+    if published_dir_exists(dir, out)? {
+        walk(dir, published_entry).map(|files| relative(dir, &files))
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// Checks the output path from its root down so even a dangling scope link is reported.
+fn published_dir_exists(dir: &Path, out: &Path) -> Result<bool, FileError> {
+    if dir != out
+        && let Some(parent) =
+            dir.parent().filter(|p| !p.as_os_str().is_empty() && p.starts_with(out))
+        && !published_dir_exists(parent, out)?
+    {
+        return Ok(false);
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_symlink() => Err(FileError::Symlink { link: dir.to_owned() }),
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => {
+            Err(FileError::Read { path: dir.to_owned(), cause: ErrorKind::NotADirectory.into() })
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) }),
+    }
+}
+
+fn published_entry(entry: &std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError> {
+    let path = entry.path();
+    let kind = entry
+        .file_type()
+        .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) })?;
+    if kind.is_dir() {
+        walk(&path, published_entry)
+    } else if kind.is_file() {
+        Ok(vec![path])
+    } else if kind.is_symlink() {
+        Err(FileError::Symlink { link: path })
+    } else {
+        Err(FileError::Read { path, cause: ErrorKind::InvalidData.into() })
+    }
 }
 
 /// The files under `dir`, each with `dir` in front.
-fn walk(dir: &Path, out: Option<&Path>) -> Result<Vec<PathBuf>, FileError> {
+fn walk(
+    dir: &Path,
+    files: impl Fn(&std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError>,
+) -> Result<Vec<PathBuf>, FileError> {
     let unreadable =
         |error: io::Error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) };
     std::fs::read_dir(dir)
         .map_err(unreadable)?
-        .map(|entry| entry.map_err(unreadable).and_then(|entry| entry_files(&entry, out)))
+        .map(|entry| entry.map_err(unreadable).and_then(|entry| files(&entry)))
         .collect::<Result<Vec<_>, _>>()
         .map(|found| found.concat())
 }
 
 /// The files of one directory `entry`: itself, or those under it.
-fn entry_files(entry: &std::fs::DirEntry, out: Option<&Path>) -> Result<Vec<PathBuf>, FileError> {
+fn entry_files(
+    entry: &std::fs::DirEntry,
+    out: Option<&Path>,
+    selected: Option<&[PathBuf]>,
+) -> Result<Vec<PathBuf>, FileError> {
     let path = entry.path();
-    let kind = entry.file_type().ok();
-    let skipped = entry.file_name().to_str().is_some_and(|name| SKIPPED.contains(&name))
-        || out.is_some_and(|out| std::fs::canonicalize(&path).is_ok_and(|real| real == out));
-    if kind.is_some_and(|kind| kind.is_dir()) && !skipped {
-        walk(&path, out)
-    } else if kind.is_some_and(|kind| kind.is_file()) {
+    if selected.is_some_and(|files| !files.iter().any(|file| file.starts_with(&path))) {
+        return Ok(Vec::new());
+    }
+    let kind = entry
+        .file_type()
+        .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) })?;
+    let name = entry.file_name();
+    let skipped = match selected {
+        Some(files) => name.eq_ignore_ascii_case("node_modules") || files.contains(&path),
+        None => name.to_str().is_some_and(|name| SKIPPED.contains(&name)),
+    };
+    if kind.is_dir()
+        && !skipped
+        && !out.is_some_and(|out| std::fs::canonicalize(&path).is_ok_and(|real| real == out))
+    {
+        walk(&path, |child| entry_files(child, out, selected))
+    } else if kind.is_file() && selected.is_none_or(|files| files.contains(&path)) {
         Ok(vec![path])
     } else {
         Ok(Vec::new())
@@ -554,6 +630,110 @@ mod tests {
     use std::io::Write as _;
 
     use super::*;
+
+    #[test]
+    fn bundle_listing_enters_only_selected_documentation_and_test_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let bundle = PathBuf::from("docs/tests/ui.min.js");
+        let map = PathBuf::from("docs/tests/ui.min.js.map");
+        let nested = PathBuf::from("docs/node_modules/other/ui.min.js");
+        std::fs::create_dir_all(dir.join("docs/tests")).unwrap();
+        std::fs::create_dir_all(dir.join("docs/node_modules/other")).unwrap();
+        std::fs::write(dir.join(&bundle), []).unwrap();
+        std::fs::write(dir.join(&map), []).unwrap();
+        std::fs::write(dir.join(&nested), []).unwrap();
+        assert_eq!(listed(dir, None, None).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(
+            listed(dir, None, Some(&[bundle.clone(), nested])).unwrap(),
+            core::slice::from_ref(&bundle)
+        );
+        let selected = [bundle, map];
+        let found: std::collections::BTreeSet<_> =
+            listed(dir, None, Some(&selected)).unwrap().into_iter().collect();
+        assert_eq!(found, selected.into_iter().collect());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bundle_listing_skips_linked_files_directories_and_package_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let outside = tempfile::tempdir().unwrap();
+        let bundle = PathBuf::from("ui.min.js");
+        std::fs::write(outside.path().join(&bundle), []).unwrap();
+        std::os::unix::fs::symlink(outside.path().join(&bundle), dir.join(&bundle)).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.join("docs")).unwrap();
+        let selected = [bundle.clone(), Path::new("docs").join(&bundle)];
+        assert_eq!(listed(dir, None, Some(&selected)).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(
+            listed(&dir.join("docs"), None, Some(&[bundle])).unwrap(),
+            Vec::<PathBuf>::new()
+        );
+    }
+
+    #[test]
+    fn published_lists_hidden_files_and_source_exclusions_relative_to_the_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("pkg@1");
+        assert_eq!(published(&dir, temp.path()).unwrap(), Vec::<PathBuf>::new());
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/.stale"), []).unwrap();
+        assert_eq!(published(&dir, temp.path()).unwrap(), [PathBuf::from("docs/.stale")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn published_preserves_the_read_error_of_an_inaccessible_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("private");
+        std::fs::create_dir(&path).unwrap();
+        chmod(&path, 0).unwrap();
+        // A privileged process may still have access.
+        let expected = std::fs::read_dir(&path)
+            .map(|_| Vec::new())
+            .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) });
+        let files = published(temp.path(), temp.path());
+        chmod(&path, 0o700).unwrap();
+        assert_eq!(files, expected);
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::root("vendor")]
+    #[case::scope("vendor/@scope")]
+    #[case::package("vendor/@scope/pkg@1")]
+    #[case::nested("vendor/@scope/pkg@1/sub")]
+    fn published_refuses_a_directory_link(#[case] link: &str) {
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join(link);
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        let out = temp.path().join("vendor");
+        assert_eq!(published(&out.join("@scope/pkg@1"), &out), Err(FileError::Symlink { link }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn published_refuses_a_dangling_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join("bundle.min.js");
+        std::os::unix::fs::symlink("missing", &link).unwrap();
+        assert_eq!(published(temp.path(), temp.path()), Err(FileError::Symlink { link }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn published_refuses_a_socket() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("socket");
+        let _socket = std::os::unix::net::UnixDatagram::bind(&path).unwrap();
+        assert_eq!(
+            published(temp.path(), temp.path()),
+            Err(FileError::Read { path, cause: ErrorKind::InvalidData.into() })
+        );
+    }
 
     /// A package tarball whose `integrity` is the sha512 of its bytes.
     const TINY: &[u8] = include_bytes!("../tests/fixtures/tiny-1.0.0.tgz");

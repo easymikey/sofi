@@ -1,45 +1,56 @@
 # Regenerate from build.rs
 
-Goal: let cargo regenerate the code on every build instead of committing it.
+Goal: use one `sofi.toml` to generate the same Rust module with `sofi gen` or a Cargo build script.
 
-covers: `sofi init --build-rs`, `sofi::maud::build`, `OUT_DIR`
+covers: `sofi::build`, `sofi gen`, `OUT_DIR`, `sofi init --build-rs`
 
-## Before you start
+## Configure the library
 
-The library is in `sofi.toml` and its packages are in the cache (`sofi fetch` on a fresh checkout). The examples use the maud backend; the other backends have the same `build` function under `sofi::html`, `sofi::dioxus` and `sofi::leptos`.
+Use Rust 1.100 or later. From the directory containing your package's `Cargo.toml`, add the local library whose `package.json` declares its custom elements manifest.
 
-## Steps
+```sh
+sofi add ../ui-kit --backend maud --output src/ui.rs
+```
 
-1. Run `sofi init` with `--build-rs`:
+For a registry library, give `sofi add` the package name and version range instead. For example, this command configures Shoelace with the same backend and output path.
 
-   ```sh
-   sofi init ../ui-kit --backend maud --build-rs
-   ```
+```sh
+sofi add '@shoelace-style/shoelace@^2' --registry https://registry.npmjs.org/ --backend maud --output src/ui.rs
+```
 
-   The `sofi.toml` entry has no `output`, so `sofi gen` skips it. When the project has no `build.rs`, sofi writes one; otherwise it prints the lines to add. For a registry library, the path points at the pinned version in the cache.
+Commit `sofi.toml` with its pins and any registry routing in `.npmrc`. On a fresh checkout, run `sofi fetch` to populate the cache. Both generation paths read local library folders and the pinned packages in the cache without requiring `node_modules`.
 
-   ```rust
-   fn main() -> Result<(), sofi::Errors> {
-       sofi::maud::build("../ui-kit/dist/custom-elements.json")
-   }
-   ```
+## Generate during the Cargo build
 
-2. Add `sofi` under `[build-dependencies]` in `Cargo.toml`, with only the backend you use, as `sofi init` prints it:
+Add Maud to your application's dependencies and give the `sofi-cli` build dependency the name `sofi` in `Cargo.toml`.
 
-   ```toml
-   [build-dependencies]
-   sofi = { version = "0.1.0", features = ["maud"] }
-   ```
+```toml
+[dependencies]
+maud = "0.27"
 
-3. Include the generated file, which the build script writes to `$OUT_DIR/elements.rs`:
+[build-dependencies]
+sofi = { package = "sofi-cli", version = "0.1" }
+```
 
-   ```rust
-   mod ui_kit {
-       #![allow(dead_code)]
-       include!(concat!(env!("OUT_DIR"), "/elements.rs"));
-   }
-   ```
+Create `build.rs` beside `Cargo.toml`.
 
-## Check
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    sofi::build()?;
+    Ok(())
+}
+```
 
-`cargo build` succeeds. The build script prints `cargo::rerun-if-changed` for the manifest and the `package.json` and `.d.ts` files it read, so cargo reruns it when the library changes. It also watches the cache directory of a pinned package the cache lacks and the file a specifier that led nowhere would lead to, so it reruns after `sofi fetch` and when a missing `.d.ts` appears.
+With this configuration, `sofi gen` writes `src/ui.rs` relative to `sofi.toml`. The build script resolves the same output path under Cargo's `OUT_DIR`. Include that file in your crate.
+
+```rust
+mod ui {
+    include!(concat!(env!("OUT_DIR"), "/src/ui.rs"));
+}
+```
+
+Run `cargo build` to generate and compile the module. Cargo reruns the script when the configuration, manifest or local type inputs change.
+
+## Generate directly from a local manifest
+
+For a local library, `sofi init ../ui-kit --backend maud --build-rs` writes a build script that calls `sofi::maud::build`. If a script already exists, the command prints the lines to add. Follow its printed build-dependency and include instructions for `$OUT_DIR/elements.rs`. The resulting entry has no `output`, so `sofi gen` skips it. For registry packages, use the shared configuration above because `--build-rs` accepts only local library folders.

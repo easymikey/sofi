@@ -105,22 +105,27 @@ impl backend::Generator for Maud {
         }
     }
 
-    fn module_items(&self, _module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
+    fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
         backend::BackendOutput {
-            tokens: quote! {
-                /// [`script_tags`] as maud markup.
-                #[must_use]
-                pub fn script_tags_markup(tags: &[Tag]) -> maud::Markup {
-                    maud::PreEscaped(script_tags(tags))
-                }
-
-                /// [`import_map`] as maud markup.
-                #[must_use]
-                pub fn import_map_markup() -> maud::Markup {
-                    maud::PreEscaped(import_map())
-                }
-            },
+            tokens: module.tag.map(script_markup).unwrap_or_default(),
             ..backend::BackendOutput::default()
+        }
+    }
+}
+
+/// Maud markup for a page that registers tags through import maps.
+fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+    quote! {
+        /// [`script_tags`] as maud markup.
+        #[must_use]
+        pub fn script_tags_markup(tags: &[#tag]) -> maud::Markup {
+            maud::PreEscaped(script_tags(tags))
+        }
+
+        /// [`import_map`] as maud markup.
+        #[must_use]
+        pub fn import_map_markup() -> maud::Markup {
+            maud::PreEscaped(import_map())
         }
     }
 }

@@ -68,7 +68,7 @@ pub use plan::placement::Codegen;
 pub use plan::reconcile::{Reconciled, reconcile};
 pub use sofi_types::{
     codegen::{
-        CodegenOutput, Diagnostic, GlobProblem, Input, Member, RenameProblem, RenameRule,
+        CodegenOutput, Diagnostic, GlobProblem, Input, Loader, Member, RenameProblem, RenameRule,
         RuleError, TagGlob, Unsupported,
     },
     element::{InvalidTagName, TagName},

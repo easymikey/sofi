@@ -366,24 +366,28 @@ fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Respons
     }
 }
 
-/// The directory `cli` writes the files of a listed folder into, as it is now.
-fn out_dir(cli: &Cli) -> Option<PathBuf> {
+/// The directory `cli` writes the files of a listed folder into.
+fn out_dir(cli: &Cli) -> Option<&Path> {
     let Subcommand::Vendor(vendor) = &cli.command else {
         return None;
     };
-    std::fs::canonicalize(&vendor.dir).ok()
+    Some(&vendor.dir)
 }
 
 /// Where `dir` is and the files under it; a folder never lists the directory
 /// `cli` writes into. The plan asks for a package of the cache by its folder.
 fn listed(dir: &Dir, cli: &Cli) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
-    match dir {
-        Dir::Folder(path) => {
-            let out = out_dir(cli);
-            shell::listed(path, out.as_deref()).map(|files| (path.clone(), files))
+    let (path, selected) = match dir {
+        Dir::Folder(path) => (path, None),
+        Dir::Bundle { root, files } => (root, Some(files.as_slice())),
+        Dir::Published(path) => {
+            return shell::published(path, out_dir(cli).unwrap_or(path))
+                .map(|files| (path.clone(), files));
         }
-        Dir::Cached(id) => Err(file::Error::Uncached(id.clone())),
-    }
+        Dir::Cached(id) => return Err(file::Error::Uncached(id.clone())),
+    };
+    let out = out_dir(cli).and_then(|out| std::fs::canonicalize(out).ok());
+    shell::listed(path, out.as_deref(), selected).map(|files| (path.clone(), files))
 }
 
 /// A line of progress, for stderr.

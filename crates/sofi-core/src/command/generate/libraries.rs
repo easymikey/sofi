@@ -200,6 +200,7 @@ impl Generate {
             && self.except.is_empty()
             && self.rename.is_empty()
             && self.strip_prefix.is_none()
+            && self.loader.is_none()
             && self.layout.is_none()
             && self.backend.is_none()
     }
@@ -616,7 +617,7 @@ mod tests {
     use super::*;
     use crate::{
         cli::{failed, reported, requested, run, sofi_toml_only},
-        codegen::{Backend, Diagnostic},
+        codegen::{Backend, Diagnostic, Loader},
         event::Verbosity,
         exchange::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Request, Responses},
         package_name::PackageName,
@@ -636,6 +637,7 @@ mod tests {
             output: None,
             backend: None,
             layout: None,
+            loader: None,
             print_features,
             types: None,
             only: Vec::new(),
@@ -675,6 +677,7 @@ mod tests {
                 types: None,
                 backend: Backend::Html,
                 layout: Layout::File,
+                loader: Loader::ImportMap,
                 only: Vec::new(),
                 except: Vec::new(),
                 rename: Vec::new(),
@@ -712,7 +715,7 @@ mod tests {
     }
 
     const REGISTRY: &str = "[dependencies]
-lit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\" }
+lit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", loader = \"bundle\" }
 
 [pins]
 lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }
@@ -783,8 +786,14 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
 
         let lit = job("lit", LIT_DIR, "./cem.json", "app/lit.rs")?;
-        let expected =
-            Library { settings: CodegenSettings { backend: Backend::Maud, ..lit.settings }, ..lit };
+        let expected = Library {
+            settings: CodegenSettings {
+                backend: Backend::Maud,
+                loader: Loader::Bundle,
+                ..lit.settings
+            },
+            ..lit
+        };
         assert_eq!(jobs(&answers)?, [format!("{expected:?}")]);
         Ok(())
     }
