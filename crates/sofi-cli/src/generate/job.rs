@@ -118,19 +118,24 @@ impl Target {
         }
     }
 
-    /// `elements`, generated from `manifest`, at the place of this target;
-    /// `module` names the file of a manifest in a directory of files.
+    /// The path of one placement relative to this target's root.
+    fn path(&self, manifest: &Path, module: &impl Fn(&Path) -> String) -> PathBuf {
+        match self {
+            Self::File { name, .. } => name.clone(),
+            Self::Each { .. } => PathBuf::from(format!("{}.rs", module(manifest))),
+            Self::Dir { dir, .. } => dir.clone(),
+        }
+    }
+
     fn place<B: Backend + Default + 'static>(
         &self,
-        manifest: &Path,
+        path: PathBuf,
         elements: Elements<B>,
-        module: &impl Fn(&Path) -> String,
     ) -> Codegen {
         match self {
-            Self::File { name, .. } => Codegen::file(name, elements),
-            Self::Each { .. } => Codegen::file(format!("{}.rs", module(manifest)), elements),
-            Self::Dir { dir, split: Split::Modules, .. } => Codegen::modules(dir, elements),
-            Self::Dir { dir, split: Split::Features, .. } => Codegen::features(dir, elements),
+            Self::File { .. } | Self::Each { .. } => Codegen::file(path, elements),
+            Self::Dir { split: Split::Modules, .. } => Codegen::modules(path, elements),
+            Self::Dir { split: Split::Features, .. } => Codegen::features(path, elements),
         }
     }
 }
@@ -218,16 +223,23 @@ impl Job {
     /// Where every manifest of the job lands, as a plan; `module` names the
     /// file of a manifest in a directory of files.
     pub(crate) fn plan(&self, module: impl Fn(&Path) -> String) -> Codegen {
-        self.manifests.iter().map(|manifest| self.plan_of(manifest, &module)).collect()
+        self.plan_at(Path::new(""), module)
     }
 
-    /// Where `manifest` lands, as a plan.
-    pub(crate) fn plan_of(&self, manifest: &Path, module: &impl Fn(&Path) -> String) -> Codegen {
+    /// Places the job under `root` relative to the output directory of the plan.
+    pub(crate) fn plan_at(&self, root: &Path, module: impl Fn(&Path) -> String) -> Codegen {
+        self.manifests
+            .iter()
+            .map(|manifest| self.plan_of(root.join(self.target.path(manifest, &module)), manifest))
+            .collect()
+    }
+
+    fn plan_of(&self, path: PathBuf, manifest: &Path) -> Codegen {
         match self.settings.backend {
-            codegen::Backend::Html => self.place::<sofi::Html>(manifest, module),
-            codegen::Backend::Maud => self.place::<sofi::maud::Maud>(manifest, module),
-            codegen::Backend::Dioxus => self.place::<sofi::dioxus::Dioxus>(manifest, module),
-            codegen::Backend::Leptos => self.place::<sofi::leptos::Leptos>(manifest, module),
+            codegen::Backend::Html => self.place::<sofi::Html>(path, manifest),
+            codegen::Backend::Maud => self.place::<sofi::maud::Maud>(path, manifest),
+            codegen::Backend::Dioxus => self.place::<sofi::dioxus::Dioxus>(path, manifest),
+            codegen::Backend::Leptos => self.place::<sofi::leptos::Leptos>(path, manifest),
         }
     }
 
@@ -252,13 +264,9 @@ impl Job {
         elements.rename(settings.rename.iter().cloned())
     }
 
-    fn place<B: Backend + Default + 'static>(
-        &self,
-        manifest: &Path,
-        module: &impl Fn(&Path) -> String,
-    ) -> Codegen {
+    fn place<B: Backend + Default + 'static>(&self, path: PathBuf, manifest: &Path) -> Codegen {
         let elements = self.described(Elements::<B>::new(manifest));
-        self.target.place(manifest, elements, module)
+        self.target.place(path, elements)
     }
 }
 

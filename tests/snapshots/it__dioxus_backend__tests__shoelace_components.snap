@@ -61,15 +61,16 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
     }
     /// Sets the JS properties of the mounted element that have a value
     /// other than the one last set (`Object.is`).
-    fn set_properties(
+    fn set_properties<const N: usize>(
         sent: &std::cell::RefCell<SentProperties>,
-        properties: &[(&str, Option<wasm_bindgen::JsValue>)],
+        properties: &impl Fn() -> [(&'static str, Option<wasm_bindgen::JsValue>); N],
     ) {
         let mut sent = sent.borrow_mut();
         let SentProperties { element, values } = &mut *sent;
         let Some(element) = element else {
             return;
         };
+        let properties = properties();
         values.resize(properties.len(), wasm_bindgen::JsValue::UNDEFINED);
         for ((name, value), last) in properties.iter().zip(values.iter_mut()) {
             let Some(value) = value else {
@@ -84,6 +85,26 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                 value,
             );
             last.clone_from(value);
+        }
+    }
+    fn changed_value(
+        event: &web_sys::Event,
+        current: &wasm_bindgen::JsValue,
+    ) -> Option<wasm_bindgen::JsValue> {
+        let host = event.current_target()?;
+        let value = js_sys::Reflect::get(
+                &host,
+                &wasm_bindgen::JsValue::from_str("value"),
+            )
+            .ok()?;
+        (!js_sys::Object::is(&value, current)).then_some(value)
+    }
+    fn write_value(host: &web_sys::Element, value: &wasm_bindgen::JsValue) {
+        let key = wasm_bindgen::JsValue::from_str("value");
+        if js_sys::Reflect::get(host, &key)
+            .is_ok_and(|old| !js_sys::Object::is(&old, value))
+        {
+            let _ = js_sys::Reflect::set(host, &key, value);
         }
     }
     #[component]
@@ -114,13 +135,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_hide: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-hide`.
         on_sl_after_hide: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlAlertRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("base", base.clone().map(wasm_bindgen::JsValue::from)),
             (
                 "countdownElement",
@@ -141,6 +164,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         listen(&sofi_listeners, sofi_element, "sl-after-show", on_sl_after_show);
                         listen(&sofi_listeners, sofi_element, "sl-hide", on_sl_hide);
                         listen(&sofi_listeners, sofi_element, "sl-after-hide", on_sl_after_hide);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlAlertRef::from(sofi_element.clone()));
                     }
                 },
                 "open": open.filter(|on| *on).map(|_| ""),
@@ -197,12 +224,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlAnimatedImageRef>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("animatedImage", animated_image.clone().map(wasm_bindgen::JsValue::from)),
             ("frozenFrame", frozen_frame.clone().map(wasm_bindgen::JsValue::from)),
             ("isLoaded", is_loaded.clone().map(wasm_bindgen::JsValue::from)),
@@ -219,6 +248,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-load", on_sl_load);
                         listen(&sofi_listeners, sofi_element, "sl-error", on_sl_error);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlAnimatedImageRef::from(sofi_element.clone()));
                     }
                 },
                 "src": src,
@@ -284,13 +317,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_finish: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-start`.
         on_sl_start: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlAnimationRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             ("keyframes", keyframes.clone().map(wasm_bindgen::JsValue::from)),
             ("currentTime", current_time.clone().map(wasm_bindgen::JsValue::from)),
@@ -308,6 +343,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         listen(&sofi_listeners, sofi_element, "sl-cancel", on_sl_cancel);
                         listen(&sofi_listeners, sofi_element, "sl-finish", on_sl_finish);
                         listen(&sofi_listeners, sofi_element, "sl-start", on_sl_start);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlAnimationRef::from(sofi_element.clone()));
                     }
                 },
                 "name": name,
@@ -344,6 +383,8 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         icon_markup: Option<Element>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlAvatarRef>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         rsx! {
@@ -351,6 +392,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                 onmounted: move |sofi_event: MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         listen(&sofi_listeners, sofi_element, "sl-error", on_sl_error);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlAvatarRef::from(sofi_element.clone()));
                     }
                 },
                 "image": image,
@@ -384,10 +429,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlBadgeRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-badge {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlBadgeRef::from(sofi_element.clone()));
+                    }
+                },
                 "variant": variant.as_ref().map(|value| value.as_str().to_owned()),
                 "pill": pill.filter(|on| *on).map(|_| ""),
                 "pulse": pulse.filter(|on| *on).map(|_| ""),
@@ -412,12 +467,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
         /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         separator_markup: Option<Element>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlBreadcrumbRef>>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             ("separatorSlot", separator_slot.clone().map(wasm_bindgen::JsValue::from)),
         ];
@@ -431,6 +488,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlBreadcrumbRef::from(sofi_element.clone()));
                     }
                 },
                 "label": label,
@@ -502,13 +563,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_focus: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlButtonRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("button", button.clone().map(wasm_bindgen::JsValue::from)),
             ("invalid", invalid.clone().map(wasm_bindgen::JsValue::from)),
         ];
@@ -525,6 +588,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlButtonRef::from(sofi_element.clone()));
                     }
                 },
                 "title": title,
@@ -610,12 +677,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
         /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         separator_markup: Option<Element>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlBreadcrumbItemRef>>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
@@ -628,6 +697,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlBreadcrumbItemRef::from(sofi_element.clone()));
                     }
                 },
                 "href": href,
@@ -690,12 +763,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `disableRole`.
         disable_role: Option<bool>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlButtonGroupRef>>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             ("disableRole", disable_role.clone().map(wasm_bindgen::JsValue::from)),
         ];
@@ -709,6 +784,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlButtonGroupRef::from(sofi_element.clone()));
                     }
                 },
                 "label": label,
@@ -740,10 +819,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// An optional image to render at the start of the card.
         /// Wraps the content in a `<span slot="image" style="display:contents">`.
         image_markup: Option<Element>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlCardRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-card {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlCardRef::from(sofi_element.clone()));
+                    }
+                },
                 slot: slot,
                 {children}
                 if let Some(content) = header {
@@ -829,13 +918,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         previous_icon_markup: Option<Element>,
         /// Called on `sl-slide-change`.
         on_sl_slide_change: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlCarouselRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             (
                 "scrollContainer",
                 scroll_container.clone().map(wasm_bindgen::JsValue::from),
@@ -859,6 +950,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         };
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-slide-change", on_sl_slide_change);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlCarouselRef::from(sofi_element.clone()));
                     }
                 },
                 "loop": r#loop.filter(|on| *on).map(|_| ""),
@@ -908,10 +1003,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlCarouselItemRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-carousel-item {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlCarouselItemRef::from(sofi_element.clone()));
+                    }
+                },
                 slot: slot,
                 {children}
             }
@@ -952,17 +1057,43 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_input: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlCheckboxRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<String>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("input", input.clone().map(wasm_bindgen::JsValue::from)),
             ("defaultChecked", default_checked.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_string())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-checkbox {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -972,11 +1103,24 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlCheckboxRef::from(sofi_element.clone()));
                     }
                 },
                 "title": title,
@@ -1055,12 +1199,16 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_input: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlColorPickerRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<String>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("base", base.clone().map(wasm_bindgen::JsValue::from)),
             ("input", input.clone().map(wasm_bindgen::JsValue::from)),
             ("dropdown", dropdown.clone().map(wasm_bindgen::JsValue::from)),
@@ -1069,6 +1217,28 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
             ("defaultValue", default_value.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_string())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-color-picker {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -1078,11 +1248,24 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlColorPickerRef::from(sofi_element.clone()));
                     }
                 },
                 "value": value,
@@ -1174,12 +1357,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_copy: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlCopyButtonRef>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("copyIcon", copy_icon.clone().map(wasm_bindgen::JsValue::from)),
             ("successIcon", success_icon.clone().map(wasm_bindgen::JsValue::from)),
             ("errorIcon", error_icon.clone().map(wasm_bindgen::JsValue::from)),
@@ -1199,6 +1384,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-copy", on_sl_copy);
                         listen(&sofi_listeners, sofi_element, "sl-error", on_sl_error);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlCopyButtonRef::from(sofi_element.clone()));
                     }
                 },
                 "value": value,
@@ -1300,13 +1489,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_hide: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-hide`.
         on_sl_after_hide: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlDetailsRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("details", details.clone().map(wasm_bindgen::JsValue::from)),
             ("header", header.clone().map(wasm_bindgen::JsValue::from)),
             ("body", body.clone().map(wasm_bindgen::JsValue::from)),
@@ -1333,6 +1524,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         listen(&sofi_listeners, sofi_element, "sl-after-show", on_sl_after_show);
                         listen(&sofi_listeners, sofi_element, "sl-hide", on_sl_hide);
                         listen(&sofi_listeners, sofi_element, "sl-after-hide", on_sl_after_hide);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlDetailsRef::from(sofi_element.clone()));
                     }
                 },
                 "open": open.filter(|on| *on).map(|_| ""),
@@ -1431,13 +1626,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_initial_focus: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-request-close`.
         on_sl_request_close: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlDialogRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("modal", modal.clone().map(wasm_bindgen::JsValue::from)),
             ("dialog", dialog.clone().map(wasm_bindgen::JsValue::from)),
             ("panel", panel.clone().map(wasm_bindgen::JsValue::from)),
@@ -1469,6 +1666,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             "sl-request-close",
                             on_sl_request_close,
                         );
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlDialogRef::from(sofi_element.clone()));
                     }
                 },
                 "open": open.filter(|on| *on).map(|_| ""),
@@ -1527,10 +1728,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlDividerRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-divider {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlDividerRef::from(sofi_element.clone()));
+                    }
+                },
                 "vertical": vertical.filter(|on| *on).map(|_| ""),
                 slot: slot,
                 {children}
@@ -1585,13 +1796,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_initial_focus: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-request-close`.
         on_sl_request_close: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlDrawerRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("modal", modal.clone().map(wasm_bindgen::JsValue::from)),
             ("drawer", drawer.clone().map(wasm_bindgen::JsValue::from)),
             ("panel", panel.clone().map(wasm_bindgen::JsValue::from)),
@@ -1623,6 +1836,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             "sl-request-close",
                             on_sl_request_close,
                         );
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlDrawerRef::from(sofi_element.clone()));
                     }
                 },
                 "open": open.filter(|on| *on).map(|_| ""),
@@ -1712,13 +1929,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_hide: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-hide`.
         on_sl_after_hide: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlDropdownRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("popup", popup.clone().map(wasm_bindgen::JsValue::from)),
             ("trigger", trigger.clone().map(wasm_bindgen::JsValue::from)),
             ("panel", panel.clone().map(wasm_bindgen::JsValue::from)),
@@ -1741,6 +1960,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         listen(&sofi_listeners, sofi_element, "sl-after-show", on_sl_after_show);
                         listen(&sofi_listeners, sofi_element, "sl-hide", on_sl_hide);
                         listen(&sofi_listeners, sofi_element, "sl-after-hide", on_sl_after_hide);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlDropdownRef::from(sofi_element.clone()));
                     }
                 },
                 "open": open.filter(|on| *on).map(|_| ""),
@@ -1778,10 +2001,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlFormatBytesRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-format-bytes {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlFormatBytesRef::from(sofi_element.clone()));
+                    }
+                },
                 "value": value.map(js_number),
                 "unit": unit.as_ref().map(|value| value.as_str().to_owned()),
                 "display": display.as_ref().map(|value| value.as_str().to_owned()),
@@ -1807,10 +2040,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlFormatDateRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-format-date {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlFormatDateRef::from(sofi_element.clone()));
+                    }
+                },
                 "date": date,
                 "weekday": weekday.as_ref().map(|value| value.as_str().to_owned()),
                 "era": era.as_ref().map(|value| value.as_str().to_owned()),
@@ -1843,10 +2086,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlFormatNumberRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-format-number {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlFormatNumberRef::from(sofi_element.clone()));
+                    }
+                },
                 "value": value.map(js_number),
                 "type": r#type.as_ref().map(|value| value.as_str().to_owned()),
                 "no-grouping": no_grouping.filter(|on| *on).map(|_| ""),
@@ -1875,6 +2128,8 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlIconRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
@@ -1884,6 +2139,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         listen(&sofi_listeners, sofi_element, "sl-load", on_sl_load);
                         listen(&sofi_listeners, sofi_element, "sl-error", on_sl_error);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlIconRef::from(sofi_element.clone()));
                     }
                 },
                 "name": name,
@@ -1907,6 +2166,8 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_load: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-error`.
         on_sl_error: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlIncludeRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
@@ -1916,6 +2177,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         listen(&sofi_listeners, sofi_element, "sl-load", on_sl_load);
                         listen(&sofi_listeners, sofi_element, "sl-error", on_sl_error);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlIncludeRef::from(sofi_element.clone()));
                     }
                 },
                 "src": src,
@@ -1945,13 +2210,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-focus`.
         on_sl_focus: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlIconButtonRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("button", button.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
@@ -1966,6 +2233,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlIconButtonRef::from(sofi_element.clone()));
                     }
                 },
                 "name": name,
@@ -2011,12 +2282,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         handle_slot_markup: Option<Element>,
         /// Called on `sl-change`.
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlImageComparerRef>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("base", base.clone().map(wasm_bindgen::JsValue::from)),
             ("handle", handle.clone().map(wasm_bindgen::JsValue::from)),
         ];
@@ -2031,6 +2304,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         };
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlImageComparerRef::from(sofi_element.clone()));
                     }
                 },
                 "position": position.map(js_number),
@@ -2178,18 +2455,44 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_input: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlInputRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<String>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("input", input.clone().map(wasm_bindgen::JsValue::from)),
             ("defaultValue", default_value.clone().map(wasm_bindgen::JsValue::from)),
             ("valueAsDate", value_as_date.clone().map(wasm_bindgen::JsValue::from)),
             ("valueAsNumber", value_as_number.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_string())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-input {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -2199,12 +2502,25 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-clear", on_sl_clear);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlInputRef::from(sofi_element.clone()));
                     }
                 },
                 "title": title,
@@ -2349,13 +2665,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         default_slot: Option<wasm_bindgen::JsValue>,
         /// Called on `sl-select`.
         on_sl_select: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlMenuRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
@@ -2369,6 +2687,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         };
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-select", on_sl_select);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlMenuRef::from(sofi_element.clone()));
                     }
                 },
                 slot: slot,
@@ -2381,10 +2703,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlMenuLabelRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-menu-label {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlMenuLabelRef::from(sofi_element.clone()));
+                    }
+                },
                 slot: slot,
                 {children}
             }
@@ -2403,6 +2735,8 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         slot: Option<String>,
         /// Called on `sl-mutation`.
         on_sl_mutation: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlMutationObserverRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
@@ -2411,6 +2745,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                 onmounted: move |sofi_event: MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         listen(&sofi_listeners, sofi_element, "sl-mutation", on_sl_mutation);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlMutationObserverRef::from(sofi_element.clone()));
                     }
                 },
                 "attr": attr,
@@ -2456,12 +2794,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Used to denote a nested menu.
         /// Wraps the content in a `<span slot="submenu" style="display:contents">`.
         submenu_markup: Option<Element>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlMenuItemRef>>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             ("menuItem", menu_item.clone().map(wasm_bindgen::JsValue::from)),
         ];
@@ -2475,6 +2815,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlMenuItemRef::from(sofi_element.clone()));
                     }
                 },
                 "type": r#type.as_ref().map(|value| value.as_str().to_owned()),
@@ -2556,12 +2900,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Used to append an icon or similar element to the menu item.
         /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         suffix_markup: Option<Element>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlOptionRef>>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             ("current", current.clone().map(wasm_bindgen::JsValue::from)),
             ("selected", selected.clone().map(wasm_bindgen::JsValue::from)),
@@ -2577,6 +2923,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlOptionRef::from(sofi_element.clone()));
                     }
                 },
                 "value": value,
@@ -2651,13 +3001,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         anchor_slot_markup: Option<Element>,
         /// Called on `sl-reposition`.
         on_sl_reposition: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlPopupRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("popup", popup.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
@@ -2671,6 +3023,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         };
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-reposition", on_sl_reposition);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlPopupRef::from(sofi_element.clone()));
                     }
                 },
                 "anchor": anchor,
@@ -2722,10 +3078,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlProgressBarRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-progress-bar {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlProgressBarRef::from(sofi_element.clone()));
+                    }
+                },
                 "value": value.map(js_number),
                 "indeterminate": indeterminate.filter(|on| *on).map(|_| ""),
                 "label": label,
@@ -2745,12 +3111,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         indicator: Option<wasm_bindgen::JsValue>,
         /// Sets the JS property `indicatorOffset`.
         indicator_offset: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlProgressRingRef>>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("indicator", indicator.clone().map(wasm_bindgen::JsValue::from)),
             (
                 "indicatorOffset",
@@ -2767,6 +3135,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlProgressRingRef::from(sofi_element.clone()));
                     }
                 },
                 "value": value.map(js_number),
@@ -2790,13 +3162,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-focus`.
         on_sl_focus: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlRadioRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("checked", checked.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
@@ -2811,6 +3185,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlRadioRef::from(sofi_element.clone()));
                     }
                 },
                 "value": value,
@@ -2835,12 +3213,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         slot: Option<String>,
         /// Sets the JS property `canvas`.
         canvas: Option<wasm_bindgen::JsValue>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlQrCodeRef>>,
         children: Element,
     ) -> Element {
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("canvas", canvas.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
@@ -2853,6 +3233,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlQrCodeRef::from(sofi_element.clone()));
                     }
                 },
                 "value": value,
@@ -2896,13 +3280,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_blur: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-focus`.
         on_sl_focus: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlRadioButtonRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("input", input.clone().map(wasm_bindgen::JsValue::from)),
             ("hiddenInput", hidden_input.clone().map(wasm_bindgen::JsValue::from)),
         ];
@@ -2918,6 +3304,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlRadioButtonRef::from(sofi_element.clone()));
                     }
                 },
                 "value": value,
@@ -2993,13 +3383,17 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_input: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlRadioGroupRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<String>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             (
                 "validationInput",
@@ -3008,6 +3402,28 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
             ("defaultValue", default_value.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_string())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-radio-group {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -3017,9 +3433,22 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlRadioGroupRef::from(sofi_element.clone()));
                     }
                 },
                 "label": label,
@@ -3108,12 +3537,16 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_input: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlRangeRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<f64>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("input", input.clone().map(wasm_bindgen::JsValue::from)),
             ("output", output.clone().map(wasm_bindgen::JsValue::from)),
             (
@@ -3123,6 +3556,28 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
             ("defaultValue", default_value.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_f64())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-range {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -3132,11 +3587,24 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlRangeRef::from(sofi_element.clone()));
                     }
                 },
                 "title": title,
@@ -3200,16 +3668,42 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_change: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-hover`.
         on_sl_hover: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlRatingRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<f64>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("rating", rating.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_f64())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-rating {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -3219,8 +3713,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-hover", on_sl_hover);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlRatingRef::from(sofi_element.clone()));
                     }
                 },
                 "label": label,
@@ -3244,10 +3750,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlRelativeTimeRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-relative-time {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlRelativeTimeRef::from(sofi_element.clone()));
+                    }
+                },
                 "date": date,
                 "format": format.as_ref().map(|value| value.as_str().to_owned()),
                 "numeric": numeric.as_ref().map(|value| value.as_str().to_owned()),
@@ -3265,6 +3781,8 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         slot: Option<String>,
         /// Called on `sl-resize`.
         on_sl_resize: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlResizeObserverRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
@@ -3273,6 +3791,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                 onmounted: move |sofi_event: MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         listen(&sofi_listeners, sofi_element, "sl-resize", on_sl_resize);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlResizeObserverRef::from(sofi_element.clone()));
                     }
                 },
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
@@ -3287,10 +3809,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlSkeletonRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-skeleton {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlSkeletonRef::from(sofi_element.clone()));
+                    }
+                },
                 "effect": effect.as_ref().map(|value| value.as_str().to_owned()),
                 slot: slot,
                 {children}
@@ -3394,13 +3926,17 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_after_hide: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlSelectRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<wasm_bindgen::JsValue>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("popup", popup.clone().map(wasm_bindgen::JsValue::from)),
             ("combobox", combobox.clone().map(wasm_bindgen::JsValue::from)),
             ("displayInput", display_input.clone().map(wasm_bindgen::JsValue::from)),
@@ -3415,6 +3951,27 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
             ("value", value_2.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                    &event,
+                    &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                )
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-select {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -3424,6 +3981,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-clear", on_sl_clear);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
@@ -3434,6 +4000,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         listen(&sofi_listeners, sofi_element, "sl-hide", on_sl_hide);
                         listen(&sofi_listeners, sofi_element, "sl-after-hide", on_sl_after_hide);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlSelectRef::from(sofi_element.clone()));
                     }
                 },
                 "name": name,
@@ -3557,10 +4127,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlSpinnerRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-spinner {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlSpinnerRef::from(sofi_element.clone()));
+                    }
+                },
                 slot: slot,
                 {children}
             }
@@ -3600,17 +4180,43 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_focus: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlSwitchRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<String>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("input", input.clone().map(wasm_bindgen::JsValue::from)),
             ("defaultChecked", default_checked.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_string())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-switch {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -3620,11 +4226,24 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlSwitchRef::from(sofi_element.clone()));
                     }
                 },
                 "title": title,
@@ -3689,12 +4308,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         divider_slot_markup: Option<Element>,
         /// Called on `sl-reposition`.
         on_sl_reposition: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlSplitPanelRef>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("divider", divider.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
@@ -3708,6 +4329,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         };
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-reposition", on_sl_reposition);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlSplitPanelRef::from(sofi_element.clone()));
                     }
                 },
                 "position": position.map(js_number),
@@ -3790,13 +4415,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_tab_show: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-tab-hide`.
         on_sl_tab_hide: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTabGroupRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("tabGroup", tab_group.clone().map(wasm_bindgen::JsValue::from)),
             ("body", body.clone().map(wasm_bindgen::JsValue::from)),
             ("nav", nav.clone().map(wasm_bindgen::JsValue::from)),
@@ -3814,6 +4441,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-tab-show", on_sl_tab_show);
                         listen(&sofi_listeners, sofi_element, "sl-tab-hide", on_sl_tab_hide);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTabGroupRef::from(sofi_element.clone()));
                     }
                 },
                 "placement": placement.as_ref().map(|value| value.as_str().to_owned()),
@@ -3852,13 +4483,17 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         tab: Option<wasm_bindgen::JsValue>,
         /// Called on `sl-close`.
         on_sl_close: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTabRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [("tab", tab.clone().map(wasm_bindgen::JsValue::from))];
+        let sofi_properties = move || [
+            ("tab", tab.clone().map(wasm_bindgen::JsValue::from)),
+        ];
         set_properties(&sofi_sent, &sofi_properties);
         rsx! {
             sl-tab {
@@ -3870,6 +4505,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         };
                         set_properties(&sofi_sent, &sofi_properties);
                         listen(&sofi_listeners, sofi_element, "sl-close", on_sl_close);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTabRef::from(sofi_element.clone()));
                     }
                 },
                 "panel": panel,
@@ -3888,10 +4527,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTabPanelRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-tab-panel {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTabPanelRef::from(sofi_element.clone()));
+                    }
+                },
                 "name": name,
                 "active": active.filter(|on| *on).map(|_| ""),
                 slot: slot,
@@ -3955,17 +4604,43 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_input: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-invalid`.
         on_sl_invalid: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTextareaRef>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        bind_value: Option<Signal<String>>,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("input", input.clone().map(wasm_bindgen::JsValue::from)),
             ("sizeAdjuster", size_adjuster.clone().map(wasm_bindgen::JsValue::from)),
             ("defaultValue", default_value.clone().map(wasm_bindgen::JsValue::from)),
         ];
         set_properties(&sofi_sent, &sofi_properties);
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(
+            use_reactive(
+                &bind_value,
+                move |binding| {
+                    if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                        self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                    }
+                },
+            ),
+        );
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = bind_value
+                && let Some(value) = self::changed_value(
+                        &event,
+                        &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                    )
+                    .and_then(|value| value.as_string())
+            {
+                signal.set(value);
+            }
+        });
         rsx! {
             sl-textarea {
                 onmounted: move |sofi_event: MountedEvent| {
@@ -3975,11 +4650,24 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             values: Vec::new(),
                         };
                         set_properties(&sofi_sent, &sofi_properties);
+                        sofi_binding_host.set(Some(sofi_element.clone()));
+                        if let Some(signal) = bind_value {
+                            self::write_value(
+                                sofi_element,
+                                &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)),
+                            );
+                        }
+                        listen(&sofi_listeners, sofi_element, "sl-change", Some(sofi_read_value));
+                        listen(&sofi_listeners, sofi_element, "sl-input", Some(sofi_read_value));
                         listen(&sofi_listeners, sofi_element, "sl-blur", on_sl_blur);
                         listen(&sofi_listeners, sofi_element, "sl-change", on_sl_change);
                         listen(&sofi_listeners, sofi_element, "sl-focus", on_sl_focus);
                         listen(&sofi_listeners, sofi_element, "sl-input", on_sl_input);
                         listen(&sofi_listeners, sofi_element, "sl-invalid", on_sl_invalid);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTextareaRef::from(sofi_element.clone()));
                     }
                 },
                 "title": title,
@@ -4048,6 +4736,8 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         slot: Option<String>,
         /// Called on `sl-remove`.
         on_sl_remove: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTagRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
@@ -4056,6 +4746,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                 onmounted: move |sofi_event: MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         listen(&sofi_listeners, sofi_element, "sl-remove", on_sl_remove);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTagRef::from(sofi_element.clone()));
                     }
                 },
                 "variant": variant.as_ref().map(|value| value.as_str().to_owned()),
@@ -4100,13 +4794,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_hide: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-after-hide`.
         on_sl_after_hide: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTooltipRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             ("body", body.clone().map(wasm_bindgen::JsValue::from)),
             ("popup", popup.clone().map(wasm_bindgen::JsValue::from)),
@@ -4125,6 +4821,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         listen(&sofi_listeners, sofi_element, "sl-after-show", on_sl_after_show);
                         listen(&sofi_listeners, sofi_element, "sl-hide", on_sl_hide);
                         listen(&sofi_listeners, sofi_element, "sl-after-hide", on_sl_after_hide);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTooltipRef::from(sofi_element.clone()));
                     }
                 },
                 "content": content,
@@ -4180,13 +4880,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         collapse_icon_markup: Option<Element>,
         /// Called on `sl-selection-change`.
         on_sl_selection_change: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTreeRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("defaultSlot", default_slot.clone().map(wasm_bindgen::JsValue::from)),
             (
                 "expandedIconSlot",
@@ -4213,6 +4915,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             "sl-selection-change",
                             on_sl_selection_change,
                         );
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTreeRef::from(sofi_element.clone()));
                     }
                 },
                 "selection": selection.as_ref().map(|value| value.as_str().to_owned()),
@@ -4300,13 +5006,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         on_sl_lazy_change: Option<EventHandler<web_sys::CustomEvent>>,
         /// Called on `sl-lazy-load`.
         on_sl_lazy_load: Option<EventHandler<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlTreeItemRef>>,
         children: Element,
     ) -> Element {
         let sofi_listeners = use_listeners();
         let sofi_sent = use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
-        let sofi_properties = [
+        let sofi_properties = move || [
             ("indeterminate", indeterminate.clone().map(wasm_bindgen::JsValue::from)),
             ("isLeaf", is_leaf.clone().map(wasm_bindgen::JsValue::from)),
             ("loading", loading.clone().map(wasm_bindgen::JsValue::from)),
@@ -4344,6 +5052,10 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         );
                         listen(&sofi_listeners, sofi_element, "sl-lazy-change", on_sl_lazy_change);
                         listen(&sofi_listeners, sofi_element, "sl-lazy-load", on_sl_lazy_load);
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlTreeItemRef::from(sofi_element.clone()));
                     }
                 },
                 "expanded": expanded.filter(|on| *on).map(|_| ""),
@@ -4388,10 +5100,20 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
         slot: Option<String>,
+        /// Receives the typed handle when the element mounts.
+        on_ref: Option<EventHandler<super::SlVisuallyHiddenRef>>,
         children: Element,
     ) -> Element {
         rsx! {
             sl-visually-hidden {
+                onmounted: move |sofi_event: MountedEvent| {
+                    if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
+                        let Some(callback) = on_ref else {
+                            return;
+                        };
+                        callback.call(super::SlVisuallyHiddenRef::from(sofi_element.clone()));
+                    }
+                },
                 slot: slot,
                 {children}
             }

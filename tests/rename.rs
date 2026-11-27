@@ -21,6 +21,37 @@ mod tests {
         Ok(elements.generate().err().ok_or("generation succeeded")?)
     }
 
+    fn declaration(tag: &str) -> serde_json::Value {
+        serde_json::json!({"name": tag, "customElement": true, "tagName": tag})
+    }
+
+    #[test]
+    fn strip_prefix_shortens_only_available_element_names() {
+        let tags = ["ui-button", "ui-string", "ui-self", "ui-x-box", "x-box", "ui-a-b", "ui-a.b"];
+        let declarations = tags.map(declaration);
+        let manifest =
+            serde_json::json!({"modules": [{"path": "ui.js", "declarations": declarations}]});
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom-elements.json");
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        let generated = Elements::new(&path).strip_prefix("ui-").generate().unwrap();
+        let code = generated.to_string();
+        assert!(code.contains("pub struct Button {"));
+        assert!(code.contains("<ui-button"));
+        assert!(code.contains("pub struct XBox {"));
+        let conflicts: Vec<_> = generated.diagnostics().map(ToString::to_string).collect();
+        assert_eq!(
+            conflicts,
+            [
+                "cannot shorten <ui-string> to \"String\", keeping UiString",
+                "cannot shorten <ui-self> to \"Self\", keeping UiSelf",
+                "cannot shorten <ui-x-box> to \"XBox\", keeping UiXBox",
+                "cannot shorten <ui-a-b> to \"AB\", keeping UiAB",
+                "cannot shorten <ui-a.b> to \"AB\", keeping UiAB2",
+            ]
+        );
+    }
+
     #[test]
     fn rename_emits_the_new_tag_under_the_old_name() {
         let code = text(&Elements::new(BUTTON).rename(parsed(["sl-*=acme-*-v2"]))).unwrap();

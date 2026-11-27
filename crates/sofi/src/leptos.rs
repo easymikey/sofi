@@ -1,6 +1,7 @@
 //! The leptos backend of sofi: [`Leptos`] adds a `components` module with
 //! one `#[component]` per element, wrapping the custom element for client-side
-//! rendering. Named slots are `ViewFn` props, so a closure can be passed.
+//! rendering. The optional `on_ref` callback receives the mounted element's typed handle.
+//! Named slots are `ViewFn` props, so a closure can be passed.
 //!
 //! Attributes and properties are `Option<Signal<T>>` props: `into` takes a
 //! plain value, a signal or a memo, and `None` leaves the element's own
@@ -68,13 +69,15 @@
 
 use std::{collections::BTreeSet, path::PathBuf};
 
+use crate::backend::{value_binding, value_binding_helpers};
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
         Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
         Helper, Interop, ModuleCode, Names, PropertyStorage, Scripts, Setters, Unsupported,
-        Written, doc_attributes as docs, field_base, field_ident, indent_lines, invalid_markup_tag,
-        json_value_expression, markup_children, markup_expr, property_type, slot_base,
+        ValueBinding, Written, doc_attributes as docs, field_base, field_ident, indent_lines,
+        invalid_markup_tag, json_value_expression, markup_children, markup_expr, property_type,
+        slot_base,
     },
     codegen::code_text,
 };
@@ -130,12 +133,34 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
     let items =
         module.elements.iter().map(component).fold(BackendOutput::default(), BackendOutput::merge);
     let components = &items.tokens;
+    let mounted_ref = module.elements.iter().any(|code| code.ref_name.is_some()).then(|| {
+        quote! {
+            fn mounted_ref<R: From<web_sys::Element> + 'static>(
+                callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
+            ) -> impl leptos::tachys::html::attribute::Attribute {
+                use leptos::prelude::*;
+                let Some(callback) = callback else {
+                    return leptos::either::Either::Right(());
+                };
+                let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                node.on_load(move |element| callback.run((R::from(element.into()),)));
+                leptos::either::Either::Left(leptos::tachys::html::node_ref::node_ref(node))
+            }
+        }
+    });
+    let binding_helpers = module
+        .elements
+        .iter()
+        .any(|code| value_binding(code.element).is_some())
+        .then(value_binding_helpers);
     let import = module.uses_parent_types().then(|| quote! { use super::*; });
     let tokens = quote! {
         /// Leptos components wrapping the elements, for client-side rendering.
         pub mod components {
             #import
 
+            #mounted_ref
+            #binding_helpers
             #components
         }
     };
@@ -242,7 +267,24 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         )
     });
     let (taken, (slot_props, slot_texts)) = named_slots(element, taken);
-    let (_, events) = events(element, taken);
+    let (taken, events) = events(element, taken);
+    let (mut taken, mounted) = taken.thread(code.ref_name, |taken, handle| {
+        let prop = field_ident(&taken.fresh("on_ref"));
+        (
+            quote! {
+                /// Receives the typed handle when the element mounts.
+                #[prop(optional, into)]
+                #prop: Option<leptos::prelude::UnsyncCallback<(super::#handle,)>>,
+            },
+            quote! { self::mounted_ref(#prop) },
+        )
+    });
+    let binding = value_binding(element).map(|binding| {
+        let prop = field_ident(&taken.fresh("bind_value"));
+        binding_entries(&prop, &binding)
+    });
+    let (binding_prop, binding_attributes) = binding.unzip();
+    let (ref_props, ref_attributes): (Vec<_>, Vec<_>) = mounted.into_iter().unzip();
     let (event_props, event_attributes): (Vec<_>, Vec<_>) = events.into_iter().unzip();
     let (children_prop, children_slot) = children.unzip();
     let props: Vec<TokenStream> = part_props
@@ -251,9 +293,16 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .chain(children_prop)
         .chain(slot_props)
         .chain(event_props)
+        .chain(ref_props)
+        .chain(binding_prop)
         .collect();
-    let attributes: Vec<TokenStream> =
-        part_attributes.into_iter().chain(property_attributes).chain(event_attributes).collect();
+    let attributes: Vec<TokenStream> = part_attributes
+        .into_iter()
+        .chain(property_attributes)
+        .chain(binding_attributes.into_iter().flatten())
+        .chain(event_attributes)
+        .chain(ref_attributes)
+        .collect();
     let slots: Vec<String> = children_slot.into_iter().chain(slot_texts).collect();
     let doc = docs(element.description.as_deref());
     let body = Bodies::placeholder(name, "view");
@@ -275,6 +324,39 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         ),
         ..BackendOutput::default()
     }
+}
+
+fn binding_entries(prop: &Ident, binding: &ValueBinding<'_>) -> (TokenStream, Vec<TokenStream>) {
+    let ty = &binding.ty;
+    let storage = binding.js_only.then(|| quote! { , leptos::prelude::LocalStorage });
+    let declaration = quote! {
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        #prop: Option<leptos::prelude::RwSignal<#ty #storage>>,
+    };
+    let write = quote! {{
+        #prop.map(|signal| {
+            let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+            Effect::new(move |_| {
+                if let Some(host) = node.get() {
+                    self::write_value(&host, &wasm_bindgen::JsValue::from(signal.get()));
+                }
+            });
+            leptos::tachys::html::node_ref::node_ref(node)
+        }).map_or(leptos::either::Either::Right(()), leptos::either::Either::Left)
+    }};
+    let decode = &binding.decode;
+    let listeners = binding.events.iter().map(|event| quote! {
+        leptos::ev::on(leptos::ev::Custom::new(#event), move |event: web_sys::Event| {
+            if let Some(signal) = #prop
+                && let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.get_untracked()))
+                #decode
+            {
+                signal.set(value);
+            }
+        })
+    });
+    (declaration, std::iter::once(write).chain(listeners).collect())
 }
 
 /// A span keeps the content assigned when a reactive view replaces its root.

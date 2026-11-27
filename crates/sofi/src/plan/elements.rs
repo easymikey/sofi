@@ -755,37 +755,6 @@ mod tests {
         texts.map(|text| text.parse().unwrap())
     }
 
-    fn declaration(tag: &str) -> serde_json::Value {
-        serde_json::json!({"name": tag, "customElement": true, "tagName": tag})
-    }
-
-    #[test]
-    fn strip_prefix_shortens_only_available_element_names() {
-        let tags = ["ui-button", "ui-string", "ui-self", "ui-x-box", "x-box", "ui-a-b", "ui-a.b"];
-        let declarations = tags.map(declaration);
-        let manifest =
-            serde_json::json!({"modules": [{"path": "ui.js", "declarations": declarations}]});
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("custom-elements.json");
-        std::fs::write(&path, manifest.to_string()).unwrap();
-        let generated = crate::html::Elements::new(&path).strip_prefix("ui-").generate().unwrap();
-        let code = generated.to_string();
-        assert!(code.contains("pub struct Button {"));
-        assert!(code.contains("<ui-button"));
-        assert!(code.contains("pub struct XBox {"));
-        let conflicts: Vec<_> = generated.diagnostics.iter().map(ToString::to_string).collect();
-        assert_eq!(
-            conflicts,
-            [
-                "cannot shorten <ui-string> to \"String\", keeping UiString",
-                "cannot shorten <ui-self> to \"Self\", keeping UiSelf",
-                "cannot shorten <ui-x-box> to \"XBox\", keeping UiXBox",
-                "cannot shorten <ui-a-b> to \"AB\", keeping UiAB",
-                "cannot shorten <ui-a.b> to \"AB\", keeping UiAB2",
-            ]
-        );
-    }
-
     #[test]
     fn first_of_equal_tags_is_kept() {
         let tag = |text: &str| text.parse::<TagName>().unwrap();

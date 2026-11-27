@@ -17,3 +17,28 @@ mod tests {
         );
     }
 }
+
+#[cfg(feature = "leptos")]
+#[cfg(test)]
+mod client_refs {
+    use std::path::Path;
+
+    use sofi::leptos::{Codegen, Elements};
+
+    #[test]
+    fn each_element_feature_exports_its_allocated_handle() {
+        let elements = Elements::new("fixtures/ref-collision.json");
+        let output = Codegen::features("elements", elements).output().unwrap();
+        let widget =
+            output.files.get(Path::new("elements/x_widget.rs")).ok_or("no widget module").unwrap();
+        let other = output
+            .files
+            .get(Path::new("elements/x_widget_ref.rs"))
+            .ok_or("no widget-ref module")
+            .unwrap();
+        assert!(widget.contains("pub struct XWidgetRef2(web_sys::Element)"));
+        assert!(other.contains("pub struct XWidgetRefRef(web_sys::Element)"));
+        assert_eq!(output.features.get("x-widget"), Some(&Vec::new()));
+        assert_eq!(output.features.get("x-widget-ref"), Some(&Vec::new()));
+    }
+}

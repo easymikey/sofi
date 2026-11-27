@@ -144,8 +144,14 @@ pub(crate) fn split_with(
     let source = source_of(&printed.text);
     let file = syn::parse_file(&printed.text)
         .map_err(|error| Invalid::Emit(error).in_manifest(source.clone()))?;
-    let roots: BTreeMap<String, usize> =
-        structs.iter().enumerate().map(|(index, name)| (name.clone(), index)).collect();
+    let roots: BTreeMap<String, usize> = structs
+        .iter()
+        .zip(&printed.ref_names)
+        .enumerate()
+        .flat_map(|(index, (name, handle))| {
+            std::iter::once(name).chain(handle).map(move |name| (name.clone(), index))
+        })
+        .collect();
     let gate_by = match gating {
         Gating::PerFeature => Some(&roots),
         Gating::Ungated => None,
@@ -166,7 +172,7 @@ pub(crate) fn split_with(
         .into_iter()
         .map(|(key, names, item)| (home_key(key, &names, &item, &defined), names, item))
         .collect();
-    let homes = homes(&items, structs, &roots);
+    let homes = homes(&items, &roots);
     // Explicit imports both ways: glob imports between 100+ modules make
     // `cargo check` several times slower.
     let home_of: BTreeMap<String, Option<usize>> = items
@@ -283,7 +289,6 @@ fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, n
 /// unless a shared item names it too.
 fn homes(
     items: &[(Option<String>, BTreeSet<String>, syn::Item)],
-    structs: &[String],
     roots: &BTreeMap<String, usize>,
 ) -> Vec<Option<usize>> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
@@ -299,10 +304,9 @@ fn homes(
             (key, names)
         })
         .collect();
-    let closures: Vec<(usize, BTreeSet<&str>)> = structs
+    let closures: Vec<(usize, BTreeSet<&str>)> = roots
         .iter()
-        .enumerate()
-        .filter_map(|(index, name)| {
+        .filter_map(|(name, &index)| {
             let &start = keys.get(name.as_str())?;
             let first = deps.get(start).into_iter().flatten().copied().collect();
             let seen = grow(&deps, &|dep| !roots.contains_key(dep), BTreeSet::from([start]), first);
@@ -312,14 +316,14 @@ fn homes(
     let owner: BTreeMap<&str, Option<usize>> = keys
         .iter()
         .map(|&key| {
-            let reached: Vec<usize> = closures
+            let reached: BTreeSet<usize> = closures
                 .iter()
                 .filter(|(_, reach)| reach.contains(key))
                 .map(|&(index, _)| index)
                 .collect();
-            let only = match reached.as_slice() {
-                &[only] => Some(only),
-                [] => roots
+            let only = match reached.len() {
+                1 => reached.first().copied(),
+                0 => roots
                     .iter()
                     .filter(|(root, _)| key.starts_with(root.as_str()))
                     .max_by_key(|(root, _)| root.len())

@@ -690,11 +690,39 @@ impl XDetailsEvent {
         }
     }
 }
+///A handle to a mounted `<x-details>` element.
+///
+/// # Examples
+///
+///`let handle = XDetailsRef::from(element);`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XDetailsRef(web_sys::Element);
+impl ::std::convert::From<web_sys::Element> for XDetailsRef {
+    fn from(element: web_sys::Element) -> Self {
+        Self(element)
+    }
+}
+impl ::std::convert::AsRef<web_sys::Element> for XDetailsRef {
+    fn as_ref(&self) -> &web_sys::Element {
+        &self.0
+    }
+}
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
 /// Leptos components wrapping the elements, for client-side rendering.
 pub mod components {
+    fn mounted_ref<R: From<web_sys::Element> + 'static>(
+        callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
+    ) -> impl leptos::tachys::html::attribute::Attribute {
+        use leptos::prelude::*;
+        let Some(callback) = callback else {
+            return leptos::either::Either::Right(());
+        };
+        let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+        node.on_load(move |element| callback.run((R::from(element.into()),)));
+        leptos::either::Either::Left(leptos::tachys::html::node_ref::node_ref(node))
+    }
     #[leptos::component]
     pub fn XDetails(
         #[prop(optional, into)]
@@ -732,6 +760,9 @@ pub mod components {
         /// Called on `x-map`.
         #[prop(optional, into)]
         on_x_map: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::XDetailsRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -827,6 +858,7 @@ pub mod components {
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}

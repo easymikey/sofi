@@ -114,7 +114,15 @@ pub mod for_dioxus {
 
     #[cfg(test)]
     mod tests {
-        use super::{raw, slot_and_property};
+        use super::{property, raw, slot_and_property};
+
+        #[test]
+        fn native_render_accepts_string_properties_before_mount() {
+            use dioxus::prelude::*;
+            use property::components::XP;
+            let mut dom = VirtualDom::new(|| rsx! { XP { value: "before mount" } });
+            dom.rebuild_in_place();
+        }
 
         #[test]
         fn a_property_named_like_a_slot_keeps_the_slot_field() {

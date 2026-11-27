@@ -2,6 +2,17 @@
 source: tests/leptos_backend.rs
 expression: "components(&generated.to_string()).unwrap().trim_matches('\\n')"
 ---
+    fn mounted_ref<R: From<web_sys::Element> + 'static>(
+        callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
+    ) -> impl leptos::tachys::html::attribute::Attribute {
+        use leptos::prelude::*;
+        let Some(callback) = callback else {
+            return leptos::either::Either::Right(());
+        };
+        let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+        node.on_load(move |element| callback.run((R::from(element.into()),)));
+        leptos::either::Either::Left(leptos::tachys::html::node_ref::node_ref(node))
+    }
     #[leptos::component]
     pub fn XSwitch(
         #[prop(optional, into)]
@@ -17,6 +28,9 @@ expression: "components(&generated.to_string()).unwrap().trim_matches('\\n')"
         /// Called on `change`.
         #[prop(optional, into)]
         on_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::XSwitchRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -58,6 +72,7 @@ expression: "components(&generated.to_string()).unwrap().trim_matches('\\n')"
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}

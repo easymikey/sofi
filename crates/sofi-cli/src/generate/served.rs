@@ -47,7 +47,7 @@ fn ran(named: &[(String, Job)], editor: &Editor) -> CodegenResponse {
 }
 
 /// The generator job of each core job, or every problem with them.
-fn named(
+pub(crate) fn named(
     request: &CodegenRequest,
     cache: Option<&Cache>,
 ) -> Result<Vec<(String, Job)>, Vec<JobError>> {

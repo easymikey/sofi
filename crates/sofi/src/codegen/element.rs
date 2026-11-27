@@ -11,22 +11,43 @@ use super::{css::name_enum, json::detail_name_taken};
 use crate::{Diagnostic, model::Written};
 use std::collections::BTreeMap;
 
+/// The attribute names and Rust types each backend reads from its elements.
+pub(super) fn field_codes<'a>(
+    elements: &'a [Element],
+    built: &'a [Built],
+) -> Vec<Vec<FieldCode<'a>>> {
+    elements
+        .iter()
+        .zip(built)
+        .map(|(element, built)| {
+            element
+                .attributes
+                .iter()
+                .zip(&built.idents)
+                .zip(&built.types)
+                .map(|((attribute, ident), ty)| FieldCode { ident, ty, attribute })
+                .collect()
+        })
+        .collect()
+}
+
 /// The element views ports build on: `fields` holds the field names and Rust
 /// types of each element's attributes, `built` what [`element`] left of it.
 pub(super) fn element_codes<'a>(
     elements: &'a [Element],
-    structs: &'a [Ident],
+    names: impl Iterator<Item = (&'a Ident, &'a Option<Ident>)>,
     fields: &'a [Vec<FieldCode<'a>>],
     built: &'a [Built],
 ) -> Vec<ElementCode<'a>> {
     elements
         .iter()
-        .zip(structs)
+        .zip(names)
         .zip(fields)
         .zip(built)
-        .map(|(((element, struct_name), fields), built)| ElementCode {
+        .map(|(((element, (struct_name, ref_name)), fields), built)| ElementCode {
             element,
             struct_name,
+            ref_name: ref_name.as_ref(),
             fields,
             field_names: &built.taken,
             children: built.children,

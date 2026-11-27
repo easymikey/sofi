@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, fmt};
 use proc_macro2::{Ident, TokenStream};
 
 use crate::Diagnostic;
+#[cfg(feature = "leptos")]
+pub(crate) use crate::codegen::PropertyStorage;
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 use crate::model::JsonShape;
 pub(crate) use crate::{
@@ -12,16 +14,91 @@ pub(crate) use crate::{
     codegen::{Bodies, Names},
     model::{Attribute, Element},
 };
-#[cfg(feature = "leptos")]
-pub(crate) use crate::{codegen::PropertyStorage, model::AttributeKind};
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use crate::{
     codegen::{
         docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
         markup_expr, property_type, slot_base,
     },
-    model::{Access, Written},
+    model::{Access, AttributeKind, Written},
 };
+
+/// A manifest value field and the events that report edits to it.
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) struct ValueBinding<'a> {
+    pub(crate) events: Vec<&'a str>,
+    pub(crate) ty: TokenStream,
+    pub(crate) decode: TokenStream,
+    #[cfg(feature = "leptos")]
+    pub(crate) js_only: bool,
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
+    use quote::quote;
+
+    let prefix = element.manifest_tag.as_str().split('-').next()?;
+    let events: Vec<_> = element
+        .events
+        .iter()
+        .map(|event| event.name.as_str())
+        .filter(|name| is_value_event(name, prefix))
+        .collect();
+    if events.is_empty() {
+        return None;
+    }
+    let kind = if let Some(property) = element.properties.iter().find(|prop| prop.name == "value") {
+        (property.access == Access::ReadWrite).then_some(&property.kind)?
+    } else {
+        &element.attributes.iter().find(|attr| attr.name == "value")?.ty.kind
+    };
+    let (ty, decode) = match kind {
+        AttributeKind::String => {
+            (quote! { String }, quote! { .and_then(|value| value.as_string()) })
+        }
+        AttributeKind::Number => (quote! { f64 }, quote! { .and_then(|value| value.as_f64()) }),
+        AttributeKind::Boolean => (quote! { bool }, quote! { .and_then(|value| value.as_bool()) }),
+        AttributeKind::Union(_)
+        | AttributeKind::Alias { .. }
+        | AttributeKind::Json(_)
+        | AttributeKind::JsOnly(_)
+        | AttributeKind::Unknown(_) => (quote! { wasm_bindgen::JsValue }, TokenStream::new()),
+    };
+    Some(ValueBinding {
+        events,
+        ty,
+        decode,
+        #[cfg(feature = "leptos")]
+        js_only: !matches!(
+            kind,
+            AttributeKind::String | AttributeKind::Boolean | AttributeKind::Number
+        ),
+    })
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn is_value_event(name: &str, prefix: &str) -> bool {
+    matches!(name, "input" | "change" | "value-change" | "value-changed")
+        || name.strip_prefix(prefix).is_some_and(|suffix| matches!(suffix, "-input" | "-change"))
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) fn value_binding_helpers() -> TokenStream {
+    quote::quote! {
+        fn changed_value(event: &web_sys::Event, current: &wasm_bindgen::JsValue) -> Option<wasm_bindgen::JsValue> {
+            let host = event.current_target()?;
+            let value = js_sys::Reflect::get(&host, &wasm_bindgen::JsValue::from_str("value")).ok()?;
+            (!js_sys::Object::is(&value, current)).then_some(value)
+        }
+
+        fn write_value(host: &web_sys::Element, value: &wasm_bindgen::JsValue) {
+            let key = wasm_bindgen::JsValue::from_str("value");
+            if js_sys::Reflect::get(host, &key).is_ok_and(|old| !js_sys::Object::is(&old, value)) {
+                let _ = js_sys::Reflect::set(host, &key, value);
+            }
+        }
+    }
+}
 
 /// Selects the output of [`Elements`](crate::Elements).
 ///
@@ -382,6 +459,8 @@ pub(crate) struct ElementCode<'a> {
     pub(crate) element: &'a Element,
     /// The name of its struct.
     pub(crate) struct_name: &'a Ident,
+    /// Its DOM handle type on a client backend.
+    pub(crate) ref_name: Option<&'a Ident>,
     /// Its attribute fields, in attribute order.
     pub(crate) fields: &'a [FieldCode<'a>],
     /// Whether it has children.

@@ -5,7 +5,8 @@
 //! events, so each event is an `on_<event>` prop attached in `onmounted`
 //! with `addEventListener`; the closures live until the component unmounts.
 //! Read-write JS properties are props set with `Reflect::set` on mount and
-//! on every render after it when the value changed (`Object.is`).
+//! on every render after it when the value changed (`Object.is`). The optional
+//! `on_ref` callback receives the typed handle after initial properties and listeners are set.
 //!
 //! A build script needs `sofi` with the `dioxus` feature as a build-dependency:
 //!
@@ -48,7 +49,7 @@
 //! The generated code needs these `[dependencies]`:
 //!
 //! ```toml
-//! dioxus = { version = "0.7", features = ["web"] }
+//! dioxus = { version = "0.7", features = ["web", "mounted"] }
 //! wasm-bindgen = "0.2"
 //! js-sys = "0.3"
 //! web-sys = { version = "0.3", features = ["CustomEvent", "Element", "Event", "EventTarget"] }
@@ -71,13 +72,14 @@ use crate::{
         doc_attributes as docs, field_base, field_ident, indent_lines, invalid_markup_tag,
         json_value_expression, markup_children, markup_expr, property_type, slot_base,
     },
+    backend::{ValueBinding, value_binding, value_binding_helpers},
     codegen::code_text,
 };
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
 /// The crates the generated file needs, for its header.
-const NOTE: &str = " Needs the `dioxus` (`web` feature), `wasm-bindgen`, \
+const NOTE: &str = " Needs the `dioxus` (`web` and `mounted` features), `wasm-bindgen`, \
                     `js-sys` and `web-sys` (features `CustomEvent`, \
                     `Element`, `Event`, `EventTarget`) crates. Event details \
                     read themselves: `SomeDetail::from_event(&event)`.";
@@ -118,32 +120,31 @@ impl Generator for Dioxus {
     }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
-        let events = module.elements.iter().any(|code| !code.element.events.is_empty());
-        let properties = module
-            .elements
-            .iter()
-            .flat_map(|code| &code.element.properties)
-            .any(|property| property.access == Access::ReadWrite);
         let items = module
             .elements
             .iter()
             .map(component)
             .fold(BackendOutput::default(), BackendOutput::merge);
-        let tokens =
-            components_module(&items.tokens, events, properties, module.uses_parent_types());
+        let tokens = components_module(&items.tokens, module);
         BackendOutput { tokens, ..items }
     }
 }
 
 /// The `components` module holding the element components; their props
 /// name the element types from the parent module.
-fn components_module(
-    components: &TokenStream,
-    events: bool,
-    properties: bool,
-    from_super: bool,
-) -> TokenStream {
-    let import = from_super.then(|| quote! { use super::*; });
+fn components_module(components: &TokenStream, module: &ModuleCode<'_>) -> TokenStream {
+    let import = module.uses_parent_types().then(|| quote! { use super::*; });
+    let events = module.elements.iter().any(|code| !code.element.events.is_empty());
+    let properties = module
+        .elements
+        .iter()
+        .flat_map(|code| &code.element.properties)
+        .any(|property| property.access == Access::ReadWrite);
+    let bindings = module
+        .elements
+        .iter()
+        .any(|code| value_binding(code.element).is_some())
+        .then(value_binding_helpers);
     let listeners = events.then(listeners);
     let set = properties.then(|| {
         quote! {
@@ -157,15 +158,16 @@ fn components_module(
 
             /// Sets the JS properties of the mounted element that have a value
             /// other than the one last set (`Object.is`).
-            fn set_properties(
+            fn set_properties<const N: usize>(
                 sent: &std::cell::RefCell<SentProperties>,
-                properties: &[(&str, Option<wasm_bindgen::JsValue>)],
+                properties: &impl Fn() -> [(&'static str, Option<wasm_bindgen::JsValue>); N],
             ) {
                 let mut sent = sent.borrow_mut();
                 let SentProperties { element, values } = &mut *sent;
                 let Some(element) = element else {
                     return;
                 };
+                let properties = properties();
                 values.resize(properties.len(), wasm_bindgen::JsValue::UNDEFINED);
                 for ((name, value), last) in properties.iter().zip(values.iter_mut()) {
                     let Some(value) = value else {
@@ -189,6 +191,7 @@ fn components_module(
 
             #listeners
             #set
+            #bindings
             #components
         }
     }
@@ -262,10 +265,16 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     );
     let (taken, slots) = slots(element, taken);
     let (slot_props, slot_renders): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
-    let (_, events) = taken.thread(element.events.iter(), |taken, event| {
+    let (taken, events) = taken.thread(element.events.iter(), |taken, event| {
         let prop = format!("on_{}", field_base(&event.name));
         (field_ident(&taken.fresh(&prop)), event)
     });
+    let (mut taken, mounted_refs) = taken.thread(code.ref_name, mounted_ref);
+    let binding = value_binding(element).map(|binding| {
+        let prop = field_ident(&taken.fresh("bind_value"));
+        binding_entries(&prop, &binding)
+    });
+    let (ref_props, mount_refs): (Vec<_>, Vec<_>) = mounted_refs.into_iter().unzip();
     let slot_prop = slot_idents.first();
     let slot_attribute = quote! {
         /// Written as the `slot` attribute of the element: how it goes into a
@@ -296,6 +305,8 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .chain(property_props)
         .chain(slot_props)
         .chain(event_props)
+        .chain(ref_props)
+        .chain(binding.as_ref().map(|(prop, _, _)| prop.clone()))
         .collect();
     let values: Vec<TokenStream> = properties
         .iter()
@@ -306,12 +317,21 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .collect();
     let listeners = (!events.is_empty()).then(|| quote! { let sofi_listeners = use_listeners(); });
     let (sent, mount_properties) = property_statements(&values);
-    let setup: Vec<TokenStream> = listeners.into_iter().chain(sent).collect();
+    let setup: Vec<TokenStream> = listeners
+        .into_iter()
+        .chain(sent)
+        .chain(binding.as_ref().map(|(_, setup, _)| setup.clone()))
+        .collect();
     let mount_events = events.iter().map(|(prop, event)| {
         let key = &event.name;
         quote! { listen(&sofi_listeners, sofi_element, #key, #prop); }
     });
-    let mounted: Vec<TokenStream> = mount_properties.into_iter().chain(mount_events).collect();
+    let mounted: Vec<TokenStream> = mount_properties
+        .into_iter()
+        .chain(binding.map(|(_, _, mount)| mount))
+        .chain(mount_events)
+        .chain(mount_refs)
+        .collect();
     let (attributes, helpers) = attributes(code, &mounted, slot_prop);
     let children_prop = children.then(|| quote! { children: Element, });
     let children_render: Vec<String> =
@@ -335,6 +355,57 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         ),
         ..BackendOutput::default()
     }
+}
+
+fn mounted_ref(taken: &mut Names, handle: &Ident) -> (TokenStream, TokenStream) {
+    let prop = field_ident(&taken.fresh("on_ref"));
+    (
+        quote! {
+            /// Receives the typed handle when the element mounts.
+            #prop: Option<EventHandler<super::#handle>>,
+        },
+        quote! {
+            let Some(callback) = #prop else { return; };
+            callback.call(super::#handle::from(sofi_element.clone()));
+        },
+    )
+}
+
+fn binding_entries(
+    prop: &Ident,
+    binding: &ValueBinding<'_>,
+) -> (TokenStream, TokenStream, TokenStream) {
+    let ty = &binding.ty;
+    let decode = &binding.decode;
+    let events = &binding.events;
+    let declaration = quote! {
+        /// Synchronizes the host's live `value` property with this signal.
+        #prop: Option<Signal<#ty>>,
+    };
+    let setup = quote! {
+        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
+        use_effect(use_reactive(&#prop, move |binding| {
+            if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+                self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+            }
+        }));
+        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
+            if let Some(mut signal) = #prop
+                && let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)))
+                #decode
+            {
+                signal.set(value);
+            }
+        });
+    };
+    let mount = quote! {
+        sofi_binding_host.set(Some(sofi_element.clone()));
+        if let Some(signal) = #prop {
+            self::write_value(sofi_element, &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)));
+        }
+        #(listen(&sofi_listeners, sofi_element, #events, Some(sofi_read_value));)*
+    };
+    (declaration, setup, mount)
 }
 
 /// A span assigns a slot to opaque component output, fragments and text alike.
@@ -388,7 +459,7 @@ fn property_statements(values: &[TokenStream]) -> (Option<TokenStream>, Option<T
     let sent = (!values.is_empty()).then(|| {
         quote! {
             let sofi_sent = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(SentProperties::default())));
-            let sofi_properties = [#(#values),*];
+            let sofi_properties = move || [#(#values),*];
             set_properties(&sofi_sent, &sofi_properties);
         }
     });

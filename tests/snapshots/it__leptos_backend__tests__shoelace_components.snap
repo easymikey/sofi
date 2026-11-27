@@ -4,6 +4,37 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
 ---
 
     use super::*;
+    fn mounted_ref<R: From<web_sys::Element> + 'static>(
+        callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
+    ) -> impl leptos::tachys::html::attribute::Attribute {
+        use leptos::prelude::*;
+        let Some(callback) = callback else {
+            return leptos::either::Either::Right(());
+        };
+        let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+        node.on_load(move |element| callback.run((R::from(element.into()),)));
+        leptos::either::Either::Left(leptos::tachys::html::node_ref::node_ref(node))
+    }
+    fn changed_value(
+        event: &web_sys::Event,
+        current: &wasm_bindgen::JsValue,
+    ) -> Option<wasm_bindgen::JsValue> {
+        let host = event.current_target()?;
+        let value = js_sys::Reflect::get(
+                &host,
+                &wasm_bindgen::JsValue::from_str("value"),
+            )
+            .ok()?;
+        (!js_sys::Object::is(&value, current)).then_some(value)
+    }
+    fn write_value(host: &web_sys::Element, value: &wasm_bindgen::JsValue) {
+        let key = wasm_bindgen::JsValue::from_str("value");
+        if js_sys::Reflect::get(host, &key)
+            .is_ok_and(|old| !js_sys::Object::is(&old, value))
+        {
+            let _ = js_sys::Reflect::set(host, &key, value);
+        }
+    }
     #[leptos::component]
     pub fn SlAlert(
         /// Indicates whether or not the alert is open. You can toggle this attribute to show and hide the alert, or you can
@@ -58,6 +89,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-after-hide`.
         #[prop(optional, into)]
         on_sl_after_hide: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlAlertRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -153,6 +187,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -209,6 +244,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-error`.
         #[prop(optional, into)]
         on_sl_error: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlAnimatedImageRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -272,6 +310,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {play_icon.map(|content| view! {
@@ -356,6 +395,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-start`.
         #[prop(optional, into)]
         on_sl_start: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlAnimationRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -507,6 +549,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -541,6 +584,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-error`.
         #[prop(optional, into)]
         on_sl_error: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlAvatarRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -604,6 +650,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {icon.map(|content| view! {
@@ -629,6 +676,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlBadgeRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -664,6 +714,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -697,6 +748,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         #[prop(optional, into)]
         separator_markup: Option<leptos::prelude::ViewFn>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlBreadcrumbRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -720,6 +774,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "separatorSlot",
                         move || separator_slot.map(|signal| signal.get()),
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -843,6 +898,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlButtonRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -1103,6 +1161,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 }
                             },
                         ),
+                        self::mounted_ref(on_ref),
                     ),
                 )}
             >
@@ -1166,6 +1225,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Wraps the content in a `<span slot="separator" style="display:contents">`.
         #[prop(optional, into)]
         separator_markup: Option<leptos::prelude::ViewFn>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlBreadcrumbItemRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -1205,6 +1267,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "defaultSlot",
                         move || default_slot.map(|signal| signal.get()),
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -1246,6 +1309,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlButtonGroupRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -1269,6 +1335,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "disableRole",
                         move || disable_role.map(|signal| wasm_bindgen::JsValue::from(signal.get())),
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -1304,10 +1371,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Wraps the content in a `<span slot="image" style="display:contents">`.
         #[prop(optional, into)]
         image_markup: Option<leptos::prelude::ViewFn>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlCardRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
-            <sl-card>
+            <sl-card
+                {..(self::mounted_ref(on_ref),)}
+            >
                 {children.map(|children| children())}
                 {header.map(|content| view! {
                     <span slot="header" style="display:contents">{content.run()}</span>
@@ -1401,6 +1473,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-slide-change`.
         #[prop(optional, into)]
         on_sl_slide_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlCarouselRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -1524,6 +1599,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -1547,10 +1623,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlCarouselItemRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
-            <sl-carousel-item>
+            <sl-carousel-item
+                {..(self::mounted_ref(on_ref),)}
+            >
                 {children.map(|children| children())}
             </sl-carousel-item>
         }
@@ -1623,6 +1704,12 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlCheckboxRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<String>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -1738,6 +1825,50 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             default_checked.map(|signal| wasm_bindgen::JsValue::from(signal.get()))
                         },
                     ),
+                    {
+                        bind_value
+                            .map(|signal| {
+                                let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                Effect::new(move |_| {
+                                    if let Some(host) = node.get() {
+                                        self::write_value(
+                                            &host,
+                                            &wasm_bindgen::JsValue::from(signal.get()),
+                                        );
+                                    }
+                                });
+                                leptos::tachys::html::node_ref::node_ref(node)
+                            })
+                            .map_or(leptos::either::Either::Right(()), leptos::either::Either::Left)
+                    },
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-change"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_string())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-input"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_string())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
                     leptos::ev::on(
                         leptos::ev::Custom::new("sl-blur"),
                         move |event: web_sys::Event| {
@@ -1778,6 +1909,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -1894,217 +2026,277 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlColorPickerRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<String>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
             <sl-color-picker
                 {..(
-                    leptos::attr::custom::custom_attribute(
-                        "value",
-                        move || {
-                            value
+                    (
+                        leptos::attr::custom::custom_attribute(
+                            "value",
+                            move || {
+                                value
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        Some(value)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "label",
+                            move || {
+                                label
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        Some(value)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "format",
+                            move || {
+                                format
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        Some(value.as_str().to_owned())
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "inline",
+                            move || {
+                                inline
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        value.then(String::new)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "size",
+                            move || {
+                                size
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        Some(value.as_str().to_owned())
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "no-format-toggle",
+                            move || {
+                                no_format_toggle
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        value.then(String::new)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "name",
+                            move || {
+                                name
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        Some(value)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "disabled",
+                            move || {
+                                disabled
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        value.then(String::new)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "hoist",
+                            move || {
+                                hoist
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        value.then(String::new)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "opacity",
+                            move || {
+                                opacity
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        value.then(String::new)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "uppercase",
+                            move || {
+                                uppercase
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        value.then(String::new)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "swatches",
+                            move || {
+                                swatches
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        let value = &value;
+                                        let out = &mut String::new();
+                                        value.write_json(out);
+                                        Some(out.clone())
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "form",
+                            move || {
+                                form
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        Some(value)
+                                    })
+                            },
+                        ),
+                        leptos::attr::custom::custom_attribute(
+                            "required",
+                            move || {
+                                required
+                                    .map(|signal| {
+                                        let value = signal.get();
+                                        value.then(String::new)
+                                    })
+                            },
+                        ),
+                        leptos::tachys::html::property::prop(
+                            "base",
+                            move || base.map(|signal| signal.get()),
+                        ),
+                        leptos::tachys::html::property::prop(
+                            "input",
+                            move || input.map(|signal| signal.get()),
+                        ),
+                        leptos::tachys::html::property::prop(
+                            "dropdown",
+                            move || dropdown.map(|signal| signal.get()),
+                        ),
+                        leptos::tachys::html::property::prop(
+                            "previewButton",
+                            move || preview_button.map(|signal| signal.get()),
+                        ),
+                        leptos::tachys::html::property::prop(
+                            "trigger",
+                            move || trigger.map(|signal| signal.get()),
+                        ),
+                        leptos::tachys::html::property::prop(
+                            "defaultValue",
+                            move || {
+                                default_value.map(|signal| wasm_bindgen::JsValue::from(signal.get()))
+                            },
+                        ),
+                        {
+                            bind_value
                                 .map(|signal| {
-                                    let value = signal.get();
-                                    Some(value)
+                                    let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                    Effect::new(move |_| {
+                                        if let Some(host) = node.get() {
+                                            self::write_value(
+                                                &host,
+                                                &wasm_bindgen::JsValue::from(signal.get()),
+                                            );
+                                        }
+                                    });
+                                    leptos::tachys::html::node_ref::node_ref(node)
                                 })
+                                .map_or(
+                                    leptos::either::Either::Right(()),
+                                    leptos::either::Either::Left,
+                                )
                         },
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-change"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                            &event,
+                                            &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                        )
+                                        .and_then(|value| value.as_string())
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-input"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                            &event,
+                                            &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                        )
+                                        .and_then(|value| value.as_string())
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-blur"),
+                            move |event: web_sys::Event| {
+                                if let Some(callback) = on_sl_blur {
+                                    callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-change"),
+                            move |event: web_sys::Event| {
+                                if let Some(callback) = on_sl_change {
+                                    callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-focus"),
+                            move |event: web_sys::Event| {
+                                if let Some(callback) = on_sl_focus {
+                                    callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                                }
+                            },
+                        ),
                     ),
-                    leptos::attr::custom::custom_attribute(
-                        "label",
-                        move || {
-                            label
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    Some(value)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "format",
-                        move || {
-                            format
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    Some(value.as_str().to_owned())
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "inline",
-                        move || {
-                            inline
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    value.then(String::new)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "size",
-                        move || {
-                            size
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    Some(value.as_str().to_owned())
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "no-format-toggle",
-                        move || {
-                            no_format_toggle
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    value.then(String::new)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "name",
-                        move || {
-                            name
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    Some(value)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "disabled",
-                        move || {
-                            disabled
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    value.then(String::new)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "hoist",
-                        move || {
-                            hoist
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    value.then(String::new)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "opacity",
-                        move || {
-                            opacity
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    value.then(String::new)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "uppercase",
-                        move || {
-                            uppercase
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    value.then(String::new)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "swatches",
-                        move || {
-                            swatches
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    let value = &value;
-                                    let out = &mut String::new();
-                                    value.write_json(out);
-                                    Some(out.clone())
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "form",
-                        move || {
-                            form
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    Some(value)
-                                })
-                        },
-                    ),
-                    leptos::attr::custom::custom_attribute(
-                        "required",
-                        move || {
-                            required
-                                .map(|signal| {
-                                    let value = signal.get();
-                                    value.then(String::new)
-                                })
-                        },
-                    ),
-                    leptos::tachys::html::property::prop(
-                        "base",
-                        move || base.map(|signal| signal.get()),
-                    ),
-                    leptos::tachys::html::property::prop(
-                        "input",
-                        move || input.map(|signal| signal.get()),
-                    ),
-                    leptos::tachys::html::property::prop(
-                        "dropdown",
-                        move || dropdown.map(|signal| signal.get()),
-                    ),
-                    leptos::tachys::html::property::prop(
-                        "previewButton",
-                        move || preview_button.map(|signal| signal.get()),
-                    ),
-                    leptos::tachys::html::property::prop(
-                        "trigger",
-                        move || trigger.map(|signal| signal.get()),
-                    ),
-                    leptos::tachys::html::property::prop(
-                        "defaultValue",
-                        move || default_value.map(|signal| wasm_bindgen::JsValue::from(signal.get())),
-                    ),
-                    leptos::ev::on(
-                        leptos::ev::Custom::new("sl-blur"),
-                        move |event: web_sys::Event| {
-                            if let Some(callback) = on_sl_blur {
-                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                            }
-                        },
-                    ),
-                    leptos::ev::on(
-                        leptos::ev::Custom::new("sl-change"),
-                        move |event: web_sys::Event| {
-                            if let Some(callback) = on_sl_change {
-                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                            }
-                        },
-                    ),
-                    leptos::ev::on(
-                        leptos::ev::Custom::new("sl-focus"),
-                        move |event: web_sys::Event| {
-                            if let Some(callback) = on_sl_focus {
-                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                            }
-                        },
-                    ),
-                    leptos::ev::on(
-                        leptos::ev::Custom::new("sl-input"),
-                        move |event: web_sys::Event| {
-                            if let Some(callback) = on_sl_input {
-                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                            }
-                        },
-                    ),
-                    leptos::ev::on(
-                        leptos::ev::Custom::new("sl-invalid"),
-                        move |event: web_sys::Event| {
-                            if let Some(callback) = on_sl_invalid {
-                                callback.run(wasm_bindgen::JsCast::unchecked_into(event));
-                            }
-                        },
+                    (
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-input"),
+                            move |event: web_sys::Event| {
+                                if let Some(callback) = on_sl_input {
+                                    callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-invalid"),
+                            move |event: web_sys::Event| {
+                                if let Some(callback) = on_sl_invalid {
+                                    callback.run(wasm_bindgen::JsCast::unchecked_into(event));
+                                }
+                            },
+                        ),
+                        self::mounted_ref(on_ref),
                     ),
                 )}
             >
@@ -2209,6 +2401,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-error`.
         #[prop(optional, into)]
         on_sl_error: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlCopyButtonRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -2344,6 +2539,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {copy_icon_slot.map(|content| view! {
@@ -2443,6 +2639,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-after-hide`.
         #[prop(optional, into)]
         on_sl_after_hide: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlDetailsRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -2530,6 +2729,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -2633,6 +2833,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-request-close`.
         #[prop(optional, into)]
         on_sl_request_close: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlDialogRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -2732,6 +2935,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -2764,6 +2968,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlDividerRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -2779,6 +2986,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -2871,6 +3079,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-request-close`.
         #[prop(optional, into)]
         on_sl_request_close: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlDrawerRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -2990,6 +3201,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3087,6 +3299,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-after-hide`.
         #[prop(optional, into)]
         on_sl_after_hide: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlDropdownRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3220,6 +3435,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3246,6 +3462,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlFormatBytesRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3281,6 +3500,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3330,6 +3550,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlFormatDateRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3455,6 +3678,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3496,6 +3720,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlFormatNumberRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3601,6 +3828,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3632,6 +3860,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-error`.
         #[prop(optional, into)]
         on_sl_error: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlIconRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3693,6 +3924,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3721,6 +3953,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-error`.
         #[prop(optional, into)]
         on_sl_error: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlIncludeRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3772,6 +4007,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3820,6 +4056,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-focus`.
         #[prop(optional, into)]
         on_sl_focus: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlIconButtonRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -3925,6 +4164,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -3973,6 +4213,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-change`.
         #[prop(optional, into)]
         on_sl_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlImageComparerRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -4004,6 +4247,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {before.map(|content| view! {
@@ -4219,6 +4463,12 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlInputRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<String>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -4555,6 +4805,53 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             "valueAsNumber",
                             move || value_as_number.map(|signal| signal.get()),
                         ),
+                        {
+                            bind_value
+                                .map(|signal| {
+                                    let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                    Effect::new(move |_| {
+                                        if let Some(host) = node.get() {
+                                            self::write_value(
+                                                &host,
+                                                &wasm_bindgen::JsValue::from(signal.get()),
+                                            );
+                                        }
+                                    });
+                                    leptos::tachys::html::node_ref::node_ref(node)
+                                })
+                                .map_or(
+                                    leptos::either::Either::Right(()),
+                                    leptos::either::Either::Left,
+                                )
+                        },
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-change"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                            &event,
+                                            &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                        )
+                                        .and_then(|value| value.as_string())
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-input"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                            &event,
+                                            &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                        )
+                                        .and_then(|value| value.as_string())
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
                         leptos::ev::on(
                             leptos::ev::Custom::new("sl-blur"),
                             move |event: web_sys::Event| {
@@ -4603,6 +4900,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 }
                             },
                         ),
+                        self::mounted_ref(on_ref),
                     ),
                 )}
             >
@@ -4664,6 +4962,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-select`.
         #[prop(optional, into)]
         on_sl_select: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlMenuRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -4681,6 +4982,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -4692,10 +4994,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlMenuLabelRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
-            <sl-menu-label>
+            <sl-menu-label
+                {..(self::mounted_ref(on_ref),)}
+            >
                 {children.map(|children| children())}
             </sl-menu-label>
         }
@@ -4727,6 +5034,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-mutation`.
         #[prop(optional, into)]
         on_sl_mutation: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlMutationObserverRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -4800,6 +5110,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -4860,6 +5171,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Wraps the content in a `<span slot="submenu" style="display:contents">`.
         #[prop(optional, into)]
         submenu_markup: Option<leptos::prelude::ViewFn>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlMenuItemRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -4923,6 +5237,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "menuItem",
                         move || menu_item.map(|signal| signal.get()),
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -4990,6 +5305,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Wraps the content in a `<span slot="suffix" style="display:contents">`.
         #[prop(optional, into)]
         suffix_markup: Option<leptos::prelude::ViewFn>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlOptionRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5031,6 +5349,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "hasHover",
                         move || has_hover.map(|signal| wasm_bindgen::JsValue::from(signal.get())),
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -5162,6 +5481,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-reposition`.
         #[prop(optional, into)]
         on_sl_reposition: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlPopupRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5399,6 +5721,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -5425,6 +5748,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlProgressBarRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5460,6 +5786,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -5485,6 +5812,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlProgressRingRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5520,6 +5850,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             indicator_offset.map(|signal| wasm_bindgen::JsValue::from(signal.get()))
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -5550,6 +5881,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-focus`.
         #[prop(optional, into)]
         on_sl_focus: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlRadioRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5605,6 +5939,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -5642,6 +5977,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlQrCodeRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5721,6 +6059,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "canvas",
                         move || canvas.map(|signal| signal.get()),
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -5777,6 +6116,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-focus`.
         #[prop(optional, into)]
         on_sl_focus: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlRadioButtonRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -5846,6 +6188,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -5931,6 +6274,12 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlRadioGroupRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<String>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -6018,6 +6367,50 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "defaultValue",
                         move || default_value.map(|signal| wasm_bindgen::JsValue::from(signal.get())),
                     ),
+                    {
+                        bind_value
+                            .map(|signal| {
+                                let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                Effect::new(move |_| {
+                                    if let Some(host) = node.get() {
+                                        self::write_value(
+                                            &host,
+                                            &wasm_bindgen::JsValue::from(signal.get()),
+                                        );
+                                    }
+                                });
+                                leptos::tachys::html::node_ref::node_ref(node)
+                            })
+                            .map_or(leptos::either::Either::Right(()), leptos::either::Either::Left)
+                    },
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-change"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_string())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-input"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_string())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
                     leptos::ev::on(
                         leptos::ev::Custom::new("sl-change"),
                         move |event: web_sys::Event| {
@@ -6042,6 +6435,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -6145,6 +6539,12 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlRangeRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<f64>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -6278,6 +6678,50 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "defaultValue",
                         move || default_value.map(|signal| wasm_bindgen::JsValue::from(signal.get())),
                     ),
+                    {
+                        bind_value
+                            .map(|signal| {
+                                let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                Effect::new(move |_| {
+                                    if let Some(host) = node.get() {
+                                        self::write_value(
+                                            &host,
+                                            &wasm_bindgen::JsValue::from(signal.get()),
+                                        );
+                                    }
+                                });
+                                leptos::tachys::html::node_ref::node_ref(node)
+                            })
+                            .map_or(leptos::either::Either::Right(()), leptos::either::Either::Left)
+                    },
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-change"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_f64())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-input"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_f64())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
                     leptos::ev::on(
                         leptos::ev::Custom::new("sl-blur"),
                         move |event: web_sys::Event| {
@@ -6318,6 +6762,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {label_slot.map(|content| view! {
@@ -6375,6 +6820,12 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-hover`.
         #[prop(optional, into)]
         on_sl_hover: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlRatingRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<f64>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -6454,6 +6905,36 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         "rating",
                         move || rating.map(|signal| signal.get()),
                     ),
+                    {
+                        bind_value
+                            .map(|signal| {
+                                let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                Effect::new(move |_| {
+                                    if let Some(host) = node.get() {
+                                        self::write_value(
+                                            &host,
+                                            &wasm_bindgen::JsValue::from(signal.get()),
+                                        );
+                                    }
+                                });
+                                leptos::tachys::html::node_ref::node_ref(node)
+                            })
+                            .map_or(leptos::either::Either::Right(()), leptos::either::Either::Left)
+                    },
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-change"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_f64())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
                     leptos::ev::on(
                         leptos::ev::Custom::new("sl-change"),
                         move |event: web_sys::Event| {
@@ -6470,6 +6951,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -6496,6 +6978,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlRelativeTimeRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -6541,6 +7026,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -6558,6 +7044,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-resize`.
         #[prop(optional, into)]
         on_sl_resize: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlResizeObserverRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -6581,6 +7070,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -6595,6 +7085,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlSkeletonRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -6610,6 +7103,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -6804,6 +7298,17 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlSelectRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<
+            leptos::prelude::RwSignal<
+                wasm_bindgen::JsValue,
+                leptos::prelude::LocalStorage,
+            >,
+        >,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -7033,6 +7538,51 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             "value",
                             move || value_2.map(|signal| signal.get()),
                         ),
+                        {
+                            bind_value
+                                .map(|signal| {
+                                    let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                    Effect::new(move |_| {
+                                        if let Some(host) = node.get() {
+                                            self::write_value(
+                                                &host,
+                                                &wasm_bindgen::JsValue::from(signal.get()),
+                                            );
+                                        }
+                                    });
+                                    leptos::tachys::html::node_ref::node_ref(node)
+                                })
+                                .map_or(
+                                    leptos::either::Either::Right(()),
+                                    leptos::either::Either::Left,
+                                )
+                        },
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-change"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-input"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
                         leptos::ev::on(
                             leptos::ev::Custom::new("sl-change"),
                             move |event: web_sys::Event| {
@@ -7113,6 +7663,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 }
                             },
                         ),
+                        self::mounted_ref(on_ref),
                     ),
                 )}
             >
@@ -7161,10 +7712,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlSpinnerRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
-            <sl-spinner>
+            <sl-spinner
+                {..(self::mounted_ref(on_ref),)}
+            >
                 {children.map(|children| children())}
             </sl-spinner>
         }
@@ -7233,6 +7789,12 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlSwitchRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<String>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -7338,6 +7900,50 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             default_checked.map(|signal| wasm_bindgen::JsValue::from(signal.get()))
                         },
                     ),
+                    {
+                        bind_value
+                            .map(|signal| {
+                                let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                Effect::new(move |_| {
+                                    if let Some(host) = node.get() {
+                                        self::write_value(
+                                            &host,
+                                            &wasm_bindgen::JsValue::from(signal.get()),
+                                        );
+                                    }
+                                });
+                                leptos::tachys::html::node_ref::node_ref(node)
+                            })
+                            .map_or(leptos::either::Either::Right(()), leptos::either::Either::Left)
+                    },
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-change"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_string())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
+                    leptos::ev::on(
+                        leptos::ev::Custom::new("sl-input"),
+                        move |event: web_sys::Event| {
+                            if let Some(signal) = bind_value
+                                && let Some(value) = self::changed_value(
+                                        &event,
+                                        &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                    )
+                                    .and_then(|value| value.as_string())
+                            {
+                                signal.set(value);
+                            }
+                        },
+                    ),
                     leptos::ev::on(
                         leptos::ev::Custom::new("sl-blur"),
                         move |event: web_sys::Event| {
@@ -7378,6 +7984,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -7449,6 +8056,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-reposition`.
         #[prop(optional, into)]
         on_sl_reposition: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlSplitPanelRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -7536,6 +8146,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {start.map(|content| view! {
@@ -7611,6 +8222,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-tab-hide`.
         #[prop(optional, into)]
         on_sl_tab_hide: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTabGroupRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -7688,6 +8302,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -7725,6 +8340,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-close`.
         #[prop(optional, into)]
         on_sl_close: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTabRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -7782,6 +8400,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -7799,6 +8418,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTabPanelRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -7824,6 +8446,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 })
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -7948,6 +8571,12 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-invalid`.
         #[prop(optional, into)]
         on_sl_invalid: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTextareaRef,)>>,
+        /// Synchronizes the host's live `value` property with this signal.
+        #[prop(optional)]
+        bind_value: Option<leptos::prelude::RwSignal<String>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -8200,6 +8829,53 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                         ),
                     ),
                     (
+                        {
+                            bind_value
+                                .map(|signal| {
+                                    let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                                    Effect::new(move |_| {
+                                        if let Some(host) = node.get() {
+                                            self::write_value(
+                                                &host,
+                                                &wasm_bindgen::JsValue::from(signal.get()),
+                                            );
+                                        }
+                                    });
+                                    leptos::tachys::html::node_ref::node_ref(node)
+                                })
+                                .map_or(
+                                    leptos::either::Either::Right(()),
+                                    leptos::either::Either::Left,
+                                )
+                        },
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-change"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                            &event,
+                                            &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                        )
+                                        .and_then(|value| value.as_string())
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
+                        leptos::ev::on(
+                            leptos::ev::Custom::new("sl-input"),
+                            move |event: web_sys::Event| {
+                                if let Some(signal) = bind_value
+                                    && let Some(value) = self::changed_value(
+                                            &event,
+                                            &wasm_bindgen::JsValue::from(signal.get_untracked()),
+                                        )
+                                        .and_then(|value| value.as_string())
+                                {
+                                    signal.set(value);
+                                }
+                            },
+                        ),
                         leptos::ev::on(
                             leptos::ev::Custom::new("sl-blur"),
                             move |event: web_sys::Event| {
@@ -8240,6 +8916,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                 }
                             },
                         ),
+                        self::mounted_ref(on_ref),
                     ),
                 )}
             >
@@ -8278,6 +8955,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-remove`.
         #[prop(optional, into)]
         on_sl_remove: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTagRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -8331,6 +9011,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -8406,6 +9087,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-after-hide`.
         #[prop(optional, into)]
         on_sl_after_hide: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTooltipRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -8535,6 +9219,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -8590,6 +9275,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-selection-change`.
         #[prop(optional, into)]
         on_sl_selection_change: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTreeRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -8625,6 +9313,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -8731,6 +9420,9 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// Called on `sl-lazy-load`.
         #[prop(optional, into)]
         on_sl_lazy_load: Option<leptos::prelude::Callback<web_sys::CustomEvent>>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlTreeItemRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
@@ -8860,6 +9552,7 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                             }
                         },
                     ),
+                    self::mounted_ref(on_ref),
                 )}
             >
                 {children.map(|children| children())}
@@ -8883,10 +9576,15 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
         /// The default slot.
         #[prop(optional)]
         children: Option<leptos::prelude::Children>,
+        /// Receives the typed handle when the element mounts.
+        #[prop(optional, into)]
+        on_ref: Option<leptos::prelude::UnsyncCallback<(super::SlVisuallyHiddenRef,)>>,
     ) -> impl leptos::prelude::IntoView {
         use leptos::prelude::*;
         view! {
-            <sl-visually-hidden>
+            <sl-visually-hidden
+                {..(self::mounted_ref(on_ref),)}
+            >
                 {children.map(|children| children())}
             </sl-visually-hidden>
         }

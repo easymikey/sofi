@@ -9,6 +9,8 @@ Breaking: When constructing `sofi_core::cli::Update`, import `sofi_core::report:
 Breaking: For `sofi gen`, pass the values of `--manifest`, `--only`, `--except`, or `--rename` after one occurrence, for example `sofi gen --manifest a.json b.json -o src/generated`. Comma-separated globs still work. Use `--config` only for config-based generation and request editor data only when writing.
 
 ### Fixed
+
+- Dioxus server rendering accepts string-valued JavaScript properties. The component converts them after its DOM element mounts.
 - `sofi gen --help` describes the Cargo.toml and JSON output of `--print-features`.
 - Leptos bindings delegate the native `change` event when the `delegation` feature is enabled, so `stopPropagation()` on an ancestor prevents the callback.
 - Leptos generation skips unhyphenated attribute names beginning with `on` regardless of case, including `once`. Manifest events still generate typed callbacks.

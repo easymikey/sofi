@@ -47,4 +47,30 @@ mod tests {
             "{mod_rs}"
         );
     }
+
+    #[rstest]
+    #[case::leptos(binding_source::<sofi::leptos::Leptos>)]
+    #[case::dioxus(binding_source::<sofi::dioxus::Dioxus>)]
+    fn bindings_require_writable_values_and_matching_events(
+        #[case] generate: fn(&std::path::Path) -> String,
+    ) {
+        let fixture = tempfile::tempdir().unwrap();
+        let manifest = fixture.path().join("custom-elements.json");
+        std::fs::write(&manifest, r#"{"modules":[{"path":"kit.js","declarations":[
+            {"name":"Field","customElement":true,"tagName":"x-field","attributes":[{"name":"bind-value"}],
+             "members":[{"kind":"field","name":"value","type":{"text":"boolean"}}],"events":[{"name":"x-change"}]},
+            {"name":"ReadOnly","customElement":true,"tagName":"x-readonly",
+             "members":[{"kind":"field","name":"value","readonly":true}],"events":[{"name":"change"}]},
+            {"name":"Theme","customElement":true,"tagName":"x-theme",
+             "attributes":[{"name":"value"}],"events":[{"name":"theme-change"}]}
+        ]}]}"#).unwrap();
+        let source = generate(&manifest);
+        assert!(source.contains("bind_value_2: Option<"));
+        assert_eq!(source.matches("Synchronizes the host's live").count(), 1);
+        assert!(source.contains("value.as_bool()"));
+    }
+
+    fn binding_source<B: sofi::Backend + Default>(manifest: &std::path::Path) -> String {
+        sofi::Elements::<B>::new(manifest).generate().unwrap().to_string()
+    }
 }

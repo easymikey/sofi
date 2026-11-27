@@ -8,6 +8,7 @@ use quote::{format_ident, quote};
 
 use crate::{backend::Scripts, manifest::Deprecated};
 
+mod client_ref;
 mod content;
 mod css;
 mod docs;
@@ -52,6 +53,8 @@ pub(crate) struct Printed {
     pub(crate) text: String,
     /// The checked bodies behind the placeholders of `text`.
     pub(crate) bodies: Bodies,
+    /// Allocated DOM handle names in element order.
+    ref_names: Vec<Option<String>>,
 }
 
 impl Printed {
@@ -63,7 +66,6 @@ impl Printed {
 
 /// Whether a JS property type can be sent between threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) enum PropertyStorage {
     /// It can: `String`, `f64` and `bool`.
     Send,
@@ -73,7 +75,6 @@ pub(crate) enum PropertyStorage {
 
 /// The Rust type of a read-write JS property of `kind` and where it may live.
 #[must_use]
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) fn property_type(kind: &AttributeKind) -> (TokenStream, PropertyStorage) {
     match kind {
         AttributeKind::String => (quote! { String }, PropertyStorage::Send),
@@ -88,7 +89,6 @@ pub(crate) fn property_type(kind: &AttributeKind) -> (TokenStream, PropertyStora
 }
 
 /// The Rust type of a JS-only property typed `text` in TypeScript.
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
 fn js_only_type(text: &str) -> TokenStream {
     let text = text.replace(" | undefined", "").replace(" | null", "");
     match text.trim() {
@@ -174,6 +174,13 @@ pub(crate) fn file(
     let tag = (backend.scripts() == Scripts::Included).then(|| json.taken.fresh("Tag"));
     let style_types = StyleTypes::new(elements, &mut json.taken);
     let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
+    let refs: Vec<_> = structs
+        .iter()
+        .map(|name| {
+            (backend.interop() == Interop::ClientReaders)
+                .then(|| json.taken.fresh(&format!("{name}Ref")))
+        })
+        .collect();
     let content = backend.content();
     let html = html_name(elements, &content, &mut json.taken);
     let content = element_content(content, html.as_ref());
@@ -204,20 +211,9 @@ pub(crate) fn file(
     let event = event.as_ref().map(event_struct);
     let slot_code = slotted.as_ref().map(slot_items);
     let style_structs = style_types.structs();
-    let fields: Vec<Vec<FieldCode<'_>>> = elements
-        .iter()
-        .zip(&built)
-        .map(|(element, built)| {
-            element
-                .attributes
-                .iter()
-                .zip(&built.idents)
-                .zip(&built.types)
-                .map(|((attribute, ident), ty)| FieldCode { ident, ty, attribute })
-                .collect()
-        })
-        .collect();
-    let codes = element_codes(elements, &structs, &fields, &built);
+    let fields = element::field_codes(elements, &built);
+    let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &built);
+    let handles = client_ref::handles(&codes, json);
     let renders: Vec<TokenStream> =
         codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
     let module = json.absorb(backend.module_items(&ModuleCode { elements: &codes }));
@@ -243,6 +239,7 @@ pub(crate) fn file(
         #(#items)*
         #(#events)*
         #(#renders)*
+        #handles
         #import_map
         #scripts
         #module
@@ -258,6 +255,7 @@ pub(crate) fn file(
                 backend.header_note(),
             ),
             bodies: std::mem::take(&mut json.bodies),
+            ref_names: refs.into_iter().map(|name| name.map(|name| name.to_string())).collect(),
         },
         structs,
         diagnostics,

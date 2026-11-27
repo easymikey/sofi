@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "widget.js",
+    "declarations": [
+      {
+        "kind": "class",
+        "name": "Widget",
+        "customElement": true,
+        "tagName": "x-widget",
+        "members": [{ "kind": "method", "name": "start" }]
+      },
+      {
+        "kind": "class",
+        "name": "WidgetRef",
+        "customElement": true,
+        "tagName": "x-widget-ref",
+        "members": [{ "kind": "method", "name": "finish" }]
+      }
+    ]
+  }]
+}
