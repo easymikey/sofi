@@ -29,6 +29,15 @@ Each command lives once, as a `just` recipe (`just --list`). The git hooks (`pre
 
 A real word the spell check flags goes under `[default.extend-words]` in `typos.toml`.
 
+For manual release checks on Linux, run each GNU and musl CLI binary in a Docker image with the matching architecture and C library. On both ARM64 and x86_64, run `sofi --help`, then `sofi gen` and `sofi gen --check` against the same manifest and output.
+
+For Windows, type-check the CLI for both MSVC targets. These commands stop before linking. Testing either executable requires a separate smoke test on Windows.
+
+```sh
+cargo check --locked -p sofi-cli --target x86_64-pc-windows-msvc
+cargo check --locked -p sofi-cli --target aarch64-pc-windows-msvc
+```
+
 ## Commit messages
 
 [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject`, the subject in lower case and without a version number (`committed` does not check the last rule; review does). Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`. A breaking change takes `!` after the type or scope (`feat!: ...`) or a `BREAKING CHANGE:` footer.
@@ -56,8 +65,8 @@ Write the changelog by hand under `## Unreleased` in the root `CHANGELOG.md`, in
 
 The workspace crates share one version, one changelog and one tag named `v<version>` until 1.0.
 
-1. Prepare the changelog on `main`. For the first release, the manifests already declare 0.1.0 and the notes belong under `## 0.1.0`. For later releases, move the unreleased entries under the new version heading and leave an empty `## Unreleased` above it. Commit the notes.
-2. Run `just release-check` and inspect the matching section with `just release-notes v<version>`. The notes command reads the changelog and can run before the tag exists.
-3. For the first release, tag the approved commit locally with `git tag -a v0.1.0 -m v0.1.0`. For later releases, run `just release <level>` with `patch`, `minor` or `major` to bump the manifests, commit and tag locally.
+1. Prepare and commit the release notes under `## Unreleased` on `main`.
+2. Run `just release-check`.
+3. After maintainer approval, run `just release 0.1.0` for the first release. For later releases, run `just release <level>` with `patch`, `minor` or `major`. The recipe adds the version heading, commits the release and creates a local tag. Inspect the notes with `just release-notes v<version>`.
 4. After explicit maintainer agreement, run `just push-release` to push main and its release tag. Publish to crates.io with `just publish` only when the maintainer explicitly approves publication.
 5. Once the maintainer approves the GitHub release, run `gh release create v<version> --verify-tag --notes "$(just release-notes v<version>)"`.

@@ -29,6 +29,7 @@ pub(crate) struct TypeLookup<'p> {
     /// The lookups that led here, when this scope reads an alias's text.
     chain: Option<&'p declarations::Chain<'p>>,
     reach: Reach,
+    bindings: BTreeMap<&'p str, declarations::Argument>,
 }
 
 /// How far a name the file does not import is looked up.
@@ -46,7 +47,14 @@ impl<'p> TypeLookup<'p> {
         file: &Path,
         references: &'p [cem::Reference],
     ) -> Self {
-        Self { package, file: file.to_path_buf(), references, chain: None, reach: Reach::File }
+        Self {
+            package,
+            file: file.to_path_buf(),
+            references,
+            chain: None,
+            reach: Reach::File,
+            bindings: BTreeMap::new(),
+        }
     }
 
     /// This scope, also finding names declared anywhere in the package.
@@ -73,28 +81,99 @@ impl<'p> TypeLookup<'p> {
             .unwrap_or_else(|| self.file.clone())
     }
 
+    pub(crate) fn with_argument(mut self, name: &'p str, argument: declarations::Argument) -> Self {
+        self.bindings.entry(name).or_insert(argument);
+        self
+    }
+
+    pub(super) fn bound(&self, reference: &TsTypeRef) -> Option<&declarations::Argument> {
+        match (&reference.type_name, &reference.type_params) {
+            (TsEntityName::Ident(name), None) => self.bindings.get(&*name.sym),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn argument(&self, text: &str) -> declarations::Argument {
+        declarations::Argument { text: self.spelling(text), ty: parse_in(text, Some(self)) }
+    }
+
+    /// Expands parameter spellings in names and opaque text presented to callers.
+    pub(crate) fn spelling(&self, text: &str) -> String {
+        spelling(text, &self.bindings)
+    }
+
+    pub(crate) fn definition_scope<'a>(
+        &'a self,
+        link: &'a declarations::Chain<'a>,
+    ) -> TypeLookup<'a> {
+        TypeLookup::in_lookup(self.package, link.file, link)
+    }
+
     pub(super) fn lookup(
         &self,
         name: &str,
         arguments: &[String],
     ) -> Option<declarations::Resolved> {
-        self.package
-            .lookup(&declarations::Chain {
-                file: &self.file(name),
-                name,
-                arguments,
-                parent: self.chain,
-            })
-            .or_else(|| match self.reach {
-                // The package-wide lookup, when this scope reaches the whole package.
-                Reach::File => None,
-                Reach::Package => self.package.lookup_declared(name, arguments, self.chain),
-            })
+        let link =
+            declarations::Chain { file: &self.file(name), name, arguments, parent: self.chain };
+        self.package.lookup(&link, self).or_else(|| match self.reach {
+            Reach::File => None,
+            Reach::Package => self.package.lookup_declared(&link, self),
+        })
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
         self.package.declares(&self.file(name), name, self.chain)
     }
+}
+
+fn spelling(text: &str, bindings: &BTreeMap<&str, declarations::Argument>) -> String {
+    if bindings.is_empty() {
+        return text.to_owned();
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let parts = std::iter::successors(Some(text), |rest| {
+        let n = token_len(rest, word);
+        rest.get(n..).filter(|rest| !rest.is_empty())
+    });
+    parts
+        .map(|rest| {
+            let n = token_len(rest, word);
+            let token = rest.get(..n).unwrap_or_default();
+            let after = rest.get(n..).unwrap_or_default().trim_start();
+            let before = text.get(..text.len() - rest.len()).unwrap_or_default().trim_end();
+            let member = after.starts_with(':') || after.starts_with("?:") || before.ends_with('.');
+            bindings
+                .get(token)
+                .filter(|_| !member)
+                .map(|arg| format!("({})", arg.text))
+                .unwrap_or_else(|| token.to_owned())
+        })
+        .collect()
+}
+
+fn token_len(text: &str, word: impl Fn(char) -> bool) -> usize {
+    let Some(first) = text.chars().next() else { return 0 };
+    if matches!(first, '\'' | '"' | '`') {
+        return quoted_len(text, first);
+    }
+    if word(first) {
+        return text.find(|c| !word(c)).unwrap_or(text.len());
+    }
+    first.len_utf8()
+}
+
+fn quoted_len(text: &str, first: char) -> usize {
+    text.char_indices()
+        .skip(1)
+        .scan(false, |escaped, (i, c)| {
+            let closes = !*escaped && c == first;
+            *escaped = !*escaped && c == '\\';
+            Some(closes.then_some(i + c.len_utf8()))
+        })
+        .flatten()
+        .next()
+        .unwrap_or(text.len())
 }
 
 /// TypeScript type tree, as far as sofi walks it.
@@ -153,9 +232,10 @@ pub(super) fn parse_typed(
     };
     let resolved = parse_in(fallback, scope);
     let nullish = parsed.nullish.union(resolved.nullish);
-    let allowed = declared_only.or_else(|| {
-        only_nullish(&resolved).filter(|_| declared() != NullishExpansion::Other).map(|_| nullish)
-    });
+    let permits_fallback =
+        || matches!(declared(), NullishExpansion::Nullish | NullishExpansion::Unresolved);
+    let allowed = declared_only
+        .or_else(|| only_nullish(&resolved).filter(|_| permits_fallback()).map(|_| nullish));
     let kind = if resolved.kind.is_unknown() { parsed.kind } else { resolved.kind };
     (AttributeType { kind, nullish }, allowed)
 }
@@ -170,6 +250,8 @@ pub(crate) enum NullishExpansion {
     Nullish,
     /// A single unbound reference can take its type from the manifest expansion.
     Unresolved,
+    /// Every non-nullish member is known to require a value.
+    Concrete,
     Other,
 }
 
@@ -195,6 +277,7 @@ fn classify(
         let arm = member_expansion(member, source, scope, bindings);
         match (union, arm) {
             (NullishExpansion::Nullish, value) | (value, NullishExpansion::Nullish) => value,
+            (NullishExpansion::Concrete, NullishExpansion::Concrete) => NullishExpansion::Concrete,
             _ => NullishExpansion::Other,
         }
     })
@@ -206,20 +289,15 @@ fn member_expansion(
     scope: Option<&TypeLookup<'_>>,
     bindings: &BTreeMap<&str, NullishExpansion>,
 ) -> NullishExpansion {
-    let TsType::TsTypeRef(reference) = ty else {
-        return matches!(tree(ty, source), Type::Null | Type::Undefined)
-            .then_some(NullishExpansion::Nullish)
-            .unwrap_or(NullishExpansion::Other);
-    };
+    let TsType::TsTypeRef(reference) = ty else { return unnamed_expansion(ty) };
     let name = text_of(&reference.type_name, source);
     if let Some(value) = bindings.get(name) {
         return *value;
     }
-    if is_host(ty, scope)
-        || !matches!(reference_tree(reference, source), Type::Reference { .. })
-        || (name == "Record" && !scope.is_some_and(|scope| scope.declares(name)))
-    {
-        return NullishExpansion::Other;
+    let builtin =
+        name == "Record" || !matches!(reference_tree(reference, source), Type::Reference { .. });
+    if is_host(ty, scope) || (builtin && !scope.is_some_and(|scope| scope.declares(name))) {
+        return NullishExpansion::Concrete;
     }
     let Some(scope) = scope else { return NullishExpansion::Unresolved };
     let arguments: Vec<_> = type_arguments(reference)
@@ -230,6 +308,38 @@ fn member_expansion(
         &declarations::Chain { file: &scope.file(name), name, arguments: &[], parent: scope.chain },
         &arguments,
     )
+}
+
+fn unnamed_expansion(ty: &TsType) -> NullishExpansion {
+    use TsKeywordTypeKind as Keyword;
+
+    let ty = unparen(ty);
+    if let TsType::TsKeywordType(keyword) = ty {
+        return match keyword.kind {
+            Keyword::TsNullKeyword | Keyword::TsUndefinedKeyword => NullishExpansion::Nullish,
+            Keyword::TsAnyKeyword
+            | Keyword::TsUnknownKeyword
+            | Keyword::TsVoidKeyword
+            | Keyword::TsIntrinsicKeyword => NullishExpansion::Other,
+            Keyword::TsStringKeyword
+            | Keyword::TsBooleanKeyword
+            | Keyword::TsNumberKeyword
+            | Keyword::TsNeverKeyword
+            | Keyword::TsObjectKeyword
+            | Keyword::TsBigIntKeyword
+            | Keyword::TsSymbolKeyword => NullishExpansion::Concrete,
+        };
+    }
+    matches!(
+        ty,
+        TsType::TsLitType(_)
+            | TsType::TsArrayType(_)
+            | TsType::TsTupleType(_)
+            | TsType::TsTypeLit(_)
+            | TsType::TsFnOrConstructorType(_)
+    )
+    .then_some(NullishExpansion::Concrete)
+    .unwrap_or(NullishExpansion::Other)
 }
 
 /// Runs `f` on the parsed type text and the source it was parsed from;

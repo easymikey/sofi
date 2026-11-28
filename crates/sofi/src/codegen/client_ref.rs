@@ -156,6 +156,10 @@ fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Jso
                 { #body }.map(Some)
             },
         ),
+        None if prop.required_value => {
+            let reject = reject_when(quote! { value.is_null() || value.is_undefined() });
+            (ty, decoder, quote! { #reject #body })
+        }
         None => (ty, decoder, body),
     };
     quote! {
@@ -204,6 +208,51 @@ mod tests {
         body.contains("Result<Option<wasm_bindgen::JsValue>, wasm_bindgen::JsValue>")
             && body.contains("if value.is_null() {\n            return Ok(None);")
             && body.contains("dyn_into(value)")
+    }
+
+    #[test]
+    fn required_host_getters_reject_nullish_values() {
+        let manifest = serde_json::from_value(serde_json::json!({
+            "modules": [{"path": "widget.js", "declarations": [
+                {"customElement": true, "name": "Widget", "tagName": "x-widget", "members": [
+                    {"kind": "field", "name": "host", "type": {"text": "HTMLElement"}},
+                    {"kind": "field", "name": "raw", "type": {"text": "unknown"}},
+                    {"kind": "field", "name": "anything", "type": {"text": "any"}},
+                    {"kind": "field", "name": "mixed", "type": {"text": "HTMLElement | unknown"}},
+                    {"kind": "field", "name": "unresolved", "type": {"text": "HTMLElement | Missing"}},
+                    {"kind": "field", "name": "choice", "type": {"text": "HTMLElement | string"}},
+                    {"kind": "field", "name": "closed", "type": {"text": "Choice<Local>"}},
+                    {"kind": "field", "name": "open", "type": {"text": "Choice<any>"}},
+                    {"kind": "field", "name": "nested", "type": {"text": "Choice<Choice<boolean>>"}}
+                ]}
+            ]}]
+        }))
+        .unwrap();
+        let caller = declarations::parse(
+            "import { Choice } from './identity.js'; type Local = string;",
+            resolve_identity,
+        );
+        let definition = declarations::parse(
+            "type Local = unknown; export type Choice<T> = HTMLElement | T;",
+            |_| Resolution::Nowhere(None),
+        );
+        let files = [("widget.d.ts".into(), caller), ("identity.d.ts".into(), definition)];
+        let package = Declarations::new("".into(), files.into(), None, None);
+        let (elements, _) = elements(&manifest, Some(&package));
+        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
+        let code = printed.code();
+        let guard = "if value.is_null() || value.is_undefined()";
+        assert!(
+            ["host", "choice", "closed", "nested"]
+                .iter()
+                .all(|name| getter_body(&code, name).contains(guard))
+        );
+        assert!(
+            ["raw", "anything", "mixed", "unresolved", "open"]
+                .iter()
+                .all(|name| !getter_body(&code, name).contains(guard))
+        );
     }
 
     #[test]

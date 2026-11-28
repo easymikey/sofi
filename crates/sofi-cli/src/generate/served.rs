@@ -11,7 +11,7 @@ use sofi_core::{
 };
 
 use super::{
-    changes, editor_files,
+    changes, check_editor_outputs, editor_files,
     job::{Entry, Job},
     overlaps, report,
 };
@@ -28,7 +28,15 @@ pub(crate) fn run(
     match named(request, cache) {
         Err(problems) => Err(refused(problems)),
         Ok(named) => match overlaps(&request.config, &named) {
-            overlapping if overlapping.is_empty() => Ok(ran(&named, &request.editor)),
+            overlapping if overlapping.is_empty() => {
+                check_editor_outputs(
+                    named.iter().map(|(name, job)| (name.as_str(), job)),
+                    request.editor.vscode.as_deref(),
+                    request.editor.css.as_deref(),
+                )
+                .map_err(refused)?;
+                Ok(ran(&named, &request.editor))
+            }
             overlapping => Err(refused(overlapping)),
         },
     }

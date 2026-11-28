@@ -136,6 +136,13 @@ struct Param {
     default: Option<String>,
 }
 
+/// A type argument lowered where it was written, with its spelling for instance names.
+#[derive(Debug)]
+pub(crate) struct Argument {
+    pub(crate) text: String,
+    pub(crate) ty: AttributeType,
+}
+
 /// A named type found in the package: its declared name and lowered type.
 pub(crate) type Resolved = (String, AttributeType);
 
@@ -190,9 +197,13 @@ impl Declarations {
 
     /// Looks the name of `link` instantiated with its arguments (TS type
     /// text) up in its file, following imports and re-exports.
-    pub(crate) fn lookup(&self, link: &Chain<'_>) -> Option<Resolved> {
+    pub(crate) fn lookup(
+        &self,
+        link: &Chain<'_>,
+        caller: &model::TypeLookup<'_>,
+    ) -> Option<Resolved> {
         lookup_with(self, link, &|instance, at| match instance {
-            Target::Alias(params, text) => alias_instance(self, params, text, at),
+            Target::Alias(params, text) => alias_instance(params, text, at, caller),
             Target::Enum(members) => enum_instance(members, at),
             Target::Opaque => None,
         })
@@ -213,18 +224,17 @@ impl Declarations {
     /// two files declare is ambiguous and stays unresolved.
     pub(crate) fn lookup_declared(
         &self,
-        name: &str,
-        arguments: &[String],
-        chain: Option<&Chain<'_>>,
+        link: &Chain<'_>,
+        caller: &model::TypeLookup<'_>,
     ) -> Option<Resolved> {
         let owners: Vec<_> = self
             .modules
             .iter()
-            .filter(|(file, module)| self.owns_type(file, module, name))
+            .filter(|(file, module)| self.owns_type(file, module, link.name))
             .take(2)
             .collect();
         match owners.as_slice() {
-            [(file, _)] => self.lookup(&Chain { file, name, arguments, parent: chain }),
+            [(file, _)] => self.lookup(&Chain { file, ..*link }, caller),
             _ => None,
         }
     }
@@ -334,26 +344,17 @@ fn module_declares(package: &Declarations, module: &DeclarationFile, link: &Chai
         }
 }
 
-fn instantiate(params: &[Param], text: &str, link: &Chain<'_>) -> Option<String> {
-    let filled = params
-        .iter()
-        .enumerate()
-        .map(|(index, param)| link.arguments.get(index).or(param.default.as_ref()).cloned())
-        .collect::<Option<Vec<_>>>()?;
-    if link.arguments.len() > params.len() {
-        return None;
-    }
-    let names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
-    Some(substitute(text, &names, &filled, ""))
-}
-
 fn alias_expansion(
     package: &Declarations,
     target: Target<'_>,
     arguments: &[NullishExpansion],
     at: &Chain<'_>,
 ) -> NullishExpansion {
-    let Target::Alias(params, text) = target else { return NullishExpansion::Other };
+    let (params, text) = match target {
+        Target::Alias(params, text) => (params, text),
+        Target::Enum(_) => return NullishExpansion::Concrete,
+        Target::Opaque => return NullishExpansion::Other,
+    };
     if arguments.len() > params.len() {
         return NullishExpansion::Other;
     }
@@ -373,14 +374,25 @@ fn alias_expansion(
 }
 
 fn alias_instance(
-    package: &Declarations,
     params: &[Param],
     text: &str,
     link: &Chain<'_>,
+    caller: &model::TypeLookup<'_>,
 ) -> Option<Resolved> {
-    let text = instantiate(params, text, link)?;
-    let name = instance_name(link.name, link.arguments);
-    let ty = model::parse_in(&text, Some(&model::TypeLookup::in_lookup(package, link.file, link)));
+    if link.arguments.len() > params.len() {
+        return None;
+    }
+    let scope = caller.definition_scope(link);
+    let scope = params.iter().enumerate().try_fold(scope, |scope, (i, param)| {
+        let argument = link
+            .arguments
+            .get(i)
+            .map(|actual| caller.argument(actual))
+            .or_else(|| param.default.as_deref().map(|default| scope.argument(default)))?;
+        Some(scope.with_argument(&param.name, argument))
+    })?;
+    let name = instance_name(link.name, link.arguments, caller);
+    let ty = model::parse_in(text, Some(&scope));
     let kind =
         if let AttributeKind::Json(JsonShape::Object { name: object, fields, dropped }) = ty.kind {
             AttributeKind::Json(JsonShape::Object {
@@ -608,37 +620,11 @@ fn params(declaration: Option<&TsTypeParamDecl>, source: &str) -> Vec<Param> {
         .collect()
 }
 
-/// `rest` with each type parameter name in `params` replaced by its
-/// argument, appended to the already substituted `out` (start with `""`).
-/// Member names (before `:` or `?:`) and qualified parts (after `.`) are
-/// left alone.
-fn substitute(rest: &str, params: &[String], arguments: &[String], out: &str) -> String {
-    let Some(start) = rest.find(|c: char| c.is_alphabetic() || c == '_' || c == '$') else {
-        return format!("{out}{rest}");
-    };
-    let (before, word) = rest.split_at_checked(start).unwrap_or_default();
-    let out = format!("{out}{before}");
-    let end =
-        word.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')).unwrap_or(word.len());
-    let (word, after) = word.split_at_checked(end).unwrap_or_default();
-    let next = after.trim_start();
-    let member = next.starts_with(':') || next.starts_with("?:");
-    let qualified = out.trim_end().ends_with('.');
-    let out = match params
-        .iter()
-        .position(|param| param == word)
-        .and_then(|index| arguments.get(index))
-    {
-        Some(argument) if !member && !qualified => format!("{out}({argument})"),
-        _ => format!("{out}{word}"),
-    };
-    substitute(after, params, arguments, &out)
-}
-
 /// `Box` with `number` → `BoxNumber`: the name of one instantiation.
-fn instance_name(name: &str, arguments: &[String]) -> String {
+fn instance_name(name: &str, arguments: &[String], caller: &model::TypeLookup<'_>) -> String {
+    let spellings: Vec<_> = arguments.iter().map(|argument| caller.spelling(argument)).collect();
     let words =
-        arguments.iter().flat_map(|argument| argument.split(|c: char| !c.is_alphanumeric()));
+        spellings.iter().flat_map(|argument| argument.split(|c: char| !c.is_alphanumeric()));
     let capitalised = words.map(|word| {
         word.chars()
             .next()
@@ -732,7 +718,10 @@ mod tests {
 
     /// `name` looked up in `file` without arguments, as the first link.
     fn lookup(package: &Declarations, file: &Path, name: &str) -> Option<Resolved> {
-        package.lookup(&Chain { file, name, arguments: &[], parent: None })
+        package.lookup(
+            &Chain { file, name, arguments: &[], parent: None },
+            &model::TypeLookup::new(package, file, &[]),
+        )
     }
 
     /// A dependency's own types and its dependencies' types resolve.
@@ -786,6 +775,83 @@ mod tests {
             Some(("Defaulted".to_owned(), union_of(&["on", "auto"])))
         );
         assert!(lookup(&package, file, "Choice").is_none());
+    }
+
+    #[test]
+    fn generic_arguments_keep_their_lexical_scope_across_imports() {
+        let caller = parse(
+            "import { Id, Forward, Pair, Labels, Boxed, Loop, OnlyDefault, Callbacks, Wrapped, MaybeMany } from './defs';
+             type Local = number; type CallerOnly = boolean; type U = number; type Handler = (value: string) => void;",
+            |_| Resolution::Found("defs".into()),
+        );
+        let defs = parse(
+            "type Local = string;
+             type Id<T> = T;
+             type Forward<T> = Id<T>;
+             type Pair<T, U = T[], V = Local> = [T, U, V];
+             type Labels<T> = T | 'T';
+             interface Boxed<T> { T: T }
+             type Missing = boolean;
+             type Callbacks<T> = { id: number; listener: T };
+             type MaybeMany<T> = T | number[];
+             type Wrapped<U> = Boxed<U[]>;
+             type Loop<T> = Loop<T[]>;
+             type OnlyDefault<T = Local> = T;",
+            |_| Resolution::Nowhere(None),
+        );
+        let modules = [("caller".into(), caller), ("defs".into(), defs)].into_iter().collect();
+        let package = Declarations::new(PathBuf::new(), modules, None, None);
+        let scope = model::TypeLookup::new(&package, Path::new("caller"), &[]);
+        let read = |text| model::parse_in(text, Some(&scope));
+        assert_eq!(read("Id<Id<Local>>"), read("number"));
+        assert_eq!(read("Forward<CallerOnly>"), read("boolean"));
+        assert_eq!(read("OnlyDefault"), read("string"));
+        assert_eq!(read("Pair<Local>"), read("[number, number[], string]"));
+        assert_eq!(read("Pair<boolean, Local, CallerOnly>"), read("[boolean, number, boolean]"));
+        let labels = read("Labels<'X'>");
+        assert_eq!(
+            labels.kind,
+            AttributeKind::Alias {
+                name: "LabelsX".into(),
+                members: vec![
+                    UnionMember::StringLiteral { value: "X".into(), label: None },
+                    UnionMember::StringLiteral { value: "T".into(), label: None },
+                ],
+            }
+        );
+        assert_eq!(
+            read("Boxed<Local | undefined>").kind,
+            AttributeKind::Json(JsonShape::Object {
+                name: Some("BoxedLocalUndefined".into()),
+                fields: vec![model::Field {
+                    name: "T".into(),
+                    shape: JsonShape::Number,
+                    presence: model::Presence::Optional,
+                }],
+                dropped: Vec::new(),
+            })
+        );
+        assert_eq!(read("Pair<U, boolean>"), read("[number, boolean, string]"));
+        assert_eq!(read("Wrapped<Local>"), read("Boxed<Local[]>"));
+        assert_eq!(read("MaybeMany<number | undefined>"), read("number | undefined | number[]"));
+        assert!(read("MaybeMany<number | undefined>[]").kind.is_unknown());
+        assert_eq!(
+            ["Callbacks<(value: string) => void>", "Callbacks<Handler>"]
+                .map(|text| read(text).kind),
+            ["CallbacksValueStringVoid", "CallbacksHandler"].map(|name| AttributeKind::Json(
+                JsonShape::Object {
+                    name: Some(name.into()),
+                    fields: vec![model::Field {
+                        name: "id".into(),
+                        shape: JsonShape::Number,
+                        presence: model::Presence::Required
+                    }],
+                    dropped: vec!["listener".into()],
+                }
+            ))
+        );
+        assert!(read("Id<Missing>").kind.is_unknown());
+        assert!(read("Loop<Local>").kind.is_unknown());
     }
 
     /// A union of string literals without labels.

@@ -16,6 +16,7 @@ pub struct Anonymous(String);
 
 impl From<&str> for Anonymous {
     fn from(text: &str) -> Self {
+        let text = text.split(['?', '#']).next().unwrap_or_default();
         Self(match Url::parse(text) {
             Ok(url) => cleaned(url, text),
             Err(_) => without_userinfo(text),
@@ -85,6 +86,9 @@ impl TryFrom<Url> for RegistryUrl {
         (url.scheme() == "https" || local)
             .then_some(())
             .ok_or_else(|| ParseError::Insecure { url: shown() })?;
+        (url.query().is_none() && url.fragment().is_none())
+            .then_some(())
+            .ok_or_else(|| ParseError::RegistrySuffix { url: shown() })?;
         let path = url.path().trim_end_matches('/').to_owned();
         url.set_path(&path);
         Ok(Self(Box::new(url)))
@@ -298,6 +302,14 @@ mod tests {
     }
 
     #[rstest]
+    #[case::query(
+        "https://npm.acme.dev/p?token=secret",
+        "registry URL https://npm.acme.dev/p contains a query or fragment"
+    )]
+    #[case::fragment(
+        "https://npm.acme.dev/p#secret",
+        "registry URL https://npm.acme.dev/p contains a query or fragment"
+    )]
     #[case::insecure(
         "http://registry.acme.dev/",
         "http://registry.acme.dev would send the token unencrypted"
@@ -313,6 +325,7 @@ mod tests {
     }
 
     #[rstest]
+    #[case("https://npm.acme.dev/lit.tgz?signature=abc")]
     #[case("https://npm.acme.dev/lit.tgz")]
     #[case("http://127.0.0.1:4873/lit.tgz")]
     #[case("http://localhost/lit.tgz")]
@@ -361,6 +374,7 @@ mod tests {
     }
 
     #[rstest]
+    #[case("http://ci:pw@host:x/?token=pw#pw")]
     #[case("http://ci:pw@host:x/")]
     #[case("http://ci:pw@[::1]:x/lit.tgz")]
     fn a_url_that_does_not_parse_never_shows_its_credential(#[case] text: &str) {

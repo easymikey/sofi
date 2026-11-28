@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::{Deserialize, de::IgnoredAny};
 #[cfg(test)]
 use sofi_types::package_name::PackageName;
 use sofi_types::{cargo_toml::CargoToml, integrity::Integrity, pin::Pins};
@@ -199,13 +200,20 @@ struct PinsOnly {
     pins: Pins,
 }
 
-/// The text of the file `path`; none when there is no such file.
-fn text_of(path: &Path) -> Result<Option<String>, Error> {
-    match std::fs::read_to_string(path) {
+/// The bytes of the file `path`; none when there is no such file.
+fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
+    match std::fs::read(path) {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
-        Ok(text) => Ok(Some(text)),
+        Ok(bytes) => Ok(Some(bytes)),
     }
+}
+
+fn config_text<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, Error> {
+    std::str::from_utf8(bytes).map_err(|source| Error::Read {
+        path: path.to_path_buf(),
+        source: io::Error::new(io::ErrorKind::InvalidData, source),
+    })
 }
 
 /// The `[pins]` of the config in `dir`, with the path read: the
@@ -222,18 +230,33 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
         let path = path.to_path_buf();
         move |source| Error::Pins { path, source: Box::new(source) }
     };
-    let in_cargo_toml = text_of(&cargo_toml)?
-        .map(|text| toml::from_str::<CargoToml<PinsOnly>>(&text).map_err(pins_error(&cargo_toml)))
-        .transpose()?
-        .and_then(CargoToml::into_table);
-    match (in_cargo_toml, text_of(&sofi_toml)?) {
-        (Some(_), Some(_)) => Err(Error::BothConfigs { sofi_toml, cargo_toml }),
-        (Some(PinsOnly { pins }), None) => Ok(Some((cargo_toml, pins))),
-        (None, Some(text)) => toml::from_str(&text)
-            .map(|PinsOnly { pins }| Some((sofi_toml.clone(), pins)))
-            .map_err(pins_error(&sofi_toml)),
-        (None, None) => Ok(None),
+    let cargo_bytes = bytes_of(&cargo_toml)?;
+    let cargo = cargo_bytes
+        .as_deref()
+        .map(|bytes| {
+            toml::Deserializer::parse(config_text(&cargo_toml, bytes)?)
+                .map_err(pins_error(&cargo_toml))
+        })
+        .transpose()?;
+    let Some(standalone) = bytes_of(&sofi_toml)? else {
+        let config = cargo
+            .map(CargoToml::<PinsOnly>::deserialize)
+            .transpose()
+            .map_err(pins_error(&cargo_toml))?
+            .and_then(CargoToml::into_table);
+        return Ok(config.map(|PinsOnly { pins }| (cargo_toml, pins)));
+    };
+    if let Some(cargo) = cargo
+        && CargoToml::<IgnoredAny>::deserialize(cargo)
+            .map_err(pins_error(&cargo_toml))?
+            .into_table()
+            .is_some()
+    {
+        return Err(Error::BothConfigs { sofi_toml, cargo_toml });
     }
+    let text = config_text(&sofi_toml, &standalone)?;
+    let PinsOnly { pins } = toml::from_str(text).map_err(pins_error(&sofi_toml))?;
+    Ok(Some((sofi_toml, pins)))
 }
 
 #[cfg(test)]
@@ -269,6 +292,40 @@ mod tests {
 
         std::fs::write(tmp.path().join("sofi.toml"), "").unwrap();
         assert!(matches!(sofi_toml_pins(tmp.path()), Err(Error::BothConfigs { .. })));
+    }
+
+    #[test]
+    fn conflicting_configs_take_precedence_over_invalid_pins_and_standalone_encoding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cargo = tmp.path().join("Cargo.toml");
+        let sofi = tmp.path().join("sofi.toml");
+        std::fs::write(&cargo, "[package.metadata.sofi]\npins = 42\n").unwrap();
+        let invalid = sofi_toml_pins(tmp.path()).unwrap_err();
+        assert_eq!(invalid.to_string(), format!("cannot read the pins of {}", cargo.display()));
+
+        std::fs::write(&sofi, [0xff]).unwrap();
+        let conflict = sofi_toml_pins(tmp.path()).unwrap_err();
+        assert_eq!(
+            conflict.to_string(),
+            Error::BothConfigs { sofi_toml: sofi, cargo_toml: cargo }.to_string()
+        );
+    }
+
+    #[test]
+    fn invalid_standalone_text_is_reported_after_cargo_syntax() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sofi = tmp.path().join("sofi.toml");
+        let cargo = tmp.path().join("Cargo.toml");
+        std::fs::write(&sofi, [0xff]).unwrap();
+        let invalid_text = sofi_toml_pins(tmp.path()).unwrap_err();
+        assert_eq!(invalid_text.to_string(), format!("cannot read {}", sofi.display()));
+
+        std::fs::write(&cargo, "[package").unwrap();
+        let invalid_toml = sofi_toml_pins(tmp.path()).unwrap_err();
+        assert_eq!(
+            invalid_toml.to_string(),
+            format!("cannot read the pins of {}", cargo.display())
+        );
     }
 
     fn writes_then_fails(dir: &Path) -> io::Result<()> {

@@ -534,7 +534,11 @@ fn differs(pair: &Pair, [from, target]: &[File; 2]) -> Option<Result<(usize, Cop
         (File::Missing { path }, _) => {
             Some(Err(file::Error::Missing { path: path.clone() }.into()))
         }
-        (File::Found { bytes, .. }, File::Found { bytes: there, .. }) if there == bytes => None,
+        (File::Found { bytes, mode, .. }, File::Found { bytes: there, mode: actual, .. })
+            if there == bytes && mode.is_none_or(|mode| Some(mode & 0o755) == *actual) =>
+        {
+            None
+        }
         (File::Found { bytes, mode, .. }, _) => {
             // Never the write bits of group and others, nor setuid, setgid or sticky.
             let mode = mode.map(|mode| mode & 0o755);
@@ -636,7 +640,7 @@ mod tests {
         let path = package.join(&relative);
         let expected = error.is_none().then_some(usize::from(present.is_none()));
         let prior = present
-            .map(|_| found("static/kit@1.0.0/dist/kit.min.js", "min", None))
+            .map(|_| found("static/kit@1.0.0/dist/kit.min.js", "min", Some(0o755)))
             .unwrap_or_else(|| (path.clone(), Ok(File::Missing { path })));
         let answers = responses(
             "{}",

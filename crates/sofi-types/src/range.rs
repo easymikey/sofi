@@ -69,6 +69,12 @@ pub enum ParseError {
         /// The refused URL.
         url: Anonymous,
     },
+    /// The registry base URL contains a query or fragment.
+    #[error("registry URL {url} contains a query or fragment")]
+    RegistrySuffix {
+        /// The registry address with sensitive parts removed.
+        url: Anonymous,
+    },
     /// The URL carries a user name or password.
     #[error("the URL {url} carries a user name or password")]
     #[diagnostic(help("remove the user name and password, and put a token in .npmrc"))]

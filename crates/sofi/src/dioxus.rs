@@ -68,15 +68,18 @@ pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
         Access, Attribute, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
-        Helper, Interop, ModuleCode, Names, Scripts, Setters, Unsupported, Written,
-        doc_attributes as docs, field_base, field_ident, indent_lines, invalid_markup_tag,
-        json_value_expression, markup_children, markup_expr, property_type, slot_base,
+        Helper, Interop, ModuleCode, Names, Scripts, Setters, Written, can_emit_markup_tag,
+        doc_attributes as docs, field_base, field_ident, indent_lines, json_value_expression,
+        markup_children, markup_expr, property_type, slot_base,
     },
-    backend::{ValueBinding, value_binding, value_binding_helpers},
+    backend::{
+        ValueBinding, changed_binding, encode_binding, value_binding, value_binding_helpers,
+    },
     codegen::code_text,
 };
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
+use syn::parse::Parse;
 
 /// The crates the generated file needs, for its header.
 const NOTE: &str = " Needs the `dioxus` (`web` and `mounted` features), `wasm-bindgen`, \
@@ -114,10 +117,6 @@ impl Generator for Dioxus {
     // `#[component] fn X` defines `XProps` next to the component.
     const RESERVED_SUFFIXES: &'static [&'static str] = &["Props"];
     const RESERVED_FIELDS: &'static [&'static str] = RESERVED_FIELDS;
-
-    fn unsupported(&self, element: &Element) -> Vec<Unsupported> {
-        invalid_markup_tag(element).into_iter().collect()
-    }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         let items = module.components(|_| true, component);
@@ -333,11 +332,14 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     let children_prop = children.then(|| quote! { children: Element, });
     let children_render: Vec<String> =
         children.then(|| "{children}".to_owned()).into_iter().chain(slot_renders).collect();
+    let (rsx_tag, literal_tag) = rsx_tag(element.tag.as_str());
+    let markup = rsx_body(rsx_tag, &attributes, &children_render);
     let body = Bodies::placeholder(name, "rsx");
     let tokens = quote! {
         #doc
         #[component]
         pub fn #name(#(#props)* #children_prop) -> Element {
+            #literal_tag
             #(#setup)*
             rsx! { #body }
         }
@@ -345,13 +347,29 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     BackendOutput {
         tokens,
         helpers,
-        bodies: Bodies::default().with(
-            name,
-            "rsx",
-            rsx_body(element.tag.as_ref(), &attributes, &children_render),
-        ),
+        bodies: Bodies::default().with(name, "rsx", markup),
         ..BackendOutput::default()
     }
+}
+
+fn rsx_tag(tag: &str) -> (&str, Option<TokenStream>) {
+    if can_emit_markup_tag(tag, Ident::parse) {
+        return (tag, None);
+    }
+    // Dioxus includes raw keyword prefixes in tag names, so only plain identifiers are safe.
+    let metadata = quote! {
+        mod dioxus_elements {
+            pub(crate) use self::elements::*;
+            pub(crate) mod elements {
+                pub(crate) use dioxus::prelude::dioxus_elements::*;
+                pub(crate) mod sofitag {
+                    pub(crate) use super::div::*;
+                    pub(crate) const TAG_NAME: &str = #tag;
+                }
+            }
+        }
+    };
+    ("sofitag", Some(metadata))
 }
 
 fn mounted_ref(taken: &mut Names, handle: &Ident) -> (TokenStream, TokenStream) {
@@ -377,7 +395,10 @@ fn binding_entries(
     let host = field_ident(&taken.fresh("sofi_binding_host"));
     let read_value = field_ident(&taken.fresh("sofi_read_value"));
     let ty = &binding.ty;
-    let decode = &binding.decode;
+    let tracked = encode_binding(binding, &quote! { signal() });
+    let peek = quote! { signal.with_peek(Clone::clone) };
+    let untracked = encode_binding(binding, &peek);
+    let changed = changed_binding(binding, &peek);
     let events = &binding.events;
     let declaration = quote! {
         /// Synchronizes the host's live `value` property with this signal.
@@ -387,14 +408,12 @@ fn binding_entries(
         let mut #host = dioxus::prelude::use_signal(|| None::<web_sys::Element>);
         dioxus::prelude::use_effect(dioxus::prelude::use_reactive(&#prop, move |binding| {
             if let (Some(signal), Some(host)) = (binding, #host()) {
-                self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
+                self::write_value(&host, &#tracked);
             }
         }));
         let #read_value = dioxus::prelude::use_callback(move |event: web_sys::CustomEvent| {
             let Some(mut signal) = #prop else { return };
-            if let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)))
-                #decode
-            {
+            if let Some(value) = #changed {
                 signal.set(value);
             }
         });
@@ -402,7 +421,7 @@ fn binding_entries(
     let mount = quote! {
         #host.set(Some(sofi_element.clone()));
         if let Some(signal) = #prop {
-            self::write_value(sofi_element, &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)));
+            self::write_value(sofi_element, &#untracked);
         }
         #(self::listen(&#listener_store, sofi_element, #events, Some(#read_value));)*
     };

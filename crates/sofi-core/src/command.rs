@@ -142,6 +142,29 @@ pub trait Command {
     }
 }
 
+/// Commands whose first read needs just the project config and its registry settings.
+macro_rules! registry_config_paths {
+    ($($command:ty),+) => {
+        $(
+            impl Paths for $command {
+                fn paths(&self) -> Vec<PathBuf> {
+                    vec![self.config.clone()]
+                }
+
+                fn config(&self) -> Option<&Path> {
+                    Some(&self.config)
+                }
+
+                fn npmrc(&self) -> Option<PathBuf> {
+                    Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
+                }
+            }
+        )+
+    };
+}
+
+registry_config_paths!(audit::Audit, prune::Prune, remove::Remove, update::Update, why::Why);
+
 /// The path libraries of a config: where their package.json is, and what
 /// each asks for once it is read.
 #[derive(Debug, Default)]
@@ -190,9 +213,8 @@ impl Libraries {
     }
 }
 
-/// A config and its path libraries, with what a command carries past the
-/// search: the whole project, as the search of `remove`, `prune` and `audit`
-/// starts from it. Its `package.json` files are read before it resolves.
+/// A config and its path libraries, with the data the command needs after
+/// resolution. The libraries' `package.json` files are read before resolving.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 pub(crate) struct Sought<T> {

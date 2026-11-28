@@ -24,5 +24,14 @@
          {"name": "sofi-sent", "type": {"text": "number"}},
          {"name": "sofi-properties", "type": {"text": "number"}}
      ],
-     "events": [{"name": "input"}]}
+     "events": [{"name": "input"}]},
+    {"name": "NullableText", "customElement": true, "tagName": "x-nullable-text",
+     "members": [{"kind": "field", "name": "value", "type": {"text": "string | null"}}],
+     "events": [{"name": "change"}]},
+    {"name": "OptionalNumber", "customElement": true, "tagName": "x-optional-number",
+     "members": [{"kind": "field", "name": "value", "type": {"text": "number | undefined"}}],
+     "events": [{"name": "input"}]},
+    {"name": "OptionalFlag", "customElement": true, "tagName": "x-optional-flag",
+     "members": [{"kind": "field", "name": "value", "type": {"text": "boolean | null | undefined"}}],
+     "events": [{"name": "value-changed"}]}
 ]}]}

@@ -177,6 +177,17 @@ mod tests {
     }
 
     #[test]
+    fn an_emitted_dependency_cannot_be_renamed_to_its_parent() {
+        let errors = failure(
+            &Elements::new(SHOELACE)
+                .only(parsed(["sl-dialog"]))
+                .rename(parsed(["sl-icon-button=sl-dialog"])),
+        )
+        .unwrap();
+        assert!(errors.into_iter().any(|error| matches!(error, Error::RenameCollision { .. })));
+    }
+
+    #[test]
     fn a_rename_of_an_emitted_dependency_is_still_validated() {
         let errors = failure(
             &Elements::new(SHOELACE)

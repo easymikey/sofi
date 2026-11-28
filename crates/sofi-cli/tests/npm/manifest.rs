@@ -175,7 +175,14 @@ mod tests {
         // then the copy has the same mode
         assert!(output.status.success(), "{}", stderr(&output));
         let copy = tmp.path().join("out/kit@1.0.0/dist/run.js");
-        assert_eq!(std::fs::metadata(copy).unwrap().permissions().mode() & 0o7777, 0o750);
+        assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o7777, 0o750);
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let changed = vendor(tmp.path()).unwrap();
+        assert!(changed.status.success(), "{}", stderr(&changed));
+        assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o7777, 0o640);
+        let repeated = vendor(tmp.path()).unwrap();
+        assert!(repeated.status.success(), "{}", stderr(&repeated));
+        assert!(stdout(&repeated).contains("0 files written"));
     }
 
     #[test]

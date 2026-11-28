@@ -23846,6 +23846,11 @@ impl SlAlertRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("base"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("base does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `countdownElement` property of the mounted element.
@@ -23865,6 +23870,14 @@ impl SlAlertRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("countdownElement"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "countdownElement does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `open` property of the mounted element.
@@ -24060,6 +24073,12 @@ impl SlAnimatedImageRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("animatedImage"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("animatedImage does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `frozenFrame` property of the mounted element.
@@ -24295,6 +24314,12 @@ impl SlAnimationRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `keyframes` property of the mounted element.
@@ -24854,6 +24879,12 @@ impl SlBreadcrumbRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `separatorSlot` property of the mounted element.
@@ -24873,6 +24904,12 @@ impl SlBreadcrumbRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("separatorSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("separatorSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `label` property of the mounted element.
@@ -25067,6 +25104,11 @@ impl SlButtonRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("button"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("button does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `invalid` property of the mounted element.
@@ -25719,6 +25761,12 @@ impl SlBreadcrumbItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `href` property of the mounted element.
@@ -25850,6 +25898,12 @@ impl SlButtonGroupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `disableRole` property of the mounted element.
@@ -26067,6 +26121,14 @@ impl SlCarouselRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("scrollContainer"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "scrollContainer does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `paginationContainer` property of the mounted element.
@@ -26086,6 +26148,14 @@ impl SlCarouselRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("paginationContainer"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "paginationContainer does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `activeSlide` property of the mounted element.
@@ -26581,6 +26651,11 @@ impl SlCheckboxRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("input"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("input does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `defaultChecked` property of the mounted element.
@@ -27078,6 +27153,11 @@ impl SlColorPickerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("base"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("base does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `input` property of the mounted element.
@@ -27131,6 +27211,12 @@ impl SlColorPickerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("previewButton"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("previewButton does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `trigger` property of the mounted element.
@@ -27148,6 +27234,11 @@ impl SlColorPickerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("trigger"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("trigger does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `defaultValue` property of the mounted element.
@@ -27571,6 +27662,12 @@ impl SlCopyButtonRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("copyIcon"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("copyIcon does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `successIcon` property of the mounted element.
@@ -27588,6 +27685,12 @@ impl SlCopyButtonRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("successIcon"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("successIcon does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `errorIcon` property of the mounted element.
@@ -27605,6 +27708,12 @@ impl SlCopyButtonRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("errorIcon"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("errorIcon does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `tooltip` property of the mounted element.
@@ -27976,6 +28085,11 @@ impl SlDetailsRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("details"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("details does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `header` property of the mounted element.
@@ -27993,6 +28107,11 @@ impl SlDetailsRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("header"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("header does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `body` property of the mounted element.
@@ -28010,6 +28129,11 @@ impl SlDetailsRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("body"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("body does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `expandIconSlot` property of the mounted element.
@@ -28029,6 +28153,12 @@ impl SlDetailsRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("expandIconSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("expandIconSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `detailsObserver` property of the mounted element.
@@ -28221,6 +28351,11 @@ impl SlDialogRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("dialog"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("dialog does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `panel` property of the mounted element.
@@ -28238,6 +28373,11 @@ impl SlDialogRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("panel"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("panel does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `overlay` property of the mounted element.
@@ -28255,6 +28395,11 @@ impl SlDialogRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("overlay"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("overlay does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `open` property of the mounted element.
@@ -28503,6 +28648,11 @@ impl SlDrawerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("drawer"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("drawer does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `panel` property of the mounted element.
@@ -28520,6 +28670,11 @@ impl SlDrawerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("panel"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("panel does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `overlay` property of the mounted element.
@@ -28537,6 +28692,11 @@ impl SlDrawerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("overlay"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("overlay does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `open` property of the mounted element.
@@ -28919,6 +29079,11 @@ impl SlDropdownRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("trigger"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("trigger does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `panel` property of the mounted element.
@@ -28936,6 +29101,11 @@ impl SlDropdownRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("panel"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("panel does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `containingElement` property of the mounted element.
@@ -29293,6 +29463,11 @@ impl SlFormatDateRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("date"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("date does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `weekday` property of the mounted element.
@@ -30184,6 +30359,11 @@ impl SlIconButtonRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("button"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("button does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `name` property of the mounted element.
@@ -30495,6 +30675,11 @@ impl SlImageComparerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("base"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("base does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `handle` property of the mounted element.
@@ -30512,6 +30697,11 @@ impl SlImageComparerRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("handle"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("handle does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `position` property of the mounted element.
@@ -30824,6 +31014,11 @@ impl SlInputRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("input"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("input does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `defaultValue` property of the mounted element.
@@ -31691,6 +31886,12 @@ impl SlMenuRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
 }
@@ -32021,6 +32222,12 @@ impl SlMenuItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `menuItem` property of the mounted element.
@@ -32038,6 +32245,12 @@ impl SlMenuItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("menuItem"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("menuItem does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `type` property of the mounted element.
@@ -32255,6 +32468,12 @@ impl SlOptionRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `current` property of the mounted element.
@@ -32426,6 +32645,11 @@ impl SlPopupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("popup"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("popup does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `anchor` property of the mounted element.
@@ -32731,6 +32955,12 @@ impl SlPopupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("flipBoundary"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("flipBoundary does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `flipPadding` property of the mounted element.
@@ -32797,6 +33027,12 @@ impl SlPopupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("shiftBoundary"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("shiftBoundary does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `shiftPadding` property of the mounted element.
@@ -32887,6 +33123,14 @@ impl SlPopupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("autoSizeBoundary"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "autoSizeBoundary does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `autoSizePadding` property of the mounted element.
@@ -33330,6 +33574,11 @@ impl SlQrCodeRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("canvas"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("canvas does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `value` property of the mounted element.
@@ -33583,6 +33832,11 @@ impl SlRadioButtonRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("input"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("input does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `hiddenInput` property of the mounted element.
@@ -33600,6 +33854,12 @@ impl SlRadioButtonRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("hiddenInput"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("hiddenInput does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `value` property of the mounted element.
@@ -33846,6 +34106,12 @@ impl SlRadioGroupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `validationInput` property of the mounted element.
@@ -33865,6 +34131,14 @@ impl SlRadioGroupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("validationInput"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "validationInput does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `defaultValue` property of the mounted element.
@@ -34308,6 +34582,11 @@ impl SlRangeRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("input"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("input does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `output` property of the mounted element.
@@ -34352,6 +34631,14 @@ impl SlRangeRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("tooltipFormatter"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "tooltipFormatter does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `defaultValue` property of the mounted element.
@@ -34769,6 +35056,11 @@ impl SlRatingRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("rating"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("rating does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `label` property of the mounted element.
@@ -34927,6 +35219,12 @@ impl SlRatingRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("getSymbol"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("getSymbol does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
 }
@@ -34963,6 +35261,11 @@ impl SlRelativeTimeRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("date"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("date does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `format` property of the mounted element.
@@ -35386,6 +35689,12 @@ impl SlSelectRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("combobox"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("combobox does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `displayInput` property of the mounted element.
@@ -35403,6 +35712,12 @@ impl SlSelectRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("displayInput"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("displayInput does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `valueInput` property of the mounted element.
@@ -35420,6 +35735,12 @@ impl SlSelectRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("valueInput"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("valueInput does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `listbox` property of the mounted element.
@@ -35437,6 +35758,11 @@ impl SlSelectRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("listbox"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("listbox does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `displayLabel` property of the mounted element.
@@ -35499,6 +35825,14 @@ impl SlSelectRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("selectedOptions"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "selectedOptions does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `value` property of the mounted element.
@@ -35973,6 +36307,11 @@ impl SlSelectRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("getTag"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("getTag does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
 }
@@ -36177,6 +36516,11 @@ impl SlSwitchRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("input"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("input does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `defaultChecked` property of the mounted element.
@@ -36531,6 +36875,11 @@ impl SlSplitPanelRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("divider"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("divider does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `position` property of the mounted element.
@@ -36792,6 +37141,12 @@ impl SlTabGroupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("tabGroup"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("tabGroup does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `body` property of the mounted element.
@@ -36809,6 +37164,11 @@ impl SlTabGroupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("body"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("body does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `nav` property of the mounted element.
@@ -36826,6 +37186,11 @@ impl SlTabGroupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("nav"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("nav does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `indicator` property of the mounted element.
@@ -36843,6 +37208,12 @@ impl SlTabGroupRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("indicator"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("indicator does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `placement` property of the mounted element.
@@ -37011,6 +37382,11 @@ impl SlTabRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("tab"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("tab does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `panel` property of the mounted element.
@@ -37440,6 +37816,11 @@ impl SlTextareaRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("input"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("input does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `sizeAdjuster` property of the mounted element.
@@ -37457,6 +37838,12 @@ impl SlTextareaRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("sizeAdjuster"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("sizeAdjuster does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `defaultValue` property of the mounted element.
@@ -38294,6 +38681,12 @@ impl SlTooltipRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `body` property of the mounted element.
@@ -38311,6 +38704,11 @@ impl SlTooltipRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("body"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("body does not match its manifest type").into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `popup` property of the mounted element.
@@ -38584,6 +38982,12 @@ impl SlTreeRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `expandedIconSlot` property of the mounted element.
@@ -38603,6 +39007,14 @@ impl SlTreeRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("expandedIconSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "expandedIconSlot does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `collapsedIconSlot` property of the mounted element.
@@ -38622,6 +39034,14 @@ impl SlTreeRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("collapsedIconSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "collapsedIconSlot does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `selection` property of the mounted element.
@@ -38889,6 +39309,12 @@ impl SlTreeItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("defaultSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("defaultSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `childrenSlot` property of the mounted element.
@@ -38906,6 +39332,12 @@ impl SlTreeItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("childrenSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("childrenSlot does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `itemElement` property of the mounted element.
@@ -38923,6 +39355,12 @@ impl SlTreeItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("itemElement"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new("itemElement does not match its manifest type")
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `childrenContainer` property of the mounted element.
@@ -38942,6 +39380,14 @@ impl SlTreeItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("childrenContainer"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "childrenContainer does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `expandButtonSlot` property of the mounted element.
@@ -38961,6 +39407,14 @@ impl SlTreeItemRef {
             &self.0,
             &wasm_bindgen::JsValue::from_str("expandButtonSlot"),
         )?;
+        if value.is_null() || value.is_undefined() {
+            return Err(
+                js_sys::TypeError::new(
+                        "expandButtonSlot does not match its manifest type",
+                    )
+                    .into(),
+            );
+        }
         wasm_bindgen::JsCast::dyn_into(value)
     }
     ///Reads the `expanded` property of the mounted element.

@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     command::{Command, Libraries, Sought, add, prune::pruned_line},
     config::{Config, Problem, Section, SofiTomlMut},
-    error,
-    file::{self, Paths},
+    error, file,
     package_name::PackageName,
     pin::{Pin, Pins},
     plan::{
@@ -73,20 +72,6 @@ pub enum Error {
         /// The config file.
         path: PathBuf,
     },
-}
-
-impl Paths for Remove {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
-    fn config(&self) -> Option<&Path> {
-        Some(&self.config)
-    }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
-    }
 }
 
 /// The config without the entry, its pins as they were.

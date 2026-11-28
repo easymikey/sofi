@@ -69,20 +69,21 @@
 
 use std::{collections::BTreeSet, path::PathBuf};
 
-use crate::backend::{value_binding, value_binding_helpers};
+use crate::backend::{changed_binding, encode_binding, value_binding, value_binding_helpers};
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
         Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
         Helper, Interop, ModuleCode, Names, PropertyStorage, Scripts, Setters, Unsupported,
-        ValueBinding, Written, doc_attributes as docs, field_base, field_ident, indent_lines,
-        invalid_markup_tag, json_value_expression, markup_children, markup_expr, property_type,
-        slot_base,
+        ValueBinding, Written, can_emit_markup_tag, doc_attributes as docs, field_base,
+        field_ident, indent_lines, json_value_expression, markup_children, markup_expr,
+        property_type, slot_base,
     },
     codegen::code_text,
 };
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 
 /// The crates the generated file needs, for its header.
 const NOTE: &str = " Needs the `leptos` (0.8, `csr`), `wasm-bindgen`, \
@@ -117,10 +118,7 @@ impl Generator for Leptos {
     const RESERVED_SUFFIXES: &'static [&'static str] = &["Props"];
 
     fn unsupported(&self, element: &Element) -> Vec<Unsupported> {
-        invalid_markup_tag(element)
-            .into_iter()
-            .chain(skipped_names(element).map(|name| Unsupported::Name(name.to_owned())))
-            .collect()
+        skipped_names(element).map(|name| Unsupported::Name(name.to_owned())).collect()
     }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
@@ -213,13 +211,21 @@ fn attribute_group(attributes: &[TokenStream]) -> TokenStream {
 
 /// Formats the host with one spread containing its grouped attributes.
 fn view_body(tag: &str, attributes: &[TokenStream], children: &[String]) -> String {
-    let spread = if attributes.is_empty() {
-        String::new()
-    } else {
-        let grouped = markup_expr(&attribute_group(attributes));
-        format!("\n    {{..{}}}\n", indent_lines(&grouped))
-    };
-    format!("<{tag}{spread}>{}\n</{tag}>", markup_children(children))
+    let grouped = (!attributes.is_empty()).then(|| markup_expr(&attribute_group(attributes)));
+    let content = markup_children(children);
+    if can_emit_markup_tag(tag, Ident::parse_any) {
+        let spread = grouped.map(|attrs| format!("\n    {{..{}}}\n", indent_lines(&attrs)));
+        return format!("<{tag}{}>{content}\n</{tag}>", spread.unwrap_or_default());
+    }
+    let child = (!children.is_empty())
+        .then(|| format!("\n    .child(view! {{{}\n    }})", indent_lines(&content)));
+    let attrs = grouped.map(|attrs| format!("\n    .add_any_attr({})", indent_lines(&attrs)));
+    let host = format!(
+        "leptos::html::custom({tag:?}){}{}",
+        child.unwrap_or_default(),
+        attrs.unwrap_or_default()
+    );
+    format!("{{\n    {}\n}}", indent_lines(&host))
 }
 
 fn component(code: &ElementCode<'_>) -> BackendOutput {
@@ -324,6 +330,8 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
 
 fn binding_entries(prop: &Ident, binding: &ValueBinding<'_>) -> (TokenStream, Vec<TokenStream>) {
     let ty = &binding.ty;
+    let tracked = encode_binding(binding, &quote! { signal.get() });
+    let changed = changed_binding(binding, &quote! { signal.get_untracked() });
     let storage = binding.js_only.then(|| quote! { , leptos::prelude::LocalStorage });
     let declaration = quote! {
         /// Synchronizes the host's live `value` property with this signal.
@@ -335,22 +343,21 @@ fn binding_entries(prop: &Ident, binding: &ValueBinding<'_>) -> (TokenStream, Ve
             let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
             Effect::new(move |_| {
                 if let Some(host) = node.get() {
-                    self::write_value(&host, &wasm_bindgen::JsValue::from(signal.get()));
+                    self::write_value(&host, &#tracked);
                 }
             });
             leptos::tachys::html::node_ref::node_ref(node)
         }).map_or(leptos::either::Either::Right(()), leptos::either::Either::Left)
     }};
-    let decode = &binding.decode;
-    let listeners = binding.events.iter().map(|event| quote! {
-        leptos::ev::on(leptos::ev::Custom::new(#event), move |event: web_sys::Event| {
-            let Some(signal) = #prop else { return };
-            if let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.get_untracked()))
-                #decode
-            {
-                signal.set(value);
-            }
-        })
+    let listeners = binding.events.iter().map(|event| {
+        quote! {
+            leptos::ev::on(leptos::ev::Custom::new(#event), move |event: web_sys::Event| {
+                let Some(signal) = #prop else { return };
+                if let Some(value) = #changed {
+                    signal.set(value);
+                }
+            })
+        }
     });
     (declaration, std::iter::once(write).chain(listeners).collect())
 }

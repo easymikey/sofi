@@ -4,7 +4,7 @@
 //! `ControlFlow::Continue(name)`, and the caller adds it and asks again; `Break` carries the result.
 
 use alloc::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     rc::Rc,
 };
 use core::{fmt, ops::ControlFlow};
@@ -144,8 +144,10 @@ pub struct Packuments(BTreeMap<PackageName, Rc<Packument>>);
 impl Packuments {
     /// The memo with the packument of `name` added.
     #[must_use]
-    pub fn with(self, name: PackageName, packument: Packument) -> Self {
-        Self(self.0.into_iter().chain([(name, Rc::new(packument))]).collect())
+    #[expect(clippy::disallowed_methods, reason = "reuse the memo across packument requests")]
+    pub fn with(mut self, name: PackageName, packument: Packument) -> Self {
+        drop(self.0.insert(name, Rc::new(packument)));
+        self
     }
 }
 
@@ -284,45 +286,38 @@ pub fn tree_of(
     preferences: &Preferences,
     known: &Packuments,
 ) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, PackageName> {
-    walk(&names.iter().cloned().collect::<Vec<_>>(), BTreeSet::new(), preferences, known)
-}
-
-/// `seen` and every package reachable from `todo` through `preferences`.
-fn walk(
-    todo: &[PackageName],
-    seen: BTreeSet<PackageName>,
-    preferences: &Preferences,
-    known: &Packuments,
-) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, PackageName> {
-    match todo.split_first() {
+    let given = Given { known, preferences };
+    let mut seen = names.clone(); // mut: record each dependency when it enters the queue.
+    let mut todo: VecDeque<_> = names.iter().collect(); // mut: visit names in discovery order.
+    let missing = core::iter::from_fn(|| {
+        Some(queue_dependencies(todo.pop_front()?, &given, &mut seen, &mut todo))
+    })
+    .find_map(Result::err);
+    match missing {
+        Some(name) => ControlFlow::Continue(name),
         None => ControlFlow::Break(Ok(seen)),
-        Some((name, rest)) if seen.contains(name) => walk(rest, seen, preferences, known),
-        Some((name, rest)) => match dependencies_of(name, preferences, known) {
-            Err(requested) => ControlFlow::Continue(requested),
-            Ok(more) => {
-                let seen = seen.into_iter().chain([name.clone()]).collect();
-                walk(&[rest, &more].concat(), seen, preferences, known)
-            }
-        },
     }
 }
 
-/// What the pinned release of `name` depends on, or the packument it needs.
-fn dependencies_of(
+/// Queues each new dependency of the pinned release, or asks for its missing packument.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the FIFO queue and visited set grow without copying earlier entries"
+)]
+fn queue_dependencies<'a>(
     name: &PackageName,
-    preferences: &Preferences,
-    known: &Packuments,
-) -> Result<Vec<PackageName>, PackageName> {
-    let Some(version) = preferences.get(name) else { return Ok(Vec::new()) };
-    let packument = known.0.get(name).ok_or_else(|| name.clone())?;
-    Ok(packument
-        .releases
-        .get(version)
-        .into_iter()
-        .flat_map(|release| release.dependencies.iter())
-        .filter(|(_, range)| range.is_ok())
-        .map(|(dependency, _)| dependency.clone())
-        .collect())
+    given: &Given<'a>,
+    seen: &mut BTreeSet<PackageName>,
+    todo: &mut VecDeque<&'a PackageName>,
+) -> Result<(), PackageName> {
+    let Some(version) = given.preferences.get(name) else { return Ok(()) };
+    let packument = given.known.0.get(name).ok_or_else(|| name.clone())?;
+    let Some(release) = packument.releases.get(version) else { return Ok(()) };
+    let dependencies = release.dependencies.iter().filter_map(|(dependency, range)| {
+        (range.is_ok() && seen.insert(dependency.clone())).then_some(dependency)
+    });
+    todo.extend(dependencies);
+    Ok(())
 }
 
 /// Chooses a version for the first package asked for and not chosen yet, then
@@ -348,14 +343,12 @@ struct Step<'a> {
 fn choose(step: &Step<'_>, steps: u32, wanted: &[Requirement]) -> Searched {
     let packument =
         step.given.known.0.get(step.name).ok_or_else(|| Stop::Request(step.name.clone()))?;
-    let options = candidates(wanted, packument, step.given.preferences.get(step.name));
     let stuck = Conflict {
         depth: step.chosen.len(),
         name: step.name.clone(),
         requirements: wanted.to_vec(),
     };
-    let tried = options
-        .into_iter()
+    let tried = candidates(wanted, packument, step.given.preferences.get(step.name))
         .try_fold((steps, stuck), |(left, best), option| attempt(step, left, best, option));
     match tried {
         ControlFlow::Break(done) => done,
@@ -367,31 +360,21 @@ fn choose(step: &Step<'_>, steps: u32, wanted: &[Requirement]) -> Searched {
 /// `latest`, then the rest from the highest down. An ask of `*` takes
 /// `latest` even when it is a prerelease, which `*` leaves out, as npm does.
 fn candidates<'a>(
-    asks: &[Requirement],
+    asks: &'a [Requirement],
     packument: &'a Packument,
-    preferred: Option<&Version>,
-) -> Vec<(&'a Version, &'a Rc<Release>)> {
-    let fits = |version: &&Version| asks.iter().all(|ask| ask.range.allows(version));
-    let latest_fits = |version: &&Version| {
-        asks.iter().all(|ask| ask.range.as_str() == "*" || ask.range.allows(version))
-    };
+    preferred: Option<&'a Version>,
+) -> impl Iterator<Item = (&'a Version, &'a Rc<Release>)> {
+    let fits = move |version: &&Version| asks.iter().all(|ask| ask.range.allows(version));
     let preferred = preferred.filter(fits);
-    let latest =
-        packument.latest.as_ref().filter(latest_fits).filter(|latest| Some(*latest) != preferred);
-    let rest = packument
-        .releases
-        .keys()
-        .rev()
-        .filter(|version| {
-            Some(*version) != packument.latest.as_ref() && Some(*version) != preferred
-        })
-        .filter(fits);
-    preferred
-        .into_iter()
-        .chain(latest)
-        .chain(rest)
-        .filter_map(|version| packument.releases.get_key_value(version))
-        .collect()
+    let latest = packument.latest.as_ref();
+    let tagged = preferred.into_iter().chain(latest.into_iter().filter(move |version| {
+        Some(*version) != preferred
+            && asks.iter().all(|ask| ask.range.as_str() == "*" || ask.range.allows(version))
+    }));
+    let rest = packument.releases.iter().rev().filter(move |(version, _)| {
+        Some(*version) != preferred && Some(*version) != latest && fits(version)
+    });
+    tagged.filter_map(|version| packument.releases.get_key_value(version)).chain(rest)
 }
 
 /// Chooses `option` for `name` and searches on. `Continue` is a dead end (the
@@ -688,7 +671,9 @@ mod tests {
     #[case::caret(&[("app", "^1.0.0")], &[], &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])]
     #[case::latest_satisfies(&[("lib", ">=1")], &[], &[("lib", "1.2.0")])]
     #[case::latest_does_not_satisfy(&[("lib", "^2")], &[], &[("lib", "2.0.0")])]
+    #[case::highest_remaining(&[("lib", "1.0.0 || 2.0.0")], &[], &[("lib", "2.0.0")])]
     #[case::prerelease_latest(&[("next", "*")], &[], &[("next", "1.0.0-rc.3")])]
+    #[case::preferred_prerelease_latest(&[("next", "*")], &[("next", "1.0.0-rc.3")], &[("next", "1.0.0-rc.3")])]
     #[case::prerelease_range(&[("next", "^0.9")], &[], &[("next", "0.9.0")])]
     #[case::asked_twice(&[("lib", "^1"), ("lib", "<1.2.0")], &[], &[("lib", "1.0.0")])]
     #[case::preferred_fits(&[("lib", "^1")], &[("lib", "1.0.0")], &[("lib", "1.0.0")])]
@@ -725,6 +710,16 @@ mod tests {
         assert_eq!(
             resolve_within(1, &requirements(&[("a", "*"), ("b", "*")])?, &given),
             ControlFlow::Break(Err(Error::Unsettled))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_preferred_latest_version_spends_one_step_before_backtracking() -> TestResult {
+        let given = Given { known: &everything()?, preferences: &preferences(&[("a", "2.0.0")])? };
+        assert_eq!(
+            resolve_within(5, &requirements(&[("a", "*"), ("b", "*")])?, &given),
+            done(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])?
         );
         Ok(())
     }
@@ -816,6 +811,28 @@ mod tests {
         assert_eq!(
             tree_of(&names, &pinned, &everything()?),
             ControlFlow::Break(Ok(BTreeSet::from([name("app")?, name("lib")?, name("util")?])))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_tree_requests_roots_before_their_dependencies() -> TestResult {
+        let roots = BTreeSet::from([name("a")?, name("z")?]);
+        let pinned = preferences(&[("a", "1.0.0"), ("c", "1.0.0"), ("z", "1.0.0")])?;
+        let known = Packuments::default().with(name("a")?, packument_of("a")?);
+        assert_eq!(tree_of(&roots, &pinned, &known), ControlFlow::Continue(name("z")?));
+        Ok(())
+    }
+
+    #[test]
+    fn the_tree_follows_a_cycle_once_and_keeps_unpinned_dependencies() -> TestResult {
+        let roots = BTreeSet::from([name("a")?]);
+        let pinned = preferences(&[("a", "1.0.0")])?;
+        let releases = packument(&[("1.0.0", &[("a", "*"), ("b", "*")])], "1.0.0")?;
+        let known = Packuments::default().with(name("a")?, releases);
+        assert_eq!(
+            tree_of(&roots, &pinned, &known),
+            ControlFlow::Break(Ok(BTreeSet::from([name("a")?, name("b")?])))
         );
         Ok(())
     }

@@ -37,6 +37,17 @@ mod tests {
         insta::assert_snapshot!("button_acme", crate::support::code(&elements));
     }
 
+    #[rstest]
+    #[case::decomposed("x-e\u{301}")]
+    #[case::emoji("x-\u{1f600}")]
+    #[case::invalid_binary_literal("x-0b2")]
+    #[case::dotted_number("x-1.2")]
+    fn tags_use_the_literal_custom_element_name(#[case] tag: &str) {
+        let rename = format!("sl-button={tag}").parse().unwrap();
+        let generated = fixture("button").rename([rename]).generate().unwrap();
+        assert!(generated.to_string().contains(&format!("leptos::html::custom({tag:?})")));
+    }
+
     /// Fixture name (in `fixtures`).
     #[rstest]
     #[case::clash("clash")]
@@ -120,17 +131,14 @@ mod tests {
     }
 
     #[test]
-    fn reports_skipped_names_and_invalid_tags() {
+    fn reports_only_skipped_attribute_names() {
         let found = fixture("bad-names")
             .generate()
             .map(|generated| messages(&generated))
             .map_err(|errors| errors.to_string());
         assert_eq!(
             found,
-            Ok(vec![
-                "<x-a> \"foo.bar\" is not a leptos markup name, no prop".to_owned(),
-                "<x-0b2> is not a valid Leptos tag, no component markup".to_owned(),
-            ])
+            Ok(vec!["<x-a> \"foo.bar\" is not a leptos markup name, no prop".to_owned()])
         );
     }
 

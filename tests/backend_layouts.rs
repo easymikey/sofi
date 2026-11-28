@@ -70,6 +70,20 @@ mod tests {
         assert!(source.contains("value.as_bool()"));
     }
 
+    #[rstest]
+    #[case::leptos(binding_source::<sofi::leptos::Leptos>)]
+    #[case::dioxus(binding_source::<sofi::dioxus::Dioxus>)]
+    fn nullable_bindings_preserve_an_unchanged_absence(
+        #[case] generate: fn(&std::path::Path) -> String,
+    ) {
+        let source = generate(std::path::Path::new("fixtures/binding-locals.json"));
+        let compact = source.split_whitespace().collect::<String>();
+        assert!(compact.contains(".filter(|value|!(current.is_undefined()&&value.is_null()))"));
+        assert!(compact.contains("ifvalue.is_null()||value.is_undefined(){Some(None)}"));
+        assert!(compact.contains("map_or(wasm_bindgen::JsValue::NULL,"));
+        assert!(compact.contains("map_or(wasm_bindgen::JsValue::UNDEFINED,"));
+    }
+
     fn binding_source<B: sofi::Backend + Default>(manifest: &std::path::Path) -> String {
         sofi::Elements::<B>::new(manifest).generate().unwrap().to_string()
     }

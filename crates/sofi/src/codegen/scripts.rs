@@ -101,29 +101,20 @@ pub(crate) fn items(
         /// deduplicated, in first-use order.
         #[must_use]
         pub fn module_imports(tags: &[#tag]) -> Vec<&'static str> {
-            // Iterative, so a deep dependency chain cannot overflow the stack.
-            core::iter::successors(
-                Some((tags.to_vec(), Vec::<#tag>::new(), Vec::<&'static str>::new())),
-                |(queue, seen, modules)| {
-                    let (tag, rest) = queue.split_first()?;
-                    Some(if seen.contains(tag) {
-                        (rest.to_vec(), seen.clone(), modules.clone())
-                    } else {
-                        let loaded = if modules.contains(&tag.module()) {
-                            modules.clone()
-                        } else {
-                            modules.iter().copied().chain([tag.module()]).collect()
-                        };
-                        (
-                            rest.iter().chain(tag.dependencies()).copied().collect(),
-                            seen.iter().copied().chain([*tag]).collect(),
-                            loaded,
-                        )
-                    })
-                },
-            )
-            .last()
-            .map_or_else(Vec::new, |(_, _, modules)| modules)
+            let mut queue = std::collections::VecDeque::from(tags.to_vec());
+            let mut seen = std::collections::BTreeSet::new();
+            let mut modules = std::collections::BTreeSet::new();
+            core::iter::from_fn(|| {
+                while let Some(tag) = queue.pop_front() {
+                    if seen.insert(tag.name()) {
+                        queue.extend(tag.dependencies().iter().copied());
+                        if modules.insert(tag.module()) {
+                            return Some(tag.module());
+                        }
+                    }
+                }
+                None
+            }).collect()
         }
 
         /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before

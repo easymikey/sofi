@@ -1,21 +1,19 @@
 //! `sofi why`: the entries of `[dependencies]` that pull a package in.
 
 use alloc::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::{
-    command::{Command, Libraries},
-    config::{Config, Section, SofiTomlMut},
-    error,
-    file::{self, Paths},
-    npmrc::Registries,
+    command::{Command, Libraries, Sought},
+    config::{Section, SofiTomlMut},
+    error, file,
     package_name::PackageName,
     plan::{
-        Plan, Project, Resolvable,
+        Plan, Project,
         answer::{Read, Resolved},
     },
     report::{Format, IntoReport, Report},
-    resolve::{Preferences, Requirements, Resolution},
+    resolve::Resolution,
 };
 
 /// Says which entries of `[dependencies]` pull a package in, and through whom.
@@ -36,9 +34,9 @@ impl Command for Why {
         project
             .ready(self) //                       pure:   the flags
             .read() //                            effect: sofi.toml
-            .try_map(Entered::of) //              pure:   text -> the entries
+            .try_map(Why::parsed) //              pure:   text -> the entries
             .read() //                            effect: the package.json of every path library
-            .try_map(Entered::rooted) //          pure:   what each library asks for
+            .try_map(Sought::rooted) //           pure:   what each library asks for
             .resolve() //                         effect: packuments of the trees
             .try_map(Pulled::of) //               pure:   the search -> the chains to the package
             .report() //                          pure:   Pulled -> Report
@@ -74,73 +72,25 @@ pub enum Error {
     },
 }
 
-impl Paths for Why {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
-    fn config(&self) -> Option<&Path> {
-        Some(&self.config)
-    }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
-    }
-}
-
-/// The config, and what each path library asks for.
+/// The package to explain and the config entries named in diagnostics.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Entered {
+struct Entries {
     package: String,
     path: PathBuf,
-    config: Config,
-    /// Every key of `[dependencies]`.
-    entries: Vec<String>,
-    libraries: Libraries,
+    names: Vec<String>,
 }
 
-impl Entered {
+impl Why {
     /// The config file read.
-    fn of(read: Read<Why>) -> Result<Self, error::Error> {
-        let (Why { package, config, .. }, files, registries) = read.into_registered();
-        let missing = || file::Error::Missing { path: config };
+    fn parsed(read: Read<Self>) -> Result<Sought<Entries>, error::Error> {
+        let (Why { package, config: asked, .. }, files, registries) = read.into_registered();
+        let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
         let doc = SofiTomlMut::parse(&path, &text).map_err(super::add::whole_file)?;
         let libraries = Libraries::of(&doc)?;
-        Ok(Self {
-            config: super::add::config_of(&path, &doc, registries)?,
-            entries: doc.names(),
-            package,
-            path,
-            libraries,
-        })
-    }
-
-    /// The package.json of the path libraries read.
-    fn rooted(read: Read<Self>) -> Result<Self, error::Error> {
-        let (entered, files) = read.into_parts();
-        Ok(Self { libraries: entered.libraries.rooted(files)?, ..entered })
-    }
-}
-
-impl Paths for Entered {
-    fn paths(&self) -> Vec<PathBuf> {
-        self.libraries.paths(self.config.dir())
-    }
-}
-
-impl Resolvable for Entered {
-    fn kept_preferences(&self) -> Preferences {
-        self.config.pins().clone()
-    }
-
-    fn requirements(&self) -> Requirements {
-        self.libraries.requirements(&self.config, &Vec::new())
-    }
-
-    fn registries(&self) -> &Registries {
-        self.config.registries()
+        let config = super::add::config_of(&path, &doc, registries)?;
+        Ok(Sought::new(config, libraries, Entries { package, path, names: doc.names() }))
     }
 }
 
@@ -205,9 +155,9 @@ struct Pulled {
 impl Pulled {
     /// The chain from each entry that reaches the package, or an error naming
     /// the entries when none does.
-    fn of(resolved: Resolved<Entered>) -> Result<Self, error::Error> {
-        let (Entered { package, path, config, entries, libraries }, resolution) =
-            resolved.into_parts();
+    fn of(resolved: Resolved<Sought<Entries>>) -> Result<Self, error::Error> {
+        let (Sought { config, libraries, carried }, resolution) = resolved.into_parts();
+        let Entries { package, path, names: entries } = carried;
         let registry = config.requirements().iter().map(|(name, _)| Entry::Registry(name.clone()));
         let libraries = libraries.roots.into_iter().map(|(key, roots)| Entry::Library {
             key,

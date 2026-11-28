@@ -192,6 +192,10 @@ const MAUD: &[Case] = &[
 
 #[cfg(feature = "leptos")]
 const LEPTOS: &[Case] = &[
+    Case::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
+    Case::new("dotted_tag", "fixtures/button.json").rename("sl-button=x-1.2"),
+    Case::new("unicode_tag", "fixtures/button.json").rename("sl-button=x-e\u{301}"),
+    Case::new("emoji_tag", "fixtures/button.json").rename("sl-button=x-\u{1f600}"),
     Case::new("binding_locals", "fixtures/binding-locals.json"),
     Case::new("brace_names", "fixtures/brace-names.json"),
     Case::new("button", "fixtures/button.json"),
@@ -207,6 +211,11 @@ const LEPTOS: &[Case] = &[
 
 #[cfg(feature = "dioxus")]
 const DIOXUS: &[Case] = &[
+    Case::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
+    Case::new("dotted_tag", "fixtures/button.json").rename("sl-button=x-1.2"),
+    Case::new("keyword_tag", "fixtures/button.json").rename("sl-button=x-box"),
+    Case::new("unicode_tag", "fixtures/button.json").rename("sl-button=x-e\u{301}"),
+    Case::new("emoji_tag", "fixtures/button.json").rename("sl-button=x-\u{1f600}"),
     Case::new("binding_locals", "fixtures/binding-locals.json"),
     Case::new("brace_names", "fixtures/brace-names.json"),
     Case::new("button", "fixtures/button.json"),

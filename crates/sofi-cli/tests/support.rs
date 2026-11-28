@@ -64,11 +64,19 @@ impl MiniRegistry {
     /// Serves until the test process ends; with a `token`, anything else gets
     /// 401.
     pub(crate) fn start(token: Option<&str>) -> io::Result<Self> {
+        Self::with_advisories(token, ADVISORIES)
+    }
+
+    pub(crate) fn with_advisories(
+        token: Option<&str>,
+        advisories: &'static str,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}", listener.local_addr()?);
         let (base, token) = (url.clone(), token.map(str::to_owned));
         let (sender, seen) = mpsc::channel();
-        std::thread::spawn(move || serve_all(&listener, &base, token.as_deref(), &sender));
+        let fixture = RegistryFixture { base, token, advisories };
+        std::thread::spawn(move || serve_all(&listener, &fixture, &sender));
         Ok(Self { url, seen })
     }
 
@@ -140,23 +148,23 @@ pub(crate) fn add(
     Ok(Added { output, project: project_dir })
 }
 
+struct RegistryFixture {
+    base: String,
+    token: Option<String>,
+    advisories: &'static str,
+}
+
 /// Responses every connection to `listener` until the process ends.
-fn serve_all(
-    listener: &TcpListener,
-    base: &str,
-    token: Option<&str>,
-    seen: &Sender<Option<String>>,
-) {
+fn serve_all(listener: &TcpListener, fixture: &RegistryFixture, seen: &Sender<Option<String>>) {
     listener.incoming().flatten().for_each(|stream| {
         // A client that hangs up early only loses its own answer.
-        drop(serve(stream, base, token, seen));
+        drop(serve(stream, fixture, seen));
     });
 }
 
 fn serve(
     mut stream: TcpStream,
-    base: &str,
-    token: Option<&str>,
+    fixture: &RegistryFixture,
     seen: &Sender<Option<String>>,
 ) -> io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -178,8 +186,11 @@ fn serve(
         .map(|(_, value)| value.trim().to_owned());
     // Told before the answer, so a client that has it has been counted.
     drop(seen.send(authorization.clone()));
-    let authorized = token.is_none_or(|token| authorization == Some(format!("Bearer {token}")));
-    let (status, body) = answer(path, authorized, base);
+    let authorized = fixture
+        .token
+        .as_deref()
+        .is_none_or(|token| authorization == Some(format!("Bearer {token}")));
+    let (status, body) = answer(path, authorized, &fixture.base, fixture.advisories);
     write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -188,7 +199,7 @@ fn serve(
     stream.write_all(&body)
 }
 
-/// The bulk advisory endpoint of npm, which every test registry answers the same way.
+/// The bulk advisory endpoint of npm, served by the test registry.
 const BULK: &str = "-/npm/v1/security/advisories/bulk";
 
 /// What it says: one advisory of `lit`, whatever release is asked for.
@@ -196,7 +207,7 @@ const ADVISORIES: &str = r#"{"lit":[{"id":1,"url":"https://github.com/advisories
 
 /// The status line and body for `path`: `/name` (a scoped name as
 /// `@scope%2fname`) is a packument, `/tarballs/...` a tarball.
-fn answer(path: &str, authorized: bool, base: &str) -> (&'static str, Vec<u8>) {
+fn answer(path: &str, authorized: bool, base: &str, advisories: &str) -> (&'static str, Vec<u8>) {
     let file = path.trim_start_matches('/').replace("%2f", "/");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry");
     let packument = || {
@@ -213,7 +224,7 @@ fn answer(path: &str, authorized: bool, base: &str) -> (&'static str, Vec<u8>) {
         });
     let found = Some(&file)
         .filter(|file| *file == BULK)
-        .map(|_| Ok(ADVISORIES.as_bytes().to_vec()))
+        .map(|_| Ok(advisories.as_bytes().to_vec()))
         .unwrap_or(found);
     authorized
         .then_some(found)

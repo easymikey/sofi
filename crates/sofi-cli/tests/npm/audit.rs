@@ -84,4 +84,23 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), config);
     }
+
+    #[rstest]
+    #[case::invalid_json("{")]
+    #[case::top_level_array("[]")]
+    #[case::null_records(r#"{"@acme/icons":null}"#)]
+    #[case::invalid_unrequested_package(r#"{"other":{}}"#)]
+    #[case::partial_records(r#"{"@acme/icons":[{"url":"a/1","title":"valid"},{}]}"#)]
+    #[case::wrong_title_type(r#"{"@acme/icons":[{"url":"a/1","title":1}]}"#)]
+    #[case::empty_id(r#"{"@acme/icons":[{"url":"a/","title":"two words"}]}"#)]
+    #[case::blank_title(r#"{"@acme/icons":[{"url":"a/1","title":" "}]}"#)]
+    fn malformed_bulk_advisories_are_a_lookup_error(#[case] body: &'static str) {
+        let registry = MiniRegistry::with_advisories(None, body).unwrap();
+        let dir = project(&registry, ICONS).unwrap();
+        let output = audit(dir.path(), &[]).unwrap();
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert_eq!(output.stdout.as_slice(), b"");
+        assert!(stderr.contains("the advisories of"), "{stderr}");
+    }
 }

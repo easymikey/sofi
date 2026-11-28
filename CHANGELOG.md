@@ -2,10 +2,29 @@
 
 ## Unreleased
 
-Breaking: After regenerating Leptos or Dioxus bindings, handle the `Option<T>` returned by nullable property getters. These getters return an error when the runtime supplies an undeclared `null` or `undefined` instead of a value of the declared type. Components expose `bind_value` only for a writable JavaScript field named `value` with a supported event. For an HTML attribute named `value` backed by a different JavaScript field, set the attribute and update your signal from the component event.
+Breaking: After regenerating Leptos or Dioxus bindings, handle the `Option<T>` returned by nullable property getters. These getters return an error when the runtime supplies an undeclared `null` or `undefined` instead of a value of the declared type. Components expose `bind_value` only for a writable JavaScript field named `value` with a supported event. For an HTML attribute named `value` backed by a different JavaScript field, set the attribute and update your signal from the component event. Move registry credentials from URL queries to token settings. Add a RegistrySuffix arm to exhaustive matches on ParseError. For nullable string, number, or boolean bindings pass a Leptos `RwSignal<Option<T>>` or Dioxus `Signal<Option<T>>`. Writing `None` sends `undefined` when the declaration permits it, otherwise `null`.
+
+### Added
+
+- The contributor guide documents manual Linux CLI smoke tests and Windows target checks for release preparation.
 
 ### Fixed
 
+- Cargo build scripts report both config files when a project has `sofi.toml` and `[package.metadata.sofi]`, even when the pins are invalid.
+- Local releases skip the two private test crates.
+- Leptos and Dioxus render valid HTML custom elements such as `<x-0b2>` and `<x-1.2>` whose tag names contain numeric fragments.
+- Dioxus renders `<x-box>` with its registered name. Leptos and Dioxus preserve the exact spelling of tags with combining Unicode characters.
+- The build guide shows how to catch competing project configurations before Cargo checks cached build scripts.
+- Manifest diffs report changes to nullable getter signatures and the loss or addition of writable component properties.
+- Two-way bindings propagate empty values between Rust and the custom element.
+- Mounted getters reject undeclared null and undefined for required DOM properties such as HTMLElement.
+- Imported generic types resolve supplied arguments in the caller’s declaration file and defaults in the defining file.
+- Generation checks editor data paths against the Rust outputs before writing either file.
+- An invalid bulk advisory response makes sofi audit exit with a lookup error.
+- Registry base URLs reject query strings and fragments. Signed tarball URLs retain their query strings.
+- Script loading preserves first-use order without repeatedly copying the dependency graph.
+- Repeated vendoring updates Unix permissions when a source file’s contents stay the same.
+- Generation checks renamed dependency tags for collisions before emitting script imports.
 - Mounted getters preserve values explicitly allowed by a mixed declaration when analyzer metadata reports only `null` or `undefined`.
 - Leptos and Dioxus components can use a `write-json-str` attribute alongside JSON string arrays and maps.
 - Leptos and Dioxus components accept numeric `js_number` props. Dioxus components can also use `use_hook` alongside writable JavaScript properties.
@@ -29,8 +48,6 @@ Breaking: After regenerating Leptos or Dioxus bindings, handle the `Option<T>` r
 - Generated module cleanup checks the output directory and stale files for symbolic links before removal.
 - Escape manifest names in generated Rust headers so control characters stay on the comment line.
 - Registry and tarball requests match npm tokens by host, effective port, and path. Later entries override earlier credentials for the same scope.
-
-## 0.1.0
 
 Sofi generates typed Rust bindings from a web component library's Custom Elements Manifest. Choose HTML or Maud for markup, or Leptos or Dioxus for client components.
 

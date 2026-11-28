@@ -2,13 +2,12 @@
 //! `[pins]`.
 
 use alloc::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::{
     command::{Command, Libraries, Sought, add},
     config::{Config, SofiTomlMut},
-    error,
-    file::{self, Paths},
+    error, file,
     package_name::PackageName,
     pin::{Pin, PinDiff, Pins},
     plan::{
@@ -52,20 +51,6 @@ impl Command for Prune {
 
     fn write(&self) -> Write {
         Write::from(self.dry_run)
-    }
-}
-
-impl Paths for Prune {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
-    fn config(&self) -> Option<&Path> {
-        Some(&self.config)
-    }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
     }
 }
 

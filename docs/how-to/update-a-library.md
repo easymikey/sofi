@@ -32,7 +32,7 @@ To compare two manifests without updating, for example a folder library before a
 sofi diff old/custom-elements.json new/custom-elements.json
 ```
 
-It exits 1 when a change is major.
+It exits 1 when a change is major. Removing a writable component property setter is major, and adding one is minor. Changing a mounted getter between `T` and `Option<T>` is major in either direction.
 
 ## Check
 

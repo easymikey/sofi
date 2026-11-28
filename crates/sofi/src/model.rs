@@ -182,6 +182,8 @@ pub(crate) struct Property {
     pub(crate) nullish: Nullish,
     /// The full set of valid values when the declared or resolved type is exclusively nullish.
     pub(crate) only_nullish: Option<Nullish>,
+    /// Whether an untyped JavaScript getter must reject both nullish values.
+    pub(crate) required_value: bool,
     /// Whether the field can be written.
     pub(crate) access: Access,
 }
@@ -242,7 +244,7 @@ impl Nullish {
 }
 
 /// The type of an attribute and whether it may be absent.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AttributeType {
     /// The type.
     pub(crate) kind: AttributeKind,

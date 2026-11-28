@@ -6,7 +6,7 @@ pub(crate) mod job;
 pub(crate) mod report;
 pub(crate) mod served;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error as JobError, Nested};
 use job::{Entry, Job, Layout};
@@ -15,7 +15,7 @@ use sofi::{__private::CustomDataData, Cache, Error, Errors};
 use sofi_core::{codegen, paths};
 
 use sofi_core::{
-    exchange::{CodegenChanges, Run as Told},
+    exchange::{CodegenChanges, Run as RunOptions},
     report::ExitStatus,
 };
 
@@ -75,12 +75,12 @@ pub(crate) fn explicit(args: &Generate) -> Option<Run> {
     let result = match checked_input(args) {
         Ok(Input::Config) => return None,
         Ok(Input::Explicit(input)) => flag_job(&input, args).map(|job| {
-            let told = Told {
+            let options = RunOptions {
                 check: args.check,
                 features: matches!(input.layout, ExplicitLayout::Features { print: true }),
                 format: args.format,
             };
-            run_explicit(&job, args, told)
+            run_explicit(&job, args, options)
         }),
         Err(problems) => Err(problems),
     };
@@ -90,20 +90,101 @@ pub(crate) fn explicit(args: &Generate) -> Option<Run> {
     }))
 }
 
-fn run_explicit(job: &Job, args: &Generate, told: Told) -> Run {
-    let run = run_job(job, told);
-    if told.check || run.status == ExitStatus::Error {
+fn run_explicit(job: &Job, args: &Generate, options: RunOptions) -> Run {
+    if let Err(problems) = check_editor_outputs(
+        std::iter::once(("--output", job)),
+        args.vscode_data.as_deref(),
+        args.css_data.as_deref(),
+    ) {
+        return Run {
+            report: report::rendered(problems, options.format),
+            status: ExitStatus::Error,
+        };
+    }
+    let run = run_job(job, options);
+    if options.check || run.status == ExitStatus::Error {
         return run;
     }
     match write_editor_data(args, std::slice::from_ref(job)) {
         Ok(()) => run,
         Err(errors) => Run {
-            report: [run.report, report::rendered(errors.iter().map(CoreError), told.format)]
+            report: [run.report, report::rendered(errors.iter().map(CoreError), options.format)]
                 .into_iter()
                 .collect(),
             status: ExitStatus::Error,
         },
     }
+}
+
+struct Destination<'a> {
+    name: &'a str,
+    path: PathBuf,
+    resolved: PathBuf,
+}
+
+impl<'a> Destination<'a> {
+    fn new(name: &'a str, path: PathBuf) -> Result<Self, JobError> {
+        let resolved = resolved_output(&path)?;
+        Ok(Self { name, path, resolved })
+    }
+
+    fn collision(&self, other: &Self) -> Option<JobError> {
+        paths::overlap(&self.resolved, &other.resolved).then(|| JobError::EditorOverlap {
+            editor: self.name.to_owned(),
+            path: self.path.clone(),
+            other: other.name.to_owned(),
+            output: other.path.clone(),
+        })
+    }
+}
+
+fn resolved_output(path: &Path) -> Result<PathBuf, JobError> {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    absolute.components().try_fold(PathBuf::new(), resolve_component)
+}
+
+fn resolve_component(base: PathBuf, component: Component<'_>) -> Result<PathBuf, JobError> {
+    if component == Component::ParentDir {
+        return Ok(base.parent().map(Path::to_owned).unwrap_or(base));
+    }
+    let next = base.join(component);
+    // A missing component may be created later, when a dangling link could acquire a new target.
+    match std::fs::canonicalize(&next) {
+        Ok(real) => Ok(real),
+        Err(source) if std::fs::symlink_metadata(&next).is_ok_and(|meta| meta.is_symlink()) => {
+            Err(JobError::OutputLink { path: next, cause: (&source).into() })
+        }
+        Err(_) => Ok(next),
+    }
+}
+
+fn check_editor_outputs<'a>(
+    jobs: impl Iterator<Item = (&'a str, &'a Job)>,
+    vscode: Option<&Path>,
+    css: Option<&Path>,
+) -> Result<(), Vec<JobError>> {
+    if vscode.is_none() && css.is_none() {
+        return Ok(());
+    }
+    let editors: Vec<_> = [("--vscode-data", vscode), ("--css-data", css)]
+        .into_iter()
+        .filter_map(|(flag, path)| path.map(|path| Destination::new(flag, path.to_owned())))
+        .collect::<Result<_, _>>()
+        .map_err(|error| vec![error])?;
+    let rust: Vec<_> = jobs
+        .flat_map(|(name, job)| {
+            job.outputs(module).into_iter().map(move |path| Destination::new(name, path))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(|error| vec![error])?;
+    let problems: Vec<_> = editors
+        .iter()
+        .enumerate()
+        .flat_map(|(i, editor)| {
+            rust.iter().chain(editors.iter().take(i)).filter_map(|other| editor.collision(other))
+        })
+        .collect();
+    if problems.is_empty() { Ok(()) } else { Err(problems) }
 }
 
 /// Every two entries of `named`, from the config file `config`, where one
@@ -191,24 +272,27 @@ fn flag_job(input: &Explicit<'_>, args: &Generate) -> Result<Job, Vec<JobError>>
 }
 
 /// Writes or checks the plan of `job`.
-fn run_job(job: &Job, told: Told) -> Run {
+fn run_job(job: &Job, options: RunOptions) -> Run {
     let result = changes::of(job)
-        .and_then(|changes| applied(&changes, told).map_err(Errors::from).map(|()| changes));
+        .and_then(|changes| applied(&changes, options).map_err(Errors::from).map(|()| changes));
     match result {
         Ok(changes) => {
-            let said = told.report(&changes);
-            Run { report: Report { stdout: said.lines, stderr: said.stderr }, status: said.status }
+            let report = options.report(&changes);
+            Run {
+                report: Report { stdout: report.lines, stderr: report.stderr },
+                status: report.status,
+            }
         }
         Err(errors) => Run {
-            report: report::rendered(errors.iter().map(CoreError), told.format),
+            report: report::rendered(errors.iter().map(CoreError), options.format),
             status: ExitStatus::Error,
         },
     }
 }
 
 /// Writes `changes`, unless the run only checks.
-fn applied(changes: &CodegenChanges, told: Told) -> Result<(), Error> {
-    if told.check { Ok(()) } else { changes::apply(changes) }
+fn applied(changes: &CodegenChanges, options: RunOptions) -> Result<(), Error> {
+    if options.check { Ok(()) } else { changes::apply(changes) }
 }
 
 /// Creates the directory of `path` and writes `text` to it, all or nothing.
@@ -333,6 +417,37 @@ mod tests {
     use super::module_name;
     use rstest::rstest;
     use std::path::Path;
+
+    #[cfg(unix)]
+    #[test]
+    fn resolves_a_link_after_an_absent_directory_and_before_a_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("real/nested")).unwrap();
+        std::os::unix::fs::symlink("real/nested", root.join("alias")).unwrap();
+
+        let direct = root.join("real/output.rs");
+        let through_alias = root.join("absent/../alias/../output.rs");
+        assert_eq!(
+            super::resolved_output(&through_alias).unwrap(),
+            super::resolved_output(&direct).unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_an_output_below_a_dangling_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let link = std::fs::canonicalize(temp.path()).unwrap().join("alias");
+        std::os::unix::fs::symlink("missing", &link).unwrap();
+        let errors =
+            super::check_editor_outputs(std::iter::empty(), Some(&link.join("editor.json")), None)
+                .unwrap_err();
+        assert_eq!(
+            errors,
+            [super::JobError::OutputLink { path: link, cause: sofi_core::file::Cause::NOT_FOUND }]
+        );
+    }
 
     #[rstest]
     #[case::scoped(Some(r#"{"name":"@lit/task"}"#), "task")]

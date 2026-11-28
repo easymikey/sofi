@@ -534,26 +534,26 @@ pub(crate) fn advisory_text(id: &PackageId, registry: &Registry) -> Result<Strin
         .map_err(|error| no_answer(name, registry, kind_of(&error)))
         .and_then(|body| {
             serde_json::from_str(&body)
-                .map_err(|_| no_answer(name, registry, ErrorKind::InvalidData))
+                .ok()
+                .and_then(|answer| advisory_lines(name.as_str(), &answer))
+                .ok_or_else(|| no_answer(name, registry, ErrorKind::InvalidData))
         })
-        .map(|answer| advisory_lines(name.as_str(), &answer))
 }
 
 /// The advisories of `name` in npm's answer, a line `id title` each: the id is the
 /// last segment of the advisory's URL, the title has its whitespace squeezed to one line.
-fn advisory_lines(name: &str, answer: &serde_json::Value) -> String {
-    answer
-        .get(name)
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|advisory| {
-            let id = advisory.get("url")?.as_str()?.rsplit('/').next()?;
-            let title = advisory.get("title")?.as_str()?;
-            Some(format!("{id} {}", title.split_whitespace().collect::<Vec<_>>().join(" ")))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn advisory_lines(name: &str, answer: &serde_json::Value) -> Option<String> {
+    let line = |advisory: &serde_json::Value| {
+        let id = advisory.get("url")?.as_str()?.rsplit('/').next()?;
+        let title = advisory.get("title")?.as_str()?.split_whitespace().collect::<Vec<_>>();
+        (!id.is_empty() && !id.contains(char::is_whitespace) && !title.is_empty())
+            .then(|| format!("{id} {}", title.join(" ")))
+    };
+    let found = answer.as_object()?.iter().try_fold(None, |found, (package, records)| {
+        let lines = records.as_array()?.iter().map(line).collect::<Option<Vec<_>>>()?;
+        Some((package == name).then_some(lines).or(found))
+    })?;
+    Some(found.unwrap_or_default().join("\n"))
 }
 
 /// The kind of IO failure `error` is the closest to.

@@ -16,7 +16,7 @@ impl TryFrom<String> for PackageName {
     type Error = ParseError;
 
     fn try_from(text: String) -> Result<Self, ParseError> {
-        text.parse()
+        parse_name(text)
     }
 }
 
@@ -34,15 +34,7 @@ impl FromStr for PackageName {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
-        let parts = text.strip_prefix('@').map(scope_and_name).unwrap_or(Some((None, text)));
-        let url_safe = |c: char| c.is_ascii_alphanumeric() || "-._~!*'()".contains(c);
-        parts
-            .filter(|_| text.len() <= 214)
-            .filter(|(scope, name)| scope.iter().chain([name]).all(|p| !p.is_empty()))
-            .filter(|(scope, name)| scope.iter().chain([name]).all(|p| !p.starts_with(['.', '_'])))
-            .filter(|(scope, name)| scope.iter().chain([name]).all(|p| p.chars().all(url_safe)))
-            .map(|_| Self(text.into()))
-            .ok_or_else(|| ParseError::PackageName { text: text.to_owned() })
+        Self::try_from(text.to_owned())
     }
 }
 
@@ -81,9 +73,25 @@ impl PackageName {
     }
 }
 
-/// The scope and name of `scope/name`, the text after a scoped name's `@`.
-fn scope_and_name(scoped: &str) -> Option<(Option<&str>, &str)> {
-    scoped.split_once('/').map(|(scope, name)| (Some(scope), name))
+fn parse_name(text: String) -> Result<PackageName, ParseError> {
+    let valid = text.len() <= 214
+        && match text.strip_prefix('@') {
+            Some(scoped) => scoped
+                .split_once('/')
+                .is_some_and(|(scope, name)| valid_part(scope) && valid_part(name)),
+            None => valid_part(&text),
+        };
+    if valid {
+        Ok(PackageName(text.into_boxed_str()))
+    } else {
+        Err(ParseError::PackageName { text })
+    }
+}
+
+fn valid_part(part: &str) -> bool {
+    !part.is_empty()
+        && !part.starts_with(['.', '_'])
+        && part.chars().all(|c| c.is_ascii_alphanumeric() || "-._~!*'()".contains(c))
 }
 
 impl fmt::Display for PackageName {

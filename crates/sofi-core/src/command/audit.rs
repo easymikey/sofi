@@ -1,14 +1,13 @@
 //! `sofi audit`: what the registries warn of the packages the config
 //! resolves to.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
     command::{Command, Libraries, Sought, add},
     config::{Config, SofiTomlMut},
-    error,
-    file::{self, Paths},
+    error, file,
     plan::{
         Plan, Project,
         answer::{Audited, Read, Resolved},
@@ -43,20 +42,6 @@ impl Command for Audit {
 
     fn format(&self) -> Format {
         self.format
-    }
-}
-
-impl Paths for Audit {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
-    fn config(&self) -> Option<&Path> {
-        Some(&self.config)
-    }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
     }
 }
 

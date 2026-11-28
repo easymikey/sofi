@@ -9,7 +9,7 @@ use sofi_types::{
 
 use crate::{
     Generated,
-    model::{AttributeKind, Element, JsonShape, Slot, UnionMember},
+    model::{Access, AttributeKind, Element, JsonShape, Nullish, Property, Slot, UnionMember},
 };
 
 /// Changes from `old` to `new`, by tag.
@@ -41,9 +41,6 @@ fn element(old: &Element, new: &Element) -> Found {
     let attrs = |e: &Element| -> BTreeMap<String, AttributeKind> {
         e.attributes.iter().map(|a| (a.name.clone(), a.ty.kind.clone())).collect()
     };
-    let props = |e: &Element| -> BTreeMap<String, AttributeKind> {
-        e.properties.iter().map(|p| (p.name.clone(), p.kind.clone())).collect()
-    };
     let events = |e: &Element| -> BTreeMap<String, String> {
         e.events.iter().map(|v| (v.name.clone(), v.text.clone())).collect()
     };
@@ -57,12 +54,80 @@ fn element(old: &Element, new: &Element) -> Found {
             .collect()
     };
     [
-        typed("attribute", &attrs(old), &attrs(new)),
-        typed("property", &props(old), &props(new)),
+        compare("attribute", &attrs(old), &attrs(new), |name, old, new| {
+            typed("attribute", name, old, new)
+        }),
+        compare("property", &properties(old), &properties(new), property_changes),
         compare("event", &events(old), &events(new), event_detail_change),
         compare("slot", &slots(old), &slots(new), |_, _, _| vec![]),
     ]
     .concat()
+}
+
+fn properties(element: &Element) -> BTreeMap<String, (&Property, Access)> {
+    element
+        .properties
+        .iter()
+        .map(|p| (p.name.clone(), (p, p.access)))
+        .chain(element.reflected_properties.iter().map(|p| (p.name.clone(), (p, Access::ReadOnly))))
+        .collect()
+}
+
+fn property_changes(
+    name: &str,
+    (old, before): &(&Property, Access),
+    (new, after): &(&Property, Access),
+) -> Found {
+    let setter = match (before, after) {
+        (Access::ReadWrite, Access::ReadOnly) => {
+            Some((Magnitude::Major, format!("property `{name}` setter removed")))
+        }
+        (Access::ReadOnly, Access::ReadWrite) => {
+            Some((Magnitude::Minor, format!("property `{name}` setter added")))
+        }
+        (Access::ReadWrite, Access::ReadWrite) if old.kind != new.kind => changed_type(
+            &format!("property `{name}` setter"),
+            &js_property_type(&old.kind),
+            &js_property_type(&new.kind),
+        ),
+        _ => None,
+    };
+    let presence = if optional(new) { "optional" } else { "required" };
+    let getter = (optional(old) != optional(new))
+        .then(|| (Magnitude::Major, format!("property `{name}` getter return became {presence}")));
+    getter_changes(name, old, new).into_iter().chain(setter).chain(getter).collect()
+}
+
+fn optional(property: &Property) -> bool {
+    property.only_nullish.unwrap_or(property.nullish) != Nullish::Neither
+}
+
+fn changed_type(label: &str, before: &str, after: &str) -> Option<(Magnitude, String)> {
+    (before != after).then(|| (Magnitude::Major, format!("{label} type `{before}` → `{after}`")))
+}
+
+fn js_property_type(kind: &AttributeKind) -> String {
+    crate::codegen::property_type(kind).0.to_string().replace(" :: ", "::")
+}
+
+fn getter_changes(name: &str, old: &Property, new: &Property) -> Found {
+    if old.kind == new.kind {
+        return vec![];
+    }
+    let js = |p: &Property| matches!(&p.kind, AttributeKind::JsOnly(_) | AttributeKind::Unknown(_));
+    if !js(old) && !js(new) {
+        return typed("property", name, &old.kind, &new.kind);
+    }
+    let base = |p: &Property| if js(p) { js_property_type(&p.kind) } else { rust_type(&p.kind) };
+    let before = base(old);
+    let after = base(new);
+    if before == after {
+        return vec![];
+    }
+    let wrap = |p: &Property, ty: String| if optional(p) { format!("Option<{ty}>") } else { ty };
+    changed_type(&format!("property `{name}` getter"), &wrap(old, before), &wrap(new, after))
+        .into_iter()
+        .collect()
 }
 
 /// Removed, added and common keys of two maps; `common` reports changes of
@@ -114,12 +179,8 @@ fn variant_changes(noun: &str, name: &str, before: &[String], after: &[String]) 
         .collect()
 }
 
-fn typed(
-    noun: &str,
-    old: &BTreeMap<String, AttributeKind>,
-    new: &BTreeMap<String, AttributeKind>,
-) -> Found {
-    compare(noun, old, new, |name, old, new| match (literals(old), literals(new)) {
+fn typed(noun: &str, name: &str, old: &AttributeKind, new: &AttributeKind) -> Found {
+    match (literals(old), literals(new)) {
         (Some(before), Some(after)) if rust_type(old) == rust_type(new) => {
             variant_changes(noun, name, &before, &after)
         }
@@ -128,7 +189,7 @@ fn typed(
             format!("{noun} `{name}` type `{}` → `{}`", rust_type(old), rust_type(new)),
         )],
         _ => vec![],
-    })
+    }
 }
 
 /// The literal values of an all-literal union, quoted as in TS.

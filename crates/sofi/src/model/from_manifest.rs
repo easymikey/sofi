@@ -6,11 +6,11 @@ use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
     Access, Attribute, AttributeKind, AttributeType, CssProperty, Detail, Element, Event,
-    JsonShape, Module, ModulePath, Named, Nullish, Property, Slot, Style,
+    JsonShape, Module, ModulePath, Named, Nullish, NullishExpansion, Property, Slot, Style,
     attribute_type::split_host,
     typescript::{
-        TypeLookup, parse_in, parse_typed, text_of, type_arguments, union_members, unparen,
-        with_type,
+        TypeLookup, nullish_expansion, parse_in, parse_typed, text_of, type_arguments,
+        union_members, unparen, with_type,
     },
 };
 use crate::{
@@ -452,7 +452,7 @@ fn property(
     member: &cem::Member,
 ) -> Property {
     let text = member.ty.as_ref().map(|ty| ty.text.as_str()).unwrap_or_default();
-    let (ty, only_nullish) =
+    let (ty, only_nullish, required_value) =
         member.ty.as_ref().map(|ty| property_type(package, path, ty)).unwrap_or_else(|| {
             (
                 AttributeType {
@@ -460,6 +460,7 @@ fn property(
                     nullish: Nullish::Neither,
                 },
                 None,
+                false,
             )
         });
     Property {
@@ -468,6 +469,7 @@ fn property(
         kind: ty.kind,
         nullish: ty.nullish,
         only_nullish,
+        required_value,
         access: if member.readonly { Access::ReadOnly } else { Access::ReadWrite },
     }
 }
@@ -477,18 +479,31 @@ fn property_type(
     package: Option<&declarations::Declarations>,
     path: &str,
     ty: &cem::TypeText,
-) -> (AttributeType, Option<Nullish>) {
+) -> (AttributeType, Option<Nullish>, bool) {
     let scope = type_scope(package, path, ty);
     let (parsed, only_nullish) = parse_typed(ty, scope.as_ref());
+    let classify =
+        |text: &str| nullish_expansion(text, scope.as_ref(), &std::collections::BTreeMap::new());
+    let required_value = parsed.nullish == Nullish::Neither
+        && matches!(parsed.kind, AttributeKind::Unknown(_) | AttributeKind::JsOnly(_))
+        && match classify(&ty.text) {
+            NullishExpansion::Concrete => true,
+            NullishExpansion::Unresolved => ty
+                .fallback
+                .as_deref()
+                .is_some_and(|text| classify(text) == NullishExpansion::Concrete),
+            NullishExpansion::Nullish | NullishExpansion::Other => false,
+        };
     if let AttributeKind::Unknown(unmodelled) = &parsed.kind
         && split_host(unmodelled, scope.as_ref()).is_some()
     {
         return (
             AttributeType { kind: AttributeKind::JsOnly(unmodelled.clone()), ..parsed },
             only_nullish,
+            required_value,
         );
     }
-    (parsed, only_nullish)
+    (parsed, only_nullish, required_value)
 }
 
 /// An attribute as the manifest declares it, on its own or through a field.

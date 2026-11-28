@@ -129,16 +129,18 @@ impl Json {
     /// the file and its bodies are spliced in after printing. Returns its
     /// tokens.
     pub(super) fn absorb(&mut self, emitted: BackendOutput) -> TokenStream {
-        self.helpers =
-            std::mem::take(&mut self.helpers).into_iter().chain(emitted.helpers).collect();
-        self.items = std::mem::take(&mut self.items).into_iter().chain(emitted.items).collect();
+        #[expect(clippy::disallowed_methods, reason = "keep the accumulated helpers across ports")]
+        self.helpers.extend(emitted.helpers);
+        #[expect(clippy::disallowed_methods, reason = "append port items to the existing queue")]
+        self.items.extend(emitted.items);
         self.bodies = std::mem::take(&mut self.bodies).merge(emitted.bodies);
         emitted.tokens
     }
 
     /// Adds `item` to the file.
     pub(super) fn add(&mut self, item: TokenStream) {
-        self.items = std::mem::take(&mut self.items).into_iter().chain([item]).collect();
+        #[expect(clippy::disallowed_methods, reason = "append each item to the existing queue")]
+        self.items.push_back(item);
     }
 
     /// The Rust type for `shape`; types it needs are named after `base` and

@@ -87,6 +87,17 @@ pub(crate) enum Error {
         /// The path both write.
         output: PathBuf,
     },
+    /// An output includes a symbolic link whose target cannot be resolved.
+    #[error("cannot resolve the symbolic link {} in an output path", path.display())]
+    OutputLink {
+        path: PathBuf,
+        #[source]
+        cause: file::Cause,
+    },
+    /// An editor data file overlaps another output of this generation.
+    #[error("{editor} at {} overlaps {other} at {}", path.display(), output.display())]
+    #[diagnostic(help("give each output a separate path"))]
+    EditorOverlap { editor: String, path: PathBuf, other: String, output: PathBuf },
     /// A generation flag given without manifests, where the config file's
     /// entries decide instead.
     #[error("{flag} needs manifests on the command line")]

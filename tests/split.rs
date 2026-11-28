@@ -1,7 +1,7 @@
 #[cfg(feature = "dioxus")]
 #[cfg(test)]
 mod tests {
-    use sofi::{Diagnostic, Unsupported, dioxus::Elements};
+    use sofi::dioxus::Elements;
 
     #[test]
     fn eventless_component_leaves_listener_helpers_and_parent_import_disabled() {
@@ -25,17 +25,10 @@ mod tests {
     }
 
     #[test]
-    fn invalid_tag_is_reported_and_invalid_name_is_not() {
+    fn accepts_a_dotted_attribute_and_a_numeric_tag_segment() {
         let generated = Elements::new("fixtures/invalid-markup-tag.json").generate().unwrap();
-        let found: Vec<&Diagnostic> = generated.diagnostics().collect();
-        assert_eq!(
-            found,
-            [&Diagnostic::Unsupported {
-                backend: "dioxus",
-                tag: "x-0b2".parse().unwrap(),
-                what: Unsupported::Tag,
-            }]
-        );
+        assert_eq!(generated.diagnostics().count(), 0);
+        assert!(generated.to_string().contains(r#"const TAG_NAME: &str = "x-0b2""#));
     }
 }
 

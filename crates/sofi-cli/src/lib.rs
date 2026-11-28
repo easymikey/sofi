@@ -305,21 +305,23 @@ fn ended(
 }
 
 /// `map` with `key` and `value` added.
-fn with<K: Ord, V>(map: BTreeMap<K, V>, key: K, value: V) -> BTreeMap<K, V> {
-    map.into_iter().chain([(key, value)]).collect()
+#[expect(clippy::disallowed_methods, reason = "reuse the response map across requests")]
+fn with<K: Ord, V>(mut map: BTreeMap<K, V>, key: K, value: V) -> BTreeMap<K, V> {
+    drop(map.insert(key, value));
+    map
 }
 
 /// `answers` and the answer to `need`. A need that no ported command plans yet
 /// is refused as unsupported; the port of the command that plans it serves it.
 fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Responses) -> Responses {
+    let read_file = |files, path: PathBuf| {
+        let found = shell::found(&path);
+        with(files, path, found)
+    };
     match request {
-        Request::Read(path) => {
-            let found = shell::found(&path);
-            Responses { read: with(responses.read, path, found), ..responses }
-        }
+        Request::Read(path) => Responses { read: read_file(responses.read, path), ..responses },
         Request::Reads(paths) => {
-            let found = paths.into_iter().map(|path| (path.clone(), shell::found(&path)));
-            Responses { read: responses.read.into_iter().chain(found).collect(), ..responses }
+            Responses { read: paths.into_iter().fold(responses.read, read_file), ..responses }
         }
         Request::Npmrc(dir) => {
             let text = shell::npmrc_beside(&dir);
@@ -465,8 +467,8 @@ fn write(
     if let Some(root) = generated {
         check_link(root, &path)?;
     }
-    // A file that already holds the bytes is neither written nor told.
-    if std::fs::read(&path).is_ok_and(|held| held == *content) {
+    // Vendor has already compared both the contents and the requested permissions.
+    if mode.is_none() && std::fs::read(&path).is_ok_and(|held| held == *content) {
         return Ok(());
     }
     // A generated module may go into a directory that is not there yet.

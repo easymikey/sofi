@@ -51,7 +51,7 @@ mod ui {
 
 Run `cargo build` to generate and compile the module. Cargo reruns the script when the configuration, manifest or local type inputs change.
 
-You can also keep the configuration under `[package.metadata.sofi]` in `Cargo.toml`. To move it to `sofi.toml`, remove the metadata table in the same edit. Cargo watches `Cargo.toml`, so the next build discovers the new configuration. If you add `sofi.toml` and leave the metadata in place, the build script reports the conflict the next time a watched input changes.
+You can also keep the configuration under `[package.metadata.sofi]` in `Cargo.toml`. To move it to `sofi.toml`, remove the metadata table in the same edit. Cargo watches `Cargo.toml`, so the next build discovers the new configuration. If you add `sofi.toml` and leave the metadata in place, the build script reports the conflict the next time a watched input changes. To catch this conflict even when Cargo reports the package as fresh, run `sofi pins` in CI before `cargo build`. It checks the configuration without fetching packages or writing files.
 
 ## Generate directly from a local manifest
 

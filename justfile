@@ -86,7 +86,7 @@ release-check: msrv doc
 
 # bump, commit and tag locally; asks [y/N]
 release level:
-    cargo bin cargo-release {{level}} --workspace --execute --no-push --no-publish
+    cargo bin cargo-release {{level}} --workspace --exclude sofi-tests --exclude sofi-compile-tests --execute --no-push --no-publish
 
 # publish every crate; only after an explicit yes
 publish:

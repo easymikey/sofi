@@ -47,9 +47,9 @@ impl Command for Update {
         project
             .ready(self) //                        pure:   the flags
             .read() //                             effect: sofi.toml
-            .try_map(Loosened::of) //              pure:   the names are known; the config without a name's pin
+            .try_map(Selected::of) //              pure:   validate the selected names and retain the stored pins
             .read() //                             effect: the package.json of every path library
-            .try_map(Loosened::rooted) //          pure:   every requirement the search starts from
+            .try_map(Selected::rooted) //          pure:   every requirement the search starts from
             .resolve() //                          effect: packuments of the trees
             .try_map(Moved::of) //                 pure:   the search -> the new pins, and what moved
             .fetch() //                            effect: tarballs into the cache
@@ -81,24 +81,10 @@ pub enum Error {
     },
 }
 
-impl Paths for Update {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
-    fn config(&self) -> Option<&Path> {
-        Some(&self.config)
-    }
-
-    fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.config.parent().map(Path::to_path_buf).unwrap_or_default())
-    }
-}
-
 /// The config, and the packages whose pins the search may move.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Loosened {
+struct Selected {
     path: PathBuf,
     doc: SofiTomlMut,
     config: Config,
@@ -133,7 +119,7 @@ fn known(
         .collect()
 }
 
-impl Loosened {
+impl Selected {
     /// The config file read: the names must be in it.
     fn of(read: Read<Update>) -> Result<Self, error::Error> {
         let (Update { names, config, accept_tarball_change, .. }, files, registries) =
@@ -156,18 +142,18 @@ impl Loosened {
 
     /// The package.json of the path libraries read: their dependencies join the requirements.
     fn rooted(read: Read<Self>) -> Result<Self, error::Error> {
-        let (loosened, files) = read.into_parts();
-        Ok(Self { libraries: loosened.libraries.rooted(files)?, ..loosened })
+        let (selected, files) = read.into_parts();
+        Ok(Self { libraries: selected.libraries.rooted(files)?, ..selected })
     }
 }
 
-impl Paths for Loosened {
+impl Paths for Selected {
     fn paths(&self) -> Vec<PathBuf> {
         self.libraries.paths(self.config.dir())
     }
 }
 
-impl Resolvable for Loosened {
+impl Resolvable for Selected {
     fn kept_preferences(&self) -> Preferences {
         self.config.pins().clone()
     }
@@ -220,13 +206,13 @@ struct Moved {
 
 impl Moved {
     /// The search done: a pin whose tarball changed stops it unless accepted.
-    fn of(resolved: Resolved<Loosened>) -> Result<Self, fetch::Error> {
-        let (loosened, resolution) = resolved.into_parts();
+    fn of(resolved: Resolved<Selected>) -> Result<Self, fetch::Error> {
+        let (selected, resolution) = resolved.into_parts();
         let pins = Pins::from(&resolution);
-        let Loosened { path, doc, stored, tarball, .. } = loosened;
+        let Selected { path, doc, stored, tarball, .. } = selected;
         let changes: Vec<PinDiff> =
             stored.diff(&pins).map(|change| tarball.allow(change)).collect::<Result<_, _>>()?;
-        let packages = add::packages(&pins, loosened.config.registries());
+        let packages = add::packages(&pins, selected.config.registries());
         // No pin changed: no version moved either, and nothing is written.
         let entries = doc.names();
         let libraries = changes

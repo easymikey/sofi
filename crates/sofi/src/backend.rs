@@ -20,7 +20,7 @@ pub(crate) use crate::{
         docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
         markup_expr, property_type, slot_base,
     },
-    model::{Access, AttributeKind, Written},
+    model::{Access, AttributeKind, Nullish, Written},
 };
 
 /// A manifest value field and the events that report edits to it.
@@ -28,9 +28,43 @@ pub(crate) use crate::{
 pub(crate) struct ValueBinding<'a> {
     pub(crate) events: Vec<&'a str>,
     pub(crate) ty: TokenStream,
-    pub(crate) decode: TokenStream,
+    decode: TokenStream,
+    nullish: Nullish,
     #[cfg(feature = "leptos")]
     pub(crate) js_only: bool,
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) fn encode_binding(binding: &ValueBinding<'_>, value: &TokenStream) -> TokenStream {
+    use quote::quote;
+
+    match binding.nullish {
+        Nullish::Neither => quote! { wasm_bindgen::JsValue::from(#value) },
+        Nullish::Null => {
+            quote! { #value.map_or(wasm_bindgen::JsValue::NULL, wasm_bindgen::JsValue::from) }
+        }
+        Nullish::Undefined | Nullish::Both => {
+            quote! { #value.map_or(wasm_bindgen::JsValue::UNDEFINED, wasm_bindgen::JsValue::from) }
+        }
+    }
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) fn changed_binding(binding: &ValueBinding<'_>, current: &TokenStream) -> TokenStream {
+    use quote::quote;
+
+    let current = encode_binding(binding, current);
+    let decode = &binding.decode;
+    if binding.nullish == Nullish::Both {
+        quote! {{
+            let current = #current;
+            self::changed_value(&event, &current)
+                .filter(|value| !(current.is_undefined() && value.is_null()))
+                #decode
+        }}
+    } else {
+        quote! { self::changed_value(&event, &#current) #decode }
+    }
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -50,28 +84,40 @@ pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
     if events.is_empty() {
         return None;
     }
-    let kind = &value.kind;
-    let (ty, decode) = match kind {
-        AttributeKind::String => {
-            (quote! { String }, quote! { .and_then(|value| value.as_string()) })
-        }
-        AttributeKind::Number => (quote! { f64 }, quote! { .and_then(|value| value.as_f64()) }),
-        AttributeKind::Boolean => (quote! { bool }, quote! { .and_then(|value| value.as_bool()) }),
+    let primitive = match &value.kind {
+        AttributeKind::String => Some((quote! { String }, quote! { value.as_string() })),
+        AttributeKind::Number => Some((quote! { f64 }, quote! { value.as_f64() })),
+        AttributeKind::Boolean => Some((quote! { bool }, quote! { value.as_bool() })),
         AttributeKind::Union(_)
         | AttributeKind::Alias { .. }
         | AttributeKind::Json(_)
         | AttributeKind::JsOnly(_)
-        | AttributeKind::Unknown(_) => (quote! { wasm_bindgen::JsValue }, TokenStream::new()),
+        | AttributeKind::Unknown(_) => None,
+    };
+    #[cfg(feature = "leptos")]
+    let js_only = primitive.is_none();
+    let test = match value.nullish {
+        Nullish::Neither => None,
+        Nullish::Null => Some(quote! { value.is_null() }),
+        Nullish::Undefined => Some(quote! { value.is_undefined() }),
+        Nullish::Both => Some(quote! { value.is_null() || value.is_undefined() }),
+    };
+    let (ty, decode, nullish) = match (primitive, test) {
+        (Some((ty, read)), Some(test)) => {
+            let decode =
+                quote! { .and_then(|value| if #test { Some(None) } else { #read.map(Some) }) };
+            (quote! { Option<#ty> }, decode, value.nullish)
+        }
+        (Some((ty, read)), None) => (ty, quote! { .and_then(|value| #read) }, Nullish::Neither),
+        (None, _) => (quote! { wasm_bindgen::JsValue }, TokenStream::new(), Nullish::Neither),
     };
     Some(ValueBinding {
         events,
         ty,
         decode,
+        nullish,
         #[cfg(feature = "leptos")]
-        js_only: !matches!(
-            kind,
-            AttributeKind::String | AttributeKind::Boolean | AttributeKind::Number
-        ),
+        js_only,
     })
 }
 
@@ -533,12 +579,16 @@ impl ModuleCode<'_> {
     }
 }
 
-/// [`Unsupported::Tag`] for an `element` whose tag is not a token sequence, so
-/// markup has to omit it.
+/// Checks whether each tag segment survives the markup macro's identifier parser verbatim.
 #[must_use]
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-pub(crate) fn invalid_markup_tag(element: &Element) -> Option<Unsupported> {
-    element.tag.as_str().parse::<TokenStream>().is_err().then_some(Unsupported::Tag)
+pub(crate) fn can_emit_markup_tag(
+    tag: &str,
+    parse_ident: fn(syn::parse::ParseStream<'_>) -> syn::Result<Ident>,
+) -> bool {
+    use syn::parse::Parser;
+
+    tag.is_ascii() && tag.split('-').all(|part| parse_ident.parse_str(part).is_ok())
 }
 
 /// Statements appending the reference `value` of `shape` as JSON to the

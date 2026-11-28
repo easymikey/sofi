@@ -55,7 +55,7 @@ pub mod for_maud {
 #[cfg(feature = "leptos")]
 pub mod for_leptos {
     generated!("for_leptos", files: [
-        binding_locals, button, button_acme, clash, details, plain, raw, shoelace
+        binary_tag, binding_locals, button, button_acme, clash, details, dotted_tag, emoji_tag, plain, raw, shoelace, unicode_tag
     ], modules: [details_features, shoelace_split]);
 
     /// The readme example.
@@ -68,6 +68,31 @@ pub mod for_leptos {
     #[cfg(test)]
     mod tests {
         use super::{button, raw};
+
+        #[test]
+        fn nullable_values_bind_to_optional_signals() {
+            use super::binding_locals::components::{
+                XNullableTextProps, XOptionalFlagProps, XOptionalNumberProps,
+            };
+            use leptos::prelude::*;
+            Owner::new().with(|| {
+                let text = RwSignal::new(None::<String>);
+                let number = RwSignal::new(Some(1.0));
+                let flag = RwSignal::new(Some(false));
+                assert_eq!(
+                    XNullableTextProps::builder().bind_value(text).build().bind_value,
+                    Some(text)
+                );
+                assert_eq!(
+                    XOptionalNumberProps::builder().bind_value(number).build().bind_value,
+                    Some(number)
+                );
+                assert_eq!(
+                    XOptionalFlagProps::builder().bind_value(flag).build().bind_value,
+                    Some(flag)
+                );
+            });
+        }
 
         #[test]
         fn json_helpers_preserve_attribute_props() {
@@ -115,8 +140,8 @@ pub mod for_leptos {
 #[cfg(feature = "dioxus")]
 pub mod for_dioxus {
     generated!("for_dioxus", files: [
-        binding_locals, brace_names, button, button_acme, clash, details, plain, property, raw, shoelace,
-        slot_and_property, stripped_helpers
+        binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw, shoelace,
+        slot_and_property, stripped_helpers, unicode_tag
     ], modules: [details_features, shoelace_split]);
 
     /// The readme example.
@@ -129,6 +154,71 @@ pub mod for_dioxus {
     #[cfg(test)]
     mod tests {
         use super::{property, raw, slot_and_property};
+
+        fn rendered_tag(app: fn() -> dioxus::prelude::Element) -> Option<&'static str> {
+            use dioxus::core::{DynamicNode, TemplateNode};
+            use dioxus::prelude::*;
+            let mut dom = VirtualDom::new(app);
+            dom.rebuild_in_place();
+            let app = dom.get_scope(ScopeId::APP)?.root_node();
+            let [DynamicNode::Component(button)] = app.dynamic_nodes.as_ref() else {
+                return None;
+            };
+            let node = button.mounted_scope(0, app, &dom)?.root_node();
+            let [TemplateNode::Element { tag, .. }] = node.template.roots else {
+                return None;
+            };
+            Some(tag)
+        }
+
+        #[test]
+        fn numeric_segments_render_the_manifest_tag() {
+            use super::binary_tag::components::SlButton as BinaryButton;
+            use super::dotted_tag::components::SlButton as DottedButton;
+            use dioxus::prelude::*;
+            assert_eq!(rendered_tag(|| rsx! { BinaryButton {} }), Some("x-0b2"));
+            assert_eq!(rendered_tag(|| rsx! { DottedButton {} }), Some("x-1.2"));
+        }
+
+        #[test]
+        fn a_keyword_segment_renders_the_manifest_tag() {
+            use super::keyword_tag::components::SlButton;
+            use dioxus::prelude::*;
+            assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-box"));
+        }
+
+        #[test]
+        fn decomposed_unicode_renders_the_original_codepoints() {
+            use super::unicode_tag::components::SlButton;
+            use dioxus::prelude::*;
+            assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-e\u{301}"));
+        }
+
+        #[test]
+        fn a_tag_outside_rust_identifier_syntax_renders_verbatim() {
+            use super::emoji_tag::components::SlButton;
+            use dioxus::prelude::*;
+            assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-\u{1f600}"));
+        }
+
+        #[test]
+        fn nullable_values_bind_to_optional_signals() {
+            use super::binding_locals::components::{
+                XNullableText, XOptionalFlag, XOptionalNumber,
+            };
+            use dioxus::prelude::*;
+            let mut dom = VirtualDom::new(|| {
+                let text = use_signal(|| None::<String>);
+                let number = use_signal(|| Some(1.0));
+                let flag = use_signal(|| Some(false));
+                rsx! {
+                    XNullableText { bind_value: text }
+                    XOptionalNumber { bind_value: number }
+                    XOptionalFlag { bind_value: flag }
+                }
+            });
+            dom.rebuild_in_place();
+        }
 
         #[test]
         fn binding_locals_preserve_attribute_props() {

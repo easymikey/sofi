@@ -653,7 +653,7 @@ fn emitted(
     };
     let tags = || kept.iter().chain(reached.iter().copied());
     invalid_tags(tags(), scripts, rules)?;
-    collisions(&kept, rules)?;
+    collisions(tags(), rules)?;
     let diagnostics: Vec<Diagnostic> = unused_globs
         .into_iter()
         .chain(rules.unused(tags().map(|element| element.tag.as_str())))
@@ -672,22 +672,32 @@ fn emitted(
     Ok((elements, dependencies, diagnostics))
 }
 
-/// Every pair of `kept` elements that `rules` give one tag, the later element
-/// against the first with that tag. Tags that `rules` make invalid are left
-/// to [`invalid_tags`].
-fn collisions(kept: &[model::Element], rules: &Rules) -> Result<(), Errors> {
-    let renamed: Vec<(&TagName, TagName)> =
-        kept.iter().map(|element| (&element.tag, rules.rename_or_keep(&element.tag))).collect();
-    check(
-        renamed
-            .iter()
-            .enumerate()
-            .filter_map(|(at, (second, tag))| {
-                let first = renamed.iter().take(at).find(|(_, earlier)| earlier == tag)?.0;
-                collision(first, second, tag, rules)
-            })
-            .collect(),
-    )
+/// Checks each emitted tag against the first element with its final name.
+fn collisions<'a>(
+    elements: impl Iterator<Item = &'a model::Element>,
+    rules: &Rules,
+) -> Result<(), Errors> {
+    let errors = elements
+        .scan(BTreeMap::new(), |seen, element| Some(check_name(seen, &element.tag, rules)))
+        .flatten()
+        .collect();
+    check(errors)
+}
+
+fn check_name<'a>(
+    seen: &mut BTreeMap<TagName, &'a TagName>,
+    tag: &'a TagName,
+    rules: &Rules,
+) -> Option<Error> {
+    match seen.entry(rules.rename_or_keep(tag)) {
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(tag);
+            None
+        }
+        std::collections::btree_map::Entry::Occupied(entry) => {
+            collision(entry.get(), tag, entry.key(), rules)
+        }
+    }
 }
 
 /// [`Error::RenameCollision`] of the elements `first` and `second`, which

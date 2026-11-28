@@ -102,10 +102,6 @@ mod tests {
         Ok((components(&one).map(str::to_owned), components(new).map(str::to_owned)))
     }
 
-    fn messages(generated: &sofi::Generated) -> Vec<String> {
-        generated.diagnostics.iter().map(ToString::to_string).collect()
-    }
-
     /// Both layouts have the same components, snapshotted, with their `rsx!`
     /// bodies on many lines.
     #[test]
@@ -118,17 +114,13 @@ mod tests {
         );
     }
 
-    /// `x-a` with an attribute that is no markup name, and an invalid tag.
     #[test]
-    fn reports_invalid_tags_only() {
-        let messages = Elements::new("fixtures/bad-names.json")
-            .generate()
-            .map(|generated| messages(&generated))
-            .map_err(|errors| errors.to_string());
-        assert_eq!(
-            messages,
-            Ok(vec!["<x-0b2> is not a valid Dioxus tag, no component markup".to_owned()])
-        );
+    fn emits_literal_tag_and_attribute_names() {
+        let generated = Elements::new("fixtures/bad-names.json").generate().unwrap();
+        assert!(generated.diagnostics.is_empty(), "{:?}", generated.diagnostics);
+        let code = generated.to_string();
+        assert!(code.contains("const TAG_NAME: &str = \"x-0b2\";"));
+        assert!(code.contains("\"foo.bar\":"));
     }
 
     #[test]
