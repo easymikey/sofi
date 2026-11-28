@@ -162,7 +162,7 @@ pub mod components {
     ) -> Element {
         rsx! {
             x-a {
-                onmounted: move |sofi_event: MountedEvent| {
+                onmounted: move |sofi_event: dioxus::prelude::MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         let Some(callback) = on_ref else {
                             return;

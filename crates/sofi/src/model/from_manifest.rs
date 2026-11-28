@@ -6,7 +6,7 @@ use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
     Access, Attribute, AttributeKind, AttributeType, CssProperty, Detail, Element, Event,
-    JsonShape, Module, ModulePath, Named, Presence, Property, Slot, Style,
+    JsonShape, Module, ModulePath, Named, Nullish, Property, Slot, Style,
     attribute_type::split_host,
     typescript::{
         TypeLookup, parse_in, parse_typed, text_of, type_arguments, union_members, unparen,
@@ -153,20 +153,22 @@ fn candidate_element(
         split(members.attributes.into_iter().map(|attribute| valid_name(tag, attribute)));
     let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependencies, bad_dependencies) = parsed_dependencies(tag, declaration);
+    let properties = |reflected| {
+        members
+            .properties
+            .iter()
+            .filter(|(_, member)| member.attribute.is_some() == reflected)
+            .map(|(at, member)| property(index.package, at, member))
+            .collect()
+    };
     let element = Element {
         summary: declaration.summary.clone(),
         description: declaration.description.clone(),
         deprecated: declaration.deprecated.clone(),
         methods: members.methods,
         attributes,
-        #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        readonly_value: members.properties.iter().any(|(_, m)| m.name == "value" && m.readonly),
-        properties: members
-            .properties
-            .into_iter()
-            .filter(|(_, member)| member.attribute.is_none())
-            .map(|(at, member)| property(index.package, at, member))
-            .collect(),
+        properties: properties(false),
+        reflected_properties: properties(true),
         events: members.events,
         style: members.style,
         slots,
@@ -450,35 +452,43 @@ fn property(
     member: &cem::Member,
 ) -> Property {
     let text = member.ty.as_ref().map(|ty| ty.text.as_str()).unwrap_or_default();
-    let kind = member
-        .ty
-        .as_ref()
-        .map(|ty| property_kind(package, path, ty))
-        .unwrap_or_else(|| AttributeKind::Unknown(String::new()));
+    let (ty, only_nullish) =
+        member.ty.as_ref().map(|ty| property_type(package, path, ty)).unwrap_or_else(|| {
+            (
+                AttributeType {
+                    kind: AttributeKind::Unknown(String::new()),
+                    nullish: Nullish::Neither,
+                },
+                None,
+            )
+        });
     Property {
         name: member.name.clone(),
         text: text.trim().to_owned(),
-        kind,
+        kind: ty.kind,
+        nullish: ty.nullish,
+        only_nullish,
         access: if member.readonly { Access::ReadOnly } else { Access::ReadWrite },
     }
 }
 
-/// The kind of a property typed `ty`; an unmodelled type with a host part is
-/// JS-only.
-fn property_kind(
+/// Preserves presence and treats an unmodelled type with a host part as JS-only.
+fn property_type(
     package: Option<&declarations::Declarations>,
     path: &str,
     ty: &cem::TypeText,
-) -> AttributeKind {
+) -> (AttributeType, Option<Nullish>) {
     let scope = type_scope(package, path, ty);
-    let kind = parse_typed(ty, scope.as_ref()).kind;
-    if let AttributeKind::Unknown(unmodelled) = &kind
+    let (parsed, only_nullish) = parse_typed(ty, scope.as_ref());
+    if let AttributeKind::Unknown(unmodelled) = &parsed.kind
         && split_host(unmodelled, scope.as_ref()).is_some()
     {
-        AttributeKind::JsOnly(unmodelled.clone())
-    } else {
-        kind
+        return (
+            AttributeType { kind: AttributeKind::JsOnly(unmodelled.clone()), ..parsed },
+            only_nullish,
+        );
     }
+    (parsed, only_nullish)
 }
 
 /// An attribute as the manifest declares it, on its own or through a field.
@@ -504,7 +514,7 @@ fn attribute(
         .map(str::to_owned);
     // Untyped: any string, server render needs it.
     let (ty, dropped) = ty.map(|ty| typed_attribute(package, path, ty)).unwrap_or_else(|| {
-        (AttributeType { kind: AttributeKind::String, presence: Presence::Required }, None)
+        (AttributeType { kind: AttributeKind::String, nullish: Nullish::Neither }, None)
     });
     Attribute {
         name: name.to_owned(),
@@ -524,7 +534,7 @@ fn typed_attribute(
     ty: &cem::TypeText,
 ) -> (AttributeType, Option<String>) {
     let scope = type_scope(package, path, ty);
-    let first = parse_typed(ty, scope.as_ref());
+    let (first, _) = parse_typed(ty, scope.as_ref());
     let split = first
         .kind
         .is_unknown()
@@ -544,7 +554,7 @@ fn typed_attribute(
         | AttributeKind::Json(_)
         | AttributeKind::Unknown(_)) => kind,
     };
-    (AttributeType { kind, presence: parsed.presence }, dropped)
+    (AttributeType { kind, ..parsed }, dropped)
 }
 
 /// The detail type text of `CustomEvent<A>`, or `A | B` of

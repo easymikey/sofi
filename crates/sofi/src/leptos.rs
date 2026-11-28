@@ -344,8 +344,8 @@ fn binding_entries(prop: &Ident, binding: &ValueBinding<'_>) -> (TokenStream, Ve
     let decode = &binding.decode;
     let listeners = binding.events.iter().map(|event| quote! {
         leptos::ev::on(leptos::ev::Custom::new(#event), move |event: web_sys::Event| {
-            if let Some(signal) = #prop
-                && let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.get_untracked()))
+            let Some(signal) = #prop else { return };
+            if let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.get_untracked()))
                 #decode
             {
                 signal.set(value);
@@ -469,7 +469,9 @@ fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
     match kind.written() {
         Written::Flag => (quote! { value.then(String::new) }, BTreeSet::new()),
         Written::Text => (quote! { Some(value) }, BTreeSet::new()),
-        Written::Number => (quote! { Some(js_number(value)) }, BTreeSet::from([Helper::JsNumber])),
+        Written::Number => {
+            (quote! { Some(self::js_number(value)) }, BTreeSet::from([Helper::JsNumber]))
+        }
         Written::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));

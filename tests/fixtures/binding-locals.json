@@ -1,0 +1,28 @@
+{"modules": [{"path": "input.js", "declarations": [
+    {"name": "XInput", "customElement": true, "tagName": "x-input",
+     "members": [
+         {"kind": "field", "name": "value", "attribute": "value", "type": {"text": "number"}},
+         {"kind": "field", "name": "caption", "type": {"text": "string"}}
+     ],
+     "attributes": [
+         {"name": "value", "type": {"text": "number"}},
+         {"name": "use-hook", "type": {"text": "number"}},
+         {"name": "js-number", "type": {"text": "number"}},
+         {"name": "samples", "type": {"text": "number[]"}},
+         {"name": "write-json-str", "type": {"text": "string"}},
+         {"name": "groups", "type": {"text": "Record<string, string[]>"}},
+         {"name": "use-signal", "type": {"text": "number"}},
+         {"name": "use-effect", "type": {"text": "number"}},
+         {"name": "use-reactive", "type": {"text": "number"}},
+         {"name": "use-callback", "type": {"text": "number"}},
+         {"name": "use-listeners", "type": {"text": "number"}},
+         {"name": "listen", "type": {"text": "number"}},
+         {"name": "set-properties", "type": {"text": "number"}},
+         {"name": "sofi-listeners", "type": {"text": "number"}},
+         {"name": "sofi-binding-host", "type": {"text": "number"}},
+         {"name": "sofi-read-value", "type": {"text": "number"}},
+         {"name": "sofi-sent", "type": {"text": "number"}},
+         {"name": "sofi-properties", "type": {"text": "number"}}
+     ],
+     "events": [{"name": "input"}]}
+]}]}

@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+Breaking: After regenerating Leptos or Dioxus bindings, handle the `Option<T>` returned by nullable property getters. These getters return an error when the runtime supplies an undeclared `null` or `undefined` instead of a value of the declared type. Components expose `bind_value` only for a writable JavaScript field named `value` with a supported event. For an HTML attribute named `value` backed by a different JavaScript field, set the attribute and update your signal from the component event.
+
 ### Fixed
 
+- Mounted getters preserve values explicitly allowed by a mixed declaration when analyzer metadata reports only `null` or `undefined`.
+- Leptos and Dioxus components can use a `write-json-str` attribute alongside JSON string arrays and maps.
+- Leptos and Dioxus components accept numeric `js_number` props. Dioxus components can also use `use_hook` alongside writable JavaScript properties.
+- Mounted getters for fields declared solely `null`, `undefined`, or their union reject every value outside the declared type and preserve the Rust return type.
+- Nested output directories use the same outermost root for generated writes and stale file removal.
+- The CLI pins the generator version that supplies its internal API.
+- Generating large component libraries avoids repeatedly processing imports for earlier tags.
+- Shortened Dioxus component names can coexist with the mounted event type.
+- Shortened component names can coexist with generated framework helpers and slot bounds.
+- Leptos and Dioxus value bindings compile in Rust Edition 2021 consumers.
+- Dioxus value bindings accept component props with names matching internal signal names.
+- Mounted references read reflected JavaScript fields by member name, which also controls value binding.
+- Mounted component references return optional values for nullable JavaScript fields.
 - Cargo projects configured in package metadata stay fresh on repeated builds.
 - Switching an existing entry to build-script generation clears output-only settings.
 - The type mapping reference no longer warns about an unused parent import in generated components.

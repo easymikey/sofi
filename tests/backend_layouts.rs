@@ -77,24 +77,25 @@ mod tests {
     #[rstest]
     #[case::leptos(binding_source::<sofi::leptos::Leptos>)]
     #[case::dioxus(binding_source::<sofi::dioxus::Dioxus>)]
-    fn readonly_value_keeps_the_change_callback(
+    fn bindings_use_the_public_js_field_name(
         #[case] generate: fn(&std::path::Path) -> String,
         #[values(true, false)] readonly: bool,
-        #[values(true, false)] reflected: bool,
+        #[values(None, Some("data-value"), Some("value"))] attribute: Option<&str>,
+        #[values(("value", "value"), ("displayValue", "display_value"))] names: (&str, &str),
     ) {
+        let (field, getter) = names;
         let fixture = tempfile::tempdir().unwrap();
         let manifest = fixture.path().join("custom-elements.json");
         let cem = serde_json::json!({"modules": [{"path": "field.js", "declarations": [{
             "name": "Field", "customElement": true, "tagName": "x-field",
-            "attributes": [{"name": "value", "type": {"text": "string"}}],
-            "members": [{"kind": "field", "name": "value", "type": {"text": "string"},
-                "attribute": reflected.then_some("value"), "readonly": readonly}],
+            "members": [{"kind": "field", "name": field, "type": {"text": "string"},
+                "attribute": attribute, "readonly": readonly}],
             "events": [{"name": "change"}]
         }]}]});
         std::fs::write(&manifest, cem.to_string()).unwrap();
         let source = generate(&manifest);
-        assert_eq!(source.contains("bind_value: Option<"), !readonly);
+        assert_eq!(source.contains("bind_value: Option<"), !readonly && field == "value");
         assert!(source.contains("on_change: Option<"));
-        assert!(reflected || source.contains("pub fn value(&self) -> Result<String,"));
+        assert!(source.contains(&format!("pub fn {getter}(&self) -> Result<String,")));
     }
 }

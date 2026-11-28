@@ -21,7 +21,7 @@ pub mod for_html {
     generated!("for_html", files: [
         bare, button, css, deprecated, escaping, events, json, lion, material_web, names,
         properties, reserved, scripts_acme, scripts_dialog, scripts_material,
-        scripts_shoelace, scripts_webawesome, shoelace, webawesome
+        scripts_shoelace, scripts_webawesome, shoelace, stripped_helpers, webawesome
     ], modules: [
         colliding_features, colliding_modules, details_features, details_split,
         keyword_features, keyword_modules
@@ -55,7 +55,7 @@ pub mod for_maud {
 #[cfg(feature = "leptos")]
 pub mod for_leptos {
     generated!("for_leptos", files: [
-        button, button_acme, clash, details, plain, raw, shoelace
+        binding_locals, button, button_acme, clash, details, plain, raw, shoelace
     ], modules: [details_features, shoelace_split]);
 
     /// The readme example.
@@ -68,6 +68,19 @@ pub mod for_leptos {
     #[cfg(test)]
     mod tests {
         use super::{button, raw};
+
+        #[test]
+        fn json_helpers_preserve_attribute_props() {
+            use super::binding_locals::components::XInput;
+            use leptos::prelude::*;
+            use std::collections::BTreeMap;
+            Owner::new().with(|| {
+                let groups = BTreeMap::from([("a\"b".to_owned(), vec!["c\nd".to_owned()])]);
+                let _view = view! {
+                    <XInput js_number=6.0 samples=vec![1.0, 2.0] write_json_str="kept" groups=groups/>
+                };
+            });
+        }
 
         /// A literal union with characters HTML would escape.
         #[test]
@@ -102,7 +115,8 @@ pub mod for_leptos {
 #[cfg(feature = "dioxus")]
 pub mod for_dioxus {
     generated!("for_dioxus", files: [
-        brace_names, button, button_acme, clash, details, plain, property, raw, shoelace, slot_and_property
+        binding_locals, brace_names, button, button_acme, clash, details, plain, property, raw, shoelace,
+        slot_and_property, stripped_helpers
     ], modules: [details_features, shoelace_split]);
 
     /// The readme example.
@@ -115,6 +129,68 @@ pub mod for_dioxus {
     #[cfg(test)]
     mod tests {
         use super::{property, raw, slot_and_property};
+
+        #[test]
+        fn binding_locals_preserve_attribute_props() {
+            use super::binding_locals::components::XInput;
+            use dioxus::core::{AttributeValue, Mutation};
+            use dioxus::prelude::*;
+            use std::collections::BTreeMap;
+            let mut dom = VirtualDom::new(|| {
+                let value = use_signal(|| 1.0);
+                rsx! {
+                    XInput {
+                        use_hook: 0.0,
+                        js_number: 6.0,
+                        samples: vec![1.0, 2.0],
+                        write_json_str: "kept",
+                        groups: BTreeMap::from([("a\"b".to_owned(), vec!["c\nd".to_owned()])]),
+                        use_signal: 0.0,
+                        use_effect: 0.0,
+                        use_reactive: 0.0,
+                        use_callback: 0.0,
+                        use_listeners: 0.0,
+                        listen: 0.0,
+                        set_properties: 0.0,
+                        sofi_listeners: 1.0,
+                        sofi_binding_host: 2.0,
+                        sofi_read_value: 3.0,
+                        sofi_sent: 4.0,
+                        sofi_properties: 5.0,
+                        bind_value: value,
+                        on_input: move |_| {},
+                        caption: "caption",
+                    }
+                }
+            });
+            let edits = dom.rebuild_to_vec().edits;
+            for (name, expected) in [("write-json-str", "kept"), ("groups", r#"{"a\"b":["c\nd"]}"#)]
+            {
+                assert!(
+                    edits.iter().any(|edit| matches!(edit,
+                    Mutation::SetAttribute { name: attr, value: AttributeValue::Text(value), .. }
+                    if *attr == name && value == expected)),
+                    "{edits:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn stripped_names_resolve_alongside_their_framework_helpers() {
+            use super::stripped_helpers::components::{
+                MountedEvent, UiListeners, UiSentProperties, UiSized,
+            };
+            use dioxus::prelude::*;
+            let mut dom = VirtualDom::new(|| {
+                rsx! {
+                    UiSized {}
+                    MountedEvent {}
+                    UiListeners {}
+                    UiSentProperties { caption: "caption" }
+                }
+            });
+            dom.rebuild_in_place();
+        }
 
         #[test]
         fn native_render_accepts_string_properties_before_mount() {

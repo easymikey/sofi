@@ -603,7 +603,7 @@ fn key(item: &syn::Item) -> Option<String> {
     named(item).map(|(ident, _)| ident.to_string())
 }
 
-/// The names `item` refers to: identifiers not after `::`, and for an enum
+/// The local names `item` refers to, and for an enum
 /// only those of its variants' fields, so a variant named like an element
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
@@ -618,24 +618,26 @@ fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
     names.union(&in_bodies).cloned().collect()
 }
 
-/// Every identifier in `tokens` not right after `::`.
+/// Identifiers that are unqualified or follow `self::`.
 pub(crate) fn idents(tokens: TokenStream) -> BTreeSet<String> {
     tokens
         .into_iter()
-        .scan(0_u8, |colons, tree| Some(tree_idents(colons, tree)))
+        .scan((0_u8, false), |prefix, tree| Some(tree_idents(prefix, tree)))
         .flatten()
         .collect()
 }
 
-/// The identifiers of `tree` not right after `::`; `colons` counts the `:`
-/// right before it and is updated for the next tree.
-fn tree_idents(colons: &mut u8, tree: TokenTree) -> BTreeSet<String> {
-    let before = std::mem::take(colons);
+/// Tracks path separators so only local names contribute dependencies.
+fn tree_idents(prefix: &mut (u8, bool), tree: TokenTree) -> BTreeSet<String> {
+    let (colons, after_self) = std::mem::take(prefix);
     match tree {
-        TokenTree::Ident(ident) if before < 2 => BTreeSet::from([ident.to_string()]),
+        TokenTree::Ident(ident) if colons < 2 || after_self => {
+            *prefix = (0, ident == "self");
+            BTreeSet::from([ident.to_string()])
+        }
         TokenTree::Group(group) => idents(group.stream()),
         TokenTree::Punct(punct) if punct.as_char() == ':' => {
-            *colons = before + 1;
+            *prefix = (colons + 1, after_self);
             BTreeSet::new()
         }
         TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => BTreeSet::new(),

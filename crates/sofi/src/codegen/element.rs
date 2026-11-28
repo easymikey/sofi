@@ -580,6 +580,21 @@ pub(super) fn struct_names(
     taken: &mut TypeNames,
     prefix: Option<&str>,
 ) -> (Vec<Ident>, Vec<Diagnostic>) {
+    if elements.iter().flat_map(|el| &el.slots).any(|slot| matches!(slot, Slot::Named { .. })) {
+        taken.fresh("Sized");
+    }
+    let dioxus = backend.name() == "dioxus";
+    if dioxus && elements.iter().any(|el| !el.events.is_empty()) {
+        taken.fresh("Listeners");
+    }
+    if dioxus
+        && elements
+            .iter()
+            .flat_map(|el| &el.properties)
+            .any(|prop| prop.access == Access::ReadWrite)
+    {
+        taken.fresh("SentProperties");
+    }
     elements
         .iter()
         .flat_map(|element| backend.reserved_type_names(&pascal(element.manifest_tag.as_str())))

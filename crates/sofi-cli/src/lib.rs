@@ -402,18 +402,14 @@ fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, fi
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
     let roots = report.generated_under;
     report.files.into_iter().try_for_each(|(path, file)| {
-        let root = roots.iter().find(|root| path.starts_with(root));
-        write(path, &file, root.map(PathBuf::as_path), verbosity)
+        let root = generated_root(&roots, &path);
+        write(path, &file, root, verbosity)
     })?;
     report.removed.iter().try_for_each(|path| {
-        let root = roots
-            .iter()
-            .filter(|root| path.starts_with(root))
-            .min_by_key(|root| root.components().count())
-            .ok_or_else(|| file::Error::Write {
-                path: path.clone(),
-                cause: Cause::from(std::io::ErrorKind::InvalidInput),
-            })?;
+        let root = generated_root(&roots, path).ok_or_else(|| file::Error::Write {
+            path: path.clone(),
+            cause: Cause::from(std::io::ErrorKind::InvalidInput),
+        })?;
         check_link(root, path)?;
         std::fs::remove_file(path)
             .map_err(|error| file::Error::Write { path: path.clone(), cause: Cause::from(&error) })
@@ -434,6 +430,14 @@ fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, fi
         )
         .for_each(|line| drop(writeln!(std::io::stderr(), "{line}")));
     Ok(report.status)
+}
+
+fn generated_root<'a>(roots: &'a [PathBuf], path: &Path) -> Option<&'a Path> {
+    roots
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|root| path.starts_with(root))
+        .min_by_key(|root| root.components().count())
 }
 
 fn check_link(root: &Path, path: &Path) -> Result<(), file::Error> {
@@ -533,6 +537,17 @@ mod tests {
         let result = write(path.clone(), &file, Some(&vendor), Verbosity::Quiet);
         assert_eq!(result, Err(file::Error::Symlink { link: path }));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine");
+    }
+
+    #[test]
+    fn the_outermost_generated_root_is_used_in_either_order() {
+        let outer = Path::new("generated");
+        let inner = outer.join("nested");
+        let path = inner.join("file.rs");
+        assert_eq!(generated_root(&[outer.to_owned(), inner.clone()], &path), Some(outer));
+        let roots = [inner, outer.to_owned()];
+        assert_eq!(generated_root(&roots, &path), Some(outer));
+        assert_eq!(generated_root(&roots, Path::new("sofi.toml")), None);
     }
 
     #[cfg(unix)]

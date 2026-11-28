@@ -790,21 +790,21 @@ pub mod components {
         on_ref: Option<EventHandler<super::XDetailsRef>>,
         children: Element,
     ) -> Element {
-        let sofi_listeners = use_listeners();
+        let sofi_listeners = self::use_listeners();
         rsx! {
             x-details {
-                onmounted: move |sofi_event: MountedEvent| {
+                onmounted: move |sofi_event: dioxus::prelude::MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
-                        listen(&sofi_listeners, sofi_element, "x-nested", on_x_nested);
-                        listen(&sofi_listeners, sofi_element, "x-mode", on_x_mode);
-                        listen(&sofi_listeners, sofi_element, "x-record", on_x_record);
-                        listen(&sofi_listeners, sofi_element, "x-text", on_x_text);
-                        listen(&sofi_listeners, sofi_element, "x-number", on_x_number);
-                        listen(&sofi_listeners, sofi_element, "x-list", on_x_list);
-                        listen(&sofi_listeners, sofi_element, "x-pair", on_x_pair);
-                        listen(&sofi_listeners, sofi_element, "x-pick", on_x_pick);
-                        listen(&sofi_listeners, sofi_element, "x-choice", on_x_choice);
-                        listen(&sofi_listeners, sofi_element, "x-map", on_x_map);
+                        self::listen(&sofi_listeners, sofi_element, "x-nested", on_x_nested);
+                        self::listen(&sofi_listeners, sofi_element, "x-mode", on_x_mode);
+                        self::listen(&sofi_listeners, sofi_element, "x-record", on_x_record);
+                        self::listen(&sofi_listeners, sofi_element, "x-text", on_x_text);
+                        self::listen(&sofi_listeners, sofi_element, "x-number", on_x_number);
+                        self::listen(&sofi_listeners, sofi_element, "x-list", on_x_list);
+                        self::listen(&sofi_listeners, sofi_element, "x-pair", on_x_pair);
+                        self::listen(&sofi_listeners, sofi_element, "x-pick", on_x_pick);
+                        self::listen(&sofi_listeners, sofi_element, "x-choice", on_x_choice);
+                        self::listen(&sofi_listeners, sofi_element, "x-map", on_x_map);
                         let Some(callback) = on_ref else {
                             return;
                         };

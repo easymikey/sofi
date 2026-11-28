@@ -94,7 +94,7 @@ impl XDataPoint {
             out.push_str("\"x\":");
             let number: f64 = *value;
             if number.is_finite() {
-                out.push_str(&js_number(number));
+                out.push_str(&self::js_number(number));
             } else {
                 out.push_str("null");
             }
@@ -104,7 +104,7 @@ impl XDataPoint {
                 out.push(',');
             }
             out.push_str("\"label\":");
-            write_json_str(out, value);
+            self::write_json_str(out, value);
         }
         out.push('}');
     }
@@ -118,7 +118,7 @@ impl XDataValue {
     fn write_json(&self, out: &mut String) {
         match self {
             Self::One(value) => {
-                write_json_str(out, value);
+                self::write_json_str(out, value);
             }
             Self::Many(value) => {
                 out.push('[');
@@ -126,7 +126,7 @@ impl XDataValue {
                     if index > 0 {
                         out.push(',');
                     }
-                    write_json_str(out, value_item);
+                    self::write_json_str(out, value_item);
                 }
                 out.push(']');
             }
@@ -158,7 +158,7 @@ impl XDataItemsTags {
             Self::A => out.push_str("\"a\""),
             Self::B => out.push_str("\"b\""),
             Self::Other(value) => {
-                write_json_str(out, value);
+                self::write_json_str(out, value);
             }
         }
     }
@@ -178,7 +178,7 @@ impl XDataItems {
                 out.push(',');
             }
             out.push_str("\"id\":");
-            write_json_str(out, value);
+            self::write_json_str(out, value);
         }
         if let Some(value) = &self.tags {
             if out.len() > start {
@@ -207,13 +207,13 @@ impl XDataList {
         out.push('[');
         {
             let value = &self.first;
-            write_json_str(out, value);
+            self::write_json_str(out, value);
         }
         for value in &self.rest {
             out.push(',');
             let number: f64 = *value;
             if number.is_finite() {
-                out.push_str(&js_number(number));
+                out.push_str(&self::js_number(number));
             } else {
                 out.push_str("null");
             }
@@ -236,7 +236,7 @@ impl XDataJob {
                 out.push(',');
             }
             out.push_str("\"id\":");
-            write_json_str(out, value);
+            self::write_json_str(out, value);
         }
         out.push('}');
     }
@@ -360,7 +360,7 @@ impl core::fmt::Display for XData {
                 if index > 0 {
                     out.push(',');
                 }
-                write_json_str(out, value_item);
+                self::write_json_str(out, value_item);
             }
             out.push(']');
             write_escaped(f, out)?;
@@ -372,14 +372,14 @@ impl core::fmt::Display for XData {
             out.push('[');
             {
                 let value_0 = &value.0;
-                write_json_str(out, value_0);
+                self::write_json_str(out, value_0);
             }
             out.push(',');
             {
                 let value_1 = &value.1;
                 let number: f64 = *value_1;
                 if number.is_finite() {
-                    out.push_str(&js_number(number));
+                    out.push_str(&self::js_number(number));
                 } else {
                     out.push_str("null");
                 }
@@ -429,7 +429,7 @@ impl core::fmt::Display for XData {
                 let value_0 = &value.0;
                 let number: f64 = *value_0;
                 if number.is_finite() {
-                    out.push_str(&js_number(number));
+                    out.push_str(&self::js_number(number));
                 } else {
                     out.push_str("null");
                 }
@@ -439,7 +439,7 @@ impl core::fmt::Display for XData {
             if let Some(value_1) = &value.1 {
                 let number: f64 = *value_1;
                 if number.is_finite() {
-                    out.push_str(&js_number(number));
+                    out.push_str(&self::js_number(number));
                 } else {
                     out.push_str("null");
                 }
@@ -449,7 +449,7 @@ impl core::fmt::Display for XData {
             }
             out.push(',');
             if let Some(value_2) = &value.2 {
-                write_json_str(out, value_2);
+                self::write_json_str(out, value_2);
                 end = out.len();
             } else {
                 out.push_str("null");

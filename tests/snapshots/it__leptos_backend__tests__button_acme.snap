@@ -477,7 +477,7 @@ pub mod components {
                             tab_index
                                 .map(|signal| {
                                     let value = signal.get();
-                                    Some(js_number(value))
+                                    Some(self::js_number(value))
                                 })
                         },
                     ),

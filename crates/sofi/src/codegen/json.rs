@@ -622,14 +622,14 @@ pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenS
     match shape {
         JsonShape::String => {
             crate::claim(&mut json.helpers, Helper::WriteJsonStr);
-            quote! { write_json_str(out, #value); }
+            quote! { self::write_json_str(out, #value); }
         }
         JsonShape::Number => {
             crate::claim(&mut json.helpers, Helper::JsNumber);
             quote! {
                 let number: f64 = *#value;
                 if number.is_finite() {
-                    out.push_str(&js_number(number));
+                    out.push_str(&self::js_number(number));
                 } else {
                     out.push_str("null");
                 }
@@ -659,7 +659,7 @@ pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenS
                 out.push('{');
                 for (index, (key, #item)) in #value.iter().enumerate() {
                     if index > 0 { out.push(','); }
-                    write_json_str(out, key);
+                    self::write_json_str(out, key);
                     out.push(':');
                     #inner
                 }

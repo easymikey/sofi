@@ -167,12 +167,11 @@ impl XPRef {
         fn decode(value: &wasm_bindgen::JsValue) -> Option<String> {
             value.as_string()
         }
-        decode(
-                &js_sys::Reflect::get(
-                    &self.0,
-                    &wasm_bindgen::JsValue::from_str("value"),
-                )?,
-            )
+        let value = js_sys::Reflect::get(
+            &self.0,
+            &wasm_bindgen::JsValue::from_str("value"),
+        )?;
+        decode(&value)
             .ok_or_else(|| {
                 js_sys::TypeError::new("value does not match its manifest type").into()
             })
@@ -230,22 +229,22 @@ pub mod components {
         on_ref: Option<EventHandler<super::XPRef>>,
         children: Element,
     ) -> Element {
-        let sofi_sent = use_hook(|| std::rc::Rc::new(
+        let sofi_sent = dioxus::prelude::use_hook(|| std::rc::Rc::new(
             std::cell::RefCell::new(SentProperties::default()),
         ));
         let sofi_properties = move || [
             ("value", value.clone().map(wasm_bindgen::JsValue::from)),
         ];
-        set_properties(&sofi_sent, &sofi_properties);
+        self::set_properties(&sofi_sent, &sofi_properties);
         rsx! {
             x-p {
-                onmounted: move |sofi_event: MountedEvent| {
+                onmounted: move |sofi_event: dioxus::prelude::MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         *sofi_sent.borrow_mut() = SentProperties {
                             element: Some(sofi_element.clone()),
                             values: Vec::new(),
                         };
-                        set_properties(&sofi_sent, &sofi_properties);
+                        self::set_properties(&sofi_sent, &sofi_properties);
                         let Some(callback) = on_ref else {
                             return;
                         };

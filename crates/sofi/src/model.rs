@@ -10,7 +10,9 @@ mod typescript;
 
 pub(crate) use from_manifest::elements;
 pub(crate) use specifier::with_specifiers;
-pub(crate) use typescript::{TypeLookup, parse_in, parse_module, text_of};
+pub(crate) use typescript::{
+    NullishExpansion, TypeLookup, nullish_expansion, parse_in, parse_module, text_of,
+};
 
 /// One custom element, with the names it exposes to markup and CSS.
 #[derive(Debug)]
@@ -32,9 +34,8 @@ pub(crate) struct Element {
     pub(crate) attributes: Vec<Attribute>,
     /// Own and inherited JS fields without an attribute.
     pub(crate) properties: Vec<Property>,
-    /// Whether the public JS `value` field is readonly, even when it reflects an attribute.
-    #[cfg(any(feature = "leptos", feature = "dioxus"))]
-    pub(crate) readonly_value: bool,
+    /// Public JS fields already represented by HTML attributes in the props API.
+    pub(crate) reflected_properties: Vec<Property>,
     /// Own and inherited events.
     pub(crate) events: Vec<Event>,
     /// Own and inherited slots.
@@ -51,6 +52,11 @@ pub(crate) struct Element {
 }
 
 impl Element {
+    /// All public JS fields, with existing property getter names allocated first.
+    pub(crate) fn js_fields(&self) -> impl Iterator<Item = &Property> {
+        self.properties.iter().chain(&self.reflected_properties)
+    }
+
     /// The named slots with their descriptions, in manifest order.
     pub(crate) fn named_slots(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.slots.iter().filter_map(|slot| match slot {
@@ -163,8 +169,7 @@ pub(crate) enum Detail {
     None,
 }
 
-/// A public JS field without an attribute; client backends set it, server
-/// render ignores it.
+/// A public instance field of the JavaScript element.
 #[derive(Debug)]
 pub(crate) struct Property {
     /// The field name.
@@ -173,6 +178,10 @@ pub(crate) struct Property {
     pub(crate) text: String,
     /// The type, as for an attribute.
     pub(crate) kind: AttributeKind,
+    /// The nullish values the declared type permits.
+    pub(crate) nullish: Nullish,
+    /// The full set of valid values when the declared or resolved type is exclusively nullish.
+    pub(crate) only_nullish: Option<Nullish>,
     /// Whether the field can be written.
     pub(crate) access: Access,
 }
@@ -212,13 +221,33 @@ pub(crate) enum Presence {
     Optional,
 }
 
+/// The empty JavaScript values in a TypeScript union.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Nullish {
+    Neither,
+    Null,
+    Undefined,
+    Both,
+}
+
+impl Nullish {
+    fn union(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Neither, value) | (value, Self::Neither) => value,
+            (Self::Null, Self::Null) => Self::Null,
+            (Self::Undefined, Self::Undefined) => Self::Undefined,
+            _ => Self::Both,
+        }
+    }
+}
+
 /// The type of an attribute and whether it may be absent.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AttributeType {
     /// The type.
     pub(crate) kind: AttributeKind,
-    /// Whether the attribute may be absent.
-    pub(crate) presence: Presence,
+    /// The nullish values the type permits.
+    pub(crate) nullish: Nullish,
 }
 
 /// The type of an attribute or property.

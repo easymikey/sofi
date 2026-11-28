@@ -37,9 +37,9 @@ pub(crate) struct ValueBinding<'a> {
 pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
     use quote::quote;
 
-    if element.readonly_value {
-        return None;
-    }
+    let value = element
+        .js_fields()
+        .find(|prop| prop.name == "value" && prop.access == Access::ReadWrite)?;
     let prefix = element.manifest_tag.as_str().split('-').next()?;
     let events: Vec<_> = element
         .events
@@ -50,11 +50,7 @@ pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
     if events.is_empty() {
         return None;
     }
-    let kind = if let Some(property) = element.properties.iter().find(|prop| prop.name == "value") {
-        &property.kind
-    } else {
-        &element.attributes.iter().find(|attr| attr.name == "value")?.ty.kind
-    };
+    let kind = &value.kind;
     let (ty, decode) = match kind {
         AttributeKind::String => {
             (quote! { String }, quote! { .and_then(|value| value.as_string()) })
@@ -415,17 +411,18 @@ pub(crate) struct BackendOutput {
 impl BackendOutput {
     /// What both emitted: the code of `self`, then the code of `other`.
     #[must_use]
-    pub(crate) fn merge(self, other: Self) -> Self {
+    pub(crate) fn merge(mut self, other: Self) -> Self {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "keep the accumulated tag set across merges"
+        )]
+        self.parent_import_users.extend(other.parent_import_users);
         Self {
             tokens: [self.tokens, other.tokens].into_iter().collect(),
             items: self.items.into_iter().chain(other.items).collect(),
             helpers: self.helpers.into_iter().chain(other.helpers).collect(),
             bodies: self.bodies.merge(other.bodies),
-            parent_import_users: self
-                .parent_import_users
-                .into_iter()
-                .chain(other.parent_import_users)
-                .collect(),
+            parent_import_users: self.parent_import_users,
         }
     }
 }

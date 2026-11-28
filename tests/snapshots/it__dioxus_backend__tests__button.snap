@@ -434,7 +434,7 @@ pub mod components {
     ) -> Element {
         rsx! {
             sl-button {
-                onmounted: move |sofi_event: MountedEvent| {
+                onmounted: move |sofi_event: dioxus::prelude::MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         let Some(callback) = on_ref else {
                             return;
@@ -443,7 +443,7 @@ pub mod components {
                     }
                 },
                 "label": label,
-                "tab-index": tab_index.map(js_number),
+                "tab-index": tab_index.map(self::js_number),
                 "disabled": disabled.filter(|on| *on).map(|_| ""),
                 "variant": variant.as_ref().map(|value| value.as_str().to_owned()),
                 "href": href,

@@ -259,7 +259,7 @@ impl ListConfig {
             out.push_str("\"columns\":");
             let number: f64 = *value;
             if number.is_finite() {
-                out.push_str(&js_number(number));
+                out.push_str(&self::js_number(number));
             } else {
                 out.push_str("null");
             }
@@ -1238,7 +1238,7 @@ impl core::fmt::Display for UiList {
                 if index > 0 {
                     out.push(',');
                 }
-                write_json_str(out, value_item);
+                self::write_json_str(out, value_item);
             }
             out.push(']');
             write_escaped(f, out)?;

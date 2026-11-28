@@ -192,7 +192,7 @@ impl BoxNumber {
             out.push_str("\"value\":");
             let number: f64 = *value;
             if number.is_finite() {
-                out.push_str(&js_number(number));
+                out.push_str(&self::js_number(number));
             } else {
                 out.push_str("null");
             }
@@ -202,7 +202,7 @@ impl BoxNumber {
                 out.push(',');
             }
             out.push_str("\"label\":");
-            write_json_str(out, value);
+            self::write_json_str(out, value);
         }
         out.push('}');
     }

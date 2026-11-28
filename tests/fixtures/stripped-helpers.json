@@ -1,0 +1,8 @@
+{"modules": [{"path": "widgets.js", "declarations": [
+    {"name": "UiSized", "customElement": true, "tagName": "ui-sized", "slots": [{"name": "header"}]},
+    {"name": "UiMountedEvent", "customElement": true, "tagName": "ui-mounted-event"},
+    {"name": "UiListeners", "customElement": true, "tagName": "ui-listeners",
+     "events": [{"name": "ui-ready", "type": {"text": "CustomEvent<void>"}}]},
+    {"name": "UiSentProperties", "customElement": true, "tagName": "ui-sent-properties",
+     "members": [{"kind": "field", "name": "caption", "type": {"text": "string"}}]}
+]}]}

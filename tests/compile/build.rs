@@ -55,7 +55,8 @@ fn extract_readme() -> Result<(), BuildError> {
     README_BLOCKS.iter().zip(blocks).try_for_each(|(name, block)| {
         let path = dir.join(format!("{name}.rs"));
         fs::write(&path, block).map_err(|source| BuildError::Io { path, source })
-    })
+    })?;
+    Ok(())
 }
 
 /// Where the manifests, type directories and the package cache are, from this
@@ -74,6 +75,7 @@ struct Case {
     only: Option<&'static str>,
     /// A rename rule such as `sl-*=acme-*`.
     rename: Option<&'static str>,
+    strip_prefix: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -86,7 +88,15 @@ enum Layout {
 
 impl Case {
     const fn new(name: &'static str, manifest: &'static str) -> Self {
-        Self { name, manifest, layout: Layout::File, types: None, only: None, rename: None }
+        Self {
+            name,
+            manifest,
+            layout: Layout::File,
+            types: None,
+            only: None,
+            rename: None,
+            strip_prefix: "",
+        }
     }
 
     const fn modules(self) -> Self {
@@ -109,8 +119,13 @@ impl Case {
         Self { rename: Some(rule), ..self }
     }
 
+    const fn strip_prefix(self, prefix: &'static str) -> Self {
+        Self { strip_prefix: prefix, ..self }
+    }
+
     fn codegen<B: Backend + Default + 'static>(&self, dir: &str) -> Result<Codegen, BuildError> {
         let elements = Elements::<B>::new(format!("{TESTS}/{}", self.manifest))
+            .strip_prefix(self.strip_prefix)
             .cache(Cache::new(format!("{TESTS}/fixtures/cache")));
         let elements = self
             .types
@@ -155,6 +170,7 @@ const HTML: &[Case] = &[
     Case::new("names", "fixtures/names.json").types("fixtures/names"),
     Case::new("properties", "fixtures/properties.json"),
     Case::new("reserved", "fixtures/reserved.json"),
+    Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
     Case::new("scripts_acme", "fixtures/scripts/shoelace/custom-elements.json")
         .rename("sl-*=acme-*"),
     Case::new("scripts_dialog", "fixtures/scripts/shoelace/custom-elements.json").only("sl-dialog"),
@@ -176,6 +192,7 @@ const MAUD: &[Case] = &[
 
 #[cfg(feature = "leptos")]
 const LEPTOS: &[Case] = &[
+    Case::new("binding_locals", "fixtures/binding-locals.json"),
     Case::new("brace_names", "fixtures/brace-names.json"),
     Case::new("button", "fixtures/button.json"),
     Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
@@ -190,6 +207,7 @@ const LEPTOS: &[Case] = &[
 
 #[cfg(feature = "dioxus")]
 const DIOXUS: &[Case] = &[
+    Case::new("binding_locals", "fixtures/binding-locals.json"),
     Case::new("brace_names", "fixtures/brace-names.json"),
     Case::new("button", "fixtures/button.json"),
     Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
@@ -202,6 +220,7 @@ const DIOXUS: &[Case] = &[
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
     Case::new("slot_and_property", "fixtures/slot-and-property.json"),
+    Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
 ];
 
 fn main() -> Result<(), BuildError> {

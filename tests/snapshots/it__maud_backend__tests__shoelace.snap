@@ -142,7 +142,7 @@ impl SlColorPickerSwatches {
     fn write_json(&self, out: &mut String) {
         match self {
             Self::One(value) => {
-                write_json_str(out, value);
+                self::write_json_str(out, value);
             }
             Self::Many(value) => {
                 out.push('[');
@@ -150,7 +150,7 @@ impl SlColorPickerSwatches {
                     if index > 0 {
                         out.push(',');
                     }
-                    write_json_str(out, value_item);
+                    self::write_json_str(out, value_item);
                 }
                 out.push(']');
             }
@@ -166,7 +166,7 @@ impl SlSelectValue {
     fn write_json(&self, out: &mut String) {
         match self {
             Self::One(value) => {
-                write_json_str(out, value);
+                self::write_json_str(out, value);
             }
             Self::Many(value) => {
                 out.push('[');
@@ -174,7 +174,7 @@ impl SlSelectValue {
                     if index > 0 {
                         out.push(',');
                     }
-                    write_json_str(out, value_item);
+                    self::write_json_str(out, value_item);
                 }
                 out.push(']');
             }

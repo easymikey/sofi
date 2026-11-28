@@ -14,7 +14,9 @@ use swc_ecma_ast::{
 
 use crate::{
     manifest::cem::{Declaration, Manifest, Reference},
-    model::{self, AttributeKind, AttributeType, JsonShape, Presence, UnionMember},
+    model::{
+        self, AttributeKind, AttributeType, JsonShape, Nullish, NullishExpansion, UnionMember,
+    },
 };
 
 /// The `.d.ts` files of one package, parsed and linked; every lookup is a
@@ -137,6 +139,13 @@ struct Param {
 /// A named type found in the package: its declared name and lowered type.
 pub(crate) type Resolved = (String, AttributeType);
 
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Opaque,
+    Alias(&'a [Param], &'a str),
+    Enum(&'a [UnionMember]),
+}
+
 /// The declaration file for a manifest module path such as `a/b.js`.
 pub(crate) fn entry(root: &Path, module: &str) -> PathBuf {
     root.join(module).with_extension("d.ts")
@@ -182,9 +191,21 @@ impl Declarations {
     /// Looks the name of `link` instantiated with its arguments (TS type
     /// text) up in its file, following imports and re-exports.
     pub(crate) fn lookup(&self, link: &Chain<'_>) -> Option<Resolved> {
-        let (file, parent) = (link.file, link.parent);
-        let fresh = !self.too_deep(file, parent) && !Chain::contains(parent, file, link.name);
-        fresh.then(|| self.find(link)).flatten()
+        lookup_with(self, link, &|instance, at| match instance {
+            Target::Alias(params, text) => alias_instance(self, params, text, at),
+            Target::Enum(members) => enum_instance(members, at),
+            Target::Opaque => None,
+        })
+    }
+
+    pub(crate) fn nullish_expansion(
+        &self,
+        link: &Chain<'_>,
+        arguments: &[NullishExpansion],
+    ) -> NullishExpansion {
+        let read =
+            |target: Target<'_>, at: &Chain<'_>| Some(alias_expansion(self, target, arguments, at));
+        lookup_with(self, link, &read).unwrap_or(NullishExpansion::Unresolved)
     }
 
     /// Looks `name` up in the package's own files when the file that names it
@@ -216,26 +237,6 @@ impl Declarations {
                 module.names.get(name),
                 Some(Definition::Alias { .. } | Definition::Enum(_))
             )
-    }
-
-    fn find(&self, link: &Chain<'_>) -> Option<Resolved> {
-        let module = self.modules.get(link.file)?;
-        let targets = &module.resolved;
-        match module.names.get(link.name) {
-            Some(Definition::Alias { params, text }) => alias_instance(self, params, text, link),
-            Some(Definition::Enum(members)) => enum_instance(members, link),
-            Some(Definition::Import { from, name }) => self.follow(targets.get(from)?, name, link),
-            None => module
-                .stars
-                .iter()
-                .filter_map(|from| module.resolved.get(from))
-                .find_map(|target| self.follow(target, link.name, link)),
-        }
-    }
-
-    /// Looks `name` up in `target`, with the arguments of `link`, which asks.
-    fn follow(&self, target: &Path, name: &str, link: &Chain<'_>) -> Option<Resolved> {
-        self.lookup(&Chain { file: target, name, arguments: link.arguments, parent: Some(link) })
     }
 
     /// Whether `name` is declared in `file` or what it imports and re-exports.
@@ -278,6 +279,38 @@ impl Declarations {
     }
 }
 
+fn lookup_with<T>(
+    package: &Declarations,
+    link: &Chain<'_>,
+    read: &impl Fn(Target<'_>, &Chain<'_>) -> Option<T>,
+) -> Option<T> {
+    if package.too_deep(link.file, link.parent)
+        || Chain::contains(link.parent, link.file, link.name)
+    {
+        return read(Target::Opaque, link);
+    }
+    let module = package.modules.get(link.file)?;
+    let targets = &module.resolved;
+    let follow = |target: &Path, name: &str| {
+        lookup_with(
+            package,
+            &Chain { file: target, name, arguments: link.arguments, parent: Some(link) },
+            read,
+        )
+    };
+    match module.names.get(link.name) {
+        Some(Definition::Alias { params, text }) => read(Target::Alias(params, text), link),
+        Some(Definition::Enum(members)) => read(Target::Enum(members), link),
+        Some(Definition::Import { from, name }) => follow(targets.get(from)?, name),
+        None if module.declared.contains(link.name) => read(Target::Opaque, link),
+        None => module
+            .stars
+            .iter()
+            .filter_map(|from| module.resolved.get(from))
+            .find_map(|target| follow(target, link.name)),
+    }
+}
+
 /// Whether `dir` is a package directory of `cache`: `<algorithm>/<hex>` in it.
 fn is_package_dir(dir: &Path, cache: &Path) -> bool {
     dir.parent().and_then(Path::parent) == Some(cache)
@@ -301,15 +334,7 @@ fn module_declares(package: &Declarations, module: &DeclarationFile, link: &Chai
         }
 }
 
-/// The alias `params` = `text`, instantiated with the arguments of `link`
-/// and named after them; `None` when the arguments do not fit or the type is
-/// unknown.
-fn alias_instance(
-    package: &Declarations,
-    params: &[Param],
-    text: &str,
-    link: &Chain<'_>,
-) -> Option<Resolved> {
+fn instantiate(params: &[Param], text: &str, link: &Chain<'_>) -> Option<String> {
     let filled = params
         .iter()
         .enumerate()
@@ -319,7 +344,41 @@ fn alias_instance(
         return None;
     }
     let names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
-    let text = substitute(text, &names, &filled, "");
+    Some(substitute(text, &names, &filled, ""))
+}
+
+fn alias_expansion(
+    package: &Declarations,
+    target: Target<'_>,
+    arguments: &[NullishExpansion],
+    at: &Chain<'_>,
+) -> NullishExpansion {
+    let Target::Alias(params, text) = target else { return NullishExpansion::Other };
+    if arguments.len() > params.len() {
+        return NullishExpansion::Other;
+    }
+    let scope = model::TypeLookup::in_lookup(package, at.file, at);
+    let bindings =
+        params.iter().enumerate().try_fold(BTreeMap::new(), |mut bindings, (i, param)| {
+            let classify =
+                |default: &str| model::nullish_expansion(default, Some(&scope), &bindings);
+            let value =
+                arguments.get(i).copied().or_else(|| param.default.as_deref().map(classify))?;
+            bindings.entry(param.name.as_str()).or_insert(value);
+            Some(bindings)
+        });
+    bindings
+        .map(|bindings| model::nullish_expansion(text, Some(&scope), &bindings))
+        .unwrap_or(NullishExpansion::Other)
+}
+
+fn alias_instance(
+    package: &Declarations,
+    params: &[Param],
+    text: &str,
+    link: &Chain<'_>,
+) -> Option<Resolved> {
+    let text = instantiate(params, text, link)?;
     let name = instance_name(link.name, link.arguments);
     let ty = model::parse_in(&text, Some(&model::TypeLookup::in_lookup(package, link.file, link)));
     let kind =
@@ -333,7 +392,7 @@ fn alias_instance(
             ty.kind
         };
     let ty = AttributeType { kind, ..ty };
-    (!ty.kind.is_unknown()).then_some((name, ty))
+    (!ty.kind.is_unknown() || ty.nullish != Nullish::Neither).then_some((name, ty))
 }
 
 /// The enum of `members` named as `link` names it, as a required union; an
@@ -341,7 +400,7 @@ fn alias_instance(
 fn enum_instance(members: &[UnionMember], link: &Chain<'_>) -> Option<Resolved> {
     link.arguments.is_empty().then(|| {
         let ty = AttributeKind::Union(members.to_vec());
-        (link.name.to_owned(), AttributeType { kind: ty, presence: Presence::Required })
+        (link.name.to_owned(), AttributeType { kind: ty, nullish: Nullish::Neither })
     })
 }
 

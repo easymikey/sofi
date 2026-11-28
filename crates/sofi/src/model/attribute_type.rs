@@ -6,7 +6,7 @@ use swc_ecma_ast::{
 };
 
 use super::{
-    AttributeKind, AttributeType, Field, JsonShape, Presence, UnionMember,
+    AttributeKind, AttributeType, Field, JsonShape, Nullish, Presence, UnionMember,
     typescript::{
         Type, TypeLookup, flatten_union, text_of, tree, type_arguments, union, union_members,
         unparen, with_type,
@@ -98,22 +98,26 @@ fn is_host_reference(reference: &TsTypeRef, scope: Option<&TypeLookup<'_>>) -> b
 }
 
 pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> AttributeType {
-    let members = flatten_union(ty);
-    let rest: Vec<&TsType> = members
-        .iter()
-        .copied()
-        .filter(|member| !matches!(tree(member, source), Type::Null | Type::Undefined))
+    let members: Vec<_> = flatten_union(ty)
+        .into_iter()
+        .map(|member| {
+            let found = resolve(member, source, scope);
+            let (empty, only_empty) = match (tree(member, source), &found) {
+                (Type::Null, _) => (Nullish::Null, true),
+                (Type::Undefined, _) => (Nullish::Undefined, true),
+                (_, Some((_, alias))) => (
+                    alias.nullish,
+                    matches!(&alias.kind, AttributeKind::Unknown(text) if text.is_empty()),
+                ),
+                _ => (Nullish::Neither, false),
+            };
+            (empty, (!only_empty).then_some((member, found)))
+        })
         .collect();
+    let nullish = members.iter().fold(Nullish::Neither, |all, (empty, _)| all.union(*empty));
+    let (rest, resolved): (Vec<_>, Vec<_>) =
+        members.into_iter().filter_map(|(_, present)| present).unzip();
     let trees: Vec<Type> = rest.iter().map(|member| tree(member, source)).collect();
-    let resolved: Vec<Option<declarations::Resolved>> =
-        rest.iter().map(|member| resolve(member, source, scope)).collect();
-    let presence = if rest.len() == members.len()
-        && resolved.iter().flatten().all(|(_, found)| found.presence == Presence::Required)
-    {
-        Presence::Required
-    } else {
-        Presence::Optional
-    };
     let kind = match (trees.as_slice(), resolved.as_slice()) {
         (_, [Some((alias, found))]) => match &found.kind {
             AttributeKind::Union(values) => {
@@ -124,8 +128,8 @@ pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -
             | AttributeKind::Number
             | AttributeKind::Boolean
             | AttributeKind::Json(_)
-            | AttributeKind::JsOnly(_)
-            | AttributeKind::Unknown(_) => found.kind.clone(),
+            | AttributeKind::JsOnly(_) => found.kind.clone(),
+            AttributeKind::Unknown(_) => AttributeKind::Unknown(union_text(&rest, source)),
         },
         ([Type::String], _) => AttributeKind::String,
         ([Type::Number], _) => AttributeKind::Number,
@@ -137,7 +141,7 @@ pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -
             .map(AttributeKind::Union)
             .unwrap_or_else(|| json_or_unknown(&rest, source, scope)),
     };
-    AttributeType { kind, presence }
+    AttributeType { kind, nullish }
 }
 
 /// The JSON shape of `rest`, or its text when it has none.
@@ -301,7 +305,7 @@ fn reference_shape(
 /// The shape of the alias `ty` resolves to; `None` when it is optional.
 fn alias_shape(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> Option<JsonShape> {
     let (alias, found) = resolve(ty, source, scope)?;
-    if found.presence == Presence::Optional {
+    if found.nullish != Nullish::Neither {
         return None;
     }
     found.kind.into_shape(Some(alias))
@@ -454,7 +458,7 @@ pub(super) fn is_key(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) 
 #[cfg(test)]
 mod tests {
     use super::super::{
-        AttributeKind, AttributeType, Field, JsonShape, Presence, UnionMember,
+        AttributeKind, AttributeType, Field, JsonShape, Nullish, Presence, UnionMember,
         typescript::parse_type,
     };
 
@@ -473,66 +477,66 @@ mod tests {
         let s = |text: &str| UnionMember::StringLiteral { value: text.to_owned(), label: None };
         let unknown = |text: &str| AttributeKind::Unknown(text.to_owned());
         let cases = [
-            ("string", AttributeKind::String, Presence::Required),
-            ("number", AttributeKind::Number, Presence::Required),
-            ("boolean", AttributeKind::Boolean, Presence::Required),
-            ("string | undefined", AttributeKind::String, Presence::Optional),
-            ("number | null", AttributeKind::Number, Presence::Optional),
-            ("(string)", AttributeKind::String, Presence::Required),
-            ("'a' | 'b'", lit(&["a", "b"]), Presence::Required),
-            ("\n | 'a'\n | 'b'", lit(&["a", "b"]), Presence::Required),
-            ("\"x\" | 'y' | undefined", lit(&["x", "y"]), Presence::Optional),
+            ("string", AttributeKind::String, Nullish::Neither),
+            ("number", AttributeKind::Number, Nullish::Neither),
+            ("boolean", AttributeKind::Boolean, Nullish::Neither),
+            ("string | undefined", AttributeKind::String, Nullish::Undefined),
+            ("number | null", AttributeKind::Number, Nullish::Null),
+            ("(string)", AttributeKind::String, Nullish::Neither),
+            ("'a' | 'b'", lit(&["a", "b"]), Nullish::Neither),
+            ("\n | 'a'\n | 'b'", lit(&["a", "b"]), Nullish::Neither),
+            ("\"x\" | 'y' | undefined", lit(&["x", "y"]), Nullish::Undefined),
             (
                 "HTMLElement | undefined",
                 AttributeKind::JsOnly("HTMLElement".to_owned()),
-                Presence::Optional,
+                Nullish::Undefined,
             ),
             (
                 "1 | 2.5 | -3",
                 AttributeKind::Union(vec![num("1"), num("2.5"), num("-3")]),
-                Presence::Required,
+                Nullish::Neither,
             ),
             (
                 "number | 'any'",
                 AttributeKind::Union(vec![UnionMember::Number, s("any")]),
-                Presence::Required,
+                Nullish::Neither,
             ),
             (
                 "string | number | undefined",
                 AttributeKind::Union(vec![UnionMember::String, UnionMember::Number]),
-                Presence::Optional,
+                Nullish::Undefined,
             ),
             (
                 "'_self' | '_blank' | string",
                 AttributeKind::Union(vec![s("_self"), s("_blank"), UnionMember::String]),
-                Presence::Required,
+                Nullish::Neither,
             ),
             (
                 "string | 'a'",
                 AttributeKind::Union(vec![UnionMember::String, s("a")]),
-                Presence::Required,
+                Nullish::Neither,
             ),
             (
                 "boolean | null | 1",
                 AttributeKind::Union(vec![UnionMember::Boolean, num("1")]),
-                Presence::Optional,
+                Nullish::Null,
             ),
-            ("'a' | Date", unknown("'a' | Date"), Presence::Required),
-            ("undefined", unknown(""), Presence::Optional),
-            ("String", AttributeKind::String, Presence::Required),
-            ("Number | undefined", AttributeKind::Number, Presence::Optional),
-            ("Boolean", AttributeKind::Boolean, Presence::Required),
+            ("'a' | Date", unknown("'a' | Date"), Nullish::Neither),
+            ("undefined", unknown(""), Nullish::Undefined),
+            ("String", AttributeKind::String, Nullish::Neither),
+            ("Number | undefined", AttributeKind::Number, Nullish::Undefined),
+            ("Boolean", AttributeKind::Boolean, Nullish::Neither),
             (
                 "string[] | undefined",
                 AttributeKind::Json(JsonShape::Array(Box::new(JsonShape::String))),
-                Presence::Optional,
+                Nullish::Undefined,
             ),
-            ("'a' |", unknown("'a' |"), Presence::Required),
+            ("'a' |", unknown("'a' |"), Nullish::Neither),
         ];
         let actual = cases.iter().map(|(text, ..)| parse_type(text)).collect::<Vec<_>>();
         let expected = cases
             .into_iter()
-            .map(|(_, kind, presence)| AttributeType { kind, presence })
+            .map(|(_, kind, nullish)| AttributeType { kind, nullish })
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
     }
@@ -586,7 +590,7 @@ mod tests {
         let actual = cases.iter().map(|(text, _)| parse_type(text)).collect::<Vec<_>>();
         let expected = cases
             .into_iter()
-            .map(|(_, kind)| AttributeType { kind, presence: Presence::Required })
+            .map(|(_, kind)| AttributeType { kind, nullish: Nullish::Neither })
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
     }
@@ -661,7 +665,7 @@ mod tests {
         let actual = cases.iter().map(|(text, _)| parse_type(text)).collect::<Vec<_>>();
         let expected = cases
             .into_iter()
-            .map(|(_, kind)| AttributeType { kind, presence: Presence::Required })
+            .map(|(_, kind)| AttributeType { kind, nullish: Nullish::Neither })
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
     }

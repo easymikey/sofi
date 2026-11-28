@@ -1,7 +1,8 @@
 [package]
 name = "sofi-compile-tests"
 version = "0.0.0"
-edition.workspace = true
+# Compile generated code as an Edition 2021 consumer.
+edition = "2021"
 # never published; leptos pulls uuid, which needs 1.89 (D54: non-library packages use 1.100)
 rust-version = "1.100"
 license.workspace = true
@@ -70,6 +71,8 @@ nonstandard_style = { level = "deny", priority = -1 }
 missing_debug_implementations = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 rust_2024_compatibility = { level = "deny", priority = -1 }
+# Generated JS handles can drop in either edition's temporary order.
+tail_expr_drop_order = "allow"
 [lints.rustdoc]
 broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"

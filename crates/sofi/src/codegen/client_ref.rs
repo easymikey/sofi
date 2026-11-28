@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     backend::ElementCode,
-    model::{Named, Property},
+    model::{Named, Nullish, Property},
 };
 
 /// Emits one DOM handle per client component and the invocation helper they share.
@@ -40,7 +40,7 @@ fn handle(name: &Ident, element: &Element, json: &mut Json) -> TokenStream {
         .thread(&element.methods, |names, method| {
             method_item(method, &field_ident(&names.fresh(&field_base(&method.name))))
         });
-    let (_, getters) = names.thread(&element.properties, |names, prop| {
+    let (_, getters) = names.thread(element.js_fields(), |names, prop| {
         let getter = field_ident(&names.fresh(&field_base(&prop.name)));
         property_item(name, &getter, prop, json)
     });
@@ -106,20 +106,57 @@ fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Jso
     let key = &prop.name;
     let summary = format!("Reads the `{}` property of the mounted element.", code_text(key));
     let example = format!("`let value = handle.{getter}()?;`");
-    let value = quote! { js_sys::Reflect::get(&self.0, &wasm_bindgen::JsValue::from_str(#key))? };
-    let (ty, body) = if let Some(shape) = prop.kind.clone().into_shape(None) {
+    let mismatch = format!("{key} does not match its manifest type");
+    let (ty, decoder, body) = if let Some(shape) = prop.kind.clone().into_shape(None) {
         let base = format!("{handle}{}", pascal(key));
         let (ty, read) = typed(&mut Types { json, emit: Emit::PlainType }, &shape, &base);
         let read = some(&read);
-        let mismatch = format!("{key} does not match its manifest type");
-        let body = quote! {
-            fn decode(value: &wasm_bindgen::JsValue) -> Option<#ty> { #read }
-            decode(&#value).ok_or_else(|| js_sys::TypeError::new(#mismatch).into())
-        };
-        (ty, body)
+        let decoder = quote! { fn decode(value: &wasm_bindgen::JsValue) -> Option<#ty> { #read } };
+        (
+            ty,
+            decoder,
+            quote! { decode(&value).ok_or_else(|| js_sys::TypeError::new(#mismatch).into()) },
+        )
     } else {
         let (ty, _) = property_type(&prop.kind);
-        (ty, quote! { wasm_bindgen::JsCast::dyn_into(#value) })
+        (ty, TokenStream::new(), quote! { wasm_bindgen::JsCast::dyn_into(value) })
+    };
+    let reject_when = |test: TokenStream| {
+        quote! {
+            if #test { return Err(js_sys::TypeError::new(#mismatch).into()); }
+        }
+    };
+    let nullish = match prop.only_nullish.unwrap_or(prop.nullish) {
+        Nullish::Neither => None,
+        Nullish::Null => {
+            Some((quote! { value.is_null() }, reject_when(quote! { value.is_undefined() })))
+        }
+        Nullish::Undefined => {
+            Some((quote! { value.is_undefined() }, reject_when(quote! { value.is_null() })))
+        }
+        Nullish::Both => {
+            Some((quote! { value.is_null() || value.is_undefined() }, TokenStream::new()))
+        }
+    };
+    let (ty, decoder, body) = match nullish {
+        Some((absent, _)) if prop.only_nullish.is_some() => (
+            quote! { Option<#ty> },
+            TokenStream::new(),
+            quote! {
+                if #absent { return Ok(None); }
+                Err(js_sys::TypeError::new(#mismatch).into())
+            },
+        ),
+        Some((absent, reject)) => (
+            quote! { Option<#ty> },
+            decoder,
+            quote! {
+                if #absent { return Ok(None); }
+                #reject
+                { #body }.map(Some)
+            },
+        ),
+        None => (ty, decoder, body),
     };
     quote! {
         #[doc = #summary]
@@ -133,6 +170,8 @@ fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Jso
         ///
         #[doc = #example]
         pub fn #getter(&self) -> Result<#ty, wasm_bindgen::JsValue> {
+            #decoder
+            let value = js_sys::Reflect::get(&self.0, &wasm_bindgen::JsValue::from_str(#key))?;
             #body
         }
     }
@@ -144,8 +183,166 @@ mod tests {
     use crate::{
         codegen::{Origin, file},
         leptos::Leptos,
+        manifest::declarations::{self, Declarations, Resolution},
         model::elements,
     };
+
+    fn getter_body<'a>(code: &'a str, name: &str) -> &'a str {
+        let (_, getter) = code.split_once(&format!("pub fn {name}(")).unwrap();
+        getter.split_once("\n    }").unwrap().0
+    }
+
+    fn assert_only_nullish_getter(code: &str, name: &str, allowed: &str, ty: &str) {
+        let body = getter_body(code, name);
+        assert!(body.contains(&format!("Result<Option<{ty}>, wasm_bindgen::JsValue>")));
+        assert!(body.contains(&format!("if {allowed} {{\n            return Ok(None);")));
+        assert!(body.contains("\n        Err(js_sys::TypeError::new("));
+        assert!(!body.contains("fn decode("));
+    }
+
+    fn decodes_mixed(body: &str) -> bool {
+        body.contains("Result<Option<wasm_bindgen::JsValue>, wasm_bindgen::JsValue>")
+            && body.contains("if value.is_null() {\n            return Ok(None);")
+            && body.contains("dyn_into(value)")
+    }
+
+    #[test]
+    fn nullable_getters_check_presence_before_decoding() {
+        let manifest = serde_json::from_value(serde_json::json!({
+            "modules": [{"path": "widget.js", "declarations": [
+                {"customElement": true, "name": "Widget", "tagName": "x-widget", "members": [
+                    {"kind": "field", "name": "label", "type": {"text": "Missing | null"},
+                     "expandedType": {"text": "string"}},
+                    {"kind": "field", "name": "node", "type": {"text": "Maybe<Element>"}},
+                    {"kind": "field", "name": "raw", "type": {"text": "PartialAlias"}},
+                    {"kind": "field", "name": "count", "type": {"text": "number | Empty"}},
+                    {"kind": "field", "name": "both", "type": {"text": "PartialAlias"},
+                     "parsedType": {"text": "number | undefined"}}
+                ]}
+            ]}]
+        }))
+        .unwrap();
+        let aliases = declarations::parse(
+            "type Maybe<T> = T | undefined; type PartialAlias = Missing | null; type Empty = null;",
+            |_| Resolution::Nowhere(None),
+        );
+        let package =
+            Declarations::new("".into(), [("widget.d.ts".into(), aliases)].into(), None, None);
+        let (elements, _) = elements(&manifest, Some(&package));
+        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
+        let code = printed.code();
+        assert!(
+            code.contains("pub fn label(&self) -> Result<Option<String>, wasm_bindgen::JsValue>")
+        );
+        assert!(code.contains(
+            "pub fn node(&self) -> Result<Option<web_sys::Element>, wasm_bindgen::JsValue>"
+        ));
+        assert!(code.contains("pub fn both(&self) -> Result<Option<f64>, wasm_bindgen::JsValue>"));
+        assert!(code.contains("pub fn count(&self) -> Result<Option<f64>, wasm_bindgen::JsValue>"));
+        let body = |name: &str| getter_body(&code, name);
+        let null = "if value.is_null() {\n            return Ok(None);";
+        let undefined = "if value.is_undefined() {\n            return Ok(None);";
+        let reject_null = "if value.is_null() {\n            return Err(";
+        let reject_undefined = "if value.is_undefined() {\n            return Err(";
+        assert!(
+            ["label", "raw", "count"]
+                .map(body)
+                .iter()
+                .all(|text| text.contains(null) && text.contains(reject_undefined))
+        );
+        assert!(body("node").contains(undefined) && body("node").contains(reject_null));
+        assert!(body("both").contains("if value.is_null() || value.is_undefined() {"));
+    }
+
+    fn resolve_identity(specifier: &str) -> Resolution {
+        [("./identity.js", "identity.d.ts")]
+            .into_iter()
+            .find(|(name, _)| *name == specifier)
+            .map(|(_, file)| Resolution::Found(file.into()))
+            .unwrap_or(Resolution::Nowhere(None))
+    }
+
+    #[test]
+    fn exclusively_nullish_getters_reject_every_other_value() {
+        let manifest = serde_json::from_value(serde_json::json!({
+            "modules": [{"path": "widget.js", "declarations": [
+                {"customElement": true, "name": "Widget", "tagName": "x-widget", "members": [
+                    {"kind": "field", "name": "nothing", "type": {"text": "null"},
+                     "expandedType": {"text": "string | undefined"}},
+                    {"kind": "field", "name": "missing", "type": {"text": "undefined"}},
+                    {"kind": "field", "name": "either", "type": {"text": "Empty"}},
+                    {"kind": "field", "name": "resolved", "type": {"text": "MissingAlias"},
+                     "expandedType": {"text": "null | undefined"}},
+                    {"kind": "field", "name": "expanded", "type": {"text": ""},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "indirect", "type": {"text": "Chain<Missing>"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "mixed", "type": {"text": "Empty | Unresolved"}},
+                    {"kind": "field", "name": "direct", "type": {"text": "string | Missing"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "aliased", "type": {"text": "Chain<Partial>"},
+                     "parsedType": {"text": "null"}},
+                    {"kind": "field", "name": "imported", "type": {"text": "Identity<Partial>"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "recursive", "type": {"text": "Loop"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "buffer", "type": {"text": "Uint8Array | Missing"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "external", "type": {"text": "External"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "cyclic", "type": {"text": "Cycle"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "record", "type": {"text": "Record<string, Missing> | Missing"},
+                     "expandedType": {"text": "null"}},
+                    {"kind": "field", "name": "blank", "type": {"text": ""},
+                     "expandedType": {"text": "Unresolved | null"}}
+                ]}
+            ]}]
+        }))
+        .unwrap();
+        let aliases = declarations::parse(
+            "type Empty = null | undefined; type Partial = string | Missing;
+             type Inner<T> = T; type Chain<T> = Inner<T>; type Cycle = Cycle;
+             import { Identity, Loop } from './identity.js'; type External = import('./missing.js').State;",
+            resolve_identity,
+        );
+        let identity = declarations::parse(
+            "type Identity<T> = T; type Partial = null; type Loop = import('./identity.js').Loop;",
+            |_| Resolution::Found("identity.d.ts".into()),
+        );
+        let files = [("widget.d.ts".into(), aliases), ("identity.d.ts".into(), identity)];
+        let package = Declarations::new("".into(), files.into(), None, None);
+        let (elements, _) = elements(&manifest, Some(&package));
+        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
+        let code = printed.code();
+        assert_only_nullish_getter(&code, "nothing", "value.is_null()", "String");
+        assert_only_nullish_getter(
+            &code,
+            "missing",
+            "value.is_undefined()",
+            "wasm_bindgen::JsValue",
+        );
+        let either = "value.is_null() || value.is_undefined()";
+        assert_only_nullish_getter(&code, "either", either, "wasm_bindgen::JsValue");
+        assert_only_nullish_getter(&code, "resolved", either, "wasm_bindgen::JsValue");
+        assert_only_nullish_getter(&code, "expanded", "value.is_null()", "wasm_bindgen::JsValue");
+        assert_only_nullish_getter(&code, "indirect", "value.is_null()", "wasm_bindgen::JsValue");
+        assert_only_nullish_getter(&code, "external", "value.is_null()", "wasm_bindgen::JsValue");
+        assert!(code.contains("nothing: Option<leptos::prelude::Signal<String>>"));
+        assert!(
+            ["direct", "aliased", "imported", "buffer", "recursive", "cyclic", "record"]
+                .iter()
+                .map(|name| getter_body(&code, name))
+                .all(decodes_mixed)
+        );
+        assert!(
+            ["mixed", "blank"]
+                .iter()
+                .all(|name| getter_body(&code, name).contains("dyn_into(value)"))
+        );
+    }
 
     #[test]
     fn colliding_handles_and_members_keep_distinct_names() {

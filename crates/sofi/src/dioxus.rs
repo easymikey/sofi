@@ -267,10 +267,9 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         (field_ident(&taken.fresh(&prop)), event)
     });
     let (mut taken, mounted_refs) = taken.thread(code.ref_name, mounted_ref);
-    let binding = value_binding(element).map(|binding| {
-        let prop = field_ident(&taken.fresh("bind_value"));
-        binding_entries(&prop, &binding)
-    });
+    let listener_store = field_ident(&taken.fresh("sofi_listeners"));
+    let binding = value_binding(element)
+        .map(|binding| binding_entries(&mut taken, &binding, &listener_store));
     let (ref_props, mount_refs): (Vec<_>, Vec<_>) = mounted_refs.into_iter().unzip();
     let slot_prop = slot_idents.first();
     let slot_attribute = quote! {
@@ -312,8 +311,9 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             quote! { (#key, #prop.clone().map(wasm_bindgen::JsValue::from)) }
         })
         .collect();
-    let listeners = (!events.is_empty()).then(|| quote! { let sofi_listeners = use_listeners(); });
-    let (sent, mount_properties) = property_statements(&values);
+    let listeners =
+        (!events.is_empty()).then(|| quote! { let #listener_store = self::use_listeners(); });
+    let (sent, mount_properties) = property_statements(&mut taken, &values).unzip();
     let setup: Vec<TokenStream> = listeners
         .into_iter()
         .chain(sent)
@@ -321,7 +321,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .collect();
     let mount_events = events.iter().map(|(prop, event)| {
         let key = &event.name;
-        quote! { listen(&sofi_listeners, sofi_element, #key, #prop); }
+        quote! { self::listen(&#listener_store, sofi_element, #key, #prop); }
     });
     let mounted: Vec<TokenStream> = mount_properties
         .into_iter()
@@ -369,9 +369,13 @@ fn mounted_ref(taken: &mut Names, handle: &Ident) -> (TokenStream, TokenStream) 
 }
 
 fn binding_entries(
-    prop: &Ident,
+    taken: &mut Names,
     binding: &ValueBinding<'_>,
+    listener_store: &Ident,
 ) -> (TokenStream, TokenStream, TokenStream) {
+    let prop = field_ident(&taken.fresh("bind_value"));
+    let host = field_ident(&taken.fresh("sofi_binding_host"));
+    let read_value = field_ident(&taken.fresh("sofi_read_value"));
     let ty = &binding.ty;
     let decode = &binding.decode;
     let events = &binding.events;
@@ -380,15 +384,15 @@ fn binding_entries(
         #prop: Option<Signal<#ty>>,
     };
     let setup = quote! {
-        let mut sofi_binding_host = use_signal(|| None::<web_sys::Element>);
-        use_effect(use_reactive(&#prop, move |binding| {
-            if let (Some(signal), Some(host)) = (binding, sofi_binding_host()) {
+        let mut #host = dioxus::prelude::use_signal(|| None::<web_sys::Element>);
+        dioxus::prelude::use_effect(dioxus::prelude::use_reactive(&#prop, move |binding| {
+            if let (Some(signal), Some(host)) = (binding, #host()) {
                 self::write_value(&host, &wasm_bindgen::JsValue::from(signal()));
             }
         }));
-        let sofi_read_value = use_callback(move |event: web_sys::CustomEvent| {
-            if let Some(mut signal) = #prop
-                && let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)))
+        let #read_value = dioxus::prelude::use_callback(move |event: web_sys::CustomEvent| {
+            let Some(mut signal) = #prop else { return };
+            if let Some(value) = self::changed_value(&event, &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)))
                 #decode
             {
                 signal.set(value);
@@ -396,11 +400,11 @@ fn binding_entries(
         });
     };
     let mount = quote! {
-        sofi_binding_host.set(Some(sofi_element.clone()));
+        #host.set(Some(sofi_element.clone()));
         if let Some(signal) = #prop {
             self::write_value(sofi_element, &wasm_bindgen::JsValue::from(signal.with_peek(Clone::clone)));
         }
-        #(listen(&sofi_listeners, sofi_element, #events, Some(sofi_read_value));)*
+        #(self::listen(&#listener_store, sofi_element, #events, Some(#read_value));)*
     };
     (declaration, setup, mount)
 }
@@ -452,24 +456,28 @@ fn rsx_body(tag: &str, attributes: &[(String, TokenStream)], children: &[String]
 /// The statements that create the sent-property store and set the values (in
 /// the component body), and that hand the mounted element to the store; none
 /// without `values`.
-fn property_statements(values: &[TokenStream]) -> (Option<TokenStream>, Option<TokenStream>) {
-    let sent = (!values.is_empty()).then(|| {
-        quote! {
-            let sofi_sent = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(SentProperties::default())));
-            let sofi_properties = move || [#(#values),*];
-            set_properties(&sofi_sent, &sofi_properties);
-        }
-    });
-    let mount = (!values.is_empty()).then(|| {
-        quote! {
-            *sofi_sent.borrow_mut() = SentProperties {
-                element: Some(sofi_element.clone()),
-                values: Vec::new(),
-            };
-            set_properties(&sofi_sent, &sofi_properties);
-        }
-    });
-    (sent, mount)
+fn property_statements(
+    taken: &mut Names,
+    values: &[TokenStream],
+) -> Option<(TokenStream, TokenStream)> {
+    if values.is_empty() {
+        return None;
+    }
+    let sent = field_ident(&taken.fresh("sofi_sent"));
+    let properties = field_ident(&taken.fresh("sofi_properties"));
+    let setup = quote! {
+        let #sent = dioxus::prelude::use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(SentProperties::default())));
+        let #properties = move || [#(#values),*];
+        self::set_properties(&#sent, &#properties);
+    };
+    let mount = quote! {
+        *#sent.borrow_mut() = SentProperties {
+            element: Some(sofi_element.clone()),
+            values: Vec::new(),
+        };
+        self::set_properties(&#sent, &#properties);
+    };
+    Some((setup, mount))
 }
 
 /// The `rsx!` attributes of the element and the helpers their values call:
@@ -484,7 +492,7 @@ fn attributes(
         (
             "onmounted".to_owned(),
             quote! {
-                move |sofi_event: MountedEvent| {
+                move |sofi_event: dioxus::prelude::MountedEvent| {
                     if let Some(sofi_element) = sofi_event.data().downcast::<web_sys::Element>() {
                         #(#mounted)*
                     }
@@ -517,7 +525,9 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
     match attribute.ty.kind.written() {
         Written::Flag => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
         Written::Text => (quote! { #field }, BTreeSet::new()),
-        Written::Number => (quote! { #field.map(js_number) }, BTreeSet::from([Helper::JsNumber])),
+        Written::Number => {
+            (quote! { #field.map(self::js_number) }, BTreeSet::from([Helper::JsNumber]))
+        }
         Written::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));

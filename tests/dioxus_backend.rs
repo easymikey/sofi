@@ -6,6 +6,33 @@ mod tests {
     use sofi::Diagnostic;
     use sofi::dioxus::{Codegen, Dioxus, Elements};
 
+    #[test]
+    fn binding_locals_preserve_manifest_prop_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("custom-elements.json");
+        std::fs::write(
+            &manifest,
+            r#"{"modules": [{"path": "x.js", "declarations": [{
+                "name": "XInput", "customElement": true, "tagName": "x-input",
+                "members": [{"kind": "field", "name": "value", "attribute": "value", "type": {"text": "number"}}],
+                "attributes": [
+                    {"name": "value", "type": {"text": "number"}},
+                    {"name": "sofi-binding-host", "type": {"text": "number"}},
+                    {"name": "sofi-read-value", "type": {"text": "number"}}
+                ],
+                "events": [{"name": "input"}]
+            }]}]}"#,
+        )
+        .unwrap();
+        let source = Elements::new(manifest).generate().unwrap().to_string();
+        assert!(source.contains("sofi_binding_host: Option<f64>"));
+        assert!(source.contains("sofi_read_value: Option<f64>"));
+        assert!(source.contains("let mut sofi_binding_host_2 = dioxus::prelude::use_signal"));
+        assert!(source.contains("sofi_binding_host_2.set("));
+        assert!(source.contains("let sofi_read_value_2 = dioxus::prelude::use_callback"));
+        assert!(source.contains("Some(sofi_read_value_2)"));
+    }
+
     /// Snapshot name, fixture name.
     #[rstest]
     #[case::details("details", "details")]

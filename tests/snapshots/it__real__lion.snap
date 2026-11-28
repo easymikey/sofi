@@ -289,7 +289,7 @@ impl RegionCode {
             Self::Nl => out.push_str("\"NL\""),
             Self::Us => out.push_str("\"US\""),
             Self::Other(value) => {
-                write_json_str(out, value);
+                self::write_json_str(out, value);
             }
         }
     }
@@ -5673,9 +5673,9 @@ impl core::fmt::Display for LionInputStepper {
                 if index > 0 {
                     out.push(',');
                 }
-                write_json_str(out, key);
+                self::write_json_str(out, key);
                 out.push(':');
-                write_json_str(out, value_item);
+                self::write_json_str(out, value_item);
             }
             out.push('}');
             write_escaped(f, out)?;

@@ -44,12 +44,13 @@ jobs:
         if: github.event_name == 'pull_request'
         run: cargo bin committed --config .config/committed.toml --no-merge-commit origin/${{ github.base_ref }}..HEAD
   frameworks:
-    name: check-${{ matrix.backend }}
+    name: check-${{ matrix.backend }}-${{ matrix.edition }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         backend: [leptos, dioxus]
+        edition: [2021, 2024]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
@@ -61,6 +62,10 @@ jobs:
         with:
           tool: just@1.58.0,cargo-binstall,cargo-run-bin@1.7.5
       - run: cargo bin --install
+      - name: select the consumer edition
+        run: |
+          sed -i 's/^edition = "2021"$/edition = "${{ matrix.edition }}"/' tests/compile/Cargo.toml
+          grep -Fx 'edition = "${{ matrix.edition }}"' tests/compile/Cargo.toml
       - run: just check-backend ${{ matrix.backend }}
   e2e-registry:
     runs-on: ubuntu-latest

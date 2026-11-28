@@ -1,6 +1,9 @@
 //! Parses CEM `type.text` into a small TypeScript type tree through swc.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use swc_common::{BytePos, FileName, SourceMap, Spanned};
 use swc_ecma_ast::{
@@ -10,7 +13,10 @@ use swc_ecma_ast::{
 };
 use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, error::Error, lexer::Lexer};
 
-use super::{AttributeKind, AttributeType, Presence, UnionMember, attribute_type::lower};
+use super::{
+    AttributeKind, AttributeType, Nullish, UnionMember,
+    attribute_type::{is_host, lower},
+};
 use crate::{manifest::cem, manifest::declarations};
 
 /// Where type names are looked up: a declaration file of the package and the
@@ -130,20 +136,100 @@ pub(crate) fn parse_type(text: &str) -> AttributeType {
 pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> AttributeType {
     with_type(text, |ty, source| lower(ty, source, scope)).unwrap_or_else(|| AttributeType {
         kind: AttributeKind::Unknown(text.trim().to_owned()),
-        presence: Presence::Required,
+        nullish: Nullish::Neither,
     })
 }
 
-/// `ty.text`, or the analyzer's resolved fallback text when sofi cannot
-/// model `ty.text`.
-pub(super) fn parse_typed(ty: &cem::TypeText, scope: Option<&TypeLookup<'_>>) -> AttributeType {
+/// Resolves the manifest type and records when it permits only nullish values.
+pub(super) fn parse_typed(
+    ty: &cem::TypeText,
+    scope: Option<&TypeLookup<'_>>,
+) -> (AttributeType, Option<Nullish>) {
     let parsed = parse_in(&ty.text, scope);
-    ty.fallback
-        .as_deref()
-        .filter(|_| parsed.kind.is_unknown())
-        .map(|fallback| parse_in(fallback, scope))
-        .filter(|resolved| !resolved.kind.is_unknown())
-        .unwrap_or(parsed)
+    let declared = || nullish_expansion(&ty.text, scope, &BTreeMap::new());
+    let declared_only = only_nullish(&parsed).filter(|_| declared() == NullishExpansion::Nullish);
+    let Some(fallback) = ty.fallback.as_deref().filter(|_| parsed.kind.is_unknown()) else {
+        return (parsed, declared_only);
+    };
+    let resolved = parse_in(fallback, scope);
+    let nullish = parsed.nullish.union(resolved.nullish);
+    let allowed = declared_only.or_else(|| {
+        only_nullish(&resolved).filter(|_| declared() != NullishExpansion::Other).map(|_| nullish)
+    });
+    let kind = if resolved.kind.is_unknown() { parsed.kind } else { resolved.kind };
+    (AttributeType { kind, nullish }, allowed)
+}
+
+fn only_nullish(ty: &AttributeType) -> Option<Nullish> {
+    (ty.nullish != Nullish::Neither && ty.kind.unmodelled() == Some("")).then_some(ty.nullish)
+}
+
+/// How much the declaration supports an exclusively nullish getter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NullishExpansion {
+    Nullish,
+    /// A single unbound reference can take its type from the manifest expansion.
+    Unresolved,
+    Other,
+}
+
+pub(crate) fn nullish_expansion(
+    text: &str,
+    scope: Option<&TypeLookup<'_>>,
+    bindings: &BTreeMap<&str, NullishExpansion>,
+) -> NullishExpansion {
+    if text.trim().is_empty() {
+        return NullishExpansion::Unresolved;
+    }
+    with_type(text, |ty, source| classify(ty, source, scope, bindings))
+        .unwrap_or(NullishExpansion::Other)
+}
+
+fn classify(
+    ty: &TsType,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+    bindings: &BTreeMap<&str, NullishExpansion>,
+) -> NullishExpansion {
+    flatten_union(ty).into_iter().fold(NullishExpansion::Nullish, |union, member| {
+        let arm = member_expansion(member, source, scope, bindings);
+        match (union, arm) {
+            (NullishExpansion::Nullish, value) | (value, NullishExpansion::Nullish) => value,
+            _ => NullishExpansion::Other,
+        }
+    })
+}
+
+fn member_expansion(
+    ty: &TsType,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+    bindings: &BTreeMap<&str, NullishExpansion>,
+) -> NullishExpansion {
+    let TsType::TsTypeRef(reference) = ty else {
+        return matches!(tree(ty, source), Type::Null | Type::Undefined)
+            .then_some(NullishExpansion::Nullish)
+            .unwrap_or(NullishExpansion::Other);
+    };
+    let name = text_of(&reference.type_name, source);
+    if let Some(value) = bindings.get(name) {
+        return *value;
+    }
+    if is_host(ty, scope)
+        || !matches!(reference_tree(reference, source), Type::Reference { .. })
+        || (name == "Record" && !scope.is_some_and(|scope| scope.declares(name)))
+    {
+        return NullishExpansion::Other;
+    }
+    let Some(scope) = scope else { return NullishExpansion::Unresolved };
+    let arguments: Vec<_> = type_arguments(reference)
+        .into_iter()
+        .map(|arg| classify(arg, source, Some(scope), bindings))
+        .collect();
+    scope.package.nullish_expansion(
+        &declarations::Chain { file: &scope.file(name), name, arguments: &[], parent: scope.chain },
+        &arguments,
+    )
 }
 
 /// Runs `f` on the parsed type text and the source it was parsed from;
