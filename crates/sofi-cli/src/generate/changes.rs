@@ -42,9 +42,7 @@ pub(crate) fn apply(changes: &CodegenChanges) -> Result<(), Error> {
     changes.write.iter().try_for_each(|(path, (_, new))| {
         sofi::__private::write_under(&changes.root, path, new.as_bytes())
     })?;
-    changes.remove.keys().try_for_each(|path| {
-        std::fs::remove_file(path).map_err(|source| Error::Write { path: path.clone(), source })
-    })
+    changes.remove.keys().try_for_each(|path| sofi::__private::remove_under(&changes.root, path))
 }
 
 /// An error for every wanted file that exists without the generated header,
@@ -70,50 +68,11 @@ fn on_disk(root: &Path, want: &CodegenOutput) -> Result<BTreeMap<PathBuf, String
         .filter(|path| path.file_name().is_some_and(|name| name == "mod.rs"))
         .filter_map(|path| path.parent())
         .collect();
-    let listed = dirs
-        .into_iter()
-        .map(|dir| rs_files(root, dir))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .map(|path| {
-            let text = std::fs::read_to_string(root.join(&path)).unwrap_or_default();
-            (path, text)
-        });
-    let planned = want
-        .files
-        .keys()
-        .map(|path| Ok((path, read_existing(&root.join(path))?)))
-        .collect::<Result<Vec<_>, Error>>()?
-        .into_iter()
-        .filter_map(|(path, text)| Some((path.clone(), text?)));
-    Ok(listed.chain(planned).collect())
-}
-
-/// The `.rs` files directly in `dir` under `root`, by path under `root`; none
-/// when it does not exist.
-fn rs_files(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
-    let read = |source| Error::Read { path: root.join(dir), source };
-    match std::fs::read_dir(root.join(dir)) {
-        Ok(entries) => entries
-            .map(|entry| Ok(dir.join(entry?.file_name())))
-            .collect::<Result<Vec<_>, std::io::Error>>(),
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(source) => Err(source),
-    }
-    .map(|paths| {
-        paths.into_iter().filter(|path| path.extension().is_some_and(|ext| ext == "rs")).collect()
-    })
-    .map_err(read)
-}
-
-/// The text of `path`, or `None` when it does not exist.
-fn read_existing(path: &Path) -> Result<Option<String>, Error> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
-    }
+    sofi::__private::target_files(
+        root,
+        dirs.into_iter().map(Path::to_path_buf),
+        want.files.keys().cloned(),
+    )
 }
 
 #[cfg(test)]

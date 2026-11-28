@@ -76,14 +76,15 @@ impl Registry {
     /// The token for a request to the registry itself, if `.npmrc` has one.
     #[must_use]
     pub fn token(&self) -> Option<&Bearer> {
-        self.tokens.for_key(&self.url.token_key())
+        let base = self.url.as_str().split(['?', '#']).next()?.trim_end_matches('/');
+        self.tokens.for_url(&format!("{base}/"))
     }
 
     /// The token for the download of `tarball`, if a key of `.npmrc` prefixes
     /// its URL: only a host with a key gets a token.
     #[must_use]
     pub fn tarball_token(&self, tarball: &TarballUrl) -> Option<&Bearer> {
-        self.tokens.for_key(&tarball.token_key())
+        self.tokens.for_url(tarball.as_str())
     }
 }
 

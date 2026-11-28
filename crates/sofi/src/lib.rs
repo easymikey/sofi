@@ -91,7 +91,7 @@ pub mod __private {
         backend::obeys_name_law,
         codegen::GENERATED_HEADER,
         custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorAttribute},
-        files::write::{link_under, replace_file, write_under},
+        files::write::{link_under, remove_under, replace_file, target_files, write_under},
         lint::Linter,
         packages::{exports::package_file, store_package},
         plan::diff::diff,

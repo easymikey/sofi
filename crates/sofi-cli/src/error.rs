@@ -3,6 +3,10 @@ use std::path::PathBuf;
 
 use sofi_core::{config as config_file, file};
 
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("cannot plan the generation jobs")]
+pub(crate) struct JobErrors(#[related] pub(crate) Vec<Error>);
+
 /// Something wrong with a generation job, or with the project it is checked against.
 #[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub(crate) enum Error {

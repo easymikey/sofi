@@ -51,6 +51,8 @@ mod ui {
 
 Run `cargo build` to generate and compile the module. Cargo reruns the script when the configuration, manifest or local type inputs change.
 
+You can also keep the configuration under `[package.metadata.sofi]` in `Cargo.toml`. To move it to `sofi.toml`, remove the metadata table in the same edit. Cargo watches `Cargo.toml`, so the next build discovers the new configuration. If you add `sofi.toml` and leave the metadata in place, the build script reports the conflict the next time a watched input changes.
+
 ## Generate directly from a local manifest
 
 For a local library, `sofi init ../ui-kit --backend maud --build-rs` writes a build script that calls `sofi::maud::build`. If a script already exists, the command prints the lines to add. Follow its printed build-dependency and include instructions for `$OUT_DIR/elements.rs`. The resulting entry has no `output`, so `sofi gen` skips it. For registry packages, use the shared configuration above because `--build-rs` accepts only local library folders.

@@ -188,7 +188,7 @@ mod tests {
     #[case::unscoped_registry(&["--registry", "http://127.0.0.1:1", "lit"], &["scope"])]
     #[case::registry_that_is_no_url(
         &["--registry", "npm.acme.dev", KIT],
-        &["invalid value 'npm.acme.dev' for '--registry <URL>'", "npm.acme.dev is not a URL"],
+        &["invalid value for '--registry <URL>'", "provide an absolute registry URL"],
     )]
     fn a_bad_add_is_an_error_that_writes_nothing(#[case] args: &[&str], #[case] expected: &[&str]) {
         let project = project("", "").unwrap();

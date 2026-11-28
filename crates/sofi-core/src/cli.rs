@@ -22,7 +22,10 @@ pub use crate::command::{
     vendor::Vendor,
     why::Why,
 };
-use clap::builder::styling::{AnsiColor, Styles};
+use clap::builder::{
+    StringValueParser, TypedValueParser,
+    styling::{AnsiColor, Styles},
+};
 
 mod parse;
 mod reference;
@@ -35,8 +38,37 @@ use crate::{
     event::{Event, Verbosity},
     exchange::{Request, Responses},
     plan::Plan,
+    registry_url::RegistryUrl,
     report::{Format, Report},
 };
+
+/// Clap's default validator echoes its input, which can contain credentials.
+#[derive(Clone)]
+pub(crate) struct RegistryValueParser;
+
+impl TypedValueParser for RegistryValueParser {
+    type Value = RegistryUrl;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<RegistryUrl, clap::Error> {
+        let text = StringValueParser::new().parse_ref(cmd, arg, value)?;
+        let error = match RegistryUrl::try_from(text.as_str()) {
+            Ok(url) => return Ok(url),
+            Err(error) => error,
+        };
+        let help = miette::Diagnostic::help(&error)
+            .map(|help| help.to_string())
+            .unwrap_or_else(|| "provide an absolute registry URL".to_owned());
+        Err(cmd.clone().error(
+            clap::error::ErrorKind::ValueValidation,
+            format!("invalid value for '--registry <URL>': {help}"),
+        ))
+    }
+}
 
 /// Colours of the help, as cargo's.
 const STYLES: Styles = Styles::styled()
@@ -503,6 +535,24 @@ mod tests {
     #[test]
     fn the_command_line_has_no_flag_twice() {
         Cli::command().debug_assert();
+    }
+
+    #[rstest::rstest]
+    #[case("add")]
+    #[case("init")]
+    fn registry_errors_explain_the_problem_without_echoing_the_input(#[case] command: &str) {
+        let error = Cli::try_parse_from([
+            "sofi",
+            command,
+            "@acme/kit",
+            "--registry",
+            "https://fixture-user:fixture-password@registry.example",
+        ])
+        .unwrap_err();
+        let shown = error.to_string();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+        assert!(shown.contains("--registry <URL>") && shown.contains("remove the user name"));
+        assert!(!shown.contains("fixture-user") && !shown.contains("fixture-password"));
     }
 
     #[test]

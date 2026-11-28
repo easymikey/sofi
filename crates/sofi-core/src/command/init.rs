@@ -40,7 +40,7 @@ pub struct Init {
     )]
     pub output: Option<PathBuf>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
-    #[arg(long, value_name = "URL", value_parser = |url: &str| RegistryUrl::try_from(url))]
+    #[arg(long, value_name = "URL", value_parser = crate::cli::RegistryValueParser)]
     pub registry: Option<RegistryUrl>,
     /// Let build.rs regenerate the code.
     #[arg(long, help = "Let build.rs regenerate the code [default: commit the generated file]")]

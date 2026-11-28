@@ -1051,7 +1051,7 @@ fn edited(entry: &mut dyn TableLike, edit: &Edit, fresh: bool) -> Result<(), Err
         Kind::Library { backend, output } => (backend, output),
         Kind::Built => {
             drop(entry.get("bundle").is_none().then(|| entry.remove("loader")));
-            [OUTPUT, BACKEND, "types", "layout", "only", "except", "rename"]
+            [OUTPUT, BACKEND, "types", "layout", "only", "except", "rename", "strip-prefix"]
                 .into_iter()
                 .fold((), |(), key| drop(entry.remove(key)));
             return Ok(());
@@ -1311,7 +1311,7 @@ mod tests {
     fn a_built_entry_drops_the_keys_of_generated_code() -> Outcome {
         let doc = SofiTomlMut::parse(
             Path::new("sofi.toml"),
-            "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", loader = \"bundle\", only = [\"x-*\"] }\n",
+            "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", loader = \"bundle\", only = [\"x-*\"], strip-prefix = \"x-\" }\n",
         )?;
         let edit = Edit {
             name: "lit".parse::<PackageName>()?,

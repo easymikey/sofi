@@ -40,6 +40,7 @@ swc_common.workspace = true
 swc_ecma_ast.workspace = true
 swc_ecma_parser.workspace = true
 syn.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 wildmatch.workspace = true
@@ -51,7 +52,6 @@ rstest.workspace = true
 sha2.workspace = true
 sofi-compile-tests = { path = "../../tests/compile", features = ["maud"] }
 syn = { workspace = true, features = ["visit"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

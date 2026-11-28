@@ -178,15 +178,17 @@ pub fn store_package(
     dir: &PackageDir,
     unpack: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let staging = dir.0.with_file_name(format!(".partial-{}", std::process::id()));
-    drop(std::fs::remove_dir_all(&staging));
-    let placed = std::fs::create_dir_all(&staging)
-        .and_then(|()| unpack(&staging))
-        .and_then(|()| std::fs::rename(&staging, &dir.0));
-    // After a failure nothing is left beside the package.
-    drop(std::fs::remove_dir_all(&staging));
+    let place = || {
+        let parent = dir.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
+        std::fs::create_dir_all(parent)?;
+        let staging = tempfile::tempdir_in(parent)?;
+        unpack(staging.path())?;
+        std::fs::rename(staging.path(), dir.path())?;
+        drop(staging.keep());
+        Ok(())
+    };
     // Another run may have placed it first.
-    placed.or_else(|error| dir.exists().then_some(()).ok_or(error))
+    place().or_else(|error| dir.exists().then_some(()).ok_or(error))
 }
 
 /// The `[pins]` of a config file alone: the rest of the file is the command
@@ -283,6 +285,22 @@ mod tests {
         assert!(!tiny.path().exists());
         let beside = tiny.path().parent().unwrap();
         assert_eq!(std::fs::read_dir(beside).unwrap().count(), 0);
+    }
+
+    fn write_both(outer: &Path, second: &PackageDir) -> io::Result<()> {
+        std::fs::write(outer.join("package.json"), "first")?;
+        store_package(second, |dir| std::fs::write(dir.join("package.json"), "second"))
+    }
+
+    #[test]
+    fn overlapping_stores_publish_their_own_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let first = cache.package(&integrity(b"first"));
+        let second = cache.package(&integrity(b"second"));
+        store_package(&first, |dir| write_both(dir, &second)).unwrap();
+        assert_eq!(std::fs::read_to_string(first.path().join("package.json")).unwrap(), "first");
+        assert_eq!(std::fs::read_to_string(second.path().join("package.json")).unwrap(), "second");
     }
 
     #[test]

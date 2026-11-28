@@ -6,7 +6,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{File, OpenOptions},
     io::{ErrorKind, Write as _},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use crate::{
@@ -18,42 +18,78 @@ use crate::{
 /// text of each file a placement writes that exists, and of every `.rs` file
 /// in a module directory (empty for a file that is not text).
 pub(crate) fn read_target(root: &Path, placed: &[Placed]) -> Result<OnDisk, Error> {
-    let listed = placed
-        .iter()
-        .filter_map(|placed| placed.dir(root))
-        .map(|dir| list_rs(&dir))
+    let relative = Path::new("");
+    let dirs = placed.iter().filter_map(|placement| placement.dir(relative));
+    let planned = placed.iter().flat_map(|placement| placement.paths(relative));
+    Ok(target_files(root, dirs, planned)?
+        .into_iter()
+        .map(|(path, text)| (root.join(path), text))
+        .collect())
+}
+
+/// Reads existing planned files and Rust sources in module directories, keyed by path under `root`.
+///
+/// # Errors
+///
+/// Returns an error if a path crosses a symbolic link below `root`, a directory cannot be
+/// listed, or an existing planned file cannot be read.
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let dir = tempfile::tempdir()?;
+/// std::fs::write(dir.path().join("a.rs"), "text")?;
+/// let files = sofi::__private::target_files(dir.path(), [], ["a.rs".into()])?;
+/// assert_eq!(files.get(std::path::Path::new("a.rs")).map(String::as_str), Some("text"));
+/// # Ok(())
+/// # }
+/// ```
+pub fn target_files(
+    root: &Path,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    planned: impl IntoIterator<Item = PathBuf>,
+) -> Result<BTreeMap<PathBuf, String>, Error> {
+    let listed = dirs
+        .into_iter()
+        .map(|dir| list_rs(root, &dir))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .flatten()
         .map(|path| {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            (path, text)
+            let full = root.join(&path);
+            check_read(root, &full)?;
+            Ok((path, std::fs::read_to_string(full).unwrap_or_default()))
         });
-    let planned = placed
-        .iter()
-        .flat_map(|placed| placed.paths(root))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|path| Ok((read_existing(&path)?, path)))
-        .collect::<Result<Vec<_>, Error>>()?
-        .into_iter()
-        .filter_map(|(text, path)| Some((path, text?)));
-    Ok(listed.chain(planned).collect())
+    let planned = planned.into_iter().collect::<BTreeSet<_>>().into_iter().map(|path| {
+        let full = root.join(&path);
+        check_read(root, &full)?;
+        Ok(read_existing(&full)?.map(|text| (path, text)))
+    });
+    listed.chain(planned.filter_map(Result::transpose)).collect()
 }
 
-/// The `.rs` files directly in `dir`; none when it does not exist.
-fn list_rs(dir: &Path) -> Result<Vec<PathBuf>, Error> {
-    match std::fs::read_dir(dir) {
-        Ok(entries) => {
-            entries.map(|entry| Ok(entry?.path())).collect::<Result<Vec<_>, std::io::Error>>()
-        }
+fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
+    match link_under(root, path).map_err(|source| Error::Read { path: path.to_owned(), source })? {
+        Some(link) => Err(Error::Symlink { link }),
+        None => Ok(()),
+    }
+}
+
+fn list_rs(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    let full = root.join(dir);
+    check_read(root, &full)?;
+    match std::fs::read_dir(&full) {
+        Ok(entries) => entries
+            .map(|entry| Ok(dir.join(entry?.file_name())))
+            .collect::<Result<Vec<_>, std::io::Error>>(),
         Err(source) if source.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(source) => Err(source),
     }
     .map(|paths| {
         paths.into_iter().filter(|path| path.extension().is_some_and(|ext| ext == "rs")).collect()
     })
-    .map_err(|source| Error::Read { path: dir.to_path_buf(), source })
+    .map_err(|source| Error::Read { path: full, source })
 }
 
 /// Writes the files `write` holds and removes `remove`, both under `root`,
@@ -72,9 +108,30 @@ pub(crate) fn apply(
         .into_iter()
         .partition(|staged| staged.target.file_name().is_some_and(|name| name == "mod.rs"));
     others.into_iter().chain(indexes).try_for_each(Staged::place)?;
-    remove.iter().map(|path| root.join(path)).try_for_each(|path| {
-        std::fs::remove_file(&path).map_err(|source| Error::Write { path, source })
-    })
+    remove.iter().try_for_each(|path| remove_under(root, &root.join(path)))
+}
+
+/// Removes a stale generated file after checking its path under `root`.
+///
+/// # Errors
+///
+/// Returns an error if the path crosses a symbolic link below `root` or the file cannot be removed.
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let dir = tempfile::tempdir()?;
+/// let path = dir.path().join("old.rs");
+/// std::fs::write(&path, "old")?;
+/// sofi::__private::remove_under(dir.path(), &path)?;
+/// assert!(!path.exists());
+/// # Ok(())
+/// # }
+/// ```
+pub fn remove_under(root: &Path, path: &Path) -> Result<(), Error> {
+    check_write(root, path)?;
+    std::fs::remove_file(path).map_err(|source| Error::Write { path: path.to_owned(), source })
 }
 
 /// Writes `bytes` to `path` through a temporary file beside it and a rename,
@@ -128,12 +185,16 @@ pub fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> 
 /// are refused and its directories are made.
 fn staged_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<Staged, Error> {
     let failed = |source| Error::Write { path: path.to_path_buf(), source };
-    link_under(root, path)
-        .map_err(failed)?
-        .map(|link| Err(Error::Symlink { link }))
-        .unwrap_or(Ok(()))?;
+    check_write(root, path)?;
     path.parent().map(std::fs::create_dir_all).unwrap_or(Ok(())).map_err(failed)?;
     Staged::new(path, bytes).map_err(failed)
+}
+
+fn check_write(root: &Path, path: &Path) -> Result<(), Error> {
+    match link_under(root, path).map_err(|source| Error::Write { path: path.to_owned(), source })? {
+        Some(link) => Err(Error::Symlink { link }),
+        None => Ok(()),
+    }
 }
 
 /// The first symbolic link at `path` or at a directory of it below `root`, if
@@ -151,13 +212,21 @@ fn staged_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<Staged, Error>
 ///
 /// # Errors
 ///
-/// A directory between `root` and `path` that cannot be inspected.
+/// The path falls outside the root, contains a parent component, or cannot be inspected.
 pub fn link_under(root: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .ancestors()
-        .filter(|part| !part.as_os_str().is_empty())
-        .map(|part| root.join(part))
+    let outside =
+        || std::io::Error::new(ErrorKind::InvalidInput, "path is outside the output root");
+    let relative = path.strip_prefix(root).map_err(|_| outside())?;
+    if relative.components().any(|part| !matches!(part, Component::CurDir | Component::Normal(_))) {
+        return Err(outside());
+    }
+    relative
+        .components()
+        .filter(|part| matches!(part, Component::Normal(_)))
+        .scan(root.to_path_buf(), |parent, part| {
+            parent.push(part);
+            Some(parent.clone())
+        })
         .map(|candidate| match std::fs::symlink_metadata(&candidate) {
             Ok(found) => Ok(found.is_symlink().then_some(candidate)),
             Err(source) if source.kind() == ErrorKind::NotFound => Ok(None),
@@ -301,6 +370,31 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
         replace_file(&path, b"new").unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o750);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_module_paths_are_refused_during_discovery_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("sources")).unwrap();
+        std::os::unix::fs::symlink(root.join("sources"), root.join("modules")).unwrap();
+        let list = target_files(root, ["modules".into()], []);
+        let remove = apply(root, &BTreeMap::new(), &BTreeSet::from(["modules/old.rs".into()]));
+        assert!(matches!(list, Err(Error::Symlink { .. })));
+        assert!(matches!(remove, Err(Error::Symlink { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_rust_sources_are_refused_during_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::os::unix::fs::symlink(root.join("absent"), root.join("old.rs")).unwrap();
+        let listed = target_files(root, [PathBuf::new()], []);
+        let planned = target_files(root, [], ["old.rs".into()]);
+        assert!(matches!(listed, Err(Error::Symlink { .. })));
+        assert!(matches!(planned, Err(Error::Symlink { .. })));
     }
 
     #[cfg(unix)]

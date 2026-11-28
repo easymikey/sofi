@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- Cargo projects configured in package metadata stay fresh on repeated builds.
+- Switching an existing entry to build-script generation clears output-only settings.
+- The type mapping reference no longer warns about an unused parent import in generated components.
+- Cargo build scripts retain typed generation diagnostics and their causes.
+- Import map generation scales better for packages with many exact exports.
+- Invalid registry arguments to `sofi add` and `sofi init` keep rejected values out of diagnostics.
+- Concurrent package downloads use independent staging directories in the cache.
+- Generated module cleanup checks the output directory and stale files for symbolic links before removal.
+- Escape manifest names in generated Rust headers so control characters stay on the comment line.
+- Registry and tarball requests match npm tokens by host, effective port, and path. Later entries override earlier credentials for the same scope.
+
 ## 0.1.0
 
 Sofi generates typed Rust bindings from a web component library's Custom Elements Manifest. Choose HTML or Maud for markup, or Leptos or Dioxus for client components.

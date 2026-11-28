@@ -2,7 +2,8 @@
 //! packages they import, without a bundler.
 
 use std::{
-    collections::BTreeMap,
+    cell::LazyCell,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     path::{Path, PathBuf},
     str::FromStr,
@@ -220,6 +221,8 @@ fn dependency_exports<'a>(
     found: &'a Installed,
 ) -> impl Iterator<Item = (String, String)> + 'a {
     let exports = found.json.get("exports");
+    let shipped =
+        LazyCell::new(move || found.files.iter().map(PathBuf::as_path).collect::<BTreeSet<_>>());
     exports.and_then(Value::as_object).into_iter().flat_map(serde_json::Map::keys).filter_map(
         move |key| {
             let subpath = key.strip_prefix("./")?;
@@ -229,10 +232,8 @@ fn dependency_exports<'a>(
             let url_path = file.split('/').all(|segment| !segment.is_empty())
                 && !file.contains(['\\', '?', '#', '%'])
                 && !file.contains(char::is_control);
-            (url_path
-                && package_json::served(Path::new(file))
-                && listed_in(Some(&found.files), file))
-            .then(|| (format!("{name}/{subpath}"), format!("{package}/{file}")))
+            (url_path && package_json::served(Path::new(file)) && shipped.contains(Path::new(file)))
+                .then(|| (format!("{name}/{subpath}"), format!("{package}/{file}")))
         },
     )
 }

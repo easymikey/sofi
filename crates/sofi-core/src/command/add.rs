@@ -83,7 +83,7 @@ pub struct Add {
     )]
     pub output: Option<PathBuf>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
-    #[arg(long, value_name = "URL", value_parser = |url: &str| RegistryUrl::try_from(url))]
+    #[arg(long, value_name = "URL", value_parser = crate::cli::RegistryValueParser)]
     pub registry: Option<RegistryUrl>,
     /// The config file to write; created when missing
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]

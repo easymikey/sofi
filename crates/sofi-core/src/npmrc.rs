@@ -72,19 +72,47 @@ impl Routes {
 /// assert!(Tokens::default().for_key("//npm.acme.dev/lit.tgz").is_none());
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Tokens(BTreeMap<String, Bearer>);
+pub struct Tokens(BTreeMap<TokenScope, (usize, Bearer)>);
 
 impl Tokens {
-    /// The token of the longest `//host/path/` key that is a prefix of
-    /// `request` ending at a `/` or `:`, as npm picks it; a key names its
-    /// host, so no other host gets it, even when the key lacks its trailing `/`.
+    /// Returns the token for the longest matching path with the same host and explicit or omitted port.
+    /// A scheme-relative request with an omitted port only matches scopes with an omitted port.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::{npmrc::Registries, package_name::PackageName, secret::Text};
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// let config = Text::new("//localhost:443/:_authToken=example".to_owned());
+    /// let registries = Registries::read(&config)?;
+    /// let tokens = registries.of(&"lit".parse::<PackageName>()?).tokens;
+    /// assert!(tokens.for_key("//localhost:443/lit").is_some());
+    /// assert!(tokens.for_key("//localhost/lit").is_none());
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn for_key(&self, request: &str) -> Option<&Bearer> {
+        self.matching(&token_scope(request)?, None)
+    }
+
+    pub(crate) fn for_url(&self, url: &str) -> Option<&Bearer> {
+        let (scheme, rest) = url.split_once(':')?;
+        let port = match scheme {
+            "http" => 80,
+            "https" => 443,
+            _ => return None,
+        };
+        let key = rest.split(['?', '#']).next()?;
+        self.matching(&token_scope(key)?, Some(port))
+    }
+
+    fn matching(&self, request: &TokenScope, default_port: Option<u16>) -> Option<&Bearer> {
         self.0
             .iter()
-            .filter(|(key, _)| covers(key, request))
-            .max_by_key(|(key, _)| key.len())
-            .map(|(_, token)| token)
+            .filter(|(scope, _)| scope.covers(request, default_port))
+            .max_by_key(|(scope, (line, _))| (scope.path.len(), *line))
+            .map(|(_, (_, token))| token)
     }
 }
 
@@ -193,10 +221,53 @@ fn registry_url(key: &str, url: &str) -> Result<RegistryUrl, Error> {
     RegistryUrl::try_from(url).map_err(|source| Error::Url { key: key.to_owned(), source })
 }
 
-/// Whether the token `key` applies to the `request` key: a prefix that ends
-/// at a `/` or `:`, so `//h` does not cover `//h.evil.dev/`.
-fn covers(key: &str, request: &str) -> bool {
-    request.strip_prefix(key).is_some_and(|rest| key.ends_with('/') || rest.starts_with(['/', ':']))
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct TokenScope {
+    host: RegistryUrl,
+    port: Option<u16>,
+    path: String,
+}
+
+fn token_scope(key: &str) -> Option<TokenScope> {
+    let rest = key.strip_prefix("//")?;
+    let (authority, path) = rest.split_at_checked(rest.find('/').unwrap_or(rest.len()))?;
+    if authority.is_empty() || authority.contains(['?', '#', '@', '\\']) {
+        return None;
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !authority.ends_with(']') => (host, Some(port.parse().ok()?)),
+        _ => (authority, None),
+    };
+    let host = RegistryUrl::try_from(format!("https://{host}").as_str()).ok()?;
+    let path = if path.is_empty() { "/" } else { path };
+    Some(TokenScope { host, port, path: path.to_owned() })
+}
+
+impl TokenScope {
+    fn covers(&self, request: &Self, default_port: Option<u16>) -> bool {
+        let boundary =
+            |rest: &str| rest.is_empty() || self.path.ends_with('/') || rest.starts_with('/');
+        self.host == request.host
+            && self.port.or(default_port) == request.port.or(default_port)
+            && request.path.strip_prefix(&self.path).is_some_and(boundary)
+    }
+}
+
+fn read_tokens(text: &str) -> Result<Tokens, Error> {
+    let scopes: BTreeMap<_, _> = entries(text)
+        .enumerate()
+        .filter_map(|(line, (key, value))| {
+            Some((token_scope(key.strip_suffix(":_authToken")?)?, (line, value)))
+        })
+        .collect();
+    scopes
+        .into_iter()
+        .map(|(scope, (line, value))| {
+            let token = interpolate(&value, &|_| None)?;
+            Ok((scope, (line, Bearer::new(format!("Bearer {token}")))))
+        })
+        .collect::<Result<_, _>>()
+        .map(Tokens)
 }
 
 /// The routes and tokens of `text`; a later line wins over an earlier one.
@@ -216,12 +287,7 @@ fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
                 Ok((scope, url))
             })
             .collect::<Result<_, _>>()?;
-    let tokens =
-        picked(&all, |key| key.strip_suffix(":_authToken").filter(|key| key.starts_with("//")))?
-            .into_iter()
-            .map(|(key, token)| (key, Bearer::new(format!("Bearer {token}"))))
-            .collect();
-    Ok((Routes { default, scopes }, Tokens(tokens)))
+    Ok((Routes { default, scopes }, read_tokens(text)?))
 }
 
 #[cfg(test)]
@@ -237,13 +303,15 @@ mod tests {
     /// The `Authorization` value `tokens` give a registry at `url`.
     fn bearer(tokens: &Tokens, url: &str) -> Result<Option<String>, ParseError> {
         let url = RegistryUrl::try_from(url)?;
-        Ok(tokens.for_key(&url.token_key()).map(|token| token.expose().to_owned()))
+        Ok(Registry { url, tokens: tokens.clone() }.token().map(|token| token.expose().to_owned()))
     }
 
     /// The `Authorization` value `tokens` give a tarball at `url`.
     fn bearer_of_tarball(tokens: &Tokens, url: &str) -> Result<Option<String>, ParseError> {
         let url = TarballUrl::try_from(url)?;
-        Ok(tokens.for_key(&url.token_key()).map(|token| token.expose().to_owned()))
+        Ok(Registry { url: RegistryUrl::npmjs(), tokens: tokens.clone() }
+            .tarball_token(&url)
+            .map(|token| token.expose().to_owned()))
     }
 
     fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, ParseError> {
@@ -334,6 +402,29 @@ mod tests {
         "https://npm.acme.dev/x.tgz",
         Some("Bearer SECRET")
     )]
+    #[case::later_equivalent_port(
+        "//registry.test:443/:_authToken=a\n//REGISTRY.TEST/:_authToken=b",
+        "https://registry.test/p",
+        Some("Bearer b")
+    )]
+    #[case::later_explicit_port(
+        "//registry.test/:_authToken=a\n//REGISTRY.TEST:443/:_authToken=b",
+        "https://registry.test/p",
+        Some("Bearer b")
+    )]
+    #[case::overridden_configuration(
+        "//registry.test/:_authToken=${OLD}\n//REGISTRY.TEST:_authToken=b",
+        "https://registry.test/p",
+        Some("Bearer b")
+    )]
+    #[case::other_port("//registry.test:_authToken=x", "https://registry.test:8443/p", None)]
+    #[case::explicit_default_port(
+        "//REGISTRY.TEST:443/:_authToken=x",
+        "https://registry.test/p",
+        Some("Bearer x")
+    )]
+    #[case::explicit_port("//[::1]:4873:_authToken=x", "http://[::1]:4873/p", Some("Bearer x"))]
+    #[case::different_default_port("//localhost:443/:_authToken=x", "http://localhost/p", None)]
     #[case::no_trailing_slash_lookalike(
         "//npm.acme.dev:_authToken=SECRET\n",
         "https://npm.acme.dev.evil.com/x.tgz",
@@ -349,10 +440,29 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_scheme_relative_key_preserves_an_omitted_port() -> TestResult {
+        let (_, tokens) = parse("//localhost:443/:_authToken=secure")?;
+        let local = RegistryUrl::try_from("http://localhost")?;
+        assert!(tokens.for_key(&local.token_key()).is_none());
+        Ok(())
+    }
+
     const GITLAB: &str = "registry=https://gitlab.example/api/v4/packages/npm/\n\
          //gitlab.example/api/v4/projects/42/packages/npm/:_authToken=project\n";
 
     #[rstest]
+    #[case::other_port("//registry.test:_authToken=x", "https://registry.test:8443/p.tgz", None)]
+    #[case::local_default_port(
+        "//localhost:80/:_authToken=x",
+        "http://localhost/p.tgz",
+        Some("Bearer x")
+    )]
+    #[case::sibling_path(
+        "//registry.test/p:_authToken=x",
+        "https://registry.test/p:next/x.tgz",
+        None
+    )]
     #[case::project_path_of_a_group_registry(
         GITLAB,
         "https://gitlab.example/api/v4/projects/42/packages/npm/lit/-/lit-1.0.0.tgz",

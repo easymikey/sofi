@@ -109,13 +109,8 @@ fn build_round(
         Some(Round::Requests { request, .. }) => {
             ControlFlow::Continue(fulfil(request, cli, cache, responses))
         }
-        Some(Round::Done { result: Err(error), format, .. }) => {
-            let lines: Vec<_> = error
-                .separately()
-                .iter()
-                .flat_map(|error| render::render(error.as_ref(), format))
-                .collect();
-            ControlFlow::Break(Err(miette::miette!("{}", lines.join("\n"))))
+        Some(Round::Done { result: Err(error), .. }) => {
+            ControlFlow::Break(Err(miette::Report::new(*error)))
         }
         Some(Round::Done { result: Ok(_), .. }) | None => ControlFlow::Break(Err(miette::miette!(
             "the configuration produced no generation request"
@@ -123,7 +118,11 @@ fn build_round(
     }
 }
 
-fn watch_config_input(path: &Path, stdout: &mut impl std::io::Write) -> std::io::Result<()> {
+fn watch_config_input(
+    input: &Result<file::File, file::Error>,
+    stdout: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    let Ok(file::File::Found { path, .. }) = input else { return Ok(()) };
     let path = path.display().to_string();
     if path.contains(['\r', '\n']) {
         writeln!(stdout, "cargo::warning=not watched, the path has a line break: {path:?}")
@@ -145,16 +144,11 @@ fn build_jobs(
         .into_diagnostic()?;
     responses
         .read
-        .keys()
-        .try_for_each(|path| watch_config_input(path, &mut stdout))
+        .values()
+        .try_for_each(|input| watch_config_input(input, &mut stdout))
         .into_diagnostic()?;
     drop(stdout);
-    let jobs = generate::served::named(request, cache).map_err(|problems| {
-        miette::miette!(
-            "{}",
-            generate::report::rendered(problems, request.format).stderr.join("\n")
-        )
-    })?;
+    let jobs = generate::served::named(request, cache).map_err(error::JobErrors)?;
     let plan: sofi::Codegen =
         jobs.iter().map(|(_, job)| job.plan_at(job.target().root(), generate::module)).collect();
     plan.run().into_diagnostic()
@@ -412,6 +406,15 @@ fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, fi
         write(path, &file, root.map(PathBuf::as_path), verbosity)
     })?;
     report.removed.iter().try_for_each(|path| {
+        let root = roots
+            .iter()
+            .filter(|root| path.starts_with(root))
+            .min_by_key(|root| root.components().count())
+            .ok_or_else(|| file::Error::Write {
+                path: path.clone(),
+                cause: Cause::from(std::io::ErrorKind::InvalidInput),
+            })?;
+        check_link(root, path)?;
         std::fs::remove_file(path)
             .map_err(|error| file::Error::Write { path: path.clone(), cause: Cause::from(&error) })
     })?;
@@ -433,6 +436,15 @@ fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, fi
     Ok(report.status)
 }
 
+fn check_link(root: &Path, path: &Path) -> Result<(), file::Error> {
+    match sofi::__private::link_under(root, path)
+        .map_err(|error| file::Error::Write { path: path.to_owned(), cause: Cause::from(&error) })?
+    {
+        Some(link) => Err(file::Error::Symlink { link }),
+        None => Ok(()),
+    }
+}
+
 /// `content` as the whole of `path` with `mode`, told when `verbosity` shows it.
 /// A file below `generated` is never written or given a mode through a
 /// symbolic link; a file the user owns, such as `sofi.toml`, keeps its link.
@@ -446,12 +458,9 @@ fn write(
         path: path.clone(),
         cause: Cause::from(&error),
     };
-    generated
-        .map(|root| sofi::__private::link_under(root, &path))
-        .unwrap_or(Ok(None))
-        .map_err(failed)?
-        .map(|link| Err(file::Error::Symlink { link }))
-        .unwrap_or(Ok(()))?;
+    if let Some(root) = generated {
+        check_link(root, &path)?;
+    }
     // A file that already holds the bytes is neither written nor told.
     if std::fs::read(&path).is_ok_and(|held| held == *content) {
         return Ok(());
@@ -475,6 +484,42 @@ fn write(
 mod tests {
     use super::*;
 
+    #[test]
+    fn build_preserves_the_config_diagnostic() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("sofi.toml"), "").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "tests::check_build_config_error"])
+            .current_dir(project.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    #[ignore = "run in the temporary project by build_preserves_the_config_diagnostic"]
+    fn check_build_config_error() {
+        let report = build().unwrap_err();
+        assert!(report.downcast_ref::<Error>().is_some(), "{report:?}");
+        let problem = report
+            .diagnostic_source()
+            .and_then(miette::Diagnostic::related)
+            .and_then(|mut problems| problems.next())
+            .unwrap();
+        assert!(problem.help().is_some(), "{problem:?}");
+    }
+
+    #[test]
+    fn cargo_watches_the_metadata_config_when_sofi_toml_is_absent() {
+        let mut directives = Vec::new(); // mut: Write takes a mutable receiver.
+        let metadata =
+            file::File::Found { path: "Cargo.toml".into(), bytes: Vec::new(), mode: None };
+        let absent = file::File::Missing { path: "sofi.toml".into() };
+        watch_config_input(&Ok(metadata), &mut directives).unwrap();
+        watch_config_input(&Ok(absent), &mut directives).unwrap();
+        assert_eq!(directives, b"cargo::rerun-if-changed=Cargo.toml\n");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_vendored_file_behind_a_link_is_refused_and_the_outside_file_is_untouched() {
@@ -488,6 +533,21 @@ mod tests {
         let result = write(path.clone(), &file, Some(&vendor), Verbosity::Quiet);
         assert_eq!(result, Err(file::Error::Symlink { link: path }));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_report_rechecks_its_removals() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("old.rs");
+        std::os::unix::fs::symlink(dir.path().join("absent"), &link).unwrap();
+        let report = Report {
+            generated_under: vec![dir.path().to_owned()],
+            removed: vec![link.clone()],
+            ..Report::default()
+        };
+        let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
+        assert_eq!(carry_out(report, &cli, Format::Text), Err(file::Error::Symlink { link }));
     }
 
     #[cfg(unix)]
