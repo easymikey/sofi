@@ -70,7 +70,7 @@ mod tests {
         // given a library whose lock names a package the cache does not hold
         let empty = tempfile::tempdir().unwrap();
         // when it is generated
-        let found: Vec<Diagnostic> =
+        let diagnostics: Vec<Diagnostic> =
             Elements::new("fixtures/boundary/inside-ok/custom-elements.json")
                 .cache(Cache::new(empty.path()))
                 .pins(dep())
@@ -80,12 +80,12 @@ mod tests {
                 .cloned()
                 .collect();
         // then the diagnostic names the package and the fix
-        assert!(found.contains(&Diagnostic::MissingDependency {
+        assert!(diagnostics.contains(&Diagnostic::MissingDependency {
             name: "dep".to_owned(),
             version: "1.0.0".to_owned(),
         }));
         assert_eq!(
-            found.iter().map(ToString::to_string).find(|text| text.contains("dep@")),
+            diagnostics.iter().map(ToString::to_string).find(|text| text.contains("dep@")),
             Some("dependency dep@1.0.0 is not in the cache; run sofi fetch".to_owned())
         );
     }
@@ -113,12 +113,13 @@ mod tests {
             package.path().join("custom-elements.json"),
         )
         .unwrap();
-        let found: Vec<Diagnostic> = Elements::new(package.path().join("custom-elements.json"))
-            .generate()
-            .unwrap()
-            .diagnostics()
-            .cloned()
-            .collect();
-        assert_eq!(found, [mode()]);
+        let diagnostics: Vec<Diagnostic> =
+            Elements::new(package.path().join("custom-elements.json"))
+                .generate()
+                .unwrap()
+                .diagnostics()
+                .cloned()
+                .collect();
+        assert_eq!(diagnostics, [mode()]);
     }
 }

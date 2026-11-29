@@ -13,8 +13,8 @@ help: the trait `Unstarted` is implemented for `sofi_core::plan::stage::Start`
   |                   ^^^^^^^^^^^^^^^^^^^^
 ...
   | / stages! {
-  | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
-  | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+  | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+  | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
   | |     effects {
 ... |
   | | }
@@ -45,8 +45,8 @@ help: the trait `Unstarted` is implemented for `sofi_core::plan::stage::Start`
   |                   ^^^^^^^^^^^^^^^^^^^^
 ...
   | / stages! {
-  | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
-  | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+  | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+  | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
   | |     effects {
 ... |
   | | }
@@ -93,7 +93,7 @@ error[E0277]: too late for `resolve` at `sofi_core::plan::stage::Resolved`: it g
    |                                                                  ^^^^^^^ this plan is at `sofi_core::plan::stage::Resolved`
    |
    = help: the trait `sofi_core::plan::stage::Unresolved` is not implemented for `sofi_core::plan::stage::Resolved`
-   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
 help: the following other types implement trait `sofi_core::plan::stage::Unresolved`
   --> src/plan/stage.rs
    |
@@ -104,8 +104,8 @@ help: the following other types implement trait `sofi_core::plan::stage::Unresol
    |                   `Loaded`
 ...
    | / stages! {
-   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
-   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
    | |     effects {
 ...  |
    | | }
@@ -136,7 +136,7 @@ error[E0277]: no `audit` at `sofi_core::plan::stage::Audited`: it goes once, str
    |                                                                        ^^^^^ this plan is at `sofi_core::plan::stage::Audited`
    |
    = help: the trait `Unaudited` is not implemented for `sofi_core::plan::stage::Audited`
-   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
 help: the trait `Unaudited` is implemented for `sofi_core::plan::stage::Resolved`
   --> src/plan/stage.rs
    |
@@ -144,8 +144,8 @@ help: the trait `Unaudited` is implemented for `sofi_core::plan::stage::Resolved
    |                   ^^^^^^^^^^^^^^^^^^^^
 ...
    | / stages! {
-   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
-   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
    | |     effects {
 ...  |
    | | }
@@ -161,14 +161,14 @@ note: required by a bound in `Plan::<'w, sofi_core::plan::answer::Resolved<T>, S
    |            ^^^^^^^^^ required by this bound in `Plan::<'w, Resolved<T>, S>::audit`
    = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: too late for `fetch`: it goes once, before `.describe()`
+error[E0277]: too late for `fetch`: it goes once, before a generator step
   --> tests/compile_fail/order.rs:36:68
    |
 36 |     let _plan = loaded.fetch().map(|fetched| fetched.into_value()).fetch();
    |                                                                    ^^^^^ this plan is at `sofi_core::plan::stage::Fetched`
    |
    = help: the trait `Unfetched` is not implemented for `sofi_core::plan::stage::Fetched`
-   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
 help: the following other types implement trait `Unfetched`
   --> src/plan/stage.rs
    |
@@ -181,8 +181,8 @@ help: the following other types implement trait `Unfetched`
    |                   `sofi_core::plan::stage::Resolved`
 ...
    | / stages! {
-   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
-   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
    | |     effects {
 ...  |
    | | }
@@ -198,14 +198,14 @@ note: required by a bound in `Plan::<'w, T, S>::fetch`
    |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`
    = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: too late for `fetch`: it goes once, before `.describe()`
-  --> tests/compile_fail/order.rs:40:27
+error[E0277]: too late for `fetch`: it goes once, before a generator step
+  --> tests/compile_fail/order.rs:40:26
    |
-40 |     let _plan = described.fetch();
-   |                           ^^^^^ this plan is at `sofi_core::plan::stage::Described`
+40 |     let _plan = compared.fetch();
+   |                          ^^^^^ this plan is at `GeneratorAnswered`
    |
-   = help: the trait `Unfetched` is not implemented for `sofi_core::plan::stage::Described`
-   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
+   = help: the trait `Unfetched` is not implemented for `GeneratorAnswered`
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
 help: the following other types implement trait `Unfetched`
   --> src/plan/stage.rs
    |
@@ -218,8 +218,8 @@ help: the following other types implement trait `Unfetched`
    |                   `sofi_core::plan::stage::Resolved`
 ...
    | / stages! {
-   | |     $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
-   | |     [Start Configured Loaded Resolved Audited Fetched Described Reported]
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
    | |     effects {
 ...  |
    | | }
@@ -235,30 +235,30 @@ note: required by a bound in `Plan::<'w, T, S>::fetch`
    |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`
    = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: too late for `describe` at `sofi_core::plan::stage::Described`: it goes once, and last
-  --> tests/compile_fail/order.rs:44:73
+error[E0277]: too late for a generator step at `GeneratorAnswered`: run `compare_manifests`, `lint` or `generate` only once
+  --> tests/compile_fail/order.rs:44:80
    |
-44 |     let _plan = diff.describe().map(|described| described.into_value()).describe();
-   |                                                                         ^^^^^^^^ this plan is at `sofi_core::plan::stage::Described`
+44 |     let _plan = diff.compare_manifests().map(|compared| compared.into_value()).compare_manifests();
+   |                                                                                ^^^^^^^^^^^^^^^^^ this plan is at `GeneratorAnswered`
    |
-   = help: the trait `Undescribed` is not implemented for `sofi_core::plan::stage::Described`
-   = note: the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between
-   = note: name every manifest in one value with `impl elements::Manifests`
-   = help: the following other types implement trait `Undescribed`:
+   = help: the trait `BeforeGenerator` is not implemented for `GeneratorAnswered`
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
+   = note: supply all manifest pairs at once with `impl elements::ManifestComparisons` when comparing manifests
+   = help: the following other types implement trait `BeforeGenerator`:
              Configured
              Loaded
              sofi_core::plan::stage::Audited
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
-note: required by a bound in `Plan::<'w, T, S>::describe`
+note: required by a bound in `Plan::<'w, T, S>::compare_manifests`
   --> src/plan.rs
    |
    | impl<'w, T, S: Stage> Plan<'w, T, S> {
 ...
-   |     pub fn describe(self) -> Plan<'w, Described<T>, stage::Described>
+   |     pub fn compare_manifests(self) -> Plan<'w, ComparedManifests<T>, stage::GeneratorAnswered>
    |     where
-   |         S: Undescribed,
-   |            ^^^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::describe`
+   |         S: BeforeGenerator,
+   |            ^^^^^^^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::compare_manifests`
 
 error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::Read<Loaded>`
   --> tests/compile_fail/order.rs:48:31
@@ -270,9 +270,9 @@ error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
              Configured
+             GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
-             sofi_core::plan::stage::Described
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::read`
@@ -323,9 +323,9 @@ error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
              Configured
+             GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
-             sofi_core::plan::stage::Described
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::list`
@@ -366,9 +366,9 @@ error[E0277]: no `read`, `list`, `then` or `report` at `Reported`
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
              Configured
+             GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
-             sofi_core::plan::stage::Described
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::report`
@@ -391,9 +391,9 @@ error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::
    = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
    = help: the following other types implement trait `Settled`:
              Configured
+             GeneratorAnswered
              Loaded
              sofi_core::plan::stage::Audited
-             sofi_core::plan::stage::Described
              sofi_core::plan::stage::Fetched
              sofi_core::plan::stage::Resolved
 note: required by a bound in `Plan::<'w, T, S>::report`
@@ -420,20 +420,20 @@ help: the following other types implement trait `IntoReport`
    | impl IntoReport for Report {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::report::Report`
    |
-  ::: src/command/audit.rs
-   |
-   | impl IntoReport for Audited<Resolved<Sought<()>>> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<command::Sought<()>>>`
-   |
-  ::: src/command/update.rs
-   |
-   | impl IntoReport for Described<Moved> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Described<command::update::Moved>`
-   |
   ::: src/command/lint.rs
    |
    | impl IntoReport for Linted {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Linted`
+   |
+  ::: src/command/audit.rs
+   |
+   | impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<command::ProjectRoots<()>>>`
+   |
+  ::: src/command/update.rs
+   |
+   | impl IntoReport for ComparedManifests<PinUpdate> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ComparedManifests<command::update::PinUpdate>`
 note: required by a bound in `Plan::<'w, T, S>::report`
   --> src/plan.rs
    |

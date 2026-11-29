@@ -1,6 +1,6 @@
 ---
 source: crates/sofi-core/src/command/add.rs
-expression: shown(&report)
+expression: report_snapshot(&report)
 ---
 fetched lit 3.0.0
 [pins]: 1 fetched, 0 already cached

@@ -4,8 +4,8 @@ use alloc::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::{
-    command::{Command, Libraries, Sought},
-    config::{Section, SofiTomlMut},
+    command::{Command, PathLibraries, ProjectRoots},
+    config::{ConfigDocument, Section},
     error, file,
     package_name::PackageName,
     plan::{
@@ -32,14 +32,14 @@ pub struct Why {
 impl Command for Why {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //                       pure:   the flags
-            .read() //                            effect: sofi.toml
-            .try_map(Why::parsed) //              pure:   text -> the entries
-            .read() //                            effect: the package.json of every path library
-            .try_map(Sought::rooted) //           pure:   what each library asks for
-            .resolve() //                         effect: packuments of the trees
-            .try_map(Pulled::of) //               pure:   the search -> the chains to the package
-            .report() //                          pure:   Pulled -> Report
+            .ready(self) //                                      pure:   the flags
+            .read() //                                           effect: sofi.toml
+            .try_map(Why::project_roots) //                      pure:   text -> the entries
+            .read() //                                           effect: the package.json of every path library
+            .try_map(ProjectRoots::with_library_requirements) // pure:   what each library asks for
+            .resolve() //                                        effect: packuments of the trees
+            .try_map(DependencyChains::of) //                    pure:   the search -> the chains to the package
+            .report() //                                         pure:   DependencyChains -> Report
     }
 
     fn format(&self) -> Format {
@@ -75,7 +75,7 @@ pub enum Error {
 /// The package to explain and the config entries named in diagnostics.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Entries {
+struct WhyQuery {
     package: String,
     path: PathBuf,
     names: Vec<String>,
@@ -83,14 +83,15 @@ struct Entries {
 
 impl Why {
     /// The config file read.
-    fn parsed(read: Read<Self>) -> Result<Sought<Entries>, error::Error> {
-        let (Why { package, config: asked, .. }, files, registries) = read.into_registered();
+    fn project_roots(read: Read<Self>) -> Result<ProjectRoots<WhyQuery>, error::Error> {
+        let (Why { package, config: asked, .. }, files, registries) =
+            read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = SofiTomlMut::parse(&path, &text).map_err(super::add::whole_file)?;
-        let libraries = Libraries::of(&doc)?;
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let doc = ConfigDocument::parse(&path, &text).map_err(super::add::config_file_error)?;
+        let libraries = PathLibraries::from_config(&doc)?;
         let config = super::add::config_of(&path, &doc, registries)?;
-        Ok(Sought::new(config, libraries, Entries { package, path, names: doc.names() }))
+        Ok(ProjectRoots::new(config, libraries, WhyQuery { package, path, names: doc.names() }))
     }
 }
 
@@ -99,21 +100,21 @@ enum Entry {
     /// A package of a registry, named by its key.
     Registry(PackageName),
     /// A library folder, which asks for these packages.
-    Library { key: String, asks: Vec<PackageName> },
+    Library { key: String, dependencies: Vec<PackageName> },
 }
 
 impl Entry {
     /// The key of the entry, then the packages down to `package`, each asked
     /// for by the one before; none when the entry does not lead there.
     fn chain(&self, package: &str, resolution: &Resolution) -> Option<Vec<String>> {
-        let none = BTreeSet::new();
+        let visited = BTreeSet::new();
         let names = |chain: Vec<PackageName>| chain.iter().map(ToString::to_string).collect();
         match self {
-            Self::Registry(name) => chain(name, package, resolution, &none).map(names),
+            Self::Registry(name) => chain(name, package, resolution, &visited).map(names),
             Self::Library { key, .. } if key == package => Some(vec![key.clone()]),
-            Self::Library { key, asks } => asks
+            Self::Library { key, dependencies } => dependencies
                 .iter()
-                .find_map(|ask| chain(ask, package, resolution, &none))
+                .find_map(|dependency| chain(dependency, package, resolution, &visited))
                 .map(|rest| core::iter::once(key.clone()).chain(names(rest)).collect()),
         }
     }
@@ -147,24 +148,26 @@ fn chain(
 /// Every way the package is pulled in, an entry first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Pulled {
+struct DependencyChains {
     package: String,
     chains: Vec<Vec<String>>,
 }
 
-impl Pulled {
+impl DependencyChains {
     /// The chain from each entry that reaches the package, or an error naming
     /// the entries when none does.
-    fn of(resolved: Resolved<Sought<Entries>>) -> Result<Self, error::Error> {
-        let (Sought { config, libraries, carried }, resolution) = resolved.into_parts();
-        let Entries { package, path, names: entries } = carried;
-        let registry = config.requirements().iter().map(|(name, _)| Entry::Registry(name.clone()));
-        let libraries = libraries.roots.into_iter().map(|(key, roots)| Entry::Library {
-            key,
-            asks: roots.into_iter().map(|(name, _)| name).collect(),
-        });
-        let chains: Vec<_> = registry
-            .chain(libraries)
+    fn of(resolved: Resolved<ProjectRoots<WhyQuery>>) -> Result<Self, error::Error> {
+        let (ProjectRoots { config, libraries, command_data }, resolution) = resolved.into_parts();
+        let WhyQuery { package, path, names: entries } = command_data;
+        let registry_roots =
+            config.requirements().iter().map(|(name, _)| Entry::Registry(name.clone()));
+        let library_roots = libraries
+            .requirements_by_library
+            .into_iter()
+            .map(|(key, roots)| (key, roots.into_iter().map(|(name, _)| name).collect()))
+            .map(|(key, dependencies)| Entry::Library { key, dependencies });
+        let chains: Vec<_> = registry_roots
+            .chain(library_roots)
             .filter_map(|entry| entry.chain(&package, &resolution))
             .collect();
         match (chains.is_empty(), entries.is_empty()) {
@@ -175,7 +178,7 @@ impl Pulled {
     }
 }
 
-impl IntoReport for Pulled {
+impl IntoReport for DependencyChains {
     fn report(self, format: Format) -> Report {
         let package = &self.package;
         let line = |chain: Vec<String>| match format {
@@ -195,7 +198,7 @@ impl IntoReport for Pulled {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -252,13 +255,13 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         config: &str,
     ) -> Result<Vec<String>, Box<dyn core::error::Error>> {
         let round = run(why(package, format), &responses(config)?, Verbosity::Normal);
-        Ok(reported(round).ok_or("not done")?.lines)
+        Ok(round_report(round).ok_or("not done")?.lines)
     }
 
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(why("lit", Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
     }
 
     #[rstest]
@@ -274,7 +277,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
             r#"{"kind":"chain","package":"icons","chain":["ui","icons"]}"#
         ]
     )]
-    fn a_package_is_traced_by_the_chain_from_each_entry(
+    fn each_root_reports_its_dependency_chain_to_the_package(
         #[case] package: &str,
         #[case] format: Format,
         #[case] expected: &[&str],
@@ -301,7 +304,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     ) -> Fallible {
         let round = run(why(package, Format::Text), &responses(config)?, Verbosity::Normal);
 
-        let error = failed(round).ok_or("did not fail")?;
+        let error = round_error(round).ok_or("did not fail")?;
 
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());

@@ -1,6 +1,6 @@
 use rstest::rstest;
 use sofi::leptos::{Codegen, Elements, Leptos};
-use sofi::{Diagnostic, Generated};
+use sofi::{Diagnostic, GeneratedModule};
 
 #[cfg(test)]
 mod tests {
@@ -98,13 +98,13 @@ mod tests {
         Ok((components(&one).map(str::to_owned), components(new).map(str::to_owned)))
     }
 
-    fn unused_renames(generated: &Generated) -> usize {
+    fn unused_renames(generated: &GeneratedModule) -> usize {
         let unused =
             |diagnostic: &&Diagnostic| matches!(diagnostic, Diagnostic::UnusedRename { .. });
         generated.diagnostics.iter().filter(unused).count()
     }
 
-    fn messages(generated: &Generated) -> Vec<String> {
+    fn messages(generated: &GeneratedModule) -> Vec<String> {
         generated.diagnostics.iter().map(ToString::to_string).collect()
     }
 
@@ -132,12 +132,12 @@ mod tests {
 
     #[test]
     fn reports_only_skipped_attribute_names() {
-        let found = fixture("bad-names")
+        let skipped_attributes = fixture("bad-names")
             .generate()
             .map(|generated| messages(&generated))
             .map_err(|errors| errors.to_string());
         assert_eq!(
-            found,
+            skipped_attributes,
             Ok(vec!["<x-a> \"foo.bar\" is not a leptos markup name, no prop".to_owned()])
         );
     }

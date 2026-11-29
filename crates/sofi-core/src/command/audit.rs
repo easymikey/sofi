@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
-    command::{Command, Libraries, Sought, add},
-    config::{Config, SofiTomlMut},
+    command::{Command, PathLibraries, ProjectRoots, add},
+    config::{Config, ConfigDocument},
     error, file,
     plan::{
         Plan, Project,
@@ -30,14 +30,14 @@ pub struct Audit {
 impl Command for Audit {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //                                        pure:   the flags
-            .read() //                                             effect: sofi.toml
-            .try_map(Audit::parsed) //                             pure:   text -> Config and its path libraries
-            .read() //                                             effect: the package.json of every path library
-            .try_map(Sought::rooted) //                            pure:   every requirement the search starts from
-            .resolve() //                                          effect: packuments of the pinned trees
-            .audit() //                                            effect: advisories of every pin
-            .report() //                                           pure:   Audited<Resolved<Sought>> -> Report
+            .ready(self) //                                      pure:   the flags
+            .read() //                                           effect: sofi.toml
+            .try_map(Audit::project_roots) //                    pure:   text -> Config and its path libraries
+            .read() //                                           effect: the package.json of every path library
+            .try_map(ProjectRoots::with_library_requirements) // pure:   every requirement the search starts from
+            .resolve() //                                        effect: packuments of the pinned trees
+            .audit() //                                          effect: advisories of every pin
+            .report() //                                         pure:   Audited<Resolved<ProjectRoots>> -> Report
     }
 
     fn format(&self) -> Format {
@@ -47,14 +47,14 @@ impl Command for Audit {
 
 impl Audit {
     /// The config file read: its entries and its path libraries.
-    fn parsed(read: Read<Self>) -> Result<Sought<()>, error::Error> {
-        let (Self { config: asked, .. }, files, registries) = read.into_registered();
+    fn project_roots(read: Read<Self>) -> Result<ProjectRoots<()>, error::Error> {
+        let (Self { config: asked, .. }, files, registries) = read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
         let config = Config::read(&path, &text, registries)
             .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Sought::new(config, Libraries::of(&doc)?, ()))
+        Ok(ProjectRoots::new(config, PathLibraries::from_config(&doc)?, ()))
     }
 }
 
@@ -69,7 +69,7 @@ struct Line<'a> {
 }
 
 /// A line per advisory, and drift when there is one: nothing is written.
-impl IntoReport for Audited<Resolved<Sought<()>>> {
+impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
     fn report(self, format: Format) -> Report {
         let line = |Advisory { package, id, title }: &Advisory| match format {
             Format::Text => format!("{} {}: {id} {title}", package.name, package.version),
@@ -94,7 +94,7 @@ impl IntoReport for Audited<Resolved<Sought<()>>> {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -176,13 +176,13 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     fn report(advisories: &str, format: Format) -> Result<Report, Box<dyn core::error::Error>> {
         let round = run(audit(format), &responses(advisories)?, Verbosity::Normal);
-        Ok(reported(round).ok_or("not done")?)
+        Ok(round_report(round).ok_or("not done")?)
     }
 
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(audit(Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
     }
 
     #[test]
@@ -206,7 +206,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn the_dependencies_of_a_path_library_are_audited() -> Fallible {
         let round = run(audit(Format::Text), &library_responses()?, Verbosity::Normal);
 
-        let report = reported(round).ok_or("not done")?;
+        let report = round_report(round).ok_or("not done")?;
 
         assert_eq!(report.lines, ["lit 3.0.0: GHSA-2 xss"]);
         Ok(())
@@ -225,7 +225,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn a_line_without_a_title_is_refused_by_name() -> Fallible {
         let round = run(audit(Format::Text), &responses("GHSA-1\n")?, Verbosity::Normal);
 
-        let error = failed(round).ok_or("did not fail")?;
+        let error = round_error(round).ok_or("did not fail")?;
 
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use sofi_types::{
     element::TagName,
-    registry_url::{Anonymous, RegistryUrl, TarballUrl}, package_json::Dependencies, integrity::Integrity, package_name::PackageName, pin::Pins,
+    registry_url::{RedactedUrl, RegistryUrl, TarballUrl}, package_json::Dependencies, integrity::Integrity, package_name::PackageName, pin::Pins,
 };
 
 fn name() -> PackageName {
@@ -29,8 +29,8 @@ fn dependencies() -> Dependencies {
     Dependencies(BTreeMap::new())
 }
 
-fn anonymous() -> Anonymous {
-    Anonymous(String::new())
+fn redacted_url() -> RedactedUrl {
+    RedactedUrl(String::new())
 }
 
 fn integrity() -> Integrity {

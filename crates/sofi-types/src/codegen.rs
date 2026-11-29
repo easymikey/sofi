@@ -809,7 +809,7 @@ mod tests {
         },
         "<x-a> property a\\nb: type \"TemplateResult | undefined\" is not modelled"
     )]
-    fn diagnostic_text_is_pinned(
+    fn diagnostics_explain_generation_problems(
         #[case] diagnostic: fn(TagName) -> Diagnostic,
         #[case] text: &str,
     ) {

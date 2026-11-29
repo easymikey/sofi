@@ -17,9 +17,9 @@ use sofi_types::{
     paths::{normal, overlap},
 };
 
-use super::reconcile::{Reconciled, reconcile};
+use super::reconcile::{OutputFilePlan, reconcile};
 use crate::{
-    Backend, Diagnostic, Elements, Error, Errors, Generated, PlacementProblem,
+    Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem,
     codegen::{self, GENERATED_HEADER, Gating, Link},
     error::{all, both, check},
     files::write,
@@ -57,7 +57,7 @@ pub struct Codegen {
 #[derive(Debug, Clone)]
 struct Placement {
     path: PathBuf,
-    shape: Layout,
+    layout: Layout,
     elements: Arc<dyn Describe>,
 }
 
@@ -76,7 +76,7 @@ enum Layout {
 /// mix backends.
 trait Describe: fmt::Debug + Send + Sync {
     fn manifest_path(&self) -> &Path;
-    fn produce(&self) -> Result<Generated, Errors>;
+    fn produce(&self) -> Result<GeneratedModule, Errors>;
 }
 
 impl<B: Backend + Default + 'static> Describe for Elements<B> {
@@ -84,7 +84,7 @@ impl<B: Backend + Default + 'static> Describe for Elements<B> {
         &self.manifest
     }
 
-    fn produce(&self) -> Result<Generated, Errors> {
+    fn produce(&self) -> Result<GeneratedModule, Errors> {
         self.generate()
     }
 }
@@ -120,14 +120,14 @@ impl Codegen {
 
     fn placed<B: Backend + Default + 'static>(
         path: impl Into<PathBuf>,
-        shape: Layout,
+        layout: Layout,
         elements: Elements<B>,
     ) -> Self {
         let path: PathBuf = path.into();
         Self {
             placements: vec![Placement {
                 path: normal(&path),
-                shape,
+                layout,
                 elements: Arc::new(elements),
             }],
         }
@@ -174,8 +174,8 @@ impl Codegen {
     /// # }
     /// ```
     pub fn output(&self) -> Result<CodegenOutput, Errors> {
-        let (earlier, placed) = self.stage(|_| Link::Mod).placed();
-        earlier.map(|()| merged(placed.iter().map(Placed::output)))
+        let (validation, placements) = self.generate_placements(|_| Link::Mod).partition_results();
+        validation.map(|()| merged(placements.iter().map(GeneratedPlacement::output)))
     }
 
     /// Writes into `root` the files that differ from what is there, removes
@@ -189,23 +189,23 @@ impl Codegen {
     /// directory of `root` that cannot be read, a file that cannot be written
     /// or removed.
     pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
-        let resolved = self.stage(|_| Link::Mod).resolve(Ok(root.as_ref()))?;
-        resolved.apply()?;
-        Ok(resolved.output)
+        let write_plan = self.generate_placements(|_| Link::Mod).plan_writes(Ok(root.as_ref()))?;
+        write_plan.apply()?;
+        Ok(write_plan.output)
     }
 
     /// Checks the placements and generates every one, whatever else failed;
     /// `link` says how `mod.rs` reaches the files of a module directory, given
     /// the directory.
-    pub(crate) fn stage(&self, link: fn(&str) -> Link<'_>) -> Staged {
-        Staged {
+    pub(crate) fn generate_placements(&self, link: fn(&str) -> Link<'_>) -> PlacementResults {
+        PlacementResults {
             manifests: self
                 .placements
                 .iter()
                 .map(|placement| placement.elements.manifest_path().to_path_buf())
                 .collect(),
-            placement: placement_errors(&self.placements),
-            placed: self.placements.iter().map(|placement| placement.place_named(link)).collect(),
+            placement_errors: placement_errors(&self.placements),
+            results: self.placements.iter().map(|placement| placement.place_named(link)).collect(),
         }
     }
 }
@@ -223,36 +223,41 @@ impl<const N: usize> From<[Codegen; N]> for Codegen {
 }
 
 /// Every placement of a plan after checking and generation.
-pub(crate) struct Staged {
+pub(crate) struct PlacementResults {
     /// The manifest of every placement, generated or not.
     pub(crate) manifests: Vec<PathBuf>,
-    placement: Vec<Error>,
-    placed: Vec<Result<Placed, Errors>>,
+    placement_errors: Vec<Error>,
+    results: Vec<Result<GeneratedPlacement, Errors>>,
 }
 
-impl Staged {
+impl PlacementResults {
     /// What brings the target under `root` to what the placements say, or
     /// every error together: of the placements, of generation, of `root`
     /// itself, of reading the target, and a file that exists without the
     /// generated header, which nothing overwrites.
-    pub(crate) fn resolve(self, root: Result<impl AsRef<Path>, Error>) -> Result<Resolved, Errors> {
-        let (earlier, placed) = self.placed();
-        let target = root.map_err(Errors::from).and_then(|dir| read_target(dir.as_ref(), &placed));
-        both(earlier, target).map(|((), (under, disk))| Resolved::new(under, placed, &disk))
+    pub(crate) fn plan_writes(
+        self,
+        root: Result<impl AsRef<Path>, Error>,
+    ) -> Result<WritePlan, Errors> {
+        let (validation, placements) = self.partition_results();
+        let target =
+            root.map_err(Errors::from).and_then(|dir| read_target(dir.as_ref(), &placements));
+        both(validation, target).map(|((), (under, disk))| WritePlan::new(under, placements, &disk))
     }
 
     /// The placements that generated, and the errors of the others and of
     /// the checks.
-    fn placed(self) -> (Result<(), Errors>, Vec<Placed>) {
-        let (placed, failed): (Vec<_>, Vec<_>) = self.placed.into_iter().partition(Result::is_ok);
+    fn partition_results(self) -> (Result<(), Errors>, Vec<GeneratedPlacement>) {
+        let (placements, failed): (Vec<_>, Vec<_>) =
+            self.results.into_iter().partition(Result::is_ok);
         // A bad path is reported above; the target is not read under it.
-        let placed: Vec<Placed> = placed
+        let placements: Vec<GeneratedPlacement> = placements
             .into_iter()
             .flatten()
-            .filter(|placed| path_problem(&placed.path).is_none())
+            .filter(|placement| path_problem(&placement.path).is_none())
             .collect();
-        let earlier = both(check(self.placement), all(failed)).map(|_| ());
-        (earlier, unrepeated(placed))
+        let validation = both(check(self.placement_errors), all(failed)).map(|_| ());
+        (validation, deduplicate_diagnostics(placements))
     }
 }
 
@@ -261,27 +266,30 @@ fn is_new(seen: &[&Diagnostic], diagnostic: &Diagnostic) -> bool {
     !matches!(diagnostic, Diagnostic::Unresolved { .. }) || !seen.contains(&diagnostic)
 }
 
-/// `placed` with each [`Diagnostic::Unresolved`] kept only in the first
+/// `placements` with each [`Diagnostic::Unresolved`] kept only in the first
 /// placement of its manifest that has it, so several backends over one
 /// manifest warn once.
-fn unrepeated(placed: Vec<Placed>) -> Vec<Placed> {
-    placed.into_iter().fold(Vec::new(), |kept: Vec<Placed>, next| {
+fn deduplicate_diagnostics(placements: Vec<GeneratedPlacement>) -> Vec<GeneratedPlacement> {
+    placements.into_iter().fold(Vec::new(), |kept: Vec<GeneratedPlacement>, next| {
         let next = next.without_repeats_of(&kept);
         kept.into_iter().chain(once(next)).collect()
     })
 }
 
-/// `root` and what the target under it holds at the files of `placed`, or the
+/// `root` and what the target under it holds at the files of `placements`, or the
 /// errors of reading it and of the files that exist without the generated
 /// header.
-fn read_target(root: &Path, placed: &[Placed]) -> Result<(PathBuf, OnDisk), Errors> {
-    let disk = write::read_target(root, placed)?;
-    let foreign = placed.iter().flat_map(|placed| not_generated(root, placed, &disk));
+fn read_target(
+    root: &Path,
+    placements: &[GeneratedPlacement],
+) -> Result<(PathBuf, ExistingFiles), Errors> {
+    let disk = write::read_target(root, placements)?;
+    let foreign = placements.iter().flat_map(|placement| not_generated(root, placement, &disk));
     check(foreign.collect()).map(|()| (root.to_path_buf(), disk))
 }
 
 /// `disk` with its paths relative to `root`; a path outside it is dropped.
-fn relative(root: &Path, disk: &OnDisk) -> OnDisk {
+fn relative(root: &Path, disk: &ExistingFiles) -> ExistingFiles {
     let under = |(path, text): (&PathBuf, &String)| {
         Some((path.strip_prefix(root).ok()?.to_path_buf(), text.clone()))
     };
@@ -290,28 +298,28 @@ fn relative(root: &Path, disk: &OnDisk) -> OnDisk {
 
 /// A plan against its target: what the placements want and what to write and
 /// remove under the root to get there.
-pub(crate) struct Resolved {
+pub(crate) struct WritePlan {
     root: PathBuf,
     /// The placements, which know their manifests and directories.
-    pub(crate) placed: Vec<Placed>,
+    pub(crate) placements: Vec<GeneratedPlacement>,
     /// What every placement wants, merged.
     pub(crate) output: CodegenOutput,
     write: BTreeMap<PathBuf, String>,
     remove: BTreeSet<PathBuf>,
 }
 
-impl Resolved {
-    /// `placed` against `disk`, whose paths are under `root`.
-    fn new(root: PathBuf, placed: Vec<Placed>, disk: &OnDisk) -> Self {
+impl WritePlan {
+    /// `placements` against `disk`, whose paths are under `root`.
+    fn new(root: PathBuf, placements: Vec<GeneratedPlacement>, disk: &ExistingFiles) -> Self {
         let relative = relative(&root, disk);
-        let output = merged(placed.iter().map(Placed::output));
-        let Reconciled { write, remove, .. } = reconcile(&output, &relative);
-        Self { root, placed, output, write, remove }
+        let output = merged(placements.iter().map(GeneratedPlacement::output));
+        let OutputFilePlan { write, remove, .. } = reconcile(&output, &relative);
+        Self { root, placements, output, write, remove }
     }
 
     /// The module directory of a placement, under the root.
-    pub(crate) fn dir_of(&self, placed: &Placed) -> PathBuf {
-        self.root.join(&placed.path)
+    pub(crate) fn dir_of(&self, placement: &GeneratedPlacement) -> PathBuf {
+        self.root.join(&placement.path)
     }
 
     /// Writes the files that differ and removes the stale ones.
@@ -333,44 +341,39 @@ fn merged(outputs: impl Iterator<Item = CodegenOutput>) -> CodegenOutput {
 
 /// One placement after generation: the files it writes, relative to the
 /// output root.
-pub(crate) struct Placed {
+pub(crate) struct GeneratedPlacement {
     manifest: PathBuf,
     path: PathBuf,
     files: Files,
-    generated: Generated,
+    generated: GeneratedModule,
 }
 
 /// The files of a placement by its layout: only a feature layout has a table.
 enum Files {
     /// The text of the single file at the placement's path.
     One(String),
-    /// A module directory.
-    Modules(Vec<(PathBuf, String)>),
-    /// A module directory behind features, with the table that names them.
-    Featured { files: Vec<(PathBuf, String)>, table: BTreeMap<String, Vec<String>> },
+    /// A module directory and its optional Cargo feature table.
+    Modules { files: Vec<(PathBuf, String)>, features: Option<BTreeMap<String, Vec<String>>> },
 }
 
 impl Placement {
     /// [`place`](Self::place), each error naming the manifest.
-    fn place_named(&self, link: fn(&str) -> Link<'_>) -> Result<Placed, Errors> {
+    fn place_named(&self, link: fn(&str) -> Link<'_>) -> Result<GeneratedPlacement, Errors> {
         let manifest = self.elements.manifest_path();
         self.place(link).map_err(|errors| errors.map(|error| in_manifest(error, manifest)))
     }
 
-    fn place(&self, link: fn(&str) -> Link<'_>) -> Result<Placed, Errors> {
+    fn place(&self, link: fn(&str) -> Link<'_>) -> Result<GeneratedPlacement, Errors> {
         let generated = self.elements.produce()?;
         let dir = slashed(&self.path);
         let link = link(&dir);
         let path = &self.path;
-        let files = match self.shape {
+        let files = match self.layout {
             Layout::File => Files::One(generated.to_string()),
-            Layout::Modules => Files::Modules(generated.modules(path, Gating::Ungated, link)?),
-            Layout::Features => Files::Featured {
-                files: generated.modules(path, Gating::PerFeature, link)?,
-                table: generated.feature_table()?,
-            },
+            Layout::Modules => generated.modules(path, Gating::Ungated, link)?,
+            Layout::Features => generated.modules(path, Gating::PerFeature, link)?,
         };
-        Ok(Placed {
+        Ok(GeneratedPlacement {
             manifest: self.elements.manifest_path().to_path_buf(),
             path: self.path.clone(),
             files,
@@ -388,12 +391,12 @@ fn in_manifest(error: Error, manifest: &Path) -> Error {
     }
 }
 
-impl Placed {
+impl GeneratedPlacement {
     /// The module directory under `root`; none for a single file.
     pub(crate) fn dir(&self, root: &Path) -> Option<PathBuf> {
         match self.files {
             Files::One(_) => None,
-            Files::Modules(_) | Files::Featured { .. } => Some(root.join(&self.path)),
+            Files::Modules { .. } => Some(root.join(&self.path)),
         }
     }
 
@@ -422,23 +425,23 @@ impl Placed {
             .filter(|diagnostic| is_new(&seen, diagnostic))
             .cloned()
             .collect();
-        Self { generated: Generated { diagnostics, ..self.generated }, ..self }
+        Self { generated: GeneratedModule { diagnostics, ..self.generated }, ..self }
     }
 
     /// Every file this placement writes with its text, relative to the root.
     fn files(&self) -> impl Iterator<Item = (&Path, &str)> {
         let (one, many) = match &self.files {
             Files::One(text) => (Some((self.path.as_path(), text.as_str())), &[][..]),
-            Files::Modules(files) | Files::Featured { files, .. } => (None, files.as_slice()),
+            Files::Modules { files, .. } => (None, files.as_slice()),
         };
         one.into_iter().chain(many.iter().map(|(path, text)| (path.as_path(), text.as_str())))
     }
 
     /// The feature table, for a feature layout only.
-    pub(crate) const fn table(&self) -> Option<&BTreeMap<String, Vec<String>>> {
+    pub(crate) const fn feature_table(&self) -> Option<&BTreeMap<String, Vec<String>>> {
         match &self.files {
-            Files::Featured { table, .. } => Some(table),
-            Files::One(_) | Files::Modules(_) => None,
+            Files::Modules { features, .. } => features.as_ref(),
+            Files::One(_) => None,
         }
     }
 
@@ -449,7 +452,7 @@ impl Placed {
 
     /// The files generation read besides the manifest: the package.json, the
     /// `.d.ts` files, the lock and the cached package.json files.
-    fn read(&self) -> impl Iterator<Item = Input> {
+    fn additional_inputs(&self) -> impl Iterator<Item = Input> {
         self.generated
             .parts
             .package_json
@@ -463,13 +466,13 @@ impl Placed {
     pub(crate) fn output(&self) -> CodegenOutput {
         CodegenOutput {
             files: self.files().map(|(path, text)| (path.to_path_buf(), text.to_owned())).collect(),
-            features: self.table().cloned().unwrap_or_default(),
+            features: self.feature_table().cloned().unwrap_or_default(),
             diagnostics: self
                 .diagnostics()
                 .map(|diagnostic| (self.manifest.clone(), diagnostic.clone()))
                 .collect(),
             inputs: once(Input::Project { path: self.manifest.clone() })
-                .chain(self.read())
+                .chain(self.additional_inputs())
                 .collect(),
         }
     }
@@ -478,27 +481,30 @@ impl Placed {
 /// What the target held before a write: the text of every file a
 /// placement writes and of every `.rs` file in a module directory, by path
 /// under the output root. A file that is not here did not exist.
-pub(crate) type OnDisk = BTreeMap<PathBuf, String>;
+pub(crate) type ExistingFiles = BTreeMap<PathBuf, String>;
 
 /// Every bad path of the placements, and every placement that overlaps an
 /// earlier one.
 fn placement_errors(placements: &[Placement]) -> Vec<Error> {
-    let checked: Vec<Checked<'_>> = placements
+    let checked: Vec<PlacementPath<'_>> = placements
         .iter()
-        .map(|placement| Checked { path: &placement.path, problem: path_problem(&placement.path) })
+        .map(|placement| PlacementPath {
+            path: &placement.path,
+            problem: path_problem(&placement.path),
+        })
         .collect();
     checked.iter().enumerate().flat_map(|(at, one)| errors_of(one, &checked, at)).collect()
 }
 
 /// A placement's normal path and its problem.
-struct Checked<'a> {
+struct PlacementPath<'a> {
     path: &'a Path,
     problem: Option<PlacementProblem>,
 }
 
 /// The errors of the placement `checked` lists at `at`: its bad path, and
 /// every earlier placement it overlaps.
-fn errors_of(one: &Checked<'_>, checked: &[Checked<'_>], at: usize) -> Vec<Error> {
+fn errors_of(one: &PlacementPath<'_>, checked: &[PlacementPath<'_>], at: usize) -> Vec<Error> {
     let own = one
         .problem
         .iter()
@@ -518,7 +524,7 @@ fn errors_of(one: &Checked<'_>, checked: &[Checked<'_>], at: usize) -> Vec<Error
 
 /// A placement error for every file of `placed` under `root` that exists
 /// without the generated header.
-fn not_generated(root: &Path, placed: &Placed, disk: &OnDisk) -> Vec<Error> {
+fn not_generated(root: &Path, placed: &GeneratedPlacement, disk: &ExistingFiles) -> Vec<Error> {
     placed
         .paths(root)
         .filter(|path| disk.get(path).is_some_and(|old| !old.starts_with(GENERATED_HEADER)))
@@ -555,9 +561,9 @@ fn slashed(path: &Path) -> String {
         .join("/")
 }
 
-/// The module of a [`Generated`] and what placing it needs.
+/// The module of a [`GeneratedModule`] and what placing it needs.
 #[derive(Debug)]
-pub(crate) struct Parts {
+pub(crate) struct ModuleParts {
     /// The elements the module emits, under their renamed tags.
     pub(crate) elements: Vec<model::Element>,
     /// The struct names of `elements`, in order; text because a `proc_macro2`
@@ -565,19 +571,19 @@ pub(crate) struct Parts {
     structs: Vec<String>,
     /// The module with its macro bodies still placeholders, which a split
     /// formats per file.
-    pub(crate) printed: codegen::Printed,
+    pub(crate) module_source: codegen::ModuleSource,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PathBuf>,
 }
 
-impl Parts {
+impl ModuleParts {
     pub(crate) fn new(
-        printed: codegen::Printed,
+        module_source: codegen::ModuleSource,
         elements: Vec<model::Element>,
         structs: &[Ident],
     ) -> Self {
         Self {
-            printed,
+            module_source,
             elements,
             structs: structs.iter().map(ToString::to_string).collect(),
             package_json: None,
@@ -585,7 +591,7 @@ impl Parts {
     }
 }
 
-impl Generated {
+impl GeneratedModule {
     /// `self`, or [`Error::NothingSelected`] when the module emits no
     /// element; `manifest` is the manifest as given.
     pub(crate) fn nonempty(self, manifest: &str) -> Result<Self, Errors> {
@@ -606,44 +612,31 @@ impl Generated {
     }
 
     /// This module with `diagnostics` after its own.
-    pub(crate) fn also(self, diagnostics: Vec<Diagnostic>) -> Self {
+    pub(crate) fn with_diagnostics(self, diagnostics: Vec<Diagnostic>) -> Self {
         Self { diagnostics: self.diagnostics.into_iter().chain(diagnostics).collect(), ..self }
     }
 
     /// This module, generated from a manifest with the package.json at
     /// `path`, when there is one.
-    pub(crate) fn watching(self, path: Option<PathBuf>) -> Self {
-        Self { parts: Parts { package_json: path, ..self.parts }, ..self }
+    pub(crate) fn with_package_json(self, path: Option<PathBuf>) -> Self {
+        Self { parts: ModuleParts { package_json: path, ..self.parts }, ..self }
     }
 
     /// `mod.rs` and a file per element in `dir`, with their texts; `mod.rs`
     /// reaches the files as `link` says, gated as `gating` says.
-    fn modules(
-        &self,
-        dir: &Path,
-        gating: Gating,
-        link: Link<'_>,
-    ) -> Result<Vec<(PathBuf, String)>, Errors> {
+    fn modules(&self, dir: &Path, gating: Gating, link: Link<'_>) -> Result<Files, Errors> {
         let parts = &self.parts;
         let split = codegen::split_with(
-            &parts.printed,
+            &parts.module_source,
             &parts.elements,
             &parts.structs,
-            codegen::Wiring { link, gating },
+            codegen::ModuleLayout { link, gating },
         )?;
-        Ok(once(("mod.rs".to_owned(), split.shared))
+        let files = once(("mod.rs".to_owned(), split.shared))
             .chain(split.files)
             .map(|(name, text)| (dir.join(name), text))
-            .collect())
-    }
-
-    /// The cargo features that guard each element module of a
-    /// [`Codegen::features`] directory.
-    fn feature_table(&self) -> Result<BTreeMap<String, Vec<String>>, Errors> {
-        let parts = &self.parts;
-        Ok(codegen::features(&parts.printed, &parts.elements, &parts.structs)?
-            .into_iter()
-            .collect())
+            .collect();
+        Ok(Files::Modules { files, features: split.features })
     }
 }
 
@@ -663,28 +656,29 @@ const BUTTON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/
 
 #[cfg(test)]
 #[derive(Debug)]
-struct Counting {
+struct CountingGenerator {
     inner: Elements<crate::Html>,
-    produced: Arc<AtomicUsize>,
+    generation_count: Arc<AtomicUsize>,
 }
 
 #[cfg(test)]
-impl Describe for Counting {
+impl Describe for CountingGenerator {
     fn manifest_path(&self) -> &Path {
         self.inner.manifest_path()
     }
 
-    fn produce(&self) -> Result<Generated, Errors> {
-        self.produced.fetch_add(1, Ordering::SeqCst);
+    fn produce(&self) -> Result<GeneratedModule, Errors> {
+        self.generation_count.fetch_add(1, Ordering::SeqCst);
         self.inner.produce()
     }
 }
 
 #[cfg(test)]
-fn counted(path: &str, produced: &Arc<AtomicUsize>) -> Codegen {
+fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen {
     let inner = Elements::new(BUTTON);
-    let elements = Arc::new(Counting { inner, produced: Arc::clone(produced) });
-    let placement = Placement { path: path.into(), shape: Layout::File, elements };
+    let elements =
+        Arc::new(CountingGenerator { inner, generation_count: Arc::clone(generation_count) });
+    let placement = Placement { path: path.into(), layout: Layout::File, elements };
     Codegen { placements: vec![placement] }
 }
 
@@ -694,12 +688,13 @@ mod tests {
 
     #[test]
     fn the_output_generates_each_placement_once() {
-        let produced = Arc::new(AtomicUsize::new(0));
-        let plan: Codegen = ["a.rs", "b.rs"].map(|path| counted(path, &produced)).into();
+        let generation_count = Arc::new(AtomicUsize::new(0));
+        let plan: Codegen =
+            ["a.rs", "b.rs"].map(|path| counted_placement(path, &generation_count)).into();
 
         let output = plan.output();
 
         assert!(output.is_ok(), "{:?}", output.as_ref().err());
-        assert_eq!(produced.load(Ordering::SeqCst), 2);
+        assert_eq!(generation_count.load(Ordering::SeqCst), 2);
     }
 }

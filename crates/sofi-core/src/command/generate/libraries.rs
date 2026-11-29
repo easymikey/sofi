@@ -1,4 +1,4 @@
-//! The `[dependencies]` of the config file as [`Library`]s: a registry
+//! The `[dependencies]` of the config file as [`GenerationJob`]s: a registry
 //! dependency's library is read from the cache, a path dependency's from its
 //! folder. Every step is pure; what the world knows (the config file, the
 //! package.json of each library, what the cache holds) comes back as answers.
@@ -33,7 +33,7 @@ use crate::{
 /// The library's `customElements` field is kept as written: whether it stays
 /// inside the library is for the generator (`sofi::__private::package_file`) to say.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Library {
+pub struct GenerationJob {
     /// The key of the entry: the package name.
     pub name: String,
     /// The library folder: the path of a path dependency, or the cached package.
@@ -186,13 +186,13 @@ impl Generate {
     /// # fn main() -> Result<(), clap::Error> {
     /// let alone = Cli::try_parse_from(["sofi", "gen", "--check"])?;
     /// let flagged = Cli::try_parse_from(["sofi", "gen", "--backend", "maud"])?;
-    /// assert!(matches!(alone.command, Subcommand::Generate(ref args) if args.runs_in_core()));
-    /// assert!(matches!(flagged.command, Subcommand::Generate(ref args) if !args.runs_in_core()));
+    /// assert!(matches!(alone.command, Subcommand::Generate(ref args) if args.uses_config_jobs()));
+    /// assert!(matches!(flagged.command, Subcommand::Generate(ref args) if !args.uses_config_jobs()));
     /// # Ok(())
     /// # }
     /// ```
     #[must_use]
-    pub fn runs_in_core(&self) -> bool {
+    pub fn uses_config_jobs(&self) -> bool {
         self.manifests.is_empty()
             && self.output.is_none()
             && self.types.is_none()
@@ -208,24 +208,27 @@ impl Generate {
     /// The plan of the jobs of the config file: its `[dependencies]` with the
     /// libraries' package.json files read, and each pin checked against the
     /// cache.
-    pub fn libraries(self, project: Project<'_>) -> Plan<'_, Vec<Library>, stage::Loaded> {
+    pub fn generation_jobs(
+        self,
+        project: Project<'_>,
+    ) -> Plan<'_, Vec<GenerationJob>, stage::Loaded> {
         project
-            .ready(self) //                      pure:   the flags
-            .read() //                           effect: sofi.toml
-            .try_map(Pending::parsed) //         pure:   the entries; each pin and range is checked
-            .cached() //                         effect: the pins of the registry dependencies
-            .map(Pending::located) //            pure:   the library folder of every entry
-            .read() //                           effect: the package.json of every library
-            .map(Pending::described) //          pure:   names and manifests; a path library's dependencies
-            .cached() //                         effect: the dependencies of the path libraries
-            .try_map(Pending::finished) //       pure:   the jobs, or every problem
+            .ready(self) //                        pure:   the flags
+            .read() //                             effect: sofi.toml
+            .try_map(LibraryJobs::from_config) //  pure:   the entries; each pin and range is checked
+            .cached() //                           effect: the pins of the registry dependencies
+            .map(LibraryJobs::locate_libraries) // pure:   the library folder of every entry
+            .read() //                             effect: the package.json of every library
+            .map(LibraryJobs::read_metadata) //    pure:   names and manifests; a path library's dependencies
+            .cached() //                           effect: the dependencies of the path libraries
+            .try_map(LibraryJobs::into_jobs) //    pure:   the jobs, or every problem
     }
 }
 
 /// What every entry shares.
 #[derive(Debug)]
-struct Shared {
-    config: PathBuf,
+struct ProjectConfig {
+    path: PathBuf,
     dir: PathBuf,
     pins: Pins,
 }
@@ -233,25 +236,25 @@ struct Shared {
 /// The entries of the config file, each at the same step `P`.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Pending<P> {
-    shared: Shared,
-    slots: Vec<Slot<P>>,
+struct LibraryJobs<P> {
+    project: ProjectConfig,
+    entries: Vec<LibraryEntry<P>>,
 }
 
 /// An entry at step `P`, or the problem that stopped it.
 #[derive(Debug)]
-struct Slot<P> {
+struct LibraryEntry<P> {
     name: String,
-    library: crate::config::Library,
+    library: crate::config::LibraryGeneration,
     state: Result<P, Problem>,
 }
 
-impl<P> Slot<P> {
+impl<P> LibraryEntry<P> {
     /// The entry after `step`, unless it was stopped before.
-    fn then<Q>(self, step: impl FnOnce(&str, P) -> Result<Q, Problem>) -> Slot<Q> {
+    fn then<Q>(self, step: impl FnOnce(&str, P) -> Result<Q, Problem>) -> LibraryEntry<Q> {
         let Self { name, library, state } = self;
         let state = state.and_then(|reached| step(&name, reached));
-        Slot { name, library, state }
+        LibraryEntry { name, library, state }
     }
 }
 
@@ -264,11 +267,11 @@ struct Release {
 
 /// Where the library of an entry is to be found.
 #[derive(Debug)]
-enum Seed {
+enum LibrarySource {
     /// A registry dependency: the cache holds it with its pin's digest.
     Registry(Release),
     /// A path dependency: its folder.
-    Folder(PathBuf),
+    Directory(PathBuf),
 }
 
 /// Where the library of an entry came from.
@@ -282,14 +285,14 @@ enum Origin {
 
 /// A library folder, whose package.json is next.
 #[derive(Debug)]
-struct Folder {
+struct LibraryDirectory {
     dir: PathBuf,
     origin: Origin,
 }
 
 /// A library folder and its manifest field.
 #[derive(Debug)]
-struct Located {
+struct LibraryManifest {
     library: PathBuf,
     custom_elements: String,
 }
@@ -297,14 +300,14 @@ struct Located {
 /// A library whose package.json is read, and the dependencies that must be
 /// pinned and, where the cache is known, fetched.
 #[derive(Debug)]
-struct Depends {
-    located: Located,
+struct LibraryDependencies {
+    manifest: LibraryManifest,
     dependencies: Vec<Result<Release, Problem>>,
 }
 
 /// What is wrong with writing `layout` to `output`: a module layout needs a
 /// directory with a name, and a `.rs` output is one file.
-fn misplaced(output: &Path, layout: Layout) -> Option<Problem> {
+fn layout_problem(output: &Path, layout: Layout) -> Option<Problem> {
     let is_file = output.extension().is_some_and(|ext| ext == "rs");
     let named = output.file_name().is_some();
     let (layout_name, output) = (layout.name(), output.to_path_buf());
@@ -318,21 +321,21 @@ fn misplaced(output: &Path, layout: Layout) -> Option<Problem> {
 }
 
 /// The release the pin of `name` names.
-fn pinned(name: &str, shared: &Shared) -> Result<Release, Problem> {
-    shared
+fn pinned(name: &str, project: &ProjectConfig) -> Result<Release, Problem> {
+    project
         .pins
         .get_key_value(name)
         .map(|(name, pin)| Release {
             id: PackageId::from((name, pin)),
             integrity: pin.integrity.clone(),
         })
-        .ok_or_else(|| Problem::NotPinned { name: name.to_owned(), config: shared.config.clone() })
+        .ok_or_else(|| Problem::NotPinned { name: name.to_owned(), config: project.path.clone() })
 }
 
 /// The pinned release of the registry dependency `name`, which must satisfy
 /// `range`.
-fn within(name: &str, range: &Range, shared: &Shared) -> Result<Release, Problem> {
-    let key = pinned(name, shared)?;
+fn pin_in_range(name: &str, range: &Range, project: &ProjectConfig) -> Result<Release, Problem> {
+    let key = pinned(name, project)?;
     range
         .allows(&key.id.version)
         .then_some(key.clone())
@@ -344,34 +347,39 @@ fn uncached(key: &Release) -> Problem {
     Problem::NotCached(key.id.clone())
 }
 
-impl Seed {
+impl LibrarySource {
     /// Where the entry's library is, once the cache has answered.
-    fn located(self, held: &BTreeMap<Integrity, InCache>) -> Result<Folder, Problem> {
+    fn locate(
+        self,
+        cache_entries: &BTreeMap<Integrity, InCache>,
+    ) -> Result<LibraryDirectory, Problem> {
         match self {
-            Self::Folder(dir) => Ok(Folder { dir, origin: Origin::Path }),
-            Self::Registry(key) => in_cache(held.get(&key.integrity), key),
+            Self::Directory(dir) => Ok(LibraryDirectory { dir, origin: Origin::Path }),
+            Self::Registry(key) => in_cache(cache_entries.get(&key.integrity), key),
         }
     }
 }
 
 /// The cached folder of `key`, as the cache `found` says.
-fn in_cache(found: Option<&InCache>, key: Release) -> Result<Folder, Problem> {
+fn in_cache(found: Option<&InCache>, key: Release) -> Result<LibraryDirectory, Problem> {
     match found {
-        Some(InCache::Dir(dir)) => Ok(Folder { dir: dir.clone(), origin: Origin::Cache(key) }),
+        Some(InCache::Dir(dir)) => {
+            Ok(LibraryDirectory { dir: dir.clone(), origin: Origin::Cache(key) })
+        }
         Some(InCache::NoCache) => Err(Problem::NoCache),
         Some(InCache::Absent) | None => Err(uncached(&key)),
     }
 }
 
-impl Folder {
+impl LibraryDirectory {
     /// The library's package.json read: its name is the entry's, it has a
     /// manifest, and a path library says what it depends on.
-    fn described(
+    fn read_metadata(
         self,
         name: &str,
         files: &BTreeMap<PathBuf, File>,
-        shared: &Shared,
-    ) -> Result<Depends, Problem> {
+        project: &ProjectConfig,
+    ) -> Result<LibraryDependencies, Problem> {
         let path = self.dir.join("package.json");
         let file =
             files.get(&path).cloned().unwrap_or_else(|| File::Missing { path: path.clone() });
@@ -389,9 +397,12 @@ impl Folder {
             .ok_or_else(|| Problem::NoCustomElements { path: path.clone() })?;
         let dependencies = match self.origin {
             Origin::Cache(_) => Vec::new(),
-            Origin::Path => dependencies(&json, shared),
+            Origin::Path => dependencies(&json, project),
         };
-        Ok(Depends { located: Located { library: self.dir, custom_elements }, dependencies })
+        Ok(LibraryDependencies {
+            manifest: LibraryManifest { library: self.dir, custom_elements },
+            dependencies,
+        })
     }
 }
 
@@ -410,183 +421,193 @@ fn package_json(path: &Path, origin: &Origin, file: File) -> Result<serde_json::
 
 /// The packages the library needs at run time, `dependencies` and
 /// `peerDependencies`, each as its pinned release.
-fn dependencies(json: &serde_json::Value, shared: &Shared) -> Vec<Result<Release, Problem>> {
+fn dependencies(
+    json: &serde_json::Value,
+    project: &ProjectConfig,
+) -> Vec<Result<Release, Problem>> {
     ["dependencies", "peerDependencies"]
         .iter()
         .filter_map(|field| json.get(field)?.as_object())
         .flatten()
         .filter(|(_, range)| range.is_string())
-        .map(|(name, _)| pinned(name, shared))
+        .map(|(name, _)| pinned(name, project))
         .collect()
 }
 
-impl Depends {
+impl LibraryDependencies {
     /// The dependencies fetched, when the cache is known; the first one that
     /// is not is the problem.
-    fn checked(self, held: &BTreeMap<Integrity, InCache>) -> Result<Located, Problem> {
-        self.dependencies
-            .into_iter()
-            .try_for_each(|dependency| dependency.and_then(|key| fetched(&key, held)))?;
-        Ok(self.located)
+    fn checked(
+        self,
+        cache_entries: &BTreeMap<Integrity, InCache>,
+    ) -> Result<LibraryManifest, Problem> {
+        let check = |release| check_cached_dependency(&release, cache_entries);
+        self.dependencies.into_iter().try_for_each(|dependency| dependency.and_then(check))?;
+        Ok(self.manifest)
     }
 
     /// The pinned dependencies that are to be looked up in the cache.
-    fn needed(&self) -> impl Iterator<Item = &Release> {
+    fn pinned_dependencies(&self) -> impl Iterator<Item = &Release> {
         self.dependencies.iter().filter_map(|key| key.as_ref().ok())
     }
 }
 
-/// `release` is in the cache, as far as `held` knows: no cache at all is no
-/// reason to refuse a path library.
-fn fetched(key: &Release, held: &BTreeMap<Integrity, InCache>) -> Result<(), Problem> {
-    match held.get(&key.integrity) {
+/// A path library can use a missing cache directory. A known cache must contain this dependency.
+fn check_cached_dependency(
+    key: &Release,
+    cache_entries: &BTreeMap<Integrity, InCache>,
+) -> Result<(), Problem> {
+    match cache_entries.get(&key.integrity) {
         Some(InCache::Absent) => Err(uncached(key)),
         Some(InCache::Dir(_) | InCache::NoCache) | None => Ok(()),
     }
 }
 
-impl Pending<Seed> {
+impl LibraryJobs<LibrarySource> {
     /// The config file read: each entry's library, and the pin of a
     /// registry dependency within its range.
-    fn parsed(read: Read<Generate>) -> Result<Self, error::Error> {
+    fn from_config(read: Read<Generate>) -> Result<Self, error::Error> {
         let (Generate { config, print_features, .. }, files) = read.into_parts();
         let missing = || file::Error::Missing { path: config.clone() };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
         let (dir, file) = read_file(&path, &text)
             .map_err(|problems| error::Error::from(Error::Config { problems }))?;
-        let shared = Shared { config: path, dir, pins: file.pins };
-        let entries = file
+        let project = ProjectConfig { path, dir, pins: file.pins };
+        let entry_results = file
             .dependencies
             .into_iter()
-            .filter_map(|(name, dependency)| Some((name, dependency.into_library()?)))
-            .map(|(name, library)| seed_slot(name.to_string(), library, &shared, print_features));
-        let slots = together(entries).map_err(|problems| Error::Entries { problems })?;
-        Ok(Self { shared, slots })
+            .filter_map(|(name, entry)| Some((name.to_string(), entry.into_generation()?)))
+            .map(|(name, library)| library_entry(name, library, &project, print_features));
+        let entries = together(entry_results).map_err(|problems| Error::Entries { problems })?;
+        Ok(Self { project, entries })
     }
 
     /// The library folders of the entries, once the cache has answered.
-    fn located(cached: Cached<Self>) -> Pending<Folder> {
+    fn locate_libraries(cached: Cached<Self>) -> LibraryJobs<LibraryDirectory> {
         let (pending, found) = cached.into_parts();
-        let held: BTreeMap<Integrity, InCache> =
+        let cache_entries: BTreeMap<Integrity, InCache> =
             pending.cache_keys().into_iter().zip(found).collect();
-        let slots = pending
-            .slots
+        let entries = pending
+            .entries
             .into_iter()
-            .map(|slot| slot.then(|_, seed| seed.located(&held)))
+            .map(|entry| entry.then(|_, source| source.locate(&cache_entries)))
             .collect();
-        Pending { shared: pending.shared, slots }
+        LibraryJobs { project: pending.project, entries }
     }
 }
 
 /// The entry `name`: a path dependency's folder, or a registry
 /// dependency's pin; `print_features` asks for the `features` layout.
-fn seed_slot(
+fn library_entry(
     name: String,
-    library: crate::config::Library,
-    shared: &Shared,
+    library: crate::config::LibraryGeneration,
+    project: &ProjectConfig,
     print_features: bool,
-) -> Result<Slot<Seed>, Vec<Entry>> {
+) -> Result<LibraryEntry<LibrarySource>, Vec<Entry>> {
     let layout = library.settings.layout;
     if print_features && layout != Layout::Features {
         return Err(vec![Entry {
-            path: shared.config.clone(),
+            path: project.path.clone(),
             name,
             problem: Problem::PrintFeatures { layout: layout.name() },
         }]);
     }
     let state = match &library.source {
-        Source::Path(path) => Ok(Seed::Folder(shared.dir.join(path))),
-        Source::Registry(range) => within(&name, range, shared).map(Seed::Registry),
+        Source::Path(path) => Ok(LibrarySource::Directory(project.dir.join(path))),
+        Source::Registry(range) => pin_in_range(&name, range, project).map(LibrarySource::Registry),
     };
-    Ok(Slot { name, library, state })
+    Ok(LibraryEntry { name, library, state })
 }
 
-impl CacheKeys for Pending<Seed> {
+impl CacheKeys for LibraryJobs<LibrarySource> {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.slots
+        self.entries
             .iter()
-            .filter_map(|slot| match slot.state.as_ref() {
-                Ok(Seed::Registry(release)) => Some(release.integrity.clone()),
-                Ok(Seed::Folder(_)) | Err(_) => None,
+            .filter_map(|entry| match entry.state.as_ref() {
+                Ok(LibrarySource::Registry(release)) => Some(release.integrity.clone()),
+                Ok(LibrarySource::Directory(_)) | Err(_) => None,
             })
             .collect()
     }
 }
 
-impl Paths for Pending<Folder> {
+impl Paths for LibraryJobs<LibraryDirectory> {
     fn paths(&self) -> Vec<PathBuf> {
-        self.slots
+        self.entries
             .iter()
-            .filter_map(|slot| slot.state.as_ref().ok())
+            .filter_map(|entry| entry.state.as_ref().ok())
             .map(|folder| folder.dir.join("package.json"))
             .collect()
     }
 }
 
-impl Pending<Folder> {
+impl LibraryJobs<LibraryDirectory> {
     /// The package.json files read: what each library says it is.
-    fn described(read: Read<Self>) -> Pending<Depends> {
+    fn read_metadata(read: Read<Self>) -> LibraryJobs<LibraryDependencies> {
         let (pending, files) = read.into_parts();
         let found: BTreeMap<PathBuf, File> = pending.paths().into_iter().zip(files).collect();
-        let shared = &pending.shared;
-        let slots = pending
-            .slots
+        let project = &pending.project;
+        let entries = pending
+            .entries
             .into_iter()
-            .map(|slot| slot.then(|name, folder| folder.described(name, &found, shared)))
+            .map(|entry| entry.then(|name, folder| folder.read_metadata(name, &found, project)))
             .collect();
-        Pending { shared: pending.shared, slots }
+        LibraryJobs { project: pending.project, entries }
     }
 }
 
-impl CacheKeys for Pending<Depends> {
+impl CacheKeys for LibraryJobs<LibraryDependencies> {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.slots
+        self.entries
             .iter()
-            .filter_map(|slot| slot.state.as_ref().ok())
-            .flat_map(Depends::needed)
+            .filter_map(|entry| entry.state.as_ref().ok())
+            .flat_map(LibraryDependencies::pinned_dependencies)
             .map(|release| release.integrity.clone())
             .collect()
     }
 }
 
-impl Pending<Depends> {
+impl LibraryJobs<LibraryDependencies> {
     /// The jobs, or every problem of every entry.
-    fn finished(cached: Cached<Self>) -> Result<Vec<Library>, Error> {
+    fn into_jobs(cached: Cached<Self>) -> Result<Vec<GenerationJob>, Error> {
         let (pending, found) = cached.into_parts();
-        let held: BTreeMap<Integrity, InCache> =
+        let cache_entries: BTreeMap<Integrity, InCache> =
             pending.cache_keys().into_iter().zip(found).collect();
-        let Pending { shared, slots } = pending;
-        together(slots.into_iter().map(|slot| slot.job(&shared, &held)))
+        let LibraryJobs { project, entries } = pending;
+        together(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
             .map_err(|problems| Error::Entries { problems })
     }
 }
 
-impl Slot<Depends> {
+impl LibraryEntry<LibraryDependencies> {
     /// The job of the entry once its package and output have been checked.
     fn job(
         self,
-        shared: &Shared,
-        held: &BTreeMap<Integrity, InCache>,
-    ) -> Result<Library, Vec<Entry>> {
+        project: &ProjectConfig,
+        cache_entries: &BTreeMap<Integrity, InCache>,
+    ) -> Result<GenerationJob, Vec<Entry>> {
         let Self { name, library, state } = self;
-        let output = shared.dir.join(&library.settings.output);
-        let placed = |located| match misplaced(&output, library.settings.layout) {
-            Some(misplaced) => Err(misplaced),
-            None => Ok(located),
+        let output = project.dir.join(&library.settings.output);
+        let placed = |manifest| match layout_problem(&output, library.settings.layout) {
+            Some(layout_problem) => Err(layout_problem),
+            None => Ok(manifest),
         };
-        let located = state.and_then(|depends| depends.checked(held)).and_then(placed).map_err(
-            |problem| vec![Entry { path: shared.config.clone(), name: name.clone(), problem }],
-        )?;
-        Ok(Library {
+        let entry_error =
+            |problem| vec![Entry { path: project.path.clone(), name: name.clone(), problem }];
+        let manifest = state
+            .and_then(|dependencies| dependencies.checked(cache_entries))
+            .and_then(placed)
+            .map_err(entry_error)?;
+        Ok(GenerationJob {
             name,
-            dir: located.library,
-            custom_elements: located.custom_elements,
+            dir: manifest.library,
+            custom_elements: manifest.custom_elements,
             settings: CodegenSettings {
                 output,
-                types: library.settings.types.map(|types| shared.dir.join(types)),
+                types: library.settings.types.map(|types| project.dir.join(types)),
                 ..library.settings
             },
-            pins: shared.pins.clone(),
+            pins: project.pins.clone(),
         })
     }
 }
@@ -597,18 +618,18 @@ use crate::{command::Command, report::Report};
 /// A command that plans the jobs and reports each one as its `Debug` text, so
 /// a test sees the jobs through the whole run.
 #[cfg(test)]
-struct Peek(Generate);
+struct ListJobs(Generate);
 
 #[cfg(test)]
-impl Command for Peek {
+impl Command for ListJobs {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        self.0.libraries(project).map(listed).report()
+        self.0.generation_jobs(project).map(listed).report()
     }
 }
 
 /// `jobs` as a report that says one line per job.
 #[cfg(test)]
-fn listed(jobs: Vec<Library>) -> Report {
+fn listed(jobs: Vec<GenerationJob>) -> Report {
     Report { lines: jobs.into_iter().map(|job| format!("{job:?}")).collect(), ..Report::default() }
 }
 
@@ -616,10 +637,12 @@ fn listed(jobs: Vec<Library>) -> Report {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         codegen::{Backend, Diagnostic, Loader},
         event::Verbosity,
-        exchange::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Request, Responses},
+        exchange::{
+            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Request, Responses,
+        },
         package_name::PackageName,
         pin::Pin,
         report::{ExitStatus, Format},
@@ -655,7 +678,7 @@ mod tests {
 
     /// What an entry that cannot be used says: the lines of its cause chain,
     /// and the help of the last cause.
-    type Said = (Vec<String>, Option<String>);
+    type DiagnosticDetails = (Vec<String>, Option<String>);
 
     /// The job of the entry `name` whose library is `library`, with the pin of lit.
     fn job(
@@ -663,12 +686,12 @@ mod tests {
         library: &str,
         manifest: &str,
         output: &str,
-    ) -> Result<Library, Box<dyn core::error::Error>> {
+    ) -> Result<GenerationJob, Box<dyn core::error::Error>> {
         let pin = Pin {
             version: Version::parse("3.3.1")?,
             integrity: "sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?,
         };
-        Ok(Library {
+        Ok(GenerationJob {
             name: name.into(),
             dir: library.into(),
             custom_elements: manifest.into(),
@@ -687,7 +710,7 @@ mod tests {
         })
     }
 
-    fn lit() -> Result<Integrity, Box<dyn core::error::Error>> {
+    fn lit_integrity() -> Result<Integrity, Box<dyn core::error::Error>> {
         Ok("sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?)
     }
 
@@ -709,9 +732,9 @@ mod tests {
 
     fn cache_holds(
         responses: Responses,
-        held: InCache,
+        cache_entries: InCache,
     ) -> Result<Responses, Box<dyn core::error::Error>> {
-        Ok(Responses { cached: [(lit()?, held)].into(), ..responses })
+        Ok(Responses { cached: [(lit_integrity()?, cache_entries)].into(), ..responses })
     }
 
     const REGISTRY: &str = "[dependencies]
@@ -732,26 +755,26 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
 
     /// The jobs of the run, one `Debug` text each.
     fn jobs(responses: &Responses) -> Result<Vec<String>, Box<dyn core::error::Error>> {
-        let round = run(Peek(flags(false)), responses, Verbosity::Normal);
-        Ok(reported(round).ok_or("not done")?.lines)
+        let round = run(ListJobs(flags(false)), responses, Verbosity::Normal);
+        Ok(round_report(round).ok_or("not done")?.lines)
     }
 
     /// What the run says of each entry that cannot be used.
     fn problems(
         responses: &Responses,
         print_features: bool,
-    ) -> Result<Vec<Said>, Box<dyn core::error::Error>> {
-        let round = run(Peek(flags(print_features)), responses, Verbosity::Normal);
-        let error = failed(round).ok_or("did not fail")?;
+    ) -> Result<Vec<DiagnosticDetails>, Box<dyn core::error::Error>> {
+        let round = run(ListJobs(flags(print_features)), responses, Verbosity::Normal);
+        let error = round_error(round).ok_or("did not fail")?;
         let top: &dyn miette::Diagnostic = &error;
         let related = core::iter::successors(Some(top), |d| d.diagnostic_source())
             .filter_map(miette::Diagnostic::related)
             .flatten();
-        Ok(related.map(told).collect())
+        Ok(related.map(diagnostic_details).collect())
     }
 
     /// What `entry` says: the lines of its cause chain, and the help of the last cause.
-    fn told(entry: &dyn miette::Diagnostic) -> Said {
+    fn diagnostic_details(entry: &dyn miette::Diagnostic) -> DiagnosticDetails {
         let head: &dyn core::error::Error = entry;
         let lines =
             core::iter::successors(Some(head), |e| e.source()).map(ToString::to_string).collect();
@@ -761,7 +784,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     /// An entry that cannot be used, for the cause `lines`.
-    fn said(entry: &str, causes: &[&str], help: Option<&str>) -> Said {
+    fn expected_diagnostic(entry: &str, causes: &[&str], help: Option<&str>) -> DiagnosticDetails {
         let head = format!("cannot use the entry {entry} of app/sofi.toml");
         let lines = [head].into_iter().chain(causes.iter().map(|&cause| cause.to_owned()));
         (lines.collect(), help.map(str::to_owned))
@@ -769,14 +792,14 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
 
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
-        let round = run(Peek(flags(false)), &Responses::default(), Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Read("app/sofi.toml".into()), 0)));
+        let round = run(ListJobs(flags(false)), &Responses::default(), Verbosity::Normal);
+        assert_eq!(pending_request(round), Some((Request::Read("app/sofi.toml".into()), 0)));
     }
 
     #[test]
     fn a_registry_dependency_asks_the_cache_for_its_pin_next() -> Fallible {
-        let round = run(Peek(flags(false)), &responses(REGISTRY, &[]), Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Cached(lit()?), 0)));
+        let round = run(ListJobs(flags(false)), &responses(REGISTRY, &[]), Verbosity::Normal);
+        assert_eq!(pending_request(round), Some((Request::Cached(lit_integrity()?), 0)));
         Ok(())
     }
 
@@ -785,14 +808,14 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         let answers = responses(REGISTRY, &[("/cache/lit/3.3.1/package.json", LIT_JSON)]);
         let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
 
-        let lit = job("lit", LIT_DIR, "./cem.json", "app/lit.rs")?;
-        let expected = Library {
+        let lit_job = job("lit", LIT_DIR, "./cem.json", "app/lit.rs")?;
+        let expected = GenerationJob {
             settings: CodegenSettings {
                 backend: Backend::Maud,
                 loader: Loader::Bundle,
-                ..lit.settings
+                ..lit_job.settings
             },
-            ..lit
+            ..lit_job
         };
         assert_eq!(jobs(&answers)?, [format!("{expected:?}")]);
         Ok(())
@@ -812,31 +835,31 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         responses(PATH, &[("app/a/package.json", A_JSON)]),
         InCache::Absent,
         false,
-        said("a", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"))
+        expected_diagnostic("a", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"))
     )]
     #[case::pin_unfetched(
         responses(REGISTRY, &[]),
         InCache::Absent,
         false,
-        said("lit", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"))
+        expected_diagnostic("lit", &["lit@3.3.1 is not in the cache"], Some("run sofi fetch"))
     )]
     #[case::no_cache_for_registry(
         responses(REGISTRY, &[]),
         InCache::NoCache,
         false,
-        said("lit", &["there is no cache directory"], Some("set XDG_CACHE_HOME or HOME"))
+        expected_diagnostic("lit", &["there is no cache directory"], Some("set XDG_CACHE_HOME or HOME"))
     )]
     #[case::other_package(
         responses(PATH, &[("app/a/package.json", r#"{ "name": "b", "customElements": "./c.json" }"#)]),
         InCache::Absent,
         false,
-        said("a", &["app/a/package.json names b, not a"], None)
+        expected_diagnostic("a", &["app/a/package.json names b, not a"], None)
     )]
     #[case::pin_outside_range(
         responses(&REGISTRY.replace("^3", "^4"), &[]),
         InCache::Absent,
         false,
-        said("lit", &["the pin 3.3.1 does not satisfy ^4"], Some("run sofi update"))
+        expected_diagnostic("lit", &["the pin 3.3.1 does not satisfy ^4"], Some("run sofi update"))
     )]
     #[case::no_pin(
         responses(
@@ -845,21 +868,21 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         ),
         InCache::Absent,
         false,
-        said("lit", &["lit has no pin in [pins]"], Some("run sofi update"))
+        expected_diagnostic("lit", &["lit has no pin in [pins]"], Some("run sofi update"))
     )]
     #[case::print_features_needs_features_layout(
         responses(PATH, &[]),
         InCache::Dir(LIT_DIR.into()),
         true,
-        said("a", &["print-features needs the features layout, not file"], None)
+        expected_diagnostic("a", &["print-features needs the features layout, not file"], None)
     )]
     fn an_entry_that_cannot_be_used_is_a_problem_with_its_help(
         #[case] answers: Responses,
-        #[case] held: InCache,
+        #[case] cache_entries: InCache,
         #[case] print_features: bool,
-        #[case] expected: Said,
+        #[case] expected: DiagnosticDetails,
     ) -> Fallible {
-        assert_eq!(problems(&cache_holds(answers, held)?, print_features)?, [expected]);
+        assert_eq!(problems(&cache_holds(answers, cache_entries)?, print_features)?, [expected]);
         Ok(())
     }
 
@@ -874,8 +897,16 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         assert_eq!(
             problems(&responses(&config, &[]), true)?,
             [
-                said("a", &["print-features needs the features layout, not file"], None),
-                said("b", &["print-features needs the features layout, not modules"], None),
+                expected_diagnostic(
+                    "a",
+                    &["print-features needs the features layout, not file"],
+                    None
+                ),
+                expected_diagnostic(
+                    "b",
+                    &["print-features needs the features layout, not modules"],
+                    None
+                ),
             ]
         );
         Ok(())
@@ -902,7 +933,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             ..Responses::default()
         };
 
-        let missing = said(
+        let missing = expected_diagnostic(
             "a",
             &["cannot read app/a/package.json", "No such file or directory (os error 2)"],
             None,
@@ -912,15 +943,19 @@ b = { path = "b", output = "b", layout = "modules" }"#;
     }
 
     /// The one job of `PATH`.
-    fn path_job() -> Result<Library, Box<dyn core::error::Error>> {
+    fn path_job() -> Result<GenerationJob, Box<dyn core::error::Error>> {
         let a = job("a", "app/a", "./dist/cem.json", "app/out")?;
-        Ok(Library { settings: CodegenSettings { types: Some("app/t".into()), ..a.settings }, ..a })
+        Ok(GenerationJob {
+            settings: CodegenSettings { types: Some("app/t".into()), ..a.settings },
+            ..a
+        })
     }
 
     /// The generator asked for the job of `PATH`.
     fn requested_jobs() -> Result<CodegenRequest, Box<dyn core::error::Error>> {
-        let (config, editor, format) = ("app/sofi.toml".into(), Editor::default(), Format::Text);
-        Ok(CodegenRequest { config, jobs: vec![path_job()?], editor, format })
+        let (config, custom_data, format) =
+            ("app/sofi.toml".into(), CustomDataOutputs::default(), Format::Text);
+        Ok(CodegenRequest { config, jobs: vec![path_job()?], custom_data, format })
     }
 
     /// The answers of a project of `PATH` whose generator says `response` to `request`.
@@ -934,14 +969,15 @@ b = { path = "b", output = "b", layout = "modules" }"#;
     }
 
     /// The report of `sofi gen` with `flags` once the generator says `changes` of the one job.
-    fn ran_with(
+    fn generation_report(
         flags: Generate,
         changes: CodegenChanges,
     ) -> Result<Report, Box<dyn core::error::Error>> {
-        let response = Ok(CodegenResponse { jobs: vec![Ok(changes)], editor: Ok(Vec::new()) });
+        let response =
+            Ok(CodegenResponse { jobs: vec![Ok(changes)], custom_data_files: Ok(Vec::new()) });
         let request = CodegenRequest { format: flags.format, ..requested_jobs()? };
         let answers = generated(request, response)?;
-        Ok(reported(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?)
+        Ok(round_report(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?)
     }
 
     fn a_write() -> CodegenChanges {
@@ -991,14 +1027,17 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let answers = cache_holds(answers, InCache::Dir(LIT_DIR.into()))?;
 
         let round = run(flags(false), &answers, Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Generate(Box::new(requested_jobs()?)), 0)));
+        assert_eq!(
+            pending_request(round),
+            Some((Request::Generate(Box::new(requested_jobs()?)), 0))
+        );
         Ok(())
     }
 
     #[test]
     fn a_run_writes_the_files_removes_the_stale_ones_and_tells_what_was_kept() -> Fallible {
         let changes = all([a_write(), a_remove(), a_keep()]);
-        let report = ran_with(flags(false), changes)?;
+        let report = generation_report(flags(false), changes)?;
 
         assert_eq!(report.files.keys().collect::<Vec<_>>(), [&PathBuf::from("app/out/a.rs")]);
         assert_eq!(report.removed, [PathBuf::from("app/out/b.rs")]);
@@ -1048,13 +1087,13 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         &[r#"{"kind":"keep","path":"app/out/k.rs"}"#],
         ExitStatus::Success
     )]
-    fn the_changes_are_told_and_a_check_writes_nothing(
+    fn check_reports_changes_without_writing_files(
         #[case] flags: Generate,
         #[case] changes: CodegenChanges,
-        #[case] told: &[&str],
+        #[case] expected_lines: &[&str],
         #[case] status: ExitStatus,
     ) -> Fallible {
-        let report = ran_with(flags, changes)?;
+        let report = generation_report(flags, changes)?;
 
         assert_eq!(
             (
@@ -1062,7 +1101,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
                 report.status,
                 report.files.is_empty() && report.removed.is_empty()
             ),
-            (told.iter().map(ToString::to_string).collect(), status, true)
+            (expected_lines.iter().map(ToString::to_string).collect(), status, true)
         );
         Ok(())
     }
@@ -1071,7 +1110,8 @@ b = { path = "b", output = "b", layout = "modules" }"#;
     fn jobs_that_cannot_run_are_the_lines_of_their_problems() -> Fallible {
         let response = Err(vec!["the entries a and b both write x".into()]);
         let answers = generated(requested_jobs()?, response)?;
-        let report = reported(run(flags(false), &answers, Verbosity::Normal)).ok_or("not done")?;
+        let report =
+            round_report(run(flags(false), &answers, Verbosity::Normal)).ok_or("not done")?;
 
         assert_eq!(report.stderr, ["the entries a and b both write x"]);
         assert_eq!((report.files.len(), report.status), (0, ExitStatus::Error));
@@ -1080,14 +1120,14 @@ b = { path = "b", output = "b", layout = "modules" }"#;
 
     #[test]
     fn editor_files_are_written_with_the_files_of_the_jobs() -> Fallible {
-        let editor = Editor { vscode: Some("app/html.json".into()), css: None };
+        let custom_data = CustomDataOutputs { html: Some("app/html.json".into()), css: None };
         let response = Ok(CodegenResponse {
             jobs: vec![Ok(CodegenChanges::default())],
-            editor: Ok(vec![("app/html.json".into(), "{}\n".into())]),
+            custom_data_files: Ok(vec![("app/html.json".into(), "{}\n".into())]),
         });
-        let answers = generated(CodegenRequest { editor, ..requested_jobs()? }, response)?;
+        let answers = generated(CodegenRequest { custom_data, ..requested_jobs()? }, response)?;
         let flags = Generate { vscode_data: Some("app/html.json".into()), ..flags(false) };
-        let report = reported(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?;
+        let report = round_report(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?;
 
         let written = report.files.get(&PathBuf::from("app/html.json"));
         assert_eq!(written, Some(&(b"{}\n".to_vec(), None)));

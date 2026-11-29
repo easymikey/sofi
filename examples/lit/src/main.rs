@@ -13,9 +13,9 @@ use ui::{
 
 async fn page() -> Markup {
     // the typed event name, so a rename in the manifest breaks the build here
-    let change = MyCounterEvent::CounterChange.as_str();
-    let log = format!(
-        "document.getElementById('clicks').addEventListener('{change}', (event) => \
+    let change_event = MyCounterEvent::CounterChange.as_str();
+    let counter_script = format!(
+        "document.getElementById('clicks').addEventListener('{change_event}', (event) => \
          document.getElementById('log').textContent = `count is ${{event.detail.count}}`);"
     );
     html! {
@@ -40,7 +40,7 @@ async fn page() -> Markup {
                     .closable(true)
                     .style(MyCardStyle::new().padding("2rem"))
                     .children(html! { "Padding comes from a typed custom property." }))
-                script { (PreEscaped(log)) }
+                script { (PreEscaped(counter_script)) }
             }
         }
     }

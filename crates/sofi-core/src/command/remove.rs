@@ -5,15 +5,13 @@ use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, Libraries, Sought, add, prune::pruned_line},
-    config::{Config, Problem, Section, SofiTomlMut},
+    command::{Command, PathLibraries, ProjectRoots, add, prune::pruned_line},
+    config::{Config, ConfigDocument, Problem, Section},
     error, file,
     package_name::PackageName,
-    pin::{Pin, Pins},
-    plan::{
-        Plan, Project, Unsearched,
-        answer::{Read, Resolved},
-    },
+    pin::Pins,
+    plan::{Plan, Project, answer::Read},
+    range::Version,
     report::{Format, Report},
 };
 
@@ -34,14 +32,35 @@ impl Command for Remove {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let format = self.format;
         project
-            .ready(self) //                                           pure:   the flags
-            .read() //                                                effect: sofi.toml
-            .try_map(Removal::of) //                                  pure:   text -> Removal, with the config left
-            .read() //                                                effect: the package.json of every path library left
-            .try_map(Sought::rooted) //                               pure:   every requirement the search starts from
-            .try_resolve() //                                         effect: packuments of the entries left; a failure of the search is kept
-            .map(move |search| pruned(search, format))
-            .report() //                                              pure:   the report as it is
+            .ready(self) //                                      pure:   the flags
+            .read() //                                           effect: sofi.toml
+            .try_map(Removal::of) //                             pure:   text -> Removal, with the config left
+            .and_then(move |(removal, roots), plan| {
+                plan.map(|()| roots)
+                    .read()
+                    .try_map(ProjectRoots::with_library_requirements)
+                    .attempt()
+                    .and_then(move |roots, plan| match roots {
+                        Ok(roots) => plan
+                            .map(|()| roots)
+                            .try_resolve()
+                            .map(|search| {
+                                let pins = search
+                                    .map(|resolved| Pins::from(&resolved.into_parts().1))
+                                    .map_err(|(_, error)| PruneWarning::Cause(error.to_string()));
+                                removal.report(pins, format)
+                            })
+                            .report(),
+                        Err(error) => {
+                            use core::error::Error as _;
+                            let cause = error
+                                .source()
+                                .map_or_else(|| error.to_string(), ToString::to_string);
+                            plan.map(|()| removal.report(Err(PruneWarning::Cause(cause)), format))
+                                .report()
+                        }
+                    })
+            })
     }
 
     fn format(&self) -> Format {
@@ -54,14 +73,14 @@ impl Command for Remove {
 pub enum Error {
     /// The config file has entries, and not this one.
     #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(help("the entries are {}", .known.join(", ")))]
+    #[diagnostic(help("the entries are {}", .entry_names.join(", ")))]
     NotAnEntry {
         /// The name asked for.
         name: String,
         /// The config file.
         path: PathBuf,
         /// The entries there are.
-        known: Vec<String>,
+        entry_names: Vec<String>,
     },
     /// The config file has no entry at all.
     #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
@@ -74,53 +93,64 @@ pub enum Error {
     },
 }
 
+fn require_entry(name: &str, path: &Path, entry_names: Vec<String>) -> Result<(), Error> {
+    match (entry_names.is_empty(), entry_names.iter().any(|entry| entry == name)) {
+        (_, true) => Ok(()),
+        (true, false) => Err(Error::NoEntries { name: name.into(), path: path.into() }),
+        (false, false) => {
+            Err(Error::NotAnEntry { name: name.into(), path: path.into(), entry_names })
+        }
+    }
+}
+
 /// The config without the entry, its pins as they were.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Removal {
     path: PathBuf,
-    doc: SofiTomlMut,
-    stored: Pins,
+    doc: ConfigDocument,
+    stored_pins: Pins,
     /// The output file of the removed entry.
     output: Option<String>,
     /// What is wrong with the entries that are left: the pins stay.
-    unread: Vec<Problem>,
+    config_problems: Vec<Problem>,
 }
 
 impl Removal {
     /// The file read: the entry must be in it. The entries that are left are
-    /// the search's; none when `unread` is not empty.
-    fn of(read: Read<Remove>) -> Result<Sought<Self>, error::Error> {
-        let (Remove { config: asked, name, .. }, files, registries) = read.into_registered();
+    /// the search's; none when `config_problems` is not empty.
+    fn of(read: Read<Remove>) -> Result<(Self, ProjectRoots<()>), error::Error> {
+        let (Remove { config: asked, name, .. }, files, registries) =
+            read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
-        let known = doc.names();
-        let absent = match (known.contains(&name), known.as_slice()) {
-            (true, _) => None,
-            (false, []) => Some(Error::NoEntries { name: name.clone(), path: path.clone() }),
-            (false, _) => Some(Error::NotAnEntry { name: name.clone(), path: path.clone(), known }),
-        };
-        absent.map(|error| Err(error::Error::from(error))).unwrap_or(Ok(()))?;
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
+        require_entry(&name, &path, doc.names())?;
         let output = doc.output_of(&name);
-        let stored = doc.pins();
-        let doc = doc.without_dependency(&name).map_err(add::whole_file)?;
+        let stored_pins = doc.pins();
+        let doc = doc.without_dependency(&name).map_err(add::config_file_error)?;
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let (config, libraries, unread) = match Config::read(&path, &doc.text(), registries.clone())
-        {
-            Ok(rest) => (rest, Libraries::of(&doc)?, Vec::new()),
-            Err(problems) => (Config::empty(dir, registries), Libraries::default(), problems),
+        let remaining_config = Config::read(&path, &doc.text(), registries.clone());
+        let (config, libraries, config_problems) = match remaining_config {
+            Ok(rest) => (rest, PathLibraries::from_config(&doc)?, Vec::new()),
+            Err(problems) => (Config::empty(dir, registries), PathLibraries::default(), problems),
         };
-        Ok(Sought::new(config, libraries, Self { path, doc, stored, output, unread }))
+        Ok((
+            Self { path, doc, stored_pins, output, config_problems },
+            ProjectRoots::new(config, libraries, ()),
+        ))
     }
 
-    /// The config to write when the search found `found`, or why the pins stay.
-    fn pruned(self, found: Result<Pins, Unsearched>, format: Format) -> Report {
-        let Self { path, doc, stored, output, unread } = self;
-        let ((doc, lines), warnings) = match (unread.is_empty(), found) {
-            (true, Ok(found)) => (dropped(doc, &stored, found, format), Vec::new()),
-            (true, Err(error)) => ((doc, Vec::new()), vec![Unpruned::Search(error)]),
-            (false, _) => ((doc, Vec::new()), unread.into_iter().map(Unpruned::Entry).collect()),
+    /// The config edit and report lines after resolving the remaining dependencies.
+    fn report(self, resolved_pins: Result<Pins, PruneWarning>, format: Format) -> Report {
+        let Self { path, doc, stored_pins, output, config_problems } = self;
+        let entry_warnings =
+            config_problems.into_iter().map(PruneWarning::Entry).collect::<Vec<_>>();
+        let pruned = resolved_pins.and_then(|found| prune_unused_pins(&stored_pins, found, format));
+        let (doc, lines, warnings) = match (entry_warnings.is_empty(), pruned) {
+            (true, Ok((retained, lines))) => (doc.with_pins(&retained), lines, Vec::new()),
+            (true, Err(warning)) => (doc, Vec::new(), vec![warning]),
+            (false, _) => (doc, Vec::new(), entry_warnings),
         };
         let warnings = warnings.iter().flat_map(|warning| warning.lines(format)).collect();
         let (stdout, stderr) = match format {
@@ -129,6 +159,7 @@ impl Removal {
         };
         let unused = output.as_deref().and_then(|file| UnusedOutput { path: file }.line(format));
         Report {
+            config_path: Some(path.clone()),
             files: BTreeMap::from([(path, (doc.text().into_bytes(), None))]),
             lines: lines.into_iter().chain(stdout).chain(unused).collect(),
             stderr,
@@ -137,41 +168,46 @@ impl Removal {
     }
 }
 
-/// `doc` with the pins `found`, each with its stored integrity when the
-/// version is the same, and a line for each pin that is gone.
-fn dropped(
-    doc: SofiTomlMut,
+fn prune_unused_pins(
     stored: &Pins,
-    found: Pins,
+    resolved: Pins,
     format: Format,
-) -> (SofiTomlMut, Vec<String>) {
-    let keep = |(name, pin): (PackageName, Pin)| {
-        let was = stored.get(&name).filter(|was| was.version == pin.version);
-        (name, was.cloned().unwrap_or(pin))
-    };
-    let pins: Pins = found.into_iter().map(keep).collect();
+) -> Result<(Pins, Vec<String>), PruneWarning> {
+    let retained = resolved
+        .into_iter()
+        .map(|(name, pin)| match stored.get(&name) {
+            Some(kept) if kept.version == pin.version => Ok((name, kept.clone())),
+            _ => Err(PruneWarning::UnpinnedVersion(name, pin.version)),
+        })
+        .collect::<Result<Pins, _>>()?;
     let lines = stored
         .iter()
-        .filter(|(name, _)| pins.get(*name).is_none())
+        .filter(|(name, _)| retained.get(*name).is_none())
         .map(|pin| pruned_line(format, pin))
         .collect();
-    (doc.with_pins(&pins), lines)
+    Ok((retained, lines))
 }
 
 /// Why the pins stay as they were: a warning, as the run did not fail.
 #[derive(Debug)]
-enum Unpruned {
-    /// No version of a package fits, or a registry did not answer.
-    Search(Unsearched),
+enum PruneWarning {
+    /// A remaining library could not be read or its dependencies resolved.
+    Cause(String),
+    /// The remaining tree needs a release that is absent from the stored pins.
+    UnpinnedVersion(PackageName, Version),
     /// An entry of the config file is broken; `sofi update` fails on it too.
     Entry(Problem),
 }
 
-impl Unpruned {
+impl PruneWarning {
     fn lines(&self, format: Format) -> Vec<String> {
         let message = "cannot prune the pins";
         let (cause, help) = match self {
-            Self::Search(error) => (error.to_string(), "run sofi update"),
+            Self::Cause(cause) => (cause.clone(), "run sofi update"),
+            Self::UnpinnedVersion(name, version) => (
+                format!("the remaining dependencies need {name}@{version}, which is not pinned"),
+                "run sofi update",
+            ),
             Self::Entry(problem) => (problem.to_string(), "fix the entry, then run sofi update"),
         };
         match format {
@@ -208,28 +244,13 @@ impl UnusedOutput<'_> {
     }
 }
 
-/// The pins the search no longer found are dropped; a search that
-/// failed drops none.
-fn pruned(
-    search: Result<Resolved<Sought<Removal>>, (Sought<Removal>, Unsearched)>,
-    format: Format,
-) -> Report {
-    match search {
-        Ok(resolved) => {
-            let (sought, resolution) = resolved.into_parts();
-            sought.carried.pruned(Ok(Pins::from(&resolution)), format)
-        }
-        Err((sought, error)) => sought.carried.pruned(Err(error), format),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
 
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -298,24 +319,24 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     use core::str::from_utf8;
 
-    fn shown(report: &Report) -> String {
+    fn report_snapshot(report: &Report) -> String {
         let files = report
             .files
             .iter()
-            .map(|(p, (b, m))| format!("{p:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
     }
 
-    fn done(command: Remove, responses: &Responses) -> Option<Report> {
-        reported(run(command, responses, Verbosity::Normal))
+    fn removal_report(command: Remove, responses: &Responses) -> Option<Report> {
+        round_report(run(command, responses, Verbosity::Normal))
     }
 
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(remove("kit"), &Responses::default(), Verbosity::Verbose);
-        assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 1)));
+        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 1)));
     }
 
     #[rstest]
@@ -343,20 +364,42 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] lit: Option<&str>,
         #[case] name: &str,
     ) -> Fallible {
-        let report = done(remove(entry), &responses(config, lit)?).ok_or("not done")?;
+        let report = removal_report(remove(entry), &responses(config, lit)?).ok_or("not done")?;
 
-        insta::assert_snapshot!(name, shown(&report));
+        insta::assert_snapshot!(name, report_snapshot(&report));
         Ok(())
     }
 
     #[test]
     fn a_pin_only_a_path_library_needs_stays() -> Fallible {
-        let report = done(remove("kit"), &responses(LIBRARY, Some(LIT))?).ok_or("not done")?;
+        let report =
+            removal_report(remove("kit"), &responses(LIBRARY, Some(LIT))?).ok_or("not done")?;
 
         assert_eq!(
             report.lines,
             ["- kit 1.0.0", "kit.rs is no longer generated; delete it if unused"]
         );
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::hand_edited_range(CONFIG.replace("^3", "^2"), LIT_2)]
+    #[case::missing_pin(CONFIG.replace("lit = { version = \"3.0.0\"", "old = { version = \"3.0.0\""), LIT)]
+    fn removing_keeps_all_pins_and_warns_when_the_remaining_pins_cannot_satisfy_the_tree(
+        #[case] config: String,
+        #[case] registry: &str,
+    ) -> Fallible {
+        let command = Remove { format: Format::Json, ..remove("kit") };
+        let report =
+            removal_report(command, &responses(&config, Some(registry))?).ok_or("not done")?;
+
+        let (written, _) = report.files.get(Path::new("sofi.toml")).ok_or("no config edit")?;
+        let expected = config.replace("kit = { version = \"^1\", output = \"kit.rs\" }\n", "");
+        assert_eq!(from_utf8(written)?, expected);
+        assert_eq!(report.lines, [r#"{"kind":"unused_output","path":"kit.rs"}"#]);
+        let warning: serde_json::Value = serde_json::from_str(&report.stderr.join("\n"))?;
+        assert_eq!(warning["kind"], "warning");
+        assert_eq!(warning["help"], "run sofi update");
         Ok(())
     }
 
@@ -369,7 +412,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
             Error::NotAnEntry {
             name: "nope".to_owned(),
             path: "sofi.toml".into(),
-            known: vec!["kit".to_owned(), "lit".to_owned()],
+            entry_names: vec!["kit".to_owned(), "lit".to_owned()],
             },
             "the entries are kit, lit"
         )
@@ -388,7 +431,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     ) -> Fallible {
         let round = run(remove(entry), &responses(config, None)?, Verbosity::Normal);
 
-        let error = failed(round).ok_or("did not fail")?;
+        let error = round_error(round).ok_or("did not fail")?;
 
         let head: &dyn core::error::Error = &error;
         let links = core::iter::successors(Some(head), |e| e.source());

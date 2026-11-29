@@ -1,19 +1,22 @@
 use sofi::{
-    __private::{Linter, MarkupError, Syntax},
+    __private::{Linter, MarkupFinding, Syntax},
     html::Elements,
 };
 
 const MANIFEST: &str = "fixtures/button.json";
 
-/// Errors in `source` against the button fixture.
-fn errors(source: &str, syntax: Syntax) -> Vec<MarkupError> {
+/// Findings in `source` against the button fixture.
+fn findings(source: &str, syntax: Syntax) -> Vec<MarkupFinding> {
     let generated = Elements::new(MANIFEST).generate().expect("the button fixture generates");
     Linter::new(&generated).check(source, syntax)
 }
 
-/// `line: message` for every error.
+/// `line: message` for every finding.
 fn lines(source: &str, syntax: Syntax) -> Vec<String> {
-    errors(source, syntax).iter().map(|error| format!("{}: {error}", error.line())).collect()
+    findings(source, syntax)
+        .iter()
+        .map(|finding| format!("{}: {finding}", finding.line()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -22,7 +25,7 @@ mod tests {
     use crate::support::parsed;
 
     #[test]
-    fn html_errors() {
+    fn html_findings() {
         assert_eq!(
             lines(include_str!("fixtures/lint/page.html"), Syntax::Html),
             [
@@ -35,7 +38,7 @@ mod tests {
     }
 
     #[test]
-    fn maud_errors() {
+    fn maud_findings() {
         assert_eq!(
             lines(include_str!("fixtures/lint/page.rs"), Syntax::Maud),
             [
@@ -50,17 +53,17 @@ mod tests {
     #[test]
     fn html_check_is_empty_for_good_markup() {
         assert_eq!(
-            errors(r#"<sl-button variant="danger" slot="x"></sl-button>"#, Syntax::Html),
+            findings(r#"<sl-button variant="danger" slot="x"></sl-button>"#, Syntax::Html),
             []
         );
-        assert_eq!(errors("<sl-button sise></sl-button>", Syntax::Html).len(), 1);
+        assert_eq!(findings("<sl-button sise></sl-button>", Syntax::Html).len(), 1);
     }
 
     #[test]
     fn renamed_tags_are_checked_under_the_new_name() {
         let generated = Elements::new(MANIFEST).rename(parsed(["sl-*=x-*"])).generate().unwrap();
-        let errors = Linter::new(&generated)
+        let findings = Linter::new(&generated)
             .check("<x-button varient></x-button><sl-button></sl-button>", Syntax::Html);
-        assert_eq!(errors.len(), 1);
+        assert_eq!(findings.len(), 1);
     }
 }

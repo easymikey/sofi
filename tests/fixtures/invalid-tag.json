@@ -4,8 +4,9 @@
     "kind": "javascript-module",
     "path": "x.js",
     "declarations": [
-      { "kind": "class", "name": "XA", "customElement": true, "tagName": "x-a" },
-      { "kind": "class", "name": "Plain", "customElement": true, "tagName": "Plain" }
+      { "kind": "class", "name": "Plain", "customElement": true, "tagName": "Plain" },
+      { "kind": "class", "name": "FontFace", "customElement": true, "tagName": "font-face" },
+      { "kind": "class", "name": "FontFaceChart", "customElement": true, "tagName": "font-face-chart" }
     ]
   }]
 }

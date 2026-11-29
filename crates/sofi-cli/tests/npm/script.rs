@@ -45,9 +45,9 @@ mod tests {
 
         let refused = sofi(dir, &["add", "lit", "--output", "src/lit.rs"]).unwrap();
         assert!(!refused.status.success());
-        let said = text(&refused.stderr);
-        assert!(said.contains("× lit has no customElements"), "{said}");
-        assert!(said.contains("help: drop --backend and --output"), "{said}");
+        let stderr = text(&refused.stderr);
+        assert!(stderr.contains("× lit has no customElements"), "{stderr}");
+        assert!(stderr.contains("help: drop --backend and --output"), "{stderr}");
     }
 
     #[test]
@@ -62,9 +62,9 @@ mod tests {
 
         assert!(dir.join("out/lit@3.3.1/index.js").is_file());
         assert!(!dir.join("out/@types").exists());
-        let said = text(&vendored.stdout);
-        assert_eq!(said.matches("skipped 1 type-only package").count(), 1, "{said}");
-        assert!(said.contains("lit@3.3.1: 2 files written"), "{said}");
+        let stdout = text(&vendored.stdout);
+        assert_eq!(stdout.matches("skipped 1 type-only package").count(), 1, "{stdout}");
+        assert!(stdout.contains("lit@3.3.1: 2 files written"), "{stdout}");
 
         let config = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
         assert!(config.contains("\"@types/acme-tiny\" = { version = \"1.0.0\""), "{config}");

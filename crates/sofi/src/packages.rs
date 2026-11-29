@@ -210,9 +210,10 @@ fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
 }
 
 fn config_text<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, Error> {
-    std::str::from_utf8(bytes).map_err(|source| Error::Read {
+    // The config check defers decoding but reports the same cause as fs::read_to_string.
+    std::str::from_utf8(bytes).map_err(|_| Error::Read {
         path: path.to_path_buf(),
-        source: io::Error::new(io::ErrorKind::InvalidData, source),
+        source: io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"),
     })
 }
 
@@ -308,6 +309,24 @@ mod tests {
         assert_eq!(
             conflict.to_string(),
             Error::BothConfigs { sofi_toml: sofi, cargo_toml: cargo }.to_string()
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::standalone("sofi.toml")]
+    #[case::cargo_metadata("Cargo.toml")]
+    fn invalid_config_encoding_preserves_the_file_read_error(#[case] file: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(file);
+        std::fs::write(&path, b"pins = \xff").unwrap();
+        let expected = std::fs::read_to_string(&path).unwrap_err();
+
+        let error = sofi_toml_pins(tmp.path()).unwrap_err();
+        let source =
+            std::error::Error::source(&error).unwrap().downcast_ref::<io::Error>().unwrap();
+        assert_eq!(
+            (error.to_string(), source.kind(), source.to_string()),
+            (format!("cannot read {}", path.display()), expected.kind(), expected.to_string())
         );
     }
 

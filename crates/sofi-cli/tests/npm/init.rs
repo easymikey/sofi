@@ -101,11 +101,11 @@ mod tests {
 
         let output = sofi(project.path(), "init", args).unwrap();
 
-        let said = stderr(&output);
+        let stderr = stderr(&output);
         let missing =
-            expected.iter().filter(|part| !said.contains(part.as_str())).collect::<Vec<_>>();
+            expected.iter().filter(|part| !stderr.contains(part.as_str())).collect::<Vec<_>>();
         assert_eq!(output.status.code(), Some(2));
-        assert_eq!(missing, Vec::<&String>::new(), "{said}");
+        assert_eq!(missing, Vec::<&String>::new(), "{stderr}");
         assert!(!project.path().join("sofi.toml").exists());
         assert!(!project.path().join("build.rs").exists());
     }
@@ -135,8 +135,8 @@ mod tests {
                 format!("{library}/dist/custom-elements.json")
             )
         );
-        let told = format!("{}{}", stdout(&output), stderr(&output));
-        assert_eq!(told.matches("wrote build.rs").count(), 1, "{told}");
+        let transcript = format!("{}{}", stdout(&output), stderr(&output));
+        assert_eq!(transcript.matches("wrote build.rs").count(), 1, "{transcript}");
         assert!(
             stdout(&output).contains(r#"include!(concat!(env!("OUT_DIR"), "/elements.rs"));"#),
             "{}",

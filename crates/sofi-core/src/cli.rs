@@ -181,7 +181,7 @@ Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/error
   $ sofi lint --manifest custom-elements.json templates/*.html
   $ sofi lint --manifest custom-elements.json src/pages.rs --format json
 
-Exit status: 0 no error, 1 error, 2 error.
+Exit status: 0 no findings, 1 markup findings, 2 command error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output"
     )]
     Lint(Lint),
@@ -467,7 +467,7 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
         Subcommand::Fetch(fetch) => Some(run(fetch, responses, verbosity)),
         Subcommand::Init(init) => Some(run(init, responses, verbosity)),
         Subcommand::Generate(generate) => {
-            generate.runs_in_core().then(|| run(*generate, responses, verbosity))
+            generate.uses_config_jobs().then(|| run(*generate, responses, verbosity))
         }
         Subcommand::Vendor(vendor) => Some(run(vendor, responses, verbosity)),
         Subcommand::Completions(_) | Subcommand::Man(_) => None,
@@ -481,7 +481,7 @@ pub(crate) fn run<C: Command>(command: C, responses: &Responses, verbosity: Verb
 
 /// The report of a round that is over and did not fail.
 #[cfg(test)]
-pub(crate) fn reported(round: Round) -> Option<Report> {
+pub(crate) fn round_report(round: Round) -> Option<Report> {
     match round {
         Round::Done { result, .. } => result.ok(),
         Round::Requests { .. } => None,
@@ -490,7 +490,7 @@ pub(crate) fn reported(round: Round) -> Option<Report> {
 
 /// The error of a round that failed.
 #[cfg(test)]
-pub(crate) fn failed(round: Round) -> Option<error::Error> {
+pub(crate) fn round_error(round: Round) -> Option<error::Error> {
     match round {
         Round::Done { result, .. } => result.err().map(|error| *error),
         Round::Requests { .. } => None,
@@ -517,7 +517,7 @@ pub(crate) fn sofi_toml_only(
 
 /// What a round that stopped asks for, and how many events it told.
 #[cfg(test)]
-pub(crate) fn requested(round: Round) -> Option<(Request, usize)> {
+pub(crate) fn pending_request(round: Round) -> Option<(Request, usize)> {
     match round {
         Round::Requests { request, events } => Some((request, events.len())),
         Round::Done { .. } => None,
@@ -549,10 +549,10 @@ mod tests {
             "https://fixture-user:fixture-password@registry.example",
         ])
         .unwrap_err();
-        let shown = error.to_string();
+        let message = error.to_string();
         assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
-        assert!(shown.contains("--registry <URL>") && shown.contains("remove the user name"));
-        assert!(!shown.contains("fixture-user") && !shown.contains("fixture-password"));
+        assert!(message.contains("--registry <URL>") && message.contains("remove the user name"));
+        assert!(!message.contains("fixture-user") && !message.contains("fixture-password"));
     }
 
     #[test]
@@ -597,15 +597,15 @@ mod tests {
     }
 
     /// How many events the first round of `sofi <flag> remove kit` told.
-    fn told(flag: &str) -> Result<usize, Box<dyn core::error::Error>> {
+    fn event_count(flag: &str) -> Result<usize, Box<dyn core::error::Error>> {
         let cli = Cli::try_parse_from(["sofi", flag, "remove", "kit"])?;
         let round = execute(cli, &Responses::default()).ok_or("no plan")?;
-        Ok(requested(round).map(|(_, told)| told).unwrap_or(0))
+        Ok(pending_request(round).map(|(_, count)| count).unwrap_or(0))
     }
 
     #[test]
     fn the_quiet_run_tells_less_than_the_verbose_one() -> Fallible {
-        assert_eq!((told("-q")?, told("-v")?), (0, 1));
+        assert_eq!((event_count("-q")?, event_count("-v")?), (0, 1));
         Ok(())
     }
 }

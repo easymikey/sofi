@@ -1,6 +1,6 @@
 //! CSS helpers: typed custom property builders and part/state selectors.
 
-use crate::model::CssProperty;
+use crate::model::CssCustomProperty;
 
 /// `XxxStyle`: one setter per custom property of `element`, collecting
 /// `--name: value;` declarations for the `style` attribute. A repeated setter
@@ -8,7 +8,7 @@ use crate::model::CssProperty;
 pub(super) fn style_builder(
     tag: &str,
     element: &Ident,
-    properties: &[CssProperty],
+    properties: &[CssCustomProperty],
     taken: &mut TypeNames,
 ) -> TokenStream {
     let id = taken.fresh(&format!("{element}Style"));
@@ -131,7 +131,7 @@ impl StyleTypes {
             css_property: style_type(
                 elements,
                 taken,
-                |e| !e.style.css_properties.is_empty(),
+                |e| !e.style.css_custom_properties.is_empty(),
                 "CssProperty",
             ),
             state: style_type(elements, taken, |e| !e.style.states.is_empty(), "State"),
@@ -195,7 +195,7 @@ fn named_entries(id: Option<&Ident>, list: &[Named]) -> TokenStream {
 #[derive(Clone, Copy)]
 enum StyleNameKind {
     Part,
-    CssProperty,
+    CssCustomProperty,
     State,
 }
 
@@ -208,7 +208,7 @@ fn style_enums(
 ) -> Vec<TokenStream> {
     let (suffix, what) = match kind {
         StyleNameKind::Part => ("Part", "CSS shadow parts"),
-        StyleNameKind::CssProperty => ("CssProperty", "CSS custom properties"),
+        StyleNameKind::CssCustomProperty => ("CssProperty", "CSS custom properties"),
         StyleNameKind::State => ("State", "Names"),
     };
     let enum_name = taken.fresh(&format!("{name}{suffix}"));
@@ -230,7 +230,7 @@ pub(super) fn style(
 ) -> TokenStream {
     let style = &element.style;
     let css_id = types.css_property.as_ref();
-    let css_entries = style.css_properties.iter().map(|item| {
+    let css_entries = style.css_custom_properties.iter().map(|item| {
         let (item_name, description) = (&item.name, &item.description);
         let syntax = optional(item.syntax.as_deref());
         let default = optional(item.default.as_deref());
@@ -240,7 +240,7 @@ pub(super) fn style(
     });
     let css_entries = quote! { &[#(#css_entries),*] };
     let property_names =
-        style.css_properties.iter().map(|item| (item.name.as_str(), None)).collect();
+        style.css_custom_properties.iter().map(|item| (item.name.as_str(), None)).collect();
     let (consts, groups): (Vec<TokenStream>, Vec<Vec<TokenStream>>) = [
         (!style.slots.is_empty()).then(|| {
             (
@@ -260,12 +260,12 @@ pub(super) fn style(
                 Some((StyleNameKind::Part, names(&style.parts))),
             )
         }),
-        (!style.css_properties.is_empty()).then_some((
+        (!style.css_custom_properties.is_empty()).then_some((
             css_id,
             css_entries,
             "CSS_PROPERTIES",
             " CSS custom properties, own and inherited.",
-            Some((StyleNameKind::CssProperty, property_names)),
+            Some((StyleNameKind::CssCustomProperty, property_names)),
         )),
         (!style.states.is_empty()).then(|| {
             (
@@ -301,10 +301,9 @@ pub(super) fn style(
     let enums: Vec<TokenStream> = groups
         .into_iter()
         .flatten()
-        .chain(
-            (!style.css_properties.is_empty())
-                .then(|| style_builder(element.tag.as_str(), name, &style.css_properties, taken)),
-        )
+        .chain((!style.css_custom_properties.is_empty()).then(|| {
+            style_builder(element.tag.as_str(), name, &style.css_custom_properties, taken)
+        }))
         .collect();
     if consts.is_empty() {
         return TokenStream::new();

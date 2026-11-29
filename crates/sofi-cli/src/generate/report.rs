@@ -24,7 +24,7 @@ impl FromIterator<Report> for Report {
 }
 
 /// The lines of each of `errors`, as [`render`] gives them.
-pub(crate) fn rendered(
+pub(crate) fn render_errors(
     errors: impl IntoIterator<Item = impl miette::Diagnostic>,
     format: Format,
 ) -> Report {
@@ -40,8 +40,8 @@ mod tests {
 
     use sofi::{Error, PlacementProblem};
 
-    use super::{Format, rendered};
-    use crate::render::CoreError;
+    use super::{Format, render_errors};
+    use crate::render::GenerationError;
 
     #[test]
     fn an_error_prints_its_cause() {
@@ -53,7 +53,7 @@ mod tests {
             }),
         };
         assert_eq!(
-            rendered([CoreError(&error)], Format::Text).stderr,
+            render_errors([GenerationError(&error)], Format::Text).stderr,
             [
                 "  × cannot generate from a.json",
                 "  ├─▶ cannot place \"\"",
@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn an_error_is_one_json_object() {
         assert_eq!(
-            rendered([CoreError(&Error::OutDir)], Format::Json).stderr,
+            render_errors([GenerationError(&Error::OutDir)], Format::Json).stderr,
             [
                 r#"{"message":"OUT_DIR is not set, run from a build script","severity":"error","causes":[],"labels":[],"related":[],"kind":"error"}"#
             ]

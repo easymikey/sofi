@@ -102,7 +102,7 @@ impl FromStr for Integrity {
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
         let hashes = (text.split_whitespace())
-            .filter_map(|token| Self::hash(token).transpose())
+            .filter_map(|token| Self::parse_token(token).transpose())
             .collect::<Result<Vec<_>, _>>()?;
         Self::strongest(hashes, text)
     }
@@ -121,21 +121,25 @@ impl Integrity {
     /// The hash of one SRI token, `<algorithm>-<base64>` with optional `?options`;
     /// none when the algorithm is unknown or weaker than sha256, or the base64
     /// is not one.
-    fn hash(token: &str) -> Result<Option<Hash>, ParseError> {
-        Self::split(token)
-            .map(|(algorithm, digest)| Self::sized(token, algorithm, digest))
+    fn parse_token(token: &str) -> Result<Option<Hash>, ParseError> {
+        Self::decode_token(token)
+            .map(|(algorithm, digest)| Self::check_digest_length(token, algorithm, digest))
             .transpose()
     }
 
     /// The hash of `token` when `digest` is as long as `algorithm` makes it.
-    fn sized(token: &str, algorithm: Algorithm, digest: Vec<u8>) -> Result<Hash, ParseError> {
+    fn check_digest_length(
+        token: &str,
+        algorithm: Algorithm,
+        digest: Vec<u8>,
+    ) -> Result<Hash, ParseError> {
         let found = digest.len();
         let wrong = ParseError::IntegrityLength { text: token.to_owned(), algorithm, found };
         (algorithm.digest_len() == found).then(|| (algorithm, digest.into())).ok_or(wrong)
     }
 
     /// The algorithm and the decoded digest of one SRI token, of whatever length.
-    fn split(token: &str) -> Option<(Algorithm, Vec<u8>)> {
+    fn decode_token(token: &str) -> Option<(Algorithm, Vec<u8>)> {
         let (name, base64) = token.split('?').next()?.split_once('-')?;
         let digest = STANDARD.decode(base64).ok().filter(|bytes| !bytes.is_empty())?;
         Some((Algorithm::named(name)?, digest))
@@ -277,9 +281,9 @@ mod tests {
         "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE= sha256-AQID",
         "sha256 digest of 3 bytes, not 32"
     )]
-    fn a_digest_has_the_length_of_its_algorithm(#[case] text: &str, #[case] said: &str) {
+    fn a_digest_has_the_length_of_its_algorithm(#[case] text: &str, #[case] digest_length: &str) {
         let error = text.parse::<Integrity>().unwrap_err().to_string();
-        assert!(error.ends_with(&format!("has a {said}")), "{error}");
+        assert!(error.ends_with(&format!("has a {digest_length}")), "{error}");
     }
 
     #[test]

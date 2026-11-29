@@ -1,6 +1,6 @@
 ---
 source: crates/sofi-core/src/command/prune.rs
-expression: shown(&report)
+expression: report_snapshot(&report)
 ---
 would write sofi.toml
 - icons 2.0.0

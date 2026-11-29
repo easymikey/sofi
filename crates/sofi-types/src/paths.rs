@@ -31,7 +31,7 @@ fn step<'a>(kept: Vec<Component<'a>>, part: Component<'a>) -> Vec<Component<'a>>
     }
 }
 
-/// Whether `path` is `of` or inside it, comparing normal forms without regard
+/// Whether `path` is the `root` or inside it, comparing normal forms without regard
 /// to case.
 ///
 /// # Examples
@@ -44,8 +44,8 @@ fn step<'a>(kept: Vec<Component<'a>>, part: Component<'a>) -> Vec<Component<'a>>
 /// assert!(!inside(Path::new("src"), Path::new("src/kit")));
 /// ```
 #[must_use]
-pub fn inside(path: &Path, of: &Path) -> bool {
-    folded(path).starts_with(folded(of))
+pub fn inside(path: &Path, root: &Path) -> bool {
+    folded(path).starts_with(folded(root))
 }
 
 /// Whether one of `a` and `b` is the other or inside it, as [`inside`] says.

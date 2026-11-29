@@ -59,7 +59,7 @@ pub(super) fn write_json_str() -> TokenStream {
 /// Statements appending the reference `value` of `shape` as JSON to `out`, as
 /// a fresh [`Json`] writes them, and the helpers they call.
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
-pub(crate) fn json_written(
+pub(crate) fn json_write_statements(
     shape: &JsonShape,
     value: &Ident,
 ) -> (TokenStream, std::collections::BTreeSet<Helper>) {
@@ -82,9 +82,9 @@ pub(super) struct Json {
     /// Declared types by declared name and definition, with their Rust names.
     pub(super) aliases: Vec<(String, Alias, Ident)>,
     /// Named enums already emitted.
-    pub(super) emitted: std::collections::BTreeSet<String>,
-    /// Named unions that already have a `write_json`.
-    pub(super) written: std::collections::BTreeSet<String>,
+    pub(super) emitted_enums: std::collections::BTreeSet<String>,
+    /// Generated type methods already emitted, including JSON writers and client readers.
+    pub(super) emitted_methods: std::collections::BTreeSet<String>,
     /// The runtime helpers the emitted code calls.
     pub(super) helpers: std::collections::BTreeSet<Helper>,
     /// With client readers, types get `from_js` and event details
@@ -117,8 +117,8 @@ impl Json {
             items: std::collections::VecDeque::new(),
             taken: TypeNames(taken),
             aliases: Vec::new(),
-            emitted: std::collections::BTreeSet::new(),
-            written: std::collections::BTreeSet::new(),
+            emitted_enums: std::collections::BTreeSet::new(),
+            emitted_methods: std::collections::BTreeSet::new(),
             helpers: std::collections::BTreeSet::new(),
             interop,
             bodies: Bodies::default(),
@@ -146,31 +146,31 @@ impl Json {
     /// The Rust type for `shape`; types it needs are named after `base` and
     /// get `write_json`.
     pub(super) fn ty(&mut self, shape: &JsonShape, base: &str) -> TokenStream {
-        typed(&mut Types { json: self, emit: Emit::WithWriter }, shape, base).0
+        typed(&mut Types { json: self, writer: JsonWriter::Included }, shape, base).0
     }
 }
 
 /// Whether the types a shape needs get `write_json`: attribute values are
 /// written as JSON, event details are only read.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Emit {
-    WithWriter,
-    PlainType,
+pub(super) enum JsonWriter {
+    Included,
+    Omitted,
 }
 
-/// The file's [`Json`] while it adds the types one [`Emit`] asks for.
+/// Type generation for a JSON shape, including a writer when requested.
 pub(super) struct Types<'a> {
     pub(super) json: &'a mut Json,
-    pub(super) emit: Emit,
+    pub(super) writer: JsonWriter,
 }
 
 /// The Rust name for the declared type `name` with `definition`, and
 /// whether it is new: identical definitions share one name, different
 /// ones under the same name get `2`, `3`.
 pub(super) fn alias(json: &mut Json, name: &str, definition: &Alias) -> (Ident, bool) {
-    if let Some((_, _, id)) =
-        json.aliases.iter().find(|(known, def, _)| known == name && def == definition)
-    {
+    if let Some((_, _, id)) = json.aliases.iter().find(|(alias_name, alias_definition, _)| {
+        alias_name == name && alias_definition == definition
+    }) {
         return (id.clone(), false);
     }
     let id = json.taken.fresh(&pascal(name));
@@ -283,16 +283,18 @@ fn union_items(
     id: &Ident,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    if crate::claim(&mut types.json.emitted, id.to_string()) {
+    if crate::claim(&mut types.json.emitted_enums, id.to_string()) {
         let item = union_enum(id, None, members, types.json);
         types.json.add(item);
     }
-    if types.emit == Emit::WithWriter && crate::claim(&mut types.json.written, id.to_string()) {
+    if types.writer == JsonWriter::Included
+        && crate::claim(&mut types.json.emitted_methods, id.to_string())
+    {
         let write = union_json(types.json, id, members);
         types.json.add(write);
     }
     if types.json.interop == Interop::ClientReaders
-        && crate::claim(&mut types.json.written, format!("{id} from_js"))
+        && crate::claim(&mut types.json.emitted_methods, format!("{id} from_js"))
     {
         let from_js = union_from_js(types.json, id, members);
         types.json.add(from_js);
@@ -388,7 +390,7 @@ fn rest_type(
             pub rest: Vec<#rest_ty>,
         }
     });
-    if types.emit == Emit::WithWriter {
+    if types.writer == JsonWriter::Included {
         let write_first = write(types.json, first, &format_ident!("value"));
         let write_rest = write(types.json, rest, &format_ident!("value"));
         types.json.add(quote! {
@@ -430,7 +432,7 @@ fn one_or_many_type(
             },
         ));
     }
-    if types.emit == Emit::PlainType {
+    if types.writer == JsonWriter::Omitted {
         types.json.add(quote! {
             #[derive(Debug, Clone, PartialEq)]
             pub enum #id {
@@ -494,7 +496,7 @@ fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String
             },
         )
     });
-    if types.emit == Emit::PlainType {
+    if types.writer == JsonWriter::Omitted {
         return quote! {
             #doc
             #[derive(Debug, Clone, PartialEq)]
@@ -549,7 +551,7 @@ fn object_field(
         Presence::Required => quote! { pub #name: #ty, },
         Presence::Optional => quote! { pub #name: Option<#ty>, },
     };
-    let entry = (types.emit == Emit::WithWriter).then(|| {
+    let entry = (types.writer == JsonWriter::Included).then(|| {
         let key = format!("{}:", json_string(&field.name));
         let write = write(types.json, &field.shape, &format_ident!("value"));
         let body = quote! {

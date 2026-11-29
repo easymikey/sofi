@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod tests {
-    use sofi::Generated;
+    use sofi::GeneratedModule;
 
     /// The elements of a manifest with one `x-a` element declaring `slots`.
-    fn with_slots(slots: &str) -> Generated {
+    fn with_slots(slots: &str) -> GeneratedModule {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom-elements.json");
         std::fs::write(
@@ -16,7 +16,7 @@ mod tests {
         sofi::html::Elements::new(path).generate().unwrap()
     }
 
-    fn whats(old: &Generated, new: &Generated) -> Vec<String> {
+    fn whats(old: &GeneratedModule, new: &GeneratedModule) -> Vec<String> {
         sofi::__private::diff(old, new).into_iter().map(|change| change.message).collect()
     }
 

@@ -20,7 +20,7 @@ pub(crate) use crate::{
         docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
         markup_expr, property_type, slot_base,
     },
-    model::{Access, AttributeKind, Nullish, Written},
+    model::{Access, AttributeFormat, Nullish, ValueKind},
 };
 
 /// A manifest value field and the events that report edits to it.
@@ -85,14 +85,14 @@ pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
         return None;
     }
     let primitive = match &value.kind {
-        AttributeKind::String => Some((quote! { String }, quote! { value.as_string() })),
-        AttributeKind::Number => Some((quote! { f64 }, quote! { value.as_f64() })),
-        AttributeKind::Boolean => Some((quote! { bool }, quote! { value.as_bool() })),
-        AttributeKind::Union(_)
-        | AttributeKind::Alias { .. }
-        | AttributeKind::Json(_)
-        | AttributeKind::JsOnly(_)
-        | AttributeKind::Unknown(_) => None,
+        ValueKind::String => Some((quote! { String }, quote! { value.as_string() })),
+        ValueKind::Number => Some((quote! { f64 }, quote! { value.as_f64() })),
+        ValueKind::Boolean => Some((quote! { bool }, quote! { value.as_bool() })),
+        ValueKind::Union(_)
+        | ValueKind::Alias { .. }
+        | ValueKind::Json(_)
+        | ValueKind::JsOnly(_)
+        | ValueKind::Unknown(_) => None,
     };
     #[cfg(feature = "leptos")]
     let js_only = primitive.is_none();
@@ -596,7 +596,7 @@ pub(crate) fn can_emit_markup_tag(
 #[must_use]
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 pub(crate) fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
-    let (tokens, helpers) = crate::codegen::json_written(shape, value);
+    let (tokens, helpers) = crate::codegen::json_write_statements(shape, value);
     BackendOutput { tokens, helpers, ..BackendOutput::default() }
 }
 

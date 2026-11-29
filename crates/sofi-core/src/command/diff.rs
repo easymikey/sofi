@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use crate::{
     codegen::TagGlob,
     command::Command,
-    elements::{self, Kept, Magnitude, Manifest, Manifests, Request, Selection},
+    elements::{
+        self, Kept, Magnitude, Manifest, ManifestComparison, ManifestComparisons, Selection,
+    },
     package_name::PackageName,
-    plan::answer::Described,
+    plan::answer::ComparedManifests,
     plan::{Plan, Project},
     report::{ExitStatus, Format, IntoReport, Report},
 };
@@ -26,10 +28,10 @@ pub enum Error {
         /// The manifest after the change.
         new: PathBuf,
     },
-    /// A manifest cannot be read or described.
+    /// A manifest cannot be read or compared.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Describe(Box<elements::Error>),
+    Compare(Box<elements::Error>),
 }
 
 /// Compares the elements of two manifests.
@@ -56,10 +58,10 @@ pub struct Diff {
 impl Command for Diff {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //                     pure:   the flags
-            .describe() //                      effect: the changes from the old manifest to the new
-            .try_map(Changes::of) //            pure:   Described<Diff> -> Changes
-            .report() //                        pure:   Changes -> Report
+            .ready(self) //          pure:   the flags
+            .compare_manifests() //  effect: the changes from the old manifest to the new
+            .try_map(Changes::of) // pure:   ComparedManifests<Diff> -> Changes
+            .report() //             pure:   Changes -> Report
     }
 
     fn format(&self) -> Format {
@@ -67,12 +69,12 @@ impl Command for Diff {
     }
 }
 
-impl Manifests for Diff {
-    fn requests(&self) -> Vec<Request> {
-        vec![Request {
-            manifest: Manifest::File(self.new.clone()),
-            since: Box::new(Manifest::File(self.old.clone())),
-            select: Box::new(Selection {
+impl ManifestComparisons for Diff {
+    fn comparisons(&self) -> Vec<ManifestComparison> {
+        vec![ManifestComparison {
+            after: Manifest::File(self.new.clone()),
+            before: Box::new(Manifest::File(self.old.clone())),
+            selection: Box::new(Selection {
                 types: self.types.clone(),
                 only: self.only.clone(),
                 except: self.except.clone(),
@@ -92,17 +94,15 @@ struct Changes {
 impl Changes {
     /// A side without elements is an empty side, not an error: an element may
     /// exist on the other side only. Two empty sides compare nothing.
-    fn of(described: Described<Diff>) -> Result<Self, Error> {
-        let (Diff { old, new, .. }, modules) = described.into_parts();
-        let modules = modules
+    fn of(compared: ComparedManifests<Diff>) -> Result<Self, Error> {
+        let (Diff { old, new, .. }, diffs) = compared.into_parts();
+        let diffs = diffs
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| Error::Describe(Box::new(error)))?;
-        let kept = modules.iter().any(|module| module.kept == Kept::Elements);
-        kept.then(|| Self {
-            changes: modules.into_iter().flat_map(|module| module.changes).collect(),
-        })
-        .ok_or(Error::NothingKept { old, new })
+            .map_err(|error| Error::Compare(Box::new(error)))?;
+        let kept = diffs.iter().any(|diff| diff.kept == Kept::Elements);
+        kept.then(|| Self { changes: diffs.into_iter().flat_map(|diff| diff.changes).collect() })
+            .ok_or(Error::NothingKept { old, new })
     }
 }
 
@@ -150,8 +150,8 @@ impl IntoReport for Changes {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
-        elements::{Change, InvalidTagName, Module},
+        cli::{pending_request, round_error, round_report, run},
+        elements::{Change, InvalidTagName, ManifestDiff},
         error::Error as Failure,
         event::Verbosity,
         exchange::Responses,
@@ -176,26 +176,26 @@ mod tests {
     }
 
     /// The answers to the one request of `diff`.
-    fn answered(diff: &Diff, answer: &Result<Module, elements::Error>) -> Responses {
-        let describe =
-            diff.requests().into_iter().map(|request| (request, answer.clone())).collect();
-        Responses { describe, ..Responses::default() }
+    fn diff_responses(diff: &Diff, result: &Result<ManifestDiff, elements::Error>) -> Responses {
+        let manifest_diffs =
+            diff.comparisons().into_iter().map(|comparison| (comparison, result.clone())).collect();
+        Responses { manifest_diffs, ..Responses::default() }
     }
 
-    fn module(kept: Kept, changes: Vec<Change>) -> Module {
-        Module { manifest: Manifest::File("new.json".into()), changes, kept }
+    fn manifest_diff(kept: Kept, changes: Vec<Change>) -> ManifestDiff {
+        ManifestDiff { after: Manifest::File("new.json".into()), changes, kept }
     }
 
     #[test]
     fn the_selection_and_both_manifests_go_to_the_generator() -> Fallible {
         let round = run(diff(&["x-*"]), &Responses::default(), Verbosity::Normal);
-        let (request, _) = requested(round).ok_or("no request")?;
-        let wanted = Request {
-            manifest: Manifest::File("new.json".into()),
-            since: Box::new(Manifest::File("old.json".into())),
-            select: Box::new(Selection { only: vec!["x-*".parse()?], ..Selection::default() }),
+        let (request, _) = pending_request(round).ok_or("no request")?;
+        let expected = ManifestComparison {
+            after: Manifest::File("new.json".into()),
+            before: Box::new(Manifest::File("old.json".into())),
+            selection: Box::new(Selection { only: vec!["x-*".parse()?], ..Selection::default() }),
         };
-        assert_eq!(request, crate::Request::Describe(wanted));
+        assert_eq!(request, crate::Request::CompareManifests(expected));
         Ok(())
     }
 
@@ -223,8 +223,8 @@ mod tests {
             .map(|(magnitude, tag, message)| change(*magnitude, tag, message))
             .collect::<Result<Vec<_>, _>>()?;
         let command = Diff { format, ..diff(&[]) };
-        let responses = answered(&command, &Ok(module(Kept::Elements, changes)));
-        let report = reported(run(command, &responses, Verbosity::Normal)).ok_or("not done")?;
+        let responses = diff_responses(&command, &Ok(manifest_diff(Kept::Elements, changes)));
+        let report = round_report(run(command, &responses, Verbosity::Normal)).ok_or("not done")?;
         assert_eq!(
             (report.lines, report.status),
             (lines.iter().map(ToString::to_string).collect(), status)
@@ -234,9 +234,10 @@ mod tests {
 
     #[test]
     fn a_selection_that_keeps_nothing_names_both_manifests_and_the_flags() -> Fallible {
-        let responses = answered(&diff(&["typo-*"]), &Ok(module(Kept::Nothing, Vec::new())));
+        let responses =
+            diff_responses(&diff(&["typo-*"]), &Ok(manifest_diff(Kept::Nothing, Vec::new())));
         let round = run(diff(&["typo-*"]), &responses, Verbosity::Normal);
-        let error = failed(round).ok_or("did not fail")?;
+        let error = round_error(round).ok_or("did not fail")?;
         assert_eq!(error.to_string(), "no element of old.json or new.json is kept");
         let help = miette::Diagnostic::help(&error).map(|help| help.to_string());
         assert_eq!(help.as_deref(), Some("check --only and --except"));
@@ -244,11 +245,11 @@ mod tests {
     }
 
     #[test]
-    fn a_manifest_that_cannot_be_described_fails_with_its_own_words() -> Fallible {
+    fn diff_propagates_the_manifest_error() -> Fallible {
         let missing = elements::Error::NoElements { manifest: Manifest::File("old.json".into()) };
-        let responses = answered(&diff(&[]), &Err(missing));
+        let responses = diff_responses(&diff(&[]), &Err(missing));
         let round = run(diff(&[]), &responses, Verbosity::Normal);
-        let error = failed(round).ok_or("did not fail")?;
+        let error = round_error(round).ok_or("did not fail")?;
         assert!(matches!(error, Failure::Command(_)), "{error:?}");
         assert_eq!(error.to_string(), "old.json has no custom elements");
         Ok(())

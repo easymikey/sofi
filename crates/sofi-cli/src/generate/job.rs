@@ -10,18 +10,18 @@ use crate::error::Error;
 pub(crate) use sofi_core::codegen::{self, CodegenSettings, Layout};
 
 /// How a directory of `layout` splits its modules; `None` for one file.
-const fn split_of(layout: Layout) -> Option<Split> {
+const fn directory_layout(layout: Layout) -> Option<DirectoryLayout> {
     match layout {
         Layout::File => None,
-        Layout::Modules => Some(Split::Modules),
-        Layout::Features => Some(Split::Features),
+        Layout::Modules => Some(DirectoryLayout::Modules),
+        Layout::Features => Some(DirectoryLayout::Features),
     }
 }
 
 /// One generation: the `sofi gen` flags, or a dependency of the config file
 /// resolved to its manifest.
 #[derive(Debug)]
-pub(crate) struct Entry {
+pub(crate) struct JobInputs {
     /// Paths to custom-elements.json files.
     pub manifests: Vec<PathBuf>,
     /// What to generate and where.
@@ -32,9 +32,9 @@ pub(crate) struct Entry {
     pub pins: Option<sofi::Pins>,
 }
 
-/// Which module directory layout a [`Target::Dir`] has.
+/// Which module directory layout a [`JobOutput::ModuleDir`] has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Split {
+pub(crate) enum DirectoryLayout {
     /// `Codegen::modules`.
     Modules,
     /// `Codegen::features`.
@@ -43,7 +43,7 @@ pub(crate) enum Split {
 
 /// Where a job's modules go.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Target {
+pub(crate) enum JobOutput {
     /// One file `name` under `root`.
     File {
         /// The directory of the file.
@@ -52,24 +52,23 @@ pub(crate) enum Target {
         name: PathBuf,
     },
     /// A file per manifest in the directory `root`, named after its package.
-    Each {
+    FilePerManifest {
         /// The output directory.
         root: PathBuf,
     },
     /// The module directory `dir` under `root`.
-    Dir {
+    ModuleDir {
         /// The parent of the module directory.
         root: PathBuf,
         /// The module directory's name.
         dir: PathBuf,
         /// What it holds.
-        split: Split,
+        layout: DirectoryLayout,
     },
 }
 
-impl Target {
-    /// The target of `output` with `layout` for `count` manifests, or every
-    /// problem with the combination.
+impl JobOutput {
+    /// Resolves the output path and layout for `count` manifests.
     fn new(output: &Path, layout: Layout, count: usize) -> Result<Self, Vec<Error>> {
         let is_file = output.extension().is_some_and(|ext| ext == "rs");
         let name = output.file_name().map(PathBuf::from);
@@ -93,19 +92,21 @@ impl Target {
         .into_iter()
         .flatten()
         .collect();
-        let target = match (is_file, split_of(layout), name) {
+        let output = match (is_file, directory_layout(layout), name) {
             (true, _, Some(name)) => Some(Self::File { root, name }),
-            (false, None, _) => Some(Self::Each { root: output.to_path_buf() }),
-            (false, Some(split), Some(dir)) => Some(Self::Dir { root, dir, split }),
+            (false, None, _) => Some(Self::FilePerManifest { root: output.to_path_buf() }),
+            (false, Some(layout), Some(dir)) => Some(Self::ModuleDir { root, dir, layout }),
             (true | false, _, None) => None,
         };
-        target.filter(|_| problems.is_empty()).ok_or(problems)
+        output.filter(|_| problems.is_empty()).ok_or(problems)
     }
 
     /// The directory the plan is written to or checked against.
     pub(crate) fn root(&self) -> &Path {
         match self {
-            Self::File { root, .. } | Self::Each { root } | Self::Dir { root, .. } => root,
+            Self::File { root, .. }
+            | Self::FilePerManifest { root }
+            | Self::ModuleDir { root, .. } => root,
         }
     }
 
@@ -113,17 +114,17 @@ impl Target {
     /// under [`root`](Self::root): the module directory, or the file itself.
     pub(crate) fn placement_of(&self, file: &Path) -> PathBuf {
         match self {
-            Self::Dir { dir, .. } => dir.clone(),
-            Self::File { .. } | Self::Each { .. } => file.to_path_buf(),
+            Self::ModuleDir { dir, .. } => dir.clone(),
+            Self::File { .. } | Self::FilePerManifest { .. } => file.to_path_buf(),
         }
     }
 
-    /// The path of one placement relative to this target's root.
+    /// The path of one placement relative to this output's root.
     fn path(&self, manifest: &Path, module: &impl Fn(&Path) -> String) -> PathBuf {
         match self {
             Self::File { name, .. } => name.clone(),
-            Self::Each { .. } => PathBuf::from(format!("{}.rs", module(manifest))),
-            Self::Dir { dir, .. } => dir.clone(),
+            Self::FilePerManifest { .. } => PathBuf::from(format!("{}.rs", module(manifest))),
+            Self::ModuleDir { dir, .. } => dir.clone(),
         }
     }
 
@@ -132,10 +133,11 @@ impl Target {
         path: PathBuf,
         elements: Elements<B>,
     ) -> Codegen {
+        use DirectoryLayout::{Features, Modules};
         match self {
-            Self::File { .. } | Self::Each { .. } => Codegen::file(path, elements),
-            Self::Dir { split: Split::Modules, .. } => Codegen::modules(path, elements),
-            Self::Dir { split: Split::Features, .. } => Codegen::features(path, elements),
+            Self::File { .. } | Self::FilePerManifest { .. } => Codegen::file(path, elements),
+            Self::ModuleDir { layout: Modules, .. } => Codegen::modules(path, elements),
+            Self::ModuleDir { layout: Features, .. } => Codegen::features(path, elements),
         }
     }
 }
@@ -148,43 +150,45 @@ pub(crate) struct Job {
     settings: CodegenSettings,
     cache: Option<sofi::Cache>,
     pins: Option<sofi::Pins>,
-    target: Target,
+    output: JobOutput,
 }
 
-impl TryFrom<Entry> for Job {
+impl TryFrom<JobInputs> for Job {
     type Error = Vec<Error>;
 
-    /// The job of `entry`, or every problem with it together.
-    fn try_from(entry: Entry) -> Result<Self, Vec<Error>> {
-        let (target, target_problems) =
-            match Target::new(&entry.settings.output, entry.settings.layout, entry.manifests.len())
-            {
-                Ok(target) => (Some(target), Vec::new()),
-                Err(problems) => (None, problems),
-            };
+    /// The job for `inputs`, or every problem with it together.
+    fn try_from(inputs: JobInputs) -> Result<Self, Vec<Error>> {
+        let (output, output_problems) = match JobOutput::new(
+            &inputs.settings.output,
+            inputs.settings.layout,
+            inputs.manifests.len(),
+        ) {
+            Ok(output) => (Some(output), Vec::new()),
+            Err(problems) => (None, problems),
+        };
         // A file of a directory output is named after its manifest's stem.
-        let unnamed = entry
+        let unnamed = inputs
             .manifests
             .iter()
-            .filter(|_| matches!(target, Some(Target::Each { .. })))
+            .filter(|_| matches!(output, Some(JobOutput::FilePerManifest { .. })))
             .filter(|manifest| manifest.file_stem().is_some_and(|stem| stem.to_str().is_none()))
             .map(|manifest| Error::NotUtf8Stem { manifest: manifest.clone() });
-        let problems: Vec<Error> = entry
+        let problems: Vec<Error> = inputs
             .manifests
             .is_empty()
             .then_some(Error::NoManifests)
             .into_iter()
-            .chain(target_problems)
+            .chain(output_problems)
             .chain(unnamed)
             .collect();
-        target
+        output
             .filter(|_| problems.is_empty())
-            .map(|target| Self {
-                manifests: entry.manifests,
-                settings: entry.settings,
+            .map(|output| Self {
+                manifests: inputs.manifests,
+                settings: inputs.settings,
                 cache: None,
-                pins: entry.pins,
-                target,
+                pins: inputs.pins,
+                output,
             })
             .ok_or(problems)
     }
@@ -202,21 +206,21 @@ impl Job {
     }
 
     /// Where the modules go.
-    pub(crate) const fn target(&self) -> &Target {
-        &self.target
+    pub(crate) const fn output(&self) -> &JobOutput {
+        &self.output
     }
 
     /// The paths the job writes, each a file or a module directory; `module`
     /// names the file of a manifest in a directory of files.
-    pub(crate) fn outputs(&self, module: impl Fn(&Path) -> String) -> Vec<PathBuf> {
-        match &self.target {
-            Target::File { root, name } => vec![root.join(name)],
-            Target::Each { root } => self
+    pub(crate) fn output_paths(&self, module: impl Fn(&Path) -> String) -> Vec<PathBuf> {
+        match &self.output {
+            JobOutput::File { root, name } => vec![root.join(name)],
+            JobOutput::FilePerManifest { root } => self
                 .manifests
                 .iter()
                 .map(|manifest| root.join(format!("{}.rs", module(manifest))))
                 .collect(),
-            Target::Dir { root, dir, .. } => vec![root.join(dir)],
+            JobOutput::ModuleDir { root, dir, .. } => vec![root.join(dir)],
         }
     }
 
@@ -230,7 +234,7 @@ impl Job {
     pub(crate) fn plan_at(&self, root: &Path, module: impl Fn(&Path) -> String) -> Codegen {
         self.manifests
             .iter()
-            .map(|manifest| self.plan_of(root.join(self.target.path(manifest, &module)), manifest))
+            .map(|manifest| self.plan_of(root.join(self.output.path(manifest, &module)), manifest))
             .collect()
     }
 
@@ -245,13 +249,13 @@ impl Job {
 
     /// The elements of `manifest` for editors: the settings of the job on
     /// the HTML backend, which every backend shares.
-    pub(crate) fn editor_elements(&self, manifest: &Path) -> Elements<sofi::Html> {
-        self.described(sofi::html::Elements::new(manifest))
+    pub(crate) fn custom_data_elements(&self, manifest: &Path) -> Elements<sofi::Html> {
+        self.configure_elements(sofi::html::Elements::new(manifest))
     }
 
     /// `elements` with the selection, rename rules and `.d.ts` directory of
     /// the job.
-    fn described<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
+    fn configure_elements<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
         let settings = &self.settings;
         let elements = settings.types.iter().fold(
             elements.only(settings.only.iter().cloned()).except(settings.except.iter().cloned()),
@@ -265,8 +269,8 @@ impl Job {
     }
 
     fn place<B: Backend + Default + 'static>(&self, path: PathBuf, manifest: &Path) -> Codegen {
-        let elements = self.described(Elements::<B>::new(manifest));
-        self.target.place(path, elements)
+        let elements = self.configure_elements(Elements::<B>::new(manifest));
+        self.output.place(path, elements)
     }
 }
 
@@ -276,7 +280,10 @@ mod tests {
 
     use clap::ValueEnum as _;
 
-    use super::{CodegenSettings, Entry, Error as JobError, Job, Layout, Split, Target, codegen};
+    use super::{
+        CodegenSettings, DirectoryLayout, Error as JobError, Job, JobInputs, JobOutput, Layout,
+        codegen,
+    };
 
     /// A failure value that is not an `Error`, as text.
     fn debug(failure: impl Debug) -> String {
@@ -285,8 +292,8 @@ mod tests {
 
     const BUTTON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/button.json");
 
-    fn entry(manifests: &[&str], output: &str, layout: Layout) -> Entry {
-        Entry {
+    fn inputs(manifests: &[&str], output: &str, layout: Layout) -> JobInputs {
+        JobInputs {
             manifests: manifests.iter().map(Into::into).collect(),
             settings: CodegenSettings {
                 output: output.into(),
@@ -319,9 +326,9 @@ mod tests {
     /// The module the one-file plan of `backend` writes for the button, or
     /// what stops it.
     fn planned_module(backend: codegen::Backend) -> Result<String, String> {
-        let base = entry(&[BUTTON], "out/button.rs", Layout::File);
+        let base = inputs(&[BUTTON], "out/button.rs", Layout::File);
         let settings = CodegenSettings { backend, ..base.settings };
-        let job = Job::try_from(Entry { settings, ..base }).map_err(debug)?;
+        let job = Job::try_from(JobInputs { settings, ..base }).map_err(debug)?;
         let output = job.plan(|_| "button".to_owned()).output();
         Ok(output
             .map(|output| output.files.into_values().next().unwrap_or_default())
@@ -340,24 +347,28 @@ mod tests {
         assert!(modules.iter().all(|module| module.contains("SlButton")));
     }
 
-    /// The target of a job writing the button to `output` with `layout`.
-    fn target(output: &str, layout: Layout) -> Result<Target, String> {
-        Job::try_from(entry(&[BUTTON], output, layout)).map(|job| job.target).map_err(debug)
+    /// The output of a job writing the button to `output` with `layout`.
+    fn job_output(output: &str, layout: Layout) -> Result<JobOutput, String> {
+        Job::try_from(inputs(&[BUTTON], output, layout)).map(|job| job.output).map_err(debug)
     }
 
     #[test]
-    fn targets_follow_the_output_and_layout() {
+    fn layout_and_path_determine_where_modules_go() {
         assert_eq!(
-            target("src/a.rs", Layout::File).unwrap(),
-            Target::File { root: "src".into(), name: "a.rs".into() }
+            job_output("src/a.rs", Layout::File).unwrap(),
+            JobOutput::File { root: "src".into(), name: "a.rs".into() }
         );
         assert_eq!(
-            target("src/gen", Layout::File).unwrap(),
-            Target::Each { root: "src/gen".into() }
+            job_output("src/gen", Layout::File).unwrap(),
+            JobOutput::FilePerManifest { root: "src/gen".into() }
         );
         assert_eq!(
-            target("src/gen", Layout::Features).unwrap(),
-            Target::Dir { root: "src".into(), dir: "gen".into(), split: Split::Features }
+            job_output("src/gen", Layout::Features).unwrap(),
+            JobOutput::ModuleDir {
+                root: "src".into(),
+                dir: "gen".into(),
+                layout: DirectoryLayout::Features
+            }
         );
     }
 
@@ -370,13 +381,14 @@ mod tests {
     }
 
     #[test]
-    fn every_problem_of_an_entry_arrives_together() {
-        let problems = Job::try_from(Entry { ..entry(&[BUTTON, BUTTON], "x.rs", Layout::Modules) })
-            .err()
-            .unwrap_or_default();
+    fn every_problem_in_the_job_inputs_arrives_together() {
+        let problems =
+            Job::try_from(JobInputs { ..inputs(&[BUTTON, BUTTON], "x.rs", Layout::Modules) })
+                .err()
+                .unwrap_or_default();
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert_eq!(
-            Job::try_from(entry(&[], "x", Layout::File)).err().unwrap_or_default(),
+            Job::try_from(inputs(&[], "x", Layout::File)).err().unwrap_or_default(),
             [JobError::NoManifests]
         );
     }
@@ -388,7 +400,7 @@ mod tests {
 
         let manifest = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"ui-\xffkit.json"));
         let each =
-            Entry { manifests: vec![manifest.clone()], ..entry(&[], "src/gen", Layout::File) };
+            JobInputs { manifests: vec![manifest.clone()], ..inputs(&[], "src/gen", Layout::File) };
         assert_eq!(Job::try_from(each).err(), Some(vec![JobError::NotUtf8Stem { manifest }]));
     }
 }

@@ -93,7 +93,7 @@ impl MiniRegistry {
 
     /// `sofi add` of `specs` with this registry as the default one, with
     /// `token` as its token when there is one.
-    pub(crate) fn add(&self, specs: &[&str], token: Option<&str>) -> io::Result<Added> {
+    pub(crate) fn add(&self, specs: &[&str], token: Option<&str>) -> io::Result<AddRun> {
         let npmrc = format!(
             "registry={}\n{}",
             self.url,
@@ -106,12 +106,12 @@ impl MiniRegistry {
 }
 
 /// What the last `sofi add` of a run printed, and the project it ran in.
-pub(crate) struct Added {
+pub(crate) struct AddRun {
     pub(crate) output: Output,
     pub(crate) project: tempfile::TempDir,
 }
 
-impl Deref for Added {
+impl Deref for AddRun {
     type Target = Output;
 
     fn deref(&self) -> &Output {
@@ -127,7 +127,7 @@ pub(crate) fn add(
     home: &str,
     env: &[(&str, &str)],
     specs: &[&str],
-) -> io::Result<Added> {
+) -> io::Result<AddRun> {
     let (project_dir, home_dir) = (tempfile::tempdir()?, tempfile::tempdir()?);
     std::fs::write(project_dir.path().join(".npmrc"), project)?;
     std::fs::write(home_dir.path().join(".npmrc"), home)?;
@@ -145,7 +145,7 @@ pub(crate) fn add(
                 .map(Some)
         })?
         .ok_or(io::ErrorKind::InvalidInput)?;
-    Ok(Added { output, project: project_dir })
+    Ok(AddRun { output, project: project_dir })
 }
 
 struct RegistryFixture {
@@ -154,7 +154,7 @@ struct RegistryFixture {
     advisories: &'static str,
 }
 
-/// Responses every connection to `listener` until the process ends.
+/// Serves every connection to `listener` until the process ends.
 fn serve_all(listener: &TcpListener, fixture: &RegistryFixture, seen: &Sender<Option<String>>) {
     listener.incoming().flatten().for_each(|stream| {
         // A client that hangs up early only loses its own answer.

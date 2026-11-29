@@ -9,17 +9,17 @@ use alloc::{
 };
 use std::path::PathBuf;
 
-pub use super::libraries::Library;
+pub use super::libraries::GenerationJob;
 use crate::{
     codegen::{Diagnostic, Errors},
     report::Format,
 };
 
-/// The editor data files a run writes, each from the elements of every job.
+/// The custom data files a run writes, each from the elements of every job.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Editor {
+pub struct CustomDataOutputs {
     /// The VS Code `html.customData` file.
-    pub vscode: Option<PathBuf>,
+    pub html: Option<PathBuf>,
     /// The VS Code `css.customData` file.
     pub css: Option<PathBuf>,
 }
@@ -32,9 +32,9 @@ pub struct CodegenRequest {
     /// The config file the jobs come from.
     pub config: PathBuf,
     /// One per library, in the order of the config file.
-    pub jobs: Vec<Library>,
-    /// The editor files to produce; none when nothing is to be written.
-    pub editor: Editor,
+    pub jobs: Vec<GenerationJob>,
+    /// The custom data files to produce; none when nothing is to be written.
+    pub custom_data: CustomDataOutputs,
     /// How the lines of errors are drawn.
     pub format: Format,
 }
@@ -95,16 +95,16 @@ pub struct CodegenResponse {
     /// Each job planned: what it changes, or what is wrong with it. One per
     /// job, in order.
     pub jobs: Vec<Result<CodegenChanges, Arc<Errors>>>,
-    /// The editor files with their text, or what is wrong. The errors are shared
+    /// The custom data files with their text, or what is wrong. The errors are shared
     /// because a plan reads its response again each round.
-    pub editor: Result<Vec<(PathBuf, String)>, Arc<Errors>>,
+    pub custom_data_files: Result<Vec<(PathBuf, String)>, Arc<Errors>>,
 }
 
 /// A value that can be followed by `.generate()`: it names the jobs to run.
 #[diagnostic::on_unimplemented(
     message = "`generate` needs jobs: `{Self}` names none",
     label = "this value has no jobs to generate",
-    note = "implement `generate::Generations` for the value that knows its jobs"
+    note = "use the `Generate` command to plan generation from the project config"
 )]
 pub trait Generations {
     /// The jobs to run.

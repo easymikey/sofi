@@ -78,7 +78,8 @@ pub struct Release {
 
 /// What a registry sends of one package, as far as the resolver reads it.
 #[derive(Debug, serde::Deserialize)]
-struct Raw {
+#[serde(rename = "Raw")]
+struct RawPackument {
     #[serde(default)]
     versions: BTreeMap<String, RawRelease>,
     #[serde(default, rename = "dist-tags")]
@@ -117,7 +118,7 @@ impl RawRelease {
     // shortcut: a release with only a legacy `shasum` is skipped; upgrade when
     // a library depends on one.
     fn into_release(self) -> Option<Release> {
-        let skipped: BTreeSet<String> = self
+        let optional_packages: BTreeSet<String> = self
             .optional_dependencies
             .into_keys()
             .chain(
@@ -132,7 +133,7 @@ impl RawRelease {
                 .peer_dependencies
                 .into_iter()
                 .chain(self.dependencies)
-                .filter(|(name, _)| !skipped.contains(name))
+                .filter(|(name, _)| !optional_packages.contains(name))
                 .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
                 .collect::<Option<_>>()?,
             tarball: self.dist.tarball.and_then(|url| TarballUrl::try_from(url.as_str()).ok())?,
@@ -142,14 +143,14 @@ impl RawRelease {
 }
 
 /// A `versions` entry as a release, unless its version or release is unusable.
-fn versioned((version, release): (String, RawRelease)) -> Option<(Version, Rc<Release>)> {
+fn parse_release((version, release): (String, RawRelease)) -> Option<(Version, Rc<Release>)> {
     Version::parse(version).ok().zip(release.into_release().map(Rc::new))
 }
 
-impl Raw {
+impl RawPackument {
     fn into_packument(self) -> Packument {
         let releases: BTreeMap<Version, Rc<Release>> =
-            self.versions.into_iter().filter_map(versioned).collect();
+            self.versions.into_iter().filter_map(parse_release).collect();
         let latest = self
             .dist_tags
             .get("latest")
@@ -165,7 +166,7 @@ impl FromStr for Packument {
     type Err = serde_json::Error;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        serde_json::from_str::<Raw>(text).map(Raw::into_packument)
+        serde_json::from_str::<RawPackument>(text).map(RawPackument::into_packument)
     }
 }
 

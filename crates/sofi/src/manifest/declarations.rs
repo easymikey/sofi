@@ -14,9 +14,7 @@ use swc_ecma_ast::{
 
 use crate::{
     manifest::cem::{Declaration, Manifest, Reference},
-    model::{
-        self, AttributeKind, AttributeType, JsonShape, Nullish, NullishExpansion, UnionMember,
-    },
+    model::{self, JsonShape, Nullish, NullishExpansion, UnionMember, ValueKind, ValueType},
 };
 
 /// The `.d.ts` files of one package, parsed and linked; every lookup is a
@@ -24,15 +22,15 @@ use crate::{
 #[derive(Debug)]
 pub(crate) struct Declarations {
     /// The directory the manifest's module paths are relative to.
-    pub(crate) root: PathBuf,
+    pub(crate) types_dir: PathBuf,
     /// Every file that could be read.
     modules: BTreeMap<PathBuf, DeclarationFile>,
     /// The canonical `npm` directory of the package cache; a file under it is
     /// a dependency's.
-    cache: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
     /// The canonical types directory of the library being generated: its
     /// files are not a dependency's even when the library sits in the cache.
-    own: Option<PathBuf>,
+    canonical_types_dir: Option<PathBuf>,
 }
 
 /// One step of a lookup chain: the `(file, name)` pair being resolved, the
@@ -69,7 +67,7 @@ pub(crate) struct DeclarationFile {
     /// Where each specifier of `import`, `export from` and `export *` leads.
     resolved: BTreeMap<String, PathBuf>,
     /// The locked packages a specifier led to that the cache lacks.
-    missing: BTreeSet<Uncached>,
+    missing: BTreeSet<UncachedPackage>,
     /// The paths a build script watches to learn that a specifier leads
     /// somewhere: the cache directory of each missing package, the best
     /// candidate of each specifier that led nowhere.
@@ -88,7 +86,7 @@ impl DeclarationFile {
     }
 
     /// The locked packages a specifier led to that the cache lacks.
-    pub(crate) fn missing(&self) -> impl Iterator<Item = &Uncached> {
+    pub(crate) fn missing(&self) -> impl Iterator<Item = &UncachedPackage> {
         self.missing.iter()
     }
 }
@@ -98,7 +96,7 @@ pub(crate) enum Resolution {
     /// The declaration file.
     Found(PathBuf),
     /// A locked package the cache lacks.
-    NotCached(Uncached),
+    NotCached(UncachedPackage),
     /// Nowhere a `.d.ts` can be read; the file that would be first to lead
     /// there, if any.
     Nowhere(Option<PathBuf>),
@@ -106,7 +104,7 @@ pub(crate) enum Resolution {
 
 /// A package at the version the lock names, missing from the cache.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Uncached {
+pub(crate) struct UncachedPackage {
     pub(crate) name: String,
     pub(crate) version: String,
     /// The cache directory the package will be in; none without a cache.
@@ -140,11 +138,11 @@ struct Param {
 #[derive(Debug)]
 pub(crate) struct Argument {
     pub(crate) text: String,
-    pub(crate) ty: AttributeType,
+    pub(crate) ty: ValueType,
 }
 
 /// A named type found in the package: its declared name and lowered type.
-pub(crate) type Resolved = (String, AttributeType);
+pub(crate) type ResolvedType = (String, ValueType);
 
 #[derive(Clone, Copy)]
 enum Target<'a> {
@@ -154,13 +152,13 @@ enum Target<'a> {
 }
 
 /// The declaration file for a manifest module path such as `a/b.js`.
-pub(crate) fn entry(root: &Path, module: &str) -> PathBuf {
-    root.join(module).with_extension("d.ts")
+pub(crate) fn entry(types_dir: &Path, module: &str) -> PathBuf {
+    types_dir.join(module).with_extension("d.ts")
 }
 
 /// The declaration files that `manifest` names: its modules and the modules
 /// its types refer to.
-pub(crate) fn entries(root: &Path, manifest: &Manifest) -> BTreeSet<PathBuf> {
+pub(crate) fn entries(types_dir: &Path, manifest: &Manifest) -> BTreeSet<PathBuf> {
     manifest
         .modules
         .iter()
@@ -173,7 +171,7 @@ pub(crate) fn entries(root: &Path, manifest: &Manifest) -> BTreeSet<PathBuf> {
                 .filter_map(|reference| reference.module.as_deref());
             std::iter::once(module.path.as_str()).chain(referenced)
         })
-        .map(|module| entry(root, module))
+        .map(|module| entry(types_dir, module))
         .collect()
 }
 
@@ -187,12 +185,12 @@ fn type_references(declaration: &Declaration) -> impl Iterator<Item = &Reference
 
 impl Declarations {
     pub(crate) fn new(
-        root: PathBuf,
+        types_dir: PathBuf,
         modules: BTreeMap<PathBuf, DeclarationFile>,
-        cache: Option<PathBuf>,
-        own: Option<PathBuf>,
+        cache_dir: Option<PathBuf>,
+        canonical_types_dir: Option<PathBuf>,
     ) -> Self {
-        Self { root, modules, cache, own }
+        Self { types_dir, modules, cache_dir, canonical_types_dir }
     }
 
     /// Looks the name of `link` instantiated with its arguments (TS type
@@ -201,7 +199,7 @@ impl Declarations {
         &self,
         link: &Chain<'_>,
         caller: &model::TypeLookup<'_>,
-    ) -> Option<Resolved> {
+    ) -> Option<ResolvedType> {
         lookup_with(self, link, &|instance, at| match instance {
             Target::Alias(params, text) => alias_instance(params, text, at, caller),
             Target::Enum(members) => enum_instance(members, at),
@@ -226,7 +224,7 @@ impl Declarations {
         &self,
         link: &Chain<'_>,
         caller: &model::TypeLookup<'_>,
-    ) -> Option<Resolved> {
+    ) -> Option<ResolvedType> {
         let owners: Vec<_> = self
             .modules
             .iter()
@@ -272,8 +270,8 @@ impl Declarations {
 
     /// The `<cache>/<algorithm>/<hex>` directory `file` lies in, if any.
     fn dependency_root<'f>(&self, file: &'f Path) -> Option<&'f Path> {
-        let cache = self.cache.as_deref()?;
-        let foreign = !self.own.as_deref().is_some_and(|own| file.starts_with(own));
+        let cache = self.cache_dir.as_deref()?;
+        let foreign = !self.canonical_types_dir.as_deref().is_some_and(|own| file.starts_with(own));
         foreign.then(|| file.ancestors().find(|dir| is_package_dir(dir, cache))).flatten()
     }
 
@@ -290,20 +288,20 @@ impl Declarations {
 }
 
 fn lookup_with<T>(
-    package: &Declarations,
+    declarations: &Declarations,
     link: &Chain<'_>,
     read: &impl Fn(Target<'_>, &Chain<'_>) -> Option<T>,
 ) -> Option<T> {
-    if package.too_deep(link.file, link.parent)
+    if declarations.too_deep(link.file, link.parent)
         || Chain::contains(link.parent, link.file, link.name)
     {
         return read(Target::Opaque, link);
     }
-    let module = package.modules.get(link.file)?;
+    let module = declarations.modules.get(link.file)?;
     let targets = &module.resolved;
     let follow = |target: &Path, name: &str| {
         lookup_with(
-            package,
+            declarations,
             &Chain { file: target, name, arguments: link.arguments, parent: Some(link) },
             read,
         )
@@ -328,24 +326,28 @@ fn is_package_dir(dir: &Path, cache: &Path) -> bool {
 
 /// Whether `module` declares the name of `link` or imports or re-exports it
 /// from a file that does.
-fn module_declares(package: &Declarations, module: &DeclarationFile, link: &Chain<'_>) -> bool {
+fn module_declares(
+    declarations: &Declarations,
+    module: &DeclarationFile,
+    link: &Chain<'_>,
+) -> bool {
     module.declared.contains(link.name)
         || match module.names.get(link.name) {
             Some(Definition::Import { from, name: imported }) => module
                 .resolved
                 .get(from)
-                .is_some_and(|target| package.declares(target, imported, Some(link))),
+                .is_some_and(|target| declarations.declares(target, imported, Some(link))),
             Some(Definition::Alias { .. } | Definition::Enum(_)) => true,
             None => module
                 .stars
                 .iter()
                 .filter_map(|from| module.resolved.get(from))
-                .any(|target| package.declares(target, link.name, Some(link))),
+                .any(|target| declarations.declares(target, link.name, Some(link))),
         }
 }
 
 fn alias_expansion(
-    package: &Declarations,
+    declarations: &Declarations,
     target: Target<'_>,
     arguments: &[NullishExpansion],
     at: &Chain<'_>,
@@ -358,7 +360,7 @@ fn alias_expansion(
     if arguments.len() > params.len() {
         return NullishExpansion::Other;
     }
-    let scope = model::TypeLookup::in_lookup(package, at.file, at);
+    let scope = model::TypeLookup::in_lookup(declarations, at.file, at);
     let bindings =
         params.iter().enumerate().try_fold(BTreeMap::new(), |mut bindings, (i, param)| {
             let classify =
@@ -378,7 +380,7 @@ fn alias_instance(
     text: &str,
     link: &Chain<'_>,
     caller: &model::TypeLookup<'_>,
-) -> Option<Resolved> {
+) -> Option<ResolvedType> {
     if link.arguments.len() > params.len() {
         return None;
     }
@@ -393,26 +395,26 @@ fn alias_instance(
     })?;
     let name = instance_name(link.name, link.arguments, caller);
     let ty = model::parse_in(text, Some(&scope));
-    let kind =
-        if let AttributeKind::Json(JsonShape::Object { name: object, fields, dropped }) = ty.kind {
-            AttributeKind::Json(JsonShape::Object {
-                name: object.or_else(|| Some(name.clone())),
-                fields,
-                dropped,
-            })
-        } else {
-            ty.kind
-        };
-    let ty = AttributeType { kind, ..ty };
+    let kind = if let ValueKind::Json(JsonShape::Object { name: object, fields, dropped }) = ty.kind
+    {
+        ValueKind::Json(JsonShape::Object {
+            name: object.or_else(|| Some(name.clone())),
+            fields,
+            dropped,
+        })
+    } else {
+        ty.kind
+    };
+    let ty = ValueType { kind, ..ty };
     (!ty.kind.is_unknown() || ty.nullish != Nullish::Neither).then_some((name, ty))
 }
 
 /// The enum of `members` named as `link` names it, as a required union; an
 /// enum takes no type arguments.
-fn enum_instance(members: &[UnionMember], link: &Chain<'_>) -> Option<Resolved> {
+fn enum_instance(members: &[UnionMember], link: &Chain<'_>) -> Option<ResolvedType> {
     link.arguments.is_empty().then(|| {
-        let ty = AttributeKind::Union(members.to_vec());
-        (link.name.to_owned(), AttributeType { kind: ty, nullish: Nullish::Neither })
+        let ty = ValueKind::Union(members.to_vec());
+        (link.name.to_owned(), ValueType { kind: ty, nullish: Nullish::Neither })
     })
 }
 
@@ -672,7 +674,7 @@ fn enum_member(member: &TsEnumMember, next: &mut f64) -> Option<UnionMember> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packages::{Cache, exports::Scope};
+    use crate::packages::{Cache, exports::DeclarationSources};
     use sofi_types::{
         package_name::PackageName,
         pin::{Pin, Pins},
@@ -712,15 +714,15 @@ mod tests {
     }
 
     /// No library, `pins`, and `cache`.
-    fn fixture_scope<'a>(pins: &'a Pins, cache: &'a Cache) -> Scope<'a> {
-        Scope { library: None, pins: Some(pins), cache: Some(cache) }
+    fn fixture_scope<'a>(pins: &'a Pins, cache: &'a Cache) -> DeclarationSources<'a> {
+        DeclarationSources { library: None, pins: Some(pins), cache: Some(cache) }
     }
 
     /// `name` looked up in `file` without arguments, as the first link.
-    fn lookup(package: &Declarations, file: &Path, name: &str) -> Option<Resolved> {
-        package.lookup(
+    fn lookup(declarations: &Declarations, file: &Path, name: &str) -> Option<ResolvedType> {
+        declarations.lookup(
             &Chain { file, name, arguments: &[], parent: None },
-            &model::TypeLookup::new(package, file, &[]),
+            &model::TypeLookup::new(declarations, file, &[]),
         )
     }
 
@@ -728,21 +730,21 @@ mod tests {
     #[test]
     fn follows_dependency_packages_recursively() {
         let root = "../../tests/fixtures/lion/dist-types";
-        let package = load(root, &["components/input-tel/src/LionInputTel.js"]);
+        let declarations = load(root, &["components/input-tel/src/LionInputTel.js"]);
         let tel = entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
-        assert!(lookup(&package, &tel, "RegionCode").is_some());
+        assert!(lookup(&declarations, &tel, "RegionCode").is_some());
         assert!(reaches(
-            &package,
+            &declarations,
             "npm/sha512/01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts"
         ));
     }
 
     /// Whether the first read file ending in `suffix` resolves `Deeper` or
     /// `RegionCode`.
-    fn reaches(package: &Declarations, suffix: &str) -> bool {
-        let files = package.read_files();
+    fn reaches(declarations: &Declarations, suffix: &str) -> bool {
+        let files = declarations.read_files();
         let file = files.iter().find(|file| file.ends_with(suffix));
-        let resolves = |name| file.and_then(|file| lookup(package, file, name));
+        let resolves = |name| file.and_then(|file| lookup(declarations, file, name));
         resolves("Deeper").or_else(|| resolves("RegionCode")).is_some()
     }
 
@@ -753,28 +755,28 @@ mod tests {
             "../../tests/fixtures/cache/npm/sha512/02000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts",
         );
         let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
-        let package = crate::packages::exports::declarations(
+        let declarations = crate::packages::exports::declarations(
             Path::new("../../tests/fixtures/lion/dist-types"),
             Path::new("../../tests/fixtures/lion/dist-types"),
             [cycle.to_path_buf()],
             &fixture_scope(&pins, &cache),
         )
         .0;
-        assert!(lookup(&package, cycle, "Missing").is_none());
-        assert!(lookup(&package, cycle, "Found").is_some());
+        assert!(lookup(&declarations, cycle, "Missing").is_none());
+        assert!(lookup(&declarations, cycle, "Found").is_some());
     }
 
     /// `Defaulted` for `Defaulted<T = …>` takes the default.
     #[test]
     fn generic_defaults_fill_missing_arguments() {
-        let package = load("../../tests/fixtures/named", &["components/a.js"]);
+        let declarations = load("../../tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
-        let found = lookup(&package, file, "Defaulted");
+        let found = lookup(&declarations, file, "Defaulted");
         assert_eq!(
             found.map(|(name, ty)| (name, ty.kind)),
             Some(("Defaulted".to_owned(), union_of(&["on", "auto"])))
         );
-        assert!(lookup(&package, file, "Choice").is_none());
+        assert!(lookup(&declarations, file, "Choice").is_none());
     }
 
     #[test]
@@ -800,8 +802,8 @@ mod tests {
             |_| Resolution::Nowhere(None),
         );
         let modules = [("caller".into(), caller), ("defs".into(), defs)].into_iter().collect();
-        let package = Declarations::new(PathBuf::new(), modules, None, None);
-        let scope = model::TypeLookup::new(&package, Path::new("caller"), &[]);
+        let declarations = Declarations::new(PathBuf::new(), modules, None, None);
+        let scope = model::TypeLookup::new(&declarations, Path::new("caller"), &[]);
         let read = |text| model::parse_in(text, Some(&scope));
         assert_eq!(read("Id<Id<Local>>"), read("number"));
         assert_eq!(read("Forward<CallerOnly>"), read("boolean"));
@@ -811,7 +813,7 @@ mod tests {
         let labels = read("Labels<'X'>");
         assert_eq!(
             labels.kind,
-            AttributeKind::Alias {
+            ValueKind::Alias {
                 name: "LabelsX".into(),
                 members: vec![
                     UnionMember::StringLiteral { value: "X".into(), label: None },
@@ -821,7 +823,7 @@ mod tests {
         );
         assert_eq!(
             read("Boxed<Local | undefined>").kind,
-            AttributeKind::Json(JsonShape::Object {
+            ValueKind::Json(JsonShape::Object {
                 name: Some("BoxedLocalUndefined".into()),
                 fields: vec![model::Field {
                     name: "T".into(),
@@ -838,7 +840,7 @@ mod tests {
         assert_eq!(
             ["Callbacks<(value: string) => void>", "Callbacks<Handler>"]
                 .map(|text| read(text).kind),
-            ["CallbacksValueStringVoid", "CallbacksHandler"].map(|name| AttributeKind::Json(
+            ["CallbacksValueStringVoid", "CallbacksHandler"].map(|name| ValueKind::Json(
                 JsonShape::Object {
                     name: Some(name.into()),
                     fields: vec![model::Field {
@@ -855,8 +857,8 @@ mod tests {
     }
 
     /// A union of string literals without labels.
-    fn union_of(values: &[&str]) -> AttributeKind {
-        AttributeKind::Union(
+    fn union_of(values: &[&str]) -> ValueKind {
+        ValueKind::Union(
             values
                 .iter()
                 .map(|value| UnionMember::StringLiteral { value: (*value).to_owned(), label: None })
@@ -867,10 +869,10 @@ mod tests {
     /// A parenthesised union and a union default flatten into one union.
     #[test]
     fn nested_unions_flatten() {
-        let package = load("../../tests/fixtures/named", &["components/a.js"]);
+        let declarations = load("../../tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
         let kinds = ["Nested", "UnionDefault"]
-            .map(|name| lookup(&package, file, name).map(|(_, ty)| ty.kind));
+            .map(|name| lookup(&declarations, file, name).map(|(_, ty)| ty.kind));
         assert_eq!(
             kinds,
             [Some(union_of(&["a", "b", "auto"])), Some(union_of(&["a", "b", "auto"]))]
@@ -880,18 +882,19 @@ mod tests {
     /// Lookups read nothing: a file nobody loaded declares nothing.
     #[test]
     fn unloaded_files_declare_nothing() {
-        let package = load("../../tests/fixtures/named", &[]);
+        let declarations = load("../../tests/fixtures/named", &[]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
-        assert!(lookup(&package, file, "Defaulted").is_none());
-        assert!(!package.declares(file, "Defaulted", None));
-        assert_eq!(package.read_files(), Vec::<PathBuf>::new());
+        assert!(lookup(&declarations, file, "Defaulted").is_none());
+        assert!(!declarations.declares(file, "Defaulted", None));
+        assert_eq!(declarations.read_files(), Vec::<PathBuf>::new());
     }
 
     #[test]
     fn dependency_root_is_the_algorithm_and_hex_directory() {
-        let package =
+        let declarations =
             Declarations::new(PathBuf::new(), BTreeMap::new(), Some("/c/npm".into()), None);
-        let root = |path: &str| package.dependency_root(Path::new(path)).map(Path::to_path_buf);
+        let root =
+            |path: &str| declarations.dependency_root(Path::new(path)).map(Path::to_path_buf);
         assert_eq!(root("/c/npm/sha512/0a/c/d.d.ts"), Some("/c/npm/sha512/0a".into()));
         assert_eq!(root("/a/b.d.ts"), None);
     }

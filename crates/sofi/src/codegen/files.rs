@@ -5,22 +5,24 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident};
 use syn::parse_quote;
 
-use super::{Bodies, Names, Printed, field_base, field_ident};
-use crate::{Error, error::Invalid, model::Element};
+use super::{Bodies, ModuleSource, Names, field_base, field_ident};
+use crate::{Error, error::GenerationError, model::Element};
 
 /// The files of a split module.
-pub(crate) struct Split {
+pub(crate) struct ModuleFiles {
     /// `mod.rs`: shared items and the element modules.
     pub(crate) shared: String,
     /// File name and text of each element module.
     pub(crate) files: Vec<(String, String)>,
+    /// The Cargo feature dependencies when the modules are individually gated.
+    pub(crate) features: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// How `mod.rs` reaches the element modules: through `link`, gated as
 /// `gating` says.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Wiring<'a> {
-    /// How `mod.rs` closures each element file.
+pub(crate) struct ModuleLayout<'a> {
+    /// How `mod.rs` loads each element file.
     pub(crate) link: Link<'a>,
     /// Whether each element module is behind its feature.
     pub(crate) gating: Gating,
@@ -35,7 +37,7 @@ pub(crate) enum Gating {
     PerFeature,
 }
 
-/// How `mod.rs` closures the file of an element module.
+/// How `mod.rs` loads the file of an element module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Link<'a> {
     /// `pub mod sl_button;`, which a module directory on disk resolves.
@@ -108,7 +110,7 @@ fn gated(
     (key, names, item): NamedItem,
     gates: Option<&FeatureGates<'_>>,
     helper_users: &BTreeMap<String, Vec<usize>>,
-) -> Result<syn::Item, Invalid> {
+) -> Result<syn::Item, GenerationError> {
     let Some(gates) = gates else { return Ok(item) };
     if names.iter().any(|name| gates.roots.contains_key(name)) {
         return gate(item, gates);
@@ -129,21 +131,22 @@ type FilePart = (Vec<syn::Item>, Vec<Ident>, BTreeSet<String>);
 
 type NamedItem = (Option<String>, BTreeSet<String>, syn::Item);
 
-/// Splits the `printed` module of `elements`, whose structs are `structs`:
-/// each element file holds its struct and the items only it closures; `mod.rs`
+/// Splits `module_source` of `elements`, whose structs are `structs`:
+/// each element file holds its struct and the items only it references; `mod.rs`
 /// reaches the files as `wiring` says. Each file gets the macro bodies of its
 /// own placeholders, so they keep their formatting.
 pub(crate) fn split_with(
-    printed: &Printed,
+    module_source: &ModuleSource,
     elements: &[Element],
     structs: &[String],
-    Wiring { link, gating }: Wiring<'_>,
-) -> Result<Split, Error> {
-    let file = syn::parse_file(&printed.text)
-        .map_err(|error| Invalid::Emit(error).in_manifest((&printed.source).into()))?;
+    ModuleLayout { link, gating }: ModuleLayout<'_>,
+) -> Result<ModuleFiles, Error> {
+    let file = syn::parse_file(&module_source.text).map_err(|error| {
+        GenerationError::Emit(error).in_manifest((&module_source.source).into())
+    })?;
     let roots: BTreeMap<String, usize> = structs
         .iter()
-        .zip(&printed.ref_names)
+        .zip(&module_source.ref_names)
         .enumerate()
         .flat_map(|(index, (name, handle))| {
             std::iter::once(name).chain(handle).map(move |name| (name.clone(), index))
@@ -156,8 +159,9 @@ pub(crate) fn split_with(
     let parsed: Vec<NamedItem> = file
         .items
         .into_iter()
-        .map(|item| (key(&item), refs(&item, &printed.bodies), item))
+        .map(|item| (key(&item), refs(&item, &module_source.bodies), item))
         .collect();
+    let features = gate_by.map(|_| feature_table(&parsed, elements, structs));
     // An impl for a foreign type (`From<SlButtonStyle> for Option<String>`)
     // goes with the type of the file it names.
     let defined: BTreeSet<String> = parsed
@@ -198,18 +202,18 @@ pub(crate) fn split_with(
     );
     let rest: Vec<_> = rest.into_iter().map(|(item, _)| item).collect();
     let helper_users = gate_by
-        .map(|feature_roots| helper_users(&rest, &parts, feature_roots, &printed.bodies))
+        .map(|feature_roots| helper_users(&rest, &parts, feature_roots, &module_source.bodies))
         .unwrap_or_default();
     let gates = gate_by.map(|feature_roots| FeatureGates {
         roots: feature_roots,
         elements,
-        parent_import_users: &printed.parent_import_users,
+        parent_import_users: &module_source.parent_import_users,
     });
     let shared = rest
         .into_iter()
         .map(|item| gated(item, gates.as_ref(), &helper_users))
-        .collect::<Result<Vec<syn::Item>, Invalid>>()
-        .map_err(|invalid| invalid.in_manifest((&printed.source).into()))?;
+        .collect::<Result<Vec<syn::Item>, GenerationError>>()
+        .map_err(|invalid| invalid.in_manifest((&module_source.source).into()))?;
     // Own scope, in the order of the structs: the file names stay unique too.
     let (_, modules) =
         Names::default().thread(structs, |names, name| names.fresh(&module_base(name)));
@@ -232,7 +236,7 @@ pub(crate) fn split_with(
                 .map(|need| format_ident!("{need}"));
             let body: Vec<syn::Item> =
                 std::iter::once(parse_quote!(use super::{#(#imports),*};)).chain(part).collect();
-            ((format!("{module}.rs"), text(printed, Vec::new(), body)), [decl, export])
+            ((format!("{module}.rs"), text(module_source, Vec::new(), body)), [decl, export])
         })
         .unzip();
     let decls = decls.into_iter().flatten();
@@ -241,30 +245,28 @@ pub(crate) fn split_with(
     let (macros, shared): (Vec<syn::Item>, Vec<syn::Item>) =
         shared.into_iter().partition(defines_macro);
     let decls: Vec<syn::Item> = macros.into_iter().chain(decls).chain(shared).collect();
-    Ok(Split { shared: text(printed, link.inner(file.attrs), decls), files })
+    Ok(ModuleFiles { shared: text(module_source, link.inner(file.attrs), decls), files, features })
 }
 
 /// The cargo features of `elements` behind `--features`: each tag with the
 /// tags it depends on, in the manifest's `dependencies` or by naming another
 /// element's struct.
-pub(crate) fn features(
-    printed: &Printed,
+fn feature_table(
+    items: &[NamedItem],
     elements: &[Element],
     structs: &[String],
-) -> Result<Vec<(String, Vec<String>)>, Error> {
-    let file = syn::parse_file(&printed.text)
-        .map_err(|error| Invalid::Emit(error).in_manifest((&printed.source).into()))?;
+) -> BTreeMap<String, Vec<String>> {
     let names: Vec<BTreeSet<String>> = structs
         .iter()
         .map(|name| {
-            file.items
+            items
                 .iter()
-                .filter(|item| key(item).is_some_and(|key| key == *name))
-                .flat_map(|item| refs(item, &printed.bodies))
+                .filter(|(key, ..)| key.as_ref() == Some(name))
+                .flat_map(|(_, refs, _)| refs.iter().cloned())
                 .collect()
         })
         .collect();
-    Ok(elements
+    elements
         .iter()
         .zip(&names)
         .zip(structs)
@@ -277,17 +279,17 @@ pub(crate) fn features(
                 .collect();
             (element.tag.to_string(), needs.into_iter().collect())
         })
-        .collect())
+        .collect()
 }
 
 /// Whether `element`, whose items name `names`, needs `other` with the
 /// struct `name`: a manifest dependency or a named struct.
 fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, name: &str) -> bool {
-    element.dependencies.iter().any(|d| d.as_str() == other.tag.as_str()) || names.contains(name)
+    element.dependency_tags.iter().any(|d| d.as_str() == other.tag.as_str()) || names.contains(name)
 }
 
 /// Where each item goes: `Some(index)` for the file of element `index`,
-/// `None` for `mod.rs`. A type goes with the one element that closures it,
+/// `None` for `mod.rs`. A type goes with the one element that references it,
 /// or when none does with the element its name starts with (`SlButtonPart`),
 /// unless a shared item names it too.
 fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usize>> {
@@ -304,7 +306,7 @@ fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usi
             (key, names)
         })
         .collect();
-    let closures: Vec<(usize, BTreeSet<&str>)> = roots
+    let reachable_items: Vec<(usize, BTreeSet<&str>)> = roots
         .iter()
         .filter_map(|(name, &index)| {
             let &start = keys.get(name.as_str())?;
@@ -316,7 +318,7 @@ fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usi
     let owner: BTreeMap<&str, Option<usize>> = keys
         .iter()
         .map(|&key| {
-            let reached: BTreeSet<usize> = closures
+            let reached: BTreeSet<usize> = reachable_items
                 .iter()
                 .filter(|(_, reach)| reach.contains(key))
                 .map(|&(index, _)| index)
@@ -436,7 +438,7 @@ fn grow<'a>(
 /// that element's feature, and each function of a shared module (the
 /// components) behind the feature of the element it is named after; any other
 /// shared item naming one is an error.
-fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, Invalid> {
+fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, GenerationError> {
     let shown = key(&item).unwrap_or_else(|| "an item".to_owned());
     if let syn::Item::Mod(module) = item {
         return gate_module(module, gates);
@@ -451,13 +453,16 @@ fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, Invalid>
             .collect();
         return Ok(syn::Item::Const(constant));
     }
-    Err(Invalid::SharedNamesElement(shown))
+    Err(GenerationError::SharedNamesElement(shown))
 }
 
 /// `module` with each member put behind a feature by [`gate_member`].
-fn gate_module(module: syn::ItemMod, gates: &FeatureGates<'_>) -> Result<syn::Item, Invalid> {
+fn gate_module(
+    module: syn::ItemMod,
+    gates: &FeatureGates<'_>,
+) -> Result<syn::Item, GenerationError> {
     let Some((brace, members)) = module.content else {
-        return Err(Invalid::SharedNamesElement(module.ident.to_string()));
+        return Err(GenerationError::SharedNamesElement(module.ident.to_string()));
     };
     let members = members.iter().map(|member| gate_member(member, gates)).collect();
     Ok(syn::Item::Mod(syn::ItemMod { content: Some((brace, members)), ..module }))
@@ -645,7 +650,7 @@ fn tree_idents(prefix: &mut (u8, bool), tree: TokenTree) -> BTreeSet<String> {
 }
 
 /// Renders the split items with the original module header and macro bodies.
-fn text(printed: &Printed, attrs: Vec<syn::Attribute>, items: Vec<syn::Item>) -> String {
+fn text(module_source: &ModuleSource, attrs: Vec<syn::Attribute>, items: Vec<syn::Item>) -> String {
     let file = syn::File { shebang: None, attrs, items };
-    printed.render(prettyplease::unparse(&file))
+    module_source.render(prettyplease::unparse(&file))
 }

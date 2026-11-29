@@ -80,16 +80,16 @@ mod tests {
         let output = outdated(dir.path(), &[]).unwrap();
 
         // then it fails with the cause and the help
-        let said = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(2), "{said}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
         let missing = [
             "cannot say what is outdated",
             "has no registry entries under [dependencies]",
             "help: run sofi add <package> to add a library",
         ]
         .into_iter()
-        .filter(|needle| !said.contains(needle))
+        .filter(|needle| !stderr.contains(needle))
         .collect::<Vec<_>>();
-        assert_eq!(missing, Vec::<&str>::new(), "{said}");
+        assert_eq!(missing, Vec::<&str>::new(), "{stderr}");
     }
 }

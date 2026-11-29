@@ -28,7 +28,7 @@ pub(crate) fn items(
 ) -> TokenStream {
     let consts = elements.iter().zip(structs).map(|(element, name)| {
         let module = element.module.as_str();
-        let dependencies = element.dependencies.iter().map(TagName::as_str);
+        let dependencies = element.dependency_tags.iter().map(TagName::as_str);
         quote! {
             impl #name {
                 /// The import specifier of the module that defines the tag.
@@ -167,10 +167,10 @@ fn variants(rows: &[&Element]) -> Vec<Ident> {
 /// The variants of the rows `element` depends on, as a slice expression;
 /// a dependency that is no row (undeclared in the manifest) is left out.
 fn dependencies(element: &Element, rows: &[&Element], variants: &[Ident]) -> TokenStream {
-    let found = element
-        .dependencies
+    let dependency_variants = element
+        .dependency_tags
         .iter()
         .filter_map(|dependency| rows.iter().position(|row| row.tag == *dependency))
         .filter_map(|index| variants.get(index));
-    quote! { &[#(Self::#found),*] }
+    quote! { &[#(Self::#dependency_variants),*] }
 }

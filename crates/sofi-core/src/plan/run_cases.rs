@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Command, Plan, Project, Resolvable, answer::Read};
 use crate::{
-    cli::{failed, reported, requested, run, sofi_toml_only},
+    cli::{pending_request, round_error, round_report, run, sofi_toml_only},
     config::Config,
     event::Verbosity,
     exchange::{Registry, Request, Responses},
@@ -15,7 +15,7 @@ use crate::{
     package_name::PackageName,
     registry_url::RegistryUrl,
     report::{Report, Write},
-    resolve::{Preferences, Requirements},
+    resolve::{PreferredVersions, Requirements},
     secret::Text,
 };
 
@@ -25,14 +25,14 @@ const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.r
 const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
 /// A report that says `lines` and writes `out.txt`.
-fn saying(lines: Vec<String>) -> Report {
+fn output_report(lines: Vec<String>) -> Report {
     let files = [(PathBuf::from("out.txt"), (vec![1], None))].into_iter().collect();
     Report { files, lines, ..Report::default() }
 }
 
 /// The report of a round, as its lines and how many files it writes.
-fn lines_of(command: impl Command, responses: &Responses) -> Option<(Vec<String>, usize)> {
-    reported(run(command, responses, Verbosity::Normal))
+fn report_output(command: impl Command, responses: &Responses) -> Option<(Vec<String>, usize)> {
+    round_report(run(command, responses, Verbosity::Normal))
         .map(|report| (report.lines, report.files.len()))
 }
 
@@ -48,27 +48,28 @@ fn app_npmrc() -> Responses {
     Responses { npmrc, ..Responses::default() }
 }
 
-struct Wanted;
+struct InputFile;
 
-impl Paths for Wanted {
+impl Paths for InputFile {
     fn paths(&self) -> Vec<PathBuf> {
         vec![PathBuf::from("a.txt")]
     }
 }
 
-fn bytes_of(read: Read<Wanted>) -> Report {
-    let bytes: usize = read.into_parts().1.into_iter().map(|file| file.or_empty().1.len()).sum();
-    saying(vec![bytes.to_string()])
+fn byte_count(read: Read<InputFile>) -> Report {
+    let bytes: usize =
+        read.into_parts().1.into_iter().map(|file| file.into_bytes_or_empty().1.len()).sum();
+    output_report(vec![bytes.to_string()])
 }
 
 /// Reads `a.txt` and tells how many bytes it has.
-struct Count {
+struct CountBytes {
     dry_run: bool,
 }
 
-impl Command for Count {
+impl Command for CountBytes {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.ready(Wanted).read().map(bytes_of).report()
+        project.ready(InputFile).read().map(byte_count).report()
     }
 
     fn write(&self) -> Write {
@@ -76,29 +77,29 @@ impl Command for Count {
     }
 }
 
-fn roots_of(config: &Config) -> Report {
-    saying(vec![config.requirements().len().to_string()])
+fn root_count(config: &Config) -> Report {
+    output_report(vec![config.requirements().len().to_string()])
 }
 
 /// Reads the config, or an empty one when it is not there.
-struct Counted;
+struct CountOptionalRoots;
 
-impl Command for Counted {
+impl Command for CountOptionalRoots {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
             .config(Path::new("app/sofi.toml"))
             .or_default()
-            .map(|config| roots_of(&config))
+            .map(|config| root_count(&config))
             .report()
     }
 }
 
 /// Reads the config and says nothing of a file that is not there.
-struct Strict;
+struct CountRequiredRoots;
 
-impl Command for Strict {
+impl Command for CountRequiredRoots {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.config(Path::new("app/sofi.toml")).map(|config| roots_of(&config)).report()
+        project.config(Path::new("app/sofi.toml")).map(|config| root_count(&config)).report()
     }
 }
 
@@ -110,8 +111,8 @@ impl Resolvable for Roots {
         self.0.requirements().to_vec()
     }
 
-    fn kept_preferences(&self) -> Preferences {
-        self.0.pins().clone()
+    fn preferred_versions(&self) -> PreferredVersions {
+        self.0.preferred_versions().clone()
     }
 
     fn registries(&self) -> &Registries {
@@ -119,33 +120,36 @@ impl Resolvable for Roots {
     }
 }
 
-fn pins_of(resolved: super::answer::Resolved<Roots>) -> Report {
+fn pin_lines(resolved: super::answer::Resolved<Roots>) -> Report {
     let pins = crate::pin::Pins::from(&resolved.into_parts().1);
-    saying(pins.into_iter().map(|(name, pin)| format!("{name} {}", pin.version)).collect())
+    output_report(pins.into_iter().map(|(name, pin)| format!("{name} {}", pin.version)).collect())
 }
 
 /// Reads the config and resolves it: the lines are the pins.
-struct Pinned;
+struct ListResolvedPins;
 
-impl Command for Pinned {
+impl Command for ListResolvedPins {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.config(Path::new("app/sofi.toml")).map(Roots).resolve().map(pins_of).report()
+        project.config(Path::new("app/sofi.toml")).map(Roots).resolve().map(pin_lines).report()
     }
 }
 
 #[test]
 fn a_plan_stops_at_what_the_shell_has_not_brought_and_goes_on_when_it_has() {
-    let before = run(Count { dry_run: false }, &Responses::default(), Verbosity::Verbose);
-    assert_eq!(requested(before), Some((Request::Reads(vec!["a.txt".into()]), 1)));
+    let before = run(CountBytes { dry_run: false }, &Responses::default(), Verbosity::Verbose);
+    assert_eq!(pending_request(before), Some((Request::Reads(vec!["a.txt".into()]), 1)));
     let responses = file("a.txt", "abc");
-    assert_eq!(lines_of(Count { dry_run: false }, &responses), Some((vec!["3".to_owned()], 1)));
+    assert_eq!(
+        report_output(CountBytes { dry_run: false }, &responses),
+        Some((vec!["3".to_owned()], 1))
+    );
 }
 
 #[test]
 fn a_dry_run_reads_as_ever_and_writes_nothing() {
     let responses = file("a.txt", "abc");
     let preview = vec!["would write out.txt".to_owned(), "3".to_owned()];
-    assert_eq!(lines_of(Count { dry_run: true }, &responses), Some((preview, 0)));
+    assert_eq!(report_output(CountBytes { dry_run: true }, &responses), Some((preview, 0)));
 }
 
 #[test]
@@ -153,7 +157,10 @@ fn a_file_that_is_not_there_reads_as_empty() {
     let missing = File::Missing { path: "a.txt".into() };
     let read = [("a.txt".into(), Ok(missing))].into_iter().collect();
     let responses = Responses { read, ..Responses::default() };
-    assert_eq!(lines_of(Count { dry_run: false }, &responses), Some((vec!["0".to_owned()], 1)));
+    assert_eq!(
+        report_output(CountBytes { dry_run: false }, &responses),
+        Some((vec!["0".to_owned()], 1))
+    );
 }
 
 #[test]
@@ -161,8 +168,8 @@ fn a_config_that_is_not_there_is_empty_after_or_default_and_a_failure_without() 
     let missing = File::Missing { path: "app/sofi.toml".into() };
     let read = sofi_toml_only([("app/sofi.toml".into(), Ok(missing))]);
     let responses = Responses { read, ..app_npmrc() };
-    assert_eq!(lines_of(Counted, &responses), Some((vec!["0".to_owned()], 1)));
-    let failure = failed(run(Strict, &responses, Verbosity::Normal));
+    assert_eq!(report_output(CountOptionalRoots, &responses), Some((vec!["0".to_owned()], 1)));
+    let failure = round_error(run(CountRequiredRoots, &responses, Verbosity::Normal));
     assert_eq!(
         failure.map(|error| error.to_string()),
         Some("cannot use the files of the project".to_owned())
@@ -171,7 +178,10 @@ fn a_config_that_is_not_there_is_empty_after_or_default_and_a_failure_without() 
 
 #[test]
 fn a_config_that_is_there_is_read_for_its_roots() {
-    assert_eq!(lines_of(Counted, &file("app/sofi.toml", CONFIG)), Some((vec!["1".to_owned()], 1)));
+    assert_eq!(
+        report_output(CountOptionalRoots, &file("app/sofi.toml", CONFIG)),
+        Some((vec!["1".to_owned()], 1))
+    );
 }
 
 #[test]
@@ -179,13 +189,16 @@ fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestRes
     let routed = file("app/sofi.toml", CONFIG);
     let lit = "lit".parse::<PackageName>()?;
     let registry = Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
-    let before = requested(run(Pinned, &routed, Verbosity::Normal));
+    let before = pending_request(run(ListResolvedPins, &routed, Verbosity::Normal));
     assert_eq!(
         before.map(|(request, _)| request),
         Some(Request::Packument { name: lit.clone(), registry: registry.clone() })
     );
     let packument: BTreeMap<_, _> = [((lit, registry), Ok(LIT.to_owned()))].into_iter().collect();
     let responses = Responses { packument, ..routed };
-    assert_eq!(lines_of(Pinned, &responses), Some((vec!["lit 3.0.0".to_owned()], 1)));
+    assert_eq!(
+        report_output(ListResolvedPins, &responses),
+        Some((vec!["lit 3.0.0".to_owned()], 1))
+    );
     Ok(())
 }

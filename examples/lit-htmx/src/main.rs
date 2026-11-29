@@ -19,7 +19,7 @@ use ui::{
 };
 
 // the version `sofi add htmx.org` pinned in sofi.toml; `sofi vendor` copies it here
-const HTMX: &str = "/vendor/htmx.org@2.0.11/dist/htmx.min.js";
+const HTMX_SCRIPT_URL: &str = "/vendor/htmx.org@2.0.11/dist/htmx.min.js";
 
 static NEXT_CARD: AtomicU32 = AtomicU32::new(3);
 
@@ -47,7 +47,7 @@ async fn page() -> Markup {
                 title { "sofi, Lit and htmx" }
                 (import_map_markup())
                 (script_tags_markup(&[Tag::MyCard, Tag::MyCounter]))
-                script src=(HTMX) {}
+                script src=(HTMX_SCRIPT_URL) {}
                 style { "body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; }" }
             }
             body {

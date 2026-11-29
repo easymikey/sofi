@@ -53,7 +53,7 @@ impl Routes {
     }
 
     /// The same routes with `scope` going to `url`.
-    fn routed(self, scope: &str, url: RegistryUrl) -> Self {
+    fn with_scope_route(self, scope: &str, url: RegistryUrl) -> Self {
         Self { scopes: self.scopes.into_iter().chain([(scope.to_owned(), url)]).collect(), ..self }
     }
 
@@ -153,7 +153,7 @@ impl Registries {
     /// The same registries with `scope` going to `registry` as well: it adds or
     /// moves one scope and touches no token.
     pub fn scoped(self, scope: &str, registry: RegistryUrl) -> Self {
-        Self { routes: self.routes.routed(scope, registry), ..self }
+        Self { routes: self.routes.with_scope_route(scope, registry), ..self }
     }
 
     /// Whether a line routes the scope of `name`.
@@ -206,11 +206,12 @@ pub fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result
 
 /// The values of the keys `key_of` picks, interpolated and by the name it
 /// returns; a `${VAR}` still in the text is a missing variable.
-fn picked(
-    all: &BTreeMap<String, String>,
+fn interpolated_entries(
+    settings: &BTreeMap<String, String>,
     key_of: impl Fn(&str) -> Option<&str>,
 ) -> Result<BTreeMap<String, String>, Error> {
-    all.iter()
+    settings
+        .iter()
         .filter_map(|(key, value)| Some((key_of(key)?, value)))
         .map(|(name, value)| Ok((name.to_owned(), interpolate(value, &|_| None)?)))
         .collect()
@@ -272,21 +273,22 @@ fn read_tokens(text: &str) -> Result<Tokens, Error> {
 
 /// The routes and tokens of `text`; a later line wins over an earlier one.
 fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
-    let all: BTreeMap<String, String> = entries(text).collect();
-    let default = all
+    let settings: BTreeMap<String, String> = entries(text).collect();
+    let default = settings
         .get("registry")
         .map(|url| interpolate(url, &|_| None))
         .transpose()?
         .map(|url| registry_url("registry", &url))
         .transpose()?;
-    let scopes =
-        picked(&all, |key| key.strip_suffix(":registry").filter(|scope| scope.starts_with('@')))?
-            .into_iter()
-            .map(|(scope, url)| {
-                let url = registry_url(&format!("{scope}:registry"), &url)?;
-                Ok((scope, url))
-            })
-            .collect::<Result<_, _>>()?;
+    let scopes = interpolated_entries(&settings, |key| {
+        key.strip_suffix(":registry").filter(|scope| scope.starts_with('@'))
+    })?
+    .into_iter()
+    .map(|(scope, url)| {
+        let url = registry_url(&format!("{scope}:registry"), &url)?;
+        Ok((scope, url))
+    })
+    .collect::<Result<_, _>>()?;
     Ok((Routes { default, scopes }, read_tokens(text)?))
 }
 

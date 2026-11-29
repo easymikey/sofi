@@ -357,7 +357,7 @@ Usage: sofi gen [OPTIONS]
   - `text`: Human-readable lines
   - `json`: One JSON object per line
 
-**Editor data**
+**Custom data**
 
 - `--vscode-data <PATH>`: Also write VS Code `html.customData` JSON for the elements to this file
 - `--css-data <PATH>`: Also write VS Code `css.customData` JSON (custom properties, parts as pseudo-elements) to this file
@@ -451,7 +451,7 @@ Usage: sofi lint [OPTIONS] --manifest <PATH> <FILES>...
 - `--manifest <PATH>`: The custom-elements.json the markup uses
 - `--types <TYPES>`: Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
 - `--rename <FROM=TO>`: Rename tags as `sofi gen --rename` does, for example `sl-*=acme-*`; repeatable, the first rule that matches renames the tag
-- `--format <FORMAT>`: How errors are printed on stdout: `text`, or `json` for one object per line Default: `text`.
+- `--format <FORMAT>`: How markup findings are printed on stdout: `text`, or `json` for one object per line Default: `text`.
   - `text`: Human-readable lines
   - `json`: One JSON object per line
 
@@ -460,7 +460,7 @@ Examples:
   $ sofi lint --manifest custom-elements.json templates/*.html
   $ sofi lint --manifest custom-elements.json src/pages.rs --format json
 
-Exit status: 0 no error, 1 error, 2 error.
+Exit status: 0 no findings, 1 markup findings, 2 command error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output
 ```
 

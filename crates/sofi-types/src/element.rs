@@ -4,7 +4,9 @@ use std::{borrow::Borrow, fmt, str::FromStr};
 
 /// The tag of a custom element, the HTML custom element name: a lower-case
 /// ASCII letter, then lower-case letters, digits, `-`, `.`, `_` or the
-/// non-ASCII letters the standard allows, with at least one `-`. Nothing else
+/// non-ASCII letters the standard allows, with at least one `-`. The
+/// [HTML standard](https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name)
+/// reserves eight SVG and `MathML` names, which parsing rejects. Nothing else
 /// can reach the `view!`, `rsx!` or `html!` macro a port writes the tag into.
 ///
 /// Parsed with [`FromStr`], so a function that takes a `TagName` never checks
@@ -35,7 +37,18 @@ impl FromStr for TagName {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
             && text.contains('-')
-            && text.chars().all(is_tag_char);
+            && text.chars().all(is_tag_char)
+            && !matches!(
+                text,
+                "annotation-xml"
+                    | "color-profile"
+                    | "font-face"
+                    | "font-face-src"
+                    | "font-face-uri"
+                    | "font-face-format"
+                    | "font-face-name"
+                    | "missing-glyph"
+            );
         valid.then(|| Self(text.into())).ok_or_else(|| InvalidTagName(text.to_owned()))
     }
 }
@@ -150,6 +163,14 @@ mod tests {
     #[case::upper_later("sl-Button")]
     #[case::space("sl- b")]
     #[case::digit_first("1-a")]
+    #[case::annotation_xml("annotation-xml")]
+    #[case::color_profile("color-profile")]
+    #[case::font_face("font-face")]
+    #[case::font_face_src("font-face-src")]
+    #[case::font_face_uri("font-face-uri")]
+    #[case::font_face_format("font-face-format")]
+    #[case::font_face_name("font-face-name")]
+    #[case::missing_glyph("missing-glyph")]
     fn what_is_no_custom_element_name_is_refused(#[case] text: &str) {
         assert_eq!(
             text.parse::<TagName>().unwrap_err().to_string(),

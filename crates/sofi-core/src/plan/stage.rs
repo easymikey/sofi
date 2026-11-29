@@ -7,8 +7,8 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A stage of a plan. Sealed, as every mark below is: the stages are the
-/// twelve of this module, and each has the marks this module gives it.
+/// A stage of a plan. The stages and their marks are sealed and all are
+/// declared in this module.
 pub trait Stage: sealed::Sealed {
     /// The stage a pure step leaves the plan at.
     type Settled: Stage;
@@ -33,9 +33,9 @@ pub enum Audited {}
 /// The packages are in the cache.
 #[derive(Debug)]
 pub enum Fetched {}
-/// The manifests are described.
+/// The shell has answered the plan's manifest comparison, lint or generation step.
 #[derive(Debug)]
-pub enum Described {}
+pub enum GeneratorAnswered {}
 /// The plan is a `Report`: nothing goes after it.
 #[derive(Debug)]
 pub enum Reported {}
@@ -132,8 +132,8 @@ macro_rules! stages {
 }
 
 stages! {
-    $ "the order is `.resolve().audit().fetch().describe()`, each at most once, pure steps between"
-    [Start Configured Loaded Resolved Audited Fetched Described Reported]
+    $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`"
+    [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
     effects {
         /// The stages `resolve` may follow.
         resolve: Unresolved, Configured => Resolved,
@@ -143,11 +143,11 @@ stages! {
             "no `audit` at `{Self}`: it goes once, straight after `.resolve()`";
         /// The stages `fetch` may follow.
         fetch: Unfetched, Configured => Fetched,
-            "too late for `fetch`: it goes once, before `.describe()`";
-        /// The stages `describe` may follow.
-        describe: Undescribed, Configured => Described,
-            "too late for `describe` at `{Self}`: it goes once, and last",
-            "name every manifest in one value with `impl elements::Manifests`";
+            "too late for `fetch`: it goes once, before a generator step";
+        /// The stages a manifest comparison, lint or generation step may follow.
+        compare_manifests: BeforeGenerator, Configured => GeneratorAnswered,
+            "too late for a generator step at `{Self}`: run `compare_manifests`, `lint` or `generate` only once",
+            "supply all manifest pairs at once with `impl elements::ManifestComparisons` when comparing manifests";
     }
     marks {
         Unstarted: Start => Configured;
@@ -180,6 +180,11 @@ mod tests {
     fn the_order_every_diagnostic_shows_is_the_effects_as_they_are_declared() {
         let chain = EFFECTS.iter().flat_map(|effect| [".", effect, "()"]).collect::<String>();
 
-        assert_eq!(ORDER, format!("the order is `{chain}`, each at most once, pure steps between"));
+        assert_eq!(
+            ORDER,
+            format!(
+                "the order is `{chain}`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`"
+            )
+        );
     }
 }

@@ -28,9 +28,9 @@ const TAGS: &[Tag] = &[
 
 async fn page() -> Markup {
     // the typed event name, so a rename in the manifest breaks the build here
-    let submit = LionFormEvent::Submit.as_str();
-    let log = format!(
-        "document.getElementById('signup').addEventListener('{submit}', () => \
+    let submit_event = LionFormEvent::Submit.as_str();
+    let signup_script = format!(
+        "document.getElementById('signup').addEventListener('{submit_event}', () => \
          document.getElementById('log').textContent = 'form submitted');"
     );
     let signup = LionForm::new().id("signup").children(html! {
@@ -65,7 +65,7 @@ async fn page() -> Markup {
                 h1 { "sofi and Lion" }
                 (LionProgressIndicator::new().value(1).max(2).aria_label("Step 1 of 2"))
                 (signup)
-                script { (PreEscaped(log)) }
+                script { (PreEscaped(signup_script)) }
             }
         }
     }

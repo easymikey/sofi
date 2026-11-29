@@ -179,11 +179,11 @@ fn preferred_type<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{AttributeKind, UnionMember};
+    use crate::model::{UnionMember, ValueKind};
 
     /// A union of string literals without labels.
-    fn union_of(values: &[&str]) -> AttributeKind {
-        AttributeKind::Union(
+    fn union_of(values: &[&str]) -> ValueKind {
+        ValueKind::Union(
             values
                 .iter()
                 .map(|value| UnionMember::StringLiteral { value: (*value).to_owned(), label: None })

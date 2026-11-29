@@ -11,88 +11,95 @@ use sofi_types::pin::Pins;
 use super::Cache;
 use crate::{
     Diagnostic, Error,
-    manifest::declarations::{self, DeclarationFile, Declarations, Resolution, Uncached},
+    manifest::declarations::{self, DeclarationFile, Declarations, Resolution, UncachedPackage},
 };
 
 /// `entries` and every file they import, transitively, resolved in `scope`. A
-/// file that cannot be read, or is outside the [`Boundary`] of `root` and
+/// file that cannot be read, or is outside the [`Boundary`] of `types_dir` and
 /// `manifest_dir`, declares nothing. The diagnostics name the locked packages
 /// a specifier led to that the cache lacks.
 pub(crate) fn declarations(
-    root: &Path,
+    types_dir: &Path,
     manifest_dir: &Path,
     entries: impl IntoIterator<Item = PathBuf>,
-    scope: &Scope<'_>,
+    scope: &DeclarationSources<'_>,
 ) -> (Declarations, Vec<Diagnostic>) {
     let cache = scope.cache;
-    let boundary = Boundary::new(root, manifest_dir, cache);
-    let known = closure(scope, &boundary, BTreeMap::new(), entries.into_iter().collect());
-    let missing: BTreeSet<Uncached> =
-        known.values().flatten().flat_map(DeclarationFile::missing).cloned().collect();
+    let boundary = Boundary::new(types_dir, manifest_dir, cache);
+    let files = collect_imports(scope, &boundary, BTreeMap::new(), entries.into_iter().collect());
+    let uncached_packages: BTreeSet<UncachedPackage> =
+        files.values().flatten().flat_map(DeclarationFile::missing).cloned().collect();
     let declarations = Declarations::new(
-        root.to_path_buf(),
-        known.into_iter().filter_map(|(file, module)| Some((file, module?))).collect(),
+        types_dir.to_path_buf(),
+        files.into_iter().filter_map(|(file, module)| Some((file, module?))).collect(),
         cache.and_then(|cache| std::fs::canonicalize(cache.npm()).ok()),
-        std::fs::canonicalize(root).ok(),
+        std::fs::canonicalize(types_dir).ok(),
     );
-    let missing = missing
+    let cache_diagnostics = uncached_packages
         .into_iter()
-        .map(|Uncached { name, version, .. }| Diagnostic::MissingDependency { name, version })
+        .map(|UncachedPackage { name, version, .. }| Diagnostic::MissingDependency {
+            name,
+            version,
+        })
         .collect();
-    (declarations, missing)
+    (declarations, cache_diagnostics)
 }
 
 /// Modules by file; `None` for a file that could not be read.
-type Loaded = BTreeMap<PathBuf, Option<DeclarationFile>>;
+type DeclarationFiles = BTreeMap<PathBuf, Option<DeclarationFile>>;
 
-/// `known` and the modules of `frontier` and, round by round, of the files
+/// `files` and the modules of `frontier` and, round by round, of the files
 /// they link to. `None` marks a file that was tried and could not be read.
-fn closure(
-    scope: &Scope<'_>,
+fn collect_imports(
+    scope: &DeclarationSources<'_>,
     boundary: &Boundary,
-    known: Loaded,
+    files: DeclarationFiles,
     frontier: BTreeSet<PathBuf>,
-) -> Loaded {
+) -> DeclarationFiles {
     let done = std::iter::repeat(())
-        .try_fold((known, frontier), |state, ()| round(scope, boundary, state.0, state.1));
+        .try_fold((files, frontier), |state, ()| read_frontier(scope, boundary, state.0, state.1));
     match done {
         ControlFlow::Break(all) | ControlFlow::Continue((all, _)) => all,
     }
 }
 
-/// One round of [`closure`]: breaks with the result once `frontier` is empty,
+/// One round of [`collect_imports`]: breaks with the result once `frontier` is empty,
 /// else continues with the files the round links to. Iterative, so a long
 /// chain of imports cannot overflow the stack.
-fn round(
-    scope: &Scope<'_>,
+fn read_frontier(
+    scope: &DeclarationSources<'_>,
     boundary: &Boundary,
-    known: Loaded,
+    files: DeclarationFiles,
     frontier: BTreeSet<PathBuf>,
-) -> ControlFlow<Loaded, (Loaded, BTreeSet<PathBuf>)> {
+) -> ControlFlow<DeclarationFiles, (DeclarationFiles, BTreeSet<PathBuf>)> {
     if frontier.is_empty() {
-        return ControlFlow::Break(known);
+        return ControlFlow::Break(files);
     }
-    let round: Vec<(PathBuf, Option<DeclarationFile>)> = frontier
+    let modules: Vec<(PathBuf, Option<DeclarationFile>)> = frontier
         .into_iter()
         .map(|file| {
             let module = read_module(scope, boundary, &file);
             (file, module)
         })
         .collect();
-    let links: BTreeSet<PathBuf> = round
+    let links: BTreeSet<PathBuf> = modules
         .iter()
         .filter_map(|(_, module)| module.as_ref())
         .flat_map(DeclarationFile::links)
         .cloned()
         .collect();
-    let known: Loaded = known.into_iter().chain(round).collect();
-    let next = links.into_iter().filter(|file| !known.contains_key(file)).collect();
-    ControlFlow::Continue((known, next))
+    let files: DeclarationFiles = files.into_iter().chain(modules).collect();
+    let next = links.into_iter().filter(|file| !files.contains_key(file)).collect();
+    ControlFlow::Continue((files, next))
 }
 
 /// The names `file` declares, with its specifiers resolved. The one place a
 /// `.d.ts` is read: a file outside the `boundary` is not.
-fn read_module(scope: &Scope<'_>, boundary: &Boundary, file: &Path) -> Option<DeclarationFile> {
+fn read_module(
+    scope: &DeclarationSources<'_>,
+    boundary: &Boundary,
+    file: &Path,
+) -> Option<DeclarationFile> {
     let source = std::fs::read_to_string(boundary.real(file)?).ok()?;
     let from = file.parent()?;
     Some(declarations::parse(&source, |specifier| resolve(from, specifier, scope)))
@@ -101,13 +108,13 @@ fn read_module(scope: &Scope<'_>, boundary: &Boundary, file: &Path) -> Option<De
 /// The first of [`candidates`] that is a file, else the first of those of the
 /// package `specifier` names in the cache, at the version pinned for it: the
 /// only other place a bare specifier leads.
-fn resolve(from: &Path, specifier: &str, scope: &Scope<'_>) -> Resolution {
+fn resolve(from: &Path, specifier: &str, scope: &DeclarationSources<'_>) -> Resolution {
     let own = candidates(from, specifier, scope.library.as_ref());
     if !own.is_empty() {
         return first_file(own);
     }
     let (name, _) = split_bare(specifier);
-    match scope.locked(name) {
+    match scope.pinned_package_dir(name) {
         Some(Ok(root)) => first_file(cached_candidates(from, specifier, &root)),
         Some(Err(uncached)) => Resolution::NotCached(uncached),
         None => Resolution::Nowhere(None),
@@ -141,7 +148,7 @@ pub(crate) struct Library<'a> {
 }
 
 /// What a bare specifier resolves against: the library and its pins.
-pub(crate) struct Scope<'a> {
+pub(crate) struct DeclarationSources<'a> {
     pub(crate) library: Option<Library<'a>>,
     /// The packages of the library's tree.
     pub(crate) pins: Option<&'a Pins>,
@@ -149,14 +156,14 @@ pub(crate) struct Scope<'a> {
     pub(crate) cache: Option<&'a Cache>,
 }
 
-impl Scope<'_> {
+impl DeclarationSources<'_> {
     /// The cache directory of the version pinned for `name`, or that version
     /// when the cache lacks it; `None` when `name` is not pinned.
-    fn locked(&self, name: &str) -> Option<Result<PathBuf, Uncached>> {
+    fn pinned_package_dir(&self, name: &str) -> Option<Result<PathBuf, UncachedPackage>> {
         let pin = self.pins?.get(name)?;
         let dir = self.cache.map(|cache| cache.package(&pin.integrity).path().to_path_buf());
-        let held = dir.clone().filter(|dir| dir.join("package.json").is_file());
-        Some(held.ok_or_else(|| Uncached {
+        let cached_dir = dir.clone().filter(|dir| dir.join("package.json").is_file());
+        Some(cached_dir.ok_or_else(|| UncachedPackage {
             name: name.to_owned(),
             version: pin.version.to_string(),
             dir,
@@ -261,8 +268,8 @@ pub(crate) fn export_target(
             .and_then(|whole| condition_target(whole, None, conditions))
     })
     .and_then(|resolved| match resolved {
-        Resolved::Path(path) => Some(path),
-        Resolved::Null => None,
+        ExportTarget::Path(path) => Some(path),
+        ExportTarget::Null => None,
     })
 }
 
@@ -279,8 +286,8 @@ pub(crate) fn reverse_export(
 ) -> Option<String> {
     exports.as_object()?.iter().find_map(|(key, target)| {
         match condition_target(target, None, conditions)? {
-            Resolved::Path(target) => subpath_of(key, &target, file),
-            Resolved::Null => None,
+            ExportTarget::Path(target) => subpath_of(key, &target, file),
+            ExportTarget::Null => None,
         }
     })
 }
@@ -303,7 +310,7 @@ fn pattern_target(
     map: &serde_json::Map<String, serde_json::Value>,
     subpath: &str,
     conditions: &[&str],
-) -> Option<Resolved> {
+) -> Option<ExportTarget> {
     map.iter()
         .filter_map(|(key, target)| {
             let (prefix, suffix) = key.split_once('*')?;
@@ -315,7 +322,7 @@ fn pattern_target(
 }
 
 /// What a target of `exports` gives, when it gives anything.
-enum Resolved {
+enum ExportTarget {
     Path(String),
     /// `null`: nothing is exported and no sibling is tried.
     Null,
@@ -329,24 +336,24 @@ fn condition_target(
     target: &serde_json::Value,
     captured: Option<&str>,
     conditions: &[&str],
-) -> Option<Resolved> {
+) -> Option<ExportTarget> {
     use serde_json::Value;
     match target {
         Value::String(path) => {
             let path =
                 captured.map(|inner| path.replace('*', inner)).unwrap_or_else(|| path.clone());
-            is_package_target(&path).then_some(Resolved::Path(path))
+            is_package_target(&path).then_some(ExportTarget::Path(path))
         }
-        Value::Array(targets) if targets.is_empty() => Some(Resolved::Null),
+        Value::Array(targets) if targets.is_empty() => Some(ExportTarget::Null),
         Value::Array(targets) => targets.iter().find_map(|item| {
             condition_target(item, captured, conditions)
-                .filter(|found| matches!(found, Resolved::Path(_)))
+                .filter(|found| matches!(found, ExportTarget::Path(_)))
         }),
         Value::Object(object) => object
             .iter()
             .filter(|(name, _)| conditions.contains(&name.as_str()))
             .find_map(|(_, found)| condition_target(found, captured, conditions)),
-        Value::Null => Some(Resolved::Null),
+        Value::Null => Some(ExportTarget::Null),
         Value::Bool(_) | Value::Number(_) => None,
     }
 }
@@ -531,18 +538,18 @@ mod tests {
         store_package(&cache.package(&integrity(b"evil")), package_json).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: real.clone() };
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
-        let scope = Scope { library: None, pins: Some(&pins), cache: Some(&cache) };
+        let scope = DeclarationSources { library: None, pins: Some(&pins), cache: Some(&cache) };
 
         // then it is missing, until it is under the lock's integrity
         let dir = cache.package(&real);
-        let uncached = Uncached {
+        let uncached = UncachedPackage {
             name: "lit".to_owned(),
             version: "3.3.1".to_owned(),
             dir: Some(dir.path().to_path_buf()),
         };
-        assert_eq!(scope.locked("lit"), Some(Err(uncached)));
+        assert_eq!(scope.pinned_package_dir("lit"), Some(Err(uncached)));
         store_package(&dir, package_json).unwrap();
-        assert_eq!(scope.locked("lit"), Some(Ok(dir.path().to_path_buf())));
+        assert_eq!(scope.pinned_package_dir("lit"), Some(Ok(dir.path().to_path_buf())));
     }
 
     #[test]

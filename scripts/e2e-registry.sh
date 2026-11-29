@@ -8,7 +8,7 @@
 set -eu
 umask 077
 root=$(cd "$(dirname "$0")/.." && pwd)
-fix=$root/crates/sofi-cli/tests/fixtures/registry
+registry_fixtures=$root/crates/sofi-cli/tests/fixtures/registry
 image=verdaccio/verdaccio@sha256:82f4decaf1c9eff885bf7a1227335f78581ff715288d5f38898e67e28b3bfbdd
 
 if [ -z "${DOCKER_HOST:-}" ] && [ -S "$HOME/.colima/default/docker.sock" ]; then
@@ -72,15 +72,15 @@ export E2E_TOKEN
 # A header file keeps the token out of curl's argument list.
 printf 'Authorization: Bearer %s\n' "$E2E_TOKEN" >"$tmp/auth"
 
-# publish NAME VERSION: the npm publish wire format, from the test fixtures.
-publish() {
+# publish_fixture NAME VERSION: the npm publish wire format, from the test fixtures.
+publish_fixture() {
   name=$1 version=$2 base=${name##*/}
   file=$base-$version.tgz
-  tgz=$fix/tarballs/$name/$file
+  tgz=$registry_fixtures/tarballs/$name/$file
   base64 <"$tgz" | tr -d '\n' >"$tmp/data"
   jq -n --arg n "$name" --arg v "$version" --arg f "$file" --arg u "$url" \
     --argjson len "$(wc -c <"$tgz" | tr -d ' ')" --rawfile d "$tmp/data" \
-    --slurpfile p "$fix/packuments/$name.json" \
+    --slurpfile p "$registry_fixtures/packuments/$name.json" \
     '{_id: $n, name: $n, "dist-tags": {latest: $v},
       versions: {($v): ($p[0].versions[$v] | .dist.tarball = "\($u)\($n)/-/\($f)")},
       _attachments: {($f): {content_type: "application/octet-stream", data: $d, length: $len}}}' \
@@ -88,9 +88,9 @@ publish() {
   curl -fsS -X PUT -H @"$tmp/auth" -H 'content-type: application/json' \
     --data-binary @"$tmp/body.json" "$url$(printf '%s' "$name" | sed 's|/|%2f|')" >/dev/null
 }
-publish lit 3.3.1
-publish @acme/icons 1.2.0
-publish @acme/ui-kit 1.1.0
+publish_fixture lit 3.3.1
+publish_fixture @acme/icons 1.2.0
+publish_fixture @acme/ui-kit 1.1.0
 
 (cd "$root" && cargo build -q -p sofi-cli --locked)
 sofi=${CARGO_TARGET_DIR:-$root/target}/debug/sofi

@@ -1,6 +1,6 @@
 # sofi
 
-sofi turns the Custom Elements Manifest of a web component library into Rust: typed element structs, enums for literal unions, event details and, per backend, framework components. This glossary is the vocabulary of the CLI, `sofi.toml`, the error messages, the docs and the public API of `sofi` and `sofi`.
+sofi turns the Custom Elements Manifest of a web component library into Rust: typed element structs, enums for literal unions, event details and, per backend, framework components. This glossary is the vocabulary of the CLI, `sofi.toml`, the error messages, the docs and Sofi’s Rust APIs.
 
 ## API stability
 
@@ -11,7 +11,7 @@ The public build-script API and the types named by its signatures are available 
 ### The input
 
 **Library**:
-A web component package sofi generates code for: a package from a registry or a directory on disk, with a manifest. One `[dependencies]` entry of `sofi.toml` names one library.
+A web component package sofi generates code for: a package from a registry or a directory on disk, with a manifest. A config entry with an output tells Sofi to generate bindings for the library.
 _Avoid_: component library, package (a package is any npm package, a library is the one being generated)
 
 **Manifest**:
@@ -81,7 +81,7 @@ _Avoid_: port, target, framework
 In the API and the crate docs, the implementation of a backend: the `Backend` trait and the modules `sofi::maud`, `sofi::leptos`, `sofi::dioxus`. Users meet only "backend".
 
 **Generated module**:
-The Rust code sofi writes for one manifest: the element structs, the enums, the details, `Tag`, the import map and script helpers.
+The Rust code generated from one manifest. `Elements::generate` returns a `GeneratedModule`; its display form is the source text.
 _Avoid_: output file, generated code (unless the code itself is meant)
 
 **Layout**:
@@ -103,6 +103,9 @@ Where generated modules go: `Codegen::file`, `Codegen::modules` or `Codegen::fea
 
 **Job**:
 One generation of `sofi gen`: the manifests of the flags or of one dependency, with their selection, rename, backend and output, ready to become a plan.
+
+**Output file plan**:
+The result of comparing desired output with existing files. `reconcile` returns an `OutputFilePlan` listing the paths to write, remove and keep.
 
 **Placement**:
 The path of a plan under the output root; it must be non-empty, without `..` after normalizing it (`./` dropped), and overlap no other; paths that differ only in case overlap.
@@ -144,10 +147,10 @@ _Avoid_: editor data, editor metadata
 ### Dependencies and the registry
 
 **Config file**:
-`sofi.toml`, the one file of a project: the `[dependencies]` table and the `[pins]` table. Named by `--config`.
+The file that declares a project’s dependencies and pins. Sofi reads `sofi.toml` or `[package.metadata.sofi]` in `Cargo.toml`. A project with both sources reports a config conflict.
 
 **Dependency**:
-An entry of `[dependencies]` in `sofi.toml`, keyed by the npm package name, that generates one library's elements.
+An entry of `[dependencies]` in the config, keyed by the npm package name. An entry may be used for code generation, vendoring, or both.
 
 **Registry dependency**:
 A dependency whose library is a package of an npm registry (`version = "^1.2.0"`), read from the cache at its pin.
@@ -167,10 +170,16 @@ Every package the roots need, directly or through each other, at one version eac
 _Avoid_: lock, dependency graph
 
 **Resolution**:
-Picking one version per package of the tree: the highest that satisfies every range, or an error naming the askers.
+The set of releases chosen for the dependency tree. The resolver tries a matching preferred version first, then the registry’s `latest` tag, then remaining releases from highest to lowest. It can revisit a choice when dependencies conflict.
+
+**Preferred version**
+A package version the resolver tries first. Existing pins supply these preferences during resolution.
+
+**Packument**
+The registry metadata for a single npm package. Sofi reads the available releases and the `latest` tag from it.
 
 **Pin**:
-An entry of `[pins]` in `sofi.toml`: the exact version and tarball integrity of one package of the resolved tree. Written by `sofi add`, `sofi remove` and `sofi update`, not by hand.
+An entry of `[pins]` in the config: the exact version and tarball integrity of one package of the resolved tree. Written by `sofi add`, `sofi remove` and `sofi update`, not by hand.
 _Avoid_: lock entry
 
 **Integrity**:
@@ -203,6 +212,9 @@ Where `sofi init` finds the library: a package from a registry, or a library in 
 How a project gets the generated code, chosen by `sofi init`: `build.rs` regenerates it, or the generated file is committed.
 
 ### Serving the JavaScript
+
+**Vendor destination**:
+The directory where `sofi vendor` places a package’s runtime files. Sofi reads the existing files there to plan the copy.
 
 **Vendoring**:
 Copying the JavaScript of the library and its dependencies from the cache into a directory the web server serves; `sofi vendor` does it. The copied files are vendored.

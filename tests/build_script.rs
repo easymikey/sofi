@@ -8,7 +8,7 @@ mod tests {
         time::SystemTime,
     };
 
-    use sofi::{Codegen, Errors, Reconciled, html::Elements, reconcile};
+    use sofi::{Codegen, Errors, OutputFilePlan, html::Elements, reconcile};
 
     use crate::support::parsed;
 
@@ -22,17 +22,17 @@ mod tests {
     }
 
     /// What the child printed, and whether it succeeded.
-    struct Ran {
+    struct BuildScriptOutput {
         success: bool,
         /// The `cargo::` lines of stdout.
-        cargo: Vec<String>,
+        cargo_directives: Vec<String>,
         /// Everything either stream held.
-        output: String,
+        combined_output: String,
     }
 
     /// Runs the ignored test `build_script` with `OUT_DIR` set to `out`.
-    fn run(out: &Path, build_script: &str) -> Ran {
-        let ran = Command::new(std::env::current_exe().unwrap())
+    fn run_build_script(out: &Path, build_script: &str) -> BuildScriptOutput {
+        let process = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--ignored",
                 "--exact",
@@ -42,15 +42,15 @@ mod tests {
             .env("OUT_DIR", out)
             .output()
             .unwrap();
-        let stdout = String::from_utf8(ran.stdout).unwrap();
-        Ran {
-            success: ran.status.success(),
-            cargo: stdout
+        let stdout = String::from_utf8(process.stdout).unwrap();
+        BuildScriptOutput {
+            success: process.status.success(),
+            cargo_directives: stdout
                 .lines()
                 .filter_map(|line| line.split_once("cargo::"))
                 .map(|(_, line)| format!("cargo::{line}"))
                 .collect(),
-            output: format!("{stdout}{}", String::from_utf8(ran.stderr).unwrap()),
+            combined_output: format!("{stdout}{}", String::from_utf8(process.stderr).unwrap()),
         }
     }
 
@@ -64,7 +64,7 @@ mod tests {
     }
 
     /// The files of the directory `dir` under `root` by path under `root`.
-    fn disk_of(root: &Path, dir: &str) -> BTreeMap<PathBuf, String> {
+    fn files_on_disk(root: &Path, dir: &str) -> BTreeMap<PathBuf, String> {
         std::fs::read_dir(root.join(dir))
             .into_iter()
             .flatten()
@@ -74,8 +74,8 @@ mod tests {
     }
 
     /// What `plan` would write, remove and keep in `dir` under `root`.
-    fn due(plan: &Codegen, root: &Path, dir: &str) -> Reconciled {
-        reconcile(&plan.output().unwrap(), &disk_of(root, dir))
+    fn pending_changes(plan: &Codegen, root: &Path, dir: &str) -> OutputFilePlan {
+        reconcile(&plan.output().unwrap(), &files_on_disk(root, dir))
     }
 
     fn paths(names: &[&str]) -> BTreeSet<PathBuf> {
@@ -144,10 +144,10 @@ mod tests {
     fn two_libraries_in_one_crate() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
-        let ran = run(out, "two_libraries_script");
-        assert!(ran.success, "{}", ran.output);
+        let result = run_build_script(out, "two_libraries_script");
+        assert!(result.success, "{}", result.combined_output);
         assert_eq!(
-            ran.cargo,
+            result.cargo_directives,
             [
                 "cargo::rerun-if-changed=fixtures/button.json",
                 "cargo::rerun-if-changed=fixtures/css.json",
@@ -163,9 +163,12 @@ mod tests {
     fn build_writes_elements_rs() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
-        let ran = run(out, "build_script");
-        assert!(ran.success, "{}", ran.output);
-        insta::assert_snapshot!("build_writes_elements_rs_cargo", ran.cargo.join("\n"));
+        let result = run_build_script(out, "build_script");
+        assert!(result.success, "{}", result.combined_output);
+        insta::assert_snapshot!(
+            "build_writes_elements_rs_cargo",
+            result.cargo_directives.join("\n")
+        );
         insta::assert_snapshot!("build_writes_elements_rs", read(&out.join("elements.rs")));
     }
 
@@ -173,39 +176,43 @@ mod tests {
     fn a_failed_build_still_watches_the_manifest() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
-        let ran = run(out, "failing_build_script");
-        assert!(!ran.success);
-        assert_eq!(ran.cargo, ["cargo::rerun-if-changed=fixtures/missing.json"]);
-        assert!(ran.output.contains("cannot read"), "{}", ran.output);
+        let result = run_build_script(out, "failing_build_script");
+        assert!(!result.success);
+        assert_eq!(result.cargo_directives, ["cargo::rerun-if-changed=fixtures/missing.json"]);
+        assert!(result.combined_output.contains("cannot read"), "{}", result.combined_output);
     }
 
     #[test]
     fn a_rejected_plan_writes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
-        let ran = run(out, "rejected_plan_script");
-        assert!(!ran.success);
+        let result = run_build_script(out, "rejected_plan_script");
+        assert!(!result.success);
         assert_eq!(
-            ran.cargo,
+            result.cargo_directives,
             [
                 "cargo::rerun-if-changed=fixtures/button.json",
                 "cargo::rerun-if-changed=fixtures/missing.json",
             ]
         );
         let errors = [r#"cannot place "/abs.rs""#, r#"cannot place "a.rs""#, "cannot read"];
-        assert!(errors.iter().all(|error| ran.output.contains(error)), "{}", ran.output);
+        assert!(
+            errors.iter().all(|error| result.combined_output.contains(error)),
+            "{}",
+            result.combined_output
+        );
         assert!(std::fs::read_dir(out).unwrap().next().is_none());
     }
 
     #[test]
     fn a_missing_out_dir_is_an_error() {
-        let ran = Command::new(std::env::current_exe().unwrap())
+        let process = Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", "build_script::tests::build_script"])
             .env_remove("OUT_DIR")
             .output()
             .unwrap();
-        assert!(!ran.status.success());
-        assert!(String::from_utf8(ran.stdout).unwrap().contains("OUT_DIR is not set"));
+        assert!(!process.status.success());
+        assert!(String::from_utf8(process.stdout).unwrap().contains("OUT_DIR is not set"));
     }
 
     #[test]
@@ -242,7 +249,7 @@ mod tests {
         );
         plan.write_to(root).unwrap();
         assert!(!dir.join("sl_old.rs").exists());
-        assert_eq!(due(&plan, root, "shoelace"), Reconciled::default());
+        assert_eq!(pending_changes(&plan, root, "shoelace"), OutputFilePlan::default());
     }
 
     #[test]
@@ -270,20 +277,20 @@ mod tests {
             .unwrap();
         std::fs::write(dir.join("mine.rs"), "fn mine() {}\n").unwrap();
         let plan = shoelace();
-        let due_now = due(&plan, root, "shoelace");
-        assert_eq!(due_now.remove, paths(&["shoelace/sl_old.rs"]));
-        assert_eq!(due_now.keep, paths(&["shoelace/mine.rs"]));
-        assert!(due_now.write.contains_key(Path::new("shoelace/mod.rs")));
+        let initial_changes = pending_changes(&plan, root, "shoelace");
+        assert_eq!(initial_changes.remove, paths(&["shoelace/sl_old.rs"]));
+        assert_eq!(initial_changes.keep, paths(&["shoelace/mine.rs"]));
+        assert!(initial_changes.write.contains_key(Path::new("shoelace/mod.rs")));
         plan.write_to(root).unwrap();
         assert!(dir.join("mod.rs").is_file() && dir.join("sl_button.rs").is_file());
         assert!(!dir.join("sl_old.rs").exists());
         assert!(dir.join("mine.rs").exists());
         assert_eq!(
-            due(&plan, root, "shoelace"),
-            Reconciled { keep: paths(&["shoelace/mine.rs"]), ..Reconciled::default() }
+            pending_changes(&plan, root, "shoelace"),
+            OutputFilePlan { keep: paths(&["shoelace/mine.rs"]), ..OutputFilePlan::default() }
         );
         std::fs::write(dir.join("sl_button.rs"), "// Generated by sofi, changed").unwrap();
-        let drifted = due(&plan, root, "shoelace");
+        let drifted = pending_changes(&plan, root, "shoelace");
         assert_eq!(drifted.write.keys().collect::<Vec<_>>(), [Path::new("shoelace/sl_button.rs")]);
         assert_eq!((drifted.remove, drifted.keep), (paths(&[]), paths(&["shoelace/mine.rs"])));
     }
@@ -293,11 +300,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let plan = shoelace();
-        let want = plan.output().unwrap();
+        let planned_output = plan.output().unwrap();
         assert!(!root.join("shoelace").exists());
-        assert_eq!(plan.write_to(root).unwrap(), want);
-        assert!(want.files.keys().any(|path| path.ends_with("mod.rs")));
-        assert_eq!(due(&plan, root, "shoelace"), Reconciled::default());
+        assert_eq!(plan.write_to(root).unwrap(), planned_output);
+        assert!(planned_output.files.keys().any(|path| path.ends_with("mod.rs")));
+        assert_eq!(pending_changes(&plan, root, "shoelace"), OutputFilePlan::default());
     }
 
     #[test]
@@ -309,8 +316,8 @@ mod tests {
         let text = Elements::new(manifest).generate().unwrap().to_string();
         let files = BTreeMap::from([(PathBuf::from("out/button.rs"), text)]);
         assert_eq!(
-            due(&plan, &root, "out"),
-            Reconciled { write: files.clone(), ..Reconciled::default() }
+            pending_changes(&plan, &root, "out"),
+            OutputFilePlan { write: files.clone(), ..OutputFilePlan::default() }
         );
         assert_eq!(plan.output().unwrap().files, files);
         assert!(!root.exists());
@@ -364,8 +371,8 @@ mod tests {
     fn a_crate_includes_the_modules_from_out_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
-        let ran = run(out, "components_script");
-        assert!(ran.success, "{}", ran.output);
+        let result = run_build_script(out, "components_script");
+        assert!(result.success, "{}", result.combined_output);
         let dir = out.join("elements");
         let link = r#"include!(concat!(env!("OUT_DIR"), "/elements/sl_button.rs"));"#;
         let mod_rs = std::fs::read_to_string(dir.join("mod.rs")).unwrap();

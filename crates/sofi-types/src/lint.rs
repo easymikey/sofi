@@ -35,19 +35,19 @@ impl Syntax {
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::{element::InvalidTagName, lint::MarkupError};
+/// # use sofi_types::{element::InvalidTagName, lint::MarkupFinding};
 /// # fn main() -> Result<(), InvalidTagName> {
-/// let error = MarkupError::UnknownElement {
+/// let finding = MarkupFinding::UnknownElement {
 ///     line: 3,
 ///     tag: "sl-buton".parse()?,
 ///     suggestion: Some("sl-button".to_owned()),
 /// };
-/// assert_eq!(error.to_string(), "unknown element <sl-buton> (did you mean <sl-button>?)");
+/// assert_eq!(finding.to_string(), "unknown element <sl-buton> (did you mean <sl-button>?)");
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum MarkupError {
+pub enum MarkupFinding {
     /// A tag with the library's prefix that the manifest does not define.
     #[error("unknown element <{tag}>{}", did_you_mean(.suggestion.as_deref(), '<', '>'))]
     UnknownElement {
@@ -101,17 +101,17 @@ pub enum MarkupError {
     },
 }
 
-impl MarkupError {
+impl MarkupFinding {
     /// The 1-based line of the element's start.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use sofi_types::{element::InvalidTagName, lint::MarkupError};
+    /// # use sofi_types::{element::InvalidTagName, lint::MarkupFinding};
     /// # fn main() -> Result<(), InvalidTagName> {
-    /// let error =
-    ///     MarkupError::UnknownElement { line: 3, tag: "x-a".parse()?, suggestion: None };
-    /// assert_eq!(error.line(), 3);
+    /// let finding =
+    ///     MarkupFinding::UnknownElement { line: 3, tag: "x-a".parse()?, suggestion: None };
+    /// assert_eq!(finding.line(), 3);
     /// # Ok(())
     /// # }
     /// ```
@@ -130,11 +130,11 @@ impl MarkupError {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_types::{element::InvalidTagName, lint::MarkupError};
+    /// # use sofi_types::{element::InvalidTagName, lint::MarkupFinding};
     /// # fn main() -> Result<(), InvalidTagName> {
-    /// let error =
-    ///     MarkupError::UnknownElement { line: 3, tag: "x-a".parse()?, suggestion: None };
-    /// assert_eq!(error.tag().as_str(), "x-a");
+    /// let finding =
+    ///     MarkupFinding::UnknownElement { line: 3, tag: "x-a".parse()?, suggestion: None };
+    /// assert_eq!(finding.tag().as_str(), "x-a");
     /// # Ok(())
     /// # }
     /// ```
@@ -171,15 +171,15 @@ mod tests {
 
     #[rstest]
     #[case::element(
-        MarkupError::UnknownElement { line: 1, tag: tag(), suggestion: None },
+        MarkupFinding::UnknownElement { line: 1, tag: tag(), suggestion: None },
         "unknown element <sl-button>"
     )]
     #[case::element_suggested(
-        MarkupError::UnknownElement { line: 1, tag: tag(), suggestion: Some("sl-buton".into()) },
+        MarkupFinding::UnknownElement { line: 1, tag: tag(), suggestion: Some("sl-buton".into()) },
         "unknown element <sl-button> (did you mean <sl-buton>?)"
     )]
     #[case::attribute_suggested(
-        MarkupError::UnknownAttribute {
+        MarkupFinding::UnknownAttribute {
             line: 2,
             tag: tag(),
             name: "colour".into(),
@@ -188,11 +188,11 @@ mod tests {
         "<sl-button> unknown attribute \"colour\" (did you mean \"color\"?)"
     )]
     #[case::attribute(
-        MarkupError::UnknownAttribute { line: 2, tag: tag(), name: "colour".into(), suggestion: None },
+        MarkupFinding::UnknownAttribute { line: 2, tag: tag(), name: "colour".into(), suggestion: None },
         "<sl-button> unknown attribute \"colour\""
     )]
     #[case::value(
-        MarkupError::BadValue {
+        MarkupFinding::BadValue {
             line: 3,
             tag: tag(),
             name: "size".into(),
@@ -202,7 +202,7 @@ mod tests {
         "<sl-button> size: value \"huge\" not in \"small\" | \"large\""
     )]
     #[case::slot_suggested(
-        MarkupError::UnknownSlot {
+        MarkupFinding::UnknownSlot {
             line: 4,
             tag: tag(),
             slot: "icn".into(),
@@ -211,18 +211,21 @@ mod tests {
         "<sl-button> unknown slot \"icn\" (did you mean \"icon\"?)"
     )]
     #[case::slot(
-        MarkupError::UnknownSlot { line: 4, tag: tag(), slot: "icn".into(), suggestion: None },
+        MarkupFinding::UnknownSlot { line: 4, tag: tag(), slot: "icn".into(), suggestion: None },
         "<sl-button> unknown slot \"icn\""
     )]
-    fn a_markup_error_says_what_is_wrong(#[case] error: MarkupError, #[case] said: &str) {
-        assert_eq!(error.to_string(), said);
+    fn a_markup_finding_displays_its_diagnostic(
+        #[case] finding: MarkupFinding,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(finding.to_string(), expected);
     }
 
     #[test]
-    fn a_markup_error_knows_its_line_and_tag() {
-        let error =
-            MarkupError::UnknownSlot { line: 4, tag: tag(), slot: "a".into(), suggestion: None };
-        assert_eq!((error.line(), error.tag()), (4, &tag()));
+    fn a_markup_finding_identifies_its_line_and_tag() {
+        let finding =
+            MarkupFinding::UnknownSlot { line: 4, tag: tag(), slot: "a".into(), suggestion: None };
+        assert_eq!((finding.line(), finding.tag()), (4, &tag()));
     }
 
     #[rstest]

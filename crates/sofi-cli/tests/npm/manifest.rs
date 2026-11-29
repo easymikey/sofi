@@ -128,6 +128,48 @@ mod tests {
     }
 
     #[test]
+    fn vendor_accepts_a_manifest_relative_to_the_working_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("lib");
+        std::fs::create_dir(&lib).unwrap();
+        let manifest = Path::new("custom-elements.json");
+        let absolute = lib.join(manifest);
+        std::fs::write(&absolute, "{}").unwrap();
+        std::fs::write(lib.join("package.json"), r#"{"name":"kit","version":"1.0.0"}"#).unwrap();
+        std::fs::write(lib.join("index.js"), "export {}").unwrap();
+
+        let first = tmp.path().join("absolute");
+        let second = tmp.path().join("relative");
+        [(absolute.as_path(), &first), (manifest, &second)].into_iter().for_each(|(path, out)| {
+            let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
+                .current_dir(&lib)
+                .env("HOME", tmp.path().join("home"))
+                .arg("vendor")
+                .arg(out)
+                .arg("--manifest")
+                .arg(path)
+                .arg("--cache")
+                .arg(tmp.path().join("cache"))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", stderr(&output));
+        });
+
+        let files = listed(&first).unwrap();
+        assert_eq!(
+            files,
+            ["kit@1.0.0/custom-elements.json", "kit@1.0.0/index.js", "kit@1.0.0/package.json"]
+        );
+        assert_eq!(listed(&second).unwrap(), files);
+        files.iter().for_each(|file| {
+            assert_eq!(
+                std::fs::read(first.join(file)).unwrap(),
+                std::fs::read(second.join(file)).unwrap()
+            );
+        });
+    }
+
+    #[test]
     fn vendor_copies_the_files_the_import_map_reaches_once() {
         // given a library with built JavaScript and a cached dependency
         let registry = MiniRegistry::start(None).unwrap();

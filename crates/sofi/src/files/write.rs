@@ -11,16 +11,19 @@ use std::{
 
 use crate::{
     Error,
-    plan::placement::{OnDisk, Placed},
+    plan::placement::{ExistingFiles, GeneratedPlacement},
 };
 
-/// What `root` holds at the files and module directories of `placed`: the
+/// What `root` holds at the files and module directories of `placements`: the
 /// text of each file a placement writes that exists, and of every `.rs` file
 /// in a module directory (empty for a file that is not text).
-pub(crate) fn read_target(root: &Path, placed: &[Placed]) -> Result<OnDisk, Error> {
+pub(crate) fn read_target(
+    root: &Path,
+    placements: &[GeneratedPlacement],
+) -> Result<ExistingFiles, Error> {
     let relative = Path::new("");
-    let dirs = placed.iter().filter_map(|placement| placement.dir(relative));
-    let planned = placed.iter().flat_map(|placement| placement.paths(relative));
+    let dirs = placements.iter().filter_map(|placement| placement.dir(relative));
+    let planned = placements.iter().flat_map(|placement| placement.paths(relative));
     Ok(target_files(root, dirs, planned)?
         .into_iter()
         .map(|(path, text)| (root.join(path), text))
@@ -101,13 +104,13 @@ pub(crate) fn apply(
     write: &BTreeMap<PathBuf, String>,
     remove: &BTreeSet<PathBuf>,
 ) -> Result<(), Error> {
-    let (indexes, others): (Vec<_>, Vec<_>) = write
+    let (module_roots, other_files): (Vec<_>, Vec<_>) = write
         .iter()
-        .map(|(path, text)| staged_under(root, &root.join(path), text.as_bytes()))
+        .map(|(path, text)| stage_file_under(root, &root.join(path), text.as_bytes()))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .partition(|staged| staged.target.file_name().is_some_and(|name| name == "mod.rs"));
-    others.into_iter().chain(indexes).try_for_each(Staged::place)?;
+    other_files.into_iter().chain(module_roots).try_for_each(StagedFile::place)?;
     remove.iter().try_for_each(|path| remove_under(root, &root.join(path)))
 }
 
@@ -154,7 +157,7 @@ pub fn remove_under(root: &Path, path: &Path) -> Result<(), Error> {
 /// The file is as it was when the temporary file cannot be written or moved,
 /// or when `path` is a directory.
 pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    Staged::new(path, bytes)?.commit()
+    StagedFile::new(path, bytes)?.commit()
 }
 
 /// Writes `bytes` to `path`, a file below the generated directory `root`,
@@ -178,16 +181,16 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 ///
 /// [`Error::Symlink`] names the link; [`Error::Write`] is any other failure.
 pub fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    staged_under(root, path, bytes)?.place()
+    stage_file_under(root, path, bytes)?.place()
 }
 
 /// `bytes` written beside `path`, after the links between `root` and `path`
 /// are refused and its directories are made.
-fn staged_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<Staged, Error> {
+fn stage_file_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<StagedFile, Error> {
     let failed = |source| Error::Write { path: path.to_path_buf(), source };
     check_write(root, path)?;
     path.parent().map(std::fs::create_dir_all).unwrap_or(Ok(())).map_err(failed)?;
-    Staged::new(path, bytes).map_err(failed)
+    StagedFile::new(path, bytes).map_err(failed)
 }
 
 fn check_write(root: &Path, path: &Path) -> Result<(), Error> {
@@ -238,12 +241,12 @@ pub fn link_under(root: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> 
 
 /// A file written whole beside its `target`, not yet in place; dropping it
 /// removes the temporary file.
-struct Staged {
+struct StagedFile {
     temporary: PathBuf,
     target: PathBuf,
 }
 
-impl Staged {
+impl StagedFile {
     /// `bytes` in a new file beside `target`, with the permissions of `target`.
     fn new(target: &Path, bytes: &[u8]) -> std::io::Result<Self> {
         let old = std::fs::metadata(target).ok();
@@ -273,7 +276,7 @@ impl Staged {
     }
 }
 
-impl Drop for Staged {
+impl Drop for StagedFile {
     fn drop(&mut self) {
         // Gone already once it was renamed.
         drop(std::fs::remove_file(&self.temporary));

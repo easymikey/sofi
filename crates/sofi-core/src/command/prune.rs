@@ -5,8 +5,8 @@ use alloc::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::{
-    command::{Command, Libraries, Sought, add},
-    config::{Config, SofiTomlMut},
+    command::{Command, PathLibraries, ProjectRoots, add},
+    config::{Config, ConfigDocument},
     error, file,
     package_name::PackageName,
     pin::{Pin, PinDiff, Pins},
@@ -35,14 +35,14 @@ pub struct Prune {
 impl Command for Prune {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //                  pure:   the flags
-            .read() //                       effect: sofi.toml
-            .try_map(Prune::parsed) //       pure:   text -> Config, its path libraries and its document
-            .read() //                       effect: the package.json of every path library
-            .try_map(Sought::rooted) //      pure:   every requirement the search starts from
-            .resolve() //                    effect: packuments of every entry and library
-            .map(Trimmed::of) //             pure:   the search -> the pins it still needs
-            .report() //                     pure:   Trimmed -> Report
+            .ready(self) //                                      pure:   the flags
+            .read() //                                           effect: sofi.toml
+            .try_map(Prune::project_roots) //                    pure:   text -> Config, its path libraries and its document
+            .read() //                                           effect: the package.json of every path library
+            .try_map(ProjectRoots::with_library_requirements) // pure:   every requirement the search starts from
+            .resolve() //                                        effect: packuments of every entry and library
+            .map(PruneResult::of) //                             pure:   the search -> the pins it still needs
+            .report() //                                         pure:   PruneResult -> Report
     }
 
     fn format(&self) -> Format {
@@ -56,35 +56,37 @@ impl Command for Prune {
 
 impl Prune {
     /// The config file read: its entries and the document to write back.
-    fn parsed(read: Read<Self>) -> Result<Sought<(SofiTomlMut, PathBuf)>, error::Error> {
-        let (Self { config: asked, .. }, files, registries) = read.into_registered();
+    fn project_roots(
+        read: Read<Self>,
+    ) -> Result<ProjectRoots<(ConfigDocument, PathBuf)>, error::Error> {
+        let (Self { config: asked, .. }, files, registries) = read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
         let config = Config::read(&path, &text, registries)
             .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Sought::new(config, Libraries::of(&doc)?, (doc, path)))
+        Ok(ProjectRoots::new(config, PathLibraries::from_config(&doc)?, (doc, path)))
     }
 }
 
 /// The config text without the pins the search did not pick, and those it dropped.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Trimmed {
+struct PruneResult {
     path: PathBuf,
     text: String,
     dropped: Pins,
 }
 
-impl Trimmed {
+impl PruneResult {
     /// A pin stays as it is written when the search still picked its
     /// package, and goes when it did not; nothing is added or moved.
-    fn of(resolved: Resolved<Sought<(SofiTomlMut, PathBuf)>>) -> Self {
-        let (Sought { carried: (doc, path), .. }, resolution) = resolved.into_parts();
-        let found = Pins::from(&resolution);
-        let (kept, dropped): (Vec<_>, Vec<_>) =
-            doc.pins().into_iter().partition(|(name, _)| found.get(name).is_some());
-        let text = doc.with_pins(&kept.into_iter().collect()).text();
+    fn of(resolved: Resolved<ProjectRoots<(ConfigDocument, PathBuf)>>) -> Self {
+        let (ProjectRoots { command_data: (doc, path), .. }, resolution) = resolved.into_parts();
+        let resolved_pins = Pins::from(&resolution);
+        let (retained_pins, dropped): (Vec<_>, Vec<_>) =
+            doc.pins().into_iter().partition(|(name, _)| resolved_pins.get(name).is_some());
+        let text = doc.with_pins(&retained_pins.into_iter().collect()).text();
         Self { path, text, dropped: dropped.into_iter().collect() }
     }
 }
@@ -135,21 +137,22 @@ pub(super) fn pruned_line(format: Format, (name, pin): (&PackageName, &Pin)) -> 
     }
 }
 
-impl IntoReport for Trimmed {
+impl IntoReport for PruneResult {
     fn report(self, format: Format) -> Report {
         let dropped: Vec<String> =
             self.dropped.iter().map(|pin| pruned_line(format, pin)).collect();
+        let config_path = (!dropped.is_empty()).then(|| self.path.clone());
         let files = BTreeMap::from([(self.path, (self.text.into_bytes(), None))])
             .into_iter()
             .filter(|_| !dropped.is_empty())
             .collect();
-        let told = Some(dropped).filter(|dropped| !dropped.is_empty());
+        let pruned_lines = Some(dropped).filter(|dropped| !dropped.is_empty());
         let nothing = || match format {
             Format::Text => "nothing to prune".to_owned(),
             Format::Json => Line::NothingToPrune.json(),
         };
-        let lines = told.unwrap_or_else(|| vec![nothing()]);
-        Report { files, lines, ..Report::default() }
+        let lines = pruned_lines.unwrap_or_else(|| vec![nothing()]);
+        Report { files, config_path, lines, ..Report::default() }
     }
 }
 
@@ -157,7 +160,7 @@ impl IntoReport for Trimmed {
 mod tests {
     use super::*;
     use crate::{
-        cli::{reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -218,11 +221,11 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     use core::str::from_utf8;
 
-    fn shown(report: &Report) -> String {
+    fn report_snapshot(report: &Report) -> String {
         let files = report
             .files
             .iter()
-            .map(|(p, (b, m))| format!("{p:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
@@ -230,13 +233,13 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     fn report(command: Prune, config: &str) -> Result<Report, Box<dyn core::error::Error>> {
         let round = run(command, &responses(config)?, Verbosity::Normal);
-        Ok(reported(round).ok_or("not done")?)
+        Ok(round_report(round).ok_or("not done")?)
     }
 
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(prune(Format::Text, false), &Responses::default(), Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
     }
 
     #[rstest]
@@ -262,7 +265,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     ) -> Fallible {
         let report = report(prune(format, dry_run), CONFIG)?;
 
-        insta::assert_snapshot!(name, shown(&report));
+        insta::assert_snapshot!(name, report_snapshot(&report));
         Ok(())
     }
 
@@ -278,7 +281,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[case::text(Format::Text, false, "nothing to prune")]
     #[case::json(Format::Json, false, r#"{"kind":"nothing_to_prune"}"#)]
     #[case::dry_run(Format::Text, true, "nothing to prune")]
-    fn pins_that_are_all_needed_are_told_and_nothing_is_written(
+    fn pruning_reports_when_every_pin_is_needed_without_writing(
         #[case] format: Format,
         #[case] dry_run: bool,
         #[case] line: &str,

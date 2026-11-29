@@ -1,29 +1,28 @@
-//! What the plan of a job would change under its target: the output of the
-//! generator against the files that are there. Reads, never writes.
+//! Plans file changes by comparing generated modules with the current output.
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
 use sofi::{
-    __private::GENERATED_HEADER, CodegenOutput, Error, Errors, PlacementProblem, Reconciled,
+    __private::GENERATED_HEADER, CodegenOutput, Error, Errors, OutputFilePlan, PlacementProblem,
     reconcile,
 };
 use sofi_core::exchange::CodegenChanges;
 
-use super::{job::Job, module};
+use super::{job::Job, read_module_name};
 
 /// What `job` would change, or every problem with it.
-pub(crate) fn of(job: &Job) -> Result<CodegenChanges, Errors> {
-    let root = job.target().root();
-    let want = job.plan(module).output()?;
-    let disk = on_disk(root, &want).map_err(Errors::from)?;
-    let foreign = not_generated(job, &want, &disk);
+pub(crate) fn plan(job: &Job) -> Result<CodegenChanges, Errors> {
+    let root = job.output().root();
+    let generated = job.plan(read_module_name).output()?;
+    let disk = on_disk(root, &generated).map_err(Errors::from)?;
+    let foreign = overwrite_errors(job, &generated, &disk);
     foreign.into_iter().map(Errors::from).reduce(Errors::combine).map(Err).unwrap_or(Ok(()))?;
-    let Reconciled { write, remove, keep } = reconcile(&want, &disk);
+    let OutputFilePlan { write, remove, keep } = reconcile(&generated, &disk);
     Ok(CodegenChanges {
         root: root.to_path_buf(),
-        diagnostics: want.diagnostics,
+        diagnostics: generated.diagnostics,
         write: write
             .into_iter()
             .map(|(path, new)| (root.join(&path), (disk.get(&path).cloned(), new)))
@@ -33,7 +32,7 @@ pub(crate) fn of(job: &Job) -> Result<CodegenChanges, Errors> {
             .map(|path| (root.join(&path), disk.get(&path).cloned().unwrap_or_default()))
             .collect(),
         keep: keep.into_iter().map(|path| root.join(path)).collect(),
-        features: want.features,
+        features: generated.features,
     })
 }
 
@@ -45,24 +44,29 @@ pub(crate) fn apply(changes: &CodegenChanges) -> Result<(), Error> {
     changes.remove.keys().try_for_each(|path| sofi::__private::remove_under(&changes.root, path))
 }
 
-/// An error for every wanted file that exists without the generated header,
+/// An error for every planned file that exists without the generated header,
 /// which nothing overwrites.
-fn not_generated(job: &Job, want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> Vec<Error> {
-    let root = job.target().root();
-    want.files
+fn overwrite_errors(
+    job: &Job,
+    generated: &CodegenOutput,
+    disk: &BTreeMap<PathBuf, String>,
+) -> Vec<Error> {
+    let root = job.output().root();
+    generated
+        .files
         .keys()
         .filter(|path| disk.get(*path).is_some_and(|old| !old.starts_with(GENERATED_HEADER)))
         .map(|path| Error::Placement {
-            path: job.target().placement_of(path),
+            path: job.output().placement_of(path),
             problem: PlacementProblem::NotGenerated(root.join(path)),
         })
         .collect()
 }
 
-/// What `root` holds at the wanted files and at every `.rs` file of a module
+/// What `root` holds at the planned files and at every `.rs` file of a module
 /// directory, by path under `root`; a file that is not there does not exist.
-fn on_disk(root: &Path, want: &CodegenOutput) -> Result<BTreeMap<PathBuf, String>, Error> {
-    let dirs: BTreeSet<&Path> = want
+fn on_disk(root: &Path, generated: &CodegenOutput) -> Result<BTreeMap<PathBuf, String>, Error> {
+    let dirs: BTreeSet<&Path> = generated
         .files
         .keys()
         .filter(|path| path.file_name().is_some_and(|name| name == "mod.rs"))
@@ -71,7 +75,7 @@ fn on_disk(root: &Path, want: &CodegenOutput) -> Result<BTreeMap<PathBuf, String
     sofi::__private::target_files(
         root,
         dirs.into_iter().map(Path::to_path_buf),
-        want.files.keys().cloned(),
+        generated.files.keys().cloned(),
     )
 }
 
@@ -80,11 +84,11 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        super::job::{CodegenSettings, Entry, Layout, codegen},
+        super::job::{CodegenSettings, JobInputs, Layout, codegen},
         *,
     };
 
-    fn wanted() -> CodegenOutput {
+    fn generated_output() -> CodegenOutput {
         CodegenOutput {
             files: BTreeMap::from([(PathBuf::from("a.rs"), "new".to_owned())]),
             ..CodegenOutput::default()
@@ -92,7 +96,7 @@ mod tests {
     }
 
     fn job(output: &str, layout: Layout) -> Job {
-        Job::try_from(Entry {
+        Job::try_from(JobInputs {
             manifests: vec!["a.json".into()],
             settings: CodegenSettings {
                 output: output.into(),
@@ -120,7 +124,10 @@ mod tests {
     ) {
         let disk: BTreeMap<PathBuf, String> =
             on_disk.map(|text| (PathBuf::from("a.rs"), text.to_owned())).into_iter().collect();
-        assert_eq!(not_generated(&job("out/a.rs", Layout::File), &wanted(), &disk).len(), foreign);
+        assert_eq!(
+            overwrite_errors(&job("out/a.rs", Layout::File), &generated_output(), &disk).len(),
+            foreign
+        );
     }
 
     #[rstest]
@@ -133,13 +140,13 @@ mod tests {
         #[case] file: &str,
         #[case] placement: &str,
     ) {
-        let want = CodegenOutput {
+        let generated = CodegenOutput {
             files: BTreeMap::from([(PathBuf::from(file), "new".to_owned())]),
             ..CodegenOutput::default()
         };
         let disk = BTreeMap::from([(PathBuf::from(file), "// mine".to_owned())]);
 
-        let errors: Vec<String> = not_generated(&job(output, layout), &want, &disk)
+        let errors: Vec<String> = overwrite_errors(&job(output, layout), &generated, &disk)
             .iter()
             .map(ToString::to_string)
             .collect();

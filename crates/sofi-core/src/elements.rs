@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub use sofi_types::{
     diff::{Change, Magnitude},
     element::{InvalidTagName, TagName},
-    lint::{MarkupError, Syntax},
+    lint::{MarkupFinding, Syntax},
 };
 
 use crate::{
@@ -90,19 +90,18 @@ pub struct Selection {
     pub except: Vec<TagGlob>,
 }
 
-/// What to describe: the changes of the elements from `since` to `manifest`.
-/// It will also carry `rename`: the builder call made on the generator today.
+/// Two manifests and the selection applied to both before comparing their elements.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Request {
+pub struct ManifestComparison {
     /// The manifest after the change.
-    pub manifest: Manifest,
+    pub after: Manifest,
     /// The manifest before it.
-    pub since: Box<Manifest>,
+    pub before: Box<Manifest>,
     /// The elements asked about, on both sides.
-    pub select: Box<Selection>,
+    pub selection: Box<Selection>,
 }
 
-/// Whether the selection kept an element on either side of a [`Request`].
+/// Whether the selection kept an element on either side of a [`ManifestComparison`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kept {
     /// An element of at least one side.
@@ -111,31 +110,31 @@ pub enum Kept {
     Nothing,
 }
 
-/// What a manifest changed: the answer to a [`Request`].
+/// The element changes found by a [`ManifestComparison`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Module {
+pub struct ManifestDiff {
     /// The manifest after the change.
-    pub manifest: Manifest,
+    pub after: Manifest,
     /// The changes from the manifest before it, in tag order.
     pub changes: Vec<Change>,
     /// Whether there was an element to compare.
     pub kept: Kept,
 }
 
-/// A value that can be followed by `.describe()`.
+/// A value that supplies manifest pairs to [`Plan::compare_manifests`](crate::Plan::compare_manifests).
 #[diagnostic::on_unimplemented(
-    message = "`describe` needs manifests: `{Self}` names none",
-    label = "this value has no manifest to describe",
-    note = "implement `elements::Manifests` for the value that knows its manifests"
+    message = "`compare_manifests` needs manifest pairs: `{Self}` names none",
+    label = "this value supplies no manifest comparisons",
+    note = "implement `elements::ManifestComparisons` for the value that pairs the manifests"
 )]
-pub trait Manifests {
-    /// What to describe.
-    fn requests(&self) -> Vec<Request>;
+pub trait ManifestComparisons {
+    /// The manifest pairs to compare, in report order.
+    fn comparisons(&self) -> Vec<ManifestComparison>;
 }
 
-/// A file to check, read.
+/// The path, text and markup syntax of a file to lint.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Source {
+pub struct MarkupSource {
     /// Where it is.
     pub path: PathBuf,
     /// Its text.
@@ -144,10 +143,9 @@ pub struct Source {
     pub syntax: Syntax,
 }
 
-/// What to check: the sources against the elements of `manifest`, as the
-/// generator sees them under `types` and `rename`.
+/// The markup sources and the manifest that defines their elements, with its type and rename options.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Check {
+pub struct LintRequest {
     /// The manifest the markup uses.
     pub manifest: PathBuf,
     /// Where the `.d.ts` files are, when not beside the manifest.
@@ -155,14 +153,14 @@ pub struct Check {
     /// How the tags are renamed, the first rule that matches wins.
     pub rename: Vec<RenameRule>,
     /// The files to check, in order.
-    pub sources: Vec<Source>,
+    pub sources: Vec<MarkupSource>,
 }
 
-/// One mistake in the markup of a file.
+/// A markup finding and the file that contains it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileMarkupError {
+pub struct FileFinding {
     /// The file.
     pub file: PathBuf,
     /// What is wrong, and on which line.
-    pub error: MarkupError,
+    pub finding: MarkupFinding,
 }

@@ -3,7 +3,7 @@ use std::process::Output;
 use crate::support::{MiniRegistry, add, cached_dir, stderr, stdout};
 
 /// The `name@version` of each pin `sofi add` says is new.
-fn pinned(output: &Output) -> Vec<String> {
+fn added_pins(output: &Output) -> Vec<String> {
     stdout(output)
         .lines()
         .filter_map(|line| line.strip_prefix("+ "))
@@ -28,7 +28,7 @@ mod tests {
 
         // then the kit stays on 1.0.0 and its packages are pinned at their highest
         assert_eq!(output.status.code(), Some(0));
-        assert_eq!(pinned(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]);
+        assert_eq!(added_pins(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]);
     }
 
     #[test]
@@ -43,7 +43,7 @@ mod tests {
         // cache
         let config = std::fs::read_to_string(added.project.path().join("sofi.toml")).unwrap();
         assert!(config.contains("lit = { version = \"3.3.1\", integrity = \"sha512-"), "{config}");
-        assert_eq!(pinned(&added).get(1).map(String::as_str), Some("@acme/ui-kit@1.1.0"));
+        assert_eq!(added_pins(&added).get(1).map(String::as_str), Some("@acme/ui-kit@1.1.0"));
         assert!(cached_dir(added.project.path(), "lit").unwrap().is_dir());
     }
 
@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(without.status.code(), Some(2));
         assert!(stderr(&without).contains(&refusal));
         assert!(stderr(&wrong).contains(&refusal));
-        assert_eq!(pinned(&right), ["lit@3.3.1"]);
+        assert_eq!(added_pins(&right), ["lit@3.3.1"]);
     }
 
     #[rstest]
@@ -126,7 +126,7 @@ mod tests {
         // then the three packages are pinned, the private registry was asked with
         // the token, and the public one, asked for lit only, never saw the token
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-        assert_eq!(pinned(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]);
+        assert_eq!(added_pins(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]);
         let bearer = Some("Bearer s3cret".to_owned());
         let (asked_private, asked_public) = (private.authorizations(), public.authorizations());
         assert!(!asked_private.is_empty() && asked_private.iter().all(|seen| *seen == bearer));
@@ -187,7 +187,7 @@ mod tests {
         let output = add(&project, &home, &[], &["lit"]).unwrap();
 
         // then the project's registry is asked with the home's token
-        assert_eq!(pinned(&output), ["lit@3.3.1"]);
+        assert_eq!(added_pins(&output), ["lit@3.3.1"]);
     }
 
     #[test]

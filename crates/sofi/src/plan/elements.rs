@@ -11,7 +11,7 @@ use sofi_types::codegen::{Loader, RenameRule, TagGlob};
 use wildmatch::WildMatch;
 
 use crate::{
-    Backend, Cache, Diagnostic, Error, Errors, Generated, ImportBase, Interop, Member, Pins,
+    Backend, Cache, Diagnostic, Error, Errors, GeneratedModule, ImportBase, Interop, Member, Pins,
     Scripts, TagName,
     backend::Erased,
     codegen,
@@ -19,7 +19,7 @@ use crate::{
     files::read,
     model,
     packages::exports::Packages,
-    plan::placement::Parts,
+    plan::placement::ModuleParts,
 };
 
 /// What to generate: the manifest, which elements to keep, how to rename
@@ -48,13 +48,13 @@ use crate::{
 pub struct Elements<B> {
     pub(crate) manifest: PathBuf,
     types: Option<PathBuf>,
-    imports: ImportBase,
+    import_base: ImportBase,
     loader: Loader,
     cache: Option<Cache>,
     /// The packages pinned for the library, given instead of the `sofi.toml`
     /// ones.
     pins: Option<Pins>,
-    tags: Tags,
+    selection_globs: SelectionGlobs,
     rename: Rename,
     strip_prefix: Option<String>,
     backend: B,
@@ -90,11 +90,11 @@ impl<B: Backend + Default> Elements<B> {
         Self {
             manifest: manifest.into(),
             types: None,
-            imports: ImportBase::default(),
+            import_base: ImportBase::default(),
             loader: Loader::default(),
             cache: None,
             pins: None,
-            tags: Tags::default(),
+            selection_globs: SelectionGlobs::default(),
             rename: Rename::default(),
             strip_prefix: None,
             backend: B::default(),
@@ -105,13 +105,13 @@ impl<B: Backend + Default> Elements<B> {
     /// for any run of characters), besides those already asked for. Without
     /// any such call every element is kept, and no globs change nothing.
     pub fn only(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
-        Self { tags: self.tags.only(globs), ..self }
+        Self { selection_globs: self.selection_globs.only(globs), ..self }
     }
 
     /// Drops the elements whose tag matches one of `globs`, besides those
     /// already dropped.
     pub fn except(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
-        Self { tags: self.tags.except(globs), ..self }
+        Self { selection_globs: self.selection_globs.except(globs), ..self }
     }
 
     /// Renames the tags that match the `from` side of a rule to its `to`
@@ -176,7 +176,7 @@ impl<B: Backend + Default> Elements<B> {
     /// Where the generated import map serves the library and its
     /// dependencies from; default: self-hosted at `/vendor`.
     pub fn import_base(self, base: ImportBase) -> Self {
-        Self { imports: base, ..self }
+        Self { import_base: base, ..self }
     }
 
     /// The cache `sofi fetch` filled, which dependency types are read from;
@@ -201,16 +201,16 @@ impl<B: Backend + Default> Elements<B> {
     /// Every problem the inputs have together: a tag that renaming makes
     /// invalid, an unreadable or malformed manifest, a selection that keeps no
     /// element ([`Error::NothingSelected`]).
-    pub fn generate(&self) -> Result<Generated, Errors> {
-        self.generate_unchecked()
+    pub fn generate(&self) -> Result<GeneratedModule, Errors> {
+        self.generate_allow_empty()
             .and_then(|generated| generated.nonempty(&self.manifest.display().to_string()))
     }
 
     /// As [`generate`](Self::generate), without the check that an element is
     /// kept.
-    fn generate_unchecked(&self) -> Result<Generated, Errors> {
+    fn generate_allow_empty(&self) -> Result<GeneratedModule, Errors> {
         let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_ref() };
-        let import_base = (self.loader == Loader::ImportMap).then_some(&self.imports);
+        let import_base = (self.loader == Loader::ImportMap).then_some(&self.import_base);
         let inputs = read::read(&self.manifest, self.types.as_deref(), import_base, packages)
             .map_err(Errors::from)?;
         let source = self.manifest.display().to_string();
@@ -218,7 +218,7 @@ impl<B: Backend + Default> Elements<B> {
             source: &source,
             backend: &self.backend,
             loader: self.loader,
-            tags: &self.tags,
+            selection_globs: &self.selection_globs,
             rename: &self.rename,
             strip_prefix: self.strip_prefix.as_deref(),
         };
@@ -228,12 +228,12 @@ impl<B: Backend + Default> Elements<B> {
 
 /// Which elements to keep, by tag glob.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Tags {
+pub(crate) struct SelectionGlobs {
     only: Vec<TagGlob>,
     except: Vec<TagGlob>,
 }
 
-impl Tags {
+impl SelectionGlobs {
     /// `globs` added to the ones that select.
     fn only(self, globs: impl IntoIterator<Item = TagGlob>) -> Self {
         Self { only: self.only.into_iter().chain(globs).collect(), ..self }
@@ -251,7 +251,7 @@ impl Tags {
     }
 }
 
-/// [`Tags`] ready to match tags.
+/// [`SelectionGlobs`] ready to match tags.
 pub(crate) struct Selection {
     only: Vec<Glob>,
     except: Vec<Glob>,
@@ -483,7 +483,7 @@ pub(crate) fn invalid_tags<'a>(
 /// omitted it names none.
 fn dependencies(element: &model::Element, scripts: Scripts) -> &[TagName] {
     match scripts {
-        Scripts::Included => &element.dependencies,
+        Scripts::Included => &element.dependency_tags,
         Scripts::Omitted => &[],
     }
 }
@@ -499,9 +499,9 @@ pub(crate) fn rename_all(
 /// `element` with its tag and dependencies renamed.
 fn rename_element(element: model::Element, rules: &Rules) -> Result<model::Element, Error> {
     let tag = rules.rename(&element.tag)?;
-    let dependencies =
-        element.dependencies.iter().map(|dependency| rules.rename_or_keep(dependency)).collect();
-    Ok(model::Element { tag, dependencies, ..element })
+    let dependency_tags =
+        element.dependency_tags.iter().map(|dependency| rules.rename_or_keep(dependency)).collect();
+    Ok(model::Element { tag, dependency_tags, ..element })
 }
 
 /// The settings of one generation besides its inputs: the manifest path as
@@ -510,7 +510,7 @@ struct Generation<'a> {
     source: &'a str,
     backend: &'a dyn Erased,
     loader: Loader,
-    tags: &'a Tags,
+    selection_globs: &'a SelectionGlobs,
     rename: &'a Rename,
     strip_prefix: Option<&'a str>,
 }
@@ -518,27 +518,32 @@ struct Generation<'a> {
 /// The generation [`Elements::generate`] runs on what was read. A bad glob,
 /// an invalid renamed tag and a malformed manifest are all reported
 /// together.
-fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Generated, Errors> {
-    let Generation { source, backend, loader, tags, rename, strip_prefix } = *generation;
-    let read::Inputs { manifest, package_json: read_package_json, read_files } = inputs;
+fn generate_core(
+    inputs: read::Inputs,
+    generation: &Generation<'_>,
+) -> Result<GeneratedModule, Errors> {
+    let Generation { source, backend, loader, selection_globs, rename, strip_prefix } = *generation;
+    let read::Inputs { manifest, package_json: read_package_json, tracked } = inputs;
     let package_json = read_package_json.as_ref();
-    let (all, lowering, missing) = match manifest {
-        Ok(read::Parsed { manifest, declarations, missing }) => {
-            let (all, lowering) = model::elements(&manifest, Some(&declarations));
-            (Ok(all), lowering, missing)
+    let (manifest_elements, manifest_diagnostics, cache_diagnostics) = match manifest {
+        Ok(read::ManifestInputs { manifest, declarations, cache_diagnostics }) => {
+            let (manifest_elements, manifest_diagnostics) =
+                model::elements(&manifest, Some(&declarations));
+            (Ok(manifest_elements), manifest_diagnostics, cache_diagnostics)
         }
         Err(error) => (Err(Errors::from(error)), Vec::new(), Vec::new()),
     };
-    let (rules, selection) = (rename.split(), tags.selection());
-    let all = all?;
-    if all.is_empty() {
+    let (rules, selection) = (rename.split(), selection_globs.selection());
+    let manifest_elements = manifest_elements?;
+    if manifest_elements.is_empty() {
         return Err(Error::NoElements { manifest: PathBuf::from(source) }.into());
     }
     let scripts = match loader {
         Loader::ImportMap => backend.scripts(),
         Loader::Bundle => Scripts::Omitted,
     };
-    let (elements, dependencies, rename_diagnostics) = emitted(all, &selection, &rules, scripts)?;
+    let (elements, dependencies, selection_diagnostics) =
+        select_elements(manifest_elements, &selection, &rules, scripts)?;
     let interop = backend.interop();
     let unresolved: Vec<Diagnostic> =
         elements.iter().flat_map(|element| unresolved(element, interop)).collect();
@@ -558,28 +563,33 @@ fn generate_core(inputs: read::Inputs, generation: &Generation<'_>) -> Result<Ge
         ),
         None => (elements, dependencies, None),
     };
-    let diagnostics: Vec<Diagnostic> = lowering
+    let diagnostics: Vec<Diagnostic> = manifest_diagnostics
         .into_iter()
-        .chain(rename_diagnostics)
+        .chain(selection_diagnostics)
         .chain(invalid_package_json)
         .chain(unresolved)
         .chain(backend.diagnostics(&elements))
         .collect();
     let imports =
         (loader == Loader::ImportMap).then(|| import_map(package_json, &elements, &dependencies));
-    let origin = codegen::Origin { source, imports: imports.as_deref(), strip_prefix };
-    let (printed, structs, prefix_diagnostics) =
-        codegen::file(&elements, &dependencies.iter().collect::<Vec<_>>(), backend, origin)
-            .map_err(|error| crate::error::named(error, Path::new(source)))?;
-    let generated = Generated {
+    let module_options =
+        codegen::ModuleOptions { source, imports: imports.as_deref(), strip_prefix };
+    let (module_source, structs, prefix_diagnostics) = codegen::generate_module(
+        &elements,
+        &dependencies.iter().collect::<Vec<_>>(),
+        backend,
+        module_options,
+    )
+    .map_err(|error| crate::error::with_manifest_path(error, Path::new(source)))?;
+    let generated = GeneratedModule {
         diagnostics,
-        inputs: read_files.into_iter().collect(),
-        parts: Parts::new(printed, elements, &structs),
+        inputs: tracked.into_iter().collect(),
+        parts: ModuleParts::new(module_source, elements, &structs),
     };
     Ok(generated
-        .also(prefix_diagnostics)
-        .also(missing)
-        .watching(read_package_json.map(|package| package.path)))
+        .with_diagnostics(prefix_diagnostics)
+        .with_diagnostics(cache_diagnostics)
+        .with_package_json(read_package_json.map(|package| package.path)))
 }
 
 /// [`Diagnostic::Unresolved`] for each attribute and each writable property
@@ -628,8 +638,8 @@ fn import_map(
         .json()
 }
 
-/// The elements, the dependencies and the rename diagnostics of [`emitted`].
-type Emitted = (Vec<model::Element>, Vec<model::Element>, Vec<Diagnostic>);
+/// The elements, their dependencies and the selection diagnostics of [`select_elements`].
+type SelectedElements = (Vec<model::Element>, Vec<model::Element>, Vec<Diagnostic>);
 
 /// What the module emits of the `all` elements: those `selection` keeps and,
 /// with `scripts` included, the dependencies reached from them, all renamed
@@ -637,12 +647,12 @@ type Emitted = (Vec<model::Element>, Vec<model::Element>, Vec<Diagnostic>);
 /// that match no tag of `all`, for rules that rename none of them and for
 /// dependencies `all` lacks. A tag that `rules` make invalid is an error only
 /// when the module emits it.
-fn emitted(
+fn select_elements(
     all: Vec<model::Element>,
     selection: &Selection,
     rules: &Rules,
     scripts: Scripts,
-) -> Result<Emitted, Errors> {
+) -> Result<SelectedElements, Errors> {
     let unused_globs: Vec<_> =
         selection.unused(all.iter().map(|element| element.tag.as_str())).collect();
     let (kept, others): (Vec<_>, Vec<_>) =
@@ -651,12 +661,12 @@ fn emitted(
         Scripts::Included => dependency_elements(kept.iter(), &others),
         Scripts::Omitted => (Vec::new(), Vec::new()),
     };
-    let tags = || kept.iter().chain(reached.iter().copied());
-    invalid_tags(tags(), scripts, rules)?;
-    collisions(tags(), rules)?;
+    let selected_and_dependencies = || kept.iter().chain(reached.iter().copied());
+    invalid_tags(selected_and_dependencies(), scripts, rules)?;
+    collisions(selected_and_dependencies(), rules)?;
     let diagnostics: Vec<Diagnostic> = unused_globs
         .into_iter()
-        .chain(rules.unused(tags().map(|element| element.tag.as_str())))
+        .chain(rules.unused(selected_and_dependencies().map(|element| element.tag.as_str())))
         .chain(unknown.into_iter().map(|(tag, dependency)| Diagnostic::UnknownDependency {
             tag: rules.rename_or_keep(&tag),
             dependency: rules.rename_or_keep(&dependency),
@@ -728,7 +738,7 @@ fn first_by_tag<T>(items: Vec<T>, tag: impl Fn(&T) -> &TagName) -> Vec<T> {
 }
 
 /// An element tag and a dependency of it that the manifest lacks.
-type Unknown = (TagName, TagName);
+type MissingElementDependency = (TagName, TagName);
 
 /// The elements of `all` that `kept` elements render, directly or through
 /// each other, and are not kept themselves, by tag, and the
@@ -736,19 +746,24 @@ type Unknown = (TagName, TagName);
 fn dependency_elements<'a>(
     kept: impl Iterator<Item = &'a model::Element> + Clone,
     all: &'a [model::Element],
-) -> (Vec<&'a model::Element>, Vec<Unknown>) {
+) -> (Vec<&'a model::Element>, Vec<MissingElementDependency>) {
     let seen = kept.clone().map(|element| element.tag.clone()).collect();
-    let (found, unknown) = reachable(edges(kept), seen, all);
-    let found: BTreeMap<&str, &model::Element> =
-        found.into_iter().map(|element| (element.tag.as_str(), element)).collect();
-    (found.into_values().collect(), unknown)
+    let (dependencies, unknown) = reachable(dependency_parents(kept), seen, all);
+    let dependencies_by_tag: BTreeMap<&str, &model::Element> =
+        dependencies.into_iter().map(|element| (element.tag.as_str(), element)).collect();
+    (dependencies_by_tag.into_values().collect(), unknown)
 }
 
-/// Each dependency of `elements` keyed by the tag that renders it.
-fn edges<'a>(elements: impl Iterator<Item = &'a model::Element>) -> BTreeMap<TagName, TagName> {
+/// Each dependency tag mapped to the tag of an element that renders it.
+fn dependency_parents<'a>(
+    elements: impl Iterator<Item = &'a model::Element>,
+) -> BTreeMap<TagName, TagName> {
     elements
         .flat_map(|element| {
-            element.dependencies.iter().map(|dependency| (dependency.clone(), element.tag.clone()))
+            element
+                .dependency_tags
+                .iter()
+                .map(|dependency| (dependency.clone(), element.tag.clone()))
         })
         .collect()
 }
@@ -759,7 +774,7 @@ fn reachable(
     pending: BTreeMap<TagName, TagName>,
     seen: BTreeSet<TagName>,
     all: &[model::Element],
-) -> (Vec<&model::Element>, Vec<Unknown>) {
+) -> (Vec<&model::Element>, Vec<MissingElementDependency>) {
     let fresh: Vec<(TagName, TagName)> =
         pending.into_iter().filter(|(dependency, _)| !seen.contains(dependency)).collect();
     if fresh.is_empty() {
@@ -774,7 +789,7 @@ fn reachable(
         })
         .partition(Result::is_ok);
     let found: Vec<&model::Element> = found.into_iter().filter_map(Result::ok).collect();
-    let (more, more_unknown) = reachable(edges(found.iter().copied()), seen, all);
+    let (more, more_unknown) = reachable(dependency_parents(found.iter().copied()), seen, all);
     (
         found.into_iter().chain(more).collect(),
         unknown.into_iter().filter_map(Result::err).chain(more_unknown).collect(),
@@ -785,7 +800,7 @@ fn reachable(
 mod tests {
     use rstest::rstest;
 
-    use super::{Rename, Rules, Tags, first_by_tag};
+    use super::{Rename, Rules, SelectionGlobs, first_by_tag};
     use crate::{Diagnostic, RenameRule, TagGlob, TagName};
 
     fn globs<const N: usize>(texts: [&str; N]) -> [TagGlob; N] {
@@ -818,12 +833,12 @@ mod tests {
     }
 
     #[rstest]
-    #[case::only_then_except_keeps(Tags::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "sl-button", true)]
-    #[case::except_drops(Tags::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "sl-icon-button", false)]
-    #[case::only_drops_the_rest(Tags::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "md-button", false)]
-    #[case::an_empty_only_keeps_all(Tags::default().only([]), "sl-button", true)]
-    #[case::no_filter_keeps_all(Tags::default(), "sl-button", true)]
-    fn tags_only_then_except(#[case] tags: Tags, #[case] tag: &str, #[case] kept: bool) {
+    #[case::only_then_except_keeps(SelectionGlobs::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "sl-button", true)]
+    #[case::except_drops(SelectionGlobs::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "sl-icon-button", false)]
+    #[case::only_drops_the_rest(SelectionGlobs::default().only(globs(["sl-*"])).except(globs(["sl-icon*"])), "md-button", false)]
+    #[case::an_empty_only_keeps_all(SelectionGlobs::default().only([]), "sl-button", true)]
+    #[case::no_filter_keeps_all(SelectionGlobs::default(), "sl-button", true)]
+    fn tags_only_then_except(#[case] tags: SelectionGlobs, #[case] tag: &str, #[case] kept: bool) {
         assert_eq!(tags.selection().keeps(tag), kept);
     }
 

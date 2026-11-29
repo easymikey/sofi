@@ -51,6 +51,8 @@ The same keys may sit in the `[package.metadata.sofi]` table of the `Cargo.toml`
 "@acme/ui-kit" = { version = "^2", output = "src/ui.rs", backend = "maud" }
 ```
 
+Sofi rechecks an existing config immediately before replacing it. If an editor or another Sofi command has changed the file, rerun the command against the saved version. An editor that saves between this final check and the replacement can still have its save overwritten. Sofi coordinates its own writers using a sibling file such as `Cargo.toml.sofi-lock`. If a command is interrupted and leaves this file behind, remove it after confirming that no Sofi command is editing the config.
+
 ## Entries without `output`
 An entry written as a table without `output` is a library whose code the project's build script generates (`"@example/ui" = { path = "ui" }`, `"@acme/kit" = { version = "^2" }`); `sofi init --build-rs` writes it so. `sofi gen` skips it, and every other command treats it like any other entry. `backend`, `layout`, `types`, `only`, `except`, `strip-prefix` and `rename` mean nothing without an `output`: the build script takes them, and giving one is an error naming the key.
 

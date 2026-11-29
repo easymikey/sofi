@@ -3,7 +3,7 @@ mod tests {
     use sofi::{Diagnostic, html::Elements};
 
     /// The diagnostics of generating from the manifest at `path`.
-    fn diagnostics(path: impl AsRef<std::path::Path>) -> Vec<Diagnostic> {
+    fn manifest_diagnostics(path: impl AsRef<std::path::Path>) -> Vec<Diagnostic> {
         Elements::new(path.as_ref()).generate().unwrap().diagnostics().cloned().collect()
     }
 
@@ -14,8 +14,8 @@ mod tests {
         // when the manifest is reached from a sibling directory through `..`
         let through = "fixtures/dotdot/sub/../pkg/custom-elements.json";
         // then nothing is unresolved, as by the direct path
-        assert_eq!(diagnostics(direct), []);
-        assert_eq!(diagnostics(through), []);
+        assert_eq!(manifest_diagnostics(direct), []);
+        assert_eq!(manifest_diagnostics(through), []);
     }
 
     #[test]
@@ -24,7 +24,7 @@ mod tests {
         // when the manifest is reached by leaving the crate and coming back
         let through = "../tests/fixtures/dotdot/pkg/custom-elements.json";
         // then nothing is unresolved
-        assert_eq!(diagnostics(through), []);
+        assert_eq!(manifest_diagnostics(through), []);
     }
 
     #[test]
@@ -35,8 +35,8 @@ mod tests {
         let package = std::fs::canonicalize("fixtures/dotdot/pkg").unwrap();
         std::os::unix::fs::symlink(&package, links.path().join("link")).unwrap();
         // when the manifest is reached through the link
-        let found = diagnostics(links.path().join("link/custom-elements.json"));
+        let diagnostics = manifest_diagnostics(links.path().join("link/custom-elements.json"));
         // then nothing is unresolved
-        assert_eq!(found, []);
+        assert_eq!(diagnostics, []);
     }
 }

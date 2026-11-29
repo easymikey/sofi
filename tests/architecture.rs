@@ -12,7 +12,7 @@ use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Expr, Ident, Macro, Token, UseGlob, UseName, UsePath, UseRename};
 
-type Res<T> = Result<T, Box<dyn Error>>;
+type TestResult<T> = Result<T, Box<dyn Error>>;
 
 /// Crates that reach a socket, a terminal, a process or a tarball on disk: the shell may use them, the pure layers may not.
 const IO_CRATES: &[&str] = &[
@@ -56,8 +56,10 @@ const BANNED_PATHS: &[(&[&str], &str)] = &[
     (&["std", "time", "Instant"], "no clock"),
     (&["std", "thread"], "no threads"),
     (&["ureq"], "no network"),
-    (&["crate", "commands"], "dependencies do not reach into commands"),
+    (&["crate", "command"], COMMAND_RULE),
 ];
+
+const COMMAND_RULE: &str = "dependency modules do not import commands";
 
 /// Known breaches, a file and the path it uses: `Codegen::run` hands stdout to the build script writer.
 /// Remove the entry once that moves to the shell.
@@ -70,12 +72,12 @@ const PRINT_MACROS: &[&str] = &["println", "eprintln", "print", "eprint", "dbg"]
 const PRINT_RULE: &str = "no printing";
 
 #[derive(Debug)]
-struct Hit {
+struct RuleViolation {
     path: String,
     rule: &'static str,
 }
 
-impl fmt::Display for Hit {
+impl fmt::Display for RuleViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "`{}` breaks the rule: {}", self.path, self.rule)
     }
@@ -83,9 +85,9 @@ impl fmt::Display for Hit {
 
 /// Collects the banned paths of a syntax tree; `prefix` is the path of the `use` tree being walked.
 #[derive(Debug, Default)]
-struct Scan {
+struct PathVisitor {
     prefix: Vec<String>,
-    hits: Vec<Hit>,
+    violations: Vec<RuleViolation>,
 }
 
 fn starts_with(segments: &[String], banned: &[&str]) -> bool {
@@ -93,19 +95,19 @@ fn starts_with(segments: &[String], banned: &[&str]) -> bool {
     head.eq(banned.iter().copied())
 }
 
-impl Scan {
-    fn record(&mut self, new: Vec<Hit>) {
-        self.hits = mem::take(&mut self.hits).into_iter().chain(new).collect();
+impl PathVisitor {
+    fn record(&mut self, violations: Vec<RuleViolation>) {
+        self.violations = mem::take(&mut self.violations).into_iter().chain(violations).collect();
     }
 
     fn check(&mut self, segments: &[String]) {
-        let hits = BANNED_PATHS
+        let violations = BANNED_PATHS
             .iter()
             .filter(|(banned, _)| starts_with(segments, banned))
-            .map(|(_, rule)| Hit { path: segments.join("::"), rule })
+            .map(|(_, rule)| RuleViolation { path: segments.join("::"), rule })
             .filter(|hit| !VALUES.contains(&hit.path.as_str()))
             .collect();
-        self.record(hits);
+        self.record(violations);
     }
 
     fn check_leaf(&mut self, ident: &Ident) {
@@ -115,7 +117,7 @@ impl Scan {
     }
 }
 
-impl<'ast> Visit<'ast> for Scan {
+impl<'ast> Visit<'ast> for PathVisitor {
     fn visit_use_path(&mut self, i: &'ast UsePath) {
         let inner = [self.prefix.as_slice(), &[i.ident.to_string()]].concat();
         let outer = mem::replace(&mut self.prefix, inner);
@@ -149,93 +151,97 @@ impl<'ast> Visit<'ast> for Scan {
             .last()
             .map(|s| s.ident.to_string())
             .filter(|name| PRINT_MACROS.contains(&name.as_str()))
-            .map(|name| Hit { path: format!("{name}!"), rule: PRINT_RULE });
+            .map(|name| RuleViolation { path: format!("{name}!"), rule: PRINT_RULE });
         self.record(printed.into_iter().collect());
         let inner = i
             .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
             .into_iter()
             .flatten()
-            .fold(Scan::default(), |scan, e| scan_expr(scan, &e));
-        self.record(inner.hits);
+            .fold(PathVisitor::default(), |scan, e| scan_expr(scan, &e));
+        self.record(inner.violations);
         visit::visit_macro(self, i);
     }
 }
 
-fn scan_expr(mut scan: Scan, expr: &Expr) -> Scan {
+fn scan_expr(mut scan: PathVisitor, expr: &Expr) -> PathVisitor {
     scan.visit_expr(expr);
     scan
 }
 
-fn scan_file(mut scan: Scan, file: &syn::File) -> Scan {
+fn scan_file(mut scan: PathVisitor, file: &syn::File) -> PathVisitor {
     scan.visit_file(file);
     scan
 }
 
 /// The banned paths and macros in a Rust source.
-fn violations(source: &str) -> Result<Vec<Hit>, syn::Error> {
+fn violations(source: &str) -> Result<Vec<RuleViolation>, syn::Error> {
     let file = syn::parse_file(source)?;
-    Ok(scan_file(Scan::default(), &file).hits)
+    Ok(scan_file(PathVisitor::default(), &file).violations)
 }
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-fn rust_files(dir: &Path) -> Res<Vec<PathBuf>> {
+fn rust_files(dir: &Path) -> TestResult<Vec<PathBuf>> {
     let paths =
         fs::read_dir(dir)?.map(|entry| entry.map(|e| e.path())).collect::<Result<Vec<_>, _>>()?;
     let nested = paths
         .iter()
         .filter(|p| p.is_dir())
         .map(|p| rust_files(p))
-        .collect::<Res<Vec<_>>>()?
+        .collect::<TestResult<Vec<_>>>()?
         .concat();
     let own = paths.into_iter().filter(|p| p.extension().is_some_and(|e| e == "rs"));
     Ok(own.chain(nested).collect())
 }
 
-/// Whether the first part of `file` under `src` (a folder or a file name without `.rs`) is in `exempt`.
-fn is_exempt(file: &Path, src: &Path, exempt: &[&str]) -> bool {
+/// Whether the first part of `file` under `src` (a folder or a file name without `.rs`) is in `modules`.
+fn in_modules(file: &Path, src: &Path, modules: &[&str]) -> bool {
     let first = file
         .strip_prefix(src)
         .ok()
         .and_then(|rel| rel.iter().next())
         .and_then(|part| Path::new(part).file_stem());
-    exempt.iter().any(|e| first == Some(OsStr::new(e)))
+    modules.iter().any(|name| first == Some(OsStr::new(name)))
 }
 
-fn file_violations(file: &Path) -> Res<Vec<String>> {
+fn file_violations(file: &Path, src: &Path) -> TestResult<Vec<String>> {
+    // These modules implement commands or expose them to the CLI.
+    let command_layer =
+        in_modules(file, src, &["cli", "command", "error", "exchange", "lib", "plan"]);
     let source = fs::read_to_string(file)?;
     Ok(violations(&source)?
         .into_iter()
+        .filter(|hit| hit.rule != COMMAND_RULE || !command_layer)
         .filter(|hit| !ALLOWED.iter().any(|(f, path)| file.ends_with(f) && hit.path == *path))
         .map(|hit| format!("{}: {hit}", file.display()))
         .collect())
 }
 
-/// One line per violation in the sources under `crates/<dir>`, leaving out the parts in `exempt`.
-fn layer_violations(dir: &str, exempt: &[&str]) -> Res<Vec<String>> {
+/// One line per violation in the sources under `crates/<dir>`, leaving out the parts in `modules`.
+fn layer_violations(dir: &str, exempt: &[&str]) -> TestResult<Vec<String>> {
     let src = root().join("crates").join(dir);
     Ok(rust_files(&src)?
         .into_iter()
-        .filter(|file| !is_exempt(file, &src, exempt))
-        .map(|file| file_violations(&file))
-        .collect::<Res<Vec<_>>>()?
+        .filter(|file| !in_modules(file, &src, exempt))
+        .map(|file| file_violations(&file, &src))
+        .collect::<TestResult<Vec<_>>>()?
         .concat())
 }
 
-fn metadata() -> Res<Metadata> {
+fn metadata() -> TestResult<Metadata> {
     Ok(MetadataCommand::new().manifest_path(root().join("Cargo.toml")).no_deps().exec()?)
 }
 
 /// The names of the normal (not dev, not build) dependencies of a workspace crate.
-fn normal_deps(krate: &str) -> Res<BTreeSet<String>> {
+fn normal_dependencies(crate_name: &str) -> TestResult<BTreeSet<String>> {
     let metadata = metadata()?;
     let package = metadata
         .workspace_packages()
         .into_iter()
-        .find(|p| p.name.as_str() == krate)
-        .ok_or_else(|| format!("no workspace crate {krate}"))?;
+        .find(|p| p.name.as_str() == crate_name)
+        .ok_or_else(|| format!("no workspace crate {crate_name}"))?;
     Ok(package
         .dependencies
         .iter()
@@ -270,7 +276,7 @@ mod tests {
     #[case("sofi-core")]
     #[case("sofi")]
     fn pure_layers_do_not_depend_on_io_crates(#[case] layer: &str) {
-        let io = normal_deps(layer)
+        let io = normal_dependencies(layer)
             .unwrap()
             .into_iter()
             .filter(|d| IO_CRATES.contains(&d.as_str()))
@@ -281,7 +287,7 @@ mod tests {
 
     #[test]
     fn the_core_depends_on_no_other_sofi_crate() {
-        let found = normal_deps("sofi-core")
+        let found = normal_dependencies("sofi-core")
             .unwrap()
             .into_iter()
             .filter(|d| ["sofi", "sofi-cli"].contains(&d.as_str()))
@@ -326,7 +332,7 @@ mod tests {
 
     #[test]
     fn the_library_depends_on_neither_the_cli_core_nor_the_shell() {
-        let deps = normal_deps("sofi").unwrap();
+        let deps = normal_dependencies("sofi").unwrap();
 
         assert!(!deps.contains("sofi-core"), "sofi must not depend on sofi-core: {deps:?}");
         assert!(!deps.contains("sofi-cli"), "sofi must not depend on sofi-cli: {deps:?}");
@@ -361,8 +367,8 @@ mod tests {
     #[case("fn f() { std::process::exit(1); }", "std::process::exit")]
     #[case("fn f() { std::io::stdout(); }", "std::io::stdout")]
     #[case("fn f() { let _ = ureq::get(\"x\"); }", "ureq::get")]
-    #[case("use crate::commands::generate::job::Error;", "crate::commands::generate::job::Error")]
-    #[case("fn f(_: crate::commands::Outcome) {}", "crate::commands::Outcome")]
+    #[case("use crate::command::generate::Generate;", "crate::command::generate::Generate")]
+    #[case("fn f(_: crate::command::Command) {}", "crate::command::Command")]
     #[case("fn f() { println!(\"x\"); }", "println!")]
     #[case("fn f() { eprintln!(\"x\"); }", "eprintln!")]
     #[case("fn f() { print!(\"x\"); }", "print!")]

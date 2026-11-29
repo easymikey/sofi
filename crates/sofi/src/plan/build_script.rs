@@ -8,7 +8,7 @@ use std::{
 use crate::{
     Codegen, Error, Errors, Input,
     codegen::Link,
-    plan::placement::{Placed, Resolved},
+    plan::placement::{GeneratedPlacement, WritePlan},
 };
 
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
@@ -19,16 +19,16 @@ pub(super) fn run_in(
     out: Result<PathBuf, Error>,
     stdout: &mut impl Write,
 ) -> Result<(), Errors> {
-    let staged = plan.stage(|dir| Link::Include(dir));
-    let manifests = staged.manifests.clone();
+    let placements = plan.generate_placements(|dir| Link::Include(dir));
+    let manifests = placements.manifests.clone();
     let has_out = out.is_ok();
-    let resolved = staged.resolve(out);
-    let inputs = resolved.as_ref().map(|resolved| &resolved.output.inputs).ok();
+    let write_plan = placements.plan_writes(out);
+    let inputs = write_plan.as_ref().map(|write_plan| &write_plan.output.inputs).ok();
     let rerun = rerun_lines(&manifests, inputs);
     has_out.then(|| print_all(stdout, &rerun)).transpose()?;
-    let resolved = resolved?;
-    resolved.apply()?;
-    print_all(stdout, &warning_lines(&notes(&resolved))).map_err(Errors::from)
+    let write_plan = write_plan?;
+    write_plan.apply()?;
+    print_all(stdout, &warning_lines(&notes(&write_plan))).map_err(Errors::from)
 }
 
 /// `cargo::rerun-if-changed=` for the manifests, also of a placement that
@@ -68,20 +68,24 @@ fn watched(input: &Input) -> Option<&PathBuf> {
     Some(path)
 }
 
-/// What a build script says of `resolved`, a line each: the diagnostic of
+/// What a build script says of `write_plan`, a line each: the diagnostic of
 /// every placement with its manifest, then for a feature layout the table to
 /// add to Cargo.toml.
-fn notes(resolved: &Resolved) -> Vec<String> {
-    resolved.placed.iter().flat_map(|placed| placement_notes(resolved, placed)).collect()
+fn notes(write_plan: &WritePlan) -> Vec<String> {
+    write_plan
+        .placements
+        .iter()
+        .flat_map(|placement| placement_notes(write_plan, placement))
+        .collect()
 }
 
 /// The notes of one placement.
-fn placement_notes(resolved: &Resolved, placed: &Placed) -> Vec<String> {
-    let warnings = placed
+fn placement_notes(write_plan: &WritePlan, placement: &GeneratedPlacement) -> Vec<String> {
+    let warnings = placement
         .diagnostics()
-        .map(|diagnostic| format!("{}: {diagnostic}", placed.manifest().display()));
-    let features = placed.table().map(|table| {
-        let dir = resolved.dir_of(placed);
+        .map(|diagnostic| format!("{}: {diagnostic}", placement.manifest().display()));
+    let features = placement.feature_table().map(|table| {
+        let dir = write_plan.dir_of(placement);
         format!(
             "add to Cargo.toml for the features of {}:\n{}",
             dir.display(),
@@ -121,10 +125,10 @@ fn print_all(stdout: &mut impl Write, text: &str) -> Result<(), Error> {
 /// An output that fails on any write, so a test sees that something was
 /// printed. Outside `tests` to keep its methods within the nesting limit.
 #[cfg(test)]
-struct Closed;
+struct FailingWriter;
 
 #[cfg(test)]
-impl Write for Closed {
+impl Write for FailingWriter {
     fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
         Err(std::io::Error::other("printed"))
     }
@@ -140,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_failed_print_is_a_stdout_error() {
-        assert!(matches!(print_all(&mut Closed, "text"), Err(Error::Stdout(_))));
+        assert!(matches!(print_all(&mut FailingWriter, "text"), Err(Error::Stdout(_))));
     }
 
     #[test]
@@ -199,8 +203,8 @@ mod tests {
     #[test]
     fn without_out_dir_nothing_is_printed() {
         let plan = Codegen::file("a.rs", crate::html::Elements::new("a.json"));
-        let result =
-            run_in(&plan, Err(Error::OutDir), &mut Closed).map_err(|errors| errors.to_string());
+        let result = run_in(&plan, Err(Error::OutDir), &mut FailingWriter)
+            .map_err(|errors| errors.to_string());
         assert!(
             result
                 .is_err_and(|text| text.contains("OUT_DIR is not set")

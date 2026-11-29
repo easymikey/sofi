@@ -2,7 +2,7 @@
 
 use core::{fmt, str::FromStr};
 
-use crate::registry_url::Anonymous;
+use crate::registry_url::RedactedUrl;
 
 // Already parsed and `Ord`; a wrapper would only forward.
 pub use nodejs_semver::Version;
@@ -50,7 +50,7 @@ pub enum ParseError {
     #[error("{url} is not a URL")]
     Url {
         /// The refused text, without the credential.
-        url: Anonymous,
+        url: RedactedUrl,
         /// What is wrong with it.
         #[source]
         reason: url::ParseError,
@@ -58,29 +58,29 @@ pub enum ParseError {
     /// The URL is neither https nor local http.
     #[error("{url} is not an https URL")]
     #[diagnostic(help("start the URL with https, as in https://npm.acme.dev"))]
-    NotHttps {
+    UnsupportedOrigin {
         /// The refused URL.
-        url: Anonymous,
+        url: RedactedUrl,
     },
     /// The URL is http to a remote host.
     #[error("{url} would send the token unencrypted")]
     #[diagnostic(help("use https, or http only for localhost, 127.0.0.1 or [::1]"))]
     Insecure {
         /// The refused URL.
-        url: Anonymous,
+        url: RedactedUrl,
     },
     /// The registry base URL contains a query or fragment.
     #[error("registry URL {url} contains a query or fragment")]
-    RegistrySuffix {
+    RegistryQueryOrFragment {
         /// The registry address with sensitive parts removed.
-        url: Anonymous,
+        url: RedactedUrl,
     },
     /// The URL carries a user name or password.
     #[error("the URL {url} carries a user name or password")]
     #[diagnostic(help("remove the user name and password, and put a token in .npmrc"))]
     Credentials {
         /// The refused URL, without the credential.
-        url: Anonymous,
+        url: RedactedUrl,
     },
 }
 

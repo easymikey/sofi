@@ -107,7 +107,9 @@ impl Pins {
     pub fn diff<'a>(&'a self, new: &'a Self) -> impl Iterator<Item = PinDiff> + 'a {
         let names: alloc::collections::BTreeSet<&PackageName> =
             self.0.keys().chain(new.0.keys()).collect();
-        names.into_iter().filter_map(|name| PinDiff::of(name, self.0.get(name), new.0.get(name)))
+        names
+            .into_iter()
+            .filter_map(|name| PinDiff::between(name, self.0.get(name), new.0.get(name)))
     }
 }
 
@@ -154,16 +156,17 @@ pub enum PinDiff {
 
 impl PinDiff {
     /// The change of `name` from the pin `old` to the pin `new`, if any.
-    fn of(name: &PackageName, old: Option<&Pin>, new: Option<&Pin>) -> Option<Self> {
+    fn between(name: &PackageName, old: Option<&Pin>, new: Option<&Pin>) -> Option<Self> {
         use PinDiff::{Added, Removed, Repacked, Updated};
         let name = name.clone();
-        match (old.cloned(), new.cloned()) {
-            (None, Some(to)) => Some(Added(name, to)),
-            (Some(from), None) => Some(Removed(name, from)),
-            (Some(f), Some(t)) if f.version != t.version => Some(Updated { name, from: f, to: t }),
-            (Some(f), Some(t)) if f != t => Some(Repacked { name, from: f, to: t }),
-            _ => None,
-        }
+        let change = match (old.cloned(), new.cloned()) {
+            (None, Some(to)) => Added(name, to),
+            (Some(from), None) => Removed(name, from),
+            (Some(from), Some(to)) if from.version != to.version => Updated { name, from, to },
+            (Some(from), Some(to)) if from != to => Repacked { name, from, to },
+            _ => return None,
+        };
+        Some(change)
     }
 
     /// The package and its old and new pin, when this is a version change.

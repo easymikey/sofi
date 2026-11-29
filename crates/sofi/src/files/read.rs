@@ -16,31 +16,30 @@ use crate::{
     manifest::declarations::{self, Declarations},
     packages::{
         Cache, env_path,
-        exports::{self, Library, Packages, Scope, dir_or_here},
+        exports::{self, DeclarationSources, Library, Packages, dir_or_here},
         sofi_toml_pins,
     },
-    plan::import_map::{Imports, Installed},
+    plan::import_map::{CachedPackage, Imports},
 };
 
 /// What [`Elements::generate`](crate::Elements::generate) reads.
 pub(crate) struct Inputs {
     /// The manifest parsed once, or why it is malformed, which generation
     /// reports.
-    pub(crate) manifest: Result<Parsed, Error>,
+    pub(crate) manifest: Result<ManifestInputs, Error>,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PackageJson>,
-    /// The `.d.ts` files, the sofi.toml and the cached package.json files read,
-    /// sorted, as a run reports them.
-    pub(crate) read_files: Vec<Input>,
+    /// Inputs to track besides the manifest and its package.json, including absent paths.
+    pub(crate) tracked: Vec<Input>,
 }
 
 /// A manifest that parsed, with what depends on it.
-pub(crate) struct Parsed {
+pub(crate) struct ManifestInputs {
     pub(crate) manifest: Manifest,
     /// The `.d.ts` files the manifest's types come from.
     pub(crate) declarations: Declarations,
     /// Locked packages the cache lacks, reported once generation ran.
-    pub(crate) missing: Vec<Diagnostic>,
+    pub(crate) cache_diagnostics: Vec<Diagnostic>,
 }
 
 /// A package.json that was read, parsed once.
@@ -65,23 +64,24 @@ pub(crate) fn read(
     let cache = packages.cache.cloned().or_else(Cache::user);
     let text = std::fs::read_to_string(manifest)
         .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
-    let shown = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
+    let manifest_dir = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
     // A leading `..` of a relative path is not a place on its own, so the paths
     // that reach it are absolute.
     let absolute = |path: &Path| {
         std::path::absolute(dir_or_here(path))
             .map_err(|source| Error::Read { path: path.to_path_buf(), source })
     };
-    let dir = absolute(&shown)?;
+    let absolute_manifest_dir = absolute(&manifest_dir)?;
     // One package.json and one set of pins serve both the import map and the types.
-    let owning: Option<(PathBuf, Result<serde_json::Value, serde_json::Error>)> =
+    let library_package_json: Option<(PathBuf, Result<serde_json::Value, serde_json::Error>)> =
         owning_package_json(manifest).map(|(path, raw)| (path, serde_json::from_str(&raw)));
     // The types sit relative to a package.json next to the manifest only.
-    let adjacent = owning
+    let adjacent = library_package_json
         .as_ref()
         .filter(|(path, _)| *path == manifest.with_file_name("package.json"))
         .and_then(|(_, value)| value.as_ref().ok());
-    let package = types.map(absolute).unwrap_or_else(|| Ok(types_dir(adjacent, &dir)))?;
+    let types_dir =
+        types.map(absolute).unwrap_or_else(|| Ok(types_dir(adjacent, &absolute_manifest_dir)))?;
     // The pins are the ones given, else the `[pins]` of the sofi.toml of the
     // package a build script runs for, as cargo reads the Cargo.lock there;
     // outside a build script there is no such package.
@@ -92,75 +92,76 @@ pub(crate) fn read(
         }
     };
     let pins = packages.pins.or_else(|| config.as_ref().map(|(_, pins)| pins));
-    let places = Places::new(&shown, cache.as_ref(), pins);
-    let library_root = owning.as_ref().and_then(|(path, _)| absolute(path.parent()?).ok());
-    let library = owning
+    let paths = InputPaths::new(&manifest_dir, cache.as_ref(), pins);
+    let library_root =
+        library_package_json.as_ref().and_then(|(path, _)| absolute(path.parent()?).ok());
+    let library = library_package_json
         .as_ref()
         .zip(library_root.as_deref())
         .and_then(|((_, value), root)| Some(Library { root, package_json: value.as_ref().ok()? }));
-    let scope = Scope { library, pins, cache: cache.as_ref() };
-    let parsed = serde_json::from_str(&text)
+    let scope = DeclarationSources { library, pins, cache: cache.as_ref() };
+    let manifest_inputs = serde_json::from_str(&text)
         .map(|cem: Manifest| {
-            let (declarations, missing) = exports::declarations(
-                &package,
-                &dir,
-                declarations::entries(&package, &cem),
+            let (declarations, cache_diagnostics) = exports::declarations(
+                &types_dir,
+                &absolute_manifest_dir,
+                declarations::entries(&types_dir, &cem),
                 &scope,
             );
-            Parsed { manifest: cem, declarations, missing }
+            ManifestInputs { manifest: cem, declarations, cache_diagnostics }
         })
         .map_err(|source| Error::Json { path: manifest.to_path_buf(), source });
-    let package_json = owning
+    let package_json = library_package_json
         .map(|(path, value)| {
             let imports = import_base
                 .map(|base| pins_imports(pins, base, cache.as_ref()))
                 .transpose()?
                 .unwrap_or_default();
-            Ok::<_, Error>(PackageJson { path: places.shown(&path), value, imports })
+            Ok::<_, Error>(PackageJson { path: paths.project_path(&path), value, imports })
         })
         .transpose()?;
-    let next_to = manifest.with_file_name("package.json");
-    let absent = parsed
+    let adjacent_path = manifest.with_file_name("package.json");
+    let absent = manifest_inputs
         .iter()
-        .flat_map(|parsed| parsed.declarations.absent_files().cloned())
-        .chain(std::fs::metadata(&next_to).is_err().then_some(next_to))
+        .flat_map(|inputs| inputs.declarations.absent_files().cloned())
+        .chain(std::fs::metadata(&adjacent_path).is_err().then_some(adjacent_path))
         .map(|path| Input::Absent { path });
-    let read_files = parsed
+    let tracked = manifest_inputs
         .iter()
-        .flat_map(|parsed| parsed.declarations.read_files())
+        .flat_map(|inputs| inputs.declarations.read_files())
         .chain(config.iter().map(|(path, _)| path.clone()))
-        .chain(package_json.iter().flat_map(|found| found.imports.read_files.iter().cloned()))
-        .map(|file| places.input(&file))
+        .chain(package_json.iter().flat_map(|package| package.imports.read_files.iter().cloned()))
+        .map(|file| paths.input(&file))
         .chain(absent)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    Ok(Inputs { manifest: parsed, package_json, read_files })
+    Ok(Inputs { manifest: manifest_inputs, package_json, tracked })
 }
 
 /// How a run names the files it read, so its report holds no path of the
 /// machine it ran on: a file of a cached package by the package, any other
 /// relative to the manifest's directory as the manifest's path was given.
-struct Places {
+struct InputPaths {
     /// The manifest's directory as given.
-    given: PathBuf,
+    manifest_dir: PathBuf,
     /// The manifest's directory, canonical.
-    real: Option<PathBuf>,
+    canonical_manifest_dir: Option<PathBuf>,
     /// The canonical directory of each pinned package the cache holds, with
     /// the package: the directory is named by the digest, not the package.
     packages: Vec<(PathBuf, Input)>,
 }
 
-impl Places {
-    fn new(given: &Path, cache: Option<&Cache>, pins: Option<&Pins>) -> Self {
+impl InputPaths {
+    fn new(manifest_dir: &Path, cache: Option<&Cache>, pins: Option<&Pins>) -> Self {
         let packages = cache
             .zip(pins)
             .into_iter()
-            .flat_map(|(cache, pins)| pins.iter().filter_map(|(name, pin)| held(cache, name, pin)))
+            .flat_map(|(cache, pins)| pins.iter().filter_map(|entry| cached_input(cache, entry)))
             .collect();
         Self {
-            given: given.to_path_buf(),
-            real: std::fs::canonicalize(dir_or_here(given)).ok(),
+            manifest_dir: manifest_dir.to_path_buf(),
+            canonical_manifest_dir: std::fs::canonicalize(dir_or_here(manifest_dir)).ok(),
             packages,
         }
     }
@@ -171,25 +172,25 @@ impl Places {
             .ok()
             .and_then(|real| self.packages.iter().find(|(dir, _)| real.starts_with(dir)))
             .map(|(_, input)| input.clone())
-            .unwrap_or_else(|| Input::Project { path: self.shown(file) })
+            .unwrap_or_else(|| Input::Project { path: self.project_path(file) })
     }
 
     /// `file` relative to the manifest's directory as given; as it is when
     /// that directory was given absolute.
-    fn shown(&self, file: &Path) -> PathBuf {
-        self.real
+    fn project_path(&self, file: &Path) -> PathBuf {
+        self.canonical_manifest_dir
             .as_deref()
-            .filter(|_| self.given.is_relative())
+            .filter(|_| self.manifest_dir.is_relative())
             .zip(std::fs::canonicalize(file).ok())
             .and_then(|(dir, real)| relative(dir, &real))
-            .map(|path| self.given.join(path))
+            .map(|path| self.manifest_dir.join(path))
             .unwrap_or_else(|| file.to_path_buf())
     }
 }
 
 /// The canonical directory the `cache` holds `pin` in, with the package, when
 /// it is there.
-fn held(cache: &Cache, name: &PackageName, pin: &Pin) -> Option<(PathBuf, Input)> {
+fn cached_input(cache: &Cache, (name, pin): (&PackageName, &Pin)) -> Option<(PathBuf, Input)> {
     let dir = std::fs::canonicalize(cache.package(&pin.integrity).path()).ok()?;
     Some((dir, Input::Cached { id: PackageId::from((name, pin)) }))
 }
@@ -247,13 +248,13 @@ pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
 /// The package.json of `pin` in the `cache` and the files beside it, when the
 /// cache holds the package under the integrity the pin names; its directory
 /// that cannot be listed is an error.
-fn cached(cache: &Cache, pin: &Pin) -> Result<Option<Installed>, Error> {
+fn cached(cache: &Cache, pin: &Pin) -> Result<Option<CachedPackage>, Error> {
     let dir = cache.package(&pin.integrity);
     let package_json = dir.path().join("package.json");
     read_json(&package_json)
         .map(|json| {
             let files = exports::files_in(dir.path())?;
-            Ok(Installed { package_json, json, files })
+            Ok(CachedPackage { package_json, json, files })
         })
         .transpose()
 }
@@ -289,16 +290,18 @@ mod tests {
 
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
     /// integrity of its tarball `lit 3.3.1`, and a cache that holds a package
-    /// under the integrity `held`.
-    fn library(held: &Integrity) -> std::io::Result<tempfile::TempDir> {
+    /// under the integrity `cached_integrity`.
+    fn library(cached_integrity: &Integrity) -> std::io::Result<tempfile::TempDir> {
         let tmp = tempfile::tempdir()?;
-        let real = integrity(b"lit 3.3.1");
+        let pinned_integrity = integrity(b"lit 3.3.1");
         std::fs::write(
             tmp.path().join("sofi.toml"),
-            format!("[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{real}\" }}\n"),
+            format!(
+                "[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{pinned_integrity}\" }}\n"
+            ),
         )?;
         let package_json = r#"{ "main": "index.js" }"#;
-        let dir = Cache::new(tmp.path().join("cache")).package(held);
+        let dir = Cache::new(tmp.path().join("cache")).package(cached_integrity);
         store_package(&dir, |into| std::fs::write(into.join("package.json"), package_json))?;
         Ok(tmp)
     }
@@ -316,10 +319,13 @@ mod tests {
         std::fs::write(tmp.path().join("lib/dist/x.d.ts"), "").unwrap();
         std::fs::write(tmp.path().join("sofi.toml"), "").unwrap();
         let real = |path: &str| std::fs::canonicalize(tmp.path().join(path)).unwrap();
-        let places =
-            Places { given: PathBuf::from("lib"), real: Some(real("lib")), packages: vec![] };
-        assert_eq!(places.shown(&real("lib/dist/x.d.ts")), Path::new("lib/dist/x.d.ts"));
-        assert_eq!(places.shown(&real("sofi.toml")), Path::new("lib/../sofi.toml"));
+        let paths = InputPaths {
+            manifest_dir: PathBuf::from("lib"),
+            canonical_manifest_dir: Some(real("lib")),
+            packages: vec![],
+        };
+        assert_eq!(paths.project_path(&real("lib/dist/x.d.ts")), Path::new("lib/dist/x.d.ts"));
+        assert_eq!(paths.project_path(&real("sofi.toml")), Path::new("lib/../sofi.toml"));
     }
 
     #[test]
@@ -327,13 +333,13 @@ mod tests {
         let tmp = library(&integrity(b"lit 3.3.1")).unwrap();
         let cache = Cache::new(tmp.path().join("cache"));
         let pins = sofi_toml_pins(tmp.path()).unwrap().map(|(_, pins)| pins);
-        let places = Places::new(tmp.path(), Some(&cache), pins.as_ref());
+        let paths = InputPaths::new(tmp.path(), Some(&cache), pins.as_ref());
         let file = cache.package(&integrity(b"lit 3.3.1")).path().join("package.json");
         let lit = Input::Cached {
             id: PackageId { name: "lit".parse().unwrap(), version: "3.3.1".parse().unwrap() },
         };
-        assert_eq!(places.input(&file), lit);
-        assert!(matches!(places.input(&tmp.path().join("sofi.toml")), Input::Project { .. }));
+        assert_eq!(paths.input(&file), lit);
+        assert!(matches!(paths.input(&tmp.path().join("sofi.toml")), Input::Project { .. }));
     }
 
     #[test]
@@ -359,7 +365,7 @@ mod tests {
         let packages = Packages { cache: Some(&cache), pins: Some(&pins) };
         let inputs = read(&manifest, None, Some(&ImportBase::default()), packages).unwrap();
         let absent = inputs
-            .read_files
+            .tracked
             .into_iter()
             .filter(|input| matches!(input, Input::Absent { .. }))
             .collect();

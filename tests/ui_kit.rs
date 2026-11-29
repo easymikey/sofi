@@ -48,14 +48,14 @@ mod tests {
         let dir = library().unwrap();
 
         // when every directory above it is searched
-        let found = dir
+        let node_modules_dirs = dir
             .ancestors()
             .map(|ancestor| ancestor.join("node_modules"))
             .filter(|candidate| candidate.exists())
             .collect::<Vec<_>>();
 
         // then none holds a node_modules
-        assert_eq!(found, Vec::<PathBuf>::new());
+        assert_eq!(node_modules_dirs, Vec::<PathBuf>::new());
     }
 
     #[test]

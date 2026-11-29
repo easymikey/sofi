@@ -1,87 +1,85 @@
-//! `sofi gen` from the config file, as the shell serves it: the jobs the core
-//! planned become generator jobs, are checked against each other and planned;
-//! what each would write goes back as data. Nothing is written here.
+//! Plans Rust modules and custom data for the libraries in the config file.
 
 use std::{path::Path, sync::Arc};
 
 use sofi::Cache;
 use sofi_core::{
     config::together,
-    exchange::{CodegenRequest, CodegenResponse, Editor, Library},
+    exchange::{CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
 };
 
 use super::{
-    changes, check_editor_outputs, editor_files,
-    job::{Entry, Job},
+    changes, check_custom_data_outputs, custom_data_files,
+    job::{Job, JobInputs},
     overlaps, report,
 };
 use crate::error::{Error as JobError, Nested};
 
 /// What the generator makes of the jobs of `request`, reading dependency types from `cache`;
 /// the lines of every problem of the shell's own when the jobs cannot be run.
-pub(crate) fn run(
+pub(crate) fn plan(
     request: &CodegenRequest,
     cache: Option<&Cache>,
 ) -> Result<CodegenResponse, Vec<String>> {
     let format = request.format;
-    let refused = |problems: Vec<JobError>| report::rendered(problems, format).stderr;
-    match named(request, cache) {
-        Err(problems) => Err(refused(problems)),
+    let error_lines = |problems: Vec<JobError>| report::render_errors(problems, format).stderr;
+    match jobs(request, cache) {
+        Err(problems) => Err(error_lines(problems)),
         Ok(named) => match overlaps(&request.config, &named) {
             overlapping if overlapping.is_empty() => {
-                check_editor_outputs(
+                check_custom_data_outputs(
                     named.iter().map(|(name, job)| (name.as_str(), job)),
-                    request.editor.vscode.as_deref(),
-                    request.editor.css.as_deref(),
+                    request.custom_data.html.as_deref(),
+                    request.custom_data.css.as_deref(),
                 )
-                .map_err(refused)?;
-                Ok(ran(&named, &request.editor))
+                .map_err(error_lines)?;
+                Ok(plan_outputs(&named, &request.custom_data))
             }
-            overlapping => Err(refused(overlapping)),
+            overlapping => Err(error_lines(overlapping)),
         },
     }
 }
 
-/// Every job planned, then the editor files when all of them were.
-fn ran(named: &[(String, Job)], editor: &Editor) -> CodegenResponse {
+/// Plans custom data files once all Rust outputs have been planned.
+fn plan_outputs(named: &[(String, Job)], custom_data: &CustomDataOutputs) -> CodegenResponse {
     let jobs: Vec<Job> = named.iter().map(|(_, job)| job.clone()).collect();
-    let planned: Vec<_> = jobs.iter().map(|job| changes::of(job).map_err(Arc::new)).collect();
-    let editor = if planned.iter().any(Result::is_err) {
+    let planned: Vec<_> = jobs.iter().map(|job| changes::plan(job).map_err(Arc::new)).collect();
+    let custom_data_files = if planned.iter().any(Result::is_err) {
         Ok(Vec::new())
     } else {
-        editor_files(editor.vscode.as_ref(), editor.css.as_ref(), &jobs).map_err(Arc::new)
+        custom_data_files(custom_data.html.as_ref(), custom_data.css.as_ref(), &jobs)
+            .map_err(Arc::new)
     };
-    CodegenResponse { jobs: planned, editor }
+    CodegenResponse { jobs: planned, custom_data_files }
 }
 
-/// The generator job of each core job, or every problem with them.
-pub(crate) fn named(
+/// Builds one job per configured library and collects dependency errors.
+pub(crate) fn jobs(
     request: &CodegenRequest,
     cache: Option<&Cache>,
 ) -> Result<Vec<(String, Job)>, Vec<JobError>> {
-    together(request.jobs.iter().map(|job| {
-        generator_job(job)
-            .map(|generated| (job.name.clone(), generated.cache(cache.cloned())))
-            .map_err(|problems| of_job_entry(&request.config, &job.name, problems))
+    together(request.jobs.iter().map(|entry| {
+        prepare_job(entry)
+            .map(|job| (entry.name.clone(), job.cache(cache.cloned())))
+            .map_err(|problems| entry_errors(&request.config, &entry.name, problems))
     }))
 }
 
-/// The generator job of `job`: its manifest is the `customElements` of the
-/// library, which must stay inside it.
-fn generator_job(job: &Library) -> Result<Job, Vec<JobError>> {
-    let manifest = sofi::__private::package_file(&job.dir, &job.custom_elements)
-        .ok_or_else(|| JobError::NoCustomElements { path: job.dir.join("package.json") })
+/// Builds a job from the manifest named by the library’s `customElements` field.
+fn prepare_job(entry: &GenerationJob) -> Result<Job, Vec<JobError>> {
+    let manifest = sofi::__private::package_file(&entry.dir, &entry.custom_elements)
+        .ok_or_else(|| JobError::NoCustomElements { path: entry.dir.join("package.json") })
         .map_err(|problem| vec![problem])?;
-    Job::try_from(Entry {
+    Job::try_from(JobInputs {
         manifests: vec![manifest],
-        settings: job.settings.clone(),
-        pins: Some(job.pins.clone()),
+        settings: entry.settings.clone(),
+        pins: Some(entry.pins.clone()),
     })
 }
 
 /// `problems` of the dependency `name` of the config file `config`, as problems
 /// of the project.
-pub(crate) fn of_job_entry(config: &Path, name: &str, problems: Vec<JobError>) -> Vec<JobError> {
+fn entry_errors(config: &Path, name: &str, problems: Vec<JobError>) -> Vec<JobError> {
     problems
         .into_iter()
         .map(|problem| JobError::Entry {
@@ -100,9 +98,9 @@ mod tests {
 
     use super::*;
 
-    /// A job of the library `lib` whose manifest is the `custom_elements` field.
-    fn job(name: &str, lib: &str, custom_elements: &str) -> Library {
-        Library {
+    /// A configured library whose package.json points to `custom_elements`.
+    fn library(name: &str, lib: &str, custom_elements: &str) -> GenerationJob {
+        GenerationJob {
             name: name.into(),
             dir: lib.into(),
             custom_elements: custom_elements.into(),
@@ -121,14 +119,15 @@ mod tests {
         }
     }
 
-    fn request(jobs: Vec<Library>) -> CodegenRequest {
-        let (config, editor, format) = ("sofi.toml".into(), Editor::default(), Format::Text);
-        CodegenRequest { config, jobs, editor, format }
+    fn request(jobs: Vec<GenerationJob>) -> CodegenRequest {
+        let (config, custom_data, format) =
+            ("sofi.toml".into(), CustomDataOutputs::default(), Format::Text);
+        CodegenRequest { config, jobs, custom_data, format }
     }
 
     #[test]
     fn a_manifest_field_that_leaves_the_package_is_a_problem_of_the_entry() {
-        let response = run(&request(vec![job("a", "lib/a", "../b/cem.json")]), None);
+        let response = plan(&request(vec![library("a", "lib/a", "../b/cem.json")]), None);
 
         assert_eq!(
             response.err(),
@@ -143,8 +142,8 @@ mod tests {
 
     #[test]
     fn entries_that_write_the_same_file_are_refused_together() {
-        let jobs = vec![job("a", "lib/a", "cem.json"), job("b", "lib/b", "cem.json")];
-        let response = run(&request(jobs), None);
+        let jobs = vec![library("a", "lib/a", "cem.json"), library("b", "lib/b", "cem.json")];
+        let response = plan(&request(jobs), None);
 
         assert_eq!(
             response.err(),

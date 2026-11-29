@@ -253,7 +253,7 @@ mod tests {
     #[case::cached(&[&[KIT][..], &[KIT][..]], false)]
     fn a_package_is_told_installed_only_when_it_is_downloaded(
         #[case] runs: &[&[&str]],
-        #[case] told: bool,
+        #[case] reports_install: bool,
     ) {
         let registry = MiniRegistry::start(None).unwrap();
         let project = project(&format!("registry={}\n", registry.url), "").unwrap();
@@ -265,7 +265,7 @@ mod tests {
             .pop()
             .unwrap();
 
-        assert_eq!(stderr(&last).contains("install"), told, "{}", stderr(&last));
+        assert_eq!(stderr(&last).contains("install"), reports_install, "{}", stderr(&last));
     }
 
     #[test]

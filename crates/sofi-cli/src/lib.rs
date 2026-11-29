@@ -38,10 +38,10 @@ use sofi_core::{
 pub fn command() -> ExitCode {
     let cli = Cli::parse();
     match &cli.command {
-        Subcommand::Generate(args) => match generate::explicit(args) {
-            Some(generated) => {
-                print(&generated.report);
-                ExitCode::from(generated.status)
+        Subcommand::Generate(args) => match generate::generate_from_flags(args) {
+            Some(outcome) => {
+                print(&outcome.report);
+                ExitCode::from(outcome.status)
             }
             None => ExitCode::from(run(&cli)),
         },
@@ -148,9 +148,11 @@ fn build_jobs(
         .try_for_each(|input| watch_config_input(input, &mut stdout))
         .into_diagnostic()?;
     drop(stdout);
-    let jobs = generate::served::named(request, cache).map_err(error::JobErrors)?;
-    let plan: sofi::Codegen =
-        jobs.iter().map(|(_, job)| job.plan_at(job.target().root(), generate::module)).collect();
+    let jobs = generate::configured::jobs(request, cache).map_err(error::JobErrors)?;
+    let plan: sofi::Codegen = jobs
+        .iter()
+        .map(|(_, job)| job.plan_at(job.output().root(), generate::read_module_name))
+        .collect();
     plan.run().into_diagnostic()
 }
 
@@ -222,7 +224,7 @@ fn man_pages(dir: &Path) -> Result<Vec<u8>, clap::Error> {
 /// over the answers so far, bring what the plan stopped at, plan again, and at
 /// the end write what the report asks and say what it says.
 fn run(cli: &Cli) -> ExitStatus {
-    turn(cli, cache_of(cli).as_ref())
+    run_with_cache(cli, cache_of(cli).as_ref())
 }
 
 /// The cache the command fills: the one `--cache` names, else the user's.
@@ -251,7 +253,7 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
 /// Rounds until the plan is done; a round that stops at a request goes on with
 /// the answer, so the rounds never nest: a plan of thousands of requests does
 /// not grow the stack.
-fn turn(cli: &Cli, cache: Option<&Cache>) -> ExitStatus {
+fn run_with_cache(cli: &Cli, cache: Option<&Cache>) -> ExitStatus {
     std::iter::repeat(())
         .try_fold((Responses::default(), 0), |state, ()| round(cli, cache, state))
         .break_value()
@@ -259,13 +261,13 @@ fn turn(cli: &Cli, cache: Option<&Cache>) -> ExitStatus {
         .unwrap_or(ExitStatus::Error)
 }
 
-/// Plans over `responses`; `told` events are out already, each round repeats
+/// Plans over `responses`; `printed_events` events are out already, each round repeats
 /// the ones of the rounds before it. Goes on with the answers to what it stops
 /// at, or breaks with how the run ended.
 fn round(
     cli: &Cli,
     cache: Option<&Cache>,
-    (responses, told): (Responses, usize),
+    (responses, printed_events): (Responses, usize),
 ) -> ControlFlow<ExitStatus, (Responses, usize)> {
     match execute(cli.clone(), &responses) {
         None => {
@@ -274,19 +276,22 @@ fn round(
             ControlFlow::Break(ExitStatus::Error)
         }
         Some(Round::Requests { request, events }) => {
-            events.iter().skip(told).for_each(tell);
+            events.iter().skip(printed_events).for_each(print_event);
             ControlFlow::Continue((fulfil(request, cli, cache, responses), events.len()))
         }
         Some(Round::Done { result, format, events }) => {
-            events.iter().skip(told).for_each(tell);
-            ControlFlow::Break(ended(result.map(|report| carry_out(report, cli, format)), format))
+            events.iter().skip(printed_events).for_each(print_event);
+            ControlFlow::Break(finish_command(
+                result.map(|report| carry_out(report, cli, format, &responses)),
+                format,
+            ))
         }
     }
 }
 
 /// How the run ended: the plan's failure, the failure to carry its report out,
 /// or the report's own status.
-fn ended(
+fn finish_command(
     result: Result<Result<ExitStatus, file::Error>, Box<Error>>,
     format: Format,
 ) -> ExitStatus {
@@ -311,12 +316,11 @@ fn with<K: Ord, V>(mut map: BTreeMap<K, V>, key: K, value: V) -> BTreeMap<K, V> 
     map
 }
 
-/// `answers` and the answer to `need`. A need that no ported command plans yet
-/// is refused as unsupported; the port of the command that plans it serves it.
+/// Performs one shell request and records its response for the next round.
 fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Responses) -> Responses {
     let read_file = |files, path: PathBuf| {
-        let found = shell::found(&path);
-        with(files, path, found)
+        let file = shell::read_file(&path);
+        with(files, path, file)
     };
     match request {
         Request::Read(path) => Responses { read: read_file(responses.read, path), ..responses },
@@ -332,38 +336,44 @@ fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Respons
             Responses { packument: with(responses.packument, (name, registry), text), ..responses }
         }
         Request::List(dir) => {
-            let files = listed(&dir, cli);
+            let files = list_directory(&dir, cli);
             Responses { list: with(responses.list, dir, files), ..responses }
         }
         Request::Advisories { id, registry } => {
             let text = shell::advisory_text(&id, &registry);
             Responses { advisories: with(responses.advisories, (id, registry), text), ..responses }
         }
-        Request::Fetch { package, tarball } => {
+        Request::Fetch { package, tarball_change_policy } => {
             let result = shell::fetch(cache, &package);
-            Responses { fetch: with(responses.fetch, (*package, tarball), result), ..responses }
+            Responses {
+                fetch: with(responses.fetch, (*package, tarball_change_policy), result),
+                ..responses
+            }
         }
         Request::Cached(key) => {
-            let held = shell::in_cache(cache, &key);
-            Responses { cached: with(responses.cached, key, held), ..responses }
+            let location = shell::in_cache(cache, &key);
+            Responses { cached: with(responses.cached, key, location), ..responses }
         }
-        Request::Describe(request) => {
-            let module = shell::described(cache, &request);
-            Responses { describe: with(responses.describe, request, module), ..responses }
+        Request::CompareManifests(comparison) => {
+            let diff = shell::compare_manifests(cache, &comparison);
+            Responses {
+                manifest_diffs: with(responses.manifest_diffs, comparison, diff),
+                ..responses
+            }
         }
-        Request::Lint(check) => {
-            let found = shell::linted(&check);
-            Responses { lint: with(responses.lint, check, found), ..responses }
+        Request::Lint(request) => {
+            let findings = shell::lint_markup(&request);
+            Responses { lint: with(responses.lint, request, findings), ..responses }
         }
         Request::Generate(request) => {
-            let response = generate::served::run(&request, cache);
+            let response = generate::configured::plan(&request, cache);
             Responses { generate: with(responses.generate, *request, response), ..responses }
         }
     }
 }
 
 /// The directory `cli` writes the files of a listed folder into.
-fn out_dir(cli: &Cli) -> Option<&Path> {
+fn vendor_output(cli: &Cli) -> Option<&Path> {
     let Subcommand::Vendor(vendor) = &cli.command else {
         return None;
     };
@@ -372,29 +382,33 @@ fn out_dir(cli: &Cli) -> Option<&Path> {
 
 /// Where `dir` is and the files under it; a folder never lists the directory
 /// `cli` writes into. The plan asks for a package of the cache by its folder.
-fn listed(dir: &Dir, cli: &Cli) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
+fn list_directory(dir: &Dir, cli: &Cli) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
     let (path, selected) = match dir {
         Dir::Folder(path) => (path, None),
         Dir::Bundle { root, files } => (root, Some(files.as_slice())),
-        Dir::Published(path) => {
-            return shell::published(path, out_dir(cli).unwrap_or(path))
+        Dir::VendorDestination(path) => {
+            return shell::list_vendored_files(path, vendor_output(cli).unwrap_or(path))
                 .map(|files| (path.clone(), files));
         }
         Dir::Cached(id) => return Err(file::Error::Uncached(id.clone())),
     };
-    let out = out_dir(cli).and_then(|out| std::fs::canonicalize(out).ok());
-    shell::listed(path, out.as_deref(), selected).map(|files| (path.clone(), files))
+    let out = vendor_output(cli).and_then(|out| std::fs::canonicalize(out).ok());
+    shell::list_package_files(path, out.as_deref(), selected).map(|files| (path.clone(), files))
 }
 
 /// A line of progress, for stderr.
-fn tell(event: &Event) {
+fn print_event(event: &Event) {
     // A closed stream only loses the lines, not the run.
     drop(writeln!(std::io::stderr(), "{event}"));
 }
 
-/// `report` done: its files in path order, then its lines, then its warnings
-/// and errors drawn in `format` on stderr.
-fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, file::Error> {
+/// Applies the config edit first, then the other files in path order, and prints the report.
+fn carry_out(
+    mut report: Report,
+    cli: &Cli,
+    format: Format,
+    responses: &Responses,
+) -> Result<ExitStatus, file::Error> {
     // `sofi gen` writes without a line per file, as it always has.
     let verbosity = matches!(cli.command, Subcommand::Generate(_))
         .then_some(Verbosity::Quiet)
@@ -402,6 +416,10 @@ fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, fi
     let quiet_pins = cli.quiet
         && format == Format::Json
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
+    // Refuse a stale config edit before touching any accompanying .npmrc or build.rs.
+    if let Some(path) = commit_config(&mut report, responses)? {
+        report_write(path, verbosity);
+    }
     let roots = report.generated_under;
     report.files.into_iter().try_for_each(|(path, file)| {
         let root = generated_root(&roots, &path);
@@ -428,10 +446,22 @@ fn carry_out(report: Report, cli: &Cli, format: Format) -> Result<ExitStatus, fi
                 .errors
                 .iter()
                 .flat_map(|errors| errors.iter())
-                .flat_map(|error| render::render(&render::CoreError(error), format)),
+                .flat_map(|error| render::render(&render::GenerationError(error), format)),
         )
         .for_each(|line| drop(writeln!(std::io::stderr(), "{line}")));
     Ok(report.status)
+}
+
+fn commit_config(
+    report: &mut Report,
+    responses: &Responses,
+) -> Result<Option<PathBuf>, file::Error> {
+    let Some(path) = report.config_path.take() else { return Ok(None) };
+    let changed = || file::Error::ConfigChanged { path: path.clone() };
+    let original =
+        responses.read.get(&path).and_then(|read| read.as_ref().ok()).ok_or_else(changed)?;
+    let (bytes, _) = report.files.remove(&path).ok_or_else(changed)?;
+    Ok(shell::replace_config(original, &bytes)?.then_some(path))
 }
 
 fn generated_root<'a>(roots: &'a [PathBuf], path: &Path) -> Option<&'a Path> {
@@ -479,11 +509,15 @@ fn write(
         .and_then(|()| shell::replace(&path, content))
         .and_then(|()| mode.map(|mode| shell::chmod(&path, mode)).unwrap_or(Ok(())))
         .map_err(failed)?;
+    report_write(path, verbosity);
+    Ok(())
+}
+
+fn report_write(path: PathBuf, verbosity: Verbosity) {
     let wrote = Event::Wrote(path);
     if wrote.level() <= verbosity {
-        tell(&wrote);
+        print_event(&wrote);
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -564,7 +598,10 @@ mod tests {
             ..Report::default()
         };
         let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
-        assert_eq!(carry_out(report, &cli, Format::Text), Err(file::Error::Symlink { link }));
+        assert_eq!(
+            carry_out(report, &cli, Format::Text, &Responses::default()),
+            Err(file::Error::Symlink { link })
+        );
     }
 
     #[cfg(unix)]
@@ -574,7 +611,7 @@ mod tests {
         let (real, link) = (dir.path().join("real.toml"), dir.path().join("sofi.toml"));
         std::fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        write(link.clone(), &(b"new".to_vec(), None), None, Verbosity::Quiet).unwrap();
+        shell::replace_config(&shell::read_file(&link).unwrap(), b"new").unwrap();
         assert_eq!(
             (
                 std::fs::read_to_string(&real).unwrap(),

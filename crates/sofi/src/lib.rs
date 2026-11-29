@@ -65,7 +65,7 @@ pub use packages::{Cache, PackageDir};
 pub use plan::elements::{Elements, html};
 pub use plan::import_map::{ImportBase, ImportBaseProblem};
 pub use plan::placement::Codegen;
-pub use plan::reconcile::{Reconciled, reconcile};
+pub use plan::reconcile::{OutputFilePlan, reconcile};
 pub use sofi_types::{
     codegen::{
         CodegenOutput, Diagnostic, GlobProblem, Input, Loader, Member, RenameProblem, RenameRule,
@@ -76,7 +76,7 @@ pub use sofi_types::{
     package_name::{PackageId, PackageName},
     pin::{Pin, PinDiff, Pins},
     range::{ParseError, Version},
-    registry_url::Anonymous,
+    registry_url::RedactedUrl,
 };
 
 /// Not public API: what the `sofi` command and the tests use, free to change in any release.
@@ -84,13 +84,13 @@ pub use sofi_types::{
 pub mod __private {
     pub use sofi_types::{
         diff::{Change, Magnitude},
-        lint::{MarkupError, Syntax},
+        lint::{MarkupFinding, Syntax},
     };
 
     pub use crate::{
         backend::obeys_name_law,
         codegen::GENERATED_HEADER,
-        custom_data::{CustomDataData, CustomDataElement, CustomDataName, EditorAttribute},
+        custom_data::{CustomDataAttribute, CustomDataElement, CustomDataElements, CustomDataName},
         files::write::{link_under, remove_under, replace_file, target_files, write_under},
         lint::Linter,
         packages::{exports::package_file, store_package},
@@ -107,21 +107,32 @@ pub(crate) fn claim<T: Ord>(set: &mut std::collections::BTreeSet<T>, key: T) -> 
     set.insert(key)
 }
 
-/// The generated module and what the person running sofi should hear about.
+/// The Rust module generated from one manifest, with its inputs and diagnostics.
+///
+/// # Examples
+///
+/// ```no_run
+/// # fn main() -> Result<(), sofi::Errors> {
+/// let module = sofi::html::Elements::new("custom-elements.json").generate()?;
+/// let source = module.to_string();
+/// # let _ = source;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
-pub struct Generated {
+pub struct GeneratedModule {
     /// What went wrong without stopping generation.
     pub diagnostics: Vec<Diagnostic>,
     /// The `.d.ts` files read to resolve named types, the lock and the
     /// cached package.json files of the import map.
     pub inputs: std::collections::BTreeSet<Input>,
     /// What a [`Codegen`] needs to place the module.
-    parts: plan::placement::Parts,
+    parts: plan::placement::ModuleParts,
 }
 
-impl std::fmt::Display for Generated {
+impl std::fmt::Display for GeneratedModule {
     /// The one-file Rust module.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.parts.printed.code())
+        f.write_str(&self.parts.module_source.code())
     }
 }

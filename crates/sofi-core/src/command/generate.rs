@@ -8,7 +8,7 @@ use alloc::{collections::BTreeMap, sync::Arc};
 use std::path::{Path, PathBuf};
 
 pub(crate) use libraries::Error;
-use work::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Generations};
+use work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Generations};
 
 use crate::{
     codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
@@ -17,7 +17,7 @@ use crate::{
     report::{ExitStatus, Format, Report},
 };
 
-/// Writes the Rust modules of each job, and the editor custom data.
+/// Writes the Rust modules of each job, and the custom data files.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Generate {
     /// One or more custom-elements.json paths. Requires `--output`
@@ -63,10 +63,10 @@ pub struct Generate {
     #[arg(long, value_enum, default_value_t = Format::Text, help_heading = "Report")]
     pub format: Format,
     /// Also write VS Code `html.customData` JSON for the elements to this file
-    #[arg(long, value_name = "PATH", help_heading = "Editor data")]
+    #[arg(long, value_name = "PATH", help_heading = "Custom data")]
     pub vscode_data: Option<PathBuf>,
     /// Also write VS Code `css.customData` JSON (custom properties, parts as pseudo-elements) to this file
-    #[arg(long, value_name = "PATH", help_heading = "Editor data")]
+    #[arg(long, value_name = "PATH", help_heading = "Custom data")]
     pub css_data: Option<PathBuf>,
     /// The package cache to read dependency types from; for tests
     #[arg(long, hide = true)]
@@ -78,9 +78,9 @@ pub struct Generate {
 /// # Examples
 ///
 /// ```
-/// use sofi_core::{exchange::{CodegenChanges, Run}, report::Format};
+/// use sofi_core::{exchange::{CodegenChanges, RunOptions}, report::Format};
 ///
-/// let run = Run { check: false, features: true, format: Format::Text };
+/// let run = RunOptions { check: false, features: true, format: Format::Text };
 /// let changes = CodegenChanges {
 ///     features: [("a".to_owned(), Vec::new())].into(),
 ///     ..CodegenChanges::default()
@@ -88,7 +88,7 @@ pub struct Generate {
 /// assert_eq!(run.report(&changes).lines, ["[features]\n\"a\" = []"]);
 /// ```
 #[derive(Debug, Clone, Copy)]
-pub struct Run {
+pub struct RunOptions {
     /// `--check`: nothing is written, the changes are drift.
     pub check: bool,
     /// Includes the Cargo features in the selected output format.
@@ -99,12 +99,12 @@ pub struct Run {
 
 /// The jobs, asked of the generator, and how to report what it says.
 #[derive(Debug)]
-struct Planned {
+struct GenerationPlan {
     request: CodegenRequest,
-    run: Run,
+    run: RunOptions,
 }
 
-impl Generations for Planned {
+impl Generations for GenerationPlan {
     fn request(&self) -> CodegenRequest {
         self.request.clone()
     }
@@ -112,20 +112,21 @@ impl Generations for Planned {
 
 impl Command for Generate {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        let run = Run { check: self.check, features: self.print_features, format: self.format };
-        // Under `--check` nothing is written, editor data included.
-        let editor = Editor {
-            vscode: self.vscode_data.clone().filter(|_| !self.check),
+        let run =
+            RunOptions { check: self.check, features: self.print_features, format: self.format };
+        // Under `--check` nothing is written, custom data included.
+        let custom_data = CustomDataOutputs {
+            html: self.vscode_data.clone().filter(|_| !self.check),
             css: self.css_data.clone().filter(|_| !self.check),
         };
         let config = self.config.clone();
-        self.libraries(project) //                  pure and effects: the jobs of the config file
-            .map(move |jobs| Planned {
-                request: CodegenRequest { config, jobs, editor, format: run.format },
+        self.generation_jobs(project) //                  pure and effects: the jobs of the config file
+            .map(move |jobs| GenerationPlan {
+                request: CodegenRequest { config, jobs, custom_data, format: run.format },
                 run,
-            }) //                              pure:   the jobs, asked of the generator
-            .generate() //                      effect: what each job would write
-            .map(reported) //                   pure:   Generated<Planned> -> Report
+            }) //                      pure:   the jobs, asked of the generator
+            .generate() //             effect: what each job would write
+            .map(generation_report) // pure:   Generated<GenerationPlan> -> Report
             .report()
     }
 
@@ -135,12 +136,12 @@ impl Command for Generate {
 }
 
 /// The report of what the generator answered.
-fn reported(generated: Generated<Planned>) -> Report {
-    let (Planned { run, .. }, response) = generated.into_parts();
+fn generation_report(generated: Generated<GenerationPlan>) -> Report {
+    let (GenerationPlan { run, .. }, response) = generated.into_parts();
     match response {
         Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
-        Ok(CodegenResponse { jobs, editor }) => {
-            let editor = match editor {
+        Ok(CodegenResponse { jobs, custom_data_files }) => {
+            let custom_data_report = match custom_data_files {
                 Ok(files) => Report {
                     files: files
                         .into_iter()
@@ -148,26 +149,27 @@ fn reported(generated: Generated<Planned>) -> Report {
                         .collect(),
                     ..Report::default()
                 },
-                Err(errors) => failed(errors),
+                Err(errors) => error_report(errors),
             };
-            let each = jobs.into_iter().map(|job| match job {
+            let job_reports = jobs.into_iter().map(|job| match job {
                 Ok(changes) => run.report(&changes),
-                Err(errors) => failed(errors),
+                Err(errors) => error_report(errors),
             });
-            each.chain([editor]).fold(Report::default(), joined)
+            job_reports.chain([custom_data_report]).fold(Report::default(), merge_reports)
         }
     }
 }
 
 /// A part that failed, for the shell to say why.
-fn failed(errors: Arc<Errors>) -> Report {
+fn error_report(errors: Arc<Errors>) -> Report {
     Report { errors: vec![errors], status: ExitStatus::Error, ..Report::default() }
 }
 
 /// Both reports in one: the second after the first, the status the worse.
-fn joined(first: Report, second: Report) -> Report {
+fn merge_reports(first: Report, second: Report) -> Report {
     Report {
         files: first.files.into_iter().chain(second.files).collect(),
+        config_path: None,
         generated_under: [first.generated_under, second.generated_under].concat(),
         removed: [first.removed, second.removed].concat(),
         lines: [first.lines, second.lines].concat(),
@@ -178,7 +180,7 @@ fn joined(first: Report, second: Report) -> Report {
     }
 }
 
-impl Run {
+impl RunOptions {
     /// What one job's `changes` write and say: under `--check` nothing is done
     /// and the changes are drift.
     pub fn report(self, changes: &CodegenChanges) -> Report {
@@ -193,10 +195,10 @@ impl Run {
             (true, Format::Text) => changes.features_table().into_iter().collect(),
             (false, _) | (true, Format::Json) => Vec::new(),
         };
-        let told = told(self, changes);
+        let messages = change_lines(self, changes);
         let (lines, stderr) = match self.format {
-            Format::Json => (table.into_iter().chain(told).collect(), Vec::new()),
-            Format::Text => (table, told),
+            Format::Json => (table.into_iter().chain(messages).collect(), Vec::new()),
+            Format::Text => (table, messages),
         };
         Report {
             files: changes
@@ -218,32 +220,33 @@ impl Run {
 /// The lines about `changes`: what was skipped, the diff of each change under
 /// `--check`, the files kept. As JSON every effect is a line, written or due.
 /// The caller sends them to stdout as JSON, else to stderr.
-fn told(run: Run, changes: &CodegenChanges) -> Vec<String> {
+fn change_lines(run: RunOptions, changes: &CodegenChanges) -> Vec<String> {
     let as_json = matches!(run.format, Format::Json);
-    let warned = changes
+    let diagnostics = changes
         .diagnostics
         .iter()
-        .flat_map(|(manifest, diagnostic)| warned(run.format, manifest, diagnostic));
-    let written =
+        .flat_map(|(manifest, diagnostic)| diagnostic_lines(run.format, manifest, diagnostic));
+    let writes =
         changes.write.iter().filter(|_| run.check || as_json).flat_map(|(path, (old, new))| {
-            changed(run.format, path, old.as_deref().unwrap_or_default(), new)
+            diff_lines(run.format, path, old.as_deref().unwrap_or_default(), new)
         });
-    let removed = changes.remove.iter().filter(|_| run.check || as_json).flat_map(|(path, old)| {
-        match run.format {
-            Format::Json => json(&Line::Remove { path }),
-            Format::Text => changed(Format::Text, path, old, ""),
-        }
-    });
-    let kept = changes
+    let removals =
+        changes.remove.iter().filter(|_| run.check || as_json).flat_map(|(path, old)| {
+            match run.format {
+                Format::Json => json(&Line::Remove { path }),
+                Format::Text => diff_lines(Format::Text, path, old, ""),
+            }
+        });
+    let retained_files = changes
         .keep
         .iter()
         .filter(|_| as_json || !run.check)
-        .flat_map(|path| kept(run.format, path));
-    warned.chain(written).chain(removed).chain(kept).collect()
+        .flat_map(|path| kept_file_lines(run.format, path));
+    diagnostics.chain(writes).chain(removals).chain(retained_files).collect()
 }
 
 /// The line of what the generator skipped in `manifest`.
-fn warned(format: Format, manifest: &Path, diagnostic: &Diagnostic) -> Vec<String> {
+fn diagnostic_lines(format: Format, manifest: &Path, diagnostic: &Diagnostic) -> Vec<String> {
     match format {
         Format::Json => json(&Line::Warn { manifest, diagnostic }),
         Format::Text => vec![format!("  ⚠ in {}, {diagnostic}", manifest.display())],
@@ -251,7 +254,7 @@ fn warned(format: Format, manifest: &Path, diagnostic: &Diagnostic) -> Vec<Strin
 }
 
 /// The line of a file in the output directory that sofi did not write.
-fn kept(format: Format, path: &Path) -> Vec<String> {
+fn kept_file_lines(format: Format, path: &Path) -> Vec<String> {
     match format {
         Format::Json => json(&Line::Keep { path }),
         Format::Text => {
@@ -282,7 +285,7 @@ fn json(line: &Line<'_>) -> Vec<String> {
 
 /// The change of `path` from `old` to `new`: the first 40 diff lines as
 /// text, the whole diff as one JSON line.
-fn changed(format: Format, path: &Path, old: &str, new: &str) -> Vec<String> {
+fn diff_lines(format: Format, path: &Path, old: &str, new: &str) -> Vec<String> {
     match format {
         Format::Json => json(&Line::Write { path, diff: diff(path, old, new) }),
         Format::Text => diff(path, old, new).lines().take(40).map(str::to_owned).collect(),
@@ -303,7 +306,7 @@ mod tests {
 
     use super::*;
 
-    const RUN: Run = Run { check: false, features: false, format: Format::Text };
+    const RUN: RunOptions = RunOptions { check: false, features: false, format: Format::Text };
 
     fn written() -> CodegenChanges {
         CodegenChanges {
@@ -324,13 +327,13 @@ mod tests {
             ..CodegenChanges::default()
         };
 
-        assert_eq!(Run { features, ..RUN }.report(&changes).lines, lines);
+        assert_eq!(RunOptions { features, ..RUN }.report(&changes).lines, lines);
     }
 
     #[test]
     fn a_failed_job_does_not_keep_the_others_from_being_written() {
-        let report = joined(
-            failed(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
+        let report = merge_reports(
+            error_report(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
             RUN.report(&written()),
         );
 
@@ -341,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_new_file_under_check_is_diffed_against_nothing() {
-        let report = Run { check: true, ..RUN }.report(&written());
+        let report = RunOptions { check: true, ..RUN }.report(&written());
 
         assert_eq!(report.stderr, ["--- a.rs", "+++ generated", "@@ -0,0 +1 @@", "+new"]);
         assert_eq!(report.status, ExitStatus::Failure);
@@ -385,7 +388,7 @@ mod tests {
         #[case] check: bool,
         #[case] lines: &[&str],
     ) {
-        let report = Run { check, format: Format::Json, ..RUN }.report(&changes);
+        let report = RunOptions { check, format: Format::Json, ..RUN }.report(&changes);
 
         assert_eq!(
             (report.lines, report.stderr),
@@ -408,6 +411,6 @@ mod tests {
         #[case] format: Format,
         #[case] lines: &[&str],
     ) {
-        assert_eq!(Run { check, format, ..RUN }.report(&changes).stderr, lines);
+        assert_eq!(RunOptions { check, format, ..RUN }.report(&changes).stderr, lines);
     }
 }

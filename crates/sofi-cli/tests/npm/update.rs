@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{Added, KIT, MiniRegistry, TestResult, cached_dir, stderr, stdout};
+use crate::support::{AddRun, KIT, MiniRegistry, TestResult, cached_dir, stderr, stdout};
 
 /// `sofi update <args>` in `dir` with the cache `dir/cache` and an empty home.
 fn update(dir: &Path, args: &[&str]) -> io::Result<Output> {
@@ -41,7 +41,7 @@ mod tests {
     use super::*;
 
     /// A project that added `specs` (each asking `~1.0.0`, which pins 1.0.0).
-    fn added(registry: &MiniRegistry, specs: &[&str]) -> Added {
+    fn added(registry: &MiniRegistry, specs: &[&str]) -> AddRun {
         let added = registry.add(specs, None).unwrap();
         assert!(added.status.success(), "{}", stderr(&added));
         added
@@ -49,12 +49,12 @@ mod tests {
 
     const MANIFEST: &str = "dist/custom-elements.json";
 
-    fn empty_manifest(kit: &Path) {
+    fn write_empty_manifest(kit: &Path) {
         std::fs::write(kit.join(MANIFEST), r#"{ "schemaVersion": "1.0.0", "modules": [] }"#)
             .unwrap();
     }
 
-    fn renamed_attribute(kit: &Path) {
+    fn rename_attribute(kit: &Path) {
         let text = std::fs::read_to_string(kit.join(MANIFEST)).unwrap();
         std::fs::write(
             kit.join(MANIFEST),
@@ -63,31 +63,31 @@ mod tests {
         .unwrap();
     }
 
-    fn broken_manifest(kit: &Path) {
+    fn write_invalid_manifest(kit: &Path) {
         std::fs::write(kit.join(MANIFEST), "{").unwrap();
     }
 
-    fn removed(kit: &Path) {
+    fn remove_cached_package(kit: &Path) {
         std::fs::remove_dir_all(kit).unwrap();
     }
 
     #[rstest]
     #[case::moves_a_pin_within_its_range(
-        empty_manifest,
+        write_empty_manifest,
         &["~ @acme/ui-kit 1.0.0 -> 1.1.0", "minor <", "> element added"],
         &[]
     )]
     #[case::lists_attribute_changes(
-        renamed_attribute,
+        rename_attribute,
         &["major <ui-button> attribute `tally` removed"],
         &[]
     )]
     #[case::old_version_gone_from_the_cache(
-        removed,
+        remove_cached_package,
         &["~ @acme/ui-kit 1.0.0 -> 1.1.0"],
         &["element added", "⚠", "is not in the cache", "cannot generate"]
     )]
-    fn updating_a_kit_whose_cached_manifest_was_changed(
+    fn update_compares_the_cached_library_with_the_new_version(
         #[case] tamper: fn(&Path),
         #[case] present: &[&str],
         #[case] absent: &[&str],
@@ -107,21 +107,21 @@ mod tests {
             (Some("1.1.0".to_owned()), Some("^1.0.0".to_owned()))
         );
         assert!(cached_dir(dir, KIT).unwrap().is_dir());
-        let said = stdout(&updated);
+        let stdout = stdout(&updated);
         let missing =
-            present.iter().copied().filter(|needle| !said.contains(needle)).collect::<Vec<_>>();
+            present.iter().copied().filter(|needle| !stdout.contains(needle)).collect::<Vec<_>>();
         let unwanted =
-            absent.iter().copied().filter(|needle| said.contains(needle)).collect::<Vec<_>>();
-        assert_eq!((missing, unwanted), (vec![], vec![]), "{said}");
+            absent.iter().copied().filter(|needle| stdout.contains(needle)).collect::<Vec<_>>();
+        assert_eq!((missing, unwanted), (vec![], vec![]), "{stdout}");
     }
 
     #[rstest]
     #[case::keeps_the_generators_text(
-        broken_manifest,
+        write_invalid_manifest,
         &["cannot generate from @acme/ui-kit@1.0.0: ", "cannot parse the manifest"]
     )]
     #[case::old_version_gone_from_the_cache(
-        removed,
+        remove_cached_package,
         &["⚠ cannot compare the elements of @acme/ui-kit", "@acme/ui-kit@1.0.0 is not in the cache"]
     )]
     fn a_warning_of_an_update_goes_to_stderr(#[case] tamper: fn(&Path), #[case] present: &[&str]) {
@@ -133,10 +133,10 @@ mod tests {
 
         let updated = update(dir, &[]).unwrap();
 
-        let said = stderr(&updated);
+        let stderr = stderr(&updated);
         let missing =
-            present.iter().copied().filter(|needle| !said.contains(needle)).collect::<Vec<_>>();
-        assert_eq!(missing, Vec::<&str>::new(), "{said}");
+            present.iter().copied().filter(|needle| !stderr.contains(needle)).collect::<Vec<_>>();
+        assert_eq!(missing, Vec::<&str>::new(), "{stderr}");
     }
 
     fn json_records(text: &str) -> Vec<serde_json::Value> {
@@ -154,7 +154,7 @@ mod tests {
         let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
         let dir = added.project.path();
         loosen_ranges(dir).unwrap();
-        renamed_attribute(&cached_dir(dir, KIT).unwrap());
+        rename_attribute(&cached_dir(dir, KIT).unwrap());
         let updated = update(dir, args).unwrap();
 
         assert!(updated.status.success(), "{}", stderr(&updated));
@@ -194,7 +194,7 @@ mod tests {
         let added = added(&registry, &["@acme/ui-kit@~1.0.0"]);
         let dir = added.project.path();
         loosen_ranges(dir).unwrap();
-        removed(&cached_dir(dir, KIT).unwrap());
+        remove_cached_package(&cached_dir(dir, KIT).unwrap());
 
         let updated = update(dir, &["--format", "json", "-q"]).unwrap();
 
@@ -239,9 +239,9 @@ mod tests {
         // then the file is as it was and the output says everything is current
         assert!(updated.status.success(), "{}", stderr(&updated));
         assert_eq!(std::fs::read_to_string(dir.join("sofi.toml")).unwrap(), before);
-        let said = stdout(&updated);
-        assert!(said.contains("current"), "{said}");
-        assert!(!said.contains("->"), "{said}");
+        let stdout = stdout(&updated);
+        assert!(stdout.contains("current"), "{stdout}");
+        assert!(!stdout.contains("->"), "{stdout}");
     }
 
     #[test]
@@ -260,9 +260,9 @@ mod tests {
         let at = |pointer: &str| value(dir, pointer);
         assert_eq!(at("/pins/@acme~1icons/version").unwrap().as_deref(), Some("1.2.0"));
         assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.0.0"));
-        let said = stdout(&updated);
-        assert!(said.contains("~ @acme/icons 1.0.0 -> 1.2.0"), "{said}");
-        assert!(!said.contains("ui-kit"), "{said}");
+        let stdout = stdout(&updated);
+        assert!(stdout.contains("~ @acme/icons 1.0.0 -> 1.2.0"), "{stdout}");
+        assert!(!stdout.contains("ui-kit"), "{stdout}");
     }
 
     #[rstest]
@@ -298,12 +298,12 @@ mod tests {
         let updated = update(dir, &["@acme/icons"]).unwrap();
 
         assert!(updated.status.success(), "{}", stderr(&updated));
-        let said = stdout(&updated);
+        let stdout = stdout(&updated);
         let missing =
-            present.iter().copied().filter(|needle| !said.contains(needle)).collect::<Vec<_>>();
+            present.iter().copied().filter(|needle| !stdout.contains(needle)).collect::<Vec<_>>();
         let unwanted =
-            absent.iter().copied().filter(|needle| said.contains(needle)).collect::<Vec<_>>();
-        assert_eq!((missing, unwanted), (vec![], vec![]), "{said}");
+            absent.iter().copied().filter(|needle| stdout.contains(needle)).collect::<Vec<_>>();
+        assert_eq!((missing, unwanted), (vec![], vec![]), "{stdout}");
         let actual = pins
             .iter()
             .map(|(pointer, _)| (*pointer, value(dir, pointer).unwrap()))
@@ -340,12 +340,15 @@ mod tests {
         let registry = MiniRegistry::start(None).unwrap();
         let added = added(&registry, &[KIT]);
         let dir = added.project.path();
-        let served = value(dir, "/pins/lit/integrity").unwrap().ok_or("lit is not pinned").unwrap();
+        let registry_integrity =
+            value(dir, "/pins/lit/integrity").unwrap().ok_or("lit is not pinned").unwrap();
         let config = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
         std::fs::write(
             dir.join("sofi.toml"),
-            config
-                .replace(&served, &crate::support::tarball_integrity("lit/lit-2.8.0.tgz").unwrap()),
+            config.replace(
+                &registry_integrity,
+                &crate::support::tarball_integrity("lit/lit-2.8.0.tgz").unwrap(),
+            ),
         )
         .unwrap();
         let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
@@ -362,8 +365,8 @@ mod tests {
         assert!(text.contains("  × the registry changed the tarball of lit@3.3.1\n  help: check it, then run again with --accept-tarball-change"), "{text}");
         assert_eq!(kept, before);
         assert!(accepted.status.success(), "{}", stderr(&accepted));
-        assert_eq!(value(dir, "/pins/lit/integrity").unwrap(), Some(served));
-        let said = stdout(&accepted);
-        assert!(said.contains("lit@3.3.1 tarball changed"), "{said}");
+        assert_eq!(value(dir, "/pins/lit/integrity").unwrap(), Some(registry_integrity));
+        let stdout = stdout(&accepted);
+        assert!(stdout.contains("lit@3.3.1 tarball changed"), "{stdout}");
     }
 }

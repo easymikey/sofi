@@ -6,12 +6,12 @@ use alloc::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub use crate::command::generate::{
-    Run,
-    work::{CodegenChanges, CodegenRequest, CodegenResponse, Editor, Library},
+    RunOptions,
+    work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
 };
 use crate::{
     elements,
-    fetch::{self, Package, RegistryError, Tarball, Unpacked},
+    fetch::{self, FetchOutcome, Package, RegistryError, TarballChangePolicy},
     file::{self, Dir, File},
     integrity::Integrity,
     npmrc::Tokens,
@@ -120,14 +120,14 @@ pub enum Request {
         /// The package.
         package: Box<Package>,
         /// What to do when the tarball is not the one pinned.
-        tarball: Tarball,
+        tarball_change_policy: TarballChangePolicy,
     },
     /// Where the cache keeps the package with that digest, when it has it.
     Cached(Integrity),
-    /// The elements of a manifest.
-    Describe(elements::Request),
+    /// Compare the selected elements of two manifests.
+    CompareManifests(elements::ManifestComparison),
     /// The mistakes of markup files, against the elements of a manifest.
-    Lint(elements::Check),
+    Lint(elements::LintRequest),
     /// The code of the jobs of a config file, planned by the generator.
     Generate(Box<CodegenRequest>),
 }
@@ -153,13 +153,14 @@ pub struct Responses {
     /// The advisories, an advisory per line.
     pub advisories: BTreeMap<(PackageId, Registry), Result<String, RegistryError>>,
     /// The packages put into the cache.
-    pub fetch: BTreeMap<(Package, Tarball), Result<Unpacked, fetch::Error>>,
+    pub fetch: BTreeMap<(Package, TarballChangePolicy), Result<FetchOutcome, fetch::Error>>,
     /// What the cache holds, by digest.
     pub cached: BTreeMap<Integrity, InCache>,
-    /// The manifests described.
-    pub describe: BTreeMap<elements::Request, Result<elements::Module, elements::Error>>,
-    /// The mistakes found, by what was checked.
-    pub lint: BTreeMap<elements::Check, Result<Vec<elements::FileMarkupError>, elements::Error>>,
+    /// The diff or comparison error for each pair of manifests and its selection.
+    pub manifest_diffs:
+        BTreeMap<elements::ManifestComparison, Result<elements::ManifestDiff, elements::Error>>,
+    /// The findings or manifest error for each lint request.
+    pub lint: BTreeMap<elements::LintRequest, Result<Vec<elements::FileFinding>, elements::Error>>,
     /// What the generator planned, by the jobs asked.
     pub generate: BTreeMap<CodegenRequest, Result<CodegenResponse, Vec<String>>>,
 }

@@ -12,20 +12,20 @@ help: the following other types implement trait `IntoReport`
   | impl IntoReport for Report {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::report::Report`
   |
- ::: src/command/audit.rs
-  |
-  | impl IntoReport for Audited<Resolved<Sought<()>>> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<command::Sought<()>>>`
-  |
- ::: src/command/update.rs
-  |
-  | impl IntoReport for Described<Moved> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Described<command::update::Moved>`
-  |
  ::: src/command/lint.rs
   |
   | impl IntoReport for Linted {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Linted`
+  |
+ ::: src/command/audit.rs
+  |
+  | impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<command::ProjectRoots<()>>>`
+  |
+ ::: src/command/update.rs
+  |
+  | impl IntoReport for ComparedManifests<PinUpdate> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ComparedManifests<command::update::PinUpdate>`
 note: required by a bound in `Plan::<'w, T, S>::report`
  --> src/plan.rs
   |

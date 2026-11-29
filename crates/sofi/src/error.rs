@@ -7,7 +7,7 @@ pub use sofi_types::codegen::{Error, Errors, PlacementProblem};
 /// A check of the generator's own output that failed; [`Error::Internal`]
 /// boxes it as its source.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum Invalid {
+pub(crate) enum GenerationError {
     /// The generated Rust does not parse.
     #[error("cannot emit Rust")]
     Emit(#[source] syn::Error),
@@ -27,27 +27,27 @@ pub(crate) enum Invalid {
     UnmatchedPlaceholder(String),
 }
 
-impl Invalid {
+impl GenerationError {
     /// This as the [`Error::Internal`] of `manifest`.
     pub(crate) fn in_manifest(self, manifest: PathBuf) -> Error {
         Error::Internal { manifest, source: Box::new(self) }
     }
 }
 
-/// The checks of the code generator do not know the manifest: [`named`] adds it.
-impl From<Invalid> for Error {
-    fn from(invalid: Invalid) -> Self {
+/// The checks of the code generator do not know the manifest: [`with_manifest_path`] adds it.
+impl From<GenerationError> for Error {
+    fn from(invalid: GenerationError) -> Self {
         invalid.in_manifest(PathBuf::new())
     }
 }
 
 /// The error of Rust that does not parse, of no manifest yet.
 pub(crate) fn emit(error: syn::Error) -> Error {
-    Invalid::Emit(error).into()
+    GenerationError::Emit(error).into()
 }
 
 /// `error`, an [`Error::Internal`] of no manifest yet being the one of `manifest`.
-pub(crate) fn named(error: Error, manifest: &Path) -> Error {
+pub(crate) fn with_manifest_path(error: Error, manifest: &Path) -> Error {
     let Error::Internal { manifest: unnamed, source } = error else {
         return error;
     };
@@ -85,13 +85,13 @@ pub(crate) fn all<T, E: Into<Errors>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, Errors, Invalid, all, named};
+    use super::{Error, Errors, GenerationError, all, with_manifest_path};
     use crate::TagName;
 
     #[test]
     fn an_internal_error_prints_its_detail_on_one_line() {
-        let error = Error::from(Invalid::DuplicateBody("p".to_owned()));
-        let shown = Errors::from(named(error, "a.json".as_ref())).to_string();
+        let error = Error::from(GenerationError::DuplicateBody("p".to_owned()));
+        let shown = Errors::from(with_manifest_path(error, "a.json".as_ref())).to_string();
         assert_eq!(
             shown,
             "sofi generated invalid code for a.json; please report it: two markup bodies for p"
@@ -100,8 +100,8 @@ mod tests {
 
     #[test]
     fn an_internal_error_of_a_manifest_keeps_it() {
-        let error = Invalid::DuplicateBody("p".to_owned()).in_manifest("a.json".into());
-        let shown = Errors::from(named(error, "b.json".as_ref())).to_string();
+        let error = GenerationError::DuplicateBody("p".to_owned()).in_manifest("a.json".into());
+        let shown = Errors::from(with_manifest_path(error, "b.json".as_ref())).to_string();
         assert_eq!(
             shown,
             "sofi generated invalid code for a.json; please report it: two markup bodies for p"

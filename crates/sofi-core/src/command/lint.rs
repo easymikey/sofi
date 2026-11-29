@@ -7,7 +7,7 @@ use std::{io::ErrorKind, path::PathBuf};
 use crate::{
     codegen::RenameRule,
     command::Command,
-    elements::{Check, FileMarkupError, Source, Syntax},
+    elements::{FileFinding, LintRequest, MarkupSource, Syntax},
     file::{self, Cause, Paths},
     plan::{
         Plan, Project,
@@ -28,7 +28,7 @@ pub struct Lint {
     /// Rename tags as `sofi gen --rename` does, for example `sl-*=acme-*`; repeatable, the first rule that matches renames the tag
     #[arg(long, value_name = "FROM=TO")]
     pub rename: Vec<RenameRule>,
-    /// How errors are printed on stdout: `text`, or `json` for one object per line
+    /// How markup findings are printed on stdout: `text`, or `json` for one object per line
     #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
     /// HTML files, and `.rs` files whose maud `html! { … }` blocks are checked
@@ -39,11 +39,11 @@ pub struct Lint {
 impl Command for Lint {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //            pure:   the flags are the first value
-            .read() //                 effect: the files to check
-            .try_map(checked) //       pure:   Read<Lint> -> Check
-            .lint() //                 effect: the generator checks them
-            .report() //               pure:   Linted -> Report
+            .ready(self) //           pure:   the flags are the first value
+            .read() //                effect: the files to check
+            .try_map(lint_request) // pure:   Read<Lint> -> LintRequest
+            .lint() //                effect: the generator checks them
+            .report() //              pure:   Linted -> Report
     }
 
     fn format(&self) -> Format {
@@ -67,14 +67,16 @@ pub enum Error {
 }
 
 /// What to check: the files read, each with the markup it holds.
-fn checked(read: Read<Lint>) -> Result<Check, Error> {
+fn lint_request(read: Read<Lint>) -> Result<LintRequest, Error> {
     let (Lint { manifest, types, rename, .. }, files) = read.into_parts();
     let sources = files
         .into_iter()
-        .map(|file| file.found().map_err(unreadable))
-        .map(|found| found.map(|(path, text)| Source { syntax: Syntax::of(&path), path, text }))
+        .map(|file| file.into_text().map_err(unreadable))
+        .map(|found| {
+            found.map(|(path, text)| MarkupSource { syntax: Syntax::of(&path), path, text })
+        })
         .collect::<Result<_, _>>()?;
-    Ok(Check { manifest, types, rename, sources })
+    Ok(LintRequest { manifest, types, rename, sources })
 }
 
 /// A file that is missing or not text cannot be read, as `std::fs::read_to_string` says.
@@ -86,6 +88,8 @@ fn unreadable(error: file::Error) -> file::Error {
         }
         other @ (file::Error::Read { .. }
         | file::Error::Write { .. }
+        | file::Error::ConfigChanged { .. }
+        | file::Error::ConfigLocked { .. }
         | file::Error::Symlink { .. }
         | file::Error::NotToml { .. }
         | file::Error::BothConfigs { .. }
@@ -93,40 +97,38 @@ fn unreadable(error: file::Error) -> file::Error {
     }
 }
 
-/// A error as `--format json` prints it.
+/// A finding as `--format json` prints it.
 #[derive(serde::Serialize)]
-struct Line<'a> {
+struct JsonFinding<'a> {
     kind: &'static str,
-    #[serde(rename = "file")]
-    path: &'a std::path::Path,
-    #[serde(rename = "line")]
-    at: usize,
+    file: &'a std::path::Path,
+    line: usize,
     tag: &'a str,
     message: &'a str,
 }
 
-/// `error` as one line of `format`.
-fn shown(found: &FileMarkupError, format: Format) -> String {
-    let FileMarkupError { file, error } = found;
+/// The finding as one line of `format`.
+fn finding_line(FileFinding { file, finding }: &FileFinding, format: Format) -> String {
     match format {
-        Format::Text => format!("{}:{}: {error}", file.display(), error.line()),
+        Format::Text => format!("{}:{}: {finding}", file.display(), finding.line()),
         // A line of text always serializes.
-        Format::Json => serde_json::to_string(&Line {
+        Format::Json => serde_json::to_string(&JsonFinding {
             kind: "finding",
-            path: file,
-            at: error.line(),
-            tag: error.tag().as_str(),
-            message: &error.to_string(),
+            file,
+            line: finding.line(),
+            tag: finding.tag().as_str(),
+            message: &finding.to_string(),
         })
         .into_iter()
         .collect(),
     }
 }
 
-/// A line per error, and drift when there is one: nothing is written.
+/// Reports one line per finding and sets a failure status when any are present.
 impl IntoReport for Linted {
     fn report(self, format: Format) -> Report {
-        let lines: Vec<String> = self.errors().iter().map(|error| shown(error, format)).collect();
+        let lines: Vec<String> =
+            self.findings().iter().map(|finding| finding_line(finding, format)).collect();
         let status = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
         Report { lines, status, ..Report::default() }
     }
@@ -136,8 +138,8 @@ impl IntoReport for Linted {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run},
-        elements::MarkupError,
+        cli::{pending_request, round_error, round_report, run},
+        elements::MarkupFinding,
         event::Verbosity,
         exchange::{Request, Responses},
         file::File,
@@ -157,13 +159,13 @@ mod tests {
         }
     }
 
-    fn check() -> Check {
-        let source = Source {
+    fn page_lint_request() -> LintRequest {
+        let source = MarkupSource {
             path: "page.html".into(),
             text: "<sl-buton>".to_owned(),
             syntax: Syntax::Html,
         };
-        Check {
+        LintRequest {
             manifest: "button.json".into(),
             types: None,
             rename: Vec::new(),
@@ -172,9 +174,9 @@ mod tests {
     }
 
     fn responses(read: File) -> Result<Responses, Box<dyn core::error::Error>> {
-        let error = FileMarkupError {
+        let finding = FileFinding {
             file: "page.html".into(),
-            error: MarkupError::UnknownElement {
+            finding: MarkupFinding::UnknownElement {
                 line: 13,
                 tag: "sl-buton".parse()?,
                 suggestion: Some("sl-button".to_owned()),
@@ -182,7 +184,7 @@ mod tests {
         };
         Ok(Responses {
             read: [("page.html".into(), Ok(read))].into_iter().collect(),
-            lint: [(check(), Ok(vec![error]))].into_iter().collect(),
+            lint: [(page_lint_request(), Ok(vec![finding]))].into_iter().collect(),
             ..Responses::default()
         })
     }
@@ -194,11 +196,11 @@ mod tests {
     #[test]
     fn the_files_are_read_before_the_generator_is_asked() -> Fallible {
         let first = run(lint(Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(requested(first), Some((Request::Reads(vec!["page.html".into()]), 0)));
+        assert_eq!(pending_request(first), Some((Request::Reads(vec!["page.html".into()]), 0)));
 
         let unchecked = Responses { lint: BTreeMap::new(), ..responses(page())? };
         let round = run(lint(Format::Text), &unchecked, Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Lint(check()), 0)));
+        assert_eq!(pending_request(round), Some((Request::Lint(page_lint_request()), 0)));
         Ok(())
     }
 
@@ -213,11 +215,11 @@ mod tests {
             r#"{"kind":"finding","file":"page.html","line":13,"tag":"sl-buton","message":"unknown element <sl-buton> (did you mean <sl-button>?)"}"#
         ]
     )]
-    fn a_error_is_a_line_and_drift_in_either_format(
+    fn a_finding_is_reported_with_failure_status_in_either_format(
         #[case] format: Format,
         #[case] lines: &[&str],
     ) -> Fallible {
-        let report = reported(run(lint(format), &responses(page())?, Verbosity::Normal))
+        let report = round_report(run(lint(format), &responses(page())?, Verbosity::Normal))
             .ok_or("not done")?;
 
         assert_eq!(
@@ -230,12 +232,12 @@ mod tests {
     #[test]
     fn a_clean_page_is_silent() -> Fallible {
         let answered = Responses {
-            lint: [(check(), Ok(Vec::new()))].into_iter().collect(),
+            lint: [(page_lint_request(), Ok(Vec::new()))].into_iter().collect(),
             ..responses(page())?
         };
 
-        let report =
-            reported(run(lint(Format::Text), &answered, Verbosity::Normal)).ok_or("not done")?;
+        let report = round_report(run(lint(Format::Text), &answered, Verbosity::Normal))
+            .ok_or("not done")?;
 
         assert_eq!(report.lines, [""; 0]);
         assert_eq!(report.status, ExitStatus::Success);
@@ -247,7 +249,7 @@ mod tests {
         let missing = File::Missing { path: "page.html".into() };
         let round = run(lint(Format::Text), &responses(missing)?, Verbosity::Normal);
 
-        let error = failed(round).ok_or("did not fail")?;
+        let error = round_error(round).ok_or("did not fail")?;
 
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());

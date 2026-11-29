@@ -40,7 +40,7 @@ fn specifier(
     };
     let module = module.as_str().trim_start_matches("./");
     let path = dir.map(|dir| format!("{dir}/{module}")).unwrap_or_else(|| module.to_owned());
-    let path = built(&path);
+    let path = javascript_path(&path);
     let path = package_json
         .get("exports")
         .and_then(|exports| reverse_export(exports, &format!("./{path}"), BROWSER))
@@ -51,7 +51,7 @@ fn specifier(
 
 /// `path` with a TypeScript source extension turned into the JavaScript the
 /// build writes; declarations stay.
-fn built(path: &str) -> String {
+fn javascript_path(path: &str) -> String {
     [(".mts", ".mjs"), (".cts", ".cjs"), (".ts", ".js")]
         .iter()
         .filter(|_| !path.ends_with(".d.ts"))

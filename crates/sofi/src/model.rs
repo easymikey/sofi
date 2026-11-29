@@ -3,10 +3,10 @@
 use sofi_types::element::TagName;
 
 use crate::manifest::Deprecated;
-mod attribute_type;
 mod from_manifest;
 mod specifier;
 mod typescript;
+mod value_type;
 
 pub(crate) use from_manifest::elements;
 pub(crate) use specifier::with_specifiers;
@@ -48,7 +48,7 @@ pub(crate) struct Element {
     /// `package.json` is known.
     pub(crate) module: Module,
     /// Tags the element renders internally, best effort.
-    pub(crate) dependencies: Vec<TagName>,
+    pub(crate) dependency_tags: Vec<TagName>,
 }
 
 impl Element {
@@ -116,7 +116,7 @@ pub(crate) struct Style {
     /// CSS parts.
     pub(crate) parts: Vec<Named>,
     /// CSS custom properties.
-    pub(crate) css_properties: Vec<CssProperty>,
+    pub(crate) css_custom_properties: Vec<CssCustomProperty>,
     /// Custom states.
     pub(crate) states: Vec<Named>,
 }
@@ -134,7 +134,7 @@ pub(crate) struct Named {
 
 /// A CSS custom property of an element.
 #[derive(Debug)]
-pub(crate) struct CssProperty {
+pub(crate) struct CssCustomProperty {
     /// The property name, with its leading `--`.
     pub(crate) name: String,
     /// The first line of the description, empty when absent.
@@ -177,7 +177,7 @@ pub(crate) struct Property {
     /// The TS type text as the manifest has it, empty when absent.
     pub(crate) text: String,
     /// The type, as for an attribute.
-    pub(crate) kind: AttributeKind,
+    pub(crate) kind: ValueKind,
     /// The nullish values the declared type permits.
     pub(crate) nullish: Nullish,
     /// The full set of valid values when the declared or resolved type is exclusively nullish.
@@ -205,7 +205,7 @@ pub(crate) struct Attribute {
     /// The description, when the manifest has one.
     pub(crate) description: Option<String>,
     /// The type and whether it may be absent.
-    pub(crate) ty: AttributeType,
+    pub(crate) ty: ValueType,
     /// Host-type members of the union dropped for server render, as TS text.
     pub(crate) dropped: Option<String>,
     /// The manifest default as JS text; `None` for `undefined`/`null`.
@@ -243,18 +243,18 @@ impl Nullish {
     }
 }
 
-/// The type of an attribute and whether it may be absent.
+/// A modelled value type and the nullish values it permits.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AttributeType {
+pub(crate) struct ValueType {
     /// The type.
-    pub(crate) kind: AttributeKind,
+    pub(crate) kind: ValueKind,
     /// The nullish values the type permits.
     pub(crate) nullish: Nullish,
 }
 
-/// The type of an attribute or property.
+/// The non-nullish kind of a modelled value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AttributeKind {
+pub(crate) enum ValueKind {
     /// `string`.
     String,
     /// `number`.
@@ -284,7 +284,7 @@ pub(crate) enum AttributeKind {
 /// How an attribute value is written into markup; every backend writes the
 /// same kinds the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Written<'a> {
+pub(crate) enum AttributeFormat<'a> {
     /// Present or absent, no value (`boolean`).
     Flag,
     /// The text as it is (`string`, JS-only and unmodelled types).
@@ -299,16 +299,16 @@ pub(crate) enum Written<'a> {
     Open,
 }
 
-impl AttributeKind {
+impl ValueKind {
     /// How a value of this type is written as an attribute.
     #[must_use]
-    pub(crate) fn written(&self) -> Written<'_> {
+    pub(crate) fn markup_format(&self) -> AttributeFormat<'_> {
         match self {
-            Self::Boolean => Written::Flag,
-            Self::String | Self::JsOnly(_) | Self::Unknown(_) => Written::Text,
-            Self::Number => Written::Number,
-            Self::Json(shape) => Written::Json(shape),
-            Self::Union(members) | Self::Alias { members, .. } => UnionMember::written(members),
+            Self::Boolean => AttributeFormat::Flag,
+            Self::String | Self::JsOnly(_) | Self::Unknown(_) => AttributeFormat::Text,
+            Self::Number => AttributeFormat::Number,
+            Self::Json(shape) => AttributeFormat::Json(shape),
+            Self::Union(members) | Self::Alias { members, .. } => UnionMember::format(members),
         }
     }
 
@@ -411,7 +411,7 @@ pub(crate) struct Field {
     pub(crate) presence: Presence,
 }
 
-/// One member of a [`AttributeKind::Union`].
+/// One member of a [`ValueKind::Union`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UnionMember {
     /// String literal, and the TS enum member name when it has one.
@@ -440,12 +440,12 @@ pub(crate) enum UnionMember {
 impl UnionMember {
     /// How a union of these members is written: displayed when any member is
     /// a keyword (`string`, `number`, `boolean`), else by variant name.
-    fn written(members: &[Self]) -> Written<'static> {
+    fn format(members: &[Self]) -> AttributeFormat<'static> {
         members
             .iter()
             .find(|member| member.literal_text().is_none())
-            .map(|_| Written::Open)
-            .unwrap_or(Written::Literals)
+            .map(|_| AttributeFormat::Open)
+            .unwrap_or(AttributeFormat::Literals)
     }
 
     /// The text of a string or number literal, unquoted; `None` for a
@@ -475,21 +475,24 @@ pub(crate) enum Slot {
 
 #[cfg(test)]
 mod tests {
-    use super::{AttributeKind, UnionMember, Written};
+    use super::{AttributeFormat, UnionMember, ValueKind};
 
     #[test]
     fn flags_and_unknown_types_write_as_flag_and_text() {
-        assert_eq!(AttributeKind::Boolean.written(), Written::Flag);
-        assert_eq!(AttributeKind::Unknown("Foo".to_owned()).written(), Written::Text);
+        assert_eq!(ValueKind::Boolean.markup_format(), AttributeFormat::Flag);
+        assert_eq!(ValueKind::Unknown("Foo".to_owned()).markup_format(), AttributeFormat::Text);
     }
 
     #[test]
     fn a_keyword_makes_a_union_open() {
-        let literals = AttributeKind::Union(vec![UnionMember::StringLiteral {
+        let literals = ValueKind::Union(vec![UnionMember::StringLiteral {
             value: "a".to_owned(),
             label: None,
         }]);
-        assert_eq!(literals.written(), Written::Literals);
-        assert_eq!(AttributeKind::Union(vec![UnionMember::String]).written(), Written::Open);
+        assert_eq!(literals.markup_format(), AttributeFormat::Literals);
+        assert_eq!(
+            ValueKind::Union(vec![UnionMember::String]).markup_format(),
+            AttributeFormat::Open
+        );
     }
 }

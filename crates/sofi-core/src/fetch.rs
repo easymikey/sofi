@@ -28,7 +28,7 @@ pub enum RegistryError {
         cause: Cause,
     },
     /// The registry has no package of that name.
-    #[error("package {name} was not found on {}", registry.host())]
+    #[error("package {name} was not found on {}", registry.authority())]
     NotFound {
         /// The package asked for.
         name: PackageName,
@@ -37,7 +37,7 @@ pub enum RegistryError {
     },
     /// The registry has no package of that name, which is scoped and has no
     /// `.npmrc` line routing its scope: a private registry may serve it.
-    #[error("package {name} was not found on {}", registry.host())]
+    #[error("package {name} was not found on {}", registry.authority())]
     #[diagnostic(help("if {0} is private, add the line {0}:registry=<URL> to .npmrc", name.scope().unwrap_or_default()))]
     NotFoundUnrouted {
         /// The package asked for.
@@ -46,7 +46,7 @@ pub enum RegistryError {
         registry: RegistryUrl,
     },
     /// The registry wants a token the request had not.
-    #[error("the registry {} refused to send {name} without a token", registry.host())]
+    #[error("the registry {} refused to send {name} without a token", registry.authority())]
     #[diagnostic(help("add the line {}:_authToken=${{NPM_TOKEN}} to .npmrc", registry.token_key()))]
     Unauthorized {
         /// The package asked for.
@@ -55,7 +55,7 @@ pub enum RegistryError {
         registry: RegistryUrl,
     },
     /// The registry sent a packument that is not one.
-    #[error("the packument of {name} from {} is not valid", registry.host())]
+    #[error("the packument of {name} from {} is not valid", registry.authority())]
     #[diagnostic(help("a proxy or a login page may answer in place of the registry"))]
     NotPackument {
         /// The package asked for.
@@ -64,7 +64,7 @@ pub enum RegistryError {
         registry: RegistryUrl,
     },
     /// The packument does not list the release.
-    #[error("{} lists no version {} of {}", registry.host(), id.version, id.name)]
+    #[error("{} lists no version {} of {}", registry.authority(), id.version, id.name)]
     #[diagnostic(help("the release may be unpublished: pin another one with sofi update"))]
     NoVersion {
         /// The package release asked for.
@@ -125,11 +125,11 @@ pub enum Error {
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::fetch::Tarball;
-/// assert_eq!(Tarball::from(true), Tarball::Accept);
+/// # use sofi_core::fetch::TarballChangePolicy;
+/// assert_eq!(TarballChangePolicy::from(true), TarballChangePolicy::Accept);
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Tarball {
+pub enum TarballChangePolicy {
     /// Fail with [`Error::Changed`].
     #[default]
     Refuse,
@@ -138,7 +138,7 @@ pub enum Tarball {
 }
 
 /// The flag `--accept-tarball-change`, as clap sets it.
-impl From<bool> for Tarball {
+impl From<bool> for TarballChangePolicy {
     fn from(accept: bool) -> Self {
         // A one-field tuple: `match accept { true => .. }` is `match_bool`, `if` is a nested block.
         match (accept,) {
@@ -148,17 +148,17 @@ impl From<bool> for Tarball {
     }
 }
 
-impl Tarball {
+impl TarballChangePolicy {
     /// `diff`, unless it is a repacked pin that this choice refuses.
     ///
     /// # Errors
     ///
-    /// [`Error::Changed`] for a repacked pin when `self` is [`Tarball::Refuse`].
+    /// [`Error::Changed`] for a repacked pin when `self` is [`TarballChangePolicy::Refuse`].
     ///
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::{fetch::Tarball, integrity::Integrity, pin::{Pin, Pins}, package_name::PackageName, range::Version};
+    /// # use sofi_core::{fetch::TarballChangePolicy, integrity::Integrity, pin::{Pin, Pins}, package_name::PackageName, range::Version};
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
     /// let pin = |integrity: &str| -> Result<Pin, Box<dyn core::error::Error>> {
     ///     Ok(Pin { version: Version::parse("1.2.0")?, integrity: integrity.parse::<Integrity>()? })
@@ -167,8 +167,8 @@ impl Tarball {
     /// let old: Pins = [(name.clone(), pin("sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")?)].into_iter().collect();
     /// let new: Pins = [(name, pin("sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")?)].into_iter().collect();
     /// let change = old.diff(&new).next().ok_or("no change")?;
-    /// assert!(Tarball::Refuse.allow(change.clone()).is_err());
-    /// assert_eq!(Tarball::Accept.allow(change.clone())?, change);
+    /// assert!(TarballChangePolicy::Refuse.allow(change.clone()).is_err());
+    /// assert_eq!(TarballChangePolicy::Accept.allow(change.clone())?, change);
     /// # Ok(())
     /// # }
     /// ```
@@ -206,14 +206,14 @@ pub trait Packages {
     fn packages(&self) -> Vec<Package>;
 
     /// What to do with a tarball that is not the one pinned.
-    fn tarball(&self) -> Tarball {
-        Tarball::default()
+    fn tarball_change_policy(&self) -> TarballChangePolicy {
+        TarballChangePolicy::default()
     }
 }
 
 /// Whether the world had to download a package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fresh {
+pub enum FetchStatus {
     /// It was downloaded now.
     Downloaded,
     /// The cache had it.
@@ -222,7 +222,7 @@ pub enum Fresh {
 
 /// What an unpacked package is: a library has `customElements`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+pub enum PackageKind {
     /// A package with custom elements.
     Library,
     /// A package that is a script.
@@ -231,9 +231,9 @@ pub enum Kind {
 
 /// What the world made of one package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unpacked {
+pub struct FetchOutcome {
     /// Whether it was downloaded now.
-    pub fresh: Fresh,
+    pub status: FetchStatus,
     /// What it is.
-    pub kind: Kind,
+    pub kind: PackageKind,
 }

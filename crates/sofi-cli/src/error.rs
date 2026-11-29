@@ -94,10 +94,10 @@ pub(crate) enum Error {
         #[source]
         cause: file::Cause,
     },
-    /// An editor data file overlaps another output of this generation.
-    #[error("{editor} at {} overlaps {other} at {}", path.display(), output.display())]
+    /// A custom data file overlaps another output of this generation.
+    #[error("{flag} at {} overlaps {other} at {}", path.display(), output.display())]
     #[diagnostic(help("give each output a separate path"))]
-    EditorOverlap { editor: String, path: PathBuf, other: String, output: PathBuf },
+    CustomDataOverlap { flag: String, path: PathBuf, other: String, output: PathBuf },
     /// A generation flag given without manifests, where the config file's
     /// entries decide instead.
     #[error("{flag} needs manifests on the command line")]

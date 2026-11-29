@@ -11,7 +11,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use quote::{format_ident, quote};
 use syn::ext::IdentExt as _;
 
-use crate::{Error, error::Invalid};
+use crate::{Error, error::GenerationError};
 
 /// Macro bodies by placeholder. A component names its body by the struct it
 /// belongs to and a role, the macro it goes into: the placeholder of the
@@ -80,7 +80,7 @@ impl Bodies {
             .unwrap_or_default()
     }
 
-    fn check(&self, scan: &Scan) -> Result<(), Invalid> {
+    fn check(&self, scan: &Scan) -> Result<(), GenerationError> {
         let placeholders: BTreeSet<&str> =
             self.0.iter().map(|(placeholder, _)| placeholder.as_str()).collect();
         let count =
@@ -89,15 +89,15 @@ impl Bodies {
         let in_text = placeholders
             .iter()
             .find(|placeholder| texts().any(|text| text.contains(**placeholder)))
-            .map(|placeholder| Invalid::PlaceholderInText((*placeholder).to_owned()));
+            .map(|placeholder| GenerationError::PlaceholderInText((*placeholder).to_owned()));
         let unmatched = placeholders
             .iter()
             .copied()
             .find(|placeholder| count(placeholder) != 1)
             .or_else(|| unknown_placeholder(scan, &placeholders))
-            .map(|placeholder| Invalid::UnmatchedPlaceholder(placeholder.to_owned()));
-        let duplicate =
-            duplicate(&self.0).map(|placeholder| Invalid::DuplicateBody(placeholder.clone()));
+            .map(|placeholder| GenerationError::UnmatchedPlaceholder(placeholder.to_owned()));
+        let duplicate = duplicate(&self.0)
+            .map(|placeholder| GenerationError::DuplicateBody(placeholder.clone()));
         duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
     }
 }

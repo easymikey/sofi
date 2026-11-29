@@ -15,12 +15,12 @@ pub(crate) use sofi_core::report::Format;
 /// message and causes say what is wrong.
 #[derive(Debug, thiserror::Error, Diagnostic)]
 #[error(transparent)]
-pub(crate) struct CoreError<'a>(pub(crate) &'a sofi::Error);
+pub(crate) struct GenerationError<'a>(pub(crate) &'a sofi::Error);
 
 /// A diagnostic as it appears in text mode.
-struct Shown<'a>(&'a dyn Diagnostic);
+struct TextDiagnostic<'a>(&'a dyn Diagnostic);
 
-impl fmt::Display for Shown<'_> {
+impl fmt::Display for TextDiagnostic<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         handler().debug(self.0, f)
     }
@@ -38,7 +38,7 @@ fn handler() -> miette::MietteHandler {
 /// Renders a graphical report in text mode or one compact record in JSON mode.
 pub(crate) fn render(error: &dyn Diagnostic, format: Format) -> Vec<String> {
     match format {
-        Format::Text => Shown(error).to_string().lines().map(str::to_owned).collect(),
+        Format::Text => TextDiagnostic(error).to_string().lines().map(str::to_owned).collect(),
         Format::Json => vec![json_report(error, None, true).to_string()],
     }
 }
@@ -142,7 +142,7 @@ mod tests {
     #[derive(Debug, thiserror::Error, Diagnostic)]
     #[error("cannot prune the pins")]
     #[diagnostic(severity(Warning))]
-    struct Warned;
+    struct PruneWarning;
 
     #[derive(Debug, thiserror::Error, Diagnostic)]
     #[error("bad \0 path")]
@@ -195,9 +195,9 @@ mod tests {
 
     #[test]
     fn a_warning_has_its_own_severity() {
-        assert_eq!(render(&Warned, Format::Text), ["  ⚠ cannot prune the pins"]);
+        assert_eq!(render(&PruneWarning, Format::Text), ["  ⚠ cannot prune the pins"]);
         assert_eq!(
-            render(&Warned, Format::Json),
+            render(&PruneWarning, Format::Json),
             [
                 r#"{"message":"cannot prune the pins","severity":"warning","causes":[],"labels":[],"related":[],"kind":"warning"}"#
             ]

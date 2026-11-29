@@ -73,6 +73,8 @@ pub struct Report {
     /// Each path to its new whole content, and the Unix mode to give it
     /// (`None`: what the platform gives a new file, or the mode it has).
     pub files: BTreeMap<PathBuf, (Vec<u8>, Option<u32>)>,
+    /// The config edit in `files`, which must still match the command's original read.
+    pub config_path: Option<PathBuf>,
     /// The output and vendor directories of the run: the shell refuses to write
     /// a file of `files` below one of them through a symbolic link.
     pub generated_under: Vec<PathBuf>,
@@ -110,6 +112,7 @@ impl Report {
         Self {
             lines: previews.chain(self.lines.iter().cloned()).collect(),
             files: BTreeMap::new(),
+            config_path: None,
             ..self
         }
     }

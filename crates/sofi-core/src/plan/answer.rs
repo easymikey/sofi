@@ -1,10 +1,10 @@
 //! The answers of the shell: [`Resolved`], [`Audited`], [`Read`],
-//! [`Listed`], [`Fetched`] and [`Described`]. Their fields are private to the
+//! [`Listed`], [`Fetched`] and [`ComparedManifests`]. Their fields are private to the
 //! parent module, and only the effect steps of [`Plan`](super::Plan) build
 //! them: a value of one of these types is proof that the effect ran. Their
 //! accessors share four names, and each answer has only those a command or a
 //! test calls: `value()` (the value the effect was asked for), a getter named
-//! after the answer (`advisories()`, `dirs()`, `unpacked()`, `modules()`),
+//! after the answer (`advisories()`, `dirs()`, `outcomes()`, `diffs()`),
 //! `into_value()` and `into_parts()`. That none can be forged is pinned by
 //! `tests/compile_fail.md`.
 
@@ -12,9 +12,9 @@ use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
-    elements::{Error, FileMarkupError, Module},
+    elements::{Error, FileFinding, ManifestDiff},
     exchange::{CodegenResponse, InCache},
-    fetch::Unpacked,
+    fetch::FetchOutcome,
     file::{Dir, File},
     npmrc::Registries,
     package_name::PackageName,
@@ -80,7 +80,7 @@ impl<T> Read<T> {
     /// The value, its files and the registries of the `.npmrc` it named
     /// ([`Paths::npmrc`](crate::file::Paths::npmrc)), each owned; the default
     /// registries when it named none.
-    pub fn into_registered(self) -> (T, Vec<File>, Registries) {
+    pub fn into_parts_with_registries(self) -> (T, Vec<File>, Registries) {
         (self.value, self.files, self.registries)
     }
 }
@@ -129,7 +129,7 @@ impl<T> Cached<T> {
 #[must_use = "fetched packages are not reported until a pure step ends the plan"]
 pub struct Fetched<T> {
     pub(super) value: T,
-    pub(super) unpacked: Vec<(PackageName, Unpacked)>,
+    pub(super) outcomes: Vec<(PackageName, FetchOutcome)>,
 }
 
 impl<T> Fetched<T> {
@@ -144,20 +144,18 @@ impl<T> Fetched<T> {
     }
 
     /// What became of each package.
-    pub fn unpacked(&self) -> &[(PackageName, Unpacked)] {
-        &self.unpacked
+    pub fn outcomes(&self) -> &[(PackageName, FetchOutcome)] {
+        &self.outcomes
     }
 }
 
-/// A value and the module of each manifest it asked for, in that order, or
-/// why a manifest has none: what `.describe()` answered. A manifest without
-/// elements is a module without tags. Whether a manifest that cannot be
-/// described fails the run is for the command to say.
+/// A value and the result of each manifest comparison it requested, in order.
+/// The command decides how to report a failed comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[must_use = "described modules do nothing until a pure step uses them"]
-pub struct Described<T> {
+#[must_use = "manifest diffs do nothing until a pure step uses them"]
+pub struct ComparedManifests<T> {
     pub(super) value: T,
-    pub(super) modules: Vec<Result<Module, Error>>,
+    pub(super) diffs: Vec<Result<ManifestDiff, Error>>,
 }
 
 /// A value and what the generator planned for its jobs: what `.generate()`
@@ -178,37 +176,37 @@ impl<T> Generated<T> {
 
 /// The mistakes found in the markup files: what `.lint()` answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[must_use = "errors do nothing until a pure step uses them"]
+#[must_use = "lint findings do nothing until a pure step uses them"]
 pub struct Linted {
-    pub(super) errors: Vec<FileMarkupError>,
+    pub(super) findings: Vec<FileFinding>,
 }
 
 impl Linted {
-    /// The mistakes, file by file in the order of the sources.
+    /// The findings, file by file in the order of the sources.
     #[must_use]
-    pub fn errors(&self) -> &[FileMarkupError] {
-        &self.errors
+    pub fn findings(&self) -> &[FileFinding] {
+        &self.findings
     }
 }
 
-impl<T> Described<T> {
-    /// The value the manifests were described for.
+impl<T> ComparedManifests<T> {
+    /// The value that requested the comparisons.
     pub const fn value(&self) -> &T {
         &self.value
     }
 
-    /// The value, the modules dropped.
+    /// The value, the diffs dropped.
     pub fn into_value(self) -> T {
         self.value
     }
 
-    /// The module of each manifest.
-    pub fn modules(&self) -> &[Result<Module, Error>] {
-        &self.modules
+    /// The result of each comparison.
+    pub fn diffs(&self) -> &[Result<ManifestDiff, Error>] {
+        &self.diffs
     }
 
-    /// The value and its modules, each owned.
-    pub fn into_parts(self) -> (T, Vec<Result<Module, Error>>) {
-        (self.value, self.modules)
+    /// The value and its diffs, each owned.
+    pub fn into_parts(self) -> (T, Vec<Result<ManifestDiff, Error>>) {
+        (self.value, self.diffs)
     }
 }

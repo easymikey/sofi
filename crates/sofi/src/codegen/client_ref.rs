@@ -4,7 +4,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
 use super::{
-    Element, Emit, Json, Names, Types, code_text, deprecation, docs, field_base, field_ident,
+    Element, Json, JsonWriter, Names, Types, code_text, deprecation, docs, field_base, field_ident,
     pascal, property_type, some, typed,
 };
 use crate::{
@@ -109,7 +109,7 @@ fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Jso
     let mismatch = format!("{key} does not match its manifest type");
     let (ty, decoder, body) = if let Some(shape) = prop.kind.clone().into_shape(None) {
         let base = format!("{handle}{}", pascal(key));
-        let (ty, read) = typed(&mut Types { json, emit: Emit::PlainType }, &shape, &base);
+        let (ty, read) = typed(&mut Types { json, writer: JsonWriter::Omitted }, &shape, &base);
         let read = some(&read);
         let decoder = quote! { fn decode(value: &wasm_bindgen::JsValue) -> Option<#ty> { #read } };
         (
@@ -185,7 +185,7 @@ fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Jso
 #[cfg(feature = "leptos")]
 mod tests {
     use crate::{
-        codegen::{Origin, file},
+        codegen::{ModuleOptions, generate_module},
         leptos::Leptos,
         manifest::declarations::{self, Declarations, Resolution},
         model::elements,
@@ -239,9 +239,11 @@ mod tests {
         let files = [("widget.d.ts".into(), caller), ("identity.d.ts".into(), definition)];
         let package = Declarations::new("".into(), files.into(), None, None);
         let (elements, _) = elements(&manifest, Some(&package));
-        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
-        let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
-        let code = printed.code();
+        let module_options =
+            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let (module_source, _, _) =
+            generate_module(&elements, &[], &Leptos, module_options).unwrap();
+        let code = module_source.code();
         let guard = "if value.is_null() || value.is_undefined()";
         assert!(
             ["host", "choice", "closed", "nested"]
@@ -278,9 +280,11 @@ mod tests {
         let package =
             Declarations::new("".into(), [("widget.d.ts".into(), aliases)].into(), None, None);
         let (elements, _) = elements(&manifest, Some(&package));
-        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
-        let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
-        let code = printed.code();
+        let module_options =
+            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let (module_source, _, _) =
+            generate_module(&elements, &[], &Leptos, module_options).unwrap();
+        let code = module_source.code();
         assert!(
             code.contains("pub fn label(&self) -> Result<Option<String>, wasm_bindgen::JsValue>")
         );
@@ -363,9 +367,11 @@ mod tests {
         let files = [("widget.d.ts".into(), aliases), ("identity.d.ts".into(), identity)];
         let package = Declarations::new("".into(), files.into(), None, None);
         let (elements, _) = elements(&manifest, Some(&package));
-        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
-        let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
-        let code = printed.code();
+        let module_options =
+            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let (module_source, _, _) =
+            generate_module(&elements, &[], &Leptos, module_options).unwrap();
+        let code = module_source.code();
         assert_only_nullish_getter(&code, "nothing", "value.is_null()", "String");
         assert_only_nullish_getter(
             &code,
@@ -405,9 +411,11 @@ mod tests {
             ]}]
         })).unwrap();
         let (elements, _) = elements(&manifest, None);
-        let origin = Origin { source: "widget.json", imports: Some(""), strip_prefix: None };
-        let (printed, _, _) = file(&elements, &[], &Leptos, origin).unwrap();
-        let text = printed.code();
+        let module_options =
+            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let (module_source, _, _) =
+            generate_module(&elements, &[], &Leptos, module_options).unwrap();
+        let text = module_source.code();
         assert!(text.contains("pub struct XWidgetRef2(web_sys::Element)"));
         assert!(text.contains("pub fn as_ref_2("));
         assert!(text.contains("pub fn r#type("));

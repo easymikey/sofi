@@ -1,4 +1,4 @@
-use sofi::{Diagnostic, Generated, html::Elements};
+use sofi::{Diagnostic, GeneratedModule, html::Elements};
 
 const PACKAGE: &str = "fixtures/named";
 
@@ -18,7 +18,7 @@ fn generated() -> String {
 /// harness may generate several at once.
 const _: fn() = || {
     fn is_send_sync<T: Send + Sync>() {}
-    is_send_sync::<Generated>();
+    is_send_sync::<GeneratedModule>();
 };
 
 /// The text of every `Unresolved` diagnostic for the fixture with `types`.
@@ -26,7 +26,7 @@ fn unresolved(types: &str) -> Vec<String> {
     elements(types)
         .generate()
         .iter()
-        .flat_map(Generated::diagnostics)
+        .flat_map(GeneratedModule::diagnostics)
         .filter(|diagnostic| matches!(diagnostic, Diagnostic::Unresolved { .. }))
         .map(ToString::to_string)
         .collect()

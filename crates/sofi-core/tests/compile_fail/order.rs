@@ -1,4 +1,4 @@
-use sofi_core::{Command, Plan, Project, fetch::Packages, file::{Dirs, Paths}, elements::Manifests, plan::{Resolvable, answer::Resolved, stage}};
+use sofi_core::{Command, Plan, Project, fetch::Packages, file::{Dirs, Paths}, elements::ManifestComparisons, plan::{Resolvable, answer::Resolved, stage}};
 
 fn config_twice(project: Project) {
     let _plan = project.config("sofi.toml".as_ref()).config("sofi.toml".as_ref());
@@ -36,12 +36,12 @@ fn fetch_twice<P: Packages>(loaded: Plan<P, stage::Loaded>) {
     let _plan = loaded.fetch().map(|fetched| fetched.into_value()).fetch();
 }
 
-fn fetch_late<P: Packages>(described: Plan<P, stage::Described>) {
-    let _plan = described.fetch();
+fn fetch_late<P: Packages>(compared: Plan<P, stage::GeneratorAnswered>) {
+    let _plan = compared.fetch();
 }
 
-fn describe_twice<M: Manifests>(diff: Plan<M, stage::Loaded>) {
-    let _plan = diff.describe().map(|described| described.into_value()).describe();
+fn compare_manifests_twice<M: ManifestComparisons>(diff: Plan<M, stage::Loaded>) {
+    let _plan = diff.compare_manifests().map(|compared| compared.into_value()).compare_manifests();
 }
 
 fn read_twice<P: Paths>(folder: Plan<P, stage::Loaded>) {

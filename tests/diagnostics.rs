@@ -118,37 +118,43 @@ mod tests {
     #[test]
     fn a_tag_that_is_no_custom_element_name_is_reported_and_skipped() {
         let generated = Elements::new("fixtures/invalid-tag.json").generate().unwrap();
-        let found: Vec<&Diagnostic> = generated.diagnostics().collect();
+        let diagnostics: Vec<&Diagnostic> = generated.diagnostics().collect();
         assert_eq!(
-            found,
-            [&Diagnostic::InvalidTag { tag: "Plain".to_owned(), module: "x.js".to_owned() }]
+            diagnostics,
+            [
+                &Diagnostic::InvalidTag { tag: "Plain".to_owned(), module: "x.js".to_owned() },
+                &Diagnostic::InvalidTag { tag: "font-face".to_owned(), module: "x.js".to_owned() },
+            ]
         );
         // The public output is Rust source; the skipped tag has no type.
-        assert_eq!(public_types(&generated.to_string()), ["Html", "XA", "Tag"]);
+        assert_eq!(public_types(&generated.to_string()), ["Html", "FontFaceChart", "Tag"]);
     }
 
     #[test]
     fn a_package_json_that_is_not_json_is_a_diagnostic() {
         let generated =
             Elements::new("fixtures/broken-package/custom-elements.json").generate().unwrap();
-        let found: Vec<&Diagnostic> = generated.diagnostics().collect();
-        assert!(matches!(found.as_slice(), [Diagnostic::InvalidPackageJson { .. }]), "{found:?}");
-        // Displays as `<path>: <problem>`; the problem is not empty.
-        let shown: Vec<String> = found.iter().map(ToString::to_string).collect();
+        let diagnostics: Vec<&Diagnostic> = generated.diagnostics().collect();
         assert!(
-            shown.first().is_some_and(
+            matches!(diagnostics.as_slice(), [Diagnostic::InvalidPackageJson { .. }]),
+            "{diagnostics:?}"
+        );
+        // Displays as `<path>: <problem>`; the problem is not empty.
+        let messages: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
+        assert!(
+            messages.first().is_some_and(
                 |text| text.contains("broken-package/package.json: ") && !text.ends_with(": ")
             ),
-            "{shown:?}"
+            "{messages:?}"
         );
     }
 
     #[test]
     fn attribute_and_slot_names_that_can_break_markup_are_reported_and_skipped() {
         let generated = Elements::new("fixtures/invalid-names.json").generate().unwrap();
-        let found: Vec<&Diagnostic> = generated.diagnostics().collect();
+        let diagnostics: Vec<&Diagnostic> = generated.diagnostics().collect();
         assert_eq!(
-            found,
+            diagnostics,
             [
                 &Diagnostic::InvalidName {
                     tag: "x-a".parse().unwrap(),

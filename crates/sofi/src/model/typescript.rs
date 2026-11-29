@@ -14,8 +14,8 @@ use swc_ecma_ast::{
 use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, error::Error, lexer::Lexer};
 
 use super::{
-    AttributeKind, AttributeType, Nullish, UnionMember,
-    attribute_type::{is_host, lower},
+    Nullish, UnionMember, ValueKind, ValueType,
+    value_type::{is_host, lower},
 };
 use crate::{manifest::cem, manifest::declarations};
 
@@ -23,18 +23,18 @@ use crate::{manifest::cem, manifest::declarations};
 /// manifest's `type.references`.
 #[derive(Debug)]
 pub(crate) struct TypeLookup<'p> {
-    package: &'p declarations::Declarations,
+    declarations: &'p declarations::Declarations,
     file: PathBuf,
     references: &'p [cem::Reference],
     /// The lookups that led here, when this scope reads an alias's text.
     chain: Option<&'p declarations::Chain<'p>>,
-    reach: Reach,
+    range: LookupRange,
     bindings: BTreeMap<&'p str, declarations::Argument>,
 }
 
 /// How far a name the file does not import is looked up.
 #[derive(Debug, Clone, Copy)]
-enum Reach {
+enum LookupRange {
     /// Only the file and what it imports.
     File,
     /// Also every declaration of the package.
@@ -43,32 +43,32 @@ enum Reach {
 
 impl<'p> TypeLookup<'p> {
     pub(crate) fn new(
-        package: &'p declarations::Declarations,
+        declarations: &'p declarations::Declarations,
         file: &Path,
         references: &'p [cem::Reference],
     ) -> Self {
         Self {
-            package,
+            declarations,
             file: file.to_path_buf(),
             references,
             chain: None,
-            reach: Reach::File,
+            range: LookupRange::File,
             bindings: BTreeMap::new(),
         }
     }
 
     /// This scope, also finding names declared anywhere in the package.
-    pub(super) fn anywhere(self) -> Self {
-        Self { reach: Reach::Package, ..self }
+    pub(super) fn in_package(self) -> Self {
+        Self { range: LookupRange::Package, ..self }
     }
 
     /// The scope of the text that the lookup `chain` found in `file`.
     pub(crate) fn in_lookup(
-        package: &'p declarations::Declarations,
+        declarations: &'p declarations::Declarations,
         file: &Path,
         chain: &'p declarations::Chain<'p>,
     ) -> Self {
-        Self { chain: Some(chain), ..Self::new(package, file, &[]) }
+        Self { chain: Some(chain), ..Self::new(declarations, file, &[]) }
     }
 
     /// The file to look `name` up in: its manifest reference, else this one.
@@ -77,7 +77,7 @@ impl<'p> TypeLookup<'p> {
             .iter()
             .find(|reference| reference.name == name && reference.package.is_none())
             .and_then(|reference| reference.module.as_deref())
-            .map(|module| declarations::entry(&self.package.root, module))
+            .map(|module| declarations::entry(&self.declarations.types_dir, module))
             .unwrap_or_else(|| self.file.clone())
     }
 
@@ -106,24 +106,24 @@ impl<'p> TypeLookup<'p> {
         &'a self,
         link: &'a declarations::Chain<'a>,
     ) -> TypeLookup<'a> {
-        TypeLookup::in_lookup(self.package, link.file, link)
+        TypeLookup::in_lookup(self.declarations, link.file, link)
     }
 
     pub(super) fn lookup(
         &self,
         name: &str,
         arguments: &[String],
-    ) -> Option<declarations::Resolved> {
+    ) -> Option<declarations::ResolvedType> {
         let link =
             declarations::Chain { file: &self.file(name), name, arguments, parent: self.chain };
-        self.package.lookup(&link, self).or_else(|| match self.reach {
-            Reach::File => None,
-            Reach::Package => self.package.lookup_declared(&link, self),
+        self.declarations.lookup(&link, self).or_else(|| match self.range {
+            LookupRange::File => None,
+            LookupRange::Package => self.declarations.lookup_declared(&link, self),
         })
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
-        self.package.declares(&self.file(name), name, self.chain)
+        self.declarations.declares(&self.file(name), name, self.chain)
     }
 }
 
@@ -207,14 +207,14 @@ pub(super) const PREFIX: &str = "type __T = ";
 
 /// Parses TypeScript type text such as `'a' | 'b' | undefined`.
 #[cfg(test)]
-pub(crate) fn parse_type(text: &str) -> AttributeType {
+pub(crate) fn parse_type(text: &str) -> ValueType {
     parse_in(text, None)
 }
 
 /// Parses type text, resolving names through `scope`.
-pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> AttributeType {
-    with_type(text, |ty, source| lower(ty, source, scope)).unwrap_or_else(|| AttributeType {
-        kind: AttributeKind::Unknown(text.trim().to_owned()),
+pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> ValueType {
+    with_type(text, |ty, source| lower(ty, source, scope)).unwrap_or_else(|| ValueType {
+        kind: ValueKind::Unknown(text.trim().to_owned()),
         nullish: Nullish::Neither,
     })
 }
@@ -223,7 +223,7 @@ pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> AttributeT
 pub(super) fn parse_typed(
     ty: &cem::TypeText,
     scope: Option<&TypeLookup<'_>>,
-) -> (AttributeType, Option<Nullish>) {
+) -> (ValueType, Option<Nullish>) {
     let parsed = parse_in(&ty.text, scope);
     let declared = || nullish_expansion(&ty.text, scope, &BTreeMap::new());
     let declared_only = only_nullish(&parsed).filter(|_| declared() == NullishExpansion::Nullish);
@@ -237,10 +237,10 @@ pub(super) fn parse_typed(
     let allowed = declared_only
         .or_else(|| only_nullish(&resolved).filter(|_| permits_fallback()).map(|_| nullish));
     let kind = if resolved.kind.is_unknown() { parsed.kind } else { resolved.kind };
-    (AttributeType { kind, nullish }, allowed)
+    (ValueType { kind, nullish }, allowed)
 }
 
-fn only_nullish(ty: &AttributeType) -> Option<Nullish> {
+fn only_nullish(ty: &ValueType) -> Option<Nullish> {
     (ty.nullish != Nullish::Neither && ty.kind.unmodelled() == Some("")).then_some(ty.nullish)
 }
 
@@ -304,7 +304,7 @@ fn member_expansion(
         .into_iter()
         .map(|arg| classify(arg, source, Some(scope), bindings))
         .collect();
-    scope.package.nullish_expansion(
+    scope.declarations.nullish_expansion(
         &declarations::Chain { file: &scope.file(name), name, arguments: &[], parent: scope.chain },
         &arguments,
     )
@@ -438,7 +438,7 @@ pub(super) fn type_arguments(reference: &TsTypeRef) -> Vec<&TsType> {
 /// not modelled.
 pub(super) fn union(
     trees: &[Type],
-    resolved: &[Option<declarations::Resolved>],
+    resolved: &[Option<declarations::ResolvedType>],
 ) -> Option<Vec<UnionMember>> {
     let out = trees.iter().zip(resolved).try_fold(Vec::new(), |out, (member, found)| {
         Some(member_values(member, found.as_ref())?.into_iter().fold(out, with_new_member))
@@ -449,15 +449,15 @@ pub(super) fn union(
 /// The union members one `member` stands for; `None` when it is not modelled.
 fn member_values(
     member: &Type,
-    found: Option<&declarations::Resolved>,
+    found: Option<&declarations::ResolvedType>,
 ) -> Option<Vec<UnionMember>> {
     Some(match (member, found) {
         (_, Some((_, ty))) => match &ty.kind {
-            AttributeKind::String => vec![UnionMember::String],
-            AttributeKind::Number => vec![UnionMember::Number],
-            AttributeKind::Boolean => vec![UnionMember::Boolean],
-            AttributeKind::Union(members) | AttributeKind::Alias { members, .. } => members.clone(),
-            AttributeKind::Json(_) | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
+            ValueKind::String => vec![UnionMember::String],
+            ValueKind::Number => vec![UnionMember::Number],
+            ValueKind::Boolean => vec![UnionMember::Boolean],
+            ValueKind::Union(members) | ValueKind::Alias { members, .. } => members.clone(),
+            ValueKind::Json(_) | ValueKind::JsOnly(_) | ValueKind::Unknown(_) => {
                 return None;
             }
         },

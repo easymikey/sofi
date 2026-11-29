@@ -228,14 +228,14 @@ mod tests {
     }
 
     #[test]
-    fn bundle_source_map_is_explicit_and_retries_preserve_published_files() {
+    fn bundle_source_map_is_explicit_and_retries_preserve_vendored_files() {
         let config = bundle_config("");
         let mapped = bundle_config(r#", assets = ["dist/ui.min.js.map"]"#);
         let project = project(&config).unwrap();
         let root = project.path();
         let dist = root.join("ui/dist");
         let map = dist.join("ui.min.js.map");
-        let published = root.join("out/ui@1.0.0/dist");
+        let vendored = root.join("out/ui@1.0.0/dist");
         let bundle_bytes =
             b"customElements.define('x-ui',UI);\n//# sourceMappingURL=ui.min.js.map\r\n";
         let map_bytes = b"{\"version\":3,\"sources\":[\"../src/ui.js\"]}\r\n";
@@ -254,9 +254,9 @@ mod tests {
 
         let first = vendor(root, "out").unwrap();
         assert!(first.status.success(), "{}", stderr(&first));
-        assert_eq!(std::fs::read(published.join("ui.min.js")).unwrap(), bundle_bytes);
-        assert!(!published.join("ui.min.js.map").exists());
-        assert!(!published.join("ui.js").exists());
+        assert_eq!(std::fs::read(vendored.join("ui.min.js")).unwrap(), bundle_bytes);
+        assert!(!vendored.join("ui.min.js.map").exists());
+        assert!(!vendored.join("ui.js").exists());
         assert!(root.join("out/peer@2.0.0/peer.js").is_file());
 
         std::fs::write(root.join("sofi.toml"), &mapped).unwrap();
@@ -269,7 +269,7 @@ mod tests {
         std::fs::write(&map, map_bytes).unwrap();
         let selected = vendor(root, "out").unwrap();
         assert!(selected.status.success(), "{}", stderr(&selected));
-        assert_eq!(std::fs::read(published.join("ui.min.js.map")).unwrap(), map_bytes);
+        assert_eq!(std::fs::read(vendored.join("ui.min.js.map")).unwrap(), map_bytes);
         let retry = vendor(root, "out").unwrap();
         assert!(retry.status.success(), "{}", stderr(&retry));
         assert!(crate::support::stdout(&retry).contains("ui@1.0.0: 0 files written"));
@@ -279,8 +279,8 @@ mod tests {
         let stale = vendor(root, "out").unwrap();
         assert!(!stale.status.success());
         assert!(stderr(&stale).contains("unexpected existing vendor file"), "{}", stderr(&stale));
-        assert_eq!(std::fs::read(published.join("ui.min.js")).unwrap(), bundle_bytes);
-        assert_eq!(std::fs::read(published.join("ui.min.js.map")).unwrap(), map_bytes);
+        assert_eq!(std::fs::read(vendored.join("ui.min.js")).unwrap(), bundle_bytes);
+        assert_eq!(std::fs::read(vendored.join("ui.min.js.map")).unwrap(), map_bytes);
     }
 
     #[test]

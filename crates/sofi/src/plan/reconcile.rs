@@ -8,20 +8,20 @@ use sofi_types::codegen::CodegenOutput;
 
 use crate::codegen::GENERATED_HEADER;
 
-/// What it takes to bring a disk to the files a [`CodegenOutput`] holds.
+/// The files to write, remove or keep when applying a [`CodegenOutput`].
 ///
 /// Paths are under the output root.
 ///
 /// # Examples
 ///
 /// ```
-/// use sofi::Reconciled;
+/// use sofi::OutputFilePlan;
 ///
-/// let nothing = Reconciled::default();
+/// let nothing = OutputFilePlan::default();
 /// assert!(nothing.write.is_empty() && nothing.remove.is_empty() && nothing.keep.is_empty());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Reconciled {
+pub struct OutputFilePlan {
     /// The wanted files that are absent or differ, with their text.
     pub write: BTreeMap<PathBuf, String>,
     /// The stale files of module directories that carry the generated header.
@@ -58,7 +58,7 @@ pub struct Reconciled {
 /// assert!(reconciled.keep.contains(Path::new("ui/mine.rs")));
 /// ```
 #[must_use]
-pub fn reconcile(want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> Reconciled {
+pub fn reconcile(want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> OutputFilePlan {
     let write = want
         .files
         .iter()
@@ -79,7 +79,7 @@ pub fn reconcile(want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> Reco
                 && !want.files.contains_key(*path)
         })
         .partition(|(_, text)| text.starts_with(GENERATED_HEADER));
-    Reconciled {
+    OutputFilePlan {
         write,
         remove: stale.into_iter().map(|(path, _)| path.clone()).collect(),
         keep: keep.into_iter().map(|(path, _)| path.clone()).collect(),
@@ -139,7 +139,7 @@ mod tests {
             CodegenOutput { files: files(&[("ui/mod.rs", GENERATED)]), ..CodegenOutput::default() };
         assert_eq!(
             reconcile(&want, &files(on_disk)),
-            Reconciled { write: files(changed), remove: paths(removed), keep: paths(kept) }
+            OutputFilePlan { write: files(changed), remove: paths(removed), keep: paths(kept) }
         );
     }
 }

@@ -11,12 +11,14 @@ use std::{
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
 use sofi::{Cache, PackageDir};
 use sofi_core::{
-    elements::{self, Check, FileMarkupError, Kept, Manifest, Module, Request, Selection},
+    elements::{
+        self, FileFinding, Kept, LintRequest, Manifest, ManifestComparison, ManifestDiff, Selection,
+    },
     exchange::{InCache, Registry},
-    fetch::{self as wanted, RegistryError},
+    fetch::{self, RegistryError},
     file::{Cause, Error as FileError, File},
     npmrc::interpolate,
-    registry::Packument as Parsed,
+    registry::Packument,
     secret::{Bearer, Text},
 };
 
@@ -36,30 +38,30 @@ const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
 /// The most entries a tarball may have, so a small gzip of empty files cannot fill the inodes.
 const MAX_ENTRIES: usize = 100_000;
 
-/// The largest packument taken from a registry, so one response cannot fill memory.
-const MAX_PACKUMENT: u64 = 64 * 1024 * 1024;
+/// The largest packument or advisory response taken from a registry, so one response cannot fill memory.
+const MAX_REGISTRY_JSON: u64 = 64 * 1024 * 1024;
 
 /// The abbreviated packument is enough, and far smaller; npm asks the same way.
-const ACCEPT: &str = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
+const PACKUMENT_ACCEPT: &str =
+    "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8";
 
-/// What the elements changed from `request.since` to `request.manifest`, as
-/// the generated Rust sees it.
-pub(crate) fn described(
+/// Compares the selected elements of the two manifests as the generated Rust sees them.
+pub(crate) fn compare_manifests(
     cache: Option<&Cache>,
-    request: &Request,
-) -> Result<Module, elements::Error> {
-    let old = generated(cache, &request.since, &request.select)?;
-    let new = generated(cache, &request.manifest, &request.select)?;
+    comparison: &ManifestComparison,
+) -> Result<ManifestDiff, elements::Error> {
+    let old = generate_selection(cache, &comparison.before, &comparison.selection)?;
+    let new = generate_selection(cache, &comparison.after, &comparison.selection)?;
     let kept = old.as_ref().or(new.as_ref()).map(|_| Kept::Elements).unwrap_or(Kept::Nothing);
     let changes = sofi::__private::diff(old.as_ref(), new.as_ref());
-    Ok(Module { manifest: request.manifest.clone(), changes, kept })
+    Ok(ManifestDiff { after: comparison.after.clone(), changes, kept })
 }
 
 /// The `custom-elements.json` of `manifest`, and the cache the generator
 /// needs for it: a file is its own path; a cached manifest is found through
 /// the `customElements` of its package.json, in the cache only when it holds
 /// the directory the integrity `manifest` names.
-fn manifest_path<'c>(
+fn resolve_manifest<'c>(
     cache: Option<&'c Cache>,
     manifest: &Manifest,
 ) -> Result<(PathBuf, Option<&'c Cache>), elements::Error> {
@@ -85,18 +87,17 @@ fn manifest_path<'c>(
     Ok((path, Some(cache)))
 }
 
-/// The elements of `manifest` that `select` keeps. None when the selection
-/// keeps no element.
-fn generated(
+/// Generates the selected elements of one manifest. An empty selection returns `None`.
+fn generate_selection(
     cache: Option<&Cache>,
     manifest: &Manifest,
-    select: &Selection,
-) -> Result<Option<sofi::Generated>, elements::Error> {
-    let (path, cache) = manifest_path(cache, manifest)?;
+    selection: &Selection,
+) -> Result<Option<sofi::GeneratedModule>, elements::Error> {
+    let (path, cache) = resolve_manifest(cache, manifest)?;
     let elements = sofi::html::Elements::new(&path)
-        .only(select.only.iter().cloned())
-        .except(select.except.iter().cloned());
-    let elements = select.types.iter().fold(elements, sofi::Elements::types);
+        .only(selection.only.iter().cloned())
+        .except(selection.except.iter().cloned());
+    let elements = selection.types.iter().fold(elements, sofi::Elements::types);
     let elements =
         cache.into_iter().fold(elements, |elements, cache| elements.cache(cache.clone()));
     let empties = |error: &sofi::Error| {
@@ -104,7 +105,7 @@ fn generated(
     };
     elements.generate().map(Some).or_else(|errors| {
         let errors: Vec<sofi::Error> = errors.into_iter().collect();
-        let reasons = errors.iter().map(chained).collect();
+        let reasons = errors.iter().map(error_chain).collect();
         errors
             .iter()
             .all(empties)
@@ -115,19 +116,19 @@ fn generated(
 
 /// What the generator said of the manifest `manifest`: no element, or each
 /// of its errors.
-fn refused(manifest: &Manifest, errors: sofi::Errors) -> elements::Error {
+fn manifest_error(manifest: &Manifest, errors: sofi::Errors) -> elements::Error {
     let errors: Vec<sofi::Error> = errors.into_iter().collect();
     if errors.iter().all(|error| matches!(error, sofi::Error::NoElements { .. })) {
         return elements::Error::NoElements { manifest: manifest.clone() };
     }
     elements::Error::Generator {
         manifest: manifest.clone(),
-        reasons: errors.iter().map(chained).collect(),
+        reasons: errors.iter().map(error_chain).collect(),
     }
 }
 
 /// The text of `error` and of each error under it, as `a: b: c`.
-fn chained(error: &sofi::Error) -> String {
+fn error_chain(error: &sofi::Error) -> String {
     let error: &dyn std::error::Error = error;
     std::iter::successors(Some(error), |error| error.source())
         .map(ToString::to_string)
@@ -135,25 +136,25 @@ fn chained(error: &sofi::Error) -> String {
         .join(": ")
 }
 
-/// The mistakes in the sources of `check`, under the tags the generator
-/// emits for its manifest.
-pub(crate) fn linted(check: &Check) -> Result<Vec<FileMarkupError>, elements::Error> {
-    let elements = sofi::html::Elements::new(&check.manifest).rename(check.rename.iter().cloned());
-    let generated = check
+/// Finds mistakes in each markup source under the tags the generator emits for the manifest.
+pub(crate) fn lint_markup(request: &LintRequest) -> Result<Vec<FileFinding>, elements::Error> {
+    let elements =
+        sofi::html::Elements::new(&request.manifest).rename(request.rename.iter().cloned());
+    let generated = request
         .types
         .iter()
         .fold(elements, sofi::Elements::types)
         .generate()
-        .map_err(|errors| refused(&Manifest::File(check.manifest.clone()), errors))?;
+        .map_err(|errors| manifest_error(&Manifest::File(request.manifest.clone()), errors))?;
     let linter = sofi::__private::Linter::new(&generated);
-    Ok(check
+    Ok(request
         .sources
         .iter()
         .flat_map(|source| {
             linter
                 .check(&source.text, source.syntax)
                 .into_iter()
-                .map(|error| FileMarkupError { file: source.path.clone(), error })
+                .map(|finding| FileFinding { file: source.path.clone(), finding })
         })
         .collect())
 }
@@ -172,45 +173,46 @@ pub(crate) fn in_cache(cache: Option<&Cache>, integrity: &Integrity) -> InCache 
 /// the `customElements` of its package.json.
 pub(crate) fn fetch(
     cache: Option<&Cache>,
-    package: &wanted::Package,
-) -> Result<wanted::Unpacked, wanted::Error> {
-    let (dir, fresh) = placed(cache.ok_or(wanted::Error::NoCache)?, package)?;
-    let elements = std::fs::read_to_string(dir.path().join("package.json"))
+    package: &fetch::Package,
+) -> Result<fetch::FetchOutcome, fetch::Error> {
+    let (dir, status) = cache_package(cache.ok_or(fetch::Error::NoCache)?, package)?;
+    let manifest_path = std::fs::read_to_string(dir.path().join("package.json"))
         .ok()
         .and_then(|json| serde_json::from_str::<PackageJson>(&json).ok())
-        .and_then(|manifest| manifest.custom_elements);
-    let kind = elements.map(|_| wanted::Kind::Library).unwrap_or(wanted::Kind::Script);
-    Ok(wanted::Unpacked { fresh, kind })
+        .and_then(|package_json| package_json.custom_elements);
+    let kind =
+        manifest_path.map(|_| fetch::PackageKind::Library).unwrap_or(fetch::PackageKind::Script);
+    Ok(fetch::FetchOutcome { status, kind })
 }
 
 /// `package` could not be put into the cache because of `source`.
-fn failure(package: &wanted::Package, source: RegistryError) -> wanted::Error {
-    wanted::Error::Download { id: package.id.clone(), source }
+fn download_error(package: &fetch::Package, source: RegistryError) -> fetch::Error {
+    fetch::Error::Download { id: package.id.clone(), source }
 }
 
 /// `package` did not unpack into `path` of the cache: the world said `kind`;
 /// a stream that is not gzip or tar, or ends early, is the archive's fault,
 /// anything else the cache's.
-fn unstored(package: &wanted::Package, path: &Path, error: &io::Error) -> wanted::Error {
+fn unpack_error(package: &fetch::Package, path: &Path, error: &io::Error) -> fetch::Error {
     let (kind, cause) = (error.kind(), Cause::from(error));
     let unreadable =
         matches!(kind, ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof);
     // A one-field tuple: `match_bool` refuses a `bool` match, and `if` is a nested block.
     match (unreadable,) {
         (true,) => {
-            failure(package, RegistryError::Archive { name: package.id.name.clone(), cause })
+            download_error(package, RegistryError::Archive { name: package.id.name.clone(), cause })
         }
-        (false,) => wanted::Error::Store { path: path.to_path_buf(), cause },
+        (false,) => fetch::Error::Store { path: path.to_path_buf(), cause },
     }
 }
 
 /// Where the tarball of `package` is served: the registry says.
-fn target(package: &wanted::Package) -> Result<TarballUrl, wanted::Error> {
+fn resolve_tarball_url(package: &fetch::Package) -> Result<TarballUrl, fetch::Error> {
     let registry = &package.registry.url;
-    let text =
-        packument_text(&package.id.name, &package.registry).map_err(|e| failure(package, e))?;
-    let packument: Parsed = text.parse().map_err(|_| {
-        failure(
+    let text = packument_text(&package.id.name, &package.registry)
+        .map_err(|e| download_error(package, e))?;
+    let packument: Packument = text.parse().map_err(|_| {
+        download_error(
             package,
             RegistryError::NotPackument {
                 name: package.id.name.clone(),
@@ -220,7 +222,7 @@ fn target(package: &wanted::Package) -> Result<TarballUrl, wanted::Error> {
     })?;
     packument.releases.get(&package.id.version).map(|release| release.tarball.clone()).ok_or_else(
         || {
-            failure(
+            download_error(
                 package,
                 RegistryError::NoVersion { id: package.id.clone(), registry: registry.clone() },
             )
@@ -230,24 +232,24 @@ fn target(package: &wanted::Package) -> Result<TarballUrl, wanted::Error> {
 
 /// `package` in `cache` and its directory: left alone when it is there under
 /// its digest, else downloaded, which only a tarball with that digest is.
-fn placed(
+fn cache_package(
     cache: &Cache,
-    package: &wanted::Package,
-) -> Result<(PackageDir, wanted::Fresh), wanted::Error> {
+    package: &fetch::Package,
+) -> Result<(PackageDir, fetch::FetchStatus), fetch::Error> {
     let integrity = &package.integrity;
     // The digest is known, so a cached package needs no registry.
     let dir = cache.package(integrity);
     if dir.exists() {
-        return Ok((dir, wanted::Fresh::Cached));
+        return Ok((dir, fetch::FetchStatus::Cached));
     }
-    let tarball = target(package)?;
-    let bytes = tarball_bytes(package, &tarball).map_err(|e| failure(package, e))?;
+    let tarball = resolve_tarball_url(package)?;
+    let bytes = download_tarball(package, &tarball).map_err(|e| download_error(package, e))?;
     matches_integrity(&bytes, integrity)
         .then_some(())
-        .ok_or_else(|| failure(package, RegistryError::Mismatch))?;
+        .ok_or_else(|| download_error(package, RegistryError::Mismatch))?;
     sofi::__private::store_package(&dir, |into| unpack(&bytes, into, MAX_UNPACKED, MAX_ENTRIES))
-        .map_err(|error| unstored(package, dir.path(), &error))?;
-    Ok((dir, wanted::Fresh::Downloaded))
+        .map_err(|error| unpack_error(package, dir.path(), &error))?;
+    Ok((dir, fetch::FetchStatus::Downloaded))
 }
 
 /// The registry did not answer `name`, for `kind`.
@@ -262,7 +264,7 @@ fn no_answer(name: &PackageName, registry: &Registry, kind: ErrorKind) -> Regist
 /// `request` with the registry's token and a limit of `seconds` for the whole call;
 /// a status of 400 or more is an answer, not an error. A request to an https
 /// URL stays on https through every redirect.
-fn timed<B>(
+fn configure_request<B>(
     request: ureq::RequestBuilder<B>,
     token: Option<&Bearer>,
     seconds: u64,
@@ -282,7 +284,7 @@ fn timed<B>(
 
 /// The body of a successful answer; a missing `name` is `not_found`, which the
 /// three requests word each their own way.
-fn answered(
+fn response_body(
     sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     name: &PackageName,
     registry: &Registry,
@@ -302,13 +304,13 @@ fn answered(
 /// The tarball at `tarball` of `package`; it gets the `.npmrc` token whose key
 /// is the longest prefix of its URL, so no host without a key sees a token.
 /// A redirect goes without the token: ureq drops `Authorization` when it follows one.
-fn tarball_bytes(
-    package: &wanted::Package,
+fn download_tarball(
+    package: &fetch::Package,
     tarball: &TarballUrl,
 ) -> Result<Vec<u8>, RegistryError> {
     let (name, registry) = (&package.id.name, &package.registry);
-    answered(
-        timed(ureq::get(tarball.as_str()), registry.tarball_token(tarball), 300).call(),
+    response_body(
+        configure_request(ureq::get(tarball.as_str()), registry.tarball_token(tarball), 300).call(),
         name,
         registry,
         no_answer(name, registry, ErrorKind::NotFound),
@@ -327,9 +329,60 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     sofi::__private::replace_file(&target, bytes)
 }
 
+/// Stages a config edit beside its target and publishes it only against the original read.
+pub(crate) fn replace_config(original: &File, bytes: &[u8]) -> Result<bool, FileError> {
+    use std::io::Write as _;
+
+    let (path, expected) = match original {
+        File::Found { path, bytes: held, .. } => (path, Some(held.as_slice())),
+        File::Missing { path } => (path, None),
+    };
+    let changed = || FileError::ConfigChanged { path: path.clone() };
+    let failed =
+        |error: io::Error| FileError::Write { path: path.clone(), cause: Cause::from(&error) };
+    let conflict = |error: io::Error, kind| {
+        (error.kind() == kind).then(changed).unwrap_or_else(|| failed(error))
+    };
+    if expected == Some(bytes) {
+        return (read_file(path)? == *original).then_some(false).ok_or_else(changed);
+    }
+
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+    let parent =
+        target.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(failed)?;
+    let lock = target.with_added_extension("sofi-lock");
+    // All Sofi writers use the same staging name, including writers through symlinks.
+    let staged = tempfile::Builder::new()
+        .prefix(lock.file_name().unwrap_or_default())
+        .rand_bytes(0)
+        .make_in(parent, |lock| std::fs::File::create_new(lock))
+        .map_err(|error| match error {
+            held if held.kind() == ErrorKind::AlreadyExists => FileError::ConfigLocked { lock },
+            other => failed(other),
+        })?;
+    if expected.is_some() {
+        let metadata =
+            std::fs::metadata(&target).map_err(|error| conflict(error, ErrorKind::NotFound))?;
+        staged.as_file().set_permissions(metadata.permissions()).map_err(failed)?;
+    }
+    staged.as_file().write_all(bytes).and_then(|()| staged.as_file().sync_all()).map_err(failed)?;
+    if expected.is_some() && read_file(path)? != *original {
+        return Err(changed());
+    }
+    if expected.is_some() {
+        staged.persist(target).map_err(|error| failed(error.error))?;
+    } else {
+        staged
+            .persist_noclobber(target)
+            .map_err(|error| conflict(error.error, ErrorKind::AlreadyExists))?;
+    }
+    Ok(true)
+}
+
 /// The file at `path` as the plan asks for it; a missing file is an answer,
 /// not an error.
-pub(crate) fn found(path: &Path) -> Result<File, FileError> {
+pub(crate) fn read_file(path: &Path) -> Result<File, FileError> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(File::Found { path: path.to_owned(), bytes, mode: mode_of(path) }),
         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -369,7 +422,7 @@ pub(crate) const fn chmod(_: &Path, _: u32) -> io::Result<()> {
 const SKIPPED: &[&str] = &["node_modules", "test", "tests", "docs", "__tests__"];
 
 /// Lists package files, including explicitly selected bundles in test or documentation folders.
-pub(crate) fn listed(
+pub(crate) fn list_package_files(
     dir: &Path,
     out: Option<&Path>,
     selected: Option<&[PathBuf]>,
@@ -390,21 +443,21 @@ fn relative(dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     files.iter().filter_map(|file| file.strip_prefix(dir).ok()).map(Path::to_path_buf).collect()
 }
 
-/// Lists every published file under `dir`, including hidden files and source-excluded names.
-pub(crate) fn published(dir: &Path, out: &Path) -> Result<Vec<PathBuf>, FileError> {
-    if published_dir_exists(dir, out)? {
-        walk(dir, published_entry).map(|files| relative(dir, &files))
+/// Lists every file in the vendor output under `dir`, including hidden files and source-excluded names.
+pub(crate) fn list_vendored_files(dir: &Path, out: &Path) -> Result<Vec<PathBuf>, FileError> {
+    if vendor_dir_exists(dir, out)? {
+        walk(dir, vendored_entry_files).map(|files| relative(dir, &files))
     } else {
         Ok(Vec::new())
     }
 }
 
 /// Checks the output path from its root down so even a dangling scope link is reported.
-fn published_dir_exists(dir: &Path, out: &Path) -> Result<bool, FileError> {
+fn vendor_dir_exists(dir: &Path, out: &Path) -> Result<bool, FileError> {
     if dir != out
         && let Some(parent) =
             dir.parent().filter(|p| !p.as_os_str().is_empty() && p.starts_with(out))
-        && !published_dir_exists(parent, out)?
+        && !vendor_dir_exists(parent, out)?
     {
         return Ok(false);
     }
@@ -419,13 +472,13 @@ fn published_dir_exists(dir: &Path, out: &Path) -> Result<bool, FileError> {
     }
 }
 
-fn published_entry(entry: &std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError> {
+fn vendored_entry_files(entry: &std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError> {
     let path = entry.path();
     let kind = entry
         .file_type()
         .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) })?;
     if kind.is_dir() {
-        walk(&path, published_entry)
+        walk(&path, vendored_entry_files)
     } else if kind.is_file() {
         Ok(vec![path])
     } else if kind.is_symlink() {
@@ -510,11 +563,12 @@ pub(crate) fn packument_text(
     name: &PackageName,
     registry: &Registry,
 ) -> Result<String, RegistryError> {
-    let request = ureq::get(registry.url.packument(name).as_str()).header("Accept", ACCEPT);
+    let request =
+        ureq::get(registry.url.packument_url(name).as_str()).header("Accept", PACKUMENT_ACCEPT);
     let missing = RegistryError::NotFound { name: name.clone(), registry: registry.url.clone() };
-    answered(timed(request, registry.token(), 60).call(), name, registry, missing)?
+    response_body(configure_request(request, registry.token(), 60).call(), name, registry, missing)?
         .with_config()
-        .limit(MAX_PACKUMENT)
+        .limit(MAX_REGISTRY_JSON)
         .read_to_string()
         .map_err(|error| no_answer(name, registry, kind_of(&error)))
 }
@@ -523,13 +577,13 @@ pub(crate) fn packument_text(
 /// as `id title`: npm's bulk advisory endpoint, asked for this release alone.
 pub(crate) fn advisory_text(id: &PackageId, registry: &Registry) -> Result<String, RegistryError> {
     let PackageId { name, version } = id;
-    let asked = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
+    let request_body = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
     let url = format!("{}/-/npm/v1/security/advisories/bulk", registry.url.as_str());
     let request = ureq::post(&url).header("Content-Type", "application/json");
-    let sent = timed(request, registry.token(), 60).send(asked.as_str());
-    answered(sent, name, registry, no_answer(name, registry, ErrorKind::NotFound))?
+    let sent = configure_request(request, registry.token(), 60).send(request_body.as_str());
+    response_body(sent, name, registry, no_answer(name, registry, ErrorKind::NotFound))?
         .with_config()
-        .limit(MAX_PACKUMENT)
+        .limit(MAX_REGISTRY_JSON)
         .read_to_string()
         .map_err(|error| no_answer(name, registry, kind_of(&error)))
         .and_then(|body| {
@@ -632,6 +686,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_writers_that_read_a_missing_config_preserve_the_first_creation() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().join("sofi.toml");
+        let missing = read_file(&path).unwrap();
+
+        assert_eq!(replace_config(&missing, b"# first\n"), Ok(true));
+        assert_eq!(
+            replace_config(&missing, b"# second\n"),
+            Err(FileError::ConfigChanged { path: path.clone() })
+        );
+        assert_eq!(std::fs::read(path).unwrap(), b"# first\n");
+    }
+
+    #[test]
     fn bundle_listing_enters_only_selected_documentation_and_test_paths() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -643,14 +711,14 @@ mod tests {
         std::fs::write(dir.join(&bundle), []).unwrap();
         std::fs::write(dir.join(&map), []).unwrap();
         std::fs::write(dir.join(&nested), []).unwrap();
-        assert_eq!(listed(dir, None, None).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(list_package_files(dir, None, None).unwrap(), Vec::<PathBuf>::new());
         assert_eq!(
-            listed(dir, None, Some(&[bundle.clone(), nested])).unwrap(),
+            list_package_files(dir, None, Some(&[bundle.clone(), nested])).unwrap(),
             core::slice::from_ref(&bundle)
         );
         let selected = [bundle, map];
         let found: std::collections::BTreeSet<_> =
-            listed(dir, None, Some(&selected)).unwrap().into_iter().collect();
+            list_package_files(dir, None, Some(&selected)).unwrap().into_iter().collect();
         assert_eq!(found, selected.into_iter().collect());
     }
 
@@ -665,26 +733,26 @@ mod tests {
         std::os::unix::fs::symlink(outside.path().join(&bundle), dir.join(&bundle)).unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.join("docs")).unwrap();
         let selected = [bundle.clone(), Path::new("docs").join(&bundle)];
-        assert_eq!(listed(dir, None, Some(&selected)).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(list_package_files(dir, None, Some(&selected)).unwrap(), Vec::<PathBuf>::new());
         assert_eq!(
-            listed(&dir.join("docs"), None, Some(&[bundle])).unwrap(),
+            list_package_files(&dir.join("docs"), None, Some(&[bundle])).unwrap(),
             Vec::<PathBuf>::new()
         );
     }
 
     #[test]
-    fn published_lists_hidden_files_and_source_exclusions_relative_to_the_package() {
+    fn vendored_listing_includes_hidden_files_and_source_exclusions_relative_to_the_package() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("pkg@1");
-        assert_eq!(published(&dir, temp.path()).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(list_vendored_files(&dir, temp.path()).unwrap(), Vec::<PathBuf>::new());
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         std::fs::write(dir.join("docs/.stale"), []).unwrap();
-        assert_eq!(published(&dir, temp.path()).unwrap(), [PathBuf::from("docs/.stale")]);
+        assert_eq!(list_vendored_files(&dir, temp.path()).unwrap(), [PathBuf::from("docs/.stale")]);
     }
 
     #[cfg(unix)]
     #[test]
-    fn published_preserves_the_read_error_of_an_inaccessible_directory() {
+    fn vendored_listing_preserves_the_read_error_of_an_inaccessible_directory() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("private");
         std::fs::create_dir(&path).unwrap();
@@ -693,7 +761,7 @@ mod tests {
         let expected = std::fs::read_dir(&path)
             .map(|_| Vec::new())
             .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) });
-        let files = published(temp.path(), temp.path());
+        let files = list_vendored_files(temp.path(), temp.path());
         chmod(&path, 0o700).unwrap();
         assert_eq!(files, expected);
     }
@@ -704,33 +772,36 @@ mod tests {
     #[case::scope("vendor/@scope")]
     #[case::package("vendor/@scope/pkg@1")]
     #[case::nested("vendor/@scope/pkg@1/sub")]
-    fn published_refuses_a_directory_link(#[case] link: &str) {
+    fn vendored_listing_refuses_a_directory_link(#[case] link: &str) {
         let temp = tempfile::tempdir().unwrap();
         let link = temp.path().join(link);
         let outside = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
         let out = temp.path().join("vendor");
-        assert_eq!(published(&out.join("@scope/pkg@1"), &out), Err(FileError::Symlink { link }));
+        assert_eq!(
+            list_vendored_files(&out.join("@scope/pkg@1"), &out),
+            Err(FileError::Symlink { link })
+        );
     }
 
     #[cfg(unix)]
     #[test]
-    fn published_refuses_a_dangling_link() {
+    fn vendored_listing_refuses_a_dangling_link() {
         let temp = tempfile::tempdir().unwrap();
         let link = temp.path().join("bundle.min.js");
         std::os::unix::fs::symlink("missing", &link).unwrap();
-        assert_eq!(published(temp.path(), temp.path()), Err(FileError::Symlink { link }));
+        assert_eq!(list_vendored_files(temp.path(), temp.path()), Err(FileError::Symlink { link }));
     }
 
     #[cfg(unix)]
     #[test]
-    fn published_refuses_a_socket() {
+    fn vendored_listing_refuses_a_socket() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("socket");
         let _socket = std::os::unix::net::UnixDatagram::bind(&path).unwrap();
         assert_eq!(
-            published(temp.path(), temp.path()),
+            list_vendored_files(temp.path(), temp.path()),
             Err(FileError::Read { path, cause: ErrorKind::InvalidData.into() })
         );
     }
@@ -774,19 +845,20 @@ mod tests {
 
     #[test]
     fn each_tag_a_rename_breaks_is_its_own_reason() {
-        let check = Check {
+        let request = LintRequest {
             manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../tests/fixtures/diff-old.json"),
             types: None,
             rename: vec!["x-*=*".parse().unwrap()],
             sources: Vec::new(),
         };
-        let said = linted(&check).err().ok_or("the rename was accepted").unwrap().to_string();
+        let message =
+            lint_markup(&request).err().ok_or("the rename was accepted").unwrap().to_string();
         assert!(
-            said.ends_with(
+            message.ends_with(
                 r#": renaming <x-button> with "x-*" = "*" gives "button", which is not a custom element name; renaming <x-old> with "x-*" = "*" gives "old", which is not a custom element name"#
             ),
-            "{said}"
+            "{message}"
         );
     }
 
@@ -845,14 +917,17 @@ mod tests {
     }
 
     /// A tar entry: its path as written, its symlink target, its contents.
-    type Raw<'a> = (&'a str, Option<&'a Path>, &'a [u8]);
+    type TarEntryFixture<'a> = (&'a str, Option<&'a Path>, &'a [u8]);
 
-    type Tgz = tar::Builder<flate2::write::GzEncoder<Vec<u8>>>;
+    type TarballBuilder = tar::Builder<flate2::write::GzEncoder<Vec<u8>>>;
 
     /// `header` for `path` as written, which `tar::Header::set_path` would
     /// refuse for a `..`: a symlink to `link` when given, else a file of `data`.
     // `mut` because tar's setters take `&mut self`.
-    fn raw_header(mut header: tar::Header, (path, link, data): Raw<'_>) -> io::Result<tar::Header> {
+    fn raw_header(
+        mut header: tar::Header,
+        (path, link, data): TarEntryFixture<'_>,
+    ) -> io::Result<tar::Header> {
         header.as_old_mut().name.iter_mut().zip(path.bytes()).for_each(|(slot, byte)| *slot = byte);
         header.set_size(u64::try_from(data.len()).map_err(io::Error::other)?);
         header.set_mode(0o644);
@@ -866,31 +941,38 @@ mod tests {
 
     /// `builder` with the entry `raw` appended.
     // `mut` because tar's `append` takes `&mut self`.
-    fn appended(builder: Tgz, raw: Raw<'_>) -> io::Result<Tgz> {
+    fn append_entry(
+        builder: TarballBuilder,
+        raw: TarEntryFixture<'_>,
+    ) -> io::Result<TarballBuilder> {
         let header = raw_header(tar::Header::new_gnu(), raw)?;
-        appended_header(builder, &header, raw.2)
+        append_header(builder, &header, raw.2)
     }
 
     /// `builder` with the entry of `header` and `data` appended.
     // `mut` because tar's `append` takes `&mut self`.
-    fn appended_header(mut builder: Tgz, header: &tar::Header, data: &[u8]) -> io::Result<Tgz> {
+    fn append_header(
+        mut builder: TarballBuilder,
+        header: &tar::Header,
+        data: &[u8],
+    ) -> io::Result<TarballBuilder> {
         builder.append(header, data).map(|()| builder)
     }
 
     /// `header` with the permission bits `mode`.
     // `mut` because tar's setters take `&mut self`.
-    fn moded(mut header: tar::Header, mode: u32) -> tar::Header {
+    fn with_mode(mut header: tar::Header, mode: u32) -> tar::Header {
         header.set_mode(mode);
         header.set_cksum();
         header
     }
 
     /// A `.tgz` of `entries`.
-    fn tarball(entries: &[Raw<'_>]) -> io::Result<Vec<u8>> {
+    fn tarball(entries: &[TarEntryFixture<'_>]) -> io::Result<Vec<u8>> {
         let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         entries
             .iter()
-            .try_fold(tar::Builder::new(gzip), |builder, &raw| appended(builder, raw))?
+            .try_fold(tar::Builder::new(gzip), |builder, &raw| append_entry(builder, raw))?
             .into_inner()?
             .finish()
     }
@@ -947,8 +1029,8 @@ mod tests {
         let error = unpack(&bytes, &tmp.path().join("many@1.0.0"), MAX_UNPACKED, 2).unwrap_err();
 
         assert!(matches!(
-            unstored(&package, tmp.path(), &error),
-            wanted::Error::Download { source: RegistryError::Archive { .. }, .. }
+            unpack_error(&package, tmp.path(), &error),
+            fetch::Error::Download { source: RegistryError::Archive { .. }, .. }
         ));
     }
 
@@ -978,7 +1060,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let header = raw_header(tar::Header::new_gnu(), ("package/a.js", None, b"x")).unwrap();
         let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        let bytes = appended_header(tar::Builder::new(gzip), &moded(header, entry), b"x")
+        let bytes = append_header(tar::Builder::new(gzip), &with_mode(header, entry), b"x")
             .unwrap()
             .into_inner()
             .unwrap()
@@ -993,9 +1075,9 @@ mod tests {
     }
 
     /// `registry=…` and `tokens` of an `.npmrc` for the package `tiny`.
-    fn tiny(npmrc: &str) -> wanted::Package {
+    fn tiny(npmrc: &str) -> fetch::Package {
         let name = "tiny".parse::<PackageName>().unwrap();
-        wanted::Package {
+        fetch::Package {
             registry: Registries::read(&Text::new(npmrc.to_owned())).unwrap().of(&name),
             id: PackageId { name, version: "1.0.0".parse().unwrap() },
             integrity: TINY_INTEGRITY.parse().unwrap(),
@@ -1012,16 +1094,16 @@ mod tests {
 
     /// A server on a free port that answers its first request with `answer` and
     /// sends that request's head to the receiver.
-    fn answering_once(answer: String) -> io::Result<(u16, mpsc::Receiver<String>)> {
+    fn serve_once(answer: String) -> io::Result<(u16, mpsc::Receiver<String>)> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         let (sent, head) = mpsc::channel();
-        std::thread::spawn(move || drop(answered_head(&listener, &answer, &sent)));
+        std::thread::spawn(move || drop(record_request_and_reply(&listener, &answer, &sent)));
         Ok((port, head))
     }
 
     /// Sends the head of the first request to `listener` to `sent`, lower-cased, and writes `answer`.
-    fn answered_head(
+    fn record_request_and_reply(
         listener: &TcpListener,
         answer: &str,
         sent: &mpsc::Sender<String>,
@@ -1039,7 +1121,7 @@ mod tests {
     #[test]
     fn a_tarball_goes_with_the_token_of_the_key_that_prefixes_its_url() {
         // given a registry at one path and a token key at another path of the same host
-        let (port, head) = answering_once(OK.to_owned()).unwrap();
+        let (port, head) = serve_once(OK.to_owned()).unwrap();
         let package = tiny(&format!(
             "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/projects/42/:_authToken=project\n"
         ));
@@ -1048,7 +1130,7 @@ mod tests {
                 .unwrap();
 
         // when the tarball is downloaded
-        let bytes = tarball_bytes(&package, &url).unwrap();
+        let bytes = download_tarball(&package, &url).unwrap();
 
         // then the server got the project token
         assert_eq!(bytes, b"ok");
@@ -1058,9 +1140,9 @@ mod tests {
     #[test]
     fn a_redirect_to_another_host_does_not_carry_the_token() {
         // given a registry with a token that redirects its tarball to another server
-        let (other, seen_by_other) = answering_once(OK.to_owned()).unwrap();
+        let (other, seen_by_other) = serve_once(OK.to_owned()).unwrap();
         let (own, seen_by_own) =
-            answering_once(redirect(&format!("http://127.0.0.1:{other}/tiny.tgz"))).unwrap();
+            serve_once(redirect(&format!("http://127.0.0.1:{other}/tiny.tgz"))).unwrap();
         let package = tiny(&format!(
             "registry=http://127.0.0.1:{own}\n//127.0.0.1:{own}/:_authToken=s3cret\n"
         ));
@@ -1068,7 +1150,7 @@ mod tests {
             TarballUrl::try_from(format!("http://127.0.0.1:{own}/tiny.tgz").as_str()).unwrap();
 
         // when the tarball is downloaded
-        let bytes = tarball_bytes(&package, &url).unwrap();
+        let bytes = download_tarball(&package, &url).unwrap();
 
         // then the registry got the token and the other server did not
         assert_eq!(bytes, b"ok");
@@ -1096,10 +1178,10 @@ mod tests {
     #[case::disk_full(ErrorKind::StorageFull, &["cannot write /cache/tiny", "no storage space"])]
     fn an_unpack_failure_names_the_archive_or_the_cache_path(
         #[case] kind: ErrorKind,
-        #[case] said: &[&str],
+        #[case] messages: &[&str],
     ) {
-        let error = unstored(&tiny(""), Path::new("/cache/tiny"), &io::Error::from(kind));
-        assert_eq!(chain(&error)[..2], *said);
+        let error = unpack_error(&tiny(""), Path::new("/cache/tiny"), &io::Error::from(kind));
+        assert_eq!(chain(&error)[..2], *messages);
     }
 
     #[test]
@@ -1115,8 +1197,8 @@ mod tests {
 
         // then the failure is the archive's, not the cache's
         assert!(matches!(
-            unstored(&package, dir.path(), &error),
-            wanted::Error::Download { source: RegistryError::Archive { .. }, .. }
+            unpack_error(&package, dir.path(), &error),
+            fetch::Error::Download { source: RegistryError::Archive { .. }, .. }
         ));
     }
 }

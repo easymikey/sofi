@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     command::{Command, add},
-    config::SofiTomlMut,
+    config::ConfigDocument,
     error,
     file::{self, Paths},
     package_name::PackageName,
     plan::{Plan, Project, answer::Read},
     range::Version,
     report::{Format, IntoReport, Report},
-    resolve::Preferences,
+    resolve::PreferredVersions,
 };
 
 /// Lists the pinned versions of the config.
@@ -28,10 +28,10 @@ pub struct Pins {
 impl Command for Pins {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //            pure:   the flags
-            .read() //                 effect: sofi.toml
-            .try_map(Pinned::of) //    pure:   text -> Pinned
-            .report() //               pure:   Pinned -> Report
+            .ready(self) //             pure:   the flags
+            .read() //                  effect: sofi.toml
+            .try_map(PinListing::of) // pure:   text -> PinListing
+            .report() //                pure:   PinListing -> Report
     }
 
     fn format(&self) -> Format {
@@ -52,24 +52,24 @@ impl Paths for Pins {
 /// The pins of a config, in the order of their names.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Pinned {
-    pins: Preferences,
+struct PinListing {
+    versions: PreferredVersions,
 }
 
-impl Pinned {
+impl PinListing {
     /// The config file read: its pins, and nothing else of it.
     fn of(read: Read<Pins>) -> Result<Self, error::Error> {
         let (Pins { config, .. }, files) = read.into_parts();
         let missing = || file::Error::Missing { path: config };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
-        let doc = SofiTomlMut::parse(&path, &text).map_err(add::whole_file)?;
-        let pins = doc.pins().versions();
-        Ok(Self { pins })
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
+        let versions = doc.pins().versions();
+        Ok(Self { versions })
     }
 }
 
 /// A line per pin; nothing is written.
-impl IntoReport for Pinned {
+impl IntoReport for PinListing {
     fn report(self, format: Format) -> Report {
         let line = |(name, version): (PackageName, Version)| match format {
             Format::Text => format!("{name} {version}"),
@@ -80,7 +80,7 @@ impl IntoReport for Pinned {
             })
             .to_string(),
         };
-        Report { lines: self.pins.into_iter().map(line).collect(), ..Report::default() }
+        Report { lines: self.versions.into_iter().map(line).collect(), ..Report::default() }
     }
 }
 
@@ -89,7 +89,7 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        cli::{failed, reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Request, Responses},
         file::File,
@@ -125,7 +125,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_and_nothing_else() {
         let round = run(pins(Format::Text), &Responses::default(), Verbosity::Verbose);
-        assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 1)));
+        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 1)));
     }
 
     #[rstest]
@@ -144,7 +144,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] config: &str,
         #[case] lines: &[&str],
     ) -> Fallible {
-        let report = reported(run(pins(format), &found(config), Verbosity::Normal));
+        let report = round_report(run(pins(format), &found(config), Verbosity::Normal));
         let report = report.ok_or("not done")?;
         assert_eq!(
             (report.lines, report.files.is_empty(), report.status),
@@ -156,7 +156,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_config_that_is_not_there_fails() -> Fallible {
         let missing = responses(File::Missing { path: "sofi.toml".into() });
-        let error = failed(run(pins(Format::Text), &missing, Verbosity::Normal));
+        let error = round_error(run(pins(Format::Text), &missing, Verbosity::Normal));
         let error = error.ok_or("did not fail")?;
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());

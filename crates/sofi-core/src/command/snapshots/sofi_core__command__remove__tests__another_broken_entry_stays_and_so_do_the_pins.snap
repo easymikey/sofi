@@ -1,6 +1,6 @@
 ---
 source: crates/sofi-core/src/command/remove.rs
-expression: shown(&report)
+expression: report_snapshot(&report)
 ---
 warning: cannot prune the pins: sofi.toml: the entry kit cannot be used
 help: fix the entry, then run sofi update

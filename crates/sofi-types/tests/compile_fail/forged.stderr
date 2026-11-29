@@ -84,15 +84,15 @@ note: constructor is not visible here due to private fields
 error[E0423]: cannot initialize a tuple struct which contains private fields
   --> tests/compile_fail/forged.rs:33:5
    |
-33 |     Anonymous(String::new())
-   |     ^^^^^^^^^
+33 |     RedactedUrl(String::new())
+   |     ^^^^^^^^^^^
    |
-   = note: a struct named `Anonymous` exists in another namespace
+   = note: a struct named `RedactedUrl` exists in another namespace
 note: constructor is not visible here due to private fields
   --> src/registry_url.rs
    |
-   | pub struct Anonymous(String);
-   |                      ^^^^^^ private field
+   | pub struct RedactedUrl(String);
+   |                        ^^^^^^ private field
 
 error: cannot construct `sofi_types::integrity::Integrity` with struct literal syntax due to private fields
   --> tests/compile_fail/forged.rs:37:5

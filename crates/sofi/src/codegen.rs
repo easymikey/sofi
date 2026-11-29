@@ -31,19 +31,19 @@ use css::{StyleTypes, style};
 use docs::{allow_deprecated, deprecation, element_docs, prose_text, touches_deprecated};
 pub(crate) use docs::{code_text, docs};
 use element::{
-    Built, NamedElement, element, element_codes, event_struct, events, properties, property_struct,
-    struct_names,
+    ElementFields, NamedElement, element, element_codes, event_struct, events, properties,
+    property_struct, struct_names,
 };
 use enums::{other_variant, union_enum, variants};
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use files::idents;
-pub(crate) use files::{Gating, Link, Wiring, features, split_with};
+pub(crate) use files::{Gating, Link, ModuleLayout, split_with};
 use global_attributes::{Globals, RESERVED_METHODS, globals, globals_macro, write_globals};
 pub(crate) use idents::{Names, field_base, field_ident, slot_base};
 use idents::{TypeNames, pascal};
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
-pub(crate) use json::json_written;
-use json::{Alias, Emit, Json, Types, alias, js_number, some, typed, write, write_json_str};
+pub(crate) use json::json_write_statements;
+use json::{Alias, Json, JsonWriter, Types, alias, js_number, some, typed, write, write_json_str};
 pub(crate) use pretty::Bodies;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
@@ -52,7 +52,7 @@ pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
 /// printing flattens a macro body onto one line, so each file of the module
 /// gets its bodies after any split.
 #[derive(Debug)]
-pub(crate) struct Printed {
+pub(crate) struct ModuleSource {
     /// The module under its header.
     text: String,
     source: String,
@@ -64,7 +64,7 @@ pub(crate) struct Printed {
     parent_import_users: BTreeSet<String>,
 }
 
-impl Printed {
+impl ModuleSource {
     /// The one-file module.
     pub(crate) fn code(&self) -> String {
         self.render(self.text.clone())
@@ -91,16 +91,16 @@ pub(crate) enum PropertyStorage {
 
 /// The Rust type of a read-write JS property of `kind` and where it may live.
 #[must_use]
-pub(crate) fn property_type(kind: &AttributeKind) -> (TokenStream, PropertyStorage) {
+pub(crate) fn property_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) {
     match kind {
-        AttributeKind::String => (quote! { String }, PropertyStorage::Send),
-        AttributeKind::Number => (quote! { f64 }, PropertyStorage::Send),
-        AttributeKind::Boolean => (quote! { bool }, PropertyStorage::Send),
-        AttributeKind::JsOnly(text) => (js_only_type(text), PropertyStorage::JsOnly),
-        AttributeKind::Union(_)
-        | AttributeKind::Alias { .. }
-        | AttributeKind::Json(_)
-        | AttributeKind::Unknown(_) => (quote! { wasm_bindgen::JsValue }, PropertyStorage::JsOnly),
+        ValueKind::String => (quote! { String }, PropertyStorage::Send),
+        ValueKind::Number => (quote! { f64 }, PropertyStorage::Send),
+        ValueKind::Boolean => (quote! { bool }, PropertyStorage::Send),
+        ValueKind::JsOnly(text) => (js_only_type(text), PropertyStorage::JsOnly),
+        ValueKind::Union(_)
+        | ValueKind::Alias { .. }
+        | ValueKind::Json(_)
+        | ValueKind::Unknown(_) => (quote! { wasm_bindgen::JsValue }, PropertyStorage::JsOnly),
     }
 }
 
@@ -132,15 +132,15 @@ use crate::{
         Interop, ModuleCode, Setters,
     },
     model::{
-        Access, Attribute, AttributeKind, Detail, Element, Event, Field, JsonShape, Named,
-        Presence, Slot, UnionMember,
+        Access, Attribute, Detail, Element, Event, Field, JsonShape, Named, Presence, Slot,
+        UnionMember, ValueKind,
     },
 };
 
 /// Where a generated module comes from: the `source` its header names and the
 /// `imports` its scripts load.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Origin<'a> {
+pub(crate) struct ModuleOptions<'a> {
     /// What the header says the module is generated from.
     pub(crate) source: &'a str,
     /// The import map text the scripts load.
@@ -172,12 +172,12 @@ impl Setters {
 
 /// The Rust module for `elements`, with `backend` behind one vtable so this
 /// is compiled once and not per backend.
-pub(crate) fn file(
+pub(crate) fn generate_module(
     elements: &[Element],
     dependencies: &[&Element],
     backend: &dyn Erased,
-    Origin { source, imports, strip_prefix }: Origin<'_>,
-) -> Result<(Printed, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
+    ModuleOptions { source, imports, strip_prefix }: ModuleOptions<'_>,
+) -> Result<(ModuleSource, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
     let json = &mut Json::new(backend.interop());
     let property = elements
         .iter()
@@ -202,22 +202,22 @@ pub(crate) fn file(
     let html = html_name(elements, &content, &mut json.taken);
     let content = element_content(content, html.as_ref());
     let slotted = slot_types(elements, &mut json.taken, backend.setters());
-    let (enums, named) = attribute_enums(elements, &structs, json);
-    let named: Vec<TokenStream> = named.into_iter().flatten().flatten().collect();
-    let (items, built): (Vec<TokenStream>, Vec<Built>) = elements
+    let (enums, alias_items) = attribute_enums(elements, &structs, json);
+    let alias_items: Vec<TokenStream> = alias_items.into_iter().flatten().flatten().collect();
+    let (items, element_fields): (Vec<TokenStream>, Vec<ElementFields>) = elements
         .iter()
         .zip(&structs)
         .zip(&enums)
         .map(|((item, name), enums)| {
             let properties = property.as_ref().map(|property| properties(item, name, property));
             let style = style(item, name, &style_types, &mut json.taken);
-            let (code, built) = element(
+            let (code, element_fields) = element(
                 NamedElement { element: item, name, enums, slotted: slotted.as_ref() },
                 backend,
                 &content,
                 json,
             );
-            (quote! { #code #properties #style }, built)
+            (quote! { #code #properties #style }, element_fields)
         })
         .unzip();
     let events = all_events(elements, &structs, event.as_ref(), json);
@@ -228,8 +228,8 @@ pub(crate) fn file(
     let event = event.as_ref().map(event_struct);
     let slot_code = slotted.as_ref().map(slot_items);
     let style_structs = style_types.structs();
-    let fields = element::field_codes(elements, &built);
-    let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &built);
+    let fields = element::field_codes(elements, &element_fields);
+    let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &element_fields);
     let handles = client_ref::handles(&codes, json);
     let (renders, module, parent_import_users) = backend_items(&codes, tag.as_ref(), backend, json);
     let import_map = imports.map(scripts::import_map);
@@ -249,7 +249,7 @@ pub(crate) fn file(
         #slot_code
         #event
         #style_structs
-        #(#named)*
+        #(#alias_items)*
         #(#types)*
         #(#items)*
         #(#events)*
@@ -263,7 +263,7 @@ pub(crate) fn file(
     json.bodies.verify(&tokens)?;
     let file = allow_deprecated(syn::parse2(tokens).map_err(crate::error::emit)?);
     Ok((
-        Printed {
+        ModuleSource {
             text: prettyplease::unparse(&file),
             source: source.to_owned(),
             header_note: backend.header_note(),
@@ -320,16 +320,16 @@ fn attribute_enum(
     json: &mut Json,
 ) -> (Option<Ident>, Option<TokenStream>) {
     match &attribute.ty.kind {
-        AttributeKind::Union(_) => {
+        ValueKind::Union(_) => {
             (Some(json.taken.fresh(&format!("{name}{}", pascal(&attribute.name)))), None)
         }
-        AttributeKind::Alias { name: declared, members } => alias_enum(declared, members, json),
-        AttributeKind::String
-        | AttributeKind::Number
-        | AttributeKind::Boolean
-        | AttributeKind::Json(_)
-        | AttributeKind::JsOnly(_)
-        | AttributeKind::Unknown(_) => (None, None),
+        ValueKind::Alias { name: declared, members } => alias_enum(declared, members, json),
+        ValueKind::String
+        | ValueKind::Number
+        | ValueKind::Boolean
+        | ValueKind::Json(_)
+        | ValueKind::JsOnly(_)
+        | ValueKind::Unknown(_) => (None, None),
     }
 }
 
@@ -341,7 +341,7 @@ fn alias_enum(
 ) -> (Option<Ident>, Option<TokenStream>) {
     let (id, new) = alias(json, declared, &Alias::Members(members.to_vec()));
     let item = new.then(|| {
-        crate::claim(&mut json.emitted, id.to_string());
+        crate::claim(&mut json.emitted_enums, id.to_string());
         union_enum(&id, None, members, json)
     });
     (Some(id), item)
@@ -420,21 +420,25 @@ impl Helper {
 #[cfg(test)]
 mod tests {
     use super::{
-        Origin, UnionMember,
+        ModuleOptions, UnionMember,
         enums::variants,
-        file,
+        generate_module,
         idents::{field_base, pascal},
     };
 
     #[test]
     fn manifest_names_stay_on_the_header_line() {
-        let origin =
-            Origin { source: "café\r\nlabels\t2026.json", imports: None, strip_prefix: None };
-        let (printed, _, _) = file(&[], &[], &crate::Html, origin).unwrap();
-        let output = printed.code();
+        let module_options = ModuleOptions {
+            source: "café\r\nlabels\t2026.json",
+            imports: None,
+            strip_prefix: None,
+        };
+        let (module_source, _, _) =
+            generate_module(&[], &[], &crate::Html, module_options).unwrap();
+        let output = module_source.code();
         let (banner, code) = output.split_once("\n\n").unwrap();
         assert_eq!(banner, r"// Generated by sofi from café\r\nlabels\t2026.json. Do not edit.");
-        assert_eq!(code, printed.text);
+        assert_eq!(code, module_source.text);
     }
 
     #[test]

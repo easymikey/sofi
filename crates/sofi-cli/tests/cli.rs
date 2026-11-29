@@ -39,7 +39,7 @@ fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
 }
 
-fn sofi(args: &[&OsStr]) -> io::Result<Output> {
+fn generate(args: &[&OsStr]) -> io::Result<Output> {
     bin().arg("gen").args(args).arg("--cache").arg(fixture("cache")).output()
 }
 
@@ -48,8 +48,8 @@ fn has(object: &serde_json::Value, pointer: &str, expected: &str) -> bool {
     object.pointer(pointer).and_then(serde_json::Value::as_str) == Some(expected)
 }
 
-/// The stderr of `output`, one JSON object per line.
-fn json_lines(output: &Output) -> TestResult<Vec<serde_json::Value>> {
+/// The JSON records written to stdout.
+fn stdout_records(output: &Output) -> TestResult<Vec<serde_json::Value>> {
     Ok(stdout(output).lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
 }
 
@@ -67,7 +67,7 @@ fn fetch_in(dir: &Path) -> io::Result<Output> {
 /// the extra `args`.
 fn gen_config(dir: &Path, entries: &str, args: &[&OsStr]) -> io::Result<Output> {
     std::fs::write(dir.join("sofi.toml"), format!("[dependencies]\n{entries}"))?;
-    sofi(&[&["--config".as_ref(), dir.join("sofi.toml").as_os_str()], args].concat())
+    generate(&[&["--config".as_ref(), dir.join("sofi.toml").as_os_str()], args].concat())
 }
 
 const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
@@ -154,7 +154,7 @@ mod tests {
     /// `sofi gen` of `input` into `out` fails with the two lines `head input` and a cause.
     fn assert_fails_with(out: &Path, input: &Path, head: &str) {
         let output =
-            sofi(&["--manifest".as_ref(), input.as_os_str(), "-o".as_ref(), out.as_os_str()])
+            generate(&["--manifest".as_ref(), input.as_os_str(), "-o".as_ref(), out.as_os_str()])
                 .unwrap();
         assert!(!output.status.success());
         let text = stderr(&output);
@@ -166,7 +166,7 @@ mod tests {
 
     /// The JSON diagnostics `sofi gen` of `manifest` prints for `backend`, writing into `dir`.
     fn diagnostics_by(manifest: &Path, dir: &Path, backend: &str) -> Vec<serde_json::Value> {
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
@@ -178,7 +178,7 @@ mod tests {
         ])
         .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
-        json_lines(&output).unwrap()
+        stdout_records(&output).unwrap()
     }
 
     /// `sofi gen` of the button manifest into `out` for `backend`, and the file it wrote.
@@ -221,7 +221,7 @@ mod tests {
     fn several_manifests_write_one_file_each() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             fixture("named.json").as_os_str(),
@@ -238,7 +238,7 @@ mod tests {
     fn file_output_with_several_manifests_fails_with_its_cause() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             fixture("named.json").as_os_str(),
@@ -276,7 +276,7 @@ mod tests {
         let file = tmp.path().join("button.rs");
         let button = fixture("button.json");
         let base = ["--manifest".as_ref(), button.as_os_str(), "-o".as_ref(), file.as_os_str()];
-        let run = |extra: &[&OsStr]| sofi(&[base.as_slice(), extra].concat());
+        let run = |extra: &[&OsStr]| generate(&[base.as_slice(), extra].concat());
         let check = [OsStr::new("--check")];
         let missing = run(&check).unwrap();
         assert!(!missing.status.success());
@@ -319,7 +319,7 @@ mod tests {
         )
         .unwrap();
         copy_dir(&fixture("lion/dist-types"), &dir.join("dist-types")).unwrap();
-        let discovered = sofi(&[
+        let discovered = generate(&[
             "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
@@ -329,7 +329,7 @@ mod tests {
         .unwrap();
         assert!(discovered.status.success(), "{}", stderr(&discovered));
         let explicit = dir.join("explicit.rs");
-        let given = sofi(&[
+        let explicit_types = generate(&[
             "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
@@ -339,7 +339,7 @@ mod tests {
             "-q".as_ref(),
         ])
         .unwrap();
-        assert!(given.status.success(), "{}", stderr(&given));
+        assert!(explicit_types.status.success(), "{}", stderr(&explicit_types));
         assert_eq!(
             std::fs::read_to_string(dir.join("ui.rs")).unwrap(),
             std::fs::read_to_string(explicit).unwrap()
@@ -430,10 +430,10 @@ mod tests {
         )
         .unwrap();
         let output = fetch_in(tmp.path()).unwrap();
-        let said = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains("cannot use the entry kit of sofi.toml"), "{said}");
-        assert!(said.contains("names other, not kit"), "{said}");
+        let stderr = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("cannot use the entry kit of sofi.toml"), "{stderr}");
+        assert!(stderr.contains("names other, not kit"), "{stderr}");
     }
 
     #[test]
@@ -451,9 +451,13 @@ mod tests {
         ).unwrap();
         std::fs::write(dir.join("package.json"), "{ broken").unwrap();
         let out = dir.join("out");
-        let loud =
-            sofi(&["--manifest".as_ref(), manifest.as_os_str(), "-o".as_ref(), out.as_os_str()])
-                .unwrap();
+        let loud = generate(&[
+            "--manifest".as_ref(),
+            manifest.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ])
+        .unwrap();
         assert!(loud.status.success(), "{}", stderr(&loud));
         let lines: Vec<String> = stderr(&loud).lines().map(str::to_owned).collect();
         assert_eq!(lines.len(), 2, "{lines:?}");
@@ -465,7 +469,7 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines.iter().any(|line| line.contains("package.json")));
-        let json = sofi(&[
+        let json = generate(&[
             "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
@@ -474,7 +478,7 @@ mod tests {
             "json".as_ref(),
         ])
         .unwrap();
-        let objects = json_lines(&json).unwrap();
+        let objects = stdout_records(&json).unwrap();
         assert_eq!(objects.len(), 2, "{objects:?}");
         assert!(objects.iter().any(|object| has(object, "/kind", "warn")
             && has(object, "/diagnostic/kind", "duplicate_tag")
@@ -485,7 +489,7 @@ mod tests {
             "/diagnostic/kind",
             "invalid_package_json"
         ) && has(object, "/manifest", manifest_path)));
-        let quiet = sofi(&[
+        let quiet = generate(&[
             "--manifest".as_ref(),
             manifest.as_os_str(),
             "-o".as_ref(),
@@ -532,7 +536,7 @@ mod tests {
             dir.join("sofi.toml"),
             "[dependencies]\na = { path = \"a\", output = \"out/a.rs\" }\nb = { path = \"b\", output = \"out/b.rs\", backend = \"maud\" }\n",
         ).unwrap();
-        let output = sofi(&["--config".as_ref(), dir.join("sofi.toml").as_os_str()]).unwrap();
+        let output = generate(&["--config".as_ref(), dir.join("sofi.toml").as_os_str()]).unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(dir.join("out/a.rs").is_file());
         assert!(std::fs::read_to_string(dir.join("out/b.rs")).unwrap().contains("maud::Render"));
@@ -715,7 +719,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
         let (html, css) = (out.join("html.json"), out.join("css.json"));
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
@@ -742,7 +746,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
         let html = out.join("html.json");
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
@@ -800,10 +804,10 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
-        let said = stderr(&output);
-        assert!(said.contains("missing.json"), "{said}");
+        let stderr = stderr(&output);
+        assert!(stderr.contains("missing.json"), "{stderr}");
         let why = std::fs::read(fixture("missing.json")).err().map(|error| error.to_string());
-        assert!(why.is_some_and(|why| said.contains(&why)), "{said}");
+        assert!(why.is_some_and(|why| stderr.contains(&why)), "{stderr}");
     }
 
     #[test]
@@ -854,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn lint_json_lines_are_errors_with_a_kind() {
+    fn lint_json_identifies_markup_findings() {
         let page = fixture("lint/page.html");
         let output = bin()
             .arg("lint")
@@ -869,7 +873,7 @@ mod tests {
         let typo = lines
             .iter()
             .find(|line| line.pointer("/line") == Some(&serde_json::json!(13)))
-            .ok_or("no error on line 13")
+            .ok_or("no finding on line 13")
             .unwrap();
         assert_eq!(
             typo,
@@ -896,7 +900,7 @@ mod tests {
             "--layout".as_ref(),
             "modules".as_ref(),
         ];
-        let run = |extra: &[&OsStr]| sofi(&[base.as_slice(), extra].concat());
+        let run = |extra: &[&OsStr]| generate(&[base.as_slice(), extra].concat());
         let check = [OsStr::new("--check")];
         assert!(run(&[]).unwrap().status.success());
         std::fs::write(out.join("keep.rs"), "fn main() {}\n").unwrap();
@@ -919,7 +923,7 @@ mod tests {
     fn rename_flag_renames_tags_and_rules_do_not_stack() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("button.rs");
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
@@ -967,7 +971,7 @@ mod tests {
     #[test]
     fn a_rename_onto_another_tag_fails_naming_both_and_the_rule() {
         let tmp = tempfile::tempdir().unwrap();
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("dependent.json").as_os_str(),
             "-o".as_ref(),
@@ -988,7 +992,7 @@ mod tests {
     #[test]
     fn bad_flags_are_reported_together() {
         let tmp = tempfile::tempdir().unwrap();
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             fixture("named.json").as_os_str(),
@@ -1015,7 +1019,8 @@ mod tests {
             "[dependencies]\nshoelace = { path = \"shoelace\", output = \"out\", layout = \"modules\", only = [\"sl-*\"], except = [\"sl-icon\"], rename = [\"sl-*=acme-*\"], strip-prefix = \"sl-\" }\n",
         ).unwrap();
         let output =
-            sofi(&["--config".as_ref(), dir.join("sofi.toml").as_os_str(), "-q".as_ref()]).unwrap();
+            generate(&["--config".as_ref(), dir.join("sofi.toml").as_os_str(), "-q".as_ref()])
+                .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(dir.join("out/mod.rs").is_file());
         let button = std::fs::read_to_string(dir.join("out/button.rs")).unwrap();
@@ -1025,7 +1030,7 @@ mod tests {
         );
         assert!(!dir.join("out/icon.rs").exists());
         let checked =
-            sofi(&["--config".as_ref(), dir.join("sofi.toml").as_os_str(), "--check".as_ref()])
+            generate(&["--config".as_ref(), dir.join("sofi.toml").as_os_str(), "--check".as_ref()])
                 .unwrap();
         assert!(checked.status.success(), "{}", stderr(&checked));
     }
@@ -1033,7 +1038,7 @@ mod tests {
     #[test]
     fn print_features_prints_the_table_on_stdout() {
         let tmp = tempfile::tempdir().unwrap();
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
@@ -1066,7 +1071,7 @@ mod tests {
     #[test]
     fn print_features_in_json_reports_the_table_and_file_effects() {
         let tmp = tempfile::tempdir().unwrap();
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
@@ -1079,7 +1084,7 @@ mod tests {
         ])
         .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
-        let objects = json_lines(&output).unwrap();
+        let objects = stdout_records(&output).unwrap();
         let table = serde_json::json!({"kind": "features", "features": {"sl-button": []}});
         assert!(objects.contains(&table), "{objects:?}");
         assert!(objects.iter().any(|object| has(object, "/kind", "write")));
@@ -1089,7 +1094,7 @@ mod tests {
     fn json_lines_of_a_run_are_the_files_written_on_stdout() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("button.rs");
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
@@ -1100,7 +1105,7 @@ mod tests {
         .unwrap();
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(stderr(&output), "");
-        let objects = json_lines(&output).unwrap();
+        let objects = stdout_records(&output).unwrap();
         assert_eq!(objects.iter().filter(|object| has(object, "/kind", "write")).count(), 1);
         assert!(file.exists());
     }
@@ -1109,7 +1114,7 @@ mod tests {
     fn check_json_lines_are_the_effects() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("button.rs");
-        let output = sofi(&[
+        let output = generate(&[
             "--manifest".as_ref(),
             fixture("button.json").as_os_str(),
             "-o".as_ref(),
@@ -1120,7 +1125,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(output.status.code(), Some(1));
-        let objects = json_lines(&output).unwrap();
+        let objects = stdout_records(&output).unwrap();
         assert_eq!(objects.len(), 2, "{objects:?}");
         let write = objects
             .iter()
@@ -1153,7 +1158,7 @@ mod tests {
         )
         .unwrap();
         let config = dir.join("sofi.toml");
-        let output = sofi(&["--config".as_ref(), config.as_os_str()]).unwrap();
+        let output = generate(&["--config".as_ref(), config.as_os_str()]).unwrap();
         assert_eq!(output.status.code(), Some(2));
         let text = stderr(&output);
         let lines: Vec<&str> = text.lines().collect();
@@ -1360,7 +1365,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("sofi.toml");
         std::fs::write(&config, text).unwrap();
-        let output = sofi(&["--config".as_ref(), config.as_os_str()]).unwrap();
+        let output = generate(&["--config".as_ref(), config.as_os_str()]).unwrap();
         assert_eq!(
             (output.status.code(), stderr(&output)),
             (Some(2), expected.replace("{config}", &config.display().to_string()))
@@ -1499,7 +1504,7 @@ mod tests {
     #[case::quiet(&["-q"], "")]
     fn removing_the_last_entry_drops_its_pins_and_tells_the_write_unless_quiet(
         #[case] flags: &[&str],
-        #[case] told: &str,
+        #[case] stderr_prefix: &str,
     ) {
         let tmp = tempfile::tempdir().unwrap();
         let config = tmp.path().join("sofi.toml");
@@ -1516,7 +1521,7 @@ mod tests {
             stdout(&output),
             "- kit 1.0.0\nkit.rs is no longer generated; delete it if unused\n"
         );
-        assert!(stderr(&output).starts_with(told), "{}", stderr(&output));
+        assert!(stderr(&output).starts_with(stderr_prefix), "{}", stderr(&output));
         assert!(!std::fs::read_to_string(&config).unwrap().contains("kit"));
     }
 
@@ -1541,10 +1546,10 @@ mod tests {
             .current_dir(tmp.path())
             .output()
             .unwrap();
-        let said = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{said}");
-        assert!(said.contains(&format!("{head}{}", config.display())), "{said}");
-        assert!(said.contains("the entries are kit"), "{said}");
+        let stderr = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains(&format!("{head}{}", config.display())), "{stderr}");
+        assert!(stderr.contains("the entries are kit"), "{stderr}");
         assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
     }
 
@@ -1554,11 +1559,11 @@ mod tests {
         std::fs::write(tmp.path().join("Cargo.toml"), KIT_IN_METADATA).unwrap();
         let output =
             bin().args(["gen", "--backend", "maud"]).current_dir(tmp.path()).output().unwrap();
-        let said = stderr(&output);
-        assert_eq!(output.status.code(), Some(2), "{said}");
+        let stderr = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(
-            said.contains("set it per entry of the config file, or name the manifests"),
-            "{said}"
+            stderr.contains("set it per entry of the config file, or name the manifests"),
+            "{stderr}"
         );
     }
 

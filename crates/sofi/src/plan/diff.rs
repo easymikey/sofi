@@ -8,8 +8,8 @@ use sofi_types::{
 };
 
 use crate::{
-    Generated,
-    model::{Access, AttributeKind, Element, JsonShape, Nullish, Property, Slot, UnionMember},
+    GeneratedModule,
+    model::{Access, Element, JsonShape, Nullish, Property, Slot, UnionMember, ValueKind},
 };
 
 /// Changes from `old` to `new`, by tag.
@@ -35,10 +35,10 @@ pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
         .collect()
 }
 
-type Found = Vec<(Magnitude, String)>;
+type ElementChanges = Vec<(Magnitude, String)>;
 
-fn element(old: &Element, new: &Element) -> Found {
-    let attrs = |e: &Element| -> BTreeMap<String, AttributeKind> {
+fn element(old: &Element, new: &Element) -> ElementChanges {
+    let attrs = |e: &Element| -> BTreeMap<String, ValueKind> {
         e.attributes.iter().map(|a| (a.name.clone(), a.ty.kind.clone())).collect()
     };
     let events = |e: &Element| -> BTreeMap<String, String> {
@@ -55,7 +55,7 @@ fn element(old: &Element, new: &Element) -> Found {
     };
     [
         compare("attribute", &attrs(old), &attrs(new), |name, old, new| {
-            typed("attribute", name, old, new)
+            type_changes("attribute", name, old, new)
         }),
         compare("property", &properties(old), &properties(new), property_changes),
         compare("event", &events(old), &events(new), event_detail_change),
@@ -77,7 +77,7 @@ fn property_changes(
     name: &str,
     (old, before): &(&Property, Access),
     (new, after): &(&Property, Access),
-) -> Found {
+) -> ElementChanges {
     let setter = match (before, after) {
         (Access::ReadWrite, Access::ReadOnly) => {
             Some((Magnitude::Major, format!("property `{name}` setter removed")))
@@ -106,17 +106,17 @@ fn changed_type(label: &str, before: &str, after: &str) -> Option<(Magnitude, St
     (before != after).then(|| (Magnitude::Major, format!("{label} type `{before}` → `{after}`")))
 }
 
-fn js_property_type(kind: &AttributeKind) -> String {
+fn js_property_type(kind: &ValueKind) -> String {
     crate::codegen::property_type(kind).0.to_string().replace(" :: ", "::")
 }
 
-fn getter_changes(name: &str, old: &Property, new: &Property) -> Found {
+fn getter_changes(name: &str, old: &Property, new: &Property) -> ElementChanges {
     if old.kind == new.kind {
         return vec![];
     }
-    let js = |p: &Property| matches!(&p.kind, AttributeKind::JsOnly(_) | AttributeKind::Unknown(_));
+    let js = |p: &Property| matches!(&p.kind, ValueKind::JsOnly(_) | ValueKind::Unknown(_));
     if !js(old) && !js(new) {
-        return typed("property", name, &old.kind, &new.kind);
+        return type_changes("property", name, &old.kind, &new.kind);
     }
     let base = |p: &Property| if js(p) { js_property_type(&p.kind) } else { rust_type(&p.kind) };
     let before = base(old);
@@ -136,8 +136,8 @@ fn compare<V>(
     noun: &str,
     old: &BTreeMap<String, V>,
     new: &BTreeMap<String, V>,
-    common: impl Fn(&str, &V, &V) -> Found,
-) -> Found {
+    common: impl Fn(&str, &V, &V) -> ElementChanges,
+) -> ElementChanges {
     // The default slot is the one key without a name.
     let label = |name: &str| {
         Some(name)
@@ -158,7 +158,11 @@ fn compare<V>(
 }
 
 /// A changed detail type of an event in both versions.
-fn event_detail_change<V: PartialEq + std::fmt::Display>(name: &str, old: &V, new: &V) -> Found {
+fn event_detail_change<V: PartialEq + std::fmt::Display>(
+    name: &str,
+    old: &V,
+    new: &V,
+) -> ElementChanges {
     (old != new)
         .then(|| (Magnitude::Major, format!("event `{name}` detail type `{old}` → `{new}`")))
         .into_iter()
@@ -166,7 +170,7 @@ fn event_detail_change<V: PartialEq + std::fmt::Display>(name: &str, old: &V, ne
 }
 
 /// Removed and added literal variants of an attribute or property.
-fn variant_changes(noun: &str, name: &str, before: &[String], after: &[String]) -> Found {
+fn variant_changes(noun: &str, name: &str, before: &[String], after: &[String]) -> ElementChanges {
     let removed =
         |value: &String| (Magnitude::Major, format!("{noun} `{name}` variant {value} removed"));
     let added =
@@ -179,7 +183,7 @@ fn variant_changes(noun: &str, name: &str, before: &[String], after: &[String]) 
         .collect()
 }
 
-fn typed(noun: &str, name: &str, old: &AttributeKind, new: &AttributeKind) -> Found {
+fn type_changes(noun: &str, name: &str, old: &ValueKind, new: &ValueKind) -> ElementChanges {
     match (literals(old), literals(new)) {
         (Some(before), Some(after)) if rust_type(old) == rust_type(new) => {
             variant_changes(noun, name, &before, &after)
@@ -193,7 +197,7 @@ fn typed(noun: &str, name: &str, old: &AttributeKind, new: &AttributeKind) -> Fo
 }
 
 /// The literal values of an all-literal union, quoted as in TS.
-fn literals(kind: &AttributeKind) -> Option<Vec<String>> {
+fn literals(kind: &ValueKind) -> Option<Vec<String>> {
     kind.union_members()?
         .iter()
         .map(|member| match member {
@@ -206,16 +210,14 @@ fn literals(kind: &AttributeKind) -> Option<Vec<String>> {
 
 /// The Rust type a field of `kind` gets, short: an anonymous union is
 /// `enum`, a JSON value its shape.
-fn rust_type(kind: &AttributeKind) -> String {
+fn rust_type(kind: &ValueKind) -> String {
     match kind {
-        AttributeKind::String | AttributeKind::JsOnly(_) | AttributeKind::Unknown(_) => {
-            "String".to_owned()
-        }
-        AttributeKind::Number => "f64".to_owned(),
-        AttributeKind::Boolean => "bool".to_owned(),
-        AttributeKind::Union(members) => union(members),
-        AttributeKind::Alias { name, .. } => name.clone(),
-        AttributeKind::Json(shape) => shape_type(shape),
+        ValueKind::String | ValueKind::JsOnly(_) | ValueKind::Unknown(_) => "String".to_owned(),
+        ValueKind::Number => "f64".to_owned(),
+        ValueKind::Boolean => "bool".to_owned(),
+        ValueKind::Union(members) => union(members),
+        ValueKind::Alias { name, .. } => name.clone(),
+        ValueKind::Json(shape) => shape_type(shape),
     }
 }
 
@@ -277,12 +279,12 @@ fn shape_type(shape: &JsonShape) -> String {
 /// ```
 #[must_use]
 pub fn diff<'a>(
-    old: impl Into<Option<&'a Generated>>,
-    new: impl Into<Option<&'a Generated>>,
+    old: impl Into<Option<&'a GeneratedModule>>,
+    new: impl Into<Option<&'a GeneratedModule>>,
 ) -> Vec<Change> {
     elements(
-        old.into().map(Generated::elements).unwrap_or(&[]),
-        new.into().map(Generated::elements).unwrap_or(&[]),
+        old.into().map(GeneratedModule::elements).unwrap_or(&[]),
+        new.into().map(GeneratedModule::elements).unwrap_or(&[]),
     )
 }
 
@@ -294,7 +296,7 @@ mod tests {
     use crate::html;
 
     /// The elements of the fixture manifest `name` of this crate's tests.
-    fn generated(name: &str) -> Generated {
+    fn generated(name: &str) -> GeneratedModule {
         html::Elements::new(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name),
         )

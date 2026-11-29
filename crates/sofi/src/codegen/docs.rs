@@ -185,8 +185,8 @@ pub(super) fn element_docs(element: &Element) -> Option<TokenStream> {
             (event.name.as_str(), description.lines().next().unwrap_or_default().trim())
         })
         .collect();
-    let css_properties: Vec<(&str, &str)> = style
-        .css_properties
+    let css_custom_properties: Vec<(&str, &str)> = style
+        .css_custom_properties
         .iter()
         .map(|item| (item.name.as_str(), item.description.as_str()))
         .collect();
@@ -195,7 +195,7 @@ pub(super) fn element_docs(element: &Element) -> Option<TokenStream> {
         element.description.clone(),
         section("Slots", &pairs(&style.slots)),
         section("Events", &events),
-        section("CSS custom properties", &css_properties),
+        section("CSS custom properties", &css_custom_properties),
         section("CSS parts", &pairs(&style.parts)),
         section("Methods", &pairs(&element.methods)),
     ]

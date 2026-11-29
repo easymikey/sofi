@@ -1,30 +1,30 @@
 //! Element codes, the element struct, its properties, events and setters.
 
 use super::{
-    Access, Attribute, AttributeKind, Children, Detail, Element, ElementCode, ElementContent, Emit,
-    Erased, Event, FieldCode, Globals, Helper, Ident, Interop, Json, Names, RESERVED_METHODS,
-    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, code_text, deprecation, docs,
+    Access, Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event,
+    FieldCode, Globals, Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS, Setters,
+    Slot, SlotTypes, TokenStream, TypeNames, Types, ValueKind, code_text, deprecation, docs,
     element_docs, field_base, field_ident, format_ident, from_event, globals, pascal, prose_text,
     quote, slot_base, typed, union_enum, write,
 };
 use super::{css::name_enum, json::detail_name_taken};
-use crate::{Diagnostic, model::Written};
+use crate::{Diagnostic, model::AttributeFormat};
 use std::collections::BTreeMap;
 
 /// The attribute names and Rust types each backend reads from its elements.
 pub(super) fn field_codes<'a>(
     elements: &'a [Element],
-    built: &'a [Built],
+    element_fields: &'a [ElementFields],
 ) -> Vec<Vec<FieldCode<'a>>> {
     elements
         .iter()
-        .zip(built)
-        .map(|(element, built)| {
+        .zip(element_fields)
+        .map(|(element, element_fields)| {
             element
                 .attributes
                 .iter()
-                .zip(&built.idents)
-                .zip(&built.types)
+                .zip(&element_fields.field_idents)
+                .zip(&element_fields.attribute_types)
                 .map(|((attribute, ident), ty)| FieldCode { ident, ty, attribute })
                 .collect()
         })
@@ -32,25 +32,25 @@ pub(super) fn field_codes<'a>(
 }
 
 /// The element views ports build on: `fields` holds the field names and Rust
-/// types of each element's attributes, `built` what [`element`] left of it.
+/// types of each element's attributes. `element_fields` supplies the reserved names and children.
 pub(super) fn element_codes<'a>(
     elements: &'a [Element],
     names: impl Iterator<Item = (&'a Ident, &'a Option<Ident>)>,
     fields: &'a [Vec<FieldCode<'a>>],
-    built: &'a [Built],
+    element_fields: &'a [ElementFields],
 ) -> Vec<ElementCode<'a>> {
     elements
         .iter()
         .zip(names)
         .zip(fields)
-        .zip(built)
-        .map(|(((element, (struct_name, ref_name)), fields), built)| ElementCode {
+        .zip(element_fields)
+        .map(|(((element, (struct_name, ref_name)), fields), element_fields)| ElementCode {
             element,
             struct_name,
             ref_name: ref_name.as_ref(),
             fields,
-            field_names: &built.taken,
-            children: built.children,
+            field_names: &element_fields.reserved_names,
+            children: element_fields.children,
         })
         .collect()
 }
@@ -153,10 +153,13 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
         .filter(|name| {
             !json.taken.0.taken.contains(name) && !detail_name_taken(&json.taken, shape, name)
         });
-    let (ty, read) =
-        typed(&mut Types { json, emit: Emit::PlainType }, shape, short.as_deref().unwrap_or(&base));
+    let (ty, read) = typed(
+        &mut Types { json, writer: JsonWriter::Omitted },
+        shape,
+        short.as_deref().unwrap_or(&base),
+    );
     if json.interop == Interop::ClientReaders
-        && crate::claim(&mut json.written, format!("{ty} from_event"))
+        && crate::claim(&mut json.emitted_methods, format!("{ty} from_event"))
     {
         json.add(from_event(&ty, &read, shape, &base));
     }
@@ -178,7 +181,7 @@ pub(super) fn element(
     backend: &dyn Erased,
     content: &ElementContent,
     json: &mut Json,
-) -> (TokenStream, Built) {
+) -> (TokenStream, ElementFields) {
     let doc = element_docs(element);
     let deprecated = deprecation(element.deprecated.as_ref());
     let with_setters = backend.setters() == Setters::Included;
@@ -188,7 +191,7 @@ pub(super) fn element(
     } else {
         Children::Absent
     };
-    let (attribute_names, attribute_idents) = Names::taking(
+    let (reserved_names, names) = Names::taking(
         (children == Children::Default)
             .then_some("children")
             .into_iter()
@@ -196,12 +199,12 @@ pub(super) fn element(
             .chain(backend.reserved_field_names().iter().copied()),
     )
     .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
-    let field_names: Vec<Ident> = attribute_idents.iter().map(|ident| field_ident(ident)).collect();
+    let field_idents: Vec<Ident> = names.iter().map(|ident| field_ident(ident)).collect();
     let enum_items = enum_items(element, enums, json);
-    let (fields, types): (Vec<TokenStream>, Vec<TokenStream>) = element
+    let (fields, attribute_types): (Vec<TokenStream>, Vec<TokenStream>) = element
         .attributes
         .iter()
-        .zip(&field_names)
+        .zip(&field_idents)
         .zip(enums)
         .map(|((attribute, field_name), id)| {
             field(attribute, field_name, attribute_type(name, attribute, id.as_ref(), json), &vis)
@@ -210,18 +213,18 @@ pub(super) fn element(
     let renders: Vec<TokenStream> = element
         .attributes
         .iter()
-        .zip(&field_names)
+        .zip(&field_idents)
         .map(|(attribute, field_name)| render_attribute(attribute, field_name, json))
         .collect();
     let [children_field, children_render, children_setter] =
         children_parts(children, &content.ty, &content.write, &vis);
     let (taken, (slot_fields, slot_renders, slot_setters)) =
-        slots_code(element, attribute_names.clone(), content, slotted);
+        slots_code(element, reserved_names.clone(), content, slotted);
     let attribute_setters = element
         .attributes
         .iter()
-        .zip(&field_names)
-        .zip(&types)
+        .zip(&field_idents)
+        .zip(&attribute_types)
         .map(|((attribute, field_name), base)| setter(attribute, field_name, base));
     let Globals {
         fields: global_fields,
@@ -255,7 +258,7 @@ pub(super) fn element(
         }
     });
     let global_setters = with_setters.then_some(global_setters);
-    let clear = clear_slot(element, &field_names, global_slot);
+    let clear = clear_slot(element, &field_idents, global_slot);
     let slottable = slotted.map(|kit| slottable(kit, name, open.len(), clear.as_ref()));
     let item = quote! {
         #(#enum_items)*
@@ -282,7 +285,7 @@ pub(super) fn element(
             }
         }
     };
-    (item, Built { idents: field_names, types, taken: attribute_names, children })
+    (item, ElementFields { field_idents, attribute_types, reserved_names, children })
 }
 
 /// The `children` field, its `Display` write and its setter when the element
@@ -315,7 +318,7 @@ fn enum_items(element: &Element, enums: &[Option<Ident>], json: &mut Json) -> Ve
         .iter()
         .zip(enums)
         .filter_map(|(attribute, id)| match (&attribute.ty.kind, id) {
-            (AttributeKind::Union(members), Some(id)) => {
+            (ValueKind::Union(members), Some(id)) => {
                 Some(union_enum(id, attribute.description.as_deref(), members, json))
             }
             _ => None,
@@ -328,7 +331,7 @@ fn enum_items(element: &Element, enums: &[Option<Ident>], json: &mut Json) -> Ve
 fn clear_slot(element: &Element, fields: &[Ident], global: Option<Ident>) -> Option<TokenStream> {
     let own = element.attributes.iter().zip(fields).find(|(attribute, _)| attribute.name == "slot");
     match (own, global) {
-        (Some((attribute, field)), _) if attribute.ty.kind == AttributeKind::Boolean => {
+        (Some((attribute, field)), _) if attribute.ty.kind == ValueKind::Boolean => {
             Some(quote! { self.#field = false; })
         }
         (Some((_, field)), _) => Some(quote! { self.#field = None; }),
@@ -441,10 +444,10 @@ fn slotted_parts(
 
 /// What [`element`] leaves for ports: the field names and Rust types of the
 /// attributes, the names taken before the slots and whether it has children.
-pub(super) struct Built {
-    pub(super) idents: Vec<Ident>,
-    pub(super) types: Vec<TokenStream>,
-    pub(super) taken: Names,
+pub(super) struct ElementFields {
+    pub(super) field_idents: Vec<Ident>,
+    pub(super) attribute_types: Vec<TokenStream>,
+    pub(super) reserved_names: Names,
     pub(super) children: Children,
 }
 
@@ -454,7 +457,7 @@ pub(super) struct Built {
 pub(super) fn setter(attribute: &Attribute, field: &Ident, base: &TokenStream) -> TokenStream {
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
-    let (ty, init) = if attribute.ty.kind == AttributeKind::Boolean {
+    let (ty, init) = if attribute.ty.kind == ValueKind::Boolean {
         (quote! { bool }, quote! { #field })
     } else {
         (quote! { impl Into<#base> }, quote! { #field: Some(#field.into()) })
@@ -477,20 +480,20 @@ fn attribute_type(
     json: &mut Json,
 ) -> TokenStream {
     match (&attribute.ty.kind, ty) {
-        (AttributeKind::Union(_) | AttributeKind::Alias { .. }, Some(ty)) => {
+        (ValueKind::Union(_) | ValueKind::Alias { .. }, Some(ty)) => {
             quote! { #ty }
         }
-        (AttributeKind::Json(shape), _) => {
+        (ValueKind::Json(shape), _) => {
             json.ty(shape, &format!("{element}{}", pascal(&attribute.name)))
         }
-        (AttributeKind::Number, _) => quote! { f64 },
-        (AttributeKind::Boolean, _) => quote! { bool },
+        (ValueKind::Number, _) => quote! { f64 },
+        (ValueKind::Boolean, _) => quote! { bool },
         (
-            AttributeKind::String
-            | AttributeKind::JsOnly(_)
-            | AttributeKind::Unknown(_)
-            | AttributeKind::Union(_)
-            | AttributeKind::Alias { .. },
+            ValueKind::String
+            | ValueKind::JsOnly(_)
+            | ValueKind::Unknown(_)
+            | ValueKind::Union(_)
+            | ValueKind::Alias { .. },
             _,
         ) => {
             quote! { String }
@@ -509,19 +512,19 @@ pub(super) fn field(
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let unknown = match &attribute.ty.kind {
-        AttributeKind::JsOnly(text) | AttributeKind::Unknown(text) => {
+        ValueKind::JsOnly(text) | ValueKind::Unknown(text) => {
             let note = format!(" Manifest type: `{}`.", code_text(text));
             Some(quote! { #[doc = #note] })
         }
-        AttributeKind::String
-        | AttributeKind::Number
-        | AttributeKind::Boolean
-        | AttributeKind::Union(_)
-        | AttributeKind::Alias { .. }
-        | AttributeKind::Json(_) => None,
+        ValueKind::String
+        | ValueKind::Number
+        | ValueKind::Boolean
+        | ValueKind::Union(_)
+        | ValueKind::Alias { .. }
+        | ValueKind::Json(_) => None,
     };
     // `None` writes nothing, so the element applies its own default.
-    let full = if attribute.ty.kind == AttributeKind::Boolean {
+    let full = if attribute.ty.kind == ValueKind::Boolean {
         base.clone()
     } else {
         quote! { Option<#base> }
@@ -550,21 +553,25 @@ pub(super) fn render_attribute(
 ) -> TokenStream {
     let bare = format!(" {}", attribute.name);
     let open = format!(" {}=\"", attribute.name);
-    let (write, helper) = match attribute.ty.kind.written() {
-        Written::Flag => {
+    let (write, helper) = match attribute.ty.kind.markup_format() {
+        AttributeFormat::Flag => {
             return quote! { if self.#field { f.write_str(#bare)?; } };
         }
-        Written::Text => (quote! { write_escaped(f, value)?; }, Helper::WriteEscaped),
-        Written::Number => (quote! { f.write_str(&js_number(*value))?; }, Helper::JsNumber),
-        Written::Json(shape) => {
+        AttributeFormat::Text => (quote! { write_escaped(f, value)?; }, Helper::WriteEscaped),
+        AttributeFormat::Number => (quote! { f.write_str(&js_number(*value))?; }, Helper::JsNumber),
+        AttributeFormat::Json(shape) => {
             let write = write(json, shape, &format_ident!("value"));
             (
                 quote! { let out = &mut String::new(); #write write_escaped(f, out)?; },
                 Helper::WriteEscaped,
             )
         }
-        Written::Open => (quote! { write_escaped(f, &value.to_string())?; }, Helper::WriteEscaped),
-        Written::Literals => (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped),
+        AttributeFormat::Open => {
+            (quote! { write_escaped(f, &value.to_string())?; }, Helper::WriteEscaped)
+        }
+        AttributeFormat::Literals => {
+            (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped)
+        }
     };
     crate::claim(&mut json.helpers, helper);
     let body = quote! { f.write_str(#open)?; #write f.write_str("\"")?; };

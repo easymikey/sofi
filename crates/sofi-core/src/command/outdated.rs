@@ -12,7 +12,7 @@ use crate::{
     plan::{Plan, Project, Resolvable, answer::Resolved},
     range::{ParseError, Range, Version},
     report::{Format, IntoReport, Report},
-    resolve::{Preferences, Requester, Requirement, Requirements, Resolution},
+    resolve::{PreferredVersions, Requester, Requirement, Requirements, Resolution},
 };
 
 /// Tells where each pin stands against the newest version offered.
@@ -30,11 +30,11 @@ impl Command for Outdated {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let path = self.config;
         project
-            .config(&path) //                                      effect: sofi.toml
-            .try_map(|config| Watched::of(config, &path)) //       pure:   the config has entries
-            .resolve() //                                          effect: packuments of the newest trees
-            .map(Standings::of) //                                 pure:   Resolved<Watched> -> Standings
-            .report() //                                           pure:   Standings -> Report
+            .config(&path) //                                           effect: sofi.toml
+            .try_map(|config| LatestVersionQuery::of(config, &path)) // pure:   the config has entries
+            .resolve() //                                               effect: packuments of the newest trees
+            .map(VersionReport::of) //                                  pure:   Resolved<LatestVersionQuery> -> VersionReport
+            .report() //                                                pure:   VersionReport -> Report
     }
 
     fn format(&self) -> Format {
@@ -61,31 +61,35 @@ pub enum Error {
 /// A config that has registry entries, to be searched for the newest version of each.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Watched {
+struct LatestVersionQuery {
     config: Config,
     /// Any version: the search takes the `latest` tag, else the highest.
-    any: Range,
+    any_version: Range,
 }
 
-impl Watched {
+impl LatestVersionQuery {
     fn of(config: Config, path: &Path) -> Result<Self, Error> {
-        let any = "*".parse::<Range>()?;
+        let any_version = "*".parse::<Range>()?;
         (!config.requirements().is_empty())
-            .then(|| Self { config, any })
+            .then(|| Self { config, any_version })
             .ok_or_else(|| Error::NoEntries { path: path.to_owned() })
     }
 }
 
-impl Resolvable for Watched {
+impl Resolvable for LatestVersionQuery {
     /// The entries asked for any version, whatever range the file gives them.
     fn requirements(&self) -> Requirements {
-        let any = Requirement { range: self.any.clone(), by: Requester::Project };
-        self.config.requirements().iter().map(|(name, _)| (name.clone(), any.clone())).collect()
+        let any_version = Requirement { range: self.any_version.clone(), by: Requester::Project };
+        self.config
+            .requirements()
+            .iter()
+            .map(|(name, _)| (name.clone(), any_version.clone()))
+            .collect()
     }
 
     /// No pin is kept: the newest version is wanted, not the pinned one.
-    fn kept_preferences(&self) -> Preferences {
-        Preferences::new()
+    fn preferred_versions(&self) -> PreferredVersions {
+        PreferredVersions::new()
     }
 
     fn registries(&self) -> &Registries {
@@ -95,17 +99,21 @@ impl Resolvable for Watched {
 
 /// Where the pin of an entry stands against the newest version offered.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Standing {
+enum VersionStatus {
     Current { pinned: Version },
     Behind { pinned: Version, newest: Version },
     Unpinned { newest: Version },
 }
 
-impl Standing {
+impl VersionStatus {
     /// The standing of entry `name`, if the search found a version for it.
-    fn of(name: &PackageName, preferences: &Preferences, resolution: &Resolution) -> Option<Self> {
+    fn of(
+        name: &PackageName,
+        pinned_versions: &PreferredVersions,
+        resolution: &Resolution,
+    ) -> Option<Self> {
         let newest = resolution.get(name)?.version.clone();
-        Some(match preferences.get(name) {
+        Some(match pinned_versions.get(name) {
             Some(pinned) if *pinned >= newest => Self::Current { pinned: pinned.clone() },
             Some(pinned) => Self::Behind { pinned: pinned.clone(), newest },
             None => Self::Unpinned { newest },
@@ -140,29 +148,30 @@ impl Standing {
 /// Everything `sofi outdated` says: a standing per registry entry.
 #[derive(Debug, PartialEq, Eq)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Standings {
-    entries: Vec<(PackageName, Standing)>,
+struct VersionReport {
+    entries: Vec<(PackageName, VersionStatus)>,
 }
 
-impl Standings {
+impl VersionReport {
     /// The pins are those of the config file, not those the search picked.
-    fn of(resolved: Resolved<Watched>) -> Self {
-        let (Watched { config, .. }, resolution) = resolved.into_parts();
-        let kept = config.pins();
+    fn of(resolved: Resolved<LatestVersionQuery>) -> Self {
+        let (LatestVersionQuery { config, .. }, resolution) = resolved.into_parts();
+        let pinned_versions = config.preferred_versions();
+        let status = |name| VersionStatus::of(name, pinned_versions, &resolution);
         let entries = config
             .requirements()
             .iter()
-            .filter_map(|(name, _)| Some((name.clone(), Standing::of(name, kept, &resolution)?)))
+            .filter_map(|(name, _)| Some((name.clone(), status(name)?)))
             .collect();
         Self { entries }
     }
 }
 
-impl IntoReport for Standings {
+impl IntoReport for VersionReport {
     fn report(self, format: Format) -> Report {
-        let line = |(name, standing): &(PackageName, Standing)| match format {
-            Format::Text => standing.text(name),
-            Format::Json => standing.json(name),
+        let line = |(name, status): &(PackageName, VersionStatus)| match format {
+            Format::Text => status.text(name),
+            Format::Json => status.json(name),
         };
         Report {
             files: BTreeMap::new(),
@@ -177,7 +186,7 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        cli::{failed, reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
         file::File,
@@ -236,7 +245,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(outdated(Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(requested(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
     }
 
     #[rstest]
@@ -254,13 +263,13 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
             r#"{"kind":"unpinned","name":"new","pinned":null,"newest":"4.0.0"}"#,
         ]
     )]
-    fn each_registry_entry_is_told_with_its_pin_and_the_newest_version(
+    fn each_registry_entry_reports_its_pin_and_the_newest_version(
         #[case] format: Format,
         #[case] config: &str,
         #[case] expected: &[&str],
     ) -> Fallible {
         let round = run(outdated(format), &responses(config)?, Verbosity::Normal);
-        let report = reported(round).ok_or("not done")?;
+        let report = round_report(round).ok_or("not done")?;
         assert_eq!(
             (report.lines, report.files.is_empty(), report.status),
             (
@@ -276,7 +285,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn a_pin_ahead_of_the_newest_version_is_current() -> Fallible {
         let ahead = CONFIG.replace("3.3.1", "3.4.0");
         let round = run(outdated(Format::Text), &responses(&ahead)?, Verbosity::Normal);
-        let report = reported(round).ok_or("not done")?;
+        let report = round_report(round).ok_or("not done")?;
         assert_eq!(report.lines.get(1).map(String::as_str), Some("lit 3.4.0 up to date"));
         Ok(())
     }
@@ -286,7 +295,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let library = "[dependencies]\nui = { path = \"ui\", output = \"ui.rs\" }\n";
         let round = run(outdated(Format::Text), &responses(library)?, Verbosity::Normal);
 
-        let error = failed(round).ok_or("did not fail")?;
+        let error = round_error(round).ok_or("did not fail")?;
 
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());

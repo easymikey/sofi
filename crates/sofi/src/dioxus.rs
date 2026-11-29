@@ -67,8 +67,8 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
-        Access, Attribute, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
-        Helper, Interop, ModuleCode, Names, Scripts, Setters, Written, can_emit_markup_tag,
+        Access, Attribute, AttributeFormat, BackendOutput, Bodies, Children, Element, ElementCode,
+        Generator, Helper, Interop, ModuleCode, Names, Scripts, Setters, can_emit_markup_tag,
         doc_attributes as docs, field_base, field_ident, indent_lines, json_value_expression,
         markup_children, markup_expr, property_type, slot_base,
     },
@@ -524,7 +524,7 @@ fn attributes(
         .iter()
         .map(|field| {
             let key = &field.attribute.name;
-            let (value, called) = value(field.attribute, field.ident);
+            let (value, called) = attribute_value(field.attribute, field.ident);
             ((quote! { #key }.to_string(), value), called)
         })
         .collect();
@@ -540,14 +540,14 @@ fn attributes(
 
 /// The `rsx!` attribute value for the prop `field` and the helpers it calls:
 /// `None` leaves the attribute out.
-fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>) {
-    match attribute.ty.kind.written() {
-        Written::Flag => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
-        Written::Text => (quote! { #field }, BTreeSet::new()),
-        Written::Number => {
+fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>) {
+    match attribute.ty.kind.markup_format() {
+        AttributeFormat::Flag => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
+        AttributeFormat::Text => (quote! { #field }, BTreeSet::new()),
+        AttributeFormat::Number => {
             (quote! { #field.map(self::js_number) }, BTreeSet::from([Helper::JsNumber]))
         }
-        Written::Json(shape) => {
+        AttributeFormat::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));
             (
@@ -561,8 +561,10 @@ fn value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>
                 helpers,
             )
         }
-        Written::Open => (quote! { #field.as_ref().map(ToString::to_string) }, BTreeSet::new()),
-        Written::Literals => {
+        AttributeFormat::Open => {
+            (quote! { #field.as_ref().map(ToString::to_string) }, BTreeSet::new())
+        }
+        AttributeFormat::Literals => {
             (quote! { #field.as_ref().map(|value| value.as_str().to_owned()) }, BTreeSet::new())
         }
     }

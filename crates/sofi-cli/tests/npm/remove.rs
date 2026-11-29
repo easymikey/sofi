@@ -32,6 +32,89 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn removing_preserves_a_locked_config_and_succeeds_on_retry() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().join("sofi.toml");
+        let lock = project.path().join("sofi.toml.sofi-lock");
+        let config = "[dependencies]\ngone = '1'\n";
+        std::fs::write(&path, config).unwrap();
+        std::fs::write(&lock, "another writer").unwrap();
+
+        let refused = remove(project.path(), &["gone"]).unwrap();
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(stderr(&refused).contains("sofi.toml.sofi-lock"), "{}", stderr(&refused));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), config);
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), "another writer");
+
+        std::fs::remove_file(lock).unwrap();
+        let removed = remove(project.path(), &["gone"]).unwrap();
+        assert!(removed.status.success(), "{}", stderr(&removed));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "[dependencies]\n");
+    }
+
+    #[rstest]
+    #[case::missing(false)]
+    #[case::unreadable_directory(true)]
+    fn removing_with_a_broken_library_manifest_keeps_the_pins(#[case] directory: bool) {
+        let project = tempfile::tempdir().unwrap();
+        let dir = project.path();
+        let manifest = dir.join("kept/package.json");
+        if directory {
+            std::fs::create_dir_all(&manifest).unwrap();
+        }
+        let path = dir.join("sofi.toml");
+        let config = "[dependencies]\ngone = { path = 'gone' }\nkept = { path = 'kept' }\n[pins]\nlit = { version = '3.0.0', integrity = 'sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==' }\n";
+        std::fs::write(&path, config).unwrap();
+
+        let removed = remove(dir, &["gone", "--quiet", "--format", "json"]).unwrap();
+
+        assert!(removed.status.success(), "{}", stderr(&removed));
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            config.replace("gone = { path = 'gone' }\n", "")
+        );
+        let warning: Value = serde_json::from_slice(&removed.stderr).unwrap();
+        assert_eq!(warning["kind"], "warning");
+        assert_eq!(warning["message"], "cannot prune the pins");
+        assert!(warning["causes"].to_string().contains("package.json"), "{warning}");
+        assert_eq!(warning["help"], "run sofi update");
+    }
+
+    #[cfg(unix)]
+    fn edit_while_reading_manifest(pipe: &Path, config: &Path, edited: &str) {
+        use std::io::Write as _;
+
+        let mut manifest = std::fs::OpenOptions::new().write(true).open(pipe).unwrap();
+        std::fs::write(config, edited).unwrap();
+        manifest.write_all(br#"{"name":"keep"}"#).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_refuses_to_overwrite_a_concurrent_cargo_toml_edit() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path().join("Cargo.toml");
+        let original = "[package]\nversion = '0.1.0'\n[package.metadata.sofi.dependencies]\ngone = '1'\nkeep = { path = 'keep' }\n";
+        let edited = original.replace("0.1.0", "0.2.0");
+        std::fs::write(&path, original).unwrap();
+        let package = project.path().join("keep");
+        std::fs::create_dir(&package).unwrap();
+        let pipe = package.join("package.json");
+        assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+
+        // The pipe opens when remove reads the path library, after it has read Cargo.toml.
+        let editor_path = path.clone();
+        let editor_text = edited.clone();
+        std::thread::spawn(move || edit_while_reading_manifest(&pipe, &editor_path, &editor_text));
+        let removed = remove(project.path(), &["gone"]).unwrap();
+
+        assert_eq!(std::fs::read_to_string(path).unwrap(), edited);
+        assert_eq!(removed.status.code(), Some(2), "{}", stderr(&removed));
+        assert!(stderr(&removed).contains("Cargo.toml changed"), "{}", stderr(&removed));
+        assert_eq!(stdout(&removed), "");
+    }
+
     #[rstest]
     #[case::text(
         &[],
@@ -136,9 +219,9 @@ mod tests {
     #[test]
     fn removing_without_the_registry_keeps_the_pins_and_warns_in_text() {
         let removed = remove_without_registry(&[]);
-        let said = stdout(&removed);
-        assert!(said.contains("warning: cannot prune the pins"), "{said}");
-        assert!(said.contains("help: run sofi update"), "{said}");
+        let stdout = stdout(&removed);
+        assert!(stdout.contains("warning: cannot prune the pins"), "{stdout}");
+        assert!(stdout.contains("help: run sofi update"), "{stdout}");
     }
 
     #[test]

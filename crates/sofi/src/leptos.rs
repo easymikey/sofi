@@ -73,9 +73,9 @@ use crate::backend::{changed_binding, encode_binding, value_binding, value_bindi
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
-        Access, AttributeKind, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
+        Access, AttributeFormat, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
         Helper, Interop, ModuleCode, Names, PropertyStorage, Scripts, Setters, Unsupported,
-        ValueBinding, Written, can_emit_markup_tag, doc_attributes as docs, field_base,
+        ValueBinding, ValueKind, can_emit_markup_tag, doc_attributes as docs, field_base,
         field_ident, indent_lines, json_value_expression, markup_children, markup_expr,
         property_type, slot_base,
     },
@@ -397,7 +397,7 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
 }
 
 /// Props and attribute expressions for the read-write JS properties of `element`.
-fn properties(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
+fn properties(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
     taken.thread(
         element.properties.iter().filter(|property| {
             property.access == Access::ReadWrite && markup_name(&property.name, '_')
@@ -436,10 +436,10 @@ fn signal_value(ty: &TokenStream) -> TokenStream {
 }
 
 /// A prop and the attribute expression that reads it.
-type Entry = (TokenStream, TokenStream);
+type PropBinding = (TokenStream, TokenStream);
 
 /// Callback props and listeners for the events of `element`.
-fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
+fn events(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
     taken.thread(
         element.events.iter().filter(|event| markup_name(&event.name, '-')),
         |taken, event| {
@@ -472,14 +472,14 @@ fn events(element: &Element, taken: Names) -> (Names, Vec<Entry>) {
 
 /// The expression turning `value: T` into `Option<String>`, `None` for an
 /// absent boolean attribute, and the helpers it calls.
-fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
-    match kind.written() {
-        Written::Flag => (quote! { value.then(String::new) }, BTreeSet::new()),
-        Written::Text => (quote! { Some(value) }, BTreeSet::new()),
-        Written::Number => {
+fn attribute_value(kind: &ValueKind) -> (TokenStream, BTreeSet<Helper>) {
+    match kind.markup_format() {
+        AttributeFormat::Flag => (quote! { value.then(String::new) }, BTreeSet::new()),
+        AttributeFormat::Text => (quote! { Some(value) }, BTreeSet::new()),
+        AttributeFormat::Number => {
             (quote! { Some(self::js_number(value)) }, BTreeSet::from([Helper::JsNumber]))
         }
-        Written::Json(shape) => {
+        AttributeFormat::Json(shape) => {
             let BackendOutput { tokens: write, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));
             (
@@ -487,7 +487,7 @@ fn attribute_value(kind: &AttributeKind) -> (TokenStream, BTreeSet<Helper>) {
                 helpers,
             )
         }
-        Written::Open => (quote! { Some(value.to_string()) }, BTreeSet::new()),
-        Written::Literals => (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new()),
+        AttributeFormat::Open => (quote! { Some(value.to_string()) }, BTreeSet::new()),
+        AttributeFormat::Literals => (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new()),
     }
 }

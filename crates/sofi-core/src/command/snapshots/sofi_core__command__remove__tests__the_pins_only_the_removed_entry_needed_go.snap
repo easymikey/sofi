@@ -1,6 +1,6 @@
 ---
 source: crates/sofi-core/src/command/remove.rs
-expression: shown(&report)
+expression: report_snapshot(&report)
 ---
 - kit 1.0.0
 kit.rs is no longer generated; delete it if unused

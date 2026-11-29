@@ -1,6 +1,6 @@
 //! What editors show for the elements of a generated module: VS Code custom
 //! data and the like.
-use crate::{Generated, model};
+use crate::{GeneratedModule, model};
 
 /// What editors show for one element: VS Code custom data and the like.
 #[derive(Debug, serde::Serialize)]
@@ -10,16 +10,29 @@ pub struct CustomDataElement {
     /// The description, else the summary.
     pub description: Option<String>,
     /// Attributes, own and inherited.
-    pub attributes: Vec<EditorAttribute>,
+    pub attributes: Vec<CustomDataAttribute>,
     /// CSS custom properties, own and inherited.
     pub css_properties: Vec<CustomDataName>,
     /// CSS shadow parts, own and inherited.
     pub parts: Vec<CustomDataName>,
 }
 
-/// An attribute and the literal values its type allows.
+/// An attribute and the literal values offered for it in editor completions.
+///
+/// # Examples
+///
+/// ```
+/// use sofi::__private::CustomDataAttribute;
+///
+/// let size = CustomDataAttribute {
+///     name: "size".into(),
+///     description: None,
+///     values: vec!["small".into(), "large".into()],
+/// };
+/// assert!(size.values.iter().any(|value| value == "small"));
+/// ```
 #[derive(Debug, serde::Serialize)]
-pub struct EditorAttribute {
+pub struct CustomDataAttribute {
     /// The attribute name.
     pub name: String,
     /// Its description, if any.
@@ -37,30 +50,31 @@ pub struct CustomDataName {
     pub description: String,
 }
 
-/// The editor metadata of a [`Generated`] module, one [`CustomDataElement`]
-/// each, under the tags the module emits.
+/// The custom data for every element in a [`GeneratedModule`], under its emitted tag.
+///
+/// # Examples
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
-/// use sofi::{__private::CustomDataData, html::Elements};
+/// use sofi::{__private::CustomDataElements, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
-/// let CustomDataData(elements) = CustomDataData::from(&generated);
+/// let CustomDataElements(elements) = CustomDataElements::from(&generated);
 /// # let _ = elements;
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, serde::Serialize)]
-pub struct CustomDataData(pub Vec<CustomDataElement>);
+pub struct CustomDataElements(pub Vec<CustomDataElement>);
 
-impl From<&Generated> for CustomDataData {
-    fn from(generated: &Generated) -> Self {
-        Self(editor_elements(generated.elements()))
+impl From<&GeneratedModule> for CustomDataElements {
+    fn from(generated: &GeneratedModule) -> Self {
+        Self(custom_data_elements(generated.elements()))
     }
 }
 
-/// The editor metadata of `elements`.
-fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
+/// The custom data for the selected elements.
+fn custom_data_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
     let names = |list: &[model::Named]| {
         list.iter()
             .map(|item| CustomDataName {
@@ -76,7 +90,7 @@ fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
             attributes: element
                 .attributes
                 .iter()
-                .map(|attribute| EditorAttribute {
+                .map(|attribute| CustomDataAttribute {
                     name: attribute.name.clone(),
                     description: attribute.description.clone(),
                     values: attribute
@@ -92,7 +106,7 @@ fn editor_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
                 .collect(),
             css_properties: element
                 .style
-                .css_properties
+                .css_custom_properties
                 .iter()
                 .map(|item| CustomDataName {
                     name: item.name.clone(),

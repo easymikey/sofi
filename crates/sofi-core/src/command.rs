@@ -18,13 +18,13 @@ pub(crate) mod why;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    config::{Config, SofiTomlMut, Source},
+    config::{Config, ConfigDocument, Source},
     error,
     file::{File, Paths},
     npmrc::Registries,
     plan::{Plan, Project, Resolvable, answer::Read},
     report::{Format, Report, Write},
-    resolve::{Preferences, Requirements},
+    resolve::{PreferredVersions, Requirements},
 };
 
 /// What a command could not do: the head line, with the error of the
@@ -168,17 +168,17 @@ registry_config_paths!(audit::Audit, prune::Prune, remove::Remove, update::Updat
 /// The path libraries of a config: where their package.json is, and what
 /// each asks for once it is read.
 #[derive(Debug, Default)]
-pub(crate) struct Libraries {
+pub(crate) struct PathLibraries {
     /// By key and folder, until the package.json is read.
-    dirs: Vec<(String, String)>,
+    directories: Vec<(String, String)>,
     /// By key, with the requirements of each.
-    pub(super) roots: Vec<(String, Requirements)>,
+    pub(super) requirements_by_library: Vec<(String, Requirements)>,
 }
 
-impl Libraries {
+impl PathLibraries {
     /// The path libraries of `doc`.
-    pub(crate) fn of(doc: &SofiTomlMut) -> Result<Self, error::Error> {
-        let dirs = doc
+    pub(crate) fn from_config(doc: &ConfigDocument) -> Result<Self, error::Error> {
+        let directories = doc
             .dependencies()
             .map_err(|problems| error::Error::Config { problems })?
             .into_iter()
@@ -187,29 +187,42 @@ impl Libraries {
                 Source::Registry(_) => None,
             })
             .collect();
-        Ok(Self { dirs, roots: Vec::new() })
+        Ok(Self { directories, requirements_by_library: Vec::new() })
     }
 
-    /// The package.json of each library read, in the order of `of`.
-    pub(crate) fn rooted(self, files: Vec<File>) -> Result<Self, error::Error> {
-        let roots = self
-            .dirs
+    /// The package.json of each library read, in config entry order.
+    pub(crate) fn with_package_files(self, files: Vec<File>) -> Result<Self, error::Error> {
+        let requirements_by_library = self
+            .directories
             .iter()
             .zip(files)
             .map(|((key, dir), file)| Ok((key.clone(), add::library_roots(dir, file)?)))
             .collect::<Result<_, error::Error>>()?;
-        Ok(Self { dirs: Vec::new(), roots })
+        Ok(Self { directories: Vec::new(), requirements_by_library })
     }
 
     /// The package.json still to read, below `dir`.
     pub(crate) fn paths(&self, dir: &Path) -> Vec<PathBuf> {
-        self.dirs.iter().map(|(_, library)| dir.join(library).join("package.json")).collect()
+        self.directories.iter().map(|(_, library)| dir.join(library).join("package.json")).collect()
     }
 
-    /// The requirements of `config`, then `own`, then those of the libraries.
-    pub(crate) fn requirements(&self, config: &Config, own: &Requirements) -> Requirements {
-        let asked = self.roots.iter().flat_map(|(_, roots)| roots.iter().cloned());
-        config.requirements().iter().cloned().chain(own.iter().cloned()).chain(asked).collect()
+    /// The requirements of `config`, then `additional_requirements`, then those of the libraries.
+    pub(crate) fn requirements(
+        &self,
+        config: &Config,
+        additional_requirements: &Requirements,
+    ) -> Requirements {
+        let library_requirements = self
+            .requirements_by_library
+            .iter()
+            .flat_map(|(_, requirements)| requirements.iter().cloned());
+        config
+            .requirements()
+            .iter()
+            .cloned()
+            .chain(additional_requirements.iter().cloned())
+            .chain(library_requirements)
+            .collect()
     }
 }
 
@@ -217,38 +230,38 @@ impl Libraries {
 /// resolution. The libraries' `package.json` files are read before resolving.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-pub(crate) struct Sought<T> {
+pub(crate) struct ProjectRoots<T> {
     pub(crate) config: Config,
-    libraries: Libraries,
-    pub(crate) carried: T,
+    libraries: PathLibraries,
+    pub(crate) command_data: T,
 }
 
-impl<T> Sought<T> {
-    /// `config`, whose path libraries are `libraries`, with `carried`.
-    pub(crate) const fn new(config: Config, libraries: Libraries, carried: T) -> Self {
-        Self { config, libraries, carried }
+impl<T> ProjectRoots<T> {
+    /// `config`, whose path libraries are `libraries`, with `command_data`.
+    pub(crate) const fn new(config: Config, libraries: PathLibraries, command_data: T) -> Self {
+        Self { config, libraries, command_data }
     }
 
     /// The package.json of the path libraries read: their dependencies join the requirements.
-    pub(crate) fn rooted(read: Read<Self>) -> Result<Self, error::Error> {
-        let (sought, files) = read.into_parts();
-        Ok(Self { libraries: sought.libraries.rooted(files)?, ..sought })
+    pub(crate) fn with_library_requirements(read: Read<Self>) -> Result<Self, error::Error> {
+        let (roots, files) = read.into_parts();
+        Ok(Self { libraries: roots.libraries.with_package_files(files)?, ..roots })
     }
 }
 
-impl<T> Paths for Sought<T> {
+impl<T> Paths for ProjectRoots<T> {
     fn paths(&self) -> Vec<PathBuf> {
         self.libraries.paths(self.config.dir())
     }
 }
 
-impl<T> Resolvable for Sought<T> {
+impl<T> Resolvable for ProjectRoots<T> {
     fn requirements(&self) -> Requirements {
         self.libraries.requirements(&self.config, &Vec::new())
     }
 
-    fn kept_preferences(&self) -> Preferences {
-        self.config.pins().clone()
+    fn preferred_versions(&self) -> PreferredVersions {
+        self.config.preferred_versions().clone()
     }
 
     fn registries(&self) -> &Registries {

@@ -13,7 +13,7 @@ use crate::{
     exchange::{CacheKeys, InCache},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
-    package_json::{served, type_only},
+    package_json::{is_runtime_file, lacks_runtime_files},
     package_name::{PackageId, PackageName},
     plan::{
         Plan, Project,
@@ -120,53 +120,54 @@ impl Command for Vendor {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let Self { dir, manifest, config, .. } = self;
         match manifest {
-            Some(path) => of_library(project, dir, path),
-            None => of_config(project, dir, config),
+            Some(path) => vendor_manifest(project, dir, path),
+            None => vendor_config(project, dir, config),
         }
     }
 }
 
 /// The folder's dependencies are searched, as `sofi add` searches a path library's.
-fn of_library(project: Project<'_>, out: PathBuf, manifest: PathBuf) -> Plan<'_, Report> {
-    let pinned = fetch::manifested(project, &manifest).map(fetch::searched);
-    vendored(pinned, out, Some(manifest))
+fn vendor_manifest(project: Project<'_>, out: PathBuf, manifest: PathBuf) -> Plan<'_, Report> {
+    let project_packages = fetch::resolve_manifest_dependencies(project, &manifest)
+        .map(fetch::packages_from_resolution);
+    plan_vendor(project_packages, out, Some(manifest))
 }
 
 /// The config file has its pins already.
-fn of_config(project: Project<'_>, out: PathBuf, config: PathBuf) -> Plan<'_, Report> {
+fn vendor_config(project: Project<'_>, out: PathBuf, config: PathBuf) -> Plan<'_, Report> {
     let flags = Fetch { manifest: None, config, cache: None };
-    vendored(fetch::pinned(project, flags), out, None)
+    plan_vendor(fetch::config_packages(project, flags), out, None)
 }
 
-/// The files of `pinned` vendored into `dir`, at whichever stage the plan has settled.
-fn vendored<S: Stage<Settled = S> + Settled>(
-    pinned: Plan<'_, fetch::Pinned, S>,
+/// Plans file copies under `out` from the config entries or manifest dependencies.
+fn plan_vendor<S: Stage<Settled = S> + Settled>(
+    project_packages: Plan<'_, fetch::ProjectPackages, S>,
     out: PathBuf,
     manifest: Option<PathBuf>,
 ) -> Plan<'_, Report> {
-    pinned
-        .map(|pinned| Sources { pinned, out, manifest }) // pure: what is to be vendored
-        .cached() //                     effect: where the cache keeps each package
-        .map(Sources::located)
+    project_packages
+        .map(|project_packages| VendorSources { project_packages, out, manifest }) // pure:   what is to be vendored
+        .cached() //                                                                  effect: where the cache keeps each package
+        .map(VendorSources::package_directories)
         .read()
-        .try_map(selected)
+        .try_map(select_packages)
         .list()
-        .try_map(copies)
+        .try_map(planned_copies)
         .read()
-        .try_map(Copies::vendored)
+        .try_map(CopyPlan::report_changes)
         .report()
 }
 
 /// The packages and libraries to vendor, and where to.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Sources {
-    pinned: fetch::Pinned,
+struct VendorSources {
+    project_packages: fetch::ProjectPackages,
     out: PathBuf,
     manifest: Option<PathBuf>,
 }
 
-impl CacheKeys for Sources {
+impl CacheKeys for VendorSources {
     fn cache_keys(&self) -> Vec<Integrity> {
         self.releases().into_iter().map(|(_, integrity)| integrity).collect()
     }
@@ -185,21 +186,21 @@ fn in_cache(
 
 /// Available package folders and pins whose cache entries are missing.
 #[derive(Debug)]
-struct Located {
+struct PackageDirectories {
     folders: Vec<(Option<PackageId>, PathBuf)>,
     unavailable: Vec<(PackageName, Error)>,
-    pins: Vec<PackageId>,
+    pinned_packages: Vec<PackageId>,
     assets: Assets,
     bundles: Bundles,
     out: PathBuf,
     manifest: Option<PathBuf>,
 }
 
-impl Sources {
+impl VendorSources {
     fn releases(&self) -> Vec<(PackageId, Integrity)> {
-        let bundles = self.pinned.bundles();
+        let bundles = self.project_packages.bundles();
         let only_bundles = !bundles.files.is_empty() && bundles.files.len() == bundles.roots.len();
-        self.pinned
+        self.project_packages
             .pins()
             .iter()
             .filter(|(name, _)| !only_bundles || bundles.files.contains_key(*name))
@@ -207,26 +208,26 @@ impl Sources {
             .collect()
     }
 
-    fn located(cached: Cached<Self>) -> Located {
+    fn package_directories(cached: Cached<Self>) -> PackageDirectories {
         let (sources, found) = cached.into_parts();
         let ids = sources.releases().into_iter().map(|(id, _)| id);
-        let Self { pinned, out, manifest } = sources;
+        let Self { project_packages, out, manifest } = sources;
         let (available, unavailable): (Vec<_>, Vec<_>) =
             ids.zip(found).map(in_cache).partition(Result::is_ok);
-        let libraries = pinned.libraries().iter().map(|root| (None, root.clone()));
-        Located {
+        let libraries = project_packages.libraries().iter().map(|root| (None, root.clone()));
+        PackageDirectories {
             folders: libraries.chain(available.into_iter().filter_map(Result::ok)).collect(),
             unavailable: unavailable.into_iter().filter_map(Result::err).collect(),
-            pins: pinned.pins().iter().map(PackageId::from).collect(),
-            assets: pinned.assets().clone(),
-            bundles: pinned.bundles().clone(),
+            pinned_packages: project_packages.pins().iter().map(PackageId::from).collect(),
+            assets: project_packages.assets().clone(),
+            bundles: project_packages.bundles().clone(),
             out,
             manifest,
         }
     }
 }
 
-impl Paths for Located {
+impl Paths for PackageDirectories {
     fn paths(&self) -> Vec<PathBuf> {
         self.folders.iter().map(|(_, root)| root.join("package.json")).collect()
     }
@@ -245,9 +246,9 @@ fn package_of((id, root): (Option<PackageId>, PathBuf), metadata: File) -> Resul
     let (name, label, cached) = if let Some(id) = id {
         (Some(id.name.clone()), Some(id.to_string()), true)
     } else {
-        let json = parsed(&metadata).ok();
+        let json = parse_package_json(&metadata).ok();
         let name = json.as_ref().and_then(|j| j.get("name")?.as_str()?.parse().ok());
-        (name, library(json.as_ref(), &root)?, false)
+        (name, library_label(json.as_ref(), &root)?, false)
     };
     Ok(Package { name, label, root, cached, metadata })
 }
@@ -257,7 +258,7 @@ fn dependencies(
     from: &PackageName,
     bundles: &Bundles,
 ) -> Result<BTreeSet<PackageName>, Error> {
-    let json = parsed(&package.metadata)?;
+    let json = parse_package_json(&package.metadata)?;
     let optional = |name: &str| {
         package.cached
             && (json.get("optionalDependencies").is_some_and(|deps| deps.get(name).is_some())
@@ -282,7 +283,10 @@ fn dependencies(
 }
 
 /// Ordinary roots need their transitive modules. A standalone bundle needs only itself.
-fn needed(packages: &[Package], bundles: &Bundles) -> Result<BTreeSet<PackageName>, Error> {
+fn required_packages(
+    packages: &[Package],
+    bundles: &Bundles,
+) -> Result<BTreeSet<PackageName>, Error> {
     let ordinary: BTreeMap<_, _> = packages
         .iter()
         .filter_map(|p| Some((p.name.as_ref()?, p)))
@@ -310,7 +314,7 @@ fn needed(packages: &[Package], bundles: &Bundles) -> Result<BTreeSet<PackageNam
 }
 
 #[derive(Debug)]
-struct Selected {
+struct VendorSelection {
     packages: Vec<Package>,
     assets: Assets,
     destinations: BTreeMap<PathBuf, Vec<PathBuf>>,
@@ -318,18 +322,29 @@ struct Selected {
     manifest: Option<PathBuf>,
 }
 
-fn selected(read: Read<Located>) -> Result<Selected, Error> {
-    let (Located { folders, unavailable, pins, assets, bundles, out, manifest }, jsons) =
-        read.into_parts();
+fn select_packages(read: Read<PackageDirectories>) -> Result<VendorSelection, Error> {
+    let (
+        PackageDirectories {
+            folders,
+            unavailable,
+            pinned_packages,
+            assets,
+            bundles,
+            out,
+            manifest,
+        },
+        metadata_files,
+    ) = read.into_parts();
     let packages = folders
         .into_iter()
-        .zip(jsons)
+        .zip(metadata_files)
         .map(|(folder, json)| package_of(folder, json))
         .collect::<Result<Vec<_>, _>>()?;
-    let strict = !bundles.files.is_empty();
-    let needs = if strict { needed(&packages, &bundles)? } else { BTreeSet::new() };
-    let wanted = |name: &PackageName| !strict || needs.contains(name);
-    if let Some((_, error)) = unavailable.into_iter().find(|(name, _)| wanted(name)) {
+    let has_bundles = !bundles.files.is_empty();
+    let reachable_packages =
+        if has_bundles { required_packages(&packages, &bundles)? } else { BTreeSet::new() };
+    let is_required = |name: &PackageName| !has_bundles || reachable_packages.contains(name);
+    if let Some((_, error)) = unavailable.into_iter().find(|(name, _)| is_required(name)) {
         return Err(error);
     }
     if let Some(name) = bundles
@@ -340,7 +355,7 @@ fn selected(read: Read<Located>) -> Result<Selected, Error> {
         return Err(Error::BundlePackage(name.clone()));
     }
     let packages: Vec<_> =
-        packages.into_iter().filter(|p| p.name.as_ref().is_none_or(&wanted)).collect();
+        packages.into_iter().filter(|p| p.name.as_ref().is_none_or(&is_required)).collect();
     let bundled = packages.iter().filter_map(|p| {
         let name = p.name.as_ref()?;
         let bundle = bundles.files.get(name)?;
@@ -350,15 +365,15 @@ fn selected(read: Read<Located>) -> Result<Selected, Error> {
             .collect();
         Some((out.join(p.label.as_ref()?), paths))
     });
-    let unused = pins
+    let unused = pinned_packages
         .into_iter()
-        .filter(|id| !wanted(&id.name))
+        .filter(|id| !is_required(&id.name))
         .map(|id| (out.join(id.to_string()), Vec::new()));
     let destinations = bundled.chain(unused).collect();
-    Ok(Selected { packages, assets, destinations, out, manifest })
+    Ok(VendorSelection { packages, assets, destinations, out, manifest })
 }
 
-fn source_dir(selection: &Selected, package: &Package) -> Dir {
+fn source_dir(selection: &VendorSelection, package: &Package) -> Dir {
     let paths = package
         .label
         .as_ref()
@@ -369,17 +384,17 @@ fn source_dir(selection: &Selected, package: &Package) -> Dir {
     }
 }
 
-impl Dirs for Selected {
+impl Dirs for VendorSelection {
     fn dirs(&self) -> Vec<Dir> {
         self.packages
             .iter()
             .map(|package| source_dir(self, package))
-            .chain(self.destinations.keys().cloned().map(Dir::Published))
+            .chain(self.destinations.keys().cloned().map(Dir::VendorDestination))
             .collect()
     }
 }
 
-fn parsed(file: &File) -> Result<serde_json::Value, Error> {
+fn parse_package_json(file: &File) -> Result<serde_json::Value, Error> {
     match file {
         File::Found { bytes, path, .. } => serde_json::from_slice(bytes).map_err(|source| {
             Error::DependencyMetadata { path: path.clone(), source: Some(source) }
@@ -393,7 +408,7 @@ fn parsed(file: &File) -> Result<serde_json::Value, Error> {
 /// The `name@version` a library is vendored under, from its package.json;
 /// none when it has no name and version. Both become a path, so a name or a
 /// version that is not one is an error.
-fn library(json: Option<&serde_json::Value>, root: &Path) -> Result<Option<String>, Error> {
+fn library_label(json: Option<&serde_json::Value>, root: &Path) -> Result<Option<String>, Error> {
     let field = |key| json.and_then(|json| json.get(key)?.as_str());
     let (Some(name), Some(version)) = (field("name"), field("version")) else {
         return Ok(None);
@@ -411,25 +426,28 @@ fn library(json: Option<&serde_json::Value>, root: &Path) -> Result<Option<Strin
 
 /// The files to copy of one source, and what is said of them.
 #[derive(Debug)]
-struct Group {
-    what: String,
+struct CopyGroup {
+    label: String,
     pairs: Vec<(PathBuf, PathBuf)>,
 }
 
-impl Group {
-    /// Each pair of the group, as one of group number `number`.
-    fn paired(self, number: usize) -> impl Iterator<Item = Pair> {
-        self.pairs.into_iter().map(move |(from, to)| Pair { group: number, from, to })
+impl CopyGroup {
+    /// Each pair of the group, as one of group number `group_index`.
+    fn with_group_index(self, group_index: usize) -> impl Iterator<Item = CopyPaths> {
+        self.pairs.into_iter().map(move |(from, to)| CopyPaths { group: group_index, from, to })
     }
 }
 
 fn group(
     package: &Package,
     files: &[PathBuf],
-    selection: &Selected,
-) -> Result<Option<Group>, Error> {
+    selection: &VendorSelection,
+) -> Result<Option<CopyGroup>, Error> {
     let Some(label) = &package.label else {
-        return Ok(Some(Group { what: package.root.display().to_string(), pairs: Vec::new() }));
+        return Ok(Some(CopyGroup {
+            label: package.root.display().to_string(),
+            pairs: Vec::new(),
+        }));
     };
     let to = selection.out.join(label);
     let pair = |path: &Path| (package.root.join(path), to.join(path));
@@ -441,7 +459,7 @@ fn group(
     }
     if let Some(paths) = expected {
         let pairs = paths.iter().map(|path| pair(path)).collect();
-        return Ok(Some(Group { what: label.clone(), pairs }));
+        return Ok(Some(CopyGroup { label: label.clone(), pairs }));
     }
     let listed = package
         .name
@@ -456,20 +474,25 @@ fn group(
     {
         return Err(Error::NoAsset { name: name.clone(), path: asset.as_path().to_owned() });
     }
-    if package.cached && listed.is_empty() && type_only(files.iter().map(PathBuf::as_path)) {
+    if package.cached
+        && listed.is_empty()
+        && lacks_runtime_files(files.iter().map(PathBuf::as_path))
+    {
         return Ok(None);
     }
     let pairs = files
         .iter()
-        .filter(|file| served(file) || listed.iter().any(|a| file.starts_with(a.as_path())))
+        .filter(|file| {
+            is_runtime_file(file) || listed.iter().any(|a| file.starts_with(a.as_path()))
+        })
         .map(|p| pair(p))
         .collect();
-    Ok(Some(Group { what: label.clone(), pairs }))
+    Ok(Some(CopyGroup { label: label.clone(), pairs }))
 }
 
 /// A file to copy, and the group that says how many of its kind were written.
 #[derive(Debug)]
-struct Pair {
+struct CopyPaths {
     group: usize,
     from: PathBuf,
     to: PathBuf,
@@ -479,16 +502,16 @@ struct Pair {
 /// each group of them, and the count of packages left out.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Copies {
-    whats: Vec<String>,
-    pairs: Vec<Pair>,
+struct CopyPlan {
+    group_labels: Vec<String>,
+    pairs: Vec<CopyPaths>,
     skipped: usize,
     out: PathBuf,
 }
 
 /// The files to copy. A manifest given as a flag names one group of
 /// everything; the config file names one group for each library and pin.
-fn copies(listed: Listed<Selected>) -> Result<Copies, Error> {
+fn planned_copies(listed: Listed<VendorSelection>) -> Result<CopyPlan, Error> {
     let (selection, dirs) = listed.into_parts();
     let mut existing = dirs.iter().skip(selection.packages.len()); // mut: find_map consumes the listing iterator.
     if let Some(path) = existing.find_map(|(_, root, files)| {
@@ -503,22 +526,25 @@ fn copies(listed: Listed<Selected>) -> Result<Copies, Error> {
         .zip(&dirs)
         .map(|(p, (_, _, files))| group(p, files, &selection))
         .collect::<Result<Vec<_>, _>>()?;
-    let Selected { manifest, out, .. } = selection;
+    let VendorSelection { manifest, out, .. } = selection;
     let skipped = planned.iter().filter(|group| group.is_none()).count();
-    let groups: Vec<Group> = planned.into_iter().flatten().collect();
-    let whats = match &manifest {
+    let groups: Vec<CopyGroup> = planned.into_iter().flatten().collect();
+    let group_labels = match &manifest {
         Some(manifest) => vec![manifest.display().to_string()],
-        None => groups.iter().map(|group| group.what.clone()).collect(),
+        None => groups.iter().map(|group| group.label.clone()).collect(),
     };
     // With a manifest every pair is of group 0, the one line.
-    let each = usize::from(manifest.is_none());
-    let pairs =
-        groups.into_iter().enumerate().flat_map(|(at, group)| group.paired(at * each)).collect();
-    Ok(Copies { whats, pairs, skipped, out })
+    let per_package = usize::from(manifest.is_none());
+    let pairs = groups
+        .into_iter()
+        .enumerate()
+        .flat_map(|(at, group)| group.with_group_index(at * per_package))
+        .collect();
+    Ok(CopyPlan { group_labels, pairs, skipped, out })
 }
 
 /// Each file, then its target: read in pairs.
-impl Paths for Copies {
+impl Paths for CopyPlan {
     fn paths(&self) -> Vec<PathBuf> {
         self.pairs.iter().flat_map(|pair| [pair.from.clone(), pair.to.clone()]).collect()
     }
@@ -529,7 +555,10 @@ type Copy = (PathBuf, (Vec<u8>, Option<u32>));
 
 /// The file to write for `pair` when its target differs from it; the second
 /// argument is the file and its target as read.
-fn differs(pair: &Pair, [from, target]: &[File; 2]) -> Option<Result<(usize, Copy), Error>> {
+fn changed_file(
+    pair: &CopyPaths,
+    [from, target]: &[File; 2],
+) -> Option<Result<(usize, Copy), Error>> {
     match (from, target) {
         (File::Missing { path }, _) => {
             Some(Err(file::Error::Missing { path: path.clone() }.into()))
@@ -547,28 +576,31 @@ fn differs(pair: &Pair, [from, target]: &[File; 2]) -> Option<Result<(usize, Cop
     }
 }
 
-/// The line that says how many of `copies` are of group `index`, called `what`.
-fn told(index: usize, what: &str, copies: &[(usize, Copy)], out: &Path) -> String {
-    let count = copies.iter().filter(|(group, _)| *group == index).count();
-    format!("{what}: {count} files written to {}", out.display())
+/// The line that says how many of `file_writes` are of group `index`, called `label`.
+fn group_summary(index: usize, label: &str, file_writes: &[(usize, Copy)], out: &Path) -> String {
+    let count = file_writes.iter().filter(|(group, _)| *group == index).count();
+    format!("{label}: {count} files written to {}", out.display())
 }
 
-impl Copies {
+impl CopyPlan {
     /// Each file whose target differs, with its bytes and its mode, and a line
     /// for each group: how many files it wrote.
-    fn vendored(read: Read<Self>) -> Result<Report, Error> {
-        let (Self { whats, pairs, skipped, out }, found) = read.into_parts();
-        let copies = pairs
+    fn report_changes(read: Read<Self>) -> Result<Report, Error> {
+        let (Self { group_labels, pairs, skipped, out }, found) = read.into_parts();
+        let file_writes = pairs
             .iter()
             .zip(found.as_chunks::<2>().0)
-            .filter_map(|(pair, files)| differs(pair, files))
+            .filter_map(|(pair, files)| changed_file(pair, files))
             .collect::<Result<Vec<_>, _>>()?;
-        let written =
-            whats.iter().enumerate().map(|(index, what)| told(index, what, &copies, &out));
+        let group_summaries = group_labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| group_summary(index, label, &file_writes, &out));
         let plural = "s".repeat(usize::from(skipped != 1));
-        let left = (skipped > 0).then(|| format!("skipped {skipped} type-only package{plural}"));
-        let lines = written.chain(left).collect();
-        let files = copies.into_iter().map(|(_, copy)| copy).collect::<BTreeMap<_, _>>();
+        let skipped_summary =
+            (skipped > 0).then(|| format!("skipped {skipped} type-only package{plural}"));
+        let lines = group_summaries.chain(skipped_summary).collect();
+        let files = file_writes.into_iter().map(|(_, copy)| copy).collect::<BTreeMap<_, _>>();
         Ok(Report { files, generated_under: vec![out], lines, ..Report::default() })
     }
 }
@@ -577,7 +609,7 @@ impl Copies {
 mod tests {
     use super::*;
     use crate::{
-        cli::{failed, reported, requested, run, sofi_toml_only},
+        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Request, Responses},
     };
@@ -661,14 +693,14 @@ mod tests {
                         Dir::Bundle { root: CACHED.into(), files: vec![relative.clone()] },
                         Ok((CACHED.into(), vec![relative])),
                     ),
-                    (Dir::Published(package.clone()), Ok((package, existing))),
+                    (Dir::VendorDestination(package.clone()), Ok((package, existing))),
                 ])
                 .collect(),
             ..answers
         };
         let result = || run(vendor(), &answers, Verbosity::Normal);
-        assert_eq!(failed(result()).map(|err| err.to_string()).as_deref(), error);
-        assert_eq!(reported(result()).map(|report| report.files.len()), expected);
+        assert_eq!(round_error(result()).map(|err| err.to_string()).as_deref(), error);
+        assert_eq!(round_report(result()).map(|report| report.files.len()), expected);
     }
 
     #[test]
@@ -683,7 +715,7 @@ mod tests {
         )
         .unwrap();
         let bundles = Bundles { roots: BTreeSet::from([name]), ..Bundles::default() };
-        let error = needed(&[package], &bundles).unwrap_err();
+        let error = required_packages(&[package], &bundles).unwrap_err();
         let source = core::error::Error::source(&error).unwrap();
         assert!(source.downcast_ref::<serde_json::Error>().unwrap().is_eof());
     }
@@ -703,7 +735,7 @@ mod tests {
             ],
         ));
 
-        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         let copied = report.files.keys().map(|path| path.display().to_string()).collect::<Vec<_>>();
         assert_eq!(
@@ -723,7 +755,7 @@ mod tests {
     fn an_asset_the_package_lacks_is_an_error_naming_the_entry_and_the_path() {
         let answers = with_assets(responses(r#"{"main": "a.js"}"#, &["a.js", "other/y.svg"], &[]));
 
-        let error = failed(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let error = round_error(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         assert_eq!(
             error.to_string(),
@@ -744,7 +776,7 @@ mod tests {
             ],
         );
 
-        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         let copied = (PathBuf::from("static/kit@1.0.0/a.js"), (b"new".to_vec(), Some(0o755)));
         assert_eq!(report.files, BTreeMap::from([copied]));
@@ -767,7 +799,7 @@ mod tests {
         let answers =
             Responses { read: answers.read.into_iter().chain(files).collect(), ..answers };
 
-        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         let expected = (PathBuf::from("static/kit@1.0.0/a.js"), (b"new".to_vec(), Some(copied)));
         assert_eq!(report.files, BTreeMap::from([expected]));
@@ -777,7 +809,7 @@ mod tests {
     fn every_file_to_copy_and_its_target_is_asked_in_one_request() {
         let answers = responses(r#"{"main": "a.js"}"#, &["a.js", "b.js"], &[]);
 
-        let round = requested(run(vendor(), &answers, Verbosity::Normal));
+        let round = pending_request(run(vendor(), &answers, Verbosity::Normal));
 
         let paths = [
             "cache/kit@1.0.0/a.js",
@@ -793,7 +825,7 @@ mod tests {
     fn a_package_with_only_declarations_is_counted_and_not_copied() {
         let answers = responses(r#"{"types": "index.d.ts"}"#, &["index.d.ts"], &[]);
 
-        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         assert_eq!(
             (report.files, report.lines),
@@ -812,7 +844,7 @@ mod tests {
             ],
         );
 
-        let report = reported(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         let copied = report.files.keys().map(|path| path.display().to_string()).collect::<Vec<_>>();
         assert_eq!(
@@ -831,7 +863,7 @@ mod tests {
             ..responses("{}", &[], &[])
         };
 
-        let error = failed(run(vendor(), &answers, Verbosity::Normal)).unwrap();
+        let error = round_error(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         assert_eq!(error.to_string(), "kit@1.0.0 is not in the cache");
         let help = miette::Diagnostic::help(&error).map(|help| help.to_string());
@@ -850,7 +882,8 @@ mod tests {
     fn a_library_that_is_not_one_is_not_vendored(#[case] text: &str, #[case] expected: &str) {
         let json = found("ui/package.json", text, None).1.unwrap();
 
-        let error = library(parsed(&json).ok().as_ref(), Path::new("ui")).unwrap_err();
+        let error =
+            library_label(parse_package_json(&json).ok().as_ref(), Path::new("ui")).unwrap_err();
 
         assert_eq!(error.to_string(), expected);
     }
@@ -859,6 +892,9 @@ mod tests {
     fn a_library_without_name_and_version_has_no_label() {
         let json = found("ui/package.json", "{}", None).1.unwrap();
 
-        assert_eq!(library(parsed(&json).ok().as_ref(), Path::new("ui")).unwrap(), None);
+        assert_eq!(
+            library_label(parse_package_json(&json).ok().as_ref(), Path::new("ui")).unwrap(),
+            None
+        );
     }
 }

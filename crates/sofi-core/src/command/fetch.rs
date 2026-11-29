@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     command::{Command, add},
     config, error,
-    fetch::{Fresh, Package, Packages},
+    fetch::{FetchStatus, Package, Packages},
     file::{self, File, Paths},
     npmrc::Registries,
     package_name::PackageName,
@@ -18,7 +18,7 @@ use crate::{
         stage::{self, Loaded},
     },
     report::Report,
-    resolve::{Preferences, Requirements},
+    resolve::{PreferredVersions, Requirements},
 };
 
 /// Downloads the pinned packages into the cache.
@@ -38,35 +38,38 @@ pub struct Fetch {
 impl Command for Fetch {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         match &self.manifest {
-            Some(manifest) => manifested(project, manifest)
-                .map(Wanted::resolved) // pure:   the pins -> the packages to put into the cache
-                .fetch() //               effect: tarballs into the cache
-                .map(Wanted::told) //     pure:   Fetched<Wanted> -> the lines
-                .report(), //             pure:   the lines -> Report
-            None => pinned(project, self)
-                .read() //                effect: .npmrc beside the config file
-                .map(Wanted::of) //       pure:   the registries -> the packages to put into the cache
-                .fetch() //               effect: tarballs into the cache
-                .map(Wanted::told) //     pure:   Fetched<Wanted> -> the lines
-                .report(), //             pure:   the lines -> Report
+            Some(manifest) => resolve_manifest_dependencies(project, manifest)
+                .map(FetchList::from_manifest) //    pure:   the pins -> the packages to put into the cache
+                .fetch() //                          effect: tarballs into the cache
+                .map(FetchList::report_downloads) // pure:   Fetched<FetchList> -> the lines
+                .report(), //                        pure:   the lines -> Report
+            None => config_packages(project, self)
+                .read() //                           effect: .npmrc beside the config file
+                .map(FetchList::from_config) //      pure:   the registries -> the packages to put into the cache
+                .fetch() //                          effect: tarballs into the cache
+                .map(FetchList::report_downloads) // pure:   Fetched<FetchList> -> the lines
+                .report(), //                        pure:   the lines -> Report
         }
     }
 }
 
 /// The packages the `[pins]` of the config file name, each path library of it checked.
-pub(super) fn pinned(project: Project<'_>, fetch: Fetch) -> Plan<'_, Pinned, Loaded> {
+pub(super) fn config_packages(
+    project: Project<'_>,
+    fetch: Fetch,
+) -> Plan<'_, ProjectPackages, Loaded> {
     project
-        .ready(fetch) //               pure:   the flags
-        .read() //                    effect: the config file
-        .try_map(Fetch::libraries) // pure: its path libraries and pins
-        .read() //                    effect: the package.json of every path library
-        .try_map(checked_libraries) // pure: each is named as its entry
+        .ready(fetch) //                  pure:   the flags
+        .read() //                        effect: the config file
+        .try_map(Fetch::libraries) //     pure:   its path libraries and pins
+        .read() //                        effect: the package.json of every path library
+        .try_map(check_path_libraries) // pure:   each is named as its entry
 }
 
 /// The packages and library folders to fetch or vendor, and the directory whose `.npmrc` routes them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-pub(super) struct Pinned {
+pub(super) struct ProjectPackages {
     dir: PathBuf,
     libraries: Vec<PathBuf>,
     assets: config::Assets,
@@ -74,7 +77,7 @@ pub(super) struct Pinned {
     pins: Pins,
 }
 
-impl Pinned {
+impl ProjectPackages {
     fn new(dir: PathBuf, libraries: Vec<PathBuf>, pins: Pins) -> Self {
         Self {
             dir,
@@ -106,7 +109,7 @@ impl Pinned {
 }
 
 /// Only the `.npmrc` beside the config file is read; it routes the packages.
-impl Paths for Pinned {
+impl Paths for ProjectPackages {
     fn paths(&self) -> Vec<PathBuf> {
         Vec::new()
     }
@@ -119,42 +122,42 @@ impl Paths for Pinned {
 /// The folder of a manifest: the nearest package.json is in it or above it.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Folder {
+struct ManifestDirectory {
     dir: PathBuf,
 }
 
-impl Paths for Folder {
+impl Paths for ManifestDirectory {
     fn paths(&self) -> Vec<PathBuf> {
         self.dir.ancestors().map(|dir| dir.join("package.json")).collect()
     }
 }
 
-impl Folder {
+impl ManifestDirectory {
     /// The nearest package.json read: its folder is the library, and its
     /// dependencies are what the search starts from.
-    fn rooted(read: Read<Self>) -> Result<Rooted, error::Error> {
+    fn nearest_library(read: Read<Self>) -> Result<LibraryRequirements, error::Error> {
         let (Self { dir }, files) = read.into_parts();
         let (library, file) = dir
             .ancestors()
-            .map(Path::to_path_buf)
             .zip(files)
             .find(|(_, file)| matches!(file, File::Found { .. }))
             .ok_or_else(|| file::Error::Missing { path: dir.join("package.json") })?;
+        let library = if library.as_os_str().is_empty() { Path::new(".") } else { library };
         let roots = add::library_roots(&library.display().to_string(), file)?;
-        Ok(Rooted { dir: library, roots })
+        Ok(LibraryRequirements { dir: library.to_owned(), roots })
     }
 }
 
 /// The library folder and what its package.json asks for, before its `.npmrc` is read.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Rooted {
+struct LibraryRequirements {
     dir: PathBuf,
     roots: Requirements,
 }
 
 /// The `.npmrc` that routes the library's packages is the one in its folder.
-impl Paths for Rooted {
+impl Paths for LibraryRequirements {
     fn paths(&self) -> Vec<PathBuf> {
         Vec::new()
     }
@@ -175,8 +178,8 @@ pub(super) struct Library {
 }
 
 impl Library {
-    fn registered(read: Read<Rooted>) -> Self {
-        let (Rooted { dir, roots }, _, registries) = read.into_registered();
+    fn with_registries(read: Read<LibraryRequirements>) -> Self {
+        let (LibraryRequirements { dir, roots }, _, registries) = read.into_parts_with_registries();
         Self { dir, roots, registries }
     }
 }
@@ -186,8 +189,8 @@ impl Resolvable for Library {
         self.roots.clone()
     }
 
-    fn kept_preferences(&self) -> Preferences {
-        Preferences::new()
+    fn preferred_versions(&self) -> PreferredVersions {
+        PreferredVersions::new()
     }
 
     fn registries(&self) -> &Registries {
@@ -197,24 +200,24 @@ impl Resolvable for Library {
 
 /// The package.json nearest `manifest`, its dependencies resolved through the
 /// registry as `sofi add` resolves a path library's: no lock of the library is read.
-pub(super) fn manifested<'w>(
+pub(super) fn resolve_manifest_dependencies<'w>(
     project: Project<'w>,
     manifest: &Path,
 ) -> Plan<'w, Resolved<Library>, stage::Resolved> {
     let dir = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
     project
-        .ready(Folder { dir }) //            pure:   the folder
-        .read() //                           effect: its package.json
-        .try_map(Folder::rooted) //          pure:   the dependencies it asks for
-        .read() //                           effect: .npmrc in the folder
-        .map(Library::registered) //         pure:   the registries join the library
-        .resolve() //                        effect: packuments of the tree
+        .ready(ManifestDirectory { dir }) //            pure:   the folder
+        .read() //                                      effect: its package.json
+        .try_map(ManifestDirectory::nearest_library) // pure:   the dependencies it asks for
+        .read() //                                      effect: .npmrc in the folder
+        .map(Library::with_registries) //               pure:   the registries join the library
+        .resolve() //                                   effect: packuments of the tree
 }
 
 /// The pins the search made for the library, as what `vendor` starts from.
-pub(super) fn searched(resolved: Resolved<Library>) -> Pinned {
+pub(super) fn packages_from_resolution(resolved: Resolved<Library>) -> ProjectPackages {
     let (Library { dir, .. }, resolution) = resolved.into_parts();
-    Pinned::new(dir.clone(), vec![dir], Pins::from(&resolution))
+    ProjectPackages::new(dir.clone(), vec![dir], Pins::from(&resolution))
 }
 
 /// What is wrong with one path library of the config file.
@@ -276,9 +279,9 @@ impl Paths for Fetch {
 impl Fetch {
     /// The config file read: its path libraries and its pins.
     fn libraries(read: Read<Self>) -> Result<Libraries, error::Error> {
-        let (reading, files) = read.into_parts();
-        let missing = || file::Error::Missing { path: reading.config.clone() };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.found()?;
+        let (command, files) = read.into_parts();
+        let missing = || file::Error::Missing { path: command.config.clone() };
+        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
         let config::FetchEntries { libraries, assets, bundles, pins } =
             config::fetch_entries(&path, &text)
                 .map_err(|problems| error::Error::Config { problems })?;
@@ -311,7 +314,7 @@ impl Entry {
 }
 
 /// The package.json of every library read: each names the entry it is under.
-fn checked_libraries(read: Read<Libraries>) -> Result<Pinned, Error> {
+fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
     let (Libraries { config, entries, assets, bundles, pins }, files) = read.into_parts();
     let problems: Vec<Entry> = entries
         .iter()
@@ -324,19 +327,19 @@ fn checked_libraries(read: Read<Libraries>) -> Result<Pinned, Error> {
     let libraries = entries.into_iter().map(|(_, library)| library).collect();
     problems
         .is_empty()
-        .then_some(Pinned { dir, libraries, assets, bundles, pins })
+        .then_some(ProjectPackages { dir, libraries, assets, bundles, pins })
         .ok_or(Error::Libraries { problems })
 }
 
 /// Whether the package.json `file` of the library under the entry `name`
 /// names itself `name` and has `customElements`.
 fn check_library(name: &str, bundle: bool, file: File) -> Result<(), Problem> {
-    let (path, text) = file.found()?;
+    let (path, text) = file.into_text()?;
     let package = add::package_json(&path, &text)?;
     let found = if bundle {
         package.name.as_ref().ok_or_else(|| add::Error::NoName { path: path.clone() })?
     } else {
-        add::typed_name(&path, &package)?
+        add::manifest_library_name(&path, &package)?
     }
     .to_string();
     (found == name).then_some(()).ok_or(Problem::NameMismatch {
@@ -349,36 +352,39 @@ fn check_library(name: &str, bundle: bool, file: File) -> Result<(), Problem> {
 /// The packages to put into the cache, and the package.json they were asked by, if any.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct Wanted {
-    library: Option<PathBuf>,
+struct FetchList {
+    package_json_path: Option<PathBuf>,
     packages: Vec<Package>,
 }
 
-impl Wanted {
+impl FetchList {
     /// The `.npmrc` read: each package with the registry that serves it.
-    fn of(read: Read<Pinned>) -> Self {
-        let (pinned, _, registries) = read.into_registered();
+    fn from_config(read: Read<ProjectPackages>) -> Self {
+        let (pinned, _, registries) = read.into_parts_with_registries();
         let packages = add::packages(pinned.pins(), &registries);
-        Self { library: None, packages }
+        Self { package_json_path: None, packages }
     }
 
     /// The search of a library folder done: each pin with the registry that serves it.
-    fn resolved(resolved: Resolved<Library>) -> Self {
+    fn from_manifest(resolved: Resolved<Library>) -> Self {
         let (Library { dir, registries, .. }, resolution) = resolved.into_parts();
         let packages = add::packages(&Pins::from(&resolution), &registries);
-        Self { library: Some(dir.join("package.json")), packages }
+        Self { package_json_path: Some(dir.join("package.json")), packages }
     }
 
     /// The packages are in the cache: a line for each one downloaded, then the
     /// summary: `[pins]: 1 fetched, 2 already cached`, none for no pins; for a
     /// library folder, the path of its package.json.
-    fn told(fetched: Fetched<Self>) -> Report {
-        let fresh: Vec<Fresh> = fetched.unpacked().iter().map(|(_, it)| it.fresh).collect();
-        let Self { library, packages } = fetched.into_value();
-        let (downloaded, cached): (Vec<_>, Vec<_>) =
-            packages.iter().zip(fresh).partition(|(_, fresh)| *fresh == Fresh::Downloaded);
+    fn report_downloads(fetched: Fetched<Self>) -> Report {
+        let cache_outcomes: Vec<FetchStatus> =
+            fetched.outcomes().iter().map(|(_, package)| package.status).collect();
+        let Self { package_json_path, packages } = fetched.into_value();
+        let (downloaded, cached): (Vec<_>, Vec<_>) = packages
+            .iter()
+            .zip(cache_outcomes)
+            .partition(|(_, status)| *status == FetchStatus::Downloaded);
         let summary = format!("{} fetched, {} already cached", downloaded.len(), cached.len());
-        let line = match library {
+        let line = match package_json_path {
             None => (!packages.is_empty()).then(|| format!("[pins]: {summary}")),
             Some(path) => Some(format!("{}: {summary}", path.display())),
         };
@@ -389,7 +395,7 @@ impl Wanted {
     }
 }
 
-impl Packages for Wanted {
+impl Packages for FetchList {
     fn packages(&self) -> Vec<Package> {
         self.packages.clone()
     }
@@ -436,8 +442,11 @@ mod tests {
             version: crate::range::Version::parse("1.0.0")?,
             integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
         };
-        let pinned =
-            Pinned::new("app".into(), Vec::new(), [("kit".parse()?, pin)].into_iter().collect());
+        let pinned = ProjectPackages::new(
+            "app".into(),
+            Vec::new(),
+            [("kit".parse()?, pin)].into_iter().collect(),
+        );
         assert_eq!(pinned.pins().iter().count(), 1);
         Ok(())
     }

@@ -61,6 +61,22 @@ pub enum Error {
         #[source]
         cause: Cause,
     },
+    /// The project config changed since the command read it.
+    #[error("{} changed while sofi was preparing the edit", path.display())]
+    #[diagnostic(help("rerun the command to apply the edit to the current file"))]
+    ConfigChanged {
+        /// The config that was going to be edited.
+        path: PathBuf,
+    },
+    /// Another config edit owns the staging file beside the config.
+    #[error("cannot edit the config while {} exists", lock.display())]
+    #[diagnostic(help(
+        "retry after the other sofi command finishes. If it was interrupted, remove the stale lock first"
+    ))]
+    ConfigLocked {
+        /// The staging file.
+        lock: PathBuf,
+    },
     /// A generated file is, or sits under, a symbolic link.
     #[error("{} is a symbolic link; sofi does not write through it", link.display())]
     Symlink {
@@ -137,11 +153,11 @@ impl File {
     /// # use sofi_core::file::{Error, File};
     /// # fn main() -> Result<(), Error> {
     /// let file = File::Found { path: "a.txt".into(), bytes: b"hi".to_vec(), mode: None };
-    /// assert_eq!(file.found()?.1, "hi");
+    /// assert_eq!(file.into_text()?.1, "hi");
     /// # Ok(())
     /// # }
     /// ```
-    pub fn found(self) -> Result<(PathBuf, String), Error> {
+    pub fn into_text(self) -> Result<(PathBuf, String), Error> {
         match self {
             Self::Missing { path } => Err(Error::Missing { path }),
             Self::Found { path, bytes, .. } => String::from_utf8(bytes)
@@ -156,10 +172,10 @@ impl File {
     ///
     /// ```
     /// # use sofi_core::file::File;
-    /// assert!(File::Missing { path: "a".into() }.or_empty().1.is_empty());
+    /// assert!(File::Missing { path: "a".into() }.into_bytes_or_empty().1.is_empty());
     /// ```
     #[must_use]
-    pub fn or_empty(self) -> (PathBuf, Vec<u8>) {
+    pub fn into_bytes_or_empty(self) -> (PathBuf, Vec<u8>) {
         match self {
             Self::Found { path, bytes, .. } => (path, bytes),
             Self::Missing { path } => (path, Vec::new()),
@@ -173,7 +189,7 @@ impl File {
 ///
 /// ```
 /// # use sofi_core::file::Dir;
-/// let dir = Dir::Published("vendor/widget@1.0.0".into());
+/// let dir = Dir::VendorDestination("vendor/widget@1.0.0".into());
 /// assert_eq!(dir.to_string(), "vendor/widget@1.0.0");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -190,14 +206,14 @@ pub enum Dir {
         files: Vec<PathBuf>,
     },
     /// An optional vendor output tree whose entries must all be directories or regular files.
-    Published(PathBuf),
+    VendorDestination(PathBuf),
 }
 
 impl fmt::Display for Dir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let dir = match self {
             Self::Cached(id) => return write!(f, "{id}"),
-            Self::Folder(dir) | Self::Published(dir) | Self::Bundle { root: dir, .. } => dir,
+            Self::Folder(root) | Self::VendorDestination(root) | Self::Bundle { root, .. } => root,
         };
         dir.display().fmt(f)
     }
@@ -215,7 +231,7 @@ pub trait Paths {
 
     /// The directory whose `.npmrc` is read with the files, as the config
     /// file it sits beside is: its registries come with the answer
-    /// ([`Read::into_registered`](crate::plan::answer::Read::into_registered)).
+    /// ([`Read::into_parts_with_registries`](crate::plan::answer::Read::into_parts_with_registries)).
     /// None for a read that wants no registries.
     fn npmrc(&self) -> Option<PathBuf> {
         None
@@ -223,7 +239,7 @@ pub trait Paths {
 
     /// The config file, the first of the paths: the read also asks for the
     /// `Cargo.toml` beside it, and answers with the file that holds the config
-    /// ([`config::chosen`](crate::config::chosen)). None when no path is one.
+    /// ([`config::select_config_file`](crate::config::select_config_file)). None when no path is one.
     fn config(&self) -> Option<&Path> {
         None
     }

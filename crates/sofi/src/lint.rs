@@ -3,27 +3,26 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sofi_types::lint::{MarkupError, Syntax};
+use sofi_types::lint::{MarkupFinding, Syntax};
 
-use crate::{Generated, model};
+use crate::{GeneratedModule, model};
 
-/// Checks HTML and maud markup against the elements of one [`Generated`]
-/// module, under the tags it emits.
+/// Checks HTML and maud markup against the elements and tags of a [`GeneratedModule`].
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
 /// use sofi::{__private::{Linter, Syntax}, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
-/// let errors =
+/// let findings =
 ///     Linter::new(&generated).check("<x-b size=\"m\"></x-b>", Syntax::Html);
-/// # let _ = errors;
+/// # let _ = findings;
 /// # Ok(())
 /// # }
 /// ```
 #[derive(Debug)]
 pub struct Linter {
-    elements: BTreeMap<String, Known>,
+    elements: BTreeMap<String, ElementSchema>,
     /// `sl-` for `sl-button`: tags with one of these are the library's.
     prefixes: BTreeSet<String>,
 }
@@ -31,8 +30,9 @@ pub struct Linter {
 impl Linter {
     /// A linter for the elements of `generated`.
     #[must_use]
-    pub fn new(generated: &Generated) -> Self {
-        let elements: BTreeMap<String, Known> = generated.elements().iter().map(known).collect();
+    pub fn new(generated: &GeneratedModule) -> Self {
+        let elements: BTreeMap<String, ElementSchema> =
+            generated.elements().iter().map(element_schema).collect();
         let prefixes = elements
             .keys()
             .filter_map(|tag| tag.get(..=tag.find('-')?))
@@ -41,28 +41,28 @@ impl Linter {
         Self { elements, prefixes }
     }
 
-    /// Every mistake in `source`: unknown elements with the library's tag
-    /// prefix, attributes, literal values and slots.
+    /// Reports unknown elements with the library's tag prefix, unknown attributes and slots,
+    /// and literal attribute values outside their allowed set.
     #[must_use]
-    pub fn check(&self, source: &str, syntax: Syntax) -> Vec<MarkupError> {
+    pub fn check(&self, source: &str, syntax: Syntax) -> Vec<MarkupFinding> {
         let tags = match syntax {
             Syntax::Html => html_tags(source),
             Syntax::Maud => maud_tags(source),
         };
-        tags.iter().flat_map(|tag| tag_errors(self, tag)).collect()
+        tags.iter().flat_map(|tag| tag_findings(self, tag)).collect()
     }
 }
 
 /// What markup may use of one element.
 #[derive(Debug)]
-struct Known {
+struct ElementSchema {
     /// Attribute name to its allowed literals; `None` when any value goes.
     attributes: BTreeMap<String, Option<Vec<String>>>,
     slots: BTreeSet<String>,
 }
 
 /// What markup may use of `element`, under its tag.
-fn known(element: &model::Element) -> (String, Known) {
+fn element_schema(element: &model::Element) -> (String, ElementSchema) {
     let attributes = element
         .attributes
         .iter()
@@ -76,42 +76,42 @@ fn known(element: &model::Element) -> (String, Known) {
         .map(|s| s.name.clone())
         .chain(default.then(String::new))
         .collect();
-    (element.tag.to_string(), Known { attributes, slots })
+    (element.tag.to_string(), ElementSchema { attributes, slots })
 }
 
 /// Every mistake in one tag: its slot in the parent, then the element or its
 /// attributes.
-fn tag_errors(linter: &Linter, tag: &Tag) -> Vec<MarkupError> {
+fn tag_findings(linter: &Linter, tag: &StartTag) -> Vec<MarkupFinding> {
     let slot = unknown_slot(linter, tag);
-    let Some(known) = linter.elements.get(&tag.name) else {
+    let Some(schema) = linter.elements.get(&tag.name) else {
         return slot.into_iter().chain(unknown_element(linter, tag)).collect();
     };
     let attributes = tag
         .attributes
         .iter()
-        .filter_map(|(name, value)| attribute_error(tag, known, name, value.as_ref()));
+        .filter_map(|(name, value)| attribute_finding(tag, schema, name, value.as_ref()));
     slot.into_iter().chain(attributes).collect()
 }
 
 /// A `slot` value the library parent of `tag` does not have.
-fn unknown_slot(linter: &Linter, tag: &Tag) -> Option<MarkupError> {
+fn unknown_slot(linter: &Linter, tag: &StartTag) -> Option<MarkupFinding> {
     let parent = tag.parent.as_ref()?;
-    let known = linter.elements.get(parent)?;
+    let schema = linter.elements.get(parent)?;
     let slot = tag.attributes.iter().find(|(name, _)| name == "slot")?.1.as_ref()?;
     let parent = parent.parse().ok()?;
-    (!known.slots.contains(slot)).then(|| MarkupError::UnknownSlot {
+    (!schema.slots.contains(slot)).then(|| MarkupFinding::UnknownSlot {
         line: tag.line,
         tag: parent,
         slot: slot.clone(),
-        suggestion: closest(slot, known.slots.iter()).map(str::to_owned),
+        suggestion: closest(slot, schema.slots.iter()).map(str::to_owned),
     })
 }
 
 /// `tag` when it has the library's prefix but no element.
-fn unknown_element(linter: &Linter, tag: &Tag) -> Option<MarkupError> {
+fn unknown_element(linter: &Linter, tag: &StartTag) -> Option<MarkupFinding> {
     let library = linter.prefixes.iter().any(|prefix| tag.name.starts_with(prefix.as_str()));
     let name = tag.name.parse().ok()?;
-    library.then(|| MarkupError::UnknownElement {
+    library.then(|| MarkupFinding::UnknownElement {
         line: tag.line,
         tag: name,
         suggestion: closest(&tag.name, linter.elements.keys()).map(str::to_owned),
@@ -120,22 +120,22 @@ fn unknown_element(linter: &Linter, tag: &Tag) -> Option<MarkupError> {
 
 /// The mistake in attribute `name` of `tag`: unknown, or a value outside its
 /// literals.
-fn attribute_error(
-    tag: &Tag,
-    known: &Known,
+fn attribute_finding(
+    tag: &StartTag,
+    schema: &ElementSchema,
     name: &str,
     value: Option<&String>,
-) -> Option<MarkupError> {
+) -> Option<MarkupFinding> {
     let line = tag.line;
-    match known.attributes.get(name) {
-        None if !global(name) => Some(MarkupError::UnknownAttribute {
+    match schema.attributes.get(name) {
+        None if !is_global_attribute(name) => Some(MarkupFinding::UnknownAttribute {
             line,
             tag: tag.name.parse().ok()?,
             name: name.to_owned(),
-            suggestion: closest(name, known.attributes.keys()).map(str::to_owned),
+            suggestion: closest(name, schema.attributes.keys()).map(str::to_owned),
         }),
         Some(Some(allowed)) => value.filter(|value| !allowed.contains(*value)).and_then(|value| {
-            Some(MarkupError::BadValue {
+            Some(MarkupFinding::BadValue {
                 line,
                 tag: tag.name.parse().ok()?,
                 name: name.to_owned(),
@@ -148,12 +148,12 @@ fn attribute_error(
 }
 
 /// The literals a closed union allows; `None` for any other type.
-fn literals(kind: &model::AttributeKind) -> Option<Vec<String>> {
+fn literals(kind: &model::ValueKind) -> Option<Vec<String>> {
     kind.union_members()?.iter().map(|member| member.literal_text().map(str::to_owned)).collect()
 }
 
 /// Attributes every HTML element accepts.
-fn global(name: &str) -> bool {
+fn is_global_attribute(name: &str) -> bool {
     const GLOBAL: &[&str] = &[
         "id",
         "class",
@@ -201,13 +201,13 @@ pub(crate) fn closest<'a, T: AsRef<str> + ?Sized + 'a>(
 
 /// An element start in markup.
 #[derive(Debug)]
-struct Tag {
+struct StartTag {
     name: String,
     line: usize,
-    /// The enclosing element.
+    /// The tag of the enclosing element.
     parent: Option<String>,
     /// Name and literal value; `None` for a bare or computed value.
-    attributes: Vec<(String, Option<String>)>,
+    attributes: Vec<Attribute>,
 }
 
 /// HTML elements that have no end tag.
@@ -311,7 +311,7 @@ type Attribute = (String, Option<String>);
 /// One step of a scan: what it found, where the cursor is and whether the
 /// scan ends here.
 struct Step<'s, T> {
-    found: T,
+    output: T,
     cursor: Cursor<'s>,
     done: bool,
 }
@@ -323,13 +323,13 @@ fn steps<'s, T>(
     cursor: Cursor<'s>,
     next: impl Fn(Cursor<'s>) -> Step<'s, T>,
 ) -> Vec<Step<'s, T>> {
-    std::iter::successors(Some(Step { found: start, cursor, done: false }), |step| {
+    std::iter::successors(Some(Step { output: start, cursor, done: false }), |step| {
         (!step.done).then(|| next(step.cursor))
     })
     .collect()
 }
 
-fn html_tags(source: &str) -> Vec<Tag> {
+fn html_tags(source: &str) -> Vec<StartTag> {
     std::iter::successors(Some((None, Cursor::new(source), Vec::new())), |(_, cursor, open)| {
         html_tag(*cursor, open)
     })
@@ -342,7 +342,7 @@ fn html_tags(source: &str) -> Vec<Tag> {
 fn html_tag<'s>(
     cursor: Cursor<'s>,
     open: &[String],
-) -> Option<(Option<Tag>, Cursor<'s>, Vec<String>)> {
+) -> Option<(Option<StartTag>, Cursor<'s>, Vec<String>)> {
     let cursor = cursor.skip_past("<");
     if cursor.rest.is_empty() {
         return None;
@@ -368,7 +368,7 @@ fn html_tag<'s>(
     }
     let (attributes, self_closing, cursor) = html_attributes(cursor);
     let cursor = cursor.bump();
-    let tag = Tag { parent: open.last().cloned(), name: name.clone(), line, attributes };
+    let tag = StartTag { parent: open.last().cloned(), name: name.clone(), line, attributes };
     if matches!(name.as_str(), "script" | "style") {
         return Some((Some(tag), cursor.skip_past(&format!("</{name}")), open.to_vec()));
     }
@@ -379,7 +379,7 @@ fn html_tag<'s>(
 
 /// What one step through a start tag found: an attribute, and whether a `/`
 /// was seen.
-type Found = (Option<Attribute>, bool);
+type HtmlAttributeToken = (Option<Attribute>, bool);
 
 /// The attributes of a start tag from after its name, whether it ends in
 /// `/`, and the cursor at its `>`.
@@ -387,20 +387,20 @@ fn html_attributes(cursor: Cursor<'_>) -> (Vec<Attribute>, bool, Cursor<'_>) {
     let scanned = steps((None, false), cursor, html_attribute);
     let (end, self_closing) = scanned
         .last()
-        .map(|step| (step.cursor.skip_space(), step.found.1))
+        .map(|step| (step.cursor.skip_space(), step.output.1))
         .unwrap_or((cursor, false));
-    let attributes = scanned.into_iter().filter_map(|step| step.found.0).collect();
+    let attributes = scanned.into_iter().filter_map(|step| step.output.0).collect();
     (attributes, self_closing, end)
 }
 
 /// One step through a start tag: an attribute, or a `/` or stray character
 /// skipped; done at `>` or the end.
-fn html_attribute(cursor: Cursor<'_>) -> Step<'_, Found> {
+fn html_attribute(cursor: Cursor<'_>) -> Step<'_, HtmlAttributeToken> {
     let cursor = cursor.skip_space();
     let skipped =
-        |next, self_closing| Step { found: (None, self_closing), cursor: next, done: false };
+        |next, self_closing| Step { output: (None, self_closing), cursor: next, done: false };
     match cursor.peek() {
-        None | Some('>') => Step { found: (None, false), cursor, done: true },
+        None | Some('>') => Step { output: (None, false), cursor, done: true },
         Some('/') => skipped(cursor.bump(), true),
         _ => html_named_attribute(cursor),
     }
@@ -408,11 +408,11 @@ fn html_attribute(cursor: Cursor<'_>) -> Step<'_, Found> {
 
 /// An attribute name and its optional `=` value, or a stray character
 /// skipped when no name starts here.
-fn html_named_attribute(cursor: Cursor<'_>) -> Step<'_, Found> {
+fn html_named_attribute(cursor: Cursor<'_>) -> Step<'_, HtmlAttributeToken> {
     let (attribute, cursor) =
         cursor.take_while(|c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'));
     if attribute.is_empty() {
-        return Step { found: (None, false), cursor: cursor.bump(), done: false };
+        return Step { output: (None, false), cursor: cursor.bump(), done: false };
     }
     let attribute = attribute.to_ascii_lowercase();
     let cursor = cursor.skip_space();
@@ -422,7 +422,7 @@ fn html_named_attribute(cursor: Cursor<'_>) -> Step<'_, Found> {
     } else {
         (None, cursor)
     };
-    Step { found: (Some((attribute, value)), false), cursor, done: false }
+    Step { output: (Some((attribute, value)), false), cursor, done: false }
 }
 
 /// The value after `=`: quoted, or up to whitespace or `>`.
@@ -435,7 +435,7 @@ fn html_value(cursor: Cursor<'_>) -> (String, Cursor<'_>) {
     }
 }
 
-fn maud_tags(source: &str) -> Vec<Tag> {
+fn maud_tags(source: &str) -> Vec<StartTag> {
     std::iter::successors(Some((Vec::new(), Cursor::new(source))), |(_, cursor)| maud_html(*cursor))
         .flat_map(|(tags, _)| tags)
         .collect()
@@ -443,7 +443,7 @@ fn maud_tags(source: &str) -> Vec<Tag> {
 
 /// The tags of the next `html! { … }` and the cursor after it; `None` when
 /// there is none.
-fn maud_html(cursor: Cursor<'_>) -> Option<(Vec<Tag>, Cursor<'_>)> {
+fn maud_html(cursor: Cursor<'_>) -> Option<(Vec<StartTag>, Cursor<'_>)> {
     let cursor = cursor.skip_past("html!");
     if cursor.rest.is_empty() {
         return None;
@@ -510,22 +510,22 @@ fn statement_step(cursor: Cursor<'_>) -> (Cursor<'_>, bool) {
 
 /// Reads maud markup up to the `}` closing the block of `parent`; returns the
 /// tags and the cursor after the `}`.
-fn maud_block<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<Tag>, Cursor<'s>) {
+fn maud_block<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<StartTag>, Cursor<'s>) {
     let scanned = steps(vec![], cursor, |cursor| maud_item(cursor, parent));
     let end = scanned.last().map(|step| step.cursor).unwrap_or(cursor);
-    (scanned.into_iter().flat_map(|step| step.found).collect(), end)
+    (scanned.into_iter().flat_map(|step| step.output).collect(), end)
 }
 
 /// One item of a maud block: markup, or something skipped; done at the `}`.
-fn maud_item<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> Step<'s, Vec<Tag>> {
+fn maud_item<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> Step<'s, Vec<StartTag>> {
     let cursor = cursor.skip_space();
-    let step = |found, next| Step { found, cursor: next, done: false };
+    let step = |output, next| Step { output, cursor: next, done: false };
     if cursor.rest.starts_with("//") {
         return step(vec![], cursor.skip_past("\n"));
     }
     match cursor.peek() {
-        None => Step { found: vec![], cursor, done: true },
-        Some('}') => Step { found: vec![], cursor: cursor.bump(), done: true },
+        None => Step { output: vec![], cursor, done: true },
+        Some('}') => Step { output: vec![], cursor: cursor.bump(), done: true },
         Some('{') => {
             let (tags, cursor) = maud_block(cursor.bump(), parent);
             step(tags, cursor)
@@ -542,19 +542,19 @@ fn maud_item<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> Step<'s, Vec<Tag>>
 }
 
 /// Reads one maud element from its name through its `;` or block.
-fn maud_element<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<Tag>, Cursor<'s>) {
+fn maud_element<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<StartTag>, Cursor<'s>) {
     let line = cursor.line;
     let (name, cursor) = cursor.take_while(is_name);
     let parent = parent.map(str::to_owned);
-    maud_attributes(cursor, Tag { name: name.to_owned(), line, parent, attributes: vec![] })
+    maud_attributes(cursor, StartTag { name: name.to_owned(), line, parent, attributes: vec![] })
 }
 
 /// Reads the attributes and classes after an element name into `element`.
-fn maud_attributes(cursor: Cursor<'_>, element: Tag) -> (Vec<Tag>, Cursor<'_>) {
+fn maud_attributes(cursor: Cursor<'_>, element: StartTag) -> (Vec<StartTag>, Cursor<'_>) {
     let scanned = steps(None, cursor, maud_attribute);
     let end = scanned.last().map(|step| step.cursor).unwrap_or(cursor);
-    let attributes = scanned.into_iter().filter_map(|step| step.found).collect();
-    let element = Tag { attributes, ..element };
+    let attributes = scanned.into_iter().filter_map(|step| step.output).collect();
+    let element = StartTag { attributes, ..element };
     match end.peek() {
         None => (vec![element], end),
         Some(';') => (vec![element], end.bump()),
@@ -572,7 +572,9 @@ fn maud_attributes(cursor: Cursor<'_>, element: Tag) -> (Vec<Tag>, Cursor<'_>) {
 fn maud_attribute(cursor: Cursor<'_>) -> Step<'_, Option<Attribute>> {
     let cursor = cursor.skip_space();
     match cursor.peek() {
-        Some('.' | '#') => Step { found: None, cursor: skip_shorthand(cursor.bump()), done: false },
+        Some('.' | '#') => {
+            Step { output: None, cursor: skip_shorthand(cursor.bump()), done: false }
+        }
         Some(c) if is_name(c) => {
             let (attribute, cursor) = cursor.take_while(is_name);
             let (value, cursor) = match cursor.peek() {
@@ -580,9 +582,9 @@ fn maud_attribute(cursor: Cursor<'_>) -> Step<'_, Option<Attribute>> {
                 Some('[') => (None, skip_group(cursor)),
                 _ => (None, cursor),
             };
-            Step { found: Some((attribute.to_owned(), value)), cursor, done: false }
+            Step { output: Some((attribute.to_owned(), value)), cursor, done: false }
         }
-        _ => Step { found: None, cursor, done: true },
+        _ => Step { output: None, cursor, done: true },
     }
 }
 

@@ -12,7 +12,7 @@ use std::{
 use serde_json::Value;
 
 use sofi_types::{
-    package_json,
+    package_json::{is_runtime_file, lacks_runtime_files},
     package_name::PackageName,
     pin::{Pin, Pins},
     range::Version,
@@ -138,7 +138,7 @@ impl Imports {
     /// subpaths such as `lit/decorators.js`.
     pub(crate) fn of_pins(
         pins: &Pins,
-        read: impl Fn(&PackageName, &Pin) -> Result<Option<Installed>, Error>,
+        read: impl Fn(&PackageName, &Pin) -> Result<Option<CachedPackage>, Error>,
         base: ImportBase,
     ) -> Result<Self, Error> {
         let (read_files, entries): (Vec<_>, Vec<_>) = pins
@@ -175,37 +175,39 @@ impl Imports {
 /// A package of the cache as the caller read it: where its package.json is,
 /// the document, and the files the package ships, as paths inside it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Installed {
+pub(crate) struct CachedPackage {
     pub(crate) package_json: PathBuf,
     pub(crate) json: Value,
     pub(crate) files: Vec<PathBuf>,
 }
 
-/// The path of the package.json of `name` at `version` when it was `found`,
+/// The path of the package.json of `name` at `version` when it was cached,
 /// and the package's entries: its bare name, concrete browser exports, and
 /// its `name/` prefix. A package with nothing a browser loads gets none,
 /// as `sofi vendor` copies none of it.
 fn package_entries(
     base: &ImportBase,
-    found: Option<Installed>,
+    package: Option<CachedPackage>,
     name: &PackageName,
     version: &Version,
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
-    let package = base.package(name.as_str(), &version.to_string());
-    let shipped = found.as_ref().map(|found| found.files.as_slice());
+    let package_url = base.package(name.as_str(), &version.to_string());
+    let shipped = package.as_ref().map(|package| package.files.as_slice());
     let entries = match shipped {
-        Some(files) if package_json::type_only(files.iter().map(PathBuf::as_path)) => Vec::new(),
-        _ => found
+        Some(files) if lacks_runtime_files(files.iter().map(PathBuf::as_path)) => Vec::new(),
+        _ => package
             .as_ref()
-            .map(|found| entry(&found.json))
+            .map(|package| entry(&package.json))
             .filter(|target| listed_in(shipped, target))
-            .map(|target| (name.to_string(), format!("{package}/{target}")))
+            .map(|target| (name.to_string(), format!("{package_url}/{target}")))
             .into_iter()
-            .chain(found.iter().flat_map(|found| dependency_exports(name, &package, found)))
-            .chain([(format!("{name}/"), format!("{package}/"))])
+            .chain(
+                package.iter().flat_map(|package| dependency_exports(name, &package_url, package)),
+            )
+            .chain([(format!("{name}/"), format!("{package_url}/"))])
             .collect(),
     };
-    (found.map(|found| found.package_json), entries)
+    (package.map(|package| package.package_json), entries)
 }
 
 /// Whether `target` is one of the `shipped` files; a package that was not read
@@ -217,12 +219,12 @@ fn listed_in(shipped: Option<&[PathBuf]>, target: &str) -> bool {
 /// The exact dependency subpaths that resolve to files the vendor command serves.
 fn dependency_exports<'a>(
     name: &'a PackageName,
-    package: &'a str,
-    found: &'a Installed,
+    package_url: &'a str,
+    package: &'a CachedPackage,
 ) -> impl Iterator<Item = (String, String)> + 'a {
-    let exports = found.json.get("exports");
+    let exports = package.json.get("exports");
     let shipped =
-        LazyCell::new(move || found.files.iter().map(PathBuf::as_path).collect::<BTreeSet<_>>());
+        LazyCell::new(move || package.files.iter().map(PathBuf::as_path).collect::<BTreeSet<_>>());
     exports.and_then(Value::as_object).into_iter().flat_map(serde_json::Map::keys).filter_map(
         move |key| {
             let subpath = key.strip_prefix("./")?;
@@ -232,8 +234,8 @@ fn dependency_exports<'a>(
             let url_path = file.split('/').all(|segment| !segment.is_empty())
                 && !file.contains(['\\', '?', '#', '%'])
                 && !file.contains(char::is_control);
-            (url_path && package_json::served(Path::new(file)) && shipped.contains(Path::new(file)))
-                .then(|| (format!("{name}/{subpath}"), format!("{package}/{file}")))
+            (url_path && is_runtime_file(Path::new(file)) && shipped.contains(Path::new(file)))
+                .then(|| (format!("{name}/{subpath}"), format!("{package_url}/{file}")))
         },
     )
 }
@@ -311,8 +313,8 @@ mod tests {
         ]
     }
 
-    fn installed((name, json, files): (&str, Value, &[&str])) -> Installed {
-        Installed {
+    fn cached_package((name, json, files): (&str, Value, &[&str])) -> CachedPackage {
+        CachedPackage {
             package_json: Path::new("/cache").join(name).join("package.json"),
             json,
             files: files.iter().chain(&["package.json"]).map(PathBuf::from).collect(),
@@ -320,12 +322,15 @@ mod tests {
     }
 
     #[expect(clippy::unnecessary_wraps, reason = "the reader of `of_pins` can fail")]
-    fn read(name: &PackageName, _: &Pin) -> Result<Option<Installed>, Error> {
-        Ok(packages().into_iter().find(|(known, ..)| *known == name.as_str()).map(installed))
+    fn read(name: &PackageName, _: &Pin) -> Result<Option<CachedPackage>, Error> {
+        Ok(packages()
+            .into_iter()
+            .find(|(package_name, ..)| *package_name == name.as_str())
+            .map(cached_package))
     }
 
     #[expect(clippy::unnecessary_wraps, reason = "the reader of `of_pins` can fail")]
-    fn nothing(_: &PackageName, _: &Pin) -> Result<Option<Installed>, Error> {
+    fn nothing(_: &PackageName, _: &Pin) -> Result<Option<CachedPackage>, Error> {
         Ok(None)
     }
 
@@ -340,7 +345,7 @@ mod tests {
         (name.parse().unwrap(), pin)
     }
 
-    fn lock() -> Pins {
+    fn fixture_pins() -> Pins {
         pins(&[("lit", "3.3.1"), ("@lit/shim", "1.0.0"), ("missing", "2.0.0")])
     }
 
@@ -365,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_self_hosted_map_points_each_package_at_its_entry_file() {
-        let imports = Imports::of_pins(&lock(), read, ImportBase::default()).unwrap();
+        let imports = Imports::of_pins(&fixture_pins(), read, ImportBase::default()).unwrap();
         assert_eq!(
             pairs(&map(&imports, &[])),
             [
@@ -382,7 +387,7 @@ mod tests {
     #[test]
     fn a_dependency_maps_exact_browser_exports_to_served_files() {
         let name = "@floating-ui/utils";
-        let lock = pins(&[(name, "0.2.12")]);
+        let pins = pins(&[(name, "0.2.12")]);
         let json = json!({
             "exports": {
                 ".": "./dist/index.mjs",
@@ -411,9 +416,10 @@ mod tests {
             "%2e%2e/client.js",
             "dist/client#.js",
         ];
-        let read = |_: &PackageName, _: &Pin| Ok(Some(installed((name, json.clone(), &files))));
+        let read =
+            |_: &PackageName, _: &Pin| Ok(Some(cached_package((name, json.clone(), &files))));
 
-        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
+        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
 
         assert_eq!(
             pairs(&imports.dependencies.0),
@@ -431,8 +437,8 @@ mod tests {
 
     #[test]
     fn a_package_without_javascript_gets_no_entry() {
-        let lock = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
-        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
+        let pins = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
+        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
         assert_eq!(
             pairs(&imports.dependencies.0),
             [
@@ -444,8 +450,8 @@ mod tests {
 
     #[test]
     fn a_package_without_an_entry_point_gets_its_prefix_only() {
-        let lock = pins(&[("@material/web", "2.5.0")]);
-        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
+        let pins = pins(&[("@material/web", "2.5.0")]);
+        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
         assert_eq!(
             pairs(&imports.dependencies.0),
             [("@material/web/", "/vendor/@material/web@2.5.0/")]
@@ -454,8 +460,8 @@ mod tests {
 
     #[test]
     fn an_entry_that_is_not_a_file_of_the_package_is_not_listed() {
-        let lock = pins(&[("gone", "1.0.0")]);
-        let imports = Imports::of_pins(&lock, read, ImportBase::default()).unwrap();
+        let pins = pins(&[("gone", "1.0.0")]);
+        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
         assert_eq!(pairs(&imports.dependencies.0), [("gone/", "/vendor/gone@1.0.0/")]);
     }
 
@@ -473,7 +479,7 @@ mod tests {
 
     #[test]
     fn the_map_names_the_package_json_files_it_read() {
-        let imports = Imports::of_pins(&lock(), read, ImportBase::default()).unwrap();
+        let imports = Imports::of_pins(&fixture_pins(), read, ImportBase::default()).unwrap();
         assert_eq!(
             imports.read_files,
             [Path::new("/cache/@lit/shim/package.json"), Path::new("/cache/lit/package.json")]

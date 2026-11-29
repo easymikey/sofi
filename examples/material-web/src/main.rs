@@ -30,11 +30,11 @@ const TAGS: &[Tag] = &[
 
 async fn page() -> Markup {
     // the typed event name, so a rename in the manifest breaks the build here
-    let closed = MdDialogEvent::Closed.as_str();
-    let script = format!(
+    let closed_event = MdDialogEvent::Closed.as_str();
+    let dialog_script = format!(
         "const dialog = document.getElementById('saved');\n\
          document.getElementById('save').addEventListener('click', () => dialog.show());\n\
-         dialog.addEventListener('{closed}', () => \
+         dialog.addEventListener('{closed_event}', () => \
          document.getElementById('log').textContent = `closed with ${{dialog.returnValue}}`);"
     );
     html! {
@@ -83,7 +83,7 @@ async fn page() -> Markup {
                         (MdTextButton::new().extra("form", "form").extra("value", "ok").children(html! { "OK" }))
                     }
                 }))
-                script { (PreEscaped(script)) }
+                script { (PreEscaped(dialog_script)) }
             }
         }
     }

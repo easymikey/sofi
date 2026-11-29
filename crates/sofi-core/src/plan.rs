@@ -7,7 +7,7 @@
 //! - effect steps take nothing and exist only at the stages that allow them:
 //!   [`Plan::config`], [`Plan::read`],
 //!   [`Plan::list`], [`Plan::resolve`], [`Plan::fetch`],
-//!   [`Plan::audit`], [`Plan::describe`], [`Plan::then`];
+//!   [`Plan::audit`], [`Plan::compare_manifests`], [`Plan::generate`], [`Plan::lint`], [`Plan::then`];
 //! - [`Plan::or_default`], straight after `config` only, takes a missing
 //!   config file for an empty config; any other step fails on it.
 //!
@@ -23,10 +23,10 @@
 //! | `Configured`, `Loaded` | `resolve`, `try_resolve` | `Resolved` |
 //! | `Resolved` | `audit` | `Audited` |
 //! | `Configured` to `Audited` | `fetch` | `Fetched` |
-//! | `Configured` to `Fetched` | `describe` | `Described` |
-//! | `Configured` to `Described` | `read`, `list`, `cached` | `Read<S>`, `Listed<S>`, `Cached<S>` |
+//! | `Configured` to `Fetched` | `compare_manifests`, `generate`, `lint` | `GeneratorAnswered` |
+//! | `Configured` to `GeneratorAnswered` | `read`, `list`, `cached` | `Read<S>`, `Listed<S>`, `Cached<S>` |
 //! | `Read<S>`, `Listed<S>`, `Cached<S>` | none: a pure step first | `S`, or `Loaded` for `Configured` |
-//! | `Configured` to `Described` | `then::<C>`; pure `report` | `Reported` |
+//! | `Configured` to `GeneratorAnswered` | `then::<C>`; pure `report` | `Reported` |
 //! | `Reported` | none | |
 //!
 //! The ways of a [`Plan::and_then`] all end at the same stage.
@@ -54,11 +54,11 @@ use crate::{
     cli::{self, Round},
     command::{Command, generate::work::Generations},
     config::{self, Config},
-    elements::{self, Check, FileMarkupError, Manifests, Module},
+    elements::{self, FileFinding, LintRequest, ManifestComparisons, ManifestDiff},
     error,
     event::{Event, Verbosity},
     exchange::{CacheKeys, CodegenRequest, CodegenResponse, InCache, Registry, Request, Responses},
-    fetch::{Fresh, Package, Packages, RegistryError, Tarball, Unpacked},
+    fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError, TarballChangePolicy},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
     npmrc::Registries,
@@ -66,12 +66,14 @@ use crate::{
     pin::Pins,
     registry::{self, Packument},
     report::{Format, IntoReport, Report, Write},
-    resolve::{self, Packuments, Preferences, Resolution},
+    resolve::{self, Packuments, PreferredVersions, Resolution},
     secret::Text,
 };
-use answer::{Audited, Cached, Described, Fetched, Generated, Linted, Listed, Read, Resolved};
+use answer::{
+    Audited, Cached, ComparedManifests, Fetched, Generated, Linted, Listed, Read, Resolved,
+};
 
-use stage::{Settled, Stage, Unaudited, Undescribed, Unfetched, Unresolved, Unstarted};
+use stage::{BeforeGenerator, Settled, Stage, Unaudited, Unfetched, Unresolved, Unstarted};
 
 /// A value that can be followed by `.resolve()`: it says which requirements
 /// the search starts from and which preferences it keeps where they still
@@ -80,7 +82,7 @@ use stage::{Settled, Stage, Unaudited, Undescribed, Unfetched, Unresolved, Unsta
 /// # Examples
 ///
 /// ```
-/// # use sofi_core::{npmrc::Registries, plan::Resolvable, resolve::{Preferences, Requirements}};
+/// # use sofi_core::{npmrc::Registries, plan::Resolvable, resolve::{PreferredVersions, Requirements}};
 /// struct Nothing(Registries);
 ///
 /// impl Resolvable for Nothing {
@@ -88,8 +90,8 @@ use stage::{Settled, Stage, Unaudited, Undescribed, Unfetched, Unresolved, Unsta
 ///         Vec::new()
 ///     }
 ///
-///     fn kept_preferences(&self) -> Preferences {
-///         Preferences::new()
+///     fn preferred_versions(&self) -> PreferredVersions {
+///         PreferredVersions::new()
 ///     }
 ///
 ///     fn registries(&self) -> &Registries {
@@ -110,7 +112,7 @@ pub trait Resolvable {
     fn requirements(&self) -> resolve::Requirements;
 
     /// The preferences the search keeps where they still fit.
-    fn kept_preferences(&self) -> Preferences;
+    fn preferred_versions(&self) -> PreferredVersions;
 
     /// The registries and tokens that serve the packages: the `.npmrc` beside the config.
     fn registries(&self) -> &Registries;
@@ -119,11 +121,11 @@ pub trait Resolvable {
     /// tree of a name follows the preferences through them): the packument it
     /// needs first, or the preferences. The search calls it again with each packument
     /// it brings.
-    fn kept_within(
+    fn preferred_versions_for_tree(
         &self,
-        _known: &Packuments,
-    ) -> ControlFlow<Result<Preferences, resolve::Error>, PackageName> {
-        ControlFlow::Break(Ok(self.kept_preferences()))
+        _packuments: &Packuments,
+    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, PackageName> {
+        ControlFlow::Break(Ok(self.preferred_versions()))
     }
 }
 
@@ -147,7 +149,7 @@ impl<E: Into<error::Error>> From<E> for Stop {
 
 /// Why a search that a command survives found nothing.
 #[derive(Debug, thiserror::Error)]
-pub enum Unsearched {
+pub enum ResolutionFailure {
     /// The search itself failed.
     #[error(transparent)]
     Search(#[from] resolve::Error),
@@ -156,11 +158,11 @@ pub enum Unsearched {
     Registry(#[from] RegistryError),
 }
 
-impl From<Unsearched> for error::Error {
-    fn from(error: Unsearched) -> Self {
+impl From<ResolutionFailure> for error::Error {
+    fn from(error: ResolutionFailure) -> Self {
         match error {
-            Unsearched::Search(error) => Self::Resolve(error),
-            Unsearched::Registry(error) => Self::Registry(error),
+            ResolutionFailure::Search(error) => Self::Resolve(error),
+            ResolutionFailure::Registry(error) => Self::Registry(error),
         }
     }
 }
@@ -204,13 +206,13 @@ impl Shell<'_> {
         let unread: Vec<PathBuf> =
             paths.iter().filter(|path| !self.responses.read.contains_key(*path)).cloned().collect();
         match unread.as_slice() {
-            [] => paths.iter().map(|path| self.brought(path)).collect(),
+            [] => paths.iter().map(|path| self.file_response(path)).collect(),
             [..] => Err(Stop::Requests(Request::Reads(unread))),
         }
     }
 
     /// The file at `path`, as the shell brought it.
-    fn brought(&self, path: &Path) -> Result<File, Stop> {
+    fn file_response(&self, path: &Path) -> Result<File, Stop> {
         Ok(self.lookup(|a| &a.read, path.to_owned(), Request::Read)??)
     }
 
@@ -248,23 +250,30 @@ impl Shell<'_> {
         self.lookup(|a| &a.advisories, key, request)
     }
 
-    fn fetch(&self, wanted: &Package, how: Tarball) -> Result<Unpacked, Stop> {
-        let request = |(package, tarball)| Request::Fetch { package: Box::new(package), tarball };
-        Ok(self.lookup(|a| &a.fetch, (wanted.clone(), how), request)??)
+    fn fetch(
+        &self,
+        requested_package: &Package,
+        policy: TarballChangePolicy,
+    ) -> Result<FetchOutcome, Stop> {
+        let request = |(package, tarball_change_policy)| Request::Fetch {
+            package: Box::new(package),
+            tarball_change_policy,
+        };
+        Ok(self.lookup(|a| &a.fetch, (requested_package.clone(), policy), request)??)
     }
 
     fn cached(&self, key: &Integrity) -> Result<InCache, Stop> {
         self.lookup(|a| &a.cached, key.clone(), Request::Cached)
     }
 
-    fn describe(
+    fn manifest_diff(
         &self,
-        request: &elements::Request,
-    ) -> Result<Result<Module, elements::Error>, Stop> {
-        self.lookup(|a| &a.describe, request.clone(), Request::Describe)
+        comparison: &elements::ManifestComparison,
+    ) -> Result<Result<ManifestDiff, elements::Error>, Stop> {
+        self.lookup(|a| &a.manifest_diffs, comparison.clone(), Request::CompareManifests)
     }
 
-    fn lint(&self, check: &Check) -> Result<Result<Vec<FileMarkupError>, elements::Error>, Stop> {
+    fn lint(&self, check: &LintRequest) -> Result<Result<Vec<FileFinding>, elements::Error>, Stop> {
         self.lookup(|a| &a.lint, check.clone(), Request::Lint)
     }
 
@@ -302,7 +311,7 @@ pub type Project<'w> = Plan<'w, (), stage::Start>;
 pub struct Plan<'w, T, S = stage::Reported> {
     shell: Shell<'w>,
     format: Format,
-    held: Result<T, Stop>,
+    outcome: Result<T, Stop>,
     stage: PhantomData<S>,
 }
 
@@ -316,15 +325,16 @@ impl<'w> Plan<'w, (), stage::Start> {
         _: &cli::Opening,
     ) -> Self {
         let shell = Shell { responses, verbosity, events: Vec::new() };
-        Self { shell, format: Format::Text, held: Ok(()), stage: PhantomData }
+        Self { shell, format: Format::Text, outcome: Ok(()), stage: PhantomData }
     }
 
     /// The whole plan of `command`: a value, nothing written yet, or what the
     /// shell has to bring before the plan can go on.
     pub(crate) fn plan<C: Command>(self, command: C) -> Round {
         let (format, write) = (command.format(), command.write());
-        let Plan { shell: Shell { events, .. }, held, .. } = command.plan(Self { format, ..self });
-        round(held, events, format, write)
+        let Plan { shell: Shell { events, .. }, outcome, .. } =
+            command.plan(Self { format, ..self });
+        round(outcome, events, format, write)
     }
 }
 
@@ -335,17 +345,19 @@ impl<'w, R: Resolvable, S: Stage> Plan<'w, R, S> {
     where
         S: Unresolved,
     {
-        self.step(resolved)
+        self.step(resolve_required)
     }
 
     /// Effect: the same search, for a command that survives its failure:
     /// the value comes back with the error. That includes a registry that
     /// does not answer: its answer is a value like any other.
-    pub fn try_resolve(self) -> Plan<'w, Result<Resolved<R>, (R, Unsearched)>, stage::Resolved>
+    pub fn try_resolve(
+        self,
+    ) -> Plan<'w, Result<Resolved<R>, (R, ResolutionFailure)>, stage::Resolved>
     where
         S: Unresolved,
     {
-        self.step(try_resolved)
+        self.step(try_resolve_packages)
     }
 }
 
@@ -364,9 +376,9 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
     /// The only place the answers meet a plan: `act` on what it holds, and
     /// the plan at stage `N`.
     fn step<U, N>(self, act: impl FnOnce(&mut Shell<'w>, T) -> Result<U, Stop>) -> Plan<'w, U, N> {
-        let Self { mut shell, format, held, .. } = self;
-        let held = held.and_then(|held| act(&mut shell, held));
-        Plan { shell, format, held, stage: PhantomData }
+        let Self { mut shell, format, outcome, .. } = self;
+        let outcome = outcome.and_then(|value| act(&mut shell, value));
+        Plan { shell, format, outcome, stage: PhantomData }
     }
 
     /// Pure: a plan that holds `value` and has read nothing, as `std::future::ready`.
@@ -384,7 +396,7 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
     where
         S: Unstarted,
     {
-        self.step(|shell, _| configured(shell, path))
+        self.step(|shell, _| load_config(shell, path))
     }
 
     /// Pure: goes on from the value by a plan of its own, as `Option::and_then`:
@@ -394,16 +406,27 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self,
         f: impl FnOnce(T, Plan<'w, (), S>) -> Plan<'w, U, N>,
     ) -> Plan<'w, U, N> {
-        let Self { shell, format, held, stage } = self;
-        match held {
-            Ok(value) => f(value, Plan { shell, format, held: Ok(()), stage }),
-            Err(stop) => Plan { shell, format, held: Err(stop), stage: PhantomData },
+        let Self { shell, format, outcome, stage } = self;
+        match outcome {
+            Ok(value) => f(value, Plan { shell, format, outcome: Ok(()), stage }),
+            Err(stop) => Plan { shell, format, outcome: Err(stop), stage: PhantomData },
         }
+    }
+
+    /// Exposes a completed failure to a command that can recover from it.
+    pub(crate) fn attempt(self) -> Plan<'w, Result<T, error::Error>, S> {
+        let Self { shell, format, outcome, stage } = self;
+        let outcome = match outcome {
+            Ok(value) => Ok(Ok(value)),
+            Err(Stop::Failed(error)) => Ok(Err(error)),
+            Err(stop) => Err(stop),
+        };
+        Plan { shell, format, outcome, stage }
     }
 
     /// Pure: a step that cannot fail.
     pub fn map<U>(self, pure: impl FnOnce(T) -> U) -> Plan<'w, U, S::Settled> {
-        self.step(|_, held| Ok(pure(held)))
+        self.step(|_, value| Ok(pure(value)))
     }
 
     /// Pure: a step that can fail, with the error of its module.
@@ -411,7 +434,7 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self,
         pure: impl FnOnce(T) -> Result<U, E>,
     ) -> Plan<'w, U, S::Settled> {
-        self.step(|_, held| Ok(pure(held)?))
+        self.step(|_, value| Ok(pure(value)?))
     }
 
     /// Effect: reads the files the plan's value wants.
@@ -438,7 +461,7 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         S: Settled,
         T: CacheKeys,
     {
-        self.step(|shell, value| cached_all(shell, value))
+        self.step(|shell, value| lookup_cache_entries(shell, value))
     }
 
     /// Effect: downloads and unpacks the packages the value names.
@@ -450,20 +473,20 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(fetch_all)
     }
 
-    /// Effect: describes the manifests the value names.
-    pub fn describe(self) -> Plan<'w, Described<T>, stage::Described>
+    /// Compares each manifest pair supplied by the value.
+    pub fn compare_manifests(self) -> Plan<'w, ComparedManifests<T>, stage::GeneratorAnswered>
     where
-        S: Undescribed,
-        T: Manifests,
+        S: BeforeGenerator,
+        T: ManifestComparisons,
     {
-        self.step(describe_all)
+        self.step(compare_all)
     }
 
     /// Effect: asks the generator what the jobs the value names would write.
-    /// It goes where `describe` goes: once, and last.
-    pub fn generate(self) -> Plan<'w, Generated<T>, stage::Described>
+    /// This uses the plan's generator step.
+    pub fn generate(self) -> Plan<'w, Generated<T>, stage::GeneratorAnswered>
     where
-        S: Undescribed,
+        S: BeforeGenerator,
         T: Generations,
     {
         self.step(generate_all)
@@ -489,26 +512,25 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         T: IntoReport,
     {
         let format = self.format;
-        self.step(|_, held| Ok(held.report(format)))
+        self.step(|_, value| Ok(value.report(format)))
     }
 }
 
 impl<'w, S: Stage> Plan<'w, (), S> {
     /// The same run, from the start of a command of its own.
     fn restart(self) -> Project<'w> {
-        let Self { shell, format, held, .. } = self;
-        Plan { shell, format, held, stage: PhantomData }
+        let Self { shell, format, outcome, .. } = self;
+        Plan { shell, format, outcome, stage: PhantomData }
     }
 }
 
-impl<'w, S: Stage> Plan<'w, Check, S> {
-    /// Effect: checks the markup against the manifest's elements. It goes
-    /// where `describe` goes: once, and last.
-    pub fn lint(self) -> Plan<'w, Linted, stage::Described>
+impl<'w, S: Stage> Plan<'w, LintRequest, S> {
+    /// Checks the markup against the manifest's elements as the plan's generator step.
+    pub fn lint(self) -> Plan<'w, Linted, stage::GeneratorAnswered>
     where
-        S: Undescribed,
+        S: BeforeGenerator,
     {
-        self.step(|shell, check| linted(shell, &check))
+        self.step(|shell, check| check_markup(shell, &check))
     }
 }
 
@@ -516,16 +538,18 @@ impl<'w> Plan<'w, Config, stage::Configured> {
     /// Pure: a missing config file is an empty config, as `Entry::or_default`
     /// makes a missing entry. A file that is there and broken stays an error.
     pub fn or_default(self) -> Plan<'w, Config, stage::Loaded> {
-        let Self { shell, format, held, .. } = self;
-        Plan { shell, format, held: held.or_else(empty_when_missing), stage: PhantomData }
+        let Self { shell, format, outcome, .. } = self;
+        Plan { shell, format, outcome: outcome.or_else(empty_when_missing), stage: PhantomData }
     }
 }
 
 /// How a plan ended, for the shell: what to bring, or what to do and say.
-fn round(held: Result<Report, Stop>, events: Vec<Event>, format: Format, write: Write) -> Round {
-    match held {
+fn round(outcome: Result<Report, Stop>, events: Vec<Event>, format: Format, write: Write) -> Round {
+    match outcome {
         Err(Stop::Requests(request)) => Round::Requests { request, events },
-        Ok(outcome) => Round::Done { result: Ok(written(outcome, write, format)), format, events },
+        Ok(report) => {
+            Round::Done { result: Ok(apply_write_mode(report, write, format)), format, events }
+        }
         Err(Stop::Failed(error)) => Round::Done { result: Err(Box::new(error)), format, events },
         Err(Stop::Unconfigured { path, .. }) => {
             let error = error::Error::from(file::Error::Missing { path });
@@ -535,7 +559,7 @@ fn round(held: Result<Report, Stop>, events: Vec<Event>, format: Format, write: 
 }
 
 /// `report` as it is, or as the lines that say what would have been written.
-fn written(report: Report, write: Write, format: Format) -> Report {
+fn apply_write_mode(report: Report, write: Write, format: Format) -> Report {
     match write {
         Write::Apply => report,
         Write::Preview => report.preview(format),
@@ -561,14 +585,14 @@ fn read_config(shell: &mut Shell<'_>, config: &Path) -> Result<File, Stop> {
     if cargo_toml == config {
         return Ok(sofi_toml);
     }
-    Ok(config::chosen(sofi_toml, shell.read(&cargo_toml)?)?)
+    Ok(config::select_config_file(sofi_toml, shell.read(&cargo_toml)?)?)
 }
 
 /// The config file at `path`, and the `.npmrc` beside it.
-fn configured(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
+fn load_config(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
     let file = read_config(shell, path)?;
     let registries = shell.registries(path.parent().unwrap_or(Path::new("")))?;
-    match file.found() {
+    match file.into_text() {
         Ok((found, text)) => Config::read(&found, &text, registries)
             .map_err(|problems| error::Error::Config { problems }.into()),
         Err(file::Error::Missing { path: missing }) => {
@@ -579,17 +603,17 @@ fn configured(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
 }
 
 /// The search of `value`; a search that fails fails the plan.
-fn resolved<R: Resolvable>(shell: &mut Shell<'_>, value: R) -> Result<Resolved<R>, Stop> {
-    let resolution = searched(shell, &value, Packuments::default())??;
+fn resolve_required<R: Resolvable>(shell: &mut Shell<'_>, value: R) -> Result<Resolved<R>, Stop> {
+    let resolution = resolve_packages(shell, &value, Packuments::default())??;
     Ok(Resolved { value, resolution })
 }
 
 /// The search of `value`; a search that fails comes back with the value.
-fn try_resolved<R: Resolvable>(
+fn try_resolve_packages<R: Resolvable>(
     shell: &mut Shell<'_>,
     value: R,
-) -> Result<Result<Resolved<R>, (R, Unsearched)>, Stop> {
-    Ok(match searched(shell, &value, Packuments::default())? {
+) -> Result<Result<Resolved<R>, (R, ResolutionFailure)>, Stop> {
+    Ok(match resolve_packages(shell, &value, Packuments::default())? {
         Ok(resolution) => Ok(Resolved { value, resolution }),
         Err(error) => Err((value, error)),
     })
@@ -603,7 +627,7 @@ fn audit_all<T: Resolvable>(
     let advisories = Pins::from(&value.resolution)
         .into_iter()
         .map(|(name, pin)| {
-            audited(shell, value.value.registries(), PackageId { name, version: pin.version })
+            audit_release(shell, value.value.registries(), PackageId { name, version: pin.version })
         })
         .collect::<Result<Vec<_>, Stop>>()?
         .concat();
@@ -635,29 +659,32 @@ fn list_all<T: Dirs>(shell: &mut Shell<'_>, value: T) -> Result<Listed<T>, Stop>
 }
 
 /// What the cache holds of the cache keys `value` names.
-fn cached_all<T: CacheKeys>(shell: &Shell<'_>, value: T) -> Result<Cached<T>, Stop> {
+fn lookup_cache_entries<T: CacheKeys>(shell: &Shell<'_>, value: T) -> Result<Cached<T>, Stop> {
     let found = value.cache_keys().iter().map(|key| shell.cached(key)).collect::<Result<_, _>>()?;
     Ok(Cached { value, found })
 }
 
 /// The packages `value` names, in the cache.
 fn fetch_all<T: Packages>(shell: &mut Shell<'_>, value: T) -> Result<Fetched<T>, Stop> {
-    let unpacked = value
+    let outcomes = value
         .packages()
         .iter()
-        .map(|package| fetched(shell, package, value.tarball()))
+        .map(|package| fetch_package(shell, package, value.tarball_change_policy()))
         .collect::<Result<_, _>>()?;
-    Ok(Fetched { value, unpacked })
+    Ok(Fetched { value, outcomes })
 }
 
-/// The manifests `value` names, described.
-fn describe_all<T: Manifests>(shell: &mut Shell<'_>, value: T) -> Result<Described<T>, Stop> {
-    let modules = value
-        .requests()
+/// Compares the manifest pairs supplied by `value` in order.
+fn compare_all<T: ManifestComparisons>(
+    shell: &mut Shell<'_>,
+    value: T,
+) -> Result<ComparedManifests<T>, Stop> {
+    let diffs = value
+        .comparisons()
         .iter()
-        .map(|request| described(shell, request))
+        .map(|comparison| compare_manifests(shell, comparison))
         .collect::<Result<_, _>>()?;
-    Ok(Described { value, modules })
+    Ok(ComparedManifests { value, diffs })
 }
 
 /// What the generator plans for the jobs `value` names.
@@ -668,37 +695,37 @@ fn generate_all<T: Generations>(shell: &mut Shell<'_>, value: T) -> Result<Gener
 
 /// The mistakes of the sources of `check`; a manifest that cannot be
 /// described fails the plan.
-fn linted(shell: &mut Shell<'_>, check: &Check) -> Result<Linted, Stop> {
+fn check_markup(shell: &mut Shell<'_>, check: &LintRequest) -> Result<Linted, Stop> {
     shell.emit(Event::Describing(elements::Manifest::File(check.manifest.clone())));
-    Ok(Linted { errors: shell.lint(check)?? })
+    Ok(Linted { findings: shell.lint(check)?? })
 }
 
 /// `package` in the cache, and what became of it.
-fn fetched(
+fn fetch_package(
     shell: &mut Shell<'_>,
     package: &Package,
-    tarball: Tarball,
-) -> Result<(PackageName, Unpacked), Stop> {
-    let unpacked = shell.fetch(package, tarball)?;
-    (unpacked.fresh == Fresh::Downloaded)
+    tarball_change_policy: TarballChangePolicy,
+) -> Result<(PackageName, FetchOutcome), Stop> {
+    let outcome = shell.fetch(package, tarball_change_policy)?;
+    (outcome.status == FetchStatus::Downloaded)
         .then(|| package.id.clone())
         .into_iter()
         .map(Event::Installed)
         .for_each(|event| shell.emit(event));
-    Ok((package.id.name.clone(), unpacked))
+    Ok((package.id.name.clone(), outcome))
 }
 
-/// The module of the manifest `request` names, or why it has none.
-fn described(
+/// The diff or error for one requested comparison.
+fn compare_manifests(
     shell: &mut Shell<'_>,
-    request: &elements::Request,
-) -> Result<Result<Module, elements::Error>, Stop> {
-    shell.emit(Event::Describing(request.manifest.clone()));
-    shell.describe(request)
+    comparison: &elements::ManifestComparison,
+) -> Result<Result<ManifestDiff, elements::Error>, Stop> {
+    shell.emit(Event::Describing(comparison.after.clone()));
+    shell.manifest_diff(comparison)
 }
 
 /// The advisories of the release `id`, asked of the registry that serves it.
-fn audited(
+fn audit_release(
     shell: &mut Shell<'_>,
     registries: &Registries,
     id: PackageId,
@@ -714,20 +741,22 @@ fn audited(
 /// The search of `value`, fed packuments until it is done. The outer error
 /// is what the shell has yet to bring; the inner one is the search failing or
 /// a registry that does not answer.
-fn searched(
+fn resolve_packages(
     shell: &mut Shell<'_>,
     value: &impl Resolvable,
     packuments: Packuments,
-) -> Result<Result<Resolution, Unsearched>, Stop> {
-    let step = match value.kept_within(&packuments) {
+) -> Result<Result<Resolution, ResolutionFailure>, Stop> {
+    let step = match value.preferred_versions_for_tree(&packuments) {
         ControlFlow::Break(Err(error)) => ControlFlow::Break(Err(error)),
-        ControlFlow::Break(Ok(kept)) => resolve::resolve(&value.requirements(), &kept, &packuments),
+        ControlFlow::Break(Ok(preferred_versions)) => {
+            resolve::resolve(&value.requirements(), &preferred_versions, &packuments)
+        }
         ControlFlow::Continue(name) => ControlFlow::Continue(name),
     };
     match step {
-        ControlFlow::Break(found) => Ok(found.map_err(Unsearched::from)),
-        ControlFlow::Continue(name) => match looked_up(shell, value.registries(), &name)? {
-            Ok(packument) => searched(shell, value, packuments.with(name, packument)),
+        ControlFlow::Break(found) => Ok(found.map_err(ResolutionFailure::from)),
+        ControlFlow::Continue(name) => match lookup_packument(shell, value.registries(), &name)? {
+            Ok(packument) => resolve_packages(shell, value, packuments.with(name, packument)),
             Err(error) => Ok(Err(error.into())),
         },
     }
@@ -735,7 +764,7 @@ fn searched(
 
 /// The packument of `name`, asked of the registry that serves it, or why the
 /// registry did not hand it over.
-fn looked_up(
+fn lookup_packument(
     shell: &mut Shell<'_>,
     registries: &Registries,
     name: &PackageName,
@@ -746,13 +775,13 @@ fn looked_up(
         Ok(text) => text.parse().map(Ok).map_err(|source| {
             registry::Error::Packument { name: name.clone(), registry: registry.url, source }.into()
         }),
-        Err(error) => Ok(Err(hinted(error, registries))),
+        Err(error) => Ok(Err(with_route_hint(error, registries))),
     }
 }
 
 /// `error`, with the hint at a private scope when it is the miss of a scoped
 /// package whose scope no line routes.
-fn hinted(error: RegistryError, registries: &Registries) -> RegistryError {
+fn with_route_hint(error: RegistryError, registries: &Registries) -> RegistryError {
     match error {
         RegistryError::NotFound { name, registry } => {
             match name.scope().filter(|_| !registries.is_routed(&name)) {

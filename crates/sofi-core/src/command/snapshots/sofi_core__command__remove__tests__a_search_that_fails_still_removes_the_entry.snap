@@ -1,6 +1,6 @@
 ---
 source: crates/sofi-core/src/command/remove.rs
-expression: shown(&report)
+expression: report_snapshot(&report)
 ---
 warning: cannot prune the pins: no version of lit satisfies ^3 asked by the project
 help: run sofi update

@@ -18,7 +18,7 @@ use thiserror::Error;
 const README: &str = "../../readme.md";
 
 /// The backend each `rust` block of the readme shows, in the order of the readme.
-const README_BLOCKS: [&str; 4] = ["html", "maud", "leptos", "dioxus"];
+const README_BACKENDS: [&str; 4] = ["html", "maud", "leptos", "dioxus"];
 
 /// What stops the build script.
 #[derive(Debug, Error)]
@@ -38,7 +38,7 @@ enum BuildError {
 }
 
 /// Writes each `rust` block of the readme to `OUT_DIR/readme/<backend>.rs`.
-fn extract_readme() -> Result<(), BuildError> {
+fn write_readme_examples() -> Result<(), BuildError> {
     let io_error = |path: &str| {
         let path = PathBuf::from(path);
         move |source| BuildError::Io { path, source }
@@ -47,12 +47,12 @@ fn extract_readme() -> Result<(), BuildError> {
     let readme = fs::read_to_string(README).map_err(io_error(README))?;
     let blocks: Vec<&str> =
         readme.split("```rust\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
-    let blocks = <[&str; README_BLOCKS.len()]>::try_from(blocks.as_slice()).map_err(|_| {
-        BuildError::ReadmeBlocks { found: blocks.len(), expected: README_BLOCKS.len() }
+    let blocks = <[&str; README_BACKENDS.len()]>::try_from(blocks.as_slice()).map_err(|_| {
+        BuildError::ReadmeBlocks { found: blocks.len(), expected: README_BACKENDS.len() }
     })?;
     let dir = PathBuf::from(env::var_os("OUT_DIR").ok_or(BuildError::NoOutDir)?).join("readme");
     fs::create_dir_all(&dir).map_err(|source| BuildError::Io { path: dir.clone(), source })?;
-    README_BLOCKS.iter().zip(blocks).try_for_each(|(name, block)| {
+    README_BACKENDS.iter().zip(blocks).try_for_each(|(name, block)| {
         let path = dir.join(format!("{name}.rs"));
         fs::write(&path, block).map_err(|source| BuildError::Io { path, source })
     })?;
@@ -233,7 +233,7 @@ const DIOXUS: &[Case] = &[
 ];
 
 fn main() -> Result<(), BuildError> {
-    extract_readme()?;
+    write_readme_examples()?;
     [
         plan::<Html>("for_html", HTML)?,
         #[cfg(feature = "maud")]
