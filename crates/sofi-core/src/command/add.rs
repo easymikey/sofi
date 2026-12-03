@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     codegen::Backend,
-    command::{Command, PathLibraries, prune::pin_change_json},
+    command::{Command, LibraryRequirements, PathLibraries, prune::pin_change_json},
     config::{
         self, Config, ConfigDocument, DependencyEdit, DependencyKind, Problem, Source, SourceEdit,
     },
@@ -480,7 +480,7 @@ pub(super) fn config_of(
 /// What is added to which config file, and what the search starts from.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct AddInputs {
+struct AddInputs<L = LibraryRequirements> {
     path: PathBuf,
     doc: ConfigDocument,
     /// The entries that stay: the config file without the one added.
@@ -489,7 +489,7 @@ struct AddInputs {
     route: RegistryRoute,
     roots: Requirements,
     /// The other path libraries, whose dependencies the search needs too.
-    libraries: PathLibraries,
+    libraries: L,
     package_to_update: Option<PackageName>,
     backend: Option<Backend>,
     output: Option<PathBuf>,
@@ -497,7 +497,7 @@ struct AddInputs {
     instructions: InitInstructions,
 }
 
-impl AddInputs {
+impl AddInputs<PathLibraries> {
     /// The config file and the folder read: what the spec is.
     fn from_config(read: Read<Add>) -> Result<Self, error::Error> {
         let (add, files, registries) = read.into_parts_with_registries();
@@ -558,19 +558,32 @@ impl AddInputs {
     }
 
     /// The other libraries' package.json read: their dependencies join the requirements.
-    fn with_library_requirements(read: Read<Self>) -> Result<Self, error::Error> {
+    fn with_library_requirements(read: Read<Self>) -> Result<AddInputs, error::Error> {
         let (inputs, files) = read.into_parts();
-        Ok(Self { libraries: inputs.libraries.with_package_files(files)?, ..inputs })
+        Ok(AddInputs {
+            libraries: inputs.libraries.with_package_files(files)?,
+            path: inputs.path,
+            doc: inputs.doc,
+            config: inputs.config,
+            entry: inputs.entry,
+            route: inputs.route,
+            roots: inputs.roots,
+            package_to_update: inputs.package_to_update,
+            backend: inputs.backend,
+            output: inputs.output,
+            tarball_change_policy: inputs.tarball_change_policy,
+            instructions: inputs.instructions,
+        })
     }
 }
 
-impl Paths for AddInputs {
+impl Paths for AddInputs<PathLibraries> {
     fn paths(&self) -> Vec<PathBuf> {
         self.libraries.paths(self.config.dir())
     }
 }
 
-impl Resolvable for AddInputs {
+impl Resolvable for AddInputs<LibraryRequirements> {
     fn requirements(&self) -> Requirements {
         self.libraries.requirements(&self.config, &self.roots)
     }

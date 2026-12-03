@@ -57,7 +57,7 @@ impl Prune {
     /// The config file read: its entries and the document to write back.
     fn project_roots(
         read: Read<Self>,
-    ) -> Result<ProjectRoots<(ConfigDocument, PathBuf)>, error::Error> {
+    ) -> Result<ProjectRoots<(ConfigDocument, PathBuf), PathLibraries>, error::Error> {
         let (Self { config: asked, .. }, files, registries) = read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;

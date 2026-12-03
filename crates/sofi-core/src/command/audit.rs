@@ -47,7 +47,7 @@ impl Command for Audit {
 
 impl Audit {
     /// The config file read: its entries and its path libraries.
-    fn project_roots(read: Read<Self>) -> Result<ProjectRoots<()>, error::Error> {
+    fn project_roots(read: Read<Self>) -> Result<ProjectRoots<(), PathLibraries>, error::Error> {
         let (Self { config: asked, .. }, files, registries) = read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
