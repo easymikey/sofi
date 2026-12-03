@@ -21,8 +21,10 @@ use super::Cli;
 pub fn reference() -> String {
     let mut top = Cli::command(); // mut: `build` takes `&mut self`
     top.build();
-    let commands = core::iter::once(&top).chain(ordered(&top)).map(section).collect::<Vec<_>>();
-    format!("{}\n", [INTRO.to_owned()].into_iter().chain(commands).collect::<Vec<_>>().join("\n\n"))
+    format!(
+        "{}\n",
+        [INTRO.to_owned()].into_iter().chain(sections(&top)).collect::<Vec<_>>().join("\n\n")
+    )
 }
 
 const INTRO: &str = "\
@@ -38,6 +40,13 @@ fn ordered(command: &Command) -> Vec<&Command> {
         .map(|sub| ((sub.get_display_order(), sub.get_name()), sub))
         .collect::<BTreeMap<_, _>>()
         .into_values()
+        .collect()
+}
+
+/// Each command's section followed by its visible subcommands' sections.
+fn sections(command: &Command) -> Vec<String> {
+    core::iter::once(section(command))
+        .chain(ordered(command).into_iter().flat_map(sections))
         .collect()
 }
 

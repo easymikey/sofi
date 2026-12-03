@@ -265,10 +265,12 @@ enum RegistryRoute {
 
 impl RegistryRoute {
     /// `config` with the scope sent to its registry, when `--registry` said so.
-    fn apply_to(&self, config: Config) -> Config {
+    fn apply_to(&self, config: Config) -> Result<Config, config::Error> {
         match self {
-            Self::Keep => config,
-            Self::Set { scope, registry } => config.scoped(scope, registry.clone()),
+            Self::Keep => Ok(config),
+            Self::Set { scope, registry } => config
+                .check_scope_route(scope, registry)
+                .map(|()| config.scoped(scope, registry.clone())),
         }
     }
 
@@ -528,7 +530,17 @@ impl AddInputs {
             .map_err(config_file_error)?
             .unwrap_or_else(|| doc.clone());
         let libraries = PathLibraries::from_config(&remaining_doc)?;
-        let routed_config = route.apply_to(config_of(&path, &remaining_doc, registries)?);
+        let remaining = config_of(&path, &remaining_doc, registries)?;
+        let retained = match &entry {
+            NewDependency::Registry { .. } => doc.registry_of(&key).map_err(config_file_error)?,
+            NewDependency::Path { .. } => None,
+        };
+        let routed_config = match retained {
+            Some(url) => remaining.with_toml_route(&key, url),
+            None => Ok(remaining),
+        }
+        .and_then(|routed| route.apply_to(routed))
+        .map_err(config_file_error)?;
         Ok(Self {
             config: routed_config,
             path,
@@ -673,7 +685,7 @@ impl PendingRegistryEdit {
             route,
             npmrc: config.dir().join(".npmrc"),
             report: AddReport {
-                config: (path, (text.into_bytes(), None)),
+                config: (path, text),
                 npmrc: None,
                 build_script: build_script.map(|(script_path, bytes)| (script_path, (bytes, None))),
                 progress,
@@ -700,7 +712,7 @@ impl PendingRegistryEdit {
 /// The files and messages to report after adding a package.
 #[derive(Debug)]
 struct AddReport {
-    config: FileWrite,
+    config: (PathBuf, String),
     npmrc: Option<FileWrite>,
     build_script: Option<FileWrite>,
     progress: Vec<String>,
@@ -710,7 +722,7 @@ struct AddReport {
 
 impl IntoReport for AddReport {
     fn report(self, format: Format) -> Report {
-        let Self { config, npmrc, build_script, progress, changes, notes } = self;
+        let Self { config: (path, text), npmrc, build_script, progress, changes, notes } = self;
         let (lines, stderr) = match format {
             Format::Text => (
                 progress
@@ -730,12 +742,12 @@ impl IntoReport for AddReport {
                 progress.into_iter().chain(notes).collect(),
             ),
         };
+        let report = Report::config_edit(path, text);
         Report {
-            config_path: Some(config.0.clone()),
-            files: core::iter::once(config).chain(npmrc).chain(build_script).collect(),
+            files: report.files.into_iter().chain(npmrc).chain(build_script).collect(),
             lines,
             stderr,
-            ..Report::default()
+            ..report
         }
     }
 }
@@ -892,8 +904,7 @@ mod tests {
     /// The answers of an empty project whose registry has `lit` 3.0.0, which
     /// the cache unpacked as `kind`.
     fn responses(kind: PackageKind) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry =
-            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let name = "lit".parse::<PackageName>()?;
         let package = Package {
             id: PackageId { name: name.clone(), version: Version::parse("3.0.0")? },

@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       # toolchain from rust-toolchain.toml
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -40,7 +40,10 @@ jobs:
       - run: cargo bin prek run --all-files --stage pre-commit
       - name: check commit messages
         if: github.event_name == 'pull_request'
-        run: cargo bin committed --config .config/committed.toml --no-merge-commit origin/${{ github.base_ref }}..HEAD
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: cargo bin committed --config .config/committed.toml --no-merge-commit "$BASE_SHA..$HEAD_SHA"
       - run: just lint
       - run: just test-all
       - run: just doc

@@ -1356,7 +1356,7 @@ mod tests {
     )]
     #[case::unknown_key(
         "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `assets`, `bundle`, `output`, `types`, `backend`, `layout`, `loader`, `only`, `except`, `rename`, `strip-prefix`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `registry`, `assets`, `bundle`, `output`, `types`, `backend`, `layout`, `loader`, `only`, `except`, `rename`, `strip-prefix`\n\n"
     )]
     #[case::backend_core(
         "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",

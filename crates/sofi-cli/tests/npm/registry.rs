@@ -14,9 +14,216 @@ fn added_pins(output: &Output) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::{io, path::Path, process::Command};
+
     use rstest::rstest;
 
     use super::*;
+
+    fn sofi(project: &Path, args: &[&str]) -> io::Result<Output> {
+        Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .current_dir(project)
+            .env_clear()
+            .env("HOME", project)
+            .args(args)
+            .arg("--cache")
+            .arg(project.join("cache"))
+            .output()
+    }
+
+    fn registry_default(project: &Path, url: &str) -> io::Result<Output> {
+        Command::new(env!("CARGO_BIN_EXE_sofi"))
+            .current_dir(project)
+            .env_clear()
+            .env("HOME", project)
+            .args(["registry", "default", url])
+            .output()
+    }
+
+    #[test]
+    fn registry_default_can_bootstrap_anonymous_pins() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path();
+        let registry = MiniRegistry::start(None).unwrap();
+        let configured = registry_default(path, &registry.url).unwrap();
+        assert!(configured.status.success(), "{}", stderr(&configured));
+
+        let added = sofi(path, &["add", "@acme/ui-kit@1.0.0", "--backend", "maud"]).unwrap();
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert_eq!(added_pins(&added), ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]);
+        assert!(!path.join(".npmrc").exists());
+    }
+
+    #[test]
+    fn registry_default_changes_only_the_cargo_metadata_value() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path();
+        let config = path.join("Cargo.toml");
+        let original = r#"[package]
+name = "demo"
+version = "0.0.0"
+
+[package.metadata.sofi]
+# This URL is for the corporate proxy.
+registry = "https://old.example/" # Keep this comment.
+
+[package.metadata.sofi.registries.components]
+url = "https://components.example/"
+scopes = ["@acme"]
+strict-ssl = false
+
+[package.metadata.sofi.dependencies]
+"@acme/ui" = "1.0.0"
+
+[package.metadata.sofi.pins]
+"@acme/ui" = { version = "1.0.0", integrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+"#;
+        std::fs::write(&config, original).unwrap();
+        let output = registry_default(path, "https://mirror.example/").unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            std::fs::read_to_string(config).unwrap(),
+            original.replace("https://old.example/", "https://mirror.example"),
+        );
+        assert!(!path.join("sofi.toml").exists());
+    }
+
+    #[test]
+    fn registry_default_refuses_to_replace_a_table() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path();
+        let config = path.join("sofi.toml");
+        let original = "[registry]\nurl = 'https://old.example/'\n";
+        std::fs::write(&config, original).unwrap();
+        let output = registry_default(path, "https://mirror.example/").unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("registry is not a string"), "{}", stderr(&output));
+        assert_eq!(std::fs::read_to_string(config).unwrap(), original);
+    }
+
+    #[rstest]
+    #[case::sofi_toml_default("sofi.toml", "", false)]
+    #[case::cargo_toml_scope("Cargo.toml", "package.metadata.sofi.", true)]
+    fn toml_routes_both_first_pin_and_fetch(
+        #[case] filename: &str,
+        #[case] prefix: &str,
+        #[case] split_scope: bool,
+    ) {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path();
+        let default = MiniRegistry::start(None).unwrap();
+        let scope = MiniRegistry::start(Some("scope-token")).unwrap();
+        let npmrc = format!(
+            "registry=http://127.0.0.1:1\n@acme:registry=http://127.0.0.1:1\n//{}/:_authToken=scope-token\n",
+            scope.host()
+        );
+        let (header, route) = if split_scope {
+            std::fs::write(path.join(".npmrc"), &npmrc).unwrap();
+            (
+                "[package]\nname = \"demo\"\nversion = \"0.0.0\"\n[package.metadata.sofi]\n",
+                format!(", registry = {:?}", scope.url),
+            )
+        } else {
+            ("", String::new())
+        };
+        std::fs::write(
+            path.join(filename),
+            format!(
+                "{header}registry = {:?}\n[{prefix}dependencies]\n\"@acme/ui-kit\" = {{ version = \"~1.0.0\"{route}, output = \"kit.rs\" }}\n",
+                default.url,
+            ),
+        )
+        .unwrap();
+
+        let update = sofi(path, &["update"]).unwrap();
+        assert!(update.status.success(), "{}", stderr(&update));
+        std::fs::remove_dir_all(path.join("cache")).unwrap();
+        let fetch = sofi(path, &["fetch"]).unwrap();
+        assert!(fetch.status.success(), "{}", stderr(&fetch));
+        for pinned in ["@acme/ui-kit 1.0.0", "@acme/icons 1.2.0", "lit 3.3.1"] {
+            assert!(stdout(&fetch).contains(pinned), "{}", stdout(&fetch));
+        }
+        assert_eq!(std::fs::read_to_string(path.join(".npmrc")).ok(), split_scope.then_some(npmrc));
+        assert!(default.authorizations().iter().all(Option::is_none));
+        let scoped_requests = scope.authorizations();
+        assert_eq!(scoped_requests.is_empty(), !split_scope);
+        assert!(scoped_requests.iter().all(|token| token.as_deref() == Some("Bearer scope-token")));
+    }
+
+    #[test]
+    fn named_registries_route_scopes_only_present_in_transitive_dependencies() {
+        let project = tempfile::tempdir().unwrap();
+        let path = project.path();
+        let default = MiniRegistry::start(None).unwrap();
+        let private = MiniRegistry::start(Some("scope-token")).unwrap();
+        std::fs::create_dir(path.join("local")).unwrap();
+        std::fs::write(
+            path.join("local/package.json"),
+            r#"{"name":"local","version":"1.0.0","dependencies":{"@acme/ui-kit":"~1.0.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            path.join(".npmrc"),
+            format!("//{}/:_authToken=scope-token\n", private.host()),
+        )
+        .unwrap();
+        std::fs::write(
+            path.join("Cargo.toml"),
+            format!(
+                r#"[package]
+name = "app"
+version = "0.0.0"
+[package.metadata.sofi]
+registry = {:?}
+[package.metadata.sofi.registries.corporate]
+url = {:?}
+scopes = ["@acme"]
+[package.metadata.sofi.dependencies]
+local = {{ path = "local" }}
+"#,
+                default.url, private.url,
+            ),
+        )
+        .unwrap();
+
+        let update = sofi(path, &["update"]).unwrap();
+        assert!(update.status.success(), "{}", stderr(&update));
+        assert_eq!(added_pins(&update), ["@acme/icons@1.2.0", "@acme/ui-kit@1.0.0", "lit@3.3.1"]);
+        assert!(default.authorizations().contains(&None));
+        assert!(private.authorizations().contains(&Some("Bearer scope-token".to_owned())));
+    }
+
+    #[rstest]
+    #[case::two_named(
+        "[registries.second]\nurl = 'https://second.example.com/'\nscopes = ['@acme']"
+    )]
+    #[case::named_and_inline(
+        "[dependencies]\n'@acme/icons' = { version = '^1', registry = 'https://second.example.com/' }"
+    )]
+    fn named_registries_cannot_route_one_scope_differently(#[case] conflicting: &str) {
+        let project = tempfile::tempdir().unwrap();
+        let config = format!(
+            "[registries.first]\nurl = 'https://first.example.com/'\nscopes = ['@acme']\n{conflicting}\n"
+        );
+        std::fs::write(project.path().join("sofi.toml"), config).unwrap();
+        let output = sofi(project.path(), &["update"]).unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains("conflicting registry URLs for @acme"));
+    }
+
+    #[test]
+    fn two_toml_registries_cannot_route_one_scope_differently() {
+        let project = tempfile::tempdir().unwrap();
+        let config = r#"[dependencies]
+"@acme/ui-kit" = { version = "~1.0.0", registry = "http://127.0.0.1:1" }
+"@acme/icons" = { version = "^1", registry = "http://127.0.0.1:2" }
+"#;
+        std::fs::write(project.path().join("sofi.toml"), config).unwrap();
+        let output = sofi(project.path(), &["update"]).unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains("conflicting registry URLs for @acme"));
+        assert_eq!(std::fs::read_to_string(project.path().join("sofi.toml")).unwrap(), config);
+    }
 
     #[test]
     fn a_range_pins_the_highest_matching_version_and_its_transitive_packages() {

@@ -304,15 +304,10 @@ impl IntoReport for ComparedManifests<PinUpdate> {
             .filter_map(|(diff, (name, ..))| Some((name, diff.as_ref().err()?)))
             .map(|(name, why)| Warning::NotCompared { name: name.clone(), why: why.clone() });
         Report {
-            config_path: config_edit.as_ref().map(|(path, _)| path.clone()),
-            files: config_edit
-                .into_iter()
-                .map(|(path, text)| (path, (text.into_bytes(), None)))
-                .collect(),
             lines: pin_lines.into_iter().chain(elements).collect(),
             stderr,
             warnings: warnings.collect(),
-            ..Report::default()
+            ..config_edit.map(|(path, text)| Report::config_edit(path, text)).unwrap_or_default()
         }
     }
 }
@@ -366,7 +361,7 @@ mod tests {
     }
 
     fn registry() -> Registry {
-        Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() }
+        Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default())
     }
 
     fn lit(version: &str, integrity: &str) -> Result<Package, Box<dyn core::error::Error>> {

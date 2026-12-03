@@ -28,6 +28,7 @@ Usage: sofi [OPTIONS] <COMMAND>
 - [`sofi audit`](#sofi-audit): Show the advisories of the pinned packages
 - [`sofi completions`](#sofi-completions): Print the completion script of a shell
 - [`sofi man`](#sofi-man): Print the man page of sofi or of one command
+- [`sofi registry`](#sofi-registry): Manage npm registry routes in the Sofi config
 
 **Options**
 
@@ -53,7 +54,7 @@ Runs `sofi add` with the flags and defaults of init; it asks nothing, with a ter
 
 The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name>`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other.
 
-A package of a scope no .npmrc line routes needs --registry, and `sofi add` appends the line to .npmrc; when a token is missing it prints the .npmrc line with ${NPM_TOKEN} and stops. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line.
+Registries come from the Sofi config or .npmrc. --registry adds a scope route to .npmrc; when a registry requires a missing token, Sofi prints the .npmrc line to add. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line.
 
 Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `import_map()` (maud: `import_map_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.
 
@@ -89,9 +90,9 @@ Exit status: 0 done, 2 error.
 
 Add a library from an npm registry or a folder
 
-`sofi add <name>[@range]` resolves the library and everything it needs from the registries .npmrc routes each package to, with the ranges of the other registry dependencies of sofi.toml and what its path libraries depend on kept satisfied, then fetches the packages into the cache. It writes the entry `"<name>" = { version, backend, output }` and replaces [pins] with the exact version and integrity of every package of the tree. A name with no range gets `^<version picked>`; a given range is written as given. The rest of the file, comments and formatting included, is kept, and a missing sofi.toml is created. The default output is src/\<package name without its scope>.rs.
+`sofi add <name>[@range]` resolves the library and everything it needs from the registries the Sofi config or .npmrc routes each package to, with the ranges of the other registry dependencies of sofi.toml and what its path libraries depend on kept satisfied, then fetches the packages into the cache. It writes the entry `"<name>" = { version, backend, output }` and replaces [pins] with the exact version and integrity of every package of the tree. A name with no range gets `^<version picked>`; a given range is written as given. The rest of the file, comments and formatting included, is kept, and a missing sofi.toml is created. The default output is src/\<package name without its scope>.rs.
 
-Adding a name that is already in [dependencies] changes only the keys given as flags (and the range, when one is given) and resolves again. --registry appends `@scope:registry=URL` to the .npmrc next to the config file, creating it, unless the line is there; it needs a scoped name, and it never writes a token. A missing .npmrc scope or token is an error that prints the line to add. When the registry serves a pinned version with another integrity than its pin, `sofi add` stops with `the registry changed the tarball of <name> <version>` and writes nothing; --accept-tarball-change pins the new integrity.
+Adding a name that is already in [dependencies] changes only the keys given as flags (and the range, when one is given) and resolves again. --registry appends `@scope:registry=URL` to the .npmrc next to the config file, creating it, unless the line is there; it needs a scoped name, and it never writes a token. A scope with a different registry set in the Sofi config rejects --registry. A registry that requires a missing token prints the .npmrc line to add. When the registry serves a pinned version with another integrity than its pin, `sofi add` stops with `the registry changed the tarball of <name> <version>` and writes nothing; --accept-tarball-change pins the new integrity.
 
 `sofi add <dir>`, where the argument starts with `.`, `/` or `~` or names an existing directory beside the config file, adds a path dependency: the key is the `name` of the directory's package.json, which must have a `customElements` field (an error naming the file otherwise, and nothing is written), and the entry is `"<name>" = { path = "<dir as given, relative to the config file>", backend, output }` with the same defaults and flags. Every root is resolved again so [pins] stays right: the ranges of the registry entries, and the `dependencies` and `peerDependencies` of the package.json of every path library, the new one included (`optionalDependencies` and `devDependencies` are skipped), as Deno resolves a path dependency through the project's pins. The pins of the whole tree are fetched into the cache. The library needs no package-lock.json, and none is read. Two roots that ask incompatible ranges of one package are an error naming both askers, such as `@acme/legacy@1.0.0` and `@sofi-fixtures/ui-kit@1.0.0 (path ../ui-kit)`. --registry with a directory is an error.
 
@@ -201,7 +202,7 @@ Exit status: 0 done, 2 error.
 
 Download the pinned packages into the cache
 
-A library's dependencies are not in a node_modules: `sofi gen` reads their types from this cache, at the versions [pins] holds, for registry and path dependencies alike, and never uses the network. `sofi fetch` fills the cache from the registry .npmrc routes each package to, checks each tarball against the pin's integrity hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`.
+A library's dependencies are not in a node_modules: `sofi gen` reads their types from this cache, at the versions [pins] holds, for registry and path dependencies alike, and never uses the network. `sofi fetch` fills the cache from the registry the Sofi config or .npmrc routes each package to, checks each tarball against the pin's integrity hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`.
 
 With --manifest (no config file) the packages are the `dependencies` and `peerDependencies` of the nearest package.json above the manifest, resolved through the registry like a registry library's; no lockfile of the library is read, so the versions can differ from the ones its author locked.
 
@@ -566,4 +567,106 @@ Examples:
   $ sofi man gen > sofi-gen.1
 
 Exit status: 0 done, 2 no such command.
+```
+
+## `sofi registry`
+
+Manage npm registry routes in the Sofi config
+
+```text
+Usage: sofi registry [OPTIONS] <COMMAND>
+```
+
+**Commands**
+
+- [`sofi registry set`](#sofi-registry-set): Set the npm registry for one scope
+- [`sofi registry add`](#sofi-registry-add): Write a named npm registry and its scope routes
+- [`sofi registry default`](#sofi-registry-default): Set the npm registry for packages without a scope route
+
+**Options**
+
+- `-q, --quiet`: Print warnings and results only
+- `-v, --verbose`: Print every file read and every request made
+
+## `sofi registry set`
+
+Set the npm registry for one scope
+
+Routes direct and transitive packages in this scope to the URL. Writes the active Sofi config, preserving other scope routes, the default registry URL and pins. The destination keeps its existing TLS policy unless --no-strict-ssl is supplied.
+
+```text
+Usage: sofi registry set [OPTIONS] <SCOPE> <URL>
+```
+
+**Arguments**
+
+- `<SCOPE>`: The npm scope to route, such as @acme
+- `<URL>`: The URL of the npm registry
+
+**Options**
+
+- `--no-strict-ssl`: Skip TLS certificate verification for all requests to this registry URL
+- `--config <PATH>`: The config file to write Default: `sofi.toml`.
+
+```text
+Examples:
+  $ sofi registry set @acme https://npm.acme.dev/
+  $ sofi registry set @acme-icons https://npm.acme.dev/ --config Cargo.toml
+
+Exit status: 0 done, 2 error.
+```
+
+## `sofi registry add`
+
+Write a named npm registry and its scope routes
+
+Writes [registries.\<name>] in sofi.toml or Cargo metadata. Run it again with the same name to replace its URL and scopes. The registry applies to every package in the listed scopes, including transitive dependencies. Certificate verification is enabled unless --no-strict-ssl is set.
+
+```text
+Usage: sofi registry add [OPTIONS] --url <URL> --scope <SCOPE> <NAME>
+```
+
+**Arguments**
+
+- `<NAME>`: The name of this registry in the Sofi config
+
+**Options**
+
+- `--url <URL>`: The URL of the npm registry
+- `--scope <SCOPE>`: An npm scope this registry serves. Repeat for further scopes
+- `--no-strict-ssl`: Skip TLS certificate verification for this registry
+- `--config <PATH>`: The config file to write Default: `sofi.toml`.
+
+```text
+Examples:
+  $ sofi registry add acme --url https://npm.acme.dev/ --scope @acme
+  $ sofi registry add acme --url https://npm.acme.dev/ --scope @acme --scope @acme-icons --config Cargo.toml
+
+Exit status: 0 done, 2 error.
+```
+
+## `sofi registry default`
+
+Set the npm registry for packages without a scope route
+
+Writes registry in sofi.toml or Cargo metadata. Named registries and their scope routes remain in the config.
+
+```text
+Usage: sofi registry default [OPTIONS] <URL>
+```
+
+**Arguments**
+
+- `<URL>`: The URL of the npm registry
+
+**Options**
+
+- `--config <PATH>`: The config file to write Default: `sofi.toml`.
+
+```text
+Examples:
+  $ sofi registry default https://npm.acme.dev/repository/npm-group/
+  $ sofi registry default https://npm.acme.dev/ --config Cargo.toml
+
+Exit status: 0 done, 2 error.
 ```

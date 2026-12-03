@@ -9,7 +9,7 @@ use crate::{
     config, error,
     fetch::{FetchStatus, Package, Packages},
     file::{self, File, Paths},
-    npmrc::Registries,
+    npmrc::{Registries, Routes},
     package_name::PackageName,
     pin::Pins,
     plan::{
@@ -75,6 +75,7 @@ pub(super) struct ProjectPackages {
     assets: config::Assets,
     bundles: config::Bundles,
     pins: Pins,
+    routes: Routes,
 }
 
 impl ProjectPackages {
@@ -85,6 +86,7 @@ impl ProjectPackages {
             assets: config::Assets::new(),
             bundles: config::Bundles::default(),
             pins,
+            routes: Routes::default(),
         }
     }
 
@@ -286,10 +288,10 @@ impl Fetch {
         let (command, files) = read.into_parts();
         let missing = || file::Error::Missing { path: command.config.clone() };
         let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
-        let config::FetchEntries { libraries, assets, bundles, pins } =
+        let config::FetchEntries { libraries, assets, bundles, pins, routes } =
             config::fetch_entries(&path, &text)
                 .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Libraries { config: path, entries: libraries, assets, bundles, pins })
+        Ok(Libraries { config: path, entries: libraries, assets, bundles, pins, routes })
     }
 }
 
@@ -301,6 +303,7 @@ struct Libraries {
     assets: config::Assets,
     bundles: config::Bundles,
     pins: Pins,
+    routes: Routes,
 }
 
 impl Paths for Libraries {
@@ -319,7 +322,7 @@ impl Entry {
 
 /// The package.json of every library read: each names the entry it is under.
 fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
-    let (Libraries { config, entries, assets, bundles, pins }, files) = read.into_parts();
+    let (Libraries { config, entries, assets, bundles, pins, routes }, files) = read.into_parts();
     let problems: Vec<Entry> = entries
         .iter()
         .zip(files)
@@ -331,7 +334,7 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
     let libraries = entries.into_iter().map(|(_, library)| library).collect();
     problems
         .is_empty()
-        .then_some(ProjectPackages { dir, libraries, assets, bundles, pins })
+        .then_some(ProjectPackages { dir, libraries, assets, bundles, pins, routes })
         .ok_or(Error::Libraries { problems })
 }
 
@@ -365,7 +368,7 @@ impl FetchList {
     /// The `.npmrc` read: each package with the registry that serves it.
     fn from_config(read: Read<ProjectPackages>) -> Self {
         let (pinned, _, registries) = read.into_parts_with_registries();
-        let packages = add::packages(pinned.pins(), &registries);
+        let packages = add::packages(pinned.pins(), &registries.with_routes(&pinned.routes));
         Self { package_json_path: None, packages }
     }
 

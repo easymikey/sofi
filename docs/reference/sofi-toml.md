@@ -10,6 +10,26 @@
 "@shoelace-style/shoelace" = { version = "2.20.1", integrity = "sha512-..." }
 ```
 
+## Default registry
+
+Set `registry = "https://npm.example.com/"` at the top level, or under `[package.metadata.sofi]` in `Cargo.toml`. Sofi uses that URL for packages without a scope route.
+
+`sofi registry default <URL>` writes this field while preserving existing scope routes and pins. See [registry configuration](../guides/packages.md#configure-npm-registries) for route priority.
+
+## `[registries.<name>]` keys
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | string | Required | npm registry URL |
+| `scopes` | list of strings | `[]` | npm scopes to route to this URL, including the leading `@` |
+| `strict-ssl` | boolean | `true` | Verify certificates for HTTPS requests within this registry URL |
+
+Scopes apply to direct and transitive packages. Each scope must have one URL across named registries and dependency entries. Named registries with the same URL must agree on `strict-ssl`.
+
+Use `sofi registry set @scope URL` to add or move one scope. The command keeps pinned versions and the TLS settings of existing endpoints.
+
+An entry with no scopes can set the TLS policy for the default registry when their URLs match. For Cargo metadata, use `[package.metadata.sofi.registries.<name>]`.
+
 ## `[dependencies.<name>]` keys
 
 Every entry needs exactly one of `path` or `version`. Paths resolve relative to `sofi.toml`.
@@ -18,6 +38,7 @@ Every entry needs exactly one of `path` or `version`. Paths resolve relative to 
 | --- | --- | --- | --- |
 | `path` | string | — | Local package directory (exclusive with `version`) |
 | `version` | string | — | npm semver range satisfied by `[pins]` (exclusive with `path`) |
+| `registry` | string | — | npm registry URL for the package's scope. Requires a scoped npm package and `version`. |
 | `output` | string | — | Target `.rs` file, or directory for `modules`/`features` layouts |
 | `backend` | string | `"html"` | `"html"`, `"maud"`, `"leptos"`, or `"dioxus"` |
 | `layout` | string | `"file"` | `"file"`, `"modules"` (`mod.rs` + per-tag files), or `"features"` (gated by tag feature) |
