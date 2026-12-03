@@ -30,7 +30,16 @@ sofi reads `package.json` (`dependencies` and `peerDependencies`, ignoring `pack
 
 ## Configure npm registries
 
-Set a top-level `registry` in `sofi.toml` to use a company mirror for packages without a scope route. Name a registry and list its scopes to route those packages separately.
+Choose a registry for one npm scope with `set`. Choose a company mirror for packages without a scope route with `default`.
+
+```sh
+sofi registry set @acme https://ui.example.com/npm/
+sofi registry default https://npm.example.com/repository/npm-group/
+```
+
+Run `set` again with a different URL to move that scope. Other scopes keep their routes, including those sharing its previous registry. Scope routes apply to direct and transitive dependencies.
+
+Both commands edit the active Sofi configuration or create `sofi.toml`. Pass `--config Cargo.toml` to write to Cargo metadata. Here is a configuration with both routes.
 
 ```toml
 registry = "https://npm.example.com/repository/npm-group/"
@@ -45,20 +54,7 @@ backend = "maud"
 output = "src/ui.rs"
 ```
 
-A scope route applies to direct and transitive dependencies. You can also set `registry` on a scoped dependency to route its entire scope. Use one URL per scope across both forms.
-
-Use these commands to write the same registry routes.
-
-```sh
-sofi registry default https://npm.example.com/repository/npm-group/
-sofi registry add acme --url https://ui.example.com/npm/ --scope @acme
-```
-
-`sofi registry default` updates only the default registry URL. It preserves the pins and scope routes.
-
-Repeat `--scope` to send more scopes to the registry. Run the command again with the same name to replace its URL and scopes.
-
-Both commands edit the active Sofi configuration or create `sofi.toml`. Pass `--config Cargo.toml` to write to Cargo metadata.
+You can also set `registry` on a scoped dependency to route its entire scope. Use one URL per scope across both forms. To replace a named registry's full scope list, use `sofi registry add NAME --url URL --scope @one --scope @two`.
 
 Use the npm endpoint of your registry. These are example URLs for common providers.
 
@@ -66,8 +62,8 @@ Use the npm endpoint of your registry. These are example URLs for common provide
 | --- | --- |
 | Nexus group | `sofi registry default https://nexus.example.com/repository/npm-group/` |
 | Verdaccio | `sofi registry default http://127.0.0.1:4873/` |
-| GitLab Packages | `sofi registry add gitlab --url https://gitlab.example.com/api/v4/projects/123/packages/npm/ --scope @acme` |
-| GitHub Packages | `sofi registry add github --url https://npm.pkg.github.com/ --scope @acme` |
+| GitLab Packages | `sofi registry set @acme https://gitlab.example.com/api/v4/projects/123/packages/npm/` |
+| GitHub Packages | `sofi registry set @acme https://npm.pkg.github.com/` |
 
 Use your namespace for GitLab and GitHub Packages. Configure any token required by the endpoint in `.npmrc` as shown below.
 
@@ -105,9 +101,9 @@ For registries that require authentication, add the token reference to `.npmrc` 
 
 Sofi verifies npm registries against the operating system's certificate trust settings. If a registry uses a company certificate authority, install the organization-provided CA in the system trust store.
 
-For a named registry that requires an exception, set `strict-ssl = false` in its TOML entry or pass `--no-strict-ssl` to `sofi registry add`. The exception covers HTTPS requests within the configured registry URL, including tarballs hosted there. Sofi declines redirects for those requests and verifies tarballs hosted elsewhere.
+When a registry requires an exception, pass `--no-strict-ssl` to `sofi registry set` or `sofi registry add`. The exception applies to every scope and the default using that URL. It covers HTTPS requests within the configured registry URL, including tarballs hosted there. Sofi declines redirects for those requests and verifies tarballs hosted elsewhere.
 
-To restore verification, remove the setting or run the add command again without the flag.
+`sofi registry set` preserves the destination's TLS policy when the flag is omitted. To restore verification, remove `strict-ssl = false` from all entries for that URL.
 
 For npm itself, `strict-ssl=false` in `.npmrc` disables certificate verification. Sofi ignores this setting.
 

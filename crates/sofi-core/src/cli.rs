@@ -17,7 +17,7 @@ pub use crate::command::{
     outdated::Outdated,
     pins::Pins,
     prune::Prune,
-    registry::{RegistryAdd, RegistryCommand, RegistryDefault},
+    registry::{RegistryAdd, RegistryCommand, RegistryDefault, RegistrySet},
     remove::Remove,
     update::Update,
     vendor::Vendor,
@@ -464,6 +464,7 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
     let verbosity = Verbosity::from((quiet, verbose));
     match command {
         Subcommand::Add(add) => Some(run(add, responses, verbosity)),
+        Subcommand::Registry(RegistryCommand::Set(set)) => Some(run(set, responses, verbosity)),
         Subcommand::Registry(RegistryCommand::Add(add)) => Some(run(add, responses, verbosity)),
         Subcommand::Registry(RegistryCommand::Default(default)) => {
             Some(run(default, responses, verbosity))

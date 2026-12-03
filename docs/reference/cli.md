@@ -579,6 +579,7 @@ Usage: sofi registry [OPTIONS] <COMMAND>
 
 **Commands**
 
+- [`sofi registry set`](#sofi-registry-set): Set the npm registry for one scope
 - [`sofi registry add`](#sofi-registry-add): Write a named npm registry and its scope routes
 - [`sofi registry default`](#sofi-registry-default): Set the npm registry for packages without a scope route
 
@@ -586,6 +587,34 @@ Usage: sofi registry [OPTIONS] <COMMAND>
 
 - `-q, --quiet`: Print warnings and results only
 - `-v, --verbose`: Print every file read and every request made
+
+## `sofi registry set`
+
+Set the npm registry for one scope
+
+Routes direct and transitive packages in this scope to the URL. Writes the active Sofi config, preserving other scope routes, the default registry URL and pins. The destination keeps its existing TLS policy unless --no-strict-ssl is supplied.
+
+```text
+Usage: sofi registry set [OPTIONS] <SCOPE> <URL>
+```
+
+**Arguments**
+
+- `<SCOPE>`: The npm scope to route, such as @acme
+- `<URL>`: The URL of the npm registry
+
+**Options**
+
+- `--no-strict-ssl`: Skip TLS certificate verification for all requests to this registry URL
+- `--config <PATH>`: The config file to write Default: `sofi.toml`.
+
+```text
+Examples:
+  $ sofi registry set @acme https://npm.acme.dev/
+  $ sofi registry set @acme-icons https://npm.acme.dev/ --config Cargo.toml
+
+Exit status: 0 done, 2 error.
+```
 
 ## `sofi registry add`
 

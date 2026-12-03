@@ -26,6 +26,8 @@ Set `registry = "https://npm.example.com/"` at the top level, or under `[package
 
 Scopes apply to direct and transitive packages. Each scope must have one URL across named registries and dependency entries. Named registries with the same URL must agree on `strict-ssl`.
 
+Use `sofi registry set @scope URL` to add or move one scope. The command keeps pinned versions and the TLS settings of existing endpoints.
+
 An entry with no scopes can set the TLS policy for the default registry when their URLs match. For Cargo metadata, use `[package.metadata.sofi.registries.<name>]`.
 
 ## `[dependencies.<name>]` keys

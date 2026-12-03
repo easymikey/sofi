@@ -6,4 +6,6 @@ mod cli_docs;
 mod npm;
 mod path_dependency;
 mod registry_add;
+#[cfg(test)]
+mod registry_set;
 mod support;

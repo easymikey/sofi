@@ -3,6 +3,10 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Features
+
+- **cli:** Set or move one npm scope with `sofi registry set @scope URL`
+
 ## [0.2.0] - 2026-12-03
 
 ### Breaking

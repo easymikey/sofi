@@ -4,6 +4,7 @@
 //! are the binary's. The same keys may sit in the `[package.metadata.sofi]`
 //! table of a `Cargo.toml`.
 use alloc::collections::BTreeMap;
+mod registry_edit;
 mod vendor;
 use std::{
     ffi::OsStr,
@@ -297,6 +298,10 @@ pub enum Error {
         /// The invalid scope as written.
         scope: String,
     },
+    /// An argument to the scope setter is not an npm scope.
+    #[error("invalid npm scope")]
+    #[diagnostic(help("use a scope like @acme, without a package name"))]
+    InvalidNpmScope,
     /// Two named declarations disagree about TLS at the same endpoint.
     #[error("registry {name} has conflicting strict-ssl settings for {}", url.as_str())]
     #[diagnostic(help("use one strict-ssl setting for each registry URL"))]
@@ -956,6 +961,12 @@ pub struct ConfigDocument {
     location: ConfigLocation,
 }
 
+/// The selected Sofi table and the path to report if an edit fails.
+struct SettingsTable<'a> {
+    table: &'a mut dyn TableLike,
+    path: &'a Path,
+}
+
 /// A named registry to add or replace in a config document.
 pub(crate) struct NamedRegistryEdit<'a> {
     pub(crate) name: &'a str,
@@ -1030,13 +1041,14 @@ impl ConfigDocument {
     /// The `output` of the entry `name`.
     #[must_use]
     pub fn output_of(&self, name: &str) -> Option<String> {
-        let entry = self.root()?.get(DEPENDENCIES)?.as_table_like()?.get(name)?.as_table_like()?;
+        let entry =
+            self.settings()?.get(DEPENDENCIES)?.as_table_like()?.get(name)?.as_table_like()?;
         Some(entry.get(OUTPUT)?.as_str()?.to_owned())
     }
 
     pub(crate) fn registry_of(&self, name: &PackageName) -> Result<Option<RegistryUrl>, Error> {
         let entry = self
-            .root()
+            .settings()
             .and_then(|root| root.get(DEPENDENCIES))
             .and_then(Item::as_table_like)
             .and_then(|entries| entries.get(name.as_str()));
@@ -1049,44 +1061,28 @@ impl ConfigDocument {
     /// # Errors
     ///
     /// `[dependencies]` is not a table, or the output is not UTF-8.
-    pub fn with_dependency(mut self, edit: &DependencyEdit) -> Result<Self, Error> {
-        let path = self.path.clone();
-        let entries = self
-            .root_mut()?
-            .entry(DEPENDENCIES)
-            .or_insert(toml_edit::table())
-            .as_table_like_mut()
-            .ok_or_else(|| Error::DependenciesNotATable { path: path.clone() })?;
-        edit_entries(entries, edit, &path)?;
-        Ok(self)
+    pub fn with_dependency(self, edit: &DependencyEdit) -> Result<Self, Error> {
+        self.edit_settings(|settings| set_dependency(settings, edit))
+    }
+
+    /// Set one npm scope while preserving endpoint policies and other routes.
+    pub(crate) fn with_scope_registry(
+        self,
+        scope: &str,
+        url: &RegistryUrl,
+        no_strict_ssl: bool,
+    ) -> Result<Self, Error> {
+        self.edit_settings(|settings| registry_edit::set_scope(settings, scope, url, no_strict_ssl))
     }
 
     /// The doc with the named registry updated, leaving other tables in place.
-    pub(crate) fn with_named_registry(
-        mut self,
-        edit: &NamedRegistryEdit<'_>,
-    ) -> Result<Self, Error> {
-        const KEY: &str = "registries";
-        let path = self.path.clone();
-        let mut implicit = Table::new(); // mut: implicit parents omit empty headers.
-        implicit.set_implicit(true);
-        let parent = self.root_mut()?.entry(KEY).or_insert(Item::Table(implicit));
-        let entries = parent
-            .as_table_like_mut()
-            .ok_or_else(|| Error::MetadataNotATable { path: path.clone(), key: KEY })?;
-        let table = entries
-            .entry(edit.name)
-            .or_insert(toml_edit::table())
-            .as_table_like_mut()
-            .ok_or(Error::MetadataNotATable { path, key: KEY })?;
-        edit_registry_table(table, edit);
-        Ok(self)
+    pub(crate) fn with_named_registry(self, edit: &NamedRegistryEdit<'_>) -> Result<Self, Error> {
+        self.edit_settings(|settings| set_named_registry(settings, edit))
     }
 
     /// The doc with the default registry updated, keeping its comments.
-    pub(crate) fn with_default_registry(mut self, url: &RegistryUrl) -> Result<Self, Error> {
-        write_default_registry(self.root_mut()?, url)?;
-        Ok(self)
+    pub(crate) fn with_default_registry(self, url: &RegistryUrl) -> Result<Self, Error> {
+        self.edit_settings(|settings| write_registry_url(settings.table, url))
     }
 
     /// The doc without the entry `name`.
@@ -1094,23 +1090,16 @@ impl ConfigDocument {
     /// # Errors
     ///
     /// `[dependencies]` is missing or not a table.
-    pub fn without_dependency(mut self, name: &str) -> Result<Self, Error> {
-        let path = self.path.clone();
-        let entries = self
-            .root_mut()?
-            .get_mut(DEPENDENCIES)
-            .and_then(Item::as_table_like_mut)
-            .ok_or(Error::DependenciesNotATable { path })?;
-        drop(entries.remove(name));
-        Ok(self)
+    pub fn without_dependency(self, name: &str) -> Result<Self, Error> {
+        self.edit_settings(|settings| remove_dependency(settings, name))
     }
 
     /// The doc with its `[pins]` replaced by `pins`, where they were; no pins
     /// add no table.
     #[must_use]
     pub fn with_pins(mut self, pins: &Pins) -> Self {
-        // `parse` has read the path to the root as tables, so it is there to write.
-        drop(self.root_mut().map(|root| set_pins(root, pins)));
+        // Parsing validated the settings table before the pins were read.
+        drop(self.settings_mut().map(|settings| set_pins(settings.table, pins)));
         self.pins = pins.clone();
         self
     }
@@ -1123,7 +1112,7 @@ impl ConfigDocument {
 
     /// The table the config keys are in: the document, or the metadata table
     /// of a `Cargo.toml`.
-    fn root(&self) -> Option<&dyn TableLike> {
+    fn settings(&self) -> Option<&dyn TableLike> {
         match self.location {
             ConfigLocation::SofiToml => Some(self.doc.as_table()),
             ConfigLocation::CargoToml => ["package", "metadata", "sofi"]
@@ -1133,20 +1122,30 @@ impl ConfigDocument {
         }
     }
 
-    /// [`root`](Self::root) to write into, created when missing.
-    fn root_mut(&mut self) -> Result<&mut dyn TableLike, Error> {
+    /// Edit the selected settings and return the document only after a successful change.
+    fn edit_settings(
+        mut self,
+        edit: impl FnOnce(SettingsTable<'_>) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
+        edit(self.settings_mut()?)?;
+        Ok(self)
+    }
+
+    /// [`settings`](Self::settings) to write into, created when missing.
+    fn settings_mut(&mut self) -> Result<SettingsTable<'_>, Error> {
         let document: &mut dyn TableLike = self.doc.as_table_mut();
-        match self.location {
-            ConfigLocation::SofiToml => Ok(document),
+        let table = match self.location {
+            ConfigLocation::SofiToml => document,
             ConfigLocation::CargoToml => ["package", "metadata", "sofi"]
                 .into_iter()
-                .try_fold(document, |parent, key| child(parent, key, &self.path)),
-        }
+                .try_fold(document, |parent, key| child(parent, key, &self.path))?,
+        };
+        Ok(SettingsTable { table, path: &self.path })
     }
 
     /// The `(key, item)` pairs of the table `key`, none when it is missing.
     fn entries(&self, key: &'static str) -> impl Iterator<Item = (&str, &Item)> {
-        self.root()
+        self.settings()
             .and_then(|root| root.get(key))
             .and_then(Item::as_table_like)
             .into_iter()
@@ -1154,9 +1153,23 @@ impl ConfigDocument {
     }
 }
 
-fn write_default_registry(root: &mut dyn TableLike, url: &RegistryUrl) -> Result<(), Error> {
-    let Some(item) = root.get_mut(REGISTRY) else {
-        drop(root.insert(REGISTRY, value(url.as_str())));
+/// Get or create the registry tables under the selected Sofi settings.
+fn registry_tables<'a>(
+    settings: &'a mut dyn TableLike,
+    path: &Path,
+) -> Result<&'a mut dyn TableLike, Error> {
+    let mut implicit = Table::new(); // mut: implicit parents omit empty headers.
+    implicit.set_implicit(true);
+    settings
+        .entry("registries")
+        .or_insert(Item::Table(implicit))
+        .as_table_like_mut()
+        .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "registries" })
+}
+
+fn write_registry_url(table: &mut dyn TableLike, url: &RegistryUrl) -> Result<(), Error> {
+    let Some(item) = table.get_mut(REGISTRY) else {
+        drop(table.insert(REGISTRY, value(url.as_str())));
         return Ok(());
     };
     let old = item
@@ -1169,8 +1182,24 @@ fn write_default_registry(root: &mut dyn TableLike, url: &RegistryUrl) -> Result
     Ok(())
 }
 
+fn registry_table<'a>(
+    entries: &'a mut dyn TableLike,
+    name: &str,
+    path: &Path,
+) -> Result<&'a mut dyn TableLike, Error> {
+    entries
+        .entry(name)
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "registries" })
+}
+
 /// Writes the new settings into a registry's table.
-fn edit_registry_table(table: &mut dyn TableLike, edit: &NamedRegistryEdit<'_>) {
+fn set_named_registry(
+    SettingsTable { table: settings, path }: SettingsTable<'_>,
+    edit: &NamedRegistryEdit<'_>,
+) -> Result<(), Error> {
+    let table = registry_table(registry_tables(settings, path)?, edit.name, path)?;
     let scopes = edit.scopes.iter().map(String::as_str).collect::<toml_edit::Array>();
     drop(table.insert("url", value(edit.url.as_str())));
     drop(table.insert("scopes", value(scopes)));
@@ -1179,14 +1208,31 @@ fn edit_registry_table(table: &mut dyn TableLike, edit: &NamedRegistryEdit<'_>) 
     } else {
         drop(table.insert("strict-ssl", value(false)));
     }
+    Ok(())
 }
 
-/// Writes `edit` into the `[dependencies]` table `entries`.
-fn edit_entries(
-    entries: &mut dyn TableLike,
-    edit: &DependencyEdit,
-    path: &Path,
+fn remove_dependency(
+    SettingsTable { table, path }: SettingsTable<'_>,
+    name: &str,
 ) -> Result<(), Error> {
+    let entries = table
+        .get_mut(DEPENDENCIES)
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| Error::DependenciesNotATable { path: path.to_owned() })?;
+    drop(entries.remove(name));
+    Ok(())
+}
+
+/// Writes `edit` into the selected `[dependencies]` table.
+fn set_dependency(
+    SettingsTable { table: settings, path }: SettingsTable<'_>,
+    edit: &DependencyEdit,
+) -> Result<(), Error> {
+    let entries = settings
+        .entry(DEPENDENCIES)
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or_else(|| Error::DependenciesNotATable { path: path.to_owned() })?;
     let state = entries.get(edit.name.as_str()).map(Entry::of).unwrap_or(Entry::Missing);
     if let Some(range) = bare_range(edit, &state) {
         drop(entries.insert(edit.name.as_str(), value(range)));
@@ -1868,7 +1914,7 @@ strict-ssl = false
                 path: path.to_path_buf(),
                 location: ConfigLocation::CargoToml,
             }
-            .root_mut()
+            .settings_mut()
             .err(),
             Some(ConfigError::MetadataNotATable { path: path.to_path_buf(), key })
         );

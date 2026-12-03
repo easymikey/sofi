@@ -17,6 +17,13 @@ use crate::{
 /// Commands for the npm registry routes recorded in the Sofi config.
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum RegistryCommand {
+    /// Set the npm registry for one scope
+    #[command(
+        long_about = "Set the npm registry for one scope\n\n\
+            Routes direct and transitive packages in this scope to the URL. Writes the active Sofi config, preserving other scope routes, the default registry URL and pins. The destination keeps its existing TLS policy unless --no-strict-ssl is supplied.",
+        after_help = "Examples:\n  $ sofi registry set @acme https://npm.acme.dev/\n  $ sofi registry set @acme-icons https://npm.acme.dev/ --config Cargo.toml\n\nExit status: 0 done, 2 error."
+    )]
+    Set(RegistrySet),
     /// Write a named npm registry and its scope routes
     #[command(
         long_about = "Write a named npm registry and its scope routes\n\n\
@@ -31,6 +38,32 @@ pub enum RegistryCommand {
         after_help = "Examples:\n  $ sofi registry default https://npm.acme.dev/repository/npm-group/\n  $ sofi registry default https://npm.acme.dev/ --config Cargo.toml\n\nExit status: 0 done, 2 error."
     )]
     Default(RegistryDefault),
+}
+
+/// The arguments of `sofi registry set`.
+///
+/// # Examples
+///
+/// ```
+/// use clap::Parser;
+/// use sofi_core::Cli;
+///
+/// let _cli = Cli::try_parse_from(["sofi", "registry", "set", "@acme", "https://npm.example/"])?;
+/// # Ok::<(), clap::Error>(())
+/// ```
+#[derive(Debug, Clone, clap::Args)]
+pub struct RegistrySet {
+    /// The npm scope to route, such as @acme
+    scope: String,
+    /// The URL of the npm registry
+    #[arg(value_name = "URL", value_parser = RegistryValueParser)]
+    url: RegistryUrl,
+    /// Skip TLS certificate verification for all requests to this registry URL
+    #[arg(long)]
+    no_strict_ssl: bool,
+    /// The config file to write
+    #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
+    config: PathBuf,
 }
 
 /// The flags of `sofi registry add`.
@@ -64,6 +97,12 @@ pub struct RegistryDefault {
     config: PathBuf,
 }
 
+impl Command for RegistrySet {
+    fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        project.ready(self).read().try_map(|read| plan_registry_edit(read, edit_scope)).report()
+    }
+}
+
 impl Command for RegistryAdd {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project.ready(self).read().try_map(|read| plan_registry_edit(read, edit_named)).report()
@@ -73,6 +112,16 @@ impl Command for RegistryAdd {
 impl Command for RegistryDefault {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project.ready(self).read().try_map(|read| plan_registry_edit(read, edit_default)).report()
+    }
+}
+
+impl Paths for RegistrySet {
+    fn paths(&self) -> Vec<PathBuf> {
+        vec![self.config.clone()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
     }
 }
 
@@ -94,6 +143,13 @@ impl Paths for RegistryDefault {
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
+}
+
+fn edit_scope(
+    document: ConfigDocument,
+    flags: &RegistrySet,
+) -> Result<ConfigDocument, config::Error> {
+    document.with_scope_registry(&flags.scope, &flags.url, flags.no_strict_ssl)
 }
 
 fn edit_named(

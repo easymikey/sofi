@@ -1,0 +1,161 @@
+//! Edit a scope route while keeping registry names and endpoint TLS settings.
+use toml_edit::{Array, Item, TableLike, Value, value};
+
+use super::{
+    DEPENDENCIES, Error, REGISTRY, RegistryUrl, SettingsTable, is_npm_scope, registry_table,
+    registry_tables, write_registry_url,
+};
+
+pub(super) fn set_scope(
+    SettingsTable { table: settings, path }: SettingsTable<'_>,
+    scope: &str,
+    url: &RegistryUrl,
+    no_strict_ssl: bool,
+) -> Result<(), Error> {
+    if !is_npm_scope(scope) {
+        return Err(Error::InvalidNpmScope);
+    }
+    if let Some(dependencies) = settings.get_mut(DEPENDENCIES).and_then(Item::as_table_like_mut) {
+        dependencies
+            .iter_mut()
+            .filter(|(name, _)| name.get().split_once('/').is_some_and(|(s, _)| s == scope))
+            .filter_map(|(_, item)| item.as_table_like_mut())
+            .try_for_each(|entry| update_dependency_route(entry, url))?;
+    }
+    let entries = registry_tables(settings, path)?;
+    let destination = entries
+        .iter()
+        .filter(|(_, item)| uses_endpoint(item, url))
+        .min_by_key(|(_, item)| !contains_scope(item, scope))
+        .map(|(name, _)| name.to_owned())
+        .unwrap_or_else(|| available_name(entries, scope));
+    entries
+        .iter_mut()
+        .filter(|(_, item)| !uses_endpoint(item, url))
+        .filter_map(|(_, item)| item.get_mut("scopes")?.as_array_mut())
+        .for_each(|scopes| remove_scope(scopes, scope));
+
+    let table = registry_table(entries, &destination, path)?;
+    table.entry("url").or_insert_with(|| value(url.as_str()));
+    let scopes = table.entry("scopes").or_insert_with(|| value(Array::new()));
+    if let Some(scopes) = scopes.as_array_mut()
+        && !scopes.iter().any(|entry| entry.as_str() == Some(scope))
+    {
+        append_scope(scopes, scope);
+    }
+    if no_strict_ssl {
+        entries
+            .iter_mut()
+            .filter(|(_, item)| uses_endpoint(item, url))
+            .filter_map(|(_, item)| item.as_table_like_mut())
+            .for_each(disable_verification);
+    }
+    Ok(())
+}
+
+/// Keep existing explicit routes, including their formatting and comments.
+fn update_dependency_route(table: &mut dyn TableLike, url: &RegistryUrl) -> Result<(), Error> {
+    let Some(written) = table.get(REGISTRY) else { return Ok(()) };
+    let written = written.as_str().ok_or(Error::NotAString { key: REGISTRY })?;
+    if RegistryUrl::try_from(written).map_err(Error::RegistryUrl)? != *url {
+        write_registry_url(table, url)?;
+    }
+    Ok(())
+}
+
+fn uses_endpoint(item: &Item, url: &RegistryUrl) -> bool {
+    item.get("url")
+        .and_then(Item::as_str)
+        .and_then(|written| RegistryUrl::try_from(written).ok())
+        .as_ref()
+        == Some(url)
+}
+
+fn contains_scope(item: &Item, scope: &str) -> bool {
+    item.get("scopes")
+        .and_then(Item::as_array)
+        .is_some_and(|scopes| scopes.iter().any(|entry| entry.as_str() == Some(scope)))
+}
+
+// toml_edit stores a comment after a comma on the following value or the array's
+// closing bracket. Remove the scope's line and keep the text above and below it.
+fn remove_scope(scopes: &mut Array, scope: &str) {
+    while let Some(index) =
+        (0..scopes.len()).find(|&i| scopes.get(i).and_then(Value::as_str) == Some(scope))
+    {
+        remove_scope_at(scopes, index);
+    }
+}
+
+fn prefix(value: &Value) -> &str {
+    value.decor().prefix().and_then(toml_edit::RawString::as_str).unwrap_or("")
+}
+
+fn remove_scope_at(scopes: &mut Array, index: usize) {
+    let removed = scopes.remove(index);
+    if let Some(next) = scopes.get_mut(index) {
+        let remaining = remaining_lines(&removed, prefix(next));
+        next.decor_mut().set_prefix(remaining);
+    } else {
+        scopes.set_trailing(remaining_lines(&removed, scopes.trailing().as_str().unwrap_or("")));
+    }
+}
+
+fn remaining_lines(removed: &Value, following: &str) -> String {
+    let before = prefix(removed);
+    let suffix = removed.decor().suffix().and_then(toml_edit::RawString::as_str).unwrap_or("");
+    let after = format!("{suffix}{following}");
+    match (before.rsplit_once('\n'), after.split_once('\n')) {
+        (above, Some((_, below))) => {
+            format!("{}\n{below}", above.map(|(lines, _)| lines).unwrap_or(""))
+        }
+        (Some(_), None) => before.to_owned(),
+        (None, None) => after,
+    }
+}
+
+fn append_scope(scopes: &mut Array, scope: &str) {
+    let comma = scopes.trailing_comma();
+    let last = scopes.iter().last();
+    let gap = if comma {
+        scopes.trailing().as_str()
+    } else {
+        last.and_then(|v| v.decor().suffix()?.as_str())
+    };
+    let Some((comment, closing)) = gap.and_then(|gap| gap.split_once('\n')) else {
+        scopes.push(scope);
+        return;
+    };
+    let indent =
+        last.and_then(|v| prefix(v).rsplit_once('\n')).map(|(_, indent)| indent).unwrap_or("");
+    let mut entry = Value::from(scope); // mut: keep the previous item's comment on its own line.
+    entry.decor_mut().set_prefix(format!("{comment}\n{indent}"));
+    let closing = format!("\n{closing}");
+    if comma {
+        scopes.set_trailing(closing);
+    } else if let Some(previous) = scopes.iter_mut().last() {
+        previous.decor_mut().set_suffix("");
+        entry.decor_mut().set_suffix(closing);
+    }
+    scopes.push_formatted(entry);
+}
+
+fn available_name(entries: &dyn TableLike, scope: &str) -> String {
+    let base = scope.trim_start_matches('@');
+    if !entries.contains_key(base) {
+        return base.to_owned();
+    }
+    let suffix = (2..=entries.len())
+        .find(|i| !entries.contains_key(&format!("{base}-{i}")))
+        .unwrap_or_else(|| entries.len() + 1);
+    format!("{base}-{suffix}")
+}
+
+fn disable_verification(table: &mut dyn TableLike) {
+    let tls = table.entry("strict-ssl").or_insert_with(|| value(false));
+    if let Some(old) = tls.as_value_mut().filter(|old| old.as_bool() == Some(true)) {
+        let mut disabled = Value::from(false); // mut: retain the user's comment on the setting.
+        *disabled.decor_mut() = old.decor().clone();
+        *old = disabled;
+    }
+}

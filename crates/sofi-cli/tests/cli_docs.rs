@@ -63,7 +63,7 @@ mod tests {
         use clap::CommandFactory as _;
         let top = sofi_core::Cli::command();
         let expected: std::collections::BTreeSet<String> =
-            ["sofi.1", "sofi-registry-add.1", "sofi-registry-default.1"]
+            ["sofi.1", "sofi-registry-add.1", "sofi-registry-default.1", "sofi-registry-set.1"]
                 .into_iter()
                 .map(str::to_owned)
                 .chain(
