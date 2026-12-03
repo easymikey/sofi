@@ -1,10 +1,7 @@
 //! The packument of a package, as the resolver reads it: what a registry
 //! knows about one package, already parsed.
 
-use alloc::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-};
+use alloc::{collections::BTreeMap, rc::Rc};
 use core::str::FromStr;
 
 use crate::{
@@ -112,28 +109,57 @@ struct RawDist {
     integrity: Option<String>,
 }
 
+/// Runtime dependencies take precedence over peers with the same name.
+fn required_entries<K: Ord, V>(
+    runtime: impl IntoIterator<Item = (K, V)>,
+    peers: impl IntoIterator<Item = (K, V)>,
+    optional: impl Fn(&K) -> bool,
+    optional_peer: impl Fn(&K) -> bool,
+) -> BTreeMap<K, V> {
+    peers
+        .into_iter()
+        .filter(|(name, _)| !optional_peer(name))
+        .chain(runtime)
+        .filter(|(name, _)| !optional(name))
+        .collect()
+}
+
+/// Required runtime ranges from a local or cached package.json.
+pub(crate) fn required_dependencies(json: &serde_json::Value) -> BTreeMap<&str, &str> {
+    let entries = |field: &str| {
+        json.get(field)
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, range)| Some((name.as_str(), range.as_str()?)))
+    };
+    required_entries(
+        entries("dependencies"),
+        entries("peerDependencies"),
+        |name| json["optionalDependencies"].get(*name).is_some(),
+        |name| {
+            json.get("peerDependenciesMeta")
+                .and_then(|meta| meta.get(*name)?.get("optional")?.as_bool())
+                == Some(true)
+        },
+    )
+}
+
 impl RawRelease {
     /// The release, unless it has no usable tarball URL or no sha512 digest to
     /// verify it with, or a dependency named by no package name.
     // shortcut: a release with only a legacy `shasum` is skipped; upgrade when
     // a library depends on one.
     fn into_release(self) -> Option<Release> {
-        let optional_packages: BTreeSet<String> = self
-            .optional_dependencies
-            .into_keys()
-            .chain(
-                self.peer_dependencies_meta
-                    .into_iter()
-                    .filter(|(_, meta)| meta.optional)
-                    .map(|(name, _)| name),
-            )
-            .collect();
+        let required = required_entries(
+            self.dependencies,
+            self.peer_dependencies,
+            |name| self.optional_dependencies.contains_key(name),
+            |name| self.peer_dependencies_meta.get(name).is_some_and(|meta| meta.optional),
+        );
         Some(Release {
-            dependencies: self
-                .peer_dependencies
+            dependencies: required
                 .into_iter()
-                .chain(self.dependencies)
-                .filter(|(name, _)| !optional_packages.contains(name))
                 .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
                 .collect::<Option<_>>()?,
             tarball: self.dist.tarball.and_then(|url| TarballUrl::try_from(url.as_str()).ok())?,
@@ -194,6 +220,28 @@ mod tests {
     }
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
+
+    #[test]
+    fn path_and_registry_metadata_select_the_same_required_ranges() -> TestResult {
+        let metadata = serde_json::json!({
+            "dependencies": {"both": "^2", "overridden": "^1"},
+            "optionalDependencies": {"overridden": "^3"},
+            "peerDependencies": {"both": "^1", "peer": "^4", "missing": "^1"},
+            "peerDependenciesMeta": {"both": {"optional": true}, "missing": {"optional": true}},
+            "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
+        });
+        let path = required_dependencies(&metadata);
+        assert_eq!(path, BTreeMap::from([("both", "^2"), ("peer", "^4")]));
+        let release = serde_json::from_value::<RawRelease>(metadata.clone())?
+            .into_release()
+            .ok_or("missing release")?;
+        let expected = path
+            .into_iter()
+            .map(|(name, range)| Ok((name.parse()?, range.parse())))
+            .collect::<Result<Dependencies, ParseError>>()?;
+        assert_eq!(release.dependencies, expected);
+        Ok(())
+    }
 
     #[test]
     fn a_packument_keeps_runtime_and_peer_dependencies_but_not_optional_ones() -> TestResult {

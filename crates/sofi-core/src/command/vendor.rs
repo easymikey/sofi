@@ -259,21 +259,8 @@ fn dependencies(
     bundles: &Bundles,
 ) -> Result<BTreeSet<PackageName>, Error> {
     let json = parse_package_json(&package.metadata)?;
-    let optional = |name: &str| {
-        package.cached
-            && (json.get("optionalDependencies").is_some_and(|deps| deps.get(name).is_some())
-                || json
-                    .get("peerDependenciesMeta")
-                    .and_then(|meta| meta.get(name))
-                    .and_then(|meta| meta.get("optional"))
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true))
-    };
-    let dependencies: BTreeSet<_> = ["dependencies", "peerDependencies"]
-        .into_iter()
-        .filter_map(|field| json.get(field)?.as_object())
-        .flat_map(serde_json::Map::keys)
-        .filter(|name| !optional(name))
+    let dependencies: BTreeSet<_> = crate::registry::required_dependencies(&json)
+        .into_keys()
         .filter_map(|name| name.parse::<PackageName>().ok())
         .collect();
     if let Some(bundle) = dependencies.iter().find(|name| bundles.files.contains_key(*name)) {
