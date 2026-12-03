@@ -1,19 +1,19 @@
-//! What generated code and plans refuse to compile; trybuild pins the exact error.
+//! Compile-time guarantees for generated code and plans.
 
 #[test]
-fn generated_code_withholds_what_it_promises() {
+fn invalid_uses_fail_to_compile() {
+    // Keep passing controls in ordinary tests so trybuild can check these cases in one batch.
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/compile_fail/generated/*.rs");
-    cases.pass("tests/compile_pass/*.rs");
+    cases.compile_fail("tests/compile_fail/plan/*.rs");
+    #[cfg(feature = "maud")]
+    cases.compile_fail("tests/compile_fail/maud/*.rs");
 }
 
 #[test]
-fn plans_refuse_to_compile() {
-    trybuild::TestCases::new().compile_fail("tests/compile_fail/plan/*.rs");
-}
+#[deny(deprecated)]
+fn non_deprecated_variant_is_clean() {
+    use sofi_compile_tests::for_html::deprecated::{XNew, XNewVariant};
 
-#[cfg(feature = "maud")]
-#[test]
-fn maud_elements_refuse_to_compile() {
-    trybuild::TestCases::new().compile_fail("tests/compile_fail/maud/*.rs");
+    let _ = XNew::new().variant(XNewVariant::A);
 }
