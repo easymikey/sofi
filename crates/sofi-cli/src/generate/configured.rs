@@ -11,7 +11,7 @@ use sofi_core::{
 use super::{
     changes, check_custom_data_outputs, custom_data_files,
     job::{Job, JobInputs},
-    overlaps, report,
+    overlaps, read_module_name, report,
 };
 use crate::error::{Error as JobError, Nested};
 
@@ -70,11 +70,14 @@ fn prepare_job(entry: &GenerationJob) -> Result<Job, Vec<JobError>> {
     let manifest = sofi::__private::package_file(&entry.dir, &entry.custom_elements)
         .ok_or_else(|| JobError::NoCustomElements { path: entry.dir.join("package.json") })
         .map_err(|problem| vec![problem])?;
-    Job::try_from(JobInputs {
-        manifests: vec![manifest],
-        settings: entry.settings.clone(),
-        pins: Some(entry.pins.clone()),
-    })
+    Job::prepare(
+        JobInputs {
+            manifests: vec![manifest],
+            settings: entry.settings.clone(),
+            pins: Some(entry.pins.clone()),
+        },
+        read_module_name,
+    )
 }
 
 /// `problems` of the dependency `name` of the config file `config`, as problems

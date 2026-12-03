@@ -175,11 +175,7 @@ fn check_custom_data_outputs<'a>(
         .collect::<Result<_, _>>()
         .map_err(|error| vec![error])?;
     let rust: Vec<_> = jobs
-        .flat_map(|(name, job)| {
-            job.output_paths(read_module_name)
-                .into_iter()
-                .map(move |path| OutputPath::new(name, path))
-        })
+        .flat_map(|(name, job)| job.output_paths().map(move |path| OutputPath::new(name, path)))
         .collect::<Result<_, _>>()
         .map_err(|error| vec![error])?;
     let problems: Vec<_> = custom_data
@@ -199,9 +195,7 @@ fn check_custom_data_outputs<'a>(
 pub(crate) fn overlaps(config: &Path, named: &[(String, Job)]) -> Vec<JobError> {
     let outputs: Vec<(&str, PathBuf)> = named
         .iter()
-        .flat_map(|(name, job)| {
-            job.output_paths(read_module_name).into_iter().map(move |path| (name.as_str(), path))
-        })
+        .flat_map(|(name, job)| job.output_paths().map(move |path| (name.as_str(), path)))
         .collect();
     outputs
         .iter()
@@ -254,21 +248,24 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
         FlagLayout::Modules => Layout::Modules,
         FlagLayout::Features { .. } => Layout::Features,
     };
-    Job::try_from(JobInputs {
-        manifests: std::iter::once(input.first).chain(input.rest).cloned().collect(),
-        settings: codegen::CodegenSettings {
-            output: input.output.to_path_buf(),
-            types: args.types.clone(),
-            backend: args.backend.unwrap_or(codegen::Backend::Html),
-            loader: args.loader.unwrap_or_default(),
-            layout,
-            only: args.only.clone(),
-            except: args.except.clone(),
-            rename: args.rename.clone(),
-            strip_prefix: args.strip_prefix.clone(),
+    Job::prepare(
+        JobInputs {
+            manifests: std::iter::once(input.first).chain(input.rest).cloned().collect(),
+            settings: codegen::CodegenSettings {
+                output: input.output.to_path_buf(),
+                types: args.types.clone(),
+                backend: args.backend.unwrap_or(codegen::Backend::Html),
+                loader: args.loader.unwrap_or_default(),
+                layout,
+                only: args.only.clone(),
+                except: args.except.clone(),
+                rename: args.rename.clone(),
+                strip_prefix: args.strip_prefix.clone(),
+            },
+            pins: None,
         },
-        pins: None,
-    })
+        read_module_name,
+    )
     .map(|job| job.cache(args.cache.clone().map(Cache::new)))
     .map_err(|problems| {
         problems
@@ -333,9 +330,8 @@ pub(crate) fn custom_data_files(
     }
     let elements: Vec<sofi::__private::CustomDataElement> = jobs
         .iter()
-        .flat_map(|job| {
-            job.manifests().iter().map(|manifest| job.custom_data_elements(manifest).generate())
-        })
+        .flat_map(Job::custom_data_elements)
+        .map(|elements| elements.generate())
         .collect::<Result<Vec<_>, Errors>>()?
         .iter()
         .flat_map(|generated| CustomDataElements::from(generated).0)

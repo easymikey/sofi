@@ -151,10 +151,8 @@ fn build_jobs(
         .into_diagnostic()?;
     drop(stdout);
     let jobs = generate::configured::jobs(request, cache).map_err(error::JobErrors)?;
-    let plan: sofi::Codegen = jobs
-        .iter()
-        .map(|(_, job)| job.plan_at(job.output().root(), generate::read_module_name))
-        .collect();
+    let plan: sofi::Codegen =
+        jobs.iter().map(|(_, job)| job.plan_at(job.output().root())).collect();
     plan.run().into_diagnostic()
 }
 

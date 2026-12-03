@@ -10,12 +10,12 @@ use sofi::{
 };
 use sofi_core::exchange::CodegenChanges;
 
-use super::{job::Job, read_module_name};
+use super::job::Job;
 
 /// What `job` would change, or every problem with it.
 pub(crate) fn plan(job: &Job) -> Result<CodegenChanges, Errors> {
     let root = job.output().root();
-    let generated = job.plan(read_module_name).output()?;
+    let generated = job.plan().output()?;
     let disk = on_disk(root, &generated).map_err(Errors::from)?;
     let foreign = overwrite_errors(job, &generated, &disk);
     foreign.into_iter().map(Errors::from).reduce(Errors::combine).map(Err).unwrap_or(Ok(()))?;
@@ -96,21 +96,24 @@ mod tests {
     }
 
     fn job(output: &str, layout: Layout) -> Job {
-        Job::try_from(JobInputs {
-            manifests: vec!["a.json".into()],
-            settings: CodegenSettings {
-                output: output.into(),
-                types: None,
-                backend: codegen::Backend::Html,
-                loader: codegen::Loader::ImportMap,
-                layout,
-                only: Vec::new(),
-                except: Vec::new(),
-                rename: Vec::new(),
-                strip_prefix: None,
+        Job::prepare(
+            JobInputs {
+                manifests: vec!["a.json".into()],
+                settings: CodegenSettings {
+                    output: output.into(),
+                    types: None,
+                    backend: codegen::Backend::Html,
+                    loader: codegen::Loader::ImportMap,
+                    layout,
+                    only: Vec::new(),
+                    except: Vec::new(),
+                    rename: Vec::new(),
+                    strip_prefix: None,
+                },
+                pins: None,
             },
-            pins: None,
-        })
+            |_| "a".to_owned(),
+        )
         .unwrap()
     }
 
