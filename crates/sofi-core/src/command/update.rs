@@ -6,7 +6,7 @@ use core::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, PathLibraries, add, diff, prune::pin_change_json},
+    command::{Command, LibraryRequirements, PathLibraries, add, diff, prune::pin_change_json},
     config::{Config, ConfigDocument, Section},
     elements::{Manifest, ManifestComparison, ManifestComparisons},
     error,
@@ -84,7 +84,7 @@ pub enum Error {
 /// The config, and the packages whose pins the search may move.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct UpdateSelection {
+struct UpdateSelection<L = LibraryRequirements> {
     path: PathBuf,
     doc: ConfigDocument,
     config: Config,
@@ -93,7 +93,7 @@ struct UpdateSelection {
     /// The packages whose trees move; none moves every pin.
     names: BTreeSet<PackageName>,
     /// The path libraries, whose dependencies the search needs too.
-    libraries: PathLibraries,
+    libraries: L,
     tarball_change_policy: TarballChangePolicy,
 }
 
@@ -119,7 +119,7 @@ fn selected_packages(
         .collect()
 }
 
-impl UpdateSelection {
+impl UpdateSelection<PathLibraries> {
     /// The config file read: the names must be in it.
     fn from_config(read: Read<Update>) -> Result<Self, error::Error> {
         let (Update { names, config, accept_tarball_change, .. }, files, registries) =
@@ -141,25 +141,33 @@ impl UpdateSelection {
     }
 
     /// The package.json of the path libraries read: their dependencies join the requirements.
-    fn with_library_requirements(read: Read<Self>) -> Result<Self, error::Error> {
+    fn with_library_requirements(read: Read<Self>) -> Result<UpdateSelection, error::Error> {
         let (selected, files) = read.into_parts();
-        Ok(Self { libraries: selected.libraries.with_package_files(files)?, ..selected })
+        Ok(UpdateSelection {
+            libraries: selected.libraries.with_package_files(files)?,
+            path: selected.path,
+            doc: selected.doc,
+            config: selected.config,
+            stored_pins: selected.stored_pins,
+            names: selected.names,
+            tarball_change_policy: selected.tarball_change_policy,
+        })
     }
 }
 
-impl Paths for UpdateSelection {
+impl Paths for UpdateSelection<PathLibraries> {
     fn paths(&self) -> Vec<PathBuf> {
         self.libraries.paths(self.config.dir())
     }
 }
 
-impl Resolvable for UpdateSelection {
+impl Resolvable for UpdateSelection<LibraryRequirements> {
     fn preferred_versions(&self) -> PreferredVersions {
         self.config.preferred_versions().clone()
     }
 
     fn requirements(&self) -> Requirements {
-        self.libraries.requirements(&self.config, &Vec::new())
+        self.libraries.requirements(&self.config, &[])
     }
 
     fn registries(&self) -> &Registries {

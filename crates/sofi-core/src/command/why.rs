@@ -83,7 +83,9 @@ struct WhyQuery {
 
 impl Why {
     /// The config file read.
-    fn project_roots(read: Read<Self>) -> Result<ProjectRoots<WhyQuery>, error::Error> {
+    fn project_roots(
+        read: Read<Self>,
+    ) -> Result<ProjectRoots<WhyQuery, PathLibraries>, error::Error> {
         let (Why { package, config: asked, .. }, files, registries) =
             read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };

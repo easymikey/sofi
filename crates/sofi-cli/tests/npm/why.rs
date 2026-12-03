@@ -42,6 +42,31 @@ mod tests {
         assert_eq!(stdout(&explained), expected);
     }
 
+    fn path_library(dir: &Path, dependency: &str, version: &str) -> io::Result<()> {
+        std::fs::create_dir(dir)?;
+        let manifest = serde_json::json!({"dependencies": { (dependency): version }});
+        std::fs::write(dir.join("package.json"), manifest.to_string())
+    }
+
+    #[test]
+    fn path_libraries_keep_their_own_chains_in_config_order() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let dir = project.path();
+        std::fs::write(dir.join(".npmrc"), format!("registry={}\n", registry.url)).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[dependencies]\nz-ui = { path = 'first' }\nlit = '^3'\na-ui = { path = 'second' }\n",
+        )
+        .unwrap();
+        path_library(&dir.join("first"), "lit", "^3").unwrap();
+        path_library(&dir.join("second"), KIT, "^1").unwrap();
+
+        let explained = why(dir, &["lit"]).unwrap();
+        assert!(explained.status.success(), "{}", stderr(&explained));
+        assert_eq!(stdout(&explained), "lit\nz-ui > lit\na-ui > @acme/ui-kit > lit\n");
+    }
+
     #[test]
     fn a_package_nothing_needs_fails_naming_the_entries() {
         let registry = MiniRegistry::start(None).unwrap();

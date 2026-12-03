@@ -93,7 +93,7 @@ struct Removal {
 impl Removal {
     /// The file read: the entry must be in it. The entries that are left are
     /// the search's; none when `config_problems` is not empty.
-    fn of(read: Read<Remove>) -> Result<(Self, ProjectRoots<()>), error::Error> {
+    fn of(read: Read<Remove>) -> Result<(Self, ProjectRoots<(), PathLibraries>), error::Error> {
         let (Remove { config: asked, name, .. }, files, registries) =
             read.into_parts_with_registries();
         let missing = || file::Error::Missing { path: asked };
@@ -117,7 +117,7 @@ impl Removal {
 
     fn read_remaining(
         self,
-        roots: ProjectRoots<()>,
+        roots: ProjectRoots<(), PathLibraries>,
         plan: Plan<'_, (), stage::Loaded>,
         format: Format,
     ) -> Plan<'_, Report> {
