@@ -392,6 +392,13 @@ impl ConfigLocation {
             _ => Self::SofiToml,
         }
     }
+
+    fn settings_path(self) -> &'static [&'static str] {
+        match self {
+            Self::SofiToml => &[],
+            Self::CargoToml => &["package", "metadata", "sofi"],
+        }
+    }
 }
 
 /// A table of the config that commands name in their messages.
@@ -988,7 +995,8 @@ impl ConfigDocument {
     ///
     /// # Errors
     ///
-    /// The text is not TOML, or its pins are wrong.
+    /// The text is invalid TOML, a Cargo metadata path component is not a table,
+    /// or the pins are invalid.
     ///
     /// # Examples
     ///
@@ -1008,10 +1016,12 @@ impl ConfigDocument {
             path: path.to_path_buf(),
             source: Box::new(source),
         })?;
+        let location = ConfigLocation::of(path);
+        validate_settings_path(doc.as_table(), location.settings_path(), path)?;
         let pins = table::<PinsOnly>(path, text)
             .map_err(|source| Error::Toml { path: path.to_path_buf(), source: Box::new(source) })?;
         let PinsOnly { pins } = pins.unwrap_or_default();
-        Ok(Self { doc, pins, path: path.to_path_buf(), location: ConfigLocation::of(path) })
+        Ok(Self { doc, pins, path: path.to_path_buf(), location })
     }
 
     /// The `[dependencies]` entries, by name, each with its source, chosen as
@@ -1094,14 +1104,11 @@ impl ConfigDocument {
         self.edit_settings(|settings| remove_dependency(settings, name))
     }
 
-    /// The doc with its `[pins]` replaced by `pins`, where they were; no pins
-    /// add no table.
+    /// The document with the new pins at their original position.
+    /// An unchanged pin set preserves the original text, including comments.
     #[must_use]
-    pub fn with_pins(mut self, pins: &Pins) -> Self {
-        // Parsing validated the settings table before the pins were read.
-        drop(self.settings_mut().map(|settings| set_pins(settings.table, pins)));
-        self.pins = pins.clone();
-        self
+    pub fn with_pins(self, pins: &Pins) -> Self {
+        replace_pins(self, pins)
     }
 
     /// The text of the doc, with the comments and layout it was read with.
@@ -1113,13 +1120,11 @@ impl ConfigDocument {
     /// The table the config keys are in: the document, or the metadata table
     /// of a `Cargo.toml`.
     fn settings(&self) -> Option<&dyn TableLike> {
-        match self.location {
-            ConfigLocation::SofiToml => Some(self.doc.as_table()),
-            ConfigLocation::CargoToml => ["package", "metadata", "sofi"]
-                .into_iter()
-                .try_fold(self.doc.as_item(), Item::get)?
-                .as_table_like(),
-        }
+        self.location
+            .settings_path()
+            .iter()
+            .try_fold(self.doc.as_item(), |item, &key| item.get(key))?
+            .as_table_like()
     }
 
     /// Edit the selected settings and return the document only after a successful change.
@@ -1127,20 +1132,14 @@ impl ConfigDocument {
         mut self,
         edit: impl FnOnce(SettingsTable<'_>) -> Result<(), Error>,
     ) -> Result<Self, Error> {
-        edit(self.settings_mut()?)?;
+        self.apply_to_settings(edit)?;
         Ok(self)
     }
 
-    /// [`settings`](Self::settings) to write into, created when missing.
-    fn settings_mut(&mut self) -> Result<SettingsTable<'_>, Error> {
-        let document: &mut dyn TableLike = self.doc.as_table_mut();
-        let table = match self.location {
-            ConfigLocation::SofiToml => document,
-            ConfigLocation::CargoToml => ["package", "metadata", "sofi"]
-                .into_iter()
-                .try_fold(document, |parent, key| child(parent, key, &self.path))?,
-        };
-        Ok(SettingsTable { table, path: &self.path })
+    fn apply_to_settings<R>(&mut self, edit: impl FnOnce(SettingsTable<'_>) -> R) -> R {
+        let keys = self.location.settings_path();
+        let path = &self.path;
+        edit_table_at(self.doc.as_table_mut(), keys, |table| edit(SettingsTable { table, path }))
     }
 
     /// The `(key, item)` pairs of the table `key`, none when it is missing.
@@ -1311,31 +1310,59 @@ fn text_of<'a>(item: &'a Item, key: &'static str) -> Result<Option<&'a str>, Err
         .transpose()
 }
 
-/// Replaces the `[pins]` of `root` with `pins`, where they were, else beside
-/// `[dependencies]`; no pins add no table.
-fn set_pins(root: &mut dyn TableLike, pins: &Pins) {
-    let table: Table = pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
-    let existing_pins = root.get(PINS);
-    let position = [existing_pins, root.get(DEPENDENCIES)]
-        .into_iter()
-        .flatten()
-        .find_map(|item| item.as_table().and_then(Table::position));
-    let omit_empty_table = pins.is_empty() && existing_pins.is_none();
-    drop((!omit_empty_table).then(|| root.insert(PINS, Item::Table(placed(table, position)))));
+/// Write changed pins at their original position, or beside `[dependencies]`.
+fn replace_pins(mut doc: ConfigDocument, pins: &Pins) -> ConfigDocument {
+    if same_recorded_pins(&doc.pins, pins) {
+        return doc;
+    }
+    doc.apply_to_settings(|settings| {
+        let table = pins.iter().map(|(name, pin)| (name.as_str(), pin_item(pin))).collect();
+        let position = [PINS, DEPENDENCIES]
+            .into_iter()
+            .find_map(|key| settings.table.get(key)?.as_table()?.position());
+        drop(settings.table.insert(PINS, Item::Table(placed(table, position))));
+    });
+    ConfigDocument { pins: pins.clone(), ..doc }
 }
 
-/// The table `key` of `parent` in the `Cargo.toml` `path`, created when
-/// missing; an error naming `key` when it holds a value.
-fn child<'a>(
-    parent: &'a mut dyn TableLike,
-    key: &'static str,
+/// Semver equality ignores build metadata, which the pin records verbatim.
+fn same_recorded_pins(current: &Pins, requested: &Pins) -> bool {
+    current == requested
+        && current
+            .iter()
+            .zip(requested.iter())
+            .all(|((_, old), (_, new))| old.version.build() == new.version.build())
+}
+
+/// Serde also accepts positional arrays for structs. An editable Cargo metadata path
+/// may contain only tables, including inline tables.
+fn validate_settings_path(
+    table: &dyn TableLike,
+    keys: &[&'static str],
     path: &Path,
-) -> Result<&'a mut dyn TableLike, Error> {
-    parent
-        .entry(key)
-        .or_insert(toml_edit::table())
-        .as_table_like_mut()
-        .ok_or_else(|| Error::MetadataNotATable { path: path.to_path_buf(), key })
+) -> Result<(), Error> {
+    let Some((&key, rest)) = keys.split_first() else { return Ok(()) };
+    let Some(item) = table.get(key) else { return Ok(()) };
+    let child = item
+        .as_table_like()
+        .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key })?;
+    validate_settings_path(child, rest, path)
+}
+
+/// Edit the validated table path in place, creating any missing tables.
+fn edit_table_at<R>(
+    table: &mut dyn TableLike,
+    path: &[&str],
+    edit: impl FnOnce(&mut dyn TableLike) -> R,
+) -> R {
+    let Some((&key, rest)) = path.split_first() else { return edit(table) };
+    if let Some(child) = table.get_mut(key).and_then(Item::as_table_like_mut) {
+        return edit_table_at(child, rest, edit);
+    }
+    let mut child = Table::new();
+    let result = edit_table_at(&mut child, rest, edit);
+    drop(table.insert(key, Item::Table(child)));
+    result
 }
 
 /// `table` at the document `position` of the table it replaces, so it stays
@@ -1902,22 +1929,55 @@ strict-ssl = false
     #[case::package("package = 1\n", "package")]
     #[case::metadata("[package]\nname = \"app\"\nmetadata = 1\n", "metadata")]
     #[case::sofi("[package.metadata]\nsofi = 1\n", "sofi")]
+    #[case::positional_package("package = [{}]\n", "package")]
+    #[case::positional_metadata("[package]\nmetadata = [{}]\n", "metadata")]
+    #[case::empty_array("package.metadata.sofi = []\n", "sofi")]
+    #[case::array_of_tables("[[package.metadata.sofi]]\n", "sofi")]
     fn a_value_on_the_way_to_the_metadata_table_is_named(
         #[case] text: &str,
         #[case] key: &'static str,
-    ) -> Outcome {
+    ) {
         let path = Path::new("Cargo.toml");
         assert_eq!(
-            ConfigDocument {
-                doc: text.parse()?,
-                pins: Pins::default(),
-                path: path.to_path_buf(),
-                location: ConfigLocation::CargoToml,
-            }
-            .settings_mut()
-            .err(),
+            ConfigDocument::parse(path, text).err(),
             Some(ConfigError::MetadataNotATable { path: path.to_path_buf(), key })
         );
+    }
+
+    #[test]
+    fn writing_pins_only_creates_cargo_metadata_when_needed() -> Outcome {
+        let path = Path::new("Cargo.toml");
+        let original = "[package]\nname = 'app' # keep this\n";
+        let doc = ConfigDocument::parse(path, original)?.with_pins(&Pins::default());
+        assert_eq!(doc.text(), original);
+        let pins =
+            pins_of(&[("lit", "1.0.0", "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")])?;
+        let updated = doc.with_pins(&pins);
+        assert_eq!(updated.pins(), pins);
+        assert_eq!(ConfigDocument::parse(path, &updated.text())?.pins(), pins);
+        Ok(())
+    }
+
+    #[test]
+    fn unchanged_nonempty_pins_keep_their_formatting() -> Outcome {
+        let text = "[pins]\nlit = { version = '1.0.0', integrity = 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' } # known archive\n";
+        let doc = ConfigDocument::parse(Path::new("sofi.toml"), text)?;
+        let pins = doc.pins();
+        assert_eq!(doc.with_pins(&pins).text(), text);
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_build_metadata_writes_the_exact_pin_version() -> Outcome {
+        let integrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        let text =
+            format!("[pins]\nlit = {{ version = '1.0.0+old', integrity = '{integrity}' }}\n");
+        let path = Path::new("sofi.toml");
+        let doc = ConfigDocument::parse(path, &text)?;
+        let requested = pins_of(&[("lit", "1.0.0+new", integrity)])?;
+        let updated = doc.with_pins(&requested);
+        let stored = ConfigDocument::parse(path, &updated.text())?.pins();
+        assert_eq!(stored.get("lit").unwrap().version.to_string(), "1.0.0+new");
         Ok(())
     }
 

@@ -10,6 +10,7 @@
 ### Fixes
 
 - **cli:** Honor nested registry TLS settings and select npm tokens for the request URL
+- **core:** Reject malformed Cargo metadata before editing pins and preserve the document when pins are unchanged
 
 ## [0.2.0] - 2026-12-03
 
