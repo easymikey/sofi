@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+## [0.2.0] - 2026-12-03
+
 ### Breaking
 
 - **core:** Construct a registry with `Registry::new(url, tokens)` instead of a struct literal
@@ -10,7 +12,8 @@
 ### Features
 
 - **cli:** Configure default and scope-specific npm registries in `sofi.toml` or `Cargo.toml`
-- **cli:** Write named npm registry routes with `sofi registry add` and configure certificate verification per registry
+- **cli:** Set the default npm registry with `sofi registry default` and write named scope routes with `sofi registry add`
+- **cli:** Configure certificate verification per named npm registry
 
 ### Fixes
 
@@ -28,5 +31,6 @@
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
 <!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/easymikey/sofi/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/easymikey/sofi/releases/tag/v0.1.0

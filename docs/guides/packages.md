@@ -71,6 +71,8 @@ Use the npm endpoint of your registry. These are example URLs for common provide
 
 Use your namespace for GitLab and GitHub Packages. Configure any token required by the endpoint in `.npmrc` as shown below.
 
+Sofi requires `dist.integrity` to resolve a release. Some GitLab npm endpoints return only `dist.shasum`. For those packages, use an npm mirror that provides `dist.integrity`.
+
 In `Cargo.toml`, put the default URL under `[package.metadata.sofi]` and dependency entries under `[package.metadata.sofi.dependencies]`. Use one configuration location per project.
 
 After editing the dependency list by hand, run `sofi update` to resolve versions and write the pins.
