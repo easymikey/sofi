@@ -1,13 +1,16 @@
 //! The packument of a package, as the resolver reads it: what a registry
 //! knows about one package, already parsed.
 
-use alloc::{collections::BTreeMap, rc::Rc};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 use core::str::FromStr;
 
 use crate::{
     integrity::Integrity,
     package_json::Dependencies,
-    package_name::PackageName,
+    package_name::{PackageId, PackageName},
     range::Version,
     registry_url::{RegistryUrl, TarballUrl},
 };
@@ -34,16 +37,26 @@ pub enum Error {
 ///
 /// ```
 /// # use sofi_core::registry::Packument;
-/// let packument = Packument { releases: Default::default(), latest: None };
+/// let packument = Packument::default();
 /// assert!(packument.releases.is_empty());
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Packument {
     /// Every usable release, by version.
     pub releases: BTreeMap<Version, Rc<Release>>,
+    /// Published versions with a legacy shasum and no dist.integrity.
+    pub shasum_only: BTreeSet<Version>,
     /// The `latest` dist-tag, when it names a release.
     pub latest: Option<Version>,
 }
+
+/// A release is published, but has no supported digest for its pin.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[error("{0} is published with only a legacy shasum")]
+#[diagnostic(help(
+    "use a version or registry that provides SHA-256, SHA-384 or SHA-512 in dist.integrity"
+))]
+pub struct LegacyShasum(pub PackageId);
 
 /// One version of a package.
 ///
@@ -107,6 +120,13 @@ struct RawPeerMeta {
 struct RawDist {
     tarball: Option<String>,
     integrity: Option<String>,
+    shasum: serde_json::Value,
+}
+
+impl RawDist {
+    fn has_only_shasum(&self) -> bool {
+        self.shasum.is_string() && self.integrity.is_none()
+    }
 }
 
 /// Runtime dependencies take precedence over peers with the same name.
@@ -146,10 +166,8 @@ pub(crate) fn required_dependencies(json: &serde_json::Value) -> BTreeMap<&str, 
 }
 
 impl RawRelease {
-    /// The release, unless it has no usable tarball URL or no sha512 digest to
+    /// The release, unless it has no usable tarball URL or no supported digest to
     /// verify it with, or a dependency named by no package name.
-    // shortcut: a release with only a legacy `shasum` is skipped; upgrade when
-    // a library depends on one.
     fn into_release(self) -> Option<Release> {
         let required = required_entries(
             self.dependencies,
@@ -175,14 +193,20 @@ fn parse_release((version, release): (String, RawRelease)) -> Option<(Version, R
 
 impl RawPackument {
     fn into_packument(self) -> Packument {
+        let shasum_only: BTreeSet<_> = self
+            .versions
+            .iter()
+            .filter(|(_, release)| release.dist.has_only_shasum())
+            .filter_map(|(version, _)| Version::parse(version).ok())
+            .collect();
         let releases: BTreeMap<Version, Rc<Release>> =
             self.versions.into_iter().filter_map(parse_release).collect();
         let latest = self
             .dist_tags
             .get("latest")
             .and_then(|version| Version::parse(version).ok())
-            .filter(|version| releases.contains_key(version));
-        Packument { releases, latest }
+            .filter(|version| releases.contains_key(version) || shasum_only.contains(version));
+        Packument { releases, shasum_only, latest }
     }
 }
 

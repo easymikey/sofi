@@ -244,7 +244,7 @@ impl Shell<'_> {
         &self,
         release: &PackageId,
         by: &Registry,
-    ) -> Result<Result<String, RegistryError>, Stop> {
+    ) -> Result<Result<Vec<Advisory>, RegistryError>, Stop> {
         let key = (release.clone(), by.clone());
         let request = |(id, registry)| Request::Advisories { id, registry };
         self.lookup(|a| &a.advisories, key, request)
@@ -732,10 +732,9 @@ fn audit_release(
 ) -> Result<Vec<Advisory>, Stop> {
     let registry = registries.of(&id.name);
     shell.emit(Event::Auditing { id: id.clone(), registry: registry.url.clone() });
-    Ok(match shell.advisories(&id, &registry)? {
-        Ok(text) => Advisory::parse(&id, &text),
-        Err(source) => Err(advisory::Error::Lookup { id, source }),
-    }?)
+    Ok(shell
+        .advisories(&id, &registry)?
+        .map_err(|source| advisory::Error::Lookup { id, source })?)
 }
 
 /// The search of `value`, fed packuments until it is done. The outer error
@@ -792,6 +791,7 @@ fn with_route_hint(error: RegistryError, registries: &Registries) -> RegistryErr
         other @ (RegistryError::NotFoundUnrouted { .. }
         | RegistryError::Mismatch
         | RegistryError::NotPackument { .. }
+        | RegistryError::LegacyShasum(_)
         | RegistryError::NoVersion { .. }
         | RegistryError::Archive { .. }
         | RegistryError::NoAnswer { .. }

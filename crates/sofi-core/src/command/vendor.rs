@@ -13,7 +13,7 @@ use crate::{
     exchange::{CacheKeys, InCache},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
-    package_json::{is_runtime_file, lacks_runtime_files},
+    package_json::{is_browser_entry, is_runtime_file, lacks_runtime_files},
     package_name::{PackageId, PackageName},
     plan::{
         Plan, Project,
@@ -461,7 +461,12 @@ fn group(
     {
         return Err(Error::NoAsset { name: name.clone(), path: asset.as_path().to_owned() });
     }
+    let entry = parse_package_json(&package.metadata)
+        .ok()
+        .map(|json| sofi_types::exports::browser_entry(&json));
+    let is_entry = |file: &Path| entry.as_ref().is_some_and(|entry| is_browser_entry(file, entry));
     if package.cached
+        && !files.iter().any(|file| is_entry(file))
         && listed.is_empty()
         && lacks_runtime_files(files.iter().map(PathBuf::as_path))
     {
@@ -470,7 +475,9 @@ fn group(
     let pairs = files
         .iter()
         .filter(|file| {
-            is_runtime_file(file) || listed.iter().any(|a| file.starts_with(a.as_path()))
+            is_runtime_file(file)
+                || is_entry(file)
+                || listed.iter().any(|a| file.starts_with(a.as_path()))
         })
         .map(|p| pair(p))
         .collect();
