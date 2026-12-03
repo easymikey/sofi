@@ -7,6 +7,10 @@
 
 - **cli:** Set or move one npm scope with `sofi registry set @scope URL`
 
+### Fixes
+
+- **cli:** Honor nested registry TLS settings and select npm tokens for the request URL
+
 ## [0.2.0] - 2026-12-03
 
 ### Breaking

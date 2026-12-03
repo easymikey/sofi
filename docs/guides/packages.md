@@ -101,7 +101,7 @@ For registries that require authentication, add the token reference to `.npmrc` 
 
 Sofi verifies npm registries against the operating system's certificate trust settings. If a registry uses a company certificate authority, install the organization-provided CA in the system trust store.
 
-When a registry requires an exception, pass `--no-strict-ssl` to `sofi registry set` or `sofi registry add`. The exception applies to every scope and the default using that URL. It covers HTTPS requests within the configured registry URL, including tarballs hosted there. Sofi declines redirects for those requests and verifies tarballs hosted elsewhere.
+When a registry requires an exception, pass `--no-strict-ssl` to `sofi registry set` or `sofi registry add`. The exception applies to every scope and the default using that URL. A nested registry with its own URL keeps its certificate policy. Sofi declines redirects for unverified requests and verifies tarballs hosted outside the originating registry.
 
 `sofi registry set` preserves the destination's TLS policy when the flag is omitted. To restore verification, remove `strict-ssl = false` from all entries for that URL.
 

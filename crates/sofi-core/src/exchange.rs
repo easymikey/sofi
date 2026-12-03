@@ -70,7 +70,13 @@ pub struct Registry {
     pub url: RegistryUrl,
     /// Every token of `.npmrc`: a tarball may sit under another path than the registry.
     pub tokens: Tokens,
-    strict_ssl: bool,
+    pub(crate) verification: CertificateVerification,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CertificateVerification {
+    Required,
+    Relaxed { nested: BTreeMap<String, bool> },
 }
 
 impl Registry {
@@ -84,17 +90,32 @@ impl Registry {
     /// ```
     #[must_use]
     pub const fn new(url: RegistryUrl, tokens: Tokens) -> Self {
-        Self { url, tokens, strict_ssl: true }
-    }
-
-    pub(crate) fn with_strict_ssl(self, strict_ssl: bool) -> Self {
-        Self { strict_ssl, ..self }
+        Self { url, tokens, verification: CertificateVerification::Required }
     }
 
     /// Whether this registry requires TLS certificate verification.
     #[must_use]
     pub const fn strict_ssl(&self) -> bool {
-        self.strict_ssl
+        matches!(self.verification, CertificateVerification::Required)
+    }
+
+    /// Whether an HTTPS request may use this registry's certificate exception.
+    /// A more specific configured endpoint chooses its own verification policy.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
+    /// let registry = Registry::new(RegistryUrl::npmjs(), Default::default());
+    /// assert!(!registry.allows_unverified_https("registry.npmjs.org", "/lit"));
+    /// ```
+    #[must_use]
+    pub fn allows_unverified_https(&self, authority: &str, path: &str) -> bool {
+        use CertificateVerification::{Relaxed, Required};
+        match &self.verification {
+            Required => false,
+            Relaxed { nested } => relaxed_https_path(&self.url, nested, authority, path),
+        }
     }
 
     /// The token for a request to the registry itself, if `.npmrc` has one.
@@ -110,6 +131,23 @@ impl Registry {
     pub fn tarball_token(&self, tarball: &TarballUrl) -> Option<&Bearer> {
         self.tokens.for_url(tarball.as_str())
     }
+}
+
+fn relaxed_https_path(
+    origin: &RegistryUrl,
+    nested: &BTreeMap<String, bool>,
+    authority: &str,
+    path: &str,
+) -> bool {
+    let below = |base: &str| path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/'));
+    origin.as_str().starts_with("https://")
+        && authority.eq_ignore_ascii_case(origin.authority())
+        && below(origin.path())
+        && nested
+            .iter()
+            .filter(|(base, _)| path == base.as_str() || below(base))
+            .max_by_key(|(base, _)| base.len())
+            .is_none_or(|(_, strict)| !strict)
 }
 
 /// Something outside the process a plan has to know before it can go on.

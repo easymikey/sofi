@@ -19,14 +19,14 @@ use sofi_core::{
     file::{Cause, Error as FileError, File},
     npmrc::interpolate,
     registry::Packument,
-    secret::{Bearer, Text},
+    secret::Text,
 };
 
 use sofi_core::{
     integrity::{Algorithm, Integrity},
     package_json::PackageJson,
     package_name::{PackageId, PackageName},
-    registry_url::{RegistryUrl, TarballUrl},
+    registry_url::TarballUrl,
 };
 
 /// The largest tarball taken from the registry, so one response cannot fill memory.
@@ -266,17 +266,15 @@ fn no_answer(name: &PackageName, registry: &Registry, kind: ErrorKind) -> Regist
 fn registry_request<B>(
     request: ureq::RequestBuilder<B>,
     registry: &Registry,
-    token: Option<&Bearer>,
     timeout_seconds: u64,
 ) -> ureq::RequestBuilder<B> {
-    let request = match token {
+    let uri = request.uri_ref();
+    let https_only = uri.and_then(ureq::http::Uri::scheme_str) == Some("https");
+    let skip_cert_verification = uri.is_some_and(|uri| allows_unverified_https(uri, registry));
+    let request = match uri.and_then(|uri| registry.tokens.for_url(&uri.to_string())) {
         Some(token) => request.header("Authorization", token.expose()),
         None => request,
     };
-    let uri = request.uri_ref();
-    let https_only = uri.and_then(ureq::http::Uri::scheme_str) == Some("https");
-    let skip_cert_verification =
-        !registry.strict_ssl() && uri.is_some_and(|uri| targets_https_registry(uri, &registry.url));
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .disable_verification(skip_cert_verification)
@@ -291,14 +289,12 @@ fn registry_request<B>(
     config.build()
 }
 
-/// Checks the request origin and the path at a segment boundary.
-fn targets_https_registry(uri: &ureq::http::Uri, registry: &RegistryUrl) -> bool {
+/// Checks the concrete request before allowing a registry's TLS exception.
+fn allows_unverified_https(uri: &ureq::http::Uri, registry: &Registry) -> bool {
     uri.scheme_str() == Some("https")
-        && registry.as_str().starts_with("https://")
-        && uri
-            .authority()
-            .is_some_and(|authority| authority.as_str().eq_ignore_ascii_case(registry.authority()))
-        && uri.path().strip_prefix(registry.path()).is_some_and(|suffix| suffix.starts_with('/'))
+        && uri.authority().is_some_and(|authority| {
+            registry.allows_unverified_https(authority.as_str(), uri.path())
+        })
 }
 
 /// The body of a successful answer; a missing `name` is `not_found`, which the
@@ -329,13 +325,7 @@ fn download_tarball(
 ) -> Result<Vec<u8>, RegistryError> {
     let (name, registry) = (&package.id.name, &package.registry);
     response_body(
-        registry_request(
-            ureq::get(tarball.as_str()),
-            registry,
-            registry.tarball_token(tarball),
-            300,
-        )
-        .call(),
+        registry_request(ureq::get(tarball.as_str()), registry, 300).call(),
         name,
         registry,
         no_answer(name, registry, ErrorKind::NotFound),
@@ -591,16 +581,11 @@ pub(crate) fn packument_text(
     let request =
         ureq::get(registry.url.packument_url(name).as_str()).header("Accept", PACKUMENT_ACCEPT);
     let missing = RegistryError::NotFound { name: name.clone(), registry: registry.url.clone() };
-    response_body(
-        registry_request(request, registry, registry.token(), 60).call(),
-        name,
-        registry,
-        missing,
-    )?
-    .with_config()
-    .limit(MAX_REGISTRY_JSON)
-    .read_to_string()
-    .map_err(|error| no_answer(name, registry, kind_of(&error)))
+    response_body(registry_request(request, registry, 60).call(), name, registry, missing)?
+        .with_config()
+        .limit(MAX_REGISTRY_JSON)
+        .read_to_string()
+        .map_err(|error| no_answer(name, registry, kind_of(&error)))
 }
 
 /// What the registry warns of `name` at `version`, an advisory per line
@@ -610,8 +595,7 @@ pub(crate) fn advisory_text(id: &PackageId, registry: &Registry) -> Result<Strin
     let request_body = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
     let url = format!("{}/-/npm/v1/security/advisories/bulk", registry.url.as_str());
     let request = ureq::post(&url).header("Content-Type", "application/json");
-    let sent =
-        registry_request(request, registry, registry.token(), 60).send(request_body.as_str());
+    let sent = registry_request(request, registry, 60).send(request_body.as_str());
     response_body(sent, name, registry, no_answer(name, registry, ErrorKind::NotFound))?
         .with_config()
         .limit(MAX_REGISTRY_JSON)
@@ -744,8 +728,52 @@ mod tests {
     #[case("https://packages.example/npm/ui.tgz", false)]
     #[case("http://packages.example:8443/npm/ui.tgz", false)]
     fn tls_exception_matches_only_the_registry_endpoint(#[case] url: &str, #[case] matches: bool) {
-        let registry = RegistryUrl::try_from("https://packages.example:8443/npm/").unwrap();
-        assert_eq!(targets_https_registry(&url.parse().unwrap(), &registry), matches);
+        let config = sofi_core::config::Config::read(
+            Path::new("sofi.toml"),
+            "[registries.corp]\nurl='https://packages.example:8443/npm/'\nscopes=['@corp']\nstrict-ssl=false",
+            Registries::default(),
+        ).unwrap();
+        let registry = config.registries().of(&"@corp/ui".parse().unwrap());
+        assert_eq!(allows_unverified_https(&url.parse().unwrap(), &registry), matches);
+    }
+
+    #[rstest]
+    #[case("@corp/ui", "/team-mirror/ui.tgz", true)]
+    #[case("@corp/ui", "/team/ui.tgz", false)]
+    #[case("@corp/ui", "/team", false)]
+    #[case("@corp/ui", "/private/ui.tgz", false)]
+    #[case("@corp/ui", "/default/ui.tgz", false)]
+    #[case("@corp/ui", "/previous/ui.tgz", false)]
+    #[case("@corp/ui", "/team/test/ui.tgz", true)]
+    #[case("@team/ui", "/team/test/ui.tgz", false)]
+    #[case("@test/ui", "/other/ui.tgz", false)]
+    fn a_tarball_under_a_nested_registry_uses_both_origin_and_destination_tls_policy(
+        #[case] package: &str,
+        #[case] path: &str,
+        #[case] unverified: bool,
+    ) {
+        let npmrc = Registries::read(&Text::new(
+            "registry=https://packages.example/default\n@private:registry=https://packages.example/private\n@corp:registry=https://packages.example/previous".to_owned()
+        )).unwrap();
+        let config = sofi_core::config::Config::read(
+            Path::new("sofi.toml"),
+            r#"[registries.corp]
+url = "https://packages.example"
+scopes = ["@corp"]
+strict-ssl = false
+[registries.verified]
+url = "https://packages.example/team"
+scopes = ["@team"]
+[registries.test]
+url = "https://packages.example/team/test"
+scopes = ["@test"]
+strict-ssl = false"#,
+            npmrc,
+        )
+        .unwrap();
+        let registry = config.registries().of(&package.parse().unwrap());
+        let target = format!("https://packages.example{path}").parse().unwrap();
+        assert_eq!(allows_unverified_https(&target, &registry), unverified);
     }
 
     #[rstest]
@@ -1230,6 +1258,19 @@ mod tests {
             .collect::<Vec<_>>();
         drop(sent.send(lines.join("\n").to_lowercase()));
         stream.write_all(answer.as_bytes())
+    }
+
+    #[test]
+    fn an_advisory_uses_the_token_for_its_request_path() {
+        let response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        let (port, head) = serve_once(response.to_owned()).unwrap();
+        let package = tiny(&format!(
+            "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/api/:_authToken=metadata\n//127.0.0.1:{port}/api/-/npm/v1/security/:_authToken=audit\n"
+        ));
+        advisory_text(&package.id, &package.registry).unwrap();
+        let request = head.recv().unwrap();
+        assert!(request.contains("authorization: bearer audit"));
+        assert!(!request.contains("bearer metadata"));
     }
 
     #[test]

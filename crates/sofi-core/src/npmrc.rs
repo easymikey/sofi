@@ -3,7 +3,7 @@
 //! values; reading them is the world's job.
 
 use crate::{
-    exchange::Registry,
+    exchange::{CertificateVerification, Registry},
     package_name::PackageName,
     range::ParseError,
     registry_url::RegistryUrl,
@@ -98,7 +98,16 @@ impl Tokens {
         self.matching(&token_scope(request)?, None)
     }
 
-    pub(crate) fn for_url(&self, url: &str) -> Option<&Bearer> {
+    /// Returns the token for the most specific matching registry path of a request URL.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::npmrc::Tokens;
+    /// assert!(Tokens::default().for_url("https://packages.example/tools").is_none());
+    /// ```
+    #[must_use]
+    pub fn for_url(&self, url: &str) -> Option<&Bearer> {
         let (scheme, rest) = url.split_once(':')?;
         let port = match scheme {
             "http" => 80,
@@ -184,10 +193,30 @@ impl Registries {
     /// which the request picks by the URL it sends to.
     #[must_use]
     pub fn of(&self, name: &PackageName) -> Registry {
+        use CertificateVerification::{Relaxed, Required};
         let url = self.routes.registry_for(name);
-        let strict_ssl = self.routes.strict_ssl.get(&url).copied().unwrap_or(true);
-        Registry::new(url, self.tokens.clone()).with_strict_ssl(strict_ssl)
+        let verification = match self.routes.strict_ssl.get(&url) {
+            Some(false) => Relaxed { nested: nested_tls_policies(&self.routes, &url) },
+            _ => Required,
+        };
+        Registry { url, tokens: self.tokens.clone(), verification }
     }
+}
+
+/// Path policies inside a relaxed registry, including endpoints with default verification.
+fn nested_tls_policies(routes: &Routes, parent: &RegistryUrl) -> BTreeMap<String, bool> {
+    routes
+        .default
+        .iter()
+        .chain(routes.scopes.values())
+        .chain(routes.strict_ssl.keys())
+        .filter(|child| {
+            child.as_str().strip_prefix(parent.as_str()).is_some_and(|rest| rest.starts_with('/'))
+        })
+        .map(|child| {
+            (child.path().to_owned(), routes.strict_ssl.get(child).copied().unwrap_or(true))
+        })
+        .collect()
 }
 
 /// `key=value` lines, without blanks, comments (`;`, `#`) and sections.
@@ -308,8 +337,11 @@ fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
         let url = registry_url(&format!("{scope}:registry"), &url)?;
         Ok((scope, url))
     })
-    .collect::<Result<_, _>>()?;
-    Ok((Routes { default, scopes, strict_ssl: BTreeMap::new() }, read_tokens(text)?))
+    .collect::<Result<BTreeMap<_, _>, _>>()?;
+    // Keep endpoint policies even when a Sofi scope or default supersedes the npmrc route.
+    let strict_ssl =
+        default.iter().chain(scopes.values()).cloned().map(|url| (url, true)).collect();
+    Ok((Routes { default, scopes, strict_ssl }, read_tokens(text)?))
 }
 
 #[cfg(test)]
