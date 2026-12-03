@@ -316,12 +316,12 @@ mod tests {
         // given a project next to a library directory that depends on lit and has
         // no package-lock.json
         let registry = MiniRegistry::start(None).unwrap();
-        let root = app_beside_library(
-            &registry.url,
-            include_str!("../../../../tests/fixtures/ui-kit/package.json"),
-            true,
-        )
-        .unwrap();
+        let mut package: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/ui-kit/package.json"))
+                .unwrap();
+        package["peerDependencies"] = serde_json::json!({"missing-peer": "^1"});
+        package["peerDependenciesMeta"] = serde_json::json!({"missing-peer": {"optional": true}});
+        let root = app_beside_library(&registry.url, &package.to_string(), true).unwrap();
         let app = root.path().join("app");
         let flagged = tempfile::tempdir().unwrap();
 

@@ -14,7 +14,7 @@ use crate::{
     package_name::{PackageId, PackageName},
     pin::{Pin, Pins},
     range::{ParseError, Range, Version},
-    registry::{Packument, Release},
+    registry::{LegacyShasum, Packument, Release},
 };
 
 /// How many versions the search tries before it gives up, so an unsatisfiable range ends.
@@ -109,6 +109,10 @@ pub enum Error {
         /// The ranges asked of it.
         requirements: Vec<Requirement>,
     },
+    /// A matching release only has a legacy shasum.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LegacyShasum(#[from] LegacyShasum),
     /// A dependency of `by`, as written, whose name or range cannot be read.
     #[error("{by} has a dependency {dependency} that cannot be read")]
     Dependency {
@@ -133,7 +137,7 @@ pub enum Error {
 /// # use sofi_core::{package_name::PackageName, range::ParseError, registry::Packument, resolve::Packuments};
 /// # fn main() -> Result<(), ParseError> {
 /// let packuments = Packuments::default()
-///     .with("lit".parse::<PackageName>()?, Packument { releases: Default::default(), latest: None });
+///     .with("lit".parse::<PackageName>()?, Packument::default());
 /// # let _ = packuments;
 /// # Ok(())
 /// # }
@@ -195,6 +199,37 @@ struct Conflict {
     depth: usize,
     name: PackageName,
     requirements: Vec<Requirement>,
+}
+
+impl Conflict {
+    fn into_error(self, packuments: &Packuments) -> Error {
+        let Self { name, requirements, .. } = self;
+        let version =
+            packuments.0.get(&name).and_then(|packument| matching_legacy(packument, &requirements));
+        match version {
+            Some(version) => LegacyShasum(PackageId { name, version }).into(),
+            None => Error::Conflict { name, requirements },
+        }
+    }
+}
+
+fn matching_legacy(packument: &Packument, requirements: &[Requirement]) -> Option<Version> {
+    packument
+        .shasum_only
+        .iter()
+        .rev()
+        .find(|version| fits_published(version, requirements, packument.latest.as_ref()))
+        .cloned()
+}
+
+fn fits_published(
+    version: &Version,
+    requirements: &[Requirement],
+    latest: Option<&Version>,
+) -> bool {
+    requirements.iter().all(|ask| {
+        ask.range.allows(version) || (ask.range.as_str() == "*" && Some(version) == latest)
+    })
 }
 
 enum Outcome {
@@ -263,8 +298,8 @@ fn resolve_within(
         &merge_requirements(&BTreeMap::new(), requirements),
     ) {
         Ok((_, Outcome::Solved(entries))) => ControlFlow::Break(Ok(Resolution(entries))),
-        Ok((_, Outcome::DeadEnd(Conflict { name, requirements, .. }))) => {
-            ControlFlow::Break(Err(Error::Conflict { name, requirements }))
+        Ok((_, Outcome::DeadEnd(conflict))) => {
+            ControlFlow::Break(Err(conflict.into_error(packuments)))
         }
         Err(Stop::Request(name)) => ControlFlow::Continue(name),
         Err(Stop::Failed(error)) => ControlFlow::Break(Err(error)),
@@ -390,8 +425,7 @@ fn candidates<'a>(
     let preferred = preferred.filter(fits);
     let latest = packument.latest.as_ref();
     let tagged = preferred.into_iter().chain(latest.into_iter().filter(move |version| {
-        Some(*version) != preferred
-            && requirements.iter().all(|ask| ask.range.as_str() == "*" || ask.range.allows(version))
+        Some(*version) != preferred && fits_published(version, requirements, latest)
     }));
     let rest = packument.releases.iter().rev().filter(move |(version, _)| {
         Some(*version) != preferred && Some(*version) != latest && fits(version)
@@ -539,6 +573,7 @@ mod tests {
                 .map(|(version, dependencies)| release(version, dependencies))
                 .collect::<Fallible<_>>()?,
             latest: Some(Version::parse(latest)?),
+            ..Packument::default()
         })
     }
 
@@ -673,6 +708,28 @@ mod tests {
             name: name(package)?,
             version: Version::parse(version)?,
         }))
+    }
+
+    #[test]
+    fn legacy_shasum_reports_the_published_version_and_allows_a_sha512_alternative() -> TestResult {
+        let registry: Packument = r#"{"versions":{
+            "1.1.0":{"dist":{"tarball":"https://r/x.tgz","shasum":"99e6da15afff85964b3a5b02fe0baa19677517a0"}},
+            "1.0.0":{"dist":{"tarball":"https://r/y.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}
+        },"dist-tags":{"latest":"1.1.0"}}"#.parse()?;
+        let packages = Packuments::default().with(name("app")?, registry);
+        let search = |requests: &[_]| resolve(requests, &PreferredVersions::new(), &packages);
+        let legacy =
+            LegacyShasum(PackageId { name: name("app")?, version: Version::parse("1.1.0")? });
+        assert_eq!(
+            search(&requirements(&[("app", "1.1.0")])?),
+            ControlFlow::Break(Err(legacy.into()))
+        );
+        assert!(matches!(search(&requirements(&[("app", "^1")])?), ControlFlow::Break(Ok(_))));
+        assert!(matches!(
+            search(&requirements(&[("app", "^2")])?),
+            ControlFlow::Break(Err(Error::Conflict { .. }))
+        ));
+        Ok(())
     }
 
     #[test]

@@ -10,7 +10,7 @@ use core::str::FromStr;
 use crate::{
     integrity::Integrity,
     package_json::Dependencies,
-    package_name::PackageName,
+    package_name::{PackageId, PackageName},
     range::Version,
     registry_url::{RegistryUrl, TarballUrl},
 };
@@ -37,16 +37,26 @@ pub enum Error {
 ///
 /// ```
 /// # use sofi_core::registry::Packument;
-/// let packument = Packument { releases: Default::default(), latest: None };
+/// let packument = Packument::default();
 /// assert!(packument.releases.is_empty());
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Packument {
     /// Every usable release, by version.
     pub releases: BTreeMap<Version, Rc<Release>>,
+    /// Published versions with a legacy shasum and no dist.integrity.
+    pub shasum_only: BTreeSet<Version>,
     /// The `latest` dist-tag, when it names a release.
     pub latest: Option<Version>,
 }
+
+/// A release is published, but has no supported digest for its pin.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[error("{0} is published with only a legacy shasum")]
+#[diagnostic(help(
+    "use a version or registry that provides SHA-256, SHA-384 or SHA-512 in dist.integrity"
+))]
+pub struct LegacyShasum(pub PackageId);
 
 /// One version of a package.
 ///
@@ -110,30 +120,64 @@ struct RawPeerMeta {
 struct RawDist {
     tarball: Option<String>,
     integrity: Option<String>,
+    shasum: serde_json::Value,
+}
+
+impl RawDist {
+    fn has_only_shasum(&self) -> bool {
+        self.shasum.is_string() && self.integrity.is_none()
+    }
+}
+
+/// Runtime dependencies take precedence over peers with the same name.
+fn required_entries<K: Ord, V>(
+    runtime: impl IntoIterator<Item = (K, V)>,
+    peers: impl IntoIterator<Item = (K, V)>,
+    optional: impl Fn(&K) -> bool,
+    optional_peer: impl Fn(&K) -> bool,
+) -> BTreeMap<K, V> {
+    peers
+        .into_iter()
+        .filter(|(name, _)| !optional_peer(name))
+        .chain(runtime)
+        .filter(|(name, _)| !optional(name))
+        .collect()
+}
+
+/// Required runtime ranges from a local or cached package.json.
+pub(crate) fn required_dependencies(json: &serde_json::Value) -> BTreeMap<&str, &str> {
+    let entries = |field: &str| {
+        json.get(field)
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, range)| Some((name.as_str(), range.as_str()?)))
+    };
+    required_entries(
+        entries("dependencies"),
+        entries("peerDependencies"),
+        |name| json["optionalDependencies"].get(*name).is_some(),
+        |name| {
+            json.get("peerDependenciesMeta")
+                .and_then(|meta| meta.get(*name)?.get("optional")?.as_bool())
+                == Some(true)
+        },
+    )
 }
 
 impl RawRelease {
-    /// The release, unless it has no usable tarball URL or no sha512 digest to
+    /// The release, unless it has no usable tarball URL or no supported digest to
     /// verify it with, or a dependency named by no package name.
-    // shortcut: a release with only a legacy `shasum` is skipped; upgrade when
-    // a library depends on one.
     fn into_release(self) -> Option<Release> {
-        let optional_packages: BTreeSet<String> = self
-            .optional_dependencies
-            .into_keys()
-            .chain(
-                self.peer_dependencies_meta
-                    .into_iter()
-                    .filter(|(_, meta)| meta.optional)
-                    .map(|(name, _)| name),
-            )
-            .collect();
+        let required = required_entries(
+            self.dependencies,
+            self.peer_dependencies,
+            |name| self.optional_dependencies.contains_key(name),
+            |name| self.peer_dependencies_meta.get(name).is_some_and(|meta| meta.optional),
+        );
         Some(Release {
-            dependencies: self
-                .peer_dependencies
+            dependencies: required
                 .into_iter()
-                .chain(self.dependencies)
-                .filter(|(name, _)| !optional_packages.contains(name))
                 .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
                 .collect::<Option<_>>()?,
             tarball: self.dist.tarball.and_then(|url| TarballUrl::try_from(url.as_str()).ok())?,
@@ -149,14 +193,20 @@ fn parse_release((version, release): (String, RawRelease)) -> Option<(Version, R
 
 impl RawPackument {
     fn into_packument(self) -> Packument {
+        let shasum_only: BTreeSet<_> = self
+            .versions
+            .iter()
+            .filter(|(_, release)| release.dist.has_only_shasum())
+            .filter_map(|(version, _)| Version::parse(version).ok())
+            .collect();
         let releases: BTreeMap<Version, Rc<Release>> =
             self.versions.into_iter().filter_map(parse_release).collect();
         let latest = self
             .dist_tags
             .get("latest")
             .and_then(|version| Version::parse(version).ok())
-            .filter(|version| releases.contains_key(version));
-        Packument { releases, latest }
+            .filter(|version| releases.contains_key(version) || shasum_only.contains(version));
+        Packument { releases, shasum_only, latest }
     }
 }
 
@@ -194,6 +244,28 @@ mod tests {
     }
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
+
+    #[test]
+    fn path_and_registry_metadata_select_the_same_required_ranges() -> TestResult {
+        let metadata = serde_json::json!({
+            "dependencies": {"both": "^2", "overridden": "^1"},
+            "optionalDependencies": {"overridden": "^3"},
+            "peerDependencies": {"both": "^1", "peer": "^4", "missing": "^1"},
+            "peerDependenciesMeta": {"both": {"optional": true}, "missing": {"optional": true}},
+            "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
+        });
+        let path = required_dependencies(&metadata);
+        assert_eq!(path, BTreeMap::from([("both", "^2"), ("peer", "^4")]));
+        let release = serde_json::from_value::<RawRelease>(metadata.clone())?
+            .into_release()
+            .ok_or("missing release")?;
+        let expected = path
+            .into_iter()
+            .map(|(name, range)| Ok((name.parse()?, range.parse())))
+            .collect::<Result<Dependencies, ParseError>>()?;
+        assert_eq!(release.dependencies, expected);
+        Ok(())
+    }
 
     #[test]
     fn a_packument_keeps_runtime_and_peer_dependencies_but_not_optional_ones() -> TestResult {

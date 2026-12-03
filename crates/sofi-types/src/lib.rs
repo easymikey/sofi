@@ -11,6 +11,7 @@ pub mod codegen;
 pub mod diff;
 pub mod element;
 mod error;
+pub mod exports;
 pub mod integrity;
 pub mod lint;
 pub mod package_json;

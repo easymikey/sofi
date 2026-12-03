@@ -425,12 +425,9 @@ fn dependencies(
     json: &serde_json::Value,
     project: &ProjectConfig,
 ) -> Vec<Result<Release, Problem>> {
-    ["dependencies", "peerDependencies"]
-        .iter()
-        .filter_map(|field| json.get(field)?.as_object())
-        .flatten()
-        .filter(|(_, range)| range.is_string())
-        .map(|(name, _)| pinned(name, project))
+    crate::registry::required_dependencies(json)
+        .into_keys()
+        .map(|name| pinned(name, project))
         .collect()
 }
 

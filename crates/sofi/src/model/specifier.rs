@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::{Element, Module, ModuleSpecifier};
-use crate::packages::exports::{BROWSER, reverse_export};
+use sofi_types::exports::{BROWSER, reverse_export};
 
 /// `elements` with each module path turned into an import specifier: the
 /// package `name`, the `customElements` directory and the module path, mapped

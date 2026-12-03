@@ -115,6 +115,53 @@ mod tests {
         assert_eq!(body(by_config.path()), body(by_flag.path()));
     }
 
+    fn served(root: &Path, imports: &serde_json::Value, key: &str) -> TestResult<String> {
+        let url =
+            imports.get(key).and_then(serde_json::Value::as_str).ok_or("missing specifier")?;
+        Ok(std::fs::read_to_string(root.join(url.strip_prefix('/').ok_or("expected site path")?))?)
+    }
+
+    #[test]
+    fn generated_imports_resolve_to_the_vendored_entry_and_wildcard_export() {
+        let config = format!(
+            "[dependencies]\n\"@sofi-fixtures/ui-kit\" = {{ path = {:?}, output = \"src/ui.rs\" }}\n{}",
+            ui_kit().display(),
+            lit_pin().unwrap()
+        );
+        let project = project(&config).unwrap();
+        let dir = project.path();
+        let package = cache_lit(dir).unwrap();
+        std::fs::create_dir(package.join("dist")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"lit","exports":{".":"./entry","./*":"./dist/*.js"}}"#,
+        )
+        .unwrap();
+        std::fs::write(package.join("entry"), "export default 1").unwrap();
+        std::fs::write(package.join("dist/button.js"), "export default 2").unwrap();
+        let gen_output = gen_in(dir, &[]).unwrap();
+        assert!(gen_output.status.success(), "{}", stderr(&gen_output));
+        let copy = vendor(dir, "vendor").unwrap();
+        assert!(copy.status.success(), "{}", stderr(&copy));
+        let generated = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
+        let line = generated
+            .lines()
+            .find(|line| line.starts_with("pub const IMPORT_MAP"))
+            .ok_or("missing import map")
+            .unwrap();
+        let literal = line
+            .split_once(" = ")
+            .ok_or("missing import map literal")
+            .unwrap()
+            .1
+            .trim_end_matches(';');
+        let json = serde_json::from_str::<String>(literal).unwrap();
+        let map: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let imports = map.get("imports").ok_or("missing imports").unwrap();
+        assert_eq!(served(dir, imports, "lit").unwrap(), "export default 1");
+        assert_eq!(served(dir, imports, "lit/button").unwrap(), "export default 2");
+    }
+
     #[rstest]
     #[case::library_dependency_without_a_pin(
         "[dependencies]\n\"@sofi-fixtures/ui-kit\" = {{ path = {lib:?}, output = \"src/ui.rs\" }}\n",

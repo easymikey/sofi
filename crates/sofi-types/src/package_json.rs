@@ -150,6 +150,12 @@ pub fn is_runtime_file(file: &Path) -> bool {
         .is_some_and(|ext| RUNTIME_EXTENSIONS.contains(&ext))
 }
 
+/// Whether the declared browser entry is shipped as a runtime file, including extensionless entries.
+#[must_use]
+pub fn is_browser_entry(file: &Path, entry: &str) -> bool {
+    file == Path::new(entry) && (file.extension().is_none() || is_runtime_file(file))
+}
+
 /// Whether the package has no runtime files apart from its root `package.json`.
 /// For example, a package that contains only declaration files needs no import map entry.
 ///

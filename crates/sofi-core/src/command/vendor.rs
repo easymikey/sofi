@@ -13,7 +13,7 @@ use crate::{
     exchange::{CacheKeys, InCache},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
-    package_json::{is_runtime_file, lacks_runtime_files},
+    package_json::{is_browser_entry, is_runtime_file, lacks_runtime_files},
     package_name::{PackageId, PackageName},
     plan::{
         Plan, Project,
@@ -259,21 +259,8 @@ fn dependencies(
     bundles: &Bundles,
 ) -> Result<BTreeSet<PackageName>, Error> {
     let json = parse_package_json(&package.metadata)?;
-    let optional = |name: &str| {
-        package.cached
-            && (json.get("optionalDependencies").is_some_and(|deps| deps.get(name).is_some())
-                || json
-                    .get("peerDependenciesMeta")
-                    .and_then(|meta| meta.get(name))
-                    .and_then(|meta| meta.get("optional"))
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true))
-    };
-    let dependencies: BTreeSet<_> = ["dependencies", "peerDependencies"]
-        .into_iter()
-        .filter_map(|field| json.get(field)?.as_object())
-        .flat_map(serde_json::Map::keys)
-        .filter(|name| !optional(name))
+    let dependencies: BTreeSet<_> = crate::registry::required_dependencies(&json)
+        .into_keys()
         .filter_map(|name| name.parse::<PackageName>().ok())
         .collect();
     if let Some(bundle) = dependencies.iter().find(|name| bundles.files.contains_key(*name)) {
@@ -474,7 +461,12 @@ fn group(
     {
         return Err(Error::NoAsset { name: name.clone(), path: asset.as_path().to_owned() });
     }
+    let entry = parse_package_json(&package.metadata)
+        .ok()
+        .map(|json| sofi_types::exports::browser_entry(&json));
+    let is_entry = |file: &Path| entry.as_ref().is_some_and(|entry| is_browser_entry(file, entry));
     if package.cached
+        && !files.iter().any(|file| is_entry(file))
         && listed.is_empty()
         && lacks_runtime_files(files.iter().map(PathBuf::as_path))
     {
@@ -483,7 +475,9 @@ fn group(
     let pairs = files
         .iter()
         .filter(|file| {
-            is_runtime_file(file) || listed.iter().any(|a| file.starts_with(a.as_path()))
+            is_runtime_file(file)
+                || is_entry(file)
+                || listed.iter().any(|a| file.starts_with(a.as_path()))
         })
         .map(|p| pair(p))
         .collect();

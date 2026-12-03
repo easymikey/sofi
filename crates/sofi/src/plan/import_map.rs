@@ -2,26 +2,23 @@
 //! packages they import, without a bundler.
 
 use std::{
-    cell::LazyCell,
     collections::{BTreeMap, BTreeSet},
     fmt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     str::FromStr,
 };
 
 use serde_json::Value;
 
 use sofi_types::{
-    package_json::{is_runtime_file, lacks_runtime_files},
+    exports::{BROWSER, browser_entry, browser_export_keys, export_target},
+    package_json::{is_browser_entry, is_runtime_file, lacks_runtime_files},
     package_name::PackageName,
     pin::{Pin, Pins},
     range::Version,
 };
 
-use crate::{
-    Error,
-    packages::exports::{BROWSER, export_target},
-};
+use crate::Error;
 
 /// Where the packages of the import map are served from: each package at
 /// `{base}/{name}@{version}/`, where `sofi vendor` puts it.
@@ -74,14 +71,14 @@ impl FromStr for ImportBase {
     type Err = ImportBaseProblem;
 
     fn from_str(text: &str) -> Result<Self, ImportBaseProblem> {
-        let host = |rest: &str| rest.split('/').next().is_some_and(|host| !host.is_empty());
         let kept = text.trim_end_matches('/');
         let url = text
             .strip_prefix("https://")
             .or_else(|| text.strip_prefix("http://"))
-            .is_some_and(host);
+            .is_some_and(|rest| !rest.starts_with('/'))
+            && url::Url::parse(text).is_ok();
         let path = text.starts_with('/') && !text.starts_with("//");
-        match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#".contains(*c)) {
+        match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#\\".contains(*c)) {
             _ if text.is_empty() => Err(ImportBaseProblem::Empty),
             Some(c) => Err(ImportBaseProblem::Character(c)),
             None if path && kept.is_empty() => Err(ImportBaseProblem::Root),
@@ -192,52 +189,54 @@ fn package_entries(
     version: &Version,
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
     let package_url = base.package(name.as_str(), &version.to_string());
-    let shipped = package.as_ref().map(|package| package.files.as_slice());
-    let entries = match shipped {
-        Some(files) if lacks_runtime_files(files.iter().map(PathBuf::as_path)) => Vec::new(),
-        _ => package
-            .as_ref()
-            .map(|package| entry(&package.json))
-            .filter(|target| listed_in(shipped, target))
-            .map(|target| (name.to_string(), format!("{package_url}/{target}")))
+    let prefix = (format!("{name}/"), format!("{package_url}/"));
+    let Some(package) = package else { return (None, vec![prefix]) };
+    let entry = browser_entry(&package.json);
+    let has_entry =
+        safe_url_path(&entry) && package.files.iter().any(|file| is_browser_entry(file, &entry));
+    let entries = if !has_entry && lacks_runtime_files(package.files.iter().map(PathBuf::as_path)) {
+        Vec::new()
+    } else {
+        has_entry
+            .then(|| (name.to_string(), format!("{package_url}/{entry}")))
             .into_iter()
-            .chain(
-                package.iter().flat_map(|package| dependency_exports(name, &package_url, package)),
-            )
-            .chain([(format!("{name}/"), format!("{package_url}/"))])
-            .collect(),
+            .chain(dependency_exports(name, &package_url, &package))
+            .chain([prefix])
+            .collect()
     };
-    (package.map(|package| package.package_json), entries)
+    (Some(package.package_json), entries)
 }
 
-/// Whether `target` is one of the `shipped` files; a package that was not read
-/// has none listed, and its entry is trusted.
-fn listed_in(shipped: Option<&[PathBuf]>, target: &str) -> bool {
-    shipped.is_none_or(|files| files.iter().any(|file| file == Path::new(target)))
-}
-
-/// The exact dependency subpaths that resolve to files the vendor command serves.
-fn dependency_exports<'a>(
-    name: &'a PackageName,
-    package_url: &'a str,
-    package: &'a CachedPackage,
-) -> impl Iterator<Item = (String, String)> + 'a {
-    let exports = package.json.get("exports");
-    let shipped =
-        LazyCell::new(move || package.files.iter().map(PathBuf::as_path).collect::<BTreeSet<_>>());
-    exports.and_then(Value::as_object).into_iter().flat_map(serde_json::Map::keys).filter_map(
-        move |key| {
-            let subpath = key.strip_prefix("./")?;
-            let exact = !subpath.is_empty() && !subpath.ends_with('/') && !subpath.contains('*');
-            let target = export_target(exports.filter(|_| exact)?, key, BROWSER)?;
-            let file = target.strip_prefix("./").filter(|file| *file != subpath)?;
-            let url_path = file.split('/').all(|segment| !segment.is_empty())
-                && !file.contains(['\\', '?', '#', '%'])
-                && !file.contains(char::is_control);
-            (url_path && is_runtime_file(Path::new(file)) && shipped.contains(Path::new(file)))
+/// Concrete subpaths, including wildcard exports, that resolve to shipped browser files.
+fn dependency_exports(
+    name: &PackageName,
+    package_url: &str,
+    package: &CachedPackage,
+) -> Vec<(String, String)> {
+    let Some(exports) = package.json.get("exports") else { return Vec::new() };
+    let files: BTreeSet<_> = package
+        .files
+        .iter()
+        .filter(|file| is_runtime_file(file))
+        .filter_map(|file| file.to_str().map(|text| text.replace(std::path::MAIN_SEPARATOR, "/")))
+        .filter(|file| safe_url_path(file))
+        .collect();
+    browser_export_keys(exports, &files)
+        .into_iter()
+        .filter_map(|key| {
+            let subpath = key.strip_prefix("./").filter(|subpath| safe_url_path(subpath))?;
+            let target = export_target(exports, &key, BROWSER)?;
+            let file = target.strip_prefix("./")?;
+            (file != subpath && files.contains(file))
                 .then(|| (format!("{name}/{subpath}"), format!("{package_url}/{file}")))
-        },
-    )
+        })
+        .collect()
+}
+
+fn safe_url_path(path: &str) -> bool {
+    path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+        && !path.contains(['\\', '?', '#', '%', '*'])
+        && !path.contains(char::is_control)
 }
 
 /// The entries of the library `name` at `version`: each of `specifiers`
@@ -256,7 +255,7 @@ fn library_entries<'a>(
             let subpath = s.strip_prefix(name).filter(|rest| rest.starts_with('/'))?;
             Some((s.to_owned(), file(subpath)))
         })
-        .chain([(name.to_owned(), url(&entry(package_json)))])
+        .chain([(name.to_owned(), url(&browser_entry(package_json)))])
         .collect()
 }
 
@@ -267,27 +266,11 @@ fn export_file(subpath: &str, package_json: &Value) -> String {
     exports.and_then(|exports| export_target(exports, &subpath, BROWSER)).unwrap_or(subpath)
 }
 
-/// The file of the package that its bare name loads in a browser: `exports`
-/// for `.`, else `module`, `main`, `index.js`.
-fn entry(package_json: &Value) -> String {
-    package_json
-        .get("exports")
-        .and_then(|exports| export_target(exports, ".", BROWSER))
-        .or_else(|| {
-            ["module", "main"]
-                .iter()
-                .find_map(|field| package_json.get(*field)?.as_str())
-                .filter(|file| !file.is_empty())
-                .map(str::to_owned)
-        })
-        .map(|file| file.trim_start_matches("./").to_owned())
-        .unwrap_or_else(|| "index.js".to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
     use serde_json::json;
+    use std::path::Path;
 
     use super::*;
 
@@ -436,6 +419,48 @@ mod tests {
     }
 
     #[test]
+    fn wildcard_exports_map_shipped_files_through_the_most_specific_export() {
+        let json = json!({"exports": {
+            ".": "./entry",
+            "./*": {"import": "./dist/*.js"},
+            "./alias/*": "./dist/*.js",
+            "./pair/*": "./paired/*/index-*.js",
+            "./hidden": null,
+            "./alt": "./missing.js"
+        }});
+        let package = cached_package((
+            "kit",
+            json,
+            &[
+                "entry",
+                "dist/button.js",
+                "dist/hidden.js",
+                "dist/alt.js",
+                "paired/card/index-card.js",
+            ],
+        ));
+        let (_, entries) = package_entries(
+            &ImportBase::default(),
+            Some(package),
+            &"kit".parse().unwrap(),
+            &"1.0.0".parse().unwrap(),
+        );
+        let mapped: BTreeMap<_, _> = entries.into_iter().collect();
+        assert_eq!(mapped.get("kit").map(String::as_str), Some("/vendor/kit@1.0.0/entry"));
+        assert_eq!(mapped.get("kit/button"), mapped.get("kit/alias/button"));
+        assert_eq!(
+            mapped.get("kit/button").map(String::as_str),
+            Some("/vendor/kit@1.0.0/dist/button.js")
+        );
+        assert_eq!(
+            mapped.get("kit/pair/card").map(String::as_str),
+            Some("/vendor/kit@1.0.0/paired/card/index-card.js")
+        );
+        assert!(!mapped.contains_key("kit/hidden"));
+        assert!(!mapped.contains_key("kit/alt"));
+    }
+
+    #[test]
     fn a_package_without_javascript_gets_no_entry() {
         let pins = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
         let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
@@ -513,6 +538,9 @@ mod tests {
     #[case::protocol_relative("//cdn/x", Err(ImportBaseProblem::Neither("//cdn/x".to_owned())))]
     #[case::other_scheme("ftp://x", Err(ImportBaseProblem::Neither("ftp://x".to_owned())))]
     #[case::no_host("https://", Err(ImportBaseProblem::Neither("https://".to_owned())))]
+    #[case::invalid_port("https://cdn.example:invalid/vendor", Err(ImportBaseProblem::Neither("https://cdn.example:invalid/vendor".to_owned())))]
+    #[case::invalid_host("https://[broken/vendor", Err(ImportBaseProblem::Neither("https://[broken/vendor".to_owned())))]
+    #[case::backslash("/\\cdn", Err(ImportBaseProblem::Character('\\')))]
     #[case::root("/", Err(ImportBaseProblem::Root))]
     #[case::space("/a b", Err(ImportBaseProblem::Character(' ')))]
     #[case::query("/a?x", Err(ImportBaseProblem::Character('?')))]

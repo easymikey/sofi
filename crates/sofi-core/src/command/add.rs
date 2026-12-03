@@ -436,11 +436,8 @@ pub(super) fn manifest_library_name<'a>(
 /// What the library in `dir` depends on at run time, asked by the library.
 fn roots_of(dir: &str, package: &serde_json::Value) -> Result<Requirements, resolve::Error> {
     let by = Requester::Library { path: PathBuf::from(dir) };
-    ["dependencies", "peerDependencies"]
-        .iter()
-        .filter_map(|field| package.get(field)?.as_object())
-        .flatten()
-        .filter_map(|(name, range)| Some((name.as_str(), range.as_str()?)))
+    crate::registry::required_dependencies(package)
+        .into_iter()
         .map(|(name, range)| {
             let wrong = |source| resolve::Error::Dependency {
                 by: by.clone(),

@@ -11,6 +11,7 @@ use std::{
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
 use sofi::{Cache, PackageDir};
 use sofi_core::{
+    advisory::Advisory,
     elements::{
         self, FileFinding, Kept, LintRequest, Manifest, ManifestComparison, ManifestDiff, Selection,
     },
@@ -220,6 +221,10 @@ fn resolve_tarball_url(package: &fetch::Package) -> Result<TarballUrl, fetch::Er
             },
         )
     })?;
+    if packument.shasum_only.contains(&package.id.version) {
+        let cause = sofi_core::registry::LegacyShasum(package.id.clone());
+        return Err(download_error(package, cause.into()));
+    }
     packument.releases.get(&package.id.version).map(|release| release.tarball.clone()).ok_or_else(
         || {
             download_error(
@@ -282,6 +287,7 @@ fn registry_request<B>(
     let config = request
         .config()
         .http_status_as_error(false)
+        .save_redirect_history(true)
         .https_only(https_only)
         .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(timeout_seconds)));
@@ -297,6 +303,45 @@ fn allows_unverified_https(uri: &ureq::http::Uri, registry: &Registry) -> bool {
         })
 }
 
+/// Reports only the final host. Signed URLs and credentials must stay out of diagnostics.
+fn access_denied(
+    response: &ureq::http::Response<ureq::Body>,
+    name: &PackageName,
+    registry: &Registry,
+) -> RegistryError {
+    use ureq::ResponseExt as _;
+
+    let uri = response.get_uri();
+    let authority = uri
+        .authority()
+        .and_then(|authority| authority.as_str().rsplit('@').next())
+        .unwrap_or_default();
+    let status = response.status().as_u16();
+    let help = if response.get_redirect_history().is_some_and(|history| history.len() > 1) {
+        "no token was forwarded after the redirect; check access to the redirect destination"
+            .to_owned()
+    } else if registry.tokens.for_url(&uri.to_string()).is_some() {
+        match status {
+            401 => "a token was sent; check whether it is valid for this endpoint",
+            _ => "a token was sent; check whether it has read access to this package",
+        }
+        .to_owned()
+    } else if uri.to_string().starts_with(&format!("{}/", registry.url.as_str())) {
+        format!(
+            "no token was sent; for private packages add {}:_authToken=${{NPM_TOKEN}} to .npmrc",
+            registry.url.token_key()
+        )
+    } else {
+        "no token was sent; check the .npmrc token scope for this download endpoint".to_owned()
+    };
+    RegistryError::Unauthorized {
+        name: name.clone(),
+        authority: authority.into(),
+        status,
+        help: help.into_boxed_str(),
+    }
+}
+
 /// The body of a successful answer; a missing `name` is `not_found`, which the
 /// three requests word each their own way.
 fn response_body(
@@ -308,9 +353,7 @@ fn response_body(
     let response = sent.map_err(|error| request_error(name, registry, &error))?;
     match response.status().as_u16() {
         200..=299 => Ok(response.into_body()),
-        401 | 403 => {
-            Err(RegistryError::Unauthorized { name: name.clone(), registry: registry.url.clone() })
-        }
+        401 | 403 => Err(access_denied(&response, name, registry)),
         404 => Err(not_found),
         _ => Err(no_answer(name, registry, ErrorKind::Other)),
     }
@@ -588,9 +631,11 @@ pub(crate) fn packument_text(
         .map_err(|error| no_answer(name, registry, kind_of(&error)))
 }
 
-/// What the registry warns of `name` at `version`, an advisory per line
-/// as `id title`: npm's bulk advisory endpoint, asked for this release alone.
-pub(crate) fn advisory_text(id: &PackageId, registry: &Registry) -> Result<String, RegistryError> {
+/// Fetches the npm bulk advisories for one release.
+pub(crate) fn advisories(
+    id: &PackageId,
+    registry: &Registry,
+) -> Result<Vec<Advisory>, RegistryError> {
     let PackageId { name, version } = id;
     let request_body = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
     let url = format!("{}/-/npm/v1/security/advisories/bulk", registry.url.as_str());
@@ -604,25 +649,32 @@ pub(crate) fn advisory_text(id: &PackageId, registry: &Registry) -> Result<Strin
         .and_then(|body| {
             serde_json::from_str(&body)
                 .ok()
-                .and_then(|answer| advisory_lines(name.as_str(), &answer))
+                .and_then(|answer| parse_advisories(id, &answer))
                 .ok_or_else(|| no_answer(name, registry, ErrorKind::InvalidData))
         })
 }
 
-/// The advisories of `name` in npm's answer, a line `id title` each: the id is the
-/// last segment of the advisory's URL, the title has its whitespace squeezed to one line.
-fn advisory_lines(name: &str, answer: &serde_json::Value) -> Option<String> {
-    let line = |advisory: &serde_json::Value| {
-        let id = advisory.get("url")?.as_str()?.rsplit('/').next()?;
-        let title = advisory.get("title")?.as_str()?.split_whitespace().collect::<Vec<_>>();
-        (!id.is_empty() && !id.contains(char::is_whitespace) && !title.is_empty())
-            .then(|| format!("{id} {}", title.join(" ")))
-    };
+fn advisory_record(release: &PackageId, advisory: &serde_json::Value) -> Option<Advisory> {
+    let id = advisory.get("url")?.as_str()?.rsplit('/').next()?;
+    let title = advisory.get("title")?.as_str()?.split_whitespace().collect::<Vec<_>>();
+    (!id.is_empty() && !id.contains(char::is_whitespace) && !title.is_empty()).then(|| Advisory {
+        package: release.clone(),
+        id: id.to_owned(),
+        title: title.join(" "),
+    })
+}
+
+/// Reads npm's advisory identifiers and normalizes titles for single-line output.
+fn parse_advisories(release: &PackageId, answer: &serde_json::Value) -> Option<Vec<Advisory>> {
     let found = answer.as_object()?.iter().try_fold(None, |found, (package, records)| {
-        let lines = records.as_array()?.iter().map(line).collect::<Option<Vec<_>>>()?;
-        Some((package == name).then_some(lines).or(found))
+        let lines = records
+            .as_array()?
+            .iter()
+            .map(|item| advisory_record(release, item))
+            .collect::<Option<Vec<_>>>()?;
+        Some((package == release.name.as_str()).then_some(lines).or(found))
     })?;
-    Some(found.unwrap_or_default().join("\n"))
+    Some(found.unwrap_or_default())
 }
 
 /// The kind of IO failure `error` is the closest to.
@@ -1267,7 +1319,7 @@ strict-ssl = false"#,
         let package = tiny(&format!(
             "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/api/:_authToken=metadata\n//127.0.0.1:{port}/api/-/npm/v1/security/:_authToken=audit\n"
         ));
-        advisory_text(&package.id, &package.registry).unwrap();
+        advisories(&package.id, &package.registry).unwrap();
         let request = head.recv().unwrap();
         assert!(request.contains("authorization: bearer audit"));
         assert!(!request.contains("bearer metadata"));
@@ -1290,6 +1342,29 @@ strict-ssl = false"#,
         // then the server got the project token
         assert_eq!(bytes, b"ok");
         assert!(head.recv().unwrap().contains("authorization: bearer project"));
+    }
+
+    #[rstest]
+    #[case::direct(false, "a token was sent")]
+    #[case::redirected(true, "no token was forwarded")]
+    fn a_forbidden_tarball_names_the_download_host_and_its_credentials(
+        #[case] redirected: bool,
+        #[case] advice: &str,
+    ) {
+        let denied = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (download, seen) = serve_once(denied.to_owned()).unwrap();
+        let target = format!("http://127.0.0.1:{download}/tiny.tgz?signature=hidden");
+        let registry = if redirected { serve_once(redirect(&target)).unwrap().0 } else { 1 };
+        let package = tiny(&format!(
+            "registry=http://127.0.0.1:{registry}\n//127.0.0.1:{download}/:_authToken=secret\n"
+        ));
+        let origin =
+            if redirected { format!("http://127.0.0.1:{registry}/tiny.tgz") } else { target };
+        let url = TarballUrl::try_from(origin.as_str()).unwrap();
+        let error = download_tarball(&package, &url).unwrap_err();
+        assert_eq!(error.to_string(), format!("127.0.0.1:{download} returned HTTP 403 for tiny"));
+        assert!(matches!(error, RegistryError::Unauthorized { help, .. } if help.contains(advice)));
+        assert_eq!(seen.recv().unwrap().contains("authorization: bearer secret"), !redirected);
     }
 
     #[test]

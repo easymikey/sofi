@@ -341,8 +341,11 @@ fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Respons
             Responses { list: with(responses.list, dir, files), ..responses }
         }
         Request::Advisories { id, registry } => {
-            let text = shell::advisory_text(&id, &registry);
-            Responses { advisories: with(responses.advisories, (id, registry), text), ..responses }
+            let advisories = shell::advisories(&id, &registry);
+            Responses {
+                advisories: with(responses.advisories, (id, registry), advisories),
+                ..responses
+            }
         }
         Request::Fetch { package, tarball_change_policy } => {
             let result = shell::fetch(cache, &package);

@@ -280,11 +280,12 @@ local = {{ path = "local" }}
         let right = registry.add(&["lit"], Some("s3cret")).unwrap();
 
         // then the first two fail naming the registry host, the last one resolves
-        let refusal =
-            format!("the registry {} refused to send lit without a token", registry.host());
+        let refusal = format!("{} returned HTTP 401 for lit", registry.host());
         assert_eq!(without.status.code(), Some(2));
         assert!(stderr(&without).contains(&refusal));
         assert!(stderr(&wrong).contains(&refusal));
+        assert!(stderr(&wrong).contains("a token was sent"));
+        assert!(stderr(&without).contains("no token was sent"));
         assert_eq!(added_pins(&right), ["lit@3.3.1"]);
     }
 
@@ -354,7 +355,7 @@ local = {{ path = "local" }}
         assert_eq!(
             stderr(&output),
             format!(
-                "looking up @acme/ui-kit from {url}\n  × cannot ask the registry\n  ╰─▶   × the registry {host} refused to send @acme/ui-kit without a token\n        help: add the line //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n\n",
+                "looking up @acme/ui-kit from {url}\n  × cannot ask the registry\n  ╰─▶   × {host} returned HTTP 401 for @acme/ui-kit\n        help: no token was sent; for private packages add //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n\n",
                 url = private.url,
                 host = private.host()
             )
