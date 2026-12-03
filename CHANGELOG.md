@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+## [0.1.0] - 2026-12-03
+
 ### Features
 
 - **codegen:** Generate typed HTML, Maud, Leptos, and Dioxus bindings from `custom-elements.json` and `.d.ts` files
@@ -13,4 +15,5 @@
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
 <!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/releases/tag/v0.1.0
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/easymikey/sofi/releases/tag/v0.1.0
