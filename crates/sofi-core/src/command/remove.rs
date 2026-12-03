@@ -1,7 +1,6 @@
 //! `sofi remove`: a dependency out of `sofi.toml`, and the pins nothing needs
 //! any more, without touching the rest of the file.
 
-use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -147,11 +146,9 @@ impl Removal {
         };
         let unused = output.as_deref().and_then(|file| UnusedOutput { path: file }.line(format));
         Report {
-            config_path: Some(path.clone()),
-            files: BTreeMap::from([(path, (doc.text().into_bytes(), None))]),
             lines: lines.into_iter().chain(stdout).chain(unused).collect(),
             stderr,
-            ..Report::default()
+            ..Report::config_edit(path, doc.text())
         }
     }
 }

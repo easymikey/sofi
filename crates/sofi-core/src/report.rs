@@ -93,6 +93,15 @@ pub struct Report {
 }
 
 impl Report {
+    /// One config write for the shell to apply against the document it read.
+    pub(crate) fn config_edit(path: PathBuf, text: String) -> Self {
+        Self {
+            config_path: Some(path.clone()),
+            files: BTreeMap::from([(path, (text.into_bytes(), None))]),
+            ..Self::default()
+        }
+    }
+
     /// The same report with nothing written: each file becomes a line, in
     /// path order, that says it would have been written, in `format` as every
     /// other line.

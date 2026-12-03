@@ -1,7 +1,6 @@
 //! `sofi prune`: the pins no entry of `[dependencies]` needs any more, out of
 //! `[pins]`.
 
-use alloc::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::{
@@ -41,7 +40,7 @@ impl Command for Prune {
             .read() //                                           effect: the package.json of every path library
             .try_map(ProjectRoots::with_library_requirements) // pure:   every requirement the search starts from
             .resolve() //                                        effect: packuments of every entry and library
-            .map(PruneResult::of) //                             pure:   the search -> the pins it still needs
+            .map(prune_pins) //                                  pure:   the search -> the pins it still needs
             .report() //                                         pure:   PruneResult -> Report
     }
 
@@ -72,23 +71,22 @@ impl Prune {
 /// The config text without the pins the search did not pick, and those it dropped.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct PruneResult {
-    path: PathBuf,
-    text: String,
-    dropped: Pins,
+enum PruneResult {
+    Unchanged,
+    Pruned { path: PathBuf, text: String, dropped: Pins },
 }
 
-impl PruneResult {
-    /// A pin stays as it is written when the search still picked its
-    /// package, and goes when it did not; nothing is added or moved.
-    fn of(resolved: Resolved<ProjectRoots<(ConfigDocument, PathBuf)>>) -> Self {
-        let (ProjectRoots { command_data: (doc, path), .. }, resolution) = resolved.into_parts();
-        let resolved_pins = Pins::from(&resolution);
-        let (retained_pins, dropped): (Vec<_>, Vec<_>) =
-            doc.pins().into_iter().partition(|(name, _)| resolved_pins.get(name).is_some());
-        let text = doc.with_pins(&retained_pins.into_iter().collect()).text();
-        Self { path, text, dropped: dropped.into_iter().collect() }
+/// Keep each pin as written when the search still picked its package.
+fn prune_pins(resolved: Resolved<ProjectRoots<(ConfigDocument, PathBuf)>>) -> PruneResult {
+    let (ProjectRoots { command_data: (doc, path), .. }, resolution) = resolved.into_parts();
+    let resolved_pins = Pins::from(&resolution);
+    let (retained_pins, dropped): (Vec<_>, Vec<_>) =
+        doc.pins().into_iter().partition(|(name, _)| resolved_pins.get(name).is_some());
+    if dropped.is_empty() {
+        return PruneResult::Unchanged;
     }
+    let text = doc.with_pins(&retained_pins.into_iter().collect()).text();
+    PruneResult::Pruned { path, text, dropped: dropped.into_iter().collect() }
 }
 
 /// A result line of `--format json`.
@@ -139,20 +137,19 @@ pub(super) fn pruned_line(format: Format, (name, pin): (&PackageName, &Pin)) -> 
 
 impl IntoReport for PruneResult {
     fn report(self, format: Format) -> Report {
-        let dropped: Vec<String> =
-            self.dropped.iter().map(|pin| pruned_line(format, pin)).collect();
-        let config_path = (!dropped.is_empty()).then(|| self.path.clone());
-        let files = BTreeMap::from([(self.path, (self.text.into_bytes(), None))])
-            .into_iter()
-            .filter(|_| !dropped.is_empty())
-            .collect();
-        let pruned_lines = Some(dropped).filter(|dropped| !dropped.is_empty());
-        let nothing = || match format {
-            Format::Text => "nothing to prune".to_owned(),
-            Format::Json => Line::NothingToPrune.json(),
-        };
-        let lines = pruned_lines.unwrap_or_else(|| vec![nothing()]);
-        Report { files, config_path, lines, ..Report::default() }
+        match self {
+            Self::Unchanged => Report {
+                lines: vec![match format {
+                    Format::Text => "nothing to prune".to_owned(),
+                    Format::Json => Line::NothingToPrune.json(),
+                }],
+                ..Report::default()
+            },
+            Self::Pruned { path, text, dropped } => Report {
+                lines: dropped.iter().map(|pin| pruned_line(format, pin)).collect(),
+                ..Report::config_edit(path, text)
+            },
+        }
     }
 }
 

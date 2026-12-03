@@ -1,6 +1,5 @@
 //! `sofi registry`: offline edits to the selected Sofi configuration.
 
-use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -189,9 +188,5 @@ fn plan_registry_edit<C: Paths>(
     let document = ConfigDocument::parse(&path, &original).map_err(config_file_error)?;
     let text = edit(document, &flags).map_err(config_file_error)?.text();
     read_file(&path, &text).map_err(|problems| error::Error::Config { problems })?;
-    Ok(Report {
-        config_path: Some(path.clone()),
-        files: BTreeMap::from([(path, (text.into_bytes(), None))]),
-        ..Report::default()
-    })
+    Ok(Report::config_edit(path, text))
 }
