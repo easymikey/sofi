@@ -45,10 +45,5 @@ jobs:
       - run: just test-all
       - run: just doc
       - run: just deps
-      - name: check edition 2024 consumer
-        run: |
-          sed -i 's/^edition = "2021"$/edition = "2024"/' tests/compile/Cargo.toml
-          grep -Fx 'edition = "2024"' tests/compile/Cargo.toml
-          cargo clippy -p sofi-compile-tests --all-targets --all-features --locked -- -D warnings
-          cargo bin cargo-nextest run -p sofi-compile-tests --lib --all-features --locked
-          git checkout -- tests/compile/Cargo.toml
+      - name: prune disposable artifacts before caching
+        run: rm -rf target/doc target/tests/trybuild

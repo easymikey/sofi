@@ -23,7 +23,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: cargo-deny@0.20.2,cargo-hack@0.6.46
+          tool: cargo-deny@0.20.2,cargo-hack@0.6.46,cargo-nextest@0.9.151
       - run: cargo deny --config .config/deny.toml check advisories
       - run: cargo hack check --rust-version --workspace --all-features --locked
       - run: cargo hack check --each-feature --no-dev-deps --locked
+      - name: check edition 2024 consumer
+        run: |
+          sed -i 's/^edition = "2021"$/edition = "2024"/' tests/compile/Cargo.toml
+          grep -Fx 'edition = "2024"' tests/compile/Cargo.toml
+          cargo clippy -p sofi-compile-tests --all-targets --all-features --locked -- -D warnings
+          cargo nextest run -p sofi-compile-tests --lib --all-features --locked
+          git checkout -- tests/compile/Cargo.toml

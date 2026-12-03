@@ -205,3 +205,6 @@ cargo-hack = { version = "0.6.46", locked = true }
 cargo-release = { version = "1.1.7", locked = true }
 committed = { version = "1.1.12", locked = true }
 cargo-sort = { version = "2.1.4", locked = true }
+
+[profile.dev.build-override]
+opt-level = 2
