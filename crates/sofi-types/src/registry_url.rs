@@ -164,6 +164,22 @@ impl RegistryUrl {
         self.0.authority()
     }
 
+    /// The registry base path without a trailing slash.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{range::ParseError, registry_url::RegistryUrl};
+    /// # fn main() -> Result<(), ParseError> {
+    /// assert_eq!(RegistryUrl::try_from("https://npm.acme.dev/npm/")?.path(), "/npm");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn path(&self) -> &str {
+        self.0.path().trim_end_matches('/')
+    }
+
     /// The `//host/path/` key under which `.npmrc` keeps the token.
     ///
     /// # Examples

@@ -366,7 +366,7 @@ mod tests {
     }
 
     fn registry() -> Registry {
-        Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() }
+        Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default())
     }
 
     fn lit(version: &str, integrity: &str) -> Result<Package, Box<dyn core::error::Error>> {

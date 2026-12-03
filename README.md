@@ -19,12 +19,12 @@ sofi generates typed Rust bindings from a Custom Elements Manifest (`custom-elem
 
 - 🧩 **Typed web components.** Generate bindings for HTML, Maud, Leptos, or Dioxus.
 - 🔄 **Automatic regeneration.** Regenerate bindings from `build.rs` when the manifest changes.
-- 📦 **Local JavaScript.** Pin packages from public or private registries, or use a local folder. Vendor the JavaScript and load it with the generated import map.
+- 📦 **Local JavaScript.** Pin packages from [multiple npm registries](docs/guides/packages.md#configure-npm-registries) or use a local folder. Vendor the JavaScript and load it with the generated import map.
 - 🔍 **Markup and upgrade checks.** Lint HTML and Maud against the manifest and preview changes before updating a library.
 
 ## Quick start
 
-Install the CLI and generate Maud bindings from a manifest:
+Install the CLI with Rust 1.100 or later and generate Maud bindings from a manifest:
 
 ```sh
 cargo install sofi-cli

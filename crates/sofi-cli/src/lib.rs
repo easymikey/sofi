@@ -52,6 +52,7 @@ pub fn command() -> ExitCode {
             None => man_page(args.command.as_deref()),
         }),
         Subcommand::Add(_)
+        | Subcommand::Registry(_)
         | Subcommand::Diff(_)
         | Subcommand::Fetch(_)
         | Subcommand::Init(_)
@@ -239,6 +240,7 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
         Subcommand::Vendor(vendor) => vendor.cache.as_ref(),
         Subcommand::Diff(_)
         | Subcommand::Lint(_)
+        | Subcommand::Registry(_)
         | Subcommand::Remove(_)
         | Subcommand::Why(_)
         | Subcommand::Outdated(_)

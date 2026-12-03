@@ -233,8 +233,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     }
 
     fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry =
-            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [("kit", KIT), ("icons", ICONS), ("lit", LIT)]
             .into_iter()

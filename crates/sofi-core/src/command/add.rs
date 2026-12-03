@@ -265,10 +265,12 @@ enum RegistryRoute {
 
 impl RegistryRoute {
     /// `config` with the scope sent to its registry, when `--registry` said so.
-    fn apply_to(&self, config: Config) -> Config {
+    fn apply_to(&self, config: Config) -> Result<Config, config::Error> {
         match self {
-            Self::Keep => config,
-            Self::Set { scope, registry } => config.scoped(scope, registry.clone()),
+            Self::Keep => Ok(config),
+            Self::Set { scope, registry } => config
+                .check_scope_route(scope, registry)
+                .map(|()| config.scoped(scope, registry.clone())),
         }
     }
 
@@ -528,7 +530,17 @@ impl AddInputs {
             .map_err(config_file_error)?
             .unwrap_or_else(|| doc.clone());
         let libraries = PathLibraries::from_config(&remaining_doc)?;
-        let routed_config = route.apply_to(config_of(&path, &remaining_doc, registries)?);
+        let remaining = config_of(&path, &remaining_doc, registries)?;
+        let retained = match &entry {
+            NewDependency::Registry { .. } => doc.registry_of(&key).map_err(config_file_error)?,
+            NewDependency::Path { .. } => None,
+        };
+        let routed_config = match retained {
+            Some(url) => remaining.with_toml_route(&key, url),
+            None => Ok(remaining),
+        }
+        .and_then(|routed| route.apply_to(routed))
+        .map_err(config_file_error)?;
         Ok(Self {
             config: routed_config,
             path,
@@ -892,8 +904,7 @@ mod tests {
     /// The answers of an empty project whose registry has `lit` 3.0.0, which
     /// the cache unpacked as `kind`.
     fn responses(kind: PackageKind) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry =
-            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let name = "lit".parse::<PackageName>()?;
         let package = Package {
             id: PackageId { name: name.clone(), version: Version::parse("3.0.0")? },

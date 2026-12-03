@@ -12,6 +12,17 @@ use crate::{
     registry_url::RegistryUrl,
 };
 
+/// Why the HTTP client rejected a registry certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CertificateError {
+    /// The issuer is not trusted.
+    #[error("certificate has an unknown issuer")]
+    UnknownIssuer,
+    /// The certificate did not pass verification.
+    #[error("certificate was rejected")]
+    Rejected,
+}
+
 /// Why a registry did not hand something over.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum RegistryError {
@@ -26,6 +37,19 @@ pub enum RegistryError {
         /// What the world said.
         #[source]
         cause: Cause,
+    },
+    /// A TLS certificate could not be verified.
+    #[error("TLS {reason} while fetching {name} via {}", registry.authority())]
+    #[diagnostic(help(
+        "check the certificate chain; for a corporate registry, check your organization's CA in the system certificate store"
+    ))]
+    Certificate {
+        /// The package asked for.
+        name: PackageName,
+        /// The registry asked.
+        registry: RegistryUrl,
+        /// Why the certificate could not be verified.
+        reason: CertificateError,
     },
     /// The registry has no package of that name.
     #[error("package {name} was not found on {}", registry.authority())]

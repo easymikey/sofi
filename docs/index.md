@@ -4,7 +4,7 @@
 
 ## Guides
 
-- [Packages and vendoring](guides/packages.md) — Registry pins, local folders, private `.npmrc`, bundles, and updates.
+- [Packages and vendoring](guides/packages.md) — Registry routes, credentials, corporate certificates, local folders, and bundles.
 - [Backends and build.rs](guides/backends.md) — HTML, Maud, Leptos, Dioxus, SSR vs client, `build.rs`, and lints.
 - [Runnable examples](../examples/) — Full projects including [Maud + htmx](../examples/lit-htmx/README.md).
 

@@ -10,6 +10,7 @@ pub(crate) mod lint;
 pub(crate) mod outdated;
 pub(crate) mod pins;
 pub(crate) mod prune;
+pub(crate) mod registry;
 pub(crate) mod remove;
 pub(crate) mod update;
 pub(crate) mod vendor;

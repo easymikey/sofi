@@ -17,6 +17,7 @@ pub use crate::command::{
     outdated::Outdated,
     pins::Pins,
     prune::Prune,
+    registry::{RegistryAdd, RegistryCommand, RegistryDefault},
     remove::Remove,
     update::Update,
     vendor::Vendor,
@@ -63,9 +64,10 @@ impl TypedValueParser for RegistryValueParser {
         let help = miette::Diagnostic::help(&error)
             .map(|help| help.to_string())
             .unwrap_or_else(|| "provide an absolute registry URL".to_owned());
+        let label = arg.map(ToString::to_string).unwrap_or_else(|| "--registry <URL>".to_owned());
         Err(cmd.clone().error(
             clap::error::ErrorKind::ValueValidation,
-            format!("invalid value for '--registry <URL>': {help}"),
+            format!("invalid value for '{label}': {help}"),
         ))
     }
 }
@@ -148,7 +150,7 @@ Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/error
         long_about = "Put a library in the config file, and optionally write a build script\n\n\
             Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it). The backend is --backend, else html.\n\n\
             The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name>`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other.\n\n\
-            A package of a scope no .npmrc line routes needs --registry, and `sofi add` appends the line to .npmrc; when a token is missing it prints the .npmrc line with ${NPM_TOKEN} and stops. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!(\"OUT_DIR\"), \"/elements.rs\"))` line.\n\n\
+            Registries come from the Sofi config or .npmrc. --registry adds a scope route to .npmrc; when a registry requires a missing token, Sofi prints the .npmrc line to add. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!(\"OUT_DIR\"), \"/elements.rs\"))` line.\n\n\
             Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `import_map()` (maud: `import_map_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.",
         after_help = "Examples:
   $ sofi init @acme/ui-kit --backend maud --output src/ui.rs
@@ -190,7 +192,7 @@ Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/error
         display_order = 4,
         about = "Download the pinned packages into the cache",
         long_about = "Download the pinned packages into the cache\n\n\
-            A library's dependencies are not in a node_modules: `sofi gen` reads their types from this cache, at the versions [pins] holds, for registry and path dependencies alike, and never uses the network. `sofi fetch` fills the cache from the registry .npmrc routes each package to, checks each tarball against the pin's integrity hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`.\n\n\
+            A library's dependencies are not in a node_modules: `sofi gen` reads their types from this cache, at the versions [pins] holds, for registry and path dependencies alike, and never uses the network. `sofi fetch` fills the cache from the registry the Sofi config or .npmrc routes each package to, checks each tarball against the pin's integrity hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`.\n\n\
             With --manifest (no config file) the packages are the `dependencies` and `peerDependencies` of the nearest package.json above the manifest, resolved through the registry like a registry library's; no lockfile of the library is read, so the versions can differ from the ones its author locked.\n\n\
             A package is at <cache>/npm/<algorithm>/<hex>/, named by the integrity of its tarball (sha512 and the digest in lowercase hex). `sofi fetch` unpacks into a sibling directory and renames it into place only after the tarball matched the integrity, so a directory that exists is verified and nothing is stored beside the files. `sofi gen`, `sofi vendor` and a later `sofi fetch` look for the directory of the integrity of the pin; a package that is not there is fetched again or reported as not cached. Directories named <name>@<version> from an older sofi are ignored.",
         after_help = "Examples:
@@ -219,8 +221,8 @@ Exit status: 0 done, 2 error."
         display_order = 1,
         about = "Add a library from an npm registry or a folder",
         long_about = "Add a library from an npm registry or a folder\n\n\
-            `sofi add <name>[@range]` resolves the library and everything it needs from the registries .npmrc routes each package to, with the ranges of the other registry dependencies of sofi.toml and what its path libraries depend on kept satisfied, then fetches the packages into the cache. It writes the entry `\"<name>\" = { version, backend, output }` and replaces [pins] with the exact version and integrity of every package of the tree. A name with no range gets `^<version picked>`; a given range is written as given. The rest of the file, comments and formatting included, is kept, and a missing sofi.toml is created. The default output is src/<package name without its scope>.rs.\n\n\
-            Adding a name that is already in [dependencies] changes only the keys given as flags (and the range, when one is given) and resolves again. --registry appends `@scope:registry=URL` to the .npmrc next to the config file, creating it, unless the line is there; it needs a scoped name, and it never writes a token. A missing .npmrc scope or token is an error that prints the line to add. When the registry serves a pinned version with another integrity than its pin, `sofi add` stops with `the registry changed the tarball of <name> <version>` and writes nothing; --accept-tarball-change pins the new integrity.\n\n\
+            `sofi add <name>[@range]` resolves the library and everything it needs from the registries the Sofi config or .npmrc routes each package to, with the ranges of the other registry dependencies of sofi.toml and what its path libraries depend on kept satisfied, then fetches the packages into the cache. It writes the entry `\"<name>\" = { version, backend, output }` and replaces [pins] with the exact version and integrity of every package of the tree. A name with no range gets `^<version picked>`; a given range is written as given. The rest of the file, comments and formatting included, is kept, and a missing sofi.toml is created. The default output is src/<package name without its scope>.rs.\n\n\
+            Adding a name that is already in [dependencies] changes only the keys given as flags (and the range, when one is given) and resolves again. --registry appends `@scope:registry=URL` to the .npmrc next to the config file, creating it, unless the line is there; it needs a scoped name, and it never writes a token. A scope with a different registry set in the Sofi config rejects --registry. A registry that requires a missing token prints the .npmrc line to add. When the registry serves a pinned version with another integrity than its pin, `sofi add` stops with `the registry changed the tarball of <name> <version>` and writes nothing; --accept-tarball-change pins the new integrity.\n\n\
             `sofi add <dir>`, where the argument starts with `.`, `/` or `~` or names an existing directory beside the config file, adds a path dependency: the key is the `name` of the directory's package.json, which must have a `customElements` field (an error naming the file otherwise, and nothing is written), and the entry is `\"<name>\" = { path = \"<dir as given, relative to the config file>\", backend, output }` with the same defaults and flags. Every root is resolved again so [pins] stays right: the ranges of the registry entries, and the `dependencies` and `peerDependencies` of the package.json of every path library, the new one included (`optionalDependencies` and `devDependencies` are skipped), as Deno resolves a path dependency through the project's pins. The pins of the whole tree are fetched into the cache. The library needs no package-lock.json, and none is read. Two roots that ask incompatible ranges of one package are an error naming both askers, such as `@acme/legacy@1.0.0` and `@sofi-fixtures/ui-kit@1.0.0 (path ../ui-kit)`. --registry with a directory is an error.",
         after_help = "Examples:
   $ sofi add @acme/ui-kit
@@ -234,6 +236,13 @@ With --format json, stdout contains one object per changed pin. The kinds `added
 Exit status: 0 done, 2 error."
     )]
     Add(Add),
+    /// `sofi registry`.
+    #[command(
+        subcommand,
+        display_order = 16,
+        about = "Manage npm registry routes in the Sofi config"
+    )]
+    Registry(RegistryCommand),
     /// `sofi remove`.
     #[command(
         display_order = 2,
@@ -455,6 +464,10 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
     let verbosity = Verbosity::from((quiet, verbose));
     match command {
         Subcommand::Add(add) => Some(run(add, responses, verbosity)),
+        Subcommand::Registry(RegistryCommand::Add(add)) => Some(run(add, responses, verbosity)),
+        Subcommand::Registry(RegistryCommand::Default(default)) => {
+            Some(run(default, responses, verbosity))
+        }
         Subcommand::Remove(remove) => Some(run(remove, responses, verbosity)),
         Subcommand::Update(update) => Some(run(update, responses, verbosity)),
         Subcommand::Why(why) => Some(run(why, responses, verbosity)),

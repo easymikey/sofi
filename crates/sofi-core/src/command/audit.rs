@@ -128,8 +128,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     /// The responses of a project whose only entry is the folder `ui`, which
     /// asks for a `lit` at 3.0.0 with an advisory.
     fn library_responses() -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry =
-            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let packument = serde_json::json!({
             "versions": { "3.0.0": { "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" } } }
         })
@@ -150,8 +149,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn responses(advisories: &str) -> Result<Responses, Box<dyn core::error::Error>> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: CONFIG.as_bytes().to_vec(), mode: None };
-        let registry =
-            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let packument = serde_json::json!({
             "versions": { "1.0.0": { "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" } } }
         })

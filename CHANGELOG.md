@@ -3,6 +3,19 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Breaking
+
+- **core:** Construct a registry with `Registry::new(url, tokens)` instead of a struct literal
+
+### Features
+
+- **cli:** Configure default and scope-specific npm registries in `sofi.toml` or `Cargo.toml`
+- **cli:** Write named npm registry routes with `sofi registry add` and configure certificate verification per registry
+
+### Fixes
+
+- **cli:** Trust operating system certificates when connecting to npm registries
+
 ## [0.1.0] - 2026-12-03
 
 ### Features

@@ -188,7 +188,7 @@ fn a_config_that_is_there_is_read_for_its_roots() {
 fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestResult {
     let routed = file("app/sofi.toml", CONFIG);
     let lit = "lit".parse::<PackageName>()?;
-    let registry = Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
     let before = pending_request(run(ListResolvedPins, &routed, Verbosity::Normal));
     assert_eq!(
         before.map(|(request, _)| request),

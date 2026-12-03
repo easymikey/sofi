@@ -58,8 +58,8 @@ pub trait CacheKeys {
 /// ```
 /// # use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let registry = Registry { url: RegistryUrl::npmjs(), tokens: Default::default() };
-/// let z = Registry { url: RegistryUrl::try_from("https://z.dev")?, tokens: Default::default() };
+/// let registry = Registry::new(RegistryUrl::npmjs(), Default::default());
+/// let z = Registry::new(RegistryUrl::try_from("https://z.dev")?, Default::default());
 /// assert!(registry < z);
 /// # Ok(())
 /// # }
@@ -70,9 +70,33 @@ pub struct Registry {
     pub url: RegistryUrl,
     /// Every token of `.npmrc`: a tarball may sit under another path than the registry.
     pub tokens: Tokens,
+    strict_ssl: bool,
 }
 
 impl Registry {
+    /// A registry that verifies TLS certificates.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
+    /// assert!(Registry::new(RegistryUrl::npmjs(), Default::default()).strict_ssl());
+    /// ```
+    #[must_use]
+    pub const fn new(url: RegistryUrl, tokens: Tokens) -> Self {
+        Self { url, tokens, strict_ssl: true }
+    }
+
+    pub(crate) fn with_strict_ssl(self, strict_ssl: bool) -> Self {
+        Self { strict_ssl, ..self }
+    }
+
+    /// Whether this registry requires TLS certificate verification.
+    #[must_use]
+    pub const fn strict_ssl(&self) -> bool {
+        self.strict_ssl
+    }
+
     /// The token for a request to the registry itself, if `.npmrc` has one.
     #[must_use]
     pub fn token(&self) -> Option<&Bearer> {

@@ -18,7 +18,7 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 use crate::{
     codegen::{Backend, CodegenSettings, Layout, Loader, RenameRule, TagGlob},
     file::{self, File},
-    npmrc::Registries,
+    npmrc::{Registries, Routes},
     package_name::PackageName,
     pin::{Pin, Pins},
     range::{ParseError, Range},
@@ -62,6 +62,7 @@ const DEPENDENCIES: &str = "dependencies";
 const PINS: &str = "pins";
 const VERSION: &str = "version";
 const PATH: &str = "path";
+const REGISTRY: &str = "registry";
 const OUTPUT: &str = "output";
 const BACKEND: &str = "backend";
 const INTEGRITY: &str = "integrity";
@@ -114,6 +115,7 @@ pub struct LibraryGeneration {
 struct RawDependency {
     path: Option<String>,
     version: Option<String>,
+    registry: Option<String>,
     assets: Vec<AssetPath>,
     bundle: Option<AssetPath>,
     output: Option<PathBuf>,
@@ -144,32 +146,34 @@ impl RawDependency {
         .into_iter()
         .find_map(|(key, given)| given.then_some(key))
     }
-}
 
-impl TryFrom<RawDependency> for Dependency {
-    type Error = Error;
-
-    fn try_from(raw: RawDependency) -> Result<Self, Self::Error> {
-        let output_only_key = raw.output_only_key();
-        let source = Source::read(raw.path, raw.version.as_deref())?;
-        match (raw.output, output_only_key) {
-            (Some(output), _) => Ok(Self::WithOutput(LibraryGeneration {
+    fn into_checked_entry(self, name: PackageName) -> Result<CheckedEntry, Error> {
+        let output_only_key = self.output_only_key();
+        let source = Source::read(self.path, self.version.as_deref())?;
+        let dependency = match (self.output, output_only_key) {
+            (Some(output), _) => Dependency::WithOutput(LibraryGeneration {
                 source,
                 settings: CodegenSettings {
                     output,
-                    types: raw.types,
-                    backend: raw.backend.unwrap_or_default(),
-                    layout: raw.layout.unwrap_or_default(),
-                    loader: raw.loader.unwrap_or_default(),
-                    only: raw.only,
-                    except: raw.except,
-                    rename: raw.rename,
-                    strip_prefix: raw.strip_prefix,
+                    types: self.types,
+                    backend: self.backend.unwrap_or_default(),
+                    layout: self.layout.unwrap_or_default(),
+                    loader: self.loader.unwrap_or_default(),
+                    only: self.only,
+                    except: self.except,
+                    rename: self.rename,
+                    strip_prefix: self.strip_prefix,
                 },
-            })),
-            (None, Some(key)) => Err(Error::KeyWithoutOutput { key }),
-            (None, None) => Ok(Self::WithoutOutput(source)),
-        }
+            }),
+            (None, Some(key)) => return Err(Error::KeyWithoutOutput { key }),
+            (None, None) => Dependency::WithoutOutput(source),
+        };
+        let registry = match (self.registry.as_deref(), self.version) {
+            (None, _) => None,
+            (Some(_), None) => return Err(Error::RegistryWithoutScope),
+            (Some(url), Some(_)) => Some(checked_registry(&name, url)?),
+        };
+        Ok(CheckedEntry { name, dependency, assets: self.assets, bundle: self.bundle, registry })
     }
 }
 
@@ -271,6 +275,37 @@ pub enum Error {
     #[error("it has both path and version")]
     #[diagnostic(help("keep path for a library folder or version for an npm package"))]
     TwoSources,
+    /// Only scoped npm dependencies may set a registry.
+    #[error("registry requires a scoped npm package and a version")]
+    RegistryWithoutScope,
+    /// A registry address is not a valid npm registry URL.
+    #[error("registry is not an npm registry URL")]
+    RegistryUrl(#[source] ParseError),
+    /// Two declarations route one scope to different registries.
+    #[error("conflicting registry URLs for {scope}")]
+    #[diagnostic(help("use one registry URL for all packages in {scope}"))]
+    RegistryConflict {
+        /// The npm scope.
+        scope: String,
+    },
+    /// A named registry refers to a value that is not an npm scope.
+    #[error("registry {name} has an invalid npm scope {scope:?}")]
+    #[diagnostic(help("use scopes like @acme, without a package name"))]
+    RegistryScope {
+        /// The registry name in the config.
+        name: String,
+        /// The invalid scope as written.
+        scope: String,
+    },
+    /// Two named declarations disagree about TLS at the same endpoint.
+    #[error("registry {name} has conflicting strict-ssl settings for {}", url.as_str())]
+    #[diagnostic(help("use one strict-ssl setting for each registry URL"))]
+    RegistryTlsConflict {
+        /// The registry name in the config.
+        name: String,
+        /// The validated URL of the registry.
+        url: RegistryUrl,
+    },
     /// `[dependencies]` is a value, so no entry can be written into it.
     #[error("{} of {} is not a table", Section::Dependencies.in_file(path), path.display())]
     DependenciesNotATable {
@@ -294,7 +329,7 @@ pub enum Problem {
     #[error(transparent)]
     #[diagnostic(transparent)]
     File(Error),
-    /// Of one `[dependencies]` entry.
+    /// Of one dependency or named registry entry.
     #[error("{}: the entry {name} cannot be used", path.display())]
     Entry {
         /// The config file.
@@ -312,10 +347,29 @@ pub enum Problem {
 #[derive(Default, serde::Deserialize)]
 #[serde(rename = "WrittenFile", deny_unknown_fields)]
 struct RawConfig {
+    registry: Option<String>,
+    #[serde(default)]
+    registries: BTreeMap<String, RawRegistry>,
     // Absent is told apart from empty, for a clearer error.
     dependencies: Option<BTreeMap<String, DependencyEntry>>,
     #[serde(default)]
     pins: Pins,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawRegistry {
+    url: String,
+    #[serde(default)]
+    scopes: Vec<String>,
+    strict_ssl: Option<bool>,
+}
+
+struct NamedRegistry {
+    name: String,
+    url: RegistryUrl,
+    scopes: Vec<String>,
+    strict_ssl: bool,
 }
 
 /// Where the config is written: a `sofi.toml` of its own, or the
@@ -430,6 +484,7 @@ pub fn select_config_file(sofi_toml: File, cargo_toml: File) -> Result<File, fil
 #[derive(Debug)]
 pub struct ConfigEntries {
     bundles: Bundles,
+    routes: Routes,
     /// The entries by key.
     pub dependencies: BTreeMap<PackageName, Dependency>,
     /// The `assets` of the entries that list some.
@@ -463,39 +518,124 @@ pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, ConfigEntries), Ve
     let raw_config = table::<RawConfig>(path, text).map_err(|source| {
         vec![Problem::File(Error::Toml { path: path.to_path_buf(), source: Box::new(source) })]
     })?;
-    let RawConfig { dependencies, pins } = raw_config.unwrap_or_default();
+    let RawConfig { registry, registries, dependencies, pins } = raw_config.unwrap_or_default();
     let dependencies = dependencies
+        .or_else(|| (registry.is_some() || !registries.is_empty()).then(BTreeMap::new))
         .ok_or_else(|| vec![Problem::File(Error::NoDependencies { path: path.to_path_buf() })])?;
     let entries = together(
         dependencies
             .into_iter()
             .map(|(name, DependencyEntry(raw))| parse_dependency(path, &name, raw)),
     )?;
+    let default = registry
+        .as_deref()
+        .map(RegistryUrl::try_from)
+        .transpose()
+        .map_err(|error| vec![Problem::File(Error::RegistryUrl(error))])?;
+    let named =
+        together(registries.into_iter().map(|(name, raw)| parse_named_registry(name, raw)))?;
+    let routes = Routes {
+        default,
+        scopes: scope_routes(path, &entries, &named)?,
+        strict_ssl: tls_policies_by_url(&named)?,
+    };
     let assets = entries
         .iter()
-        .filter(|(_, _, listed, _)| !listed.is_empty())
-        .map(|(name, _, listed, _)| (name.clone(), listed.clone()))
+        .filter(|entry| !entry.assets.is_empty())
+        .map(|entry| (entry.name.clone(), entry.assets.clone()))
         .collect();
     let bundles = Bundles {
         files: entries
             .iter()
-            .filter_map(|(name, _, _, bundle)| Some((name.clone(), bundle.clone()?)))
+            .filter_map(|entry| {
+                entry.bundle.as_ref().map(|bundle| (entry.name.clone(), bundle.clone()))
+            })
             .collect(),
-        roots: entries.iter().map(|(name, ..)| name.clone()).collect(),
+        roots: entries.iter().map(|entry| entry.name.clone()).collect(),
     };
-    let entries = entries.into_iter().map(|(name, dependency, ..)| (name, dependency));
-    let file = ConfigEntries { dependencies: entries.collect(), assets, bundles, pins };
+    let file = ConfigEntries {
+        bundles,
+        routes,
+        dependencies: entries.into_iter().map(|entry| (entry.name, entry.dependency)).collect(),
+        assets,
+        pins,
+    };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
 }
 
-/// The entry `name` of the config file `path` written as `raw`, checked, with
-/// the `assets` it lists.
-type CheckedEntry = (PackageName, Dependency, Vec<AssetPath>, Option<AssetPath>);
+/// A checked dependency and the files and registry configured for it.
+struct CheckedEntry {
+    name: PackageName,
+    dependency: Dependency,
+    assets: Vec<AssetPath>,
+    bundle: Option<AssetPath>,
+    registry: Option<RegistryUrl>,
+}
+
+fn scope_routes(
+    path: &Path,
+    entries: &[CheckedEntry],
+    named: &[NamedRegistry],
+) -> Result<BTreeMap<String, RegistryUrl>, Vec<Problem>> {
+    let declared = named.iter().flat_map(|entry| {
+        entry.scopes.iter().map(|scope| (entry.name.as_str(), scope.as_str(), &entry.url))
+    });
+    let inline = entries.iter().filter_map(|entry| {
+        Some((entry.name.as_str(), entry.name.scope()?, entry.registry.as_ref()?))
+    });
+    let mut scoped = inline.chain(declared);
+    let routes: BTreeMap<_, _> =
+        scoped.clone().map(|(_, scope, registry)| (scope.to_owned(), registry.clone())).collect();
+    match scoped.find(|(_, scope, registry)| routes.get(*scope) != Some(*registry)) {
+        Some((name, scope, _)) => Err(vec![Problem::Entry {
+            path: path.to_path_buf(),
+            name: name.to_owned(),
+            cause: Error::RegistryConflict { scope: scope.to_owned() },
+        }]),
+        None => Ok(routes),
+    }
+}
+
+fn parse_named_registry(name: String, raw: RawRegistry) -> Result<NamedRegistry, Vec<Problem>> {
+    if let Some(scope) = raw.scopes.iter().find(|scope| !is_npm_scope(scope)) {
+        return Err(vec![Problem::File(Error::RegistryScope { name, scope: scope.clone() })]);
+    }
+    let url = RegistryUrl::try_from(raw.url.as_str())
+        .map_err(|error| vec![Problem::File(Error::RegistryUrl(error))])?;
+    Ok(NamedRegistry { name, url, scopes: raw.scopes, strict_ssl: raw.strict_ssl.unwrap_or(true) })
+}
+
+fn is_npm_scope(scope: &str) -> bool {
+    format!("{scope}/a").parse::<PackageName>().is_ok_and(|name| name.scope() == Some(scope))
+}
+
+fn tls_policies_by_url(
+    named: &[NamedRegistry],
+) -> Result<BTreeMap<RegistryUrl, bool>, Vec<Problem>> {
+    let policies: BTreeMap<_, _> =
+        named.iter().map(|entry| (entry.url.clone(), entry.strict_ssl)).collect();
+    if let Some(entry) =
+        named.iter().find(|entry| policies.get(&entry.url) != Some(&entry.strict_ssl))
+    {
+        return Err(vec![Problem::File(Error::RegistryTlsConflict {
+            name: entry.name.clone(),
+            url: entry.url.clone(),
+        })]);
+    }
+    Ok(policies)
+}
+
+fn checked_registry(name: &PackageName, url: &str) -> Result<RegistryUrl, Error> {
+    if name.scope().is_none() {
+        return Err(Error::RegistryWithoutScope);
+    }
+    RegistryUrl::try_from(url).map_err(Error::RegistryUrl)
+}
 
 fn parse_dependency(
     path: &Path,
     key: &str,
-    mut raw: RawDependency,
+    raw: RawDependency,
 ) -> Result<CheckedEntry, Vec<Problem>> {
     let entry =
         |cause| vec![Problem::Entry { path: path.to_path_buf(), name: key.to_owned(), cause }];
@@ -519,9 +659,7 @@ fn parse_dependency(
     }) {
         return Err(entry(Error::BundleFile { path: bundle.as_path().to_owned() }));
     }
-    let bundle = raw.bundle.clone();
-    let assets = core::mem::take(&mut raw.assets);
-    Dependency::try_from(raw).map(|dependency| (name, dependency, assets, bundle)).map_err(entry)
+    raw.into_checked_entry(name).map_err(entry)
 }
 
 /// The values of `results`, or every problem of the failed ones.
@@ -579,7 +717,13 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
             Source::Registry(_) => None,
         })
         .collect();
-    Ok(FetchEntries { libraries, bundles: file.bundles, assets: file.assets, pins: file.pins })
+    Ok(FetchEntries {
+        libraries,
+        bundles: file.bundles,
+        assets: file.assets,
+        pins: file.pins,
+        routes: file.routes,
+    })
 }
 
 /// The path dependencies, by key and library directory, the `assets` of every
@@ -595,6 +739,7 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
 #[derive(Debug, Default)]
 pub struct FetchEntries {
     pub(crate) bundles: Bundles,
+    pub(crate) routes: Routes,
     /// Each path dependency: its key and library directory.
     pub libraries: Vec<(PackageName, PathBuf)>,
     /// The paths each entry lists to copy as they are.
@@ -604,11 +749,8 @@ pub struct FetchEntries {
 }
 
 /// A config read for the resolver: the directory its paths are relative to,
-/// the registry packages its libraries ask for, its pins, and the registries
-/// the `.npmrc` beside the config file names.
-///
-/// A script entry (`htmx = "^2"`) is kept by neither: the config file reader
-/// drops its range.
+/// the registry packages its libraries ask for, its pins, and the registry
+/// routes from TOML and `.npmrc`.
 #[derive(Debug)]
 #[must_use = "a config does nothing until the plan goes on from it"]
 pub struct Config {
@@ -616,6 +758,7 @@ pub struct Config {
     requirements: resolve::Requirements,
     preferred_versions: resolve::PreferredVersions,
     registries: Registries,
+    routes: Routes,
 }
 
 impl Config {
@@ -628,7 +771,13 @@ impl Config {
     /// assert!(Config::empty("app".into(), Registries::default()).requirements().is_empty());
     /// ```
     pub const fn empty(dir: PathBuf, registries: Registries) -> Self {
-        Self { dir, requirements: Vec::new(), preferred_versions: BTreeMap::new(), registries }
+        Self {
+            dir,
+            requirements: Vec::new(),
+            preferred_versions: BTreeMap::new(),
+            registries,
+            routes: Routes { default: None, scopes: BTreeMap::new(), strict_ssl: BTreeMap::new() },
+        }
     }
 
     /// The config file `path` with `text`, and the `registries` of the `.npmrc` beside it.
@@ -657,7 +806,35 @@ impl Config {
             .map(|(name, range)| (name, Requirement { range, by: Requester::Project }))
             .collect();
         let preferred_versions = file.pins.versions();
-        Ok(Self { dir, requirements, preferred_versions, registries })
+        let registries = registries.with_routes(&file.routes);
+        Ok(Self { dir, requirements, preferred_versions, registries, routes: file.routes })
+    }
+
+    pub(crate) fn check_scope_route(
+        &self,
+        scope: &str,
+        registry: &RegistryUrl,
+    ) -> Result<(), Error> {
+        self.routes
+            .scopes
+            .get(scope)
+            .is_none_or(|url| url == registry)
+            .then_some(())
+            .ok_or_else(|| Error::RegistryConflict { scope: scope.to_owned() })
+    }
+
+    pub(crate) fn with_toml_route(
+        self,
+        name: &PackageName,
+        registry: RegistryUrl,
+    ) -> Result<Self, Error> {
+        let scope = name.scope().ok_or(Error::RegistryWithoutScope)?;
+        self.check_scope_route(scope, &registry)?;
+        Ok(Self {
+            routes: self.routes.with_scope_route(scope, registry.clone()),
+            registries: self.registries.scoped(scope, registry),
+            ..self
+        })
     }
 
     /// The same config with `scope` sent to `registry` as well: all a pure
@@ -667,7 +844,7 @@ impl Config {
         Self { registries: self.registries.scoped(scope, registry), ..self }
     }
 
-    /// The registries and tokens of the `.npmrc` beside the config file.
+    /// The registries of TOML and `.npmrc`, and the tokens of `.npmrc`.
     #[must_use]
     pub const fn registries(&self) -> &Registries {
         &self.registries
@@ -779,6 +956,14 @@ pub struct ConfigDocument {
     location: ConfigLocation,
 }
 
+/// A named registry to add or replace in a config document.
+pub(crate) struct NamedRegistryEdit<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) url: &'a RegistryUrl,
+    pub(crate) scopes: &'a [String],
+    pub(crate) strict_ssl: bool,
+}
+
 /// The `[pins]` of a config file alone.
 #[derive(Default, serde::Deserialize)]
 struct PinsOnly {
@@ -849,6 +1034,16 @@ impl ConfigDocument {
         Some(entry.get(OUTPUT)?.as_str()?.to_owned())
     }
 
+    pub(crate) fn registry_of(&self, name: &PackageName) -> Result<Option<RegistryUrl>, Error> {
+        let entry = self
+            .root()
+            .and_then(|root| root.get(DEPENDENCIES))
+            .and_then(Item::as_table_like)
+            .and_then(|entries| entries.get(name.as_str()));
+        let url = entry.map(|entry| text_of(entry, REGISTRY)).transpose()?.flatten();
+        url.map(|url| checked_registry(name, url)).transpose()
+    }
+
     /// The doc with the entry `edit` describes, created when missing.
     ///
     /// # Errors
@@ -863,6 +1058,34 @@ impl ConfigDocument {
             .as_table_like_mut()
             .ok_or_else(|| Error::DependenciesNotATable { path: path.clone() })?;
         edit_entries(entries, edit, &path)?;
+        Ok(self)
+    }
+
+    /// The doc with the named registry updated, leaving other tables in place.
+    pub(crate) fn with_named_registry(
+        mut self,
+        edit: &NamedRegistryEdit<'_>,
+    ) -> Result<Self, Error> {
+        const KEY: &str = "registries";
+        let path = self.path.clone();
+        let mut implicit = Table::new(); // mut: implicit parents omit empty headers.
+        implicit.set_implicit(true);
+        let parent = self.root_mut()?.entry(KEY).or_insert(Item::Table(implicit));
+        let entries = parent
+            .as_table_like_mut()
+            .ok_or_else(|| Error::MetadataNotATable { path: path.clone(), key: KEY })?;
+        let table = entries
+            .entry(edit.name)
+            .or_insert(toml_edit::table())
+            .as_table_like_mut()
+            .ok_or(Error::MetadataNotATable { path, key: KEY })?;
+        edit_registry_table(table, edit);
+        Ok(self)
+    }
+
+    /// The doc with the default registry updated, keeping its comments.
+    pub(crate) fn with_default_registry(mut self, url: &RegistryUrl) -> Result<Self, Error> {
+        write_default_registry(self.root_mut()?, url)?;
         Ok(self)
     }
 
@@ -928,6 +1151,33 @@ impl ConfigDocument {
             .and_then(Item::as_table_like)
             .into_iter()
             .flat_map(TableLike::iter)
+    }
+}
+
+fn write_default_registry(root: &mut dyn TableLike, url: &RegistryUrl) -> Result<(), Error> {
+    let Some(item) = root.get_mut(REGISTRY) else {
+        drop(root.insert(REGISTRY, value(url.as_str())));
+        return Ok(());
+    };
+    let old = item
+        .as_value_mut()
+        .filter(|value| value.is_str())
+        .ok_or(Error::NotAString { key: REGISTRY })?;
+    let mut replacement = Value::from(url.as_str()); // mut: reuse the old value's formatting.
+    *replacement.decor_mut() = old.decor().clone();
+    *old = replacement;
+    Ok(())
+}
+
+/// Writes the new settings into a registry's table.
+fn edit_registry_table(table: &mut dyn TableLike, edit: &NamedRegistryEdit<'_>) {
+    let scopes = edit.scopes.iter().map(String::as_str).collect::<toml_edit::Array>();
+    drop(table.insert("url", value(edit.url.as_str())));
+    drop(table.insert("scopes", value(scopes)));
+    if edit.strict_ssl {
+        drop(table.remove("strict-ssl"));
+    } else {
+        drop(table.insert("strict-ssl", value(false)));
     }
 }
 
@@ -1069,6 +1319,7 @@ fn apply_dependency_edit(
         }
         SourceEdit::Set(Source::Path(path)) => {
             drop(entry.remove(VERSION));
+            drop(entry.remove(REGISTRY));
             set(entry, PATH, path);
         }
         SourceEdit::Keep => {}
@@ -1115,6 +1366,63 @@ mod tests {
     };
 
     type Outcome = Result<(), Box<dyn Error>>;
+
+    #[test]
+    fn named_registry_tls_policy_follows_the_exact_endpoint() {
+        let text = r#"
+registry = "https://packages.example.com/public/"
+[registries.internal]
+url = "https://packages.example.com/private/"
+scopes = ["@acme"]
+strict-ssl = false
+[registries.same_endpoint]
+url = "https://packages.example.com/private"
+scopes = ["@acme"]
+strict-ssl = false
+[registries.partner]
+url = "https://partner.example.com/"
+scopes = ["@partner"]
+      "#;
+        let config = Config::read(Path::new("sofi.toml"), text, Registries::default()).unwrap();
+        let resolve = |name: &str| config.registries().of(&name.parse::<PackageName>().unwrap());
+
+        assert!(!resolve("@acme/icons").strict_ssl());
+        assert!(resolve("lit").strict_ssl());
+        assert!(resolve("@partner/widgets").strict_ssl());
+    }
+
+    #[rstest]
+    #[case::missing_at("acme")]
+    #[case::package("@acme/icons")]
+    fn named_registry_requires_npm_scopes(#[case] scope: &str) {
+        let text = format!(
+            "[registries.internal]\nurl = 'https://npm.example.com/'\nscopes = [{scope:?}]"
+        );
+        let error = read_file(Path::new("sofi.toml"), &text).unwrap_err();
+        assert!(matches!(
+            error.as_slice(),
+            [Problem::File(ConfigError::RegistryScope { name, scope: invalid })]
+                if name == "internal" && invalid == scope
+        ));
+    }
+
+    #[test]
+    fn named_tls_policies_cannot_disagree_for_the_same_normalized_url() {
+        let text = r#"
+[registries.acme]
+url = "https://npm.example.com/repository/"
+scopes = ["@acme"]
+[registries.partner]
+url = "https://npm.example.com/repository"
+scopes = ["@partner"]
+strict-ssl = false
+"#;
+        let error = read_file(Path::new("sofi.toml"), text).unwrap_err();
+        assert!(matches!(
+            error.as_slice(),
+            [Problem::File(ConfigError::RegistryTlsConflict { .. })]
+        ));
+    }
 
     /// The pin of `version` with `integrity`.
     fn pin(version: &str, integrity: &str) -> Result<Pin, Box<dyn Error>> {

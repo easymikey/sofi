@@ -320,8 +320,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         config: &str,
         lit: Option<&str>,
     ) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry =
-            Registry { url: RegistryUrl::npmjs(), tokens: crate::npmrc::Tokens::default() };
+        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let name = "lit".parse::<PackageName>()?;
         let packument =
             lit.map(|text| ((name, registry), Ok(text.to_owned()))).into_iter().collect();

@@ -795,6 +795,7 @@ fn with_route_hint(error: RegistryError, registries: &Registries) -> RegistryErr
         | RegistryError::NoVersion { .. }
         | RegistryError::Archive { .. }
         | RegistryError::NoAnswer { .. }
+        | RegistryError::Certificate { .. }
         | RegistryError::Unauthorized { .. }) => other,
     }
 }

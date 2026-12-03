@@ -5,4 +5,5 @@ mod cli;
 mod cli_docs;
 mod npm;
 mod path_dependency;
+mod registry_add;
 mod support;
