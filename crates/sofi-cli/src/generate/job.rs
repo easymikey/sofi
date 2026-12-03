@@ -120,10 +120,10 @@ impl JobOutput {
     }
 
     /// The path of one placement relative to this output's root.
-    fn path(&self, manifest: &Path, module: &impl Fn(&Path) -> String) -> PathBuf {
+    fn relative_path(&self, manifest: &Path, module_name: &impl Fn(&Path) -> String) -> PathBuf {
         match self {
             Self::File { name, .. } => name.clone(),
-            Self::FilePerManifest { .. } => PathBuf::from(format!("{}.rs", module(manifest))),
+            Self::FilePerManifest { .. } => PathBuf::from(format!("{}.rs", module_name(manifest))),
             Self::ModuleDir { dir, .. } => dir.clone(),
         }
     }
@@ -146,18 +146,26 @@ impl JobOutput {
 /// where the modules go.
 #[derive(Debug, Clone)]
 pub(crate) struct Job {
-    manifests: Vec<PathBuf>,
+    placements: Vec<ManifestPlacement>,
     settings: CodegenSettings,
     cache: Option<sofi::Cache>,
     pins: Option<sofi::Pins>,
     output: JobOutput,
 }
 
-impl TryFrom<JobInputs> for Job {
-    type Error = Vec<Error>;
+/// One manifest and its output file or module directory relative to the job root.
+#[derive(Debug, Clone)]
+struct ManifestPlacement {
+    manifest: PathBuf,
+    relative_output: PathBuf,
+}
 
-    /// The job for `inputs`, or every problem with it together.
-    fn try_from(inputs: JobInputs) -> Result<Self, Vec<Error>> {
+impl Job {
+    /// Validate the inputs and resolve each placement once, before checking and generating files.
+    pub(crate) fn prepare(
+        inputs: JobInputs,
+        module_name: impl Fn(&Path) -> String,
+    ) -> Result<Self, Vec<Error>> {
         let (output, output_problems) = match JobOutput::new(
             &inputs.settings.output,
             inputs.settings.layout,
@@ -181,23 +189,16 @@ impl TryFrom<JobInputs> for Job {
             .chain(output_problems)
             .chain(unnamed)
             .collect();
-        output
-            .filter(|_| problems.is_empty())
-            .map(|output| Self {
-                manifests: inputs.manifests,
-                settings: inputs.settings,
-                cache: None,
-                pins: inputs.pins,
-                output,
+        let output = output.filter(|_| problems.is_empty()).ok_or(problems)?;
+        let placements = inputs
+            .manifests
+            .into_iter()
+            .map(|manifest| ManifestPlacement {
+                relative_output: output.relative_path(&manifest, &module_name),
+                manifest,
             })
-            .ok_or(problems)
-    }
-}
-
-impl Job {
-    /// The manifests to generate.
-    pub(crate) fn manifests(&self) -> &[PathBuf] {
-        &self.manifests
+            .collect();
+        Ok(Self { placements, settings: inputs.settings, cache: None, pins: inputs.pins, output })
     }
 
     /// This job reading dependency types from `cache` instead of the default.
@@ -210,35 +211,24 @@ impl Job {
         &self.output
     }
 
-    /// The paths the job writes, each a file or a module directory; `module`
-    /// names the file of a manifest in a directory of files.
-    pub(crate) fn output_paths(&self, module: impl Fn(&Path) -> String) -> Vec<PathBuf> {
-        match &self.output {
-            JobOutput::File { root, name } => vec![root.join(name)],
-            JobOutput::FilePerManifest { root } => self
-                .manifests
-                .iter()
-                .map(|manifest| root.join(format!("{}.rs", module(manifest))))
-                .collect(),
-            JobOutput::ModuleDir { root, dir, .. } => vec![root.join(dir)],
-        }
+    /// The paths the job writes, each a file or a module directory.
+    pub(crate) fn output_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.placements.iter().map(|placement| self.output.root().join(&placement.relative_output))
     }
 
-    /// Where every manifest of the job lands, as a plan; `module` names the
-    /// file of a manifest in a directory of files.
-    pub(crate) fn plan(&self, module: impl Fn(&Path) -> String) -> Codegen {
-        self.plan_at(Path::new(""), module)
+    /// The generation plan relative to the job's output directory.
+    pub(crate) fn plan(&self) -> Codegen {
+        self.plan_at(Path::new(""))
     }
 
     /// Places the job under `root` relative to the output directory of the plan.
-    pub(crate) fn plan_at(&self, root: &Path, module: impl Fn(&Path) -> String) -> Codegen {
-        self.manifests
-            .iter()
-            .map(|manifest| self.plan_of(root.join(self.output.path(manifest, &module)), manifest))
-            .collect()
+    pub(crate) fn plan_at(&self, root: &Path) -> Codegen {
+        self.placements.iter().map(|placement| self.plan_of(root, placement)).collect()
     }
 
-    fn plan_of(&self, path: PathBuf, manifest: &Path) -> Codegen {
+    fn plan_of(&self, root: &Path, placement: &ManifestPlacement) -> Codegen {
+        let path = root.join(&placement.relative_output);
+        let manifest = &placement.manifest;
         match self.settings.backend {
             codegen::Backend::Html => self.place::<sofi::Html>(path, manifest),
             codegen::Backend::Maud => self.place::<sofi::maud::Maud>(path, manifest),
@@ -247,10 +237,12 @@ impl Job {
         }
     }
 
-    /// The elements of `manifest` for editors: the settings of the job on
-    /// the HTML backend, which every backend shares.
-    pub(crate) fn custom_data_elements(&self, manifest: &Path) -> Elements<sofi::Html> {
-        self.configure_elements(sofi::html::Elements::new(manifest))
+    /// The elements for editors, using the job's settings on the HTML backend.
+    pub(crate) fn custom_data_elements(&self) -> impl Iterator<Item = Elements<sofi::Html>> {
+        self.placements
+            .iter()
+            .map(|placement| sofi::html::Elements::new(&placement.manifest))
+            .map(|elements| self.configure_elements(elements))
     }
 
     /// `elements` with the selection, rename rules and `.d.ts` directory of
@@ -310,6 +302,10 @@ mod tests {
         }
     }
 
+    fn prepare(inputs: JobInputs) -> Result<Job, Vec<JobError>> {
+        Job::prepare(inputs, |manifest| super::super::module_name(manifest, None))
+    }
+
     #[test]
     fn backend_names_are_the_cli_values() {
         let choices = codegen::Backend::value_variants();
@@ -328,8 +324,8 @@ mod tests {
     fn planned_module(backend: codegen::Backend) -> Result<String, String> {
         let base = inputs(&[BUTTON], "out/button.rs", Layout::File);
         let settings = CodegenSettings { backend, ..base.settings };
-        let job = Job::try_from(JobInputs { settings, ..base }).map_err(debug)?;
-        let output = job.plan(|_| "button".to_owned()).output();
+        let job = prepare(JobInputs { settings, ..base }).map_err(debug)?;
+        let output = job.plan().output();
         Ok(output
             .map(|output| output.files.into_values().next().unwrap_or_default())
             .unwrap_or_else(|errors| errors.to_string()))
@@ -349,7 +345,7 @@ mod tests {
 
     /// The output of a job writing the button to `output` with `layout`.
     fn job_output(output: &str, layout: Layout) -> Result<JobOutput, String> {
-        Job::try_from(inputs(&[BUTTON], output, layout)).map(|job| job.output).map_err(debug)
+        prepare(inputs(&[BUTTON], output, layout)).map(|job| job.output).map_err(debug)
     }
 
     #[test]
@@ -382,15 +378,37 @@ mod tests {
 
     #[test]
     fn every_problem_in_the_job_inputs_arrives_together() {
-        let problems =
-            Job::try_from(JobInputs { ..inputs(&[BUTTON, BUTTON], "x.rs", Layout::Modules) })
-                .err()
-                .unwrap_or_default();
+        let problems = prepare(JobInputs { ..inputs(&[BUTTON, BUTTON], "x.rs", Layout::Modules) })
+            .err()
+            .unwrap_or_default();
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert_eq!(
-            Job::try_from(inputs(&[], "x", Layout::File)).err().unwrap_or_default(),
+            prepare(inputs(&[], "x", Layout::File)).err().unwrap_or_default(),
             [JobError::NoManifests]
         );
+    }
+
+    #[test]
+    fn a_package_rename_preserves_the_output_path_checked_for_collisions() {
+        use crate::generate::{changes, read_module_name};
+
+        let project = tempfile::tempdir().unwrap();
+        let manifest = project.path().join("custom-elements.json");
+        let package = project.path().join("package.json");
+        let output = project.path().join("modules");
+        std::fs::copy(BUTTON, &manifest).unwrap();
+        std::fs::write(&package, r#"{"name":"@acme/first"}"#).unwrap();
+        let job = Job::prepare(
+            inputs(&[manifest.to_str().unwrap()], output.to_str().unwrap(), Layout::File),
+            read_module_name,
+        )
+        .unwrap();
+        let validated: Vec<_> = job.output_paths().collect();
+        assert_eq!(validated, [output.join("first.rs")]);
+
+        std::fs::write(&package, r#"{"name":"@acme/second"}"#).unwrap();
+        let changes = changes::plan(&job).unwrap();
+        assert_eq!(changes.write.into_keys().collect::<Vec<_>>(), validated);
     }
 
     #[cfg(unix)]
@@ -401,6 +419,6 @@ mod tests {
         let manifest = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"ui-\xffkit.json"));
         let each =
             JobInputs { manifests: vec![manifest.clone()], ..inputs(&[], "src/gen", Layout::File) };
-        assert_eq!(Job::try_from(each).err(), Some(vec![JobError::NotUtf8Stem { manifest }]));
+        assert_eq!(prepare(each).err(), Some(vec![JobError::NotUtf8Stem { manifest }]));
     }
 }

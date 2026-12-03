@@ -9,6 +9,7 @@
 
 ### Fixes
 
+- **cli:** Use the validated Rust output path even if a package name changes during generation
 - **cli:** Honor nested registry TLS settings and select npm tokens for the request URL
 - **core:** Reject malformed Cargo metadata before editing pins and preserve the document when pins are unchanged
 
