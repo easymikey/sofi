@@ -71,14 +71,13 @@ impl<'p> TypeLookup<'p> {
         Self { chain: Some(chain), ..Self::new(declarations, file, &[]) }
     }
 
-    /// The file to look `name` up in: its manifest reference, else this one.
-    fn file(&self, name: &str) -> PathBuf {
+    /// The file whose public exports a local manifest reference names.
+    fn referenced_file(&self, name: &str) -> Option<PathBuf> {
         self.references
             .iter()
             .find(|reference| reference.name == name && reference.package.is_none())
             .and_then(|reference| reference.module.as_deref())
-            .map(|module| declarations::entry(&self.declarations.types_dir, module))
-            .unwrap_or_else(|| self.file.clone())
+            .map(|module| self.declarations.entry(module))
     }
 
     pub(crate) fn with_argument(mut self, name: &'p str, argument: declarations::Argument) -> Self {
@@ -114,16 +113,45 @@ impl<'p> TypeLookup<'p> {
         name: &str,
         arguments: &[String],
     ) -> Option<declarations::ResolvedType> {
-        let link =
-            declarations::Chain { file: &self.file(name), name, arguments, parent: self.chain };
-        self.declarations.lookup(&link, self).or_else(|| match self.range {
-            LookupRange::File => None,
-            LookupRange::Package => self.declarations.lookup_declared(&link, self),
-        })
+        let referenced = self.referenced_file(name);
+        let file = referenced.as_deref().unwrap_or(&self.file);
+        let link = declarations::Chain {
+            file,
+            name,
+            arguments,
+            parent: self.chain,
+            namespace: declarations::Namespace::Lexical,
+        };
+        match referenced {
+            Some(_) => self.declarations.lookup_exported(&link, self),
+            None => self.declarations.lookup(&link, self).or_else(|| match self.range {
+                LookupRange::File => None,
+                LookupRange::Package => self.declarations.lookup_declared(&link, self),
+            }),
+        }
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
-        self.declarations.declares(&self.file(name), name, self.chain)
+        match self.referenced_file(name) {
+            Some(file) => self.declarations.declares_exported(&file, name, self.chain),
+            None => self.declarations.declares(&self.file, name, self.chain),
+        }
+    }
+
+    fn nullish_expansion(&self, name: &str, arguments: &[NullishExpansion]) -> NullishExpansion {
+        let referenced = self.referenced_file(name);
+        let file = referenced.as_deref().unwrap_or(&self.file);
+        let link = declarations::Chain {
+            file,
+            name,
+            arguments: &[],
+            parent: self.chain,
+            namespace: declarations::Namespace::Lexical,
+        };
+        match referenced {
+            Some(_) => self.declarations.nullish_expansion_exported(&link, arguments),
+            None => self.declarations.nullish_expansion(&link, arguments),
+        }
     }
 }
 
@@ -304,10 +332,7 @@ fn member_expansion(
         .into_iter()
         .map(|arg| classify(arg, source, Some(scope), bindings))
         .collect();
-    scope.declarations.nullish_expansion(
-        &declarations::Chain { file: &scope.file(name), name, arguments: &[], parent: scope.chain },
-        &arguments,
-    )
+    scope.nullish_expansion(name, &arguments)
 }
 
 fn unnamed_expansion(ty: &TsType) -> NullishExpansion {

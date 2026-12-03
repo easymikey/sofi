@@ -67,6 +67,23 @@ fn vendor(tmp: &Path) -> io::Result<Output> {
     sofi(tmp, "vendor", &[&tmp.join("out")])
 }
 
+fn vendor_from(tmp: &Path, lib: &Path, manifest: &Path, out: &Path) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .current_dir(lib)
+        .env("HOME", tmp.join("home"))
+        .arg("vendor")
+        .arg(out)
+        .arg("--manifest")
+        .arg(manifest)
+        .arg("--cache")
+        .arg(tmp.join("cache"))
+        .output()
+}
+
+fn contents(out: &Path, files: &[String]) -> io::Result<Vec<Vec<u8>>> {
+    files.iter().map(|file| std::fs::read(out.join(file))).collect()
+}
+
 /// The cache holds the package with `integrity`, lit 3.3.1, and runtime files.
 fn cache_lit(tmp: &Path, integrity: &str) -> TestResult {
     let package = tmp.join("cache/npm").join(integrity.parse::<Integrity>()?.cache_path());
@@ -140,20 +157,10 @@ mod tests {
 
         let first = tmp.path().join("absolute");
         let second = tmp.path().join("relative");
-        [(absolute.as_path(), &first), (manifest, &second)].into_iter().for_each(|(path, out)| {
-            let output = Command::new(env!("CARGO_BIN_EXE_sofi"))
-                .current_dir(&lib)
-                .env("HOME", tmp.path().join("home"))
-                .arg("vendor")
-                .arg(out)
-                .arg("--manifest")
-                .arg(path)
-                .arg("--cache")
-                .arg(tmp.path().join("cache"))
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{}", stderr(&output));
-        });
+        let absolute_run = vendor_from(tmp.path(), &lib, &absolute, &first).unwrap();
+        let relative_run = vendor_from(tmp.path(), &lib, manifest, &second).unwrap();
+        assert!(absolute_run.status.success(), "{}", stderr(&absolute_run));
+        assert!(relative_run.status.success(), "{}", stderr(&relative_run));
 
         let files = listed(&first).unwrap();
         assert_eq!(
@@ -161,12 +168,7 @@ mod tests {
             ["kit@1.0.0/custom-elements.json", "kit@1.0.0/index.js", "kit@1.0.0/package.json"]
         );
         assert_eq!(listed(&second).unwrap(), files);
-        files.iter().for_each(|file| {
-            assert_eq!(
-                std::fs::read(first.join(file)).unwrap(),
-                std::fs::read(second.join(file)).unwrap()
-            );
-        });
+        assert_eq!(contents(&first, &files).unwrap(), contents(&second, &files).unwrap());
     }
 
     #[test]

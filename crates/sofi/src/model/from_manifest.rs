@@ -105,46 +105,66 @@ pub(crate) fn elements(
                 .map(|export| (export.name.as_str(), module.path.as_str()))
         })
         .collect();
-    let candidates: Vec<_> = manifest
+    let tagged = manifest
         .modules
         .iter()
         .flat_map(|module| module.declarations.iter().map(move |d| (module.path.as_str(), d)))
         .filter(|(_, declaration)| declaration.custom_element)
         .filter_map(|(path, declaration)| {
             let text = declaration.tag_name.as_deref()?;
-            Some((path, declaration, text, text.parse::<TagName>()))
+            let import = definitions.get(text).copied().unwrap_or(path);
+            Some((path, import, declaration, text, text.parse::<TagName>()))
+        });
+    let registered = manifest
+        .modules
+        .iter()
+        .flat_map(|module| module.exports.iter().map(move |export| (module, export)))
+        .filter(|(_, export)| export.kind == "custom-element-definition")
+        .filter_map(|(module, export)| Some((module, export, export.declaration.as_ref()?)))
+        .filter(|(_, _, reference)| reference.package.is_none() && !reference.name.is_empty())
+        .filter_map(|(module, export, reference)| {
+            let &(path, declaration) = index.by_path.get(&(
+                reference.module.as_deref().unwrap_or(&module.path),
+                reference.name.as_str(),
+            ))?;
+            Some((path, module.path.as_str(), declaration, export.name.as_str()))
         })
-        .collect();
+        .filter(|(_, _, declaration, _)| {
+            declaration.custom_element && declaration.tag_name.is_none()
+        })
+        .map(|(path, import, declaration, text)| {
+            (path, import, declaration, text, text.parse::<TagName>())
+        });
+    let candidates: Vec<_> = tagged.chain(registered).collect();
     let (elements, diagnostics): (Vec<_>, Vec<_>) = candidates
         .iter()
         .enumerate()
         .map(|(position, candidate)| {
             let earlier = candidates.get(..position).unwrap_or_default();
-            candidate_element(&index, &definitions, earlier, candidate)
+            candidate_element(&index, earlier, candidate)
         })
         .unzip();
     (elements.into_iter().flatten().collect(), diagnostics.into_iter().flatten().collect())
 }
 
-/// A custom element declaration of the manifest: its module path, the
-/// declaration, its tag text and that text parsed.
+/// A custom element candidate: its class module path, runtime import path,
+/// declaration, tag text and that text parsed.
 type ElementCandidate<'m> =
-    (&'m str, &'m cem::Declaration, &'m str, Result<TagName, InvalidTagName>);
+    (&'m str, &'m str, &'m cem::Declaration, &'m str, Result<TagName, InvalidTagName>);
 
 /// The element `candidate` declares, or the diagnostics why it declares none;
 /// `earlier` holds the candidates before it, which win a shared tag.
 fn candidate_element(
     index: &DeclarationIndex<'_>,
-    definitions: &std::collections::BTreeMap<&str, &str>,
     earlier: &[ElementCandidate<'_>],
-    &(path, declaration, text, ref parsed): &ElementCandidate<'_>,
+    &(path, import, declaration, text, ref parsed): &ElementCandidate<'_>,
 ) -> (Option<Element>, Vec<crate::Diagnostic>) {
     let Ok(tag) = parsed else {
         let invalid =
             crate::Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
         return (None, vec![invalid]);
     };
-    if earlier.iter().any(|(_, _, _, before)| before.as_ref() == Ok(tag)) {
+    if earlier.iter().any(|(_, _, _, _, before)| before.as_ref() == Ok(tag)) {
         let duplicate =
             crate::Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
         return (None, vec![duplicate]);
@@ -173,9 +193,7 @@ fn candidate_element(
         events: members.events,
         style: members.style,
         slots,
-        module: Module::Path(ModulePath(
-            definitions.get(tag.as_str()).copied().unwrap_or(path).to_owned(),
-        )),
+        module: Module::Path(ModulePath(import.to_owned())),
         dependency_tags,
         manifest_tag: tag.clone(),
         tag: tag.clone(),
@@ -408,11 +426,7 @@ fn type_scope<'p>(
     ty: &'p cem::TypeText,
 ) -> Option<TypeLookup<'p>> {
     declarations.map(|declarations| {
-        TypeLookup::new(
-            declarations,
-            &declarations::entry(&declarations.types_dir, path),
-            &ty.references,
-        )
+        TypeLookup::new(declarations, &declarations.entry(path), &ty.references)
     })
 }
 

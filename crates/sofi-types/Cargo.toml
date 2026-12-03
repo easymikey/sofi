@@ -10,7 +10,7 @@ authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen"]
 categories = ["development-tools"]
 description = "Shared types of sofi; internal, re-exported by `sofi`"
-include = ["src/**/*.rs", "Cargo.toml"]
+include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [dependencies]
 base64.workspace = true

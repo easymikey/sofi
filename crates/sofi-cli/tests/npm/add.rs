@@ -116,6 +116,36 @@ mod tests {
         assert!(project.path().join("src/ui_kit.rs").is_file());
     }
 
+    #[rstest]
+    #[case::missing("", "src/kit.rs")]
+    #[case::custom(", output = 'src/widgets.rs'", "src/widgets.rs")]
+    fn adding_a_backend_generates_at_the_configured_or_default_output(
+        #[case] output_field: &str,
+        #[case] expected: &str,
+    ) {
+        let config = format!("[dependencies]\nkit = {{ path = './kit'{output_field} }}\n");
+        let project = project("", &config).unwrap();
+        let dir = project.path();
+        std::fs::create_dir(dir.join("kit")).unwrap();
+        std::fs::write(
+            dir.join("kit/package.json"),
+            r#"{"name":"kit","version":"1.0.0","customElements":"elements.json"}"#,
+        )
+        .unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/bare.json"),
+            dir.join("kit/elements.json"),
+        )
+        .unwrap();
+
+        let added = sofi(dir, "add", &["./kit", "--backend", "maud"]).unwrap();
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert_eq!(value(dir, "/dependencies/kit/backend").unwrap().as_deref(), Some("maud"));
+        let generated = sofi(dir, "gen", &[]).unwrap();
+        assert!(generated.status.success(), "{}", stderr(&generated));
+        assert!(dir.join(expected).is_file());
+    }
+
     #[test]
     fn adding_keeps_the_comments_and_the_other_entries_of_the_file() {
         // given a sofi.toml with comments and a path dependency

@@ -27,6 +27,7 @@ fn generated_text(manifest: &Path) -> Result<String, Box<dyn std::error::Error>>
 
 /// The `Unresolved` diagnostics of the library read from `manifest`, for a
 /// backend that reads properties.
+#[cfg(feature = "leptos")]
 fn unresolved(manifest: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     Ok(sofi::leptos::Elements::new(manifest)
         .generate()?
@@ -78,6 +79,7 @@ mod tests {
         assert!(text.contains(needle), "{needle}");
     }
 
+    #[cfg(feature = "leptos")]
     #[rstest]
     #[case::absolute(manifest().unwrap())]
     #[case::climbing_with_dotdot(Path::new(LIBRARY).join("dist/custom-elements.json"))]

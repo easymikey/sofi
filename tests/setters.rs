@@ -52,6 +52,18 @@ mod tests {
         assert_eq!(tabs.to_string(), expected);
     }
 
+    #[rstest]
+    #[case(reserved::XTabsValue::Other, "other")]
+    #[case(reserved::XTabsValue::OtherValue, "other-value")]
+    #[case(reserved::XTabsValue::OtherValue2, "other-value2")]
+    #[case(reserved::XTabsValue::OtherValue3("future".into()), "future")]
+    fn literal_union_keeps_known_and_unknown_values_distinct(
+        #[case] variant: reserved::XTabsValue,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(variant.as_str(), expected);
+    }
+
     #[test]
     fn elements_nest_and_mix_with_text() {
         let badge = SlButton::new().disabled(true).children("3");

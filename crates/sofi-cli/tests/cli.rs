@@ -1,3 +1,4 @@
+mod declarations;
 mod property_diff;
 
 use crate::support::{TestResult, stderr, stdout};

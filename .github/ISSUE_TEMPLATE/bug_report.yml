@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a bug in sofi
+title: "[Bug]: "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: sofi version
+      placeholder: e.g. 0.1.0 or commit SHA
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command or build.rs configuration
+      description: Paste the CLI command (and sofi.toml, if used) or build.rs snippet.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal custom-elements.json or package
+      description: Provide a minimal custom-elements.json manifest or package name/version that reproduces the issue.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected output
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual output
+    validations:
+      required: true

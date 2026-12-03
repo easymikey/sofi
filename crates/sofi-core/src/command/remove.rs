@@ -10,7 +10,7 @@ use crate::{
     error, file,
     package_name::PackageName,
     pin::Pins,
-    plan::{Plan, Project, answer::Read},
+    plan::{Plan, Project, answer::Read, stage},
     range::Version,
     report::{Format, Report},
 };
@@ -35,32 +35,7 @@ impl Command for Remove {
             .ready(self) //                                      pure:   the flags
             .read() //                                           effect: sofi.toml
             .try_map(Removal::of) //                             pure:   text -> Removal, with the config left
-            .and_then(move |(removal, roots), plan| {
-                plan.map(|()| roots)
-                    .read()
-                    .try_map(ProjectRoots::with_library_requirements)
-                    .attempt()
-                    .and_then(move |roots, plan| match roots {
-                        Ok(roots) => plan
-                            .map(|()| roots)
-                            .try_resolve()
-                            .map(|search| {
-                                let pins = search
-                                    .map(|resolved| Pins::from(&resolved.into_parts().1))
-                                    .map_err(|(_, error)| PruneWarning::Cause(error.to_string()));
-                                removal.report(pins, format)
-                            })
-                            .report(),
-                        Err(error) => {
-                            use core::error::Error as _;
-                            let cause = error
-                                .source()
-                                .map_or_else(|| error.to_string(), ToString::to_string);
-                            plan.map(|()| removal.report(Err(PruneWarning::Cause(cause)), format))
-                                .report()
-                        }
-                    })
-            })
+            .and_then(move |(removal, roots), plan| removal.read_remaining(roots, plan, format))
     }
 
     fn format(&self) -> Format {
@@ -141,6 +116,19 @@ impl Removal {
         ))
     }
 
+    fn read_remaining(
+        self,
+        roots: ProjectRoots<()>,
+        plan: Plan<'_, (), stage::Loaded>,
+        format: Format,
+    ) -> Plan<'_, Report> {
+        plan.map(|()| roots)
+            .read()
+            .try_map(ProjectRoots::with_library_requirements)
+            .attempt()
+            .and_then(move |roots, plan| finish(self, roots, plan, format))
+    }
+
     /// The config edit and report lines after resolving the remaining dependencies.
     fn report(self, resolved_pins: Result<Pins, PruneWarning>, format: Format) -> Report {
         let Self { path, doc, stored_pins, output, config_problems } = self;
@@ -165,6 +153,29 @@ impl Removal {
             stderr,
             ..Report::default()
         }
+    }
+}
+
+fn finish(
+    removal: Removal,
+    roots: Result<ProjectRoots<()>, error::Error>,
+    plan: Plan<'_, (), stage::Loaded>,
+    format: Format,
+) -> Plan<'_, Report> {
+    match roots {
+        Ok(roots) => plan
+            .map(|()| roots)
+            .try_resolve()
+            .map(|search| {
+                search
+                    .map(|resolved| Pins::from(&resolved.into_parts().1))
+                    .map_err(|(_, error)| PruneWarning::Cause(error.to_string()))
+            })
+            .map(|pins| removal.report(pins, format))
+            .report(),
+        Err(error) => plan
+            .map(|()| removal.report(Err(PruneWarning::from_read_error(&error)), format))
+            .report(),
     }
 }
 
@@ -200,6 +211,11 @@ enum PruneWarning {
 }
 
 impl PruneWarning {
+    fn from_read_error(error: &error::Error) -> Self {
+        use core::error::Error as _;
+        Self::Cause(error.source().map(ToString::to_string).unwrap_or_else(|| error.to_string()))
+    }
+
     fn lines(&self, format: Format) -> Vec<String> {
         let message = "cannot prune the pins";
         let (cause, help) = match self {

@@ -1,7 +1,8 @@
 //! Generates the code of every case into `OUT_DIR`, one directory per backend;
 //! `src/lib.rs` includes it, so the compiler checks what sofi emits against the
-//! real maud, leptos and dioxus. It also writes the four `rust` blocks of the
-//! readme into `OUT_DIR/readme`, which `src/lib.rs` includes the same way.
+//! real maud, leptos and dioxus. It also writes the `rust` block of
+//! `README.md` into `OUT_DIR/readme/maud.rs`, which `src/lib.rs` includes the
+//! same way.
 
 use std::{
     env, fs,
@@ -15,10 +16,10 @@ use sofi::{
 use thiserror::Error;
 
 /// The readme, from this package's directory.
-const README: &str = "../../readme.md";
+const README: &str = "../../README.md";
 
 /// The backend each `rust` block of the readme shows, in the order of the readme.
-const README_BACKENDS: [&str; 4] = ["html", "maud", "leptos", "dioxus"];
+const README_BACKENDS: [&str; 1] = ["maud"];
 
 /// What stops the build script.
 #[derive(Debug, Error)]
@@ -31,7 +32,7 @@ enum BuildError {
     Rule(#[from] RuleError),
     #[error("`OUT_DIR` is not set; cargo sets it for build scripts")]
     NoOutDir,
-    #[error("the readme has {found} `rust` blocks, one per backend ({expected}) is expected")]
+    #[error("the readme has {found} `rust` blocks, {expected} is expected")]
     ReadmeBlocks { found: usize, expected: usize },
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },

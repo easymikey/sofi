@@ -1,4 +1,4 @@
 # checked at commit-msg and in CI
 style = "conventional"
 subject_capitalized = false
-allowed_types = ["feat", "fix", "refactor", "perf", "docs", "test", "build", "ci", "chore", "revert"]
+allowed_types = ["feat", "fix", "refactor", "perf", "docs", "style", "test", "build", "ci", "chore", "revert"]

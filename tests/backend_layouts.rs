@@ -1,19 +1,24 @@
-#[cfg(test)]
+#[cfg(all(test, any(feature = "leptos", feature = "dioxus")))]
 mod tests {
     use rstest::rstest;
     use sofi::{CodegenOutput, Errors};
 
+    #[cfg(feature = "dioxus")]
     type Dioxus = fn(&'static str, sofi::dioxus::Elements) -> sofi::dioxus::Codegen;
+    #[cfg(feature = "leptos")]
     type Leptos = fn(&'static str, sofi::leptos::Elements) -> sofi::leptos::Codegen;
 
+    #[cfg(feature = "dioxus")]
     fn dioxus(layout: Dioxus) -> Result<CodegenOutput, Errors> {
         layout("elements", sofi::dioxus::Elements::new("fixtures/button.json")).output()
     }
 
+    #[cfg(feature = "leptos")]
     fn leptos(layout: Leptos) -> Result<CodegenOutput, Errors> {
         layout("elements", sofi::leptos::Elements::new("fixtures/button.json")).output()
     }
 
+    #[cfg(feature = "dioxus")]
     #[rstest]
     #[case::file(sofi::dioxus::Codegen::file)]
     #[case::modules(sofi::dioxus::Codegen::modules)]
@@ -22,6 +27,7 @@ mod tests {
         dioxus(layout).unwrap();
     }
 
+    #[cfg(feature = "leptos")]
     #[rstest]
     #[case::file(sofi::leptos::Codegen::file)]
     #[case::modules(sofi::leptos::Codegen::modules)]
@@ -31,8 +37,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::dioxus(dioxus(sofi::dioxus::Codegen::features))]
-    #[case::leptos(leptos(sofi::leptos::Codegen::features))]
+    #[cfg_attr(feature = "dioxus", case::dioxus(dioxus(sofi::dioxus::Codegen::features)))]
+    #[cfg_attr(feature = "leptos", case::leptos(leptos(sofi::leptos::Codegen::features)))]
     fn each_component_is_behind_its_tag(#[case] output: Result<CodegenOutput, Errors>) {
         let mod_rs = output
             .unwrap()
@@ -49,8 +55,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::leptos(binding_source::<sofi::leptos::Leptos>)]
-    #[case::dioxus(binding_source::<sofi::dioxus::Dioxus>)]
+    #[cfg_attr(feature = "leptos", case::leptos(binding_source::<sofi::leptos::Leptos>))]
+    #[cfg_attr(feature = "dioxus", case::dioxus(binding_source::<sofi::dioxus::Dioxus>))]
     fn bindings_require_writable_values_and_matching_events(
         #[case] generate: fn(&std::path::Path) -> String,
     ) {
@@ -71,8 +77,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::leptos(binding_source::<sofi::leptos::Leptos>)]
-    #[case::dioxus(binding_source::<sofi::dioxus::Dioxus>)]
+    #[cfg_attr(feature = "leptos", case::leptos(binding_source::<sofi::leptos::Leptos>))]
+    #[cfg_attr(feature = "dioxus", case::dioxus(binding_source::<sofi::dioxus::Dioxus>))]
     fn nullable_bindings_preserve_an_unchanged_absence(
         #[case] generate: fn(&std::path::Path) -> String,
     ) {
@@ -89,8 +95,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::leptos(binding_source::<sofi::leptos::Leptos>)]
-    #[case::dioxus(binding_source::<sofi::dioxus::Dioxus>)]
+    #[cfg_attr(feature = "leptos", case::leptos(binding_source::<sofi::leptos::Leptos>))]
+    #[cfg_attr(feature = "dioxus", case::dioxus(binding_source::<sofi::dioxus::Dioxus>))]
     fn bindings_use_the_public_js_field_name(
         #[case] generate: fn(&std::path::Path) -> String,
         #[values(true, false)] readonly: bool,

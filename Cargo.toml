@@ -7,7 +7,7 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/easymikey/sofi"
-readme = "readme.md"
+readme = "README.md"
 authors = ["Mikhail Avdeev"]
 
 [workspace.dependencies]
@@ -153,7 +153,7 @@ undocumented_unsafe_blocks = "deny"
 missing_errors_doc = "deny"
 missing_panics_doc = "deny"
 
-# Tests assert: `just lint` denies this lint for `--lib --bins` only.
+# Tests assert; crate roots deny this lint under cfg(not(test)).
 disallowed_macros = "allow"
 disallowed_methods = "deny"
 disallowed_types = "deny"
@@ -204,6 +204,4 @@ cargo-machete = { version = "0.9.2", locked = true }
 cargo-hack = { version = "0.6.46", locked = true }
 cargo-release = { version = "1.1.7", locked = true }
 committed = { version = "1.1.12", locked = true }
-parse-changelog = { version = "0.6.18", locked = true }
-cargo-public-api = { version = "0.52.0", locked = true }
 cargo-sort = { version = "2.1.4", locked = true }

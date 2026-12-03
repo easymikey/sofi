@@ -1,5 +1,5 @@
 // shared test helpers, and a tiny npm registry: the packuments and tarballs of
-// `tests/fixtures/registry` (rebuilt by `scripts/registry-fixtures.sh`) over HTTP
+// `tests/fixtures/registry` (rebuilt by `crates/sofi-cli/tests/fixtures/registry-fixtures.sh`) over HTTP
 // on a free local port, with an optional required bearer token.
 
 use std::{
@@ -208,13 +208,15 @@ const ADVISORIES: &str = r#"{"lit":[{"id":1,"url":"https://github.com/advisories
 /// The status line and body for `path`: `/name` (a scoped name as
 /// `@scope%2fname`) is a packument, `/tarballs/...` a tarball.
 fn answer(path: &str, authorized: bool, base: &str, advisories: &str) -> (&'static str, Vec<u8>) {
-    let file = path.trim_start_matches('/').replace("%2f", "/");
+    let raw = path.trim_start_matches('/');
+    let valid_scope = !raw.starts_with('@') || !raw.contains('/');
+    let file = raw.replace("%2f", "/").replace("%2F", "/");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry");
     let packument = || {
         std::fs::read_to_string(root.join("packuments").join(format!("{file}.json")))
             .map(|text| text.replace("{registry}", base).into_bytes())
     };
-    let found = (!file.contains(".."))
+    let found = (valid_scope && !file.contains(".."))
         .then_some(())
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
         .and_then(|()| {
@@ -230,4 +232,19 @@ fn answer(path: &str, authorized: bool, base: &str, advisories: &str) -> (&'stat
         .then_some(found)
         .map(|found| found.map(|body| ("200 OK", body)).unwrap_or(("404 Not Found", Vec::new())))
         .unwrap_or(("401 Unauthorized", Vec::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ADVISORIES, answer};
+
+    #[test]
+    fn scoped_packument_requires_encoded_slash() {
+        assert_eq!(answer("/@acme%2fui-kit", true, "http://127.0.0.1:9", ADVISORIES).0, "200 OK");
+        assert_eq!(answer("/@acme%2Fui-kit", true, "http://127.0.0.1:9", ADVISORIES).0, "200 OK");
+        assert_eq!(
+            answer("/@acme/ui-kit", true, "http://127.0.0.1:9", ADVISORIES).0,
+            "404 Not Found"
+        );
+    }
 }

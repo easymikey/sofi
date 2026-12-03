@@ -79,11 +79,12 @@ pub(super) fn union_enum(
     }
 }
 
-/// The catch-all variant of an all-literal union enum: `Other`, or
-/// `OtherValue` when a literal already took `Other`.
+/// The catch-all variant prefers `Other`, then `OtherValue` with a suffix if needed.
 pub(super) fn other_variant(variants: &[Ident]) -> Ident {
     if variants.iter().any(|v| v == "Other") {
-        format_ident!("OtherValue")
+        let taken = variants.iter().map(ToString::to_string).collect();
+        let name = Names { taken, ..Names::default() }.fresh("OtherValue");
+        format_ident!("{name}")
     } else {
         format_ident!("Other")
     }

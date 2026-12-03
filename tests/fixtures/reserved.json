@@ -16,7 +16,8 @@
             { "name": "new", "type": { "text": "string" } },
             { "name": "clone", "type": { "text": "string" } },
             { "name": "into", "type": { "text": "string" } },
-            { "name": "to-string", "type": { "text": "string" } }
+            { "name": "to-string", "type": { "text": "string" } },
+            { "name": "value", "type": { "text": "'other' | 'other-value' | 'other-value2'" } }
           ]
         }
       ]

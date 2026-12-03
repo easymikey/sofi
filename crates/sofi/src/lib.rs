@@ -38,6 +38,7 @@
 //! module of one manifest, whose `Display` is the code. The generated module
 //! is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 mod backend;
 mod codegen;

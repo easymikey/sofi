@@ -26,7 +26,20 @@ pub(crate) fn declarations(
 ) -> (Declarations, Vec<Diagnostic>) {
     let cache = scope.cache;
     let boundary = Boundary::new(types_dir, manifest_dir, cache);
-    let files = collect_imports(scope, &boundary, BTreeMap::new(), entries.into_iter().collect());
+    let entries: BTreeSet<_> = entries.into_iter().collect();
+    let entry_fallbacks: BTreeMap<_, _> = entries
+        .iter()
+        .filter(|file| {
+            matches!(file.extension().and_then(|ext| ext.to_str()), Some("mts" | "cts"))
+                && !file.is_file()
+        })
+        .map(|file| (file.clone(), file.with_extension("ts")))
+        .collect();
+    let frontier = entries
+        .into_iter()
+        .map(|file| entry_fallbacks.get(&file).cloned().unwrap_or(file))
+        .collect();
+    let files = collect_imports(scope, &boundary, BTreeMap::new(), frontier);
     let uncached_packages: BTreeSet<UncachedPackage> =
         files.values().flatten().flat_map(DeclarationFile::missing).cloned().collect();
     let declarations = Declarations::new(
@@ -34,7 +47,8 @@ pub(crate) fn declarations(
         files.into_iter().filter_map(|(file, module)| Some((file, module?))).collect(),
         cache.and_then(|cache| std::fs::canonicalize(cache.npm()).ok()),
         std::fs::canonicalize(types_dir).ok(),
-    );
+    )
+    .with_entry_fallbacks(entry_fallbacks);
     let cache_diagnostics = uncached_packages
         .into_iter()
         .map(|UncachedPackage { name, version, .. }| Diagnostic::MissingDependency {

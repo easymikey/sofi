@@ -29,6 +29,7 @@ pub(crate) struct Export {
     pub(crate) kind: String,
     #[serde(default)]
     pub(crate) name: String,
+    pub(crate) declaration: Option<Reference>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,7 +100,7 @@ pub(crate) struct Event {
     pub(crate) deprecated: Option<Deprecated>,
 }
 
-/// A superclass or mixin reference.
+/// A declaration, superclass or mixin reference.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Reference {
     #[serde(default)]

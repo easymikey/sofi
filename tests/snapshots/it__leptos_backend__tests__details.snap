@@ -98,7 +98,7 @@ impl XDetailsNestedDetailItem {
                 if value.is_undefined() || value.is_null() {
                     None
                 } else {
-                    value.as_f64()
+                    Some(value.as_f64()?)
                 }
             },
         })
@@ -149,7 +149,7 @@ impl XDetailsNestedDetail {
                 if value.is_undefined() || value.is_null() {
                     None
                 } else {
-                    value.as_bool()
+                    Some(value.as_bool()?)
                 }
             },
         })
@@ -387,6 +387,9 @@ pub fn x_details_x_pair_detail_from_event(
     let value = &event.detail();
     Some({
         let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
+        if array.length() > 2 {
+            return None;
+        }
         (
             {
                 let value = &array.get(0);
@@ -397,7 +400,7 @@ pub fn x_details_x_pair_detail_from_event(
                 if value.is_undefined() || value.is_null() {
                     None
                 } else {
-                    value.as_f64()
+                    Some(value.as_f64()?)
                 }
             },
         )

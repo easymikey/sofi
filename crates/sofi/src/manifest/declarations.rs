@@ -22,7 +22,9 @@ use crate::{
 #[derive(Debug)]
 pub(crate) struct Declarations {
     /// The directory the manifest's module paths are relative to.
-    pub(crate) types_dir: PathBuf,
+    types_dir: PathBuf,
+    /// Missing format-specific entries and the generic paths tried in their place.
+    entry_fallbacks: BTreeMap<PathBuf, PathBuf>,
     /// Every file that could be read.
     modules: BTreeMap<PathBuf, DeclarationFile>,
     /// The canonical `npm` directory of the package cache; a file under it is
@@ -33,15 +35,25 @@ pub(crate) struct Declarations {
     canonical_types_dir: Option<PathBuf>,
 }
 
-/// One step of a lookup chain: the `(file, name)` pair being resolved, the
+/// The namespace a lookup reads; both share the cumulative package history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Namespace {
+    /// Local declarations and imported bindings used by type bodies.
+    Lexical,
+    /// Public names reached through imports or explicit manifest references.
+    Exported,
+}
+
+/// One step of a lookup chain: the `(file, name, namespace)` being resolved, the
 /// type arguments it is instantiated with, and the pair that asked for it.
-/// Seeing a pair again stops alias cycles.
+/// Seeing a key again stops alias cycles.
 #[derive(Debug)]
 pub(crate) struct Chain<'a> {
     pub(crate) file: &'a Path,
     pub(crate) name: &'a str,
     pub(crate) arguments: &'a [String],
     pub(crate) parent: Option<&'a Chain<'a>>,
+    pub(crate) namespace: Namespace,
 }
 
 impl Chain<'_> {
@@ -50,15 +62,18 @@ impl Chain<'_> {
         std::iter::successors(chain, |step| step.parent)
     }
 
-    fn contains(chain: Option<&Chain<'_>>, file: &Path, name: &str) -> bool {
-        Self::steps(chain).any(|step| step.file == file && step.name == name)
+    fn contains(chain: Option<&Chain<'_>>, file: &Path, name: &str, namespace: Namespace) -> bool {
+        Self::steps(chain)
+            .any(|step| step.file == file && step.name == name && step.namespace == namespace)
     }
 }
 
 /// The names one file declares or brings in.
 #[derive(Debug, Default)]
 pub(crate) struct DeclarationFile {
+    /// Lexical bindings, kept separate from exported spellings.
     names: BTreeMap<String, Definition>,
+    exports: BTreeMap<String, Definition>,
     /// Every type, interface, enum and class name the file declares, modelled
     /// or not.
     declared: BTreeSet<String>,
@@ -120,9 +135,9 @@ enum Definition {
         text: String,
     },
     Enum(Vec<UnionMember>),
-    /// `import { name } from`, `export { name } from`, `import('from').name`.
+    /// An imported or exported name; no `from` means the same file.
     Import {
-        from: String,
+        from: Option<String>,
         name: String,
     },
 }
@@ -151,9 +166,15 @@ enum Target<'a> {
     Enum(&'a [UnionMember]),
 }
 
-/// The declaration file for a manifest module path such as `a/b.js`.
-pub(crate) fn entry(types_dir: &Path, module: &str) -> PathBuf {
-    types_dir.join(module).with_extension("d.ts")
+/// The preferred declaration file for a manifest module path such as `a/b.js`.
+fn preferred_entry(types_dir: &Path, module: &str) -> PathBuf {
+    let path = types_dir.join(module);
+    let extension = match path.extension().and_then(|ext| ext.to_str()) {
+        Some("mjs") => "d.mts",
+        Some("cjs") => "d.cts",
+        _ => "d.ts",
+    };
+    path.with_extension(extension)
 }
 
 /// The declaration files that `manifest` names: its modules and the modules
@@ -171,7 +192,7 @@ pub(crate) fn entries(types_dir: &Path, manifest: &Manifest) -> BTreeSet<PathBuf
                 .filter_map(|reference| reference.module.as_deref());
             std::iter::once(module.path.as_str()).chain(referenced)
         })
-        .map(|module| entry(types_dir, module))
+        .map(|module| preferred_entry(types_dir, module))
         .collect()
 }
 
@@ -190,7 +211,22 @@ impl Declarations {
         cache_dir: Option<PathBuf>,
         canonical_types_dir: Option<PathBuf>,
     ) -> Self {
-        Self { types_dir, modules, cache_dir, canonical_types_dir }
+        Self {
+            types_dir,
+            entry_fallbacks: BTreeMap::new(),
+            modules,
+            cache_dir,
+            canonical_types_dir,
+        }
+    }
+
+    pub(crate) fn with_entry_fallbacks(self, entry_fallbacks: BTreeMap<PathBuf, PathBuf>) -> Self {
+        Self { entry_fallbacks, ..self }
+    }
+
+    pub(crate) fn entry(&self, module: &str) -> PathBuf {
+        let preferred = preferred_entry(&self.types_dir, module);
+        self.entry_fallbacks.get(&preferred).cloned().unwrap_or(preferred)
     }
 
     /// Looks the name of `link` instantiated with its arguments (TS type
@@ -207,6 +243,15 @@ impl Declarations {
         })
     }
 
+    /// Looks up a public name before reading its underlying lexical binding.
+    pub(crate) fn lookup_exported(
+        &self,
+        link: &Chain<'_>,
+        caller: &model::TypeLookup<'_>,
+    ) -> Option<ResolvedType> {
+        self.lookup(&Chain { namespace: Namespace::Exported, ..*link }, caller)
+    }
+
     pub(crate) fn nullish_expansion(
         &self,
         link: &Chain<'_>,
@@ -215,6 +260,15 @@ impl Declarations {
         let read =
             |target: Target<'_>, at: &Chain<'_>| Some(alias_expansion(self, target, arguments, at));
         lookup_with(self, link, &read).unwrap_or(NullishExpansion::Unresolved)
+    }
+
+    /// Classifies the lexical binding behind a public name.
+    pub(crate) fn nullish_expansion_exported(
+        &self,
+        link: &Chain<'_>,
+        arguments: &[NullishExpansion],
+    ) -> NullishExpansion {
+        self.nullish_expansion(&Chain { namespace: Namespace::Exported, ..*link }, arguments)
     }
 
     /// Looks `name` up in the package's own files when the file that names it
@@ -249,9 +303,21 @@ impl Declarations {
 
     /// Whether `name` is declared in `file` or what it imports and re-exports.
     pub(crate) fn declares(&self, file: &Path, name: &str, chain: Option<&Chain<'_>>) -> bool {
-        let link = Chain { file, name, arguments: &[], parent: chain };
-        !Chain::contains(chain, file, name)
-            && self.modules.get(file).is_some_and(|module| module_declares(self, module, &link))
+        let link =
+            Chain { file, name, arguments: &[], parent: chain, namespace: Namespace::Lexical };
+        declaration_exists(self, &link)
+    }
+
+    /// Whether a public name leads to a declaration, modelled or opaque.
+    pub(crate) fn declares_exported(
+        &self,
+        file: &Path,
+        name: &str,
+        chain: Option<&Chain<'_>>,
+    ) -> bool {
+        let link =
+            Chain { file, name, arguments: &[], parent: chain, namespace: Namespace::Exported };
+        declaration_exists(self, &link)
     }
 
     /// Whether looking into `file` would enter a dependency package beyond
@@ -293,30 +359,59 @@ fn lookup_with<T>(
     read: &impl Fn(Target<'_>, &Chain<'_>) -> Option<T>,
 ) -> Option<T> {
     if declarations.too_deep(link.file, link.parent)
-        || Chain::contains(link.parent, link.file, link.name)
+        || Chain::contains(link.parent, link.file, link.name, link.namespace)
     {
         return read(Target::Opaque, link);
     }
     let module = declarations.modules.get(link.file)?;
     let targets = &module.resolved;
-    let follow = |target: &Path, name: &str| {
+    let follow = |target: &Path, name: &str, namespace| {
         lookup_with(
             declarations,
-            &Chain { file: target, name, arguments: link.arguments, parent: Some(link) },
+            &Chain { file: target, name, arguments: link.arguments, parent: Some(link), namespace },
             read,
         )
     };
-    match module.names.get(link.name) {
+    let names = match link.namespace {
+        Namespace::Lexical => &module.names,
+        Namespace::Exported => &module.exports,
+    };
+    match names.get(link.name) {
         Some(Definition::Alias { params, text }) => read(Target::Alias(params, text), link),
         Some(Definition::Enum(members)) => read(Target::Enum(members), link),
-        Some(Definition::Import { from, name }) => follow(targets.get(from)?, name),
-        None if module.declared.contains(link.name) => read(Target::Opaque, link),
+        Some(Definition::Import { from: Some(from), name }) => {
+            follow(targets.get(from)?, name, Namespace::Exported)
+        }
+        Some(Definition::Import { from: None, name }) => {
+            follow(link.file, name, Namespace::Lexical)
+        }
+        None if link.namespace == Namespace::Exported
+            && (module.names.contains_key(link.name) || module.declared.contains(link.name)) =>
+        {
+            follow(link.file, link.name, Namespace::Lexical)
+        }
+        None if link.namespace == Namespace::Lexical && module.declared.contains(link.name) => {
+            read(Target::Opaque, link)
+        }
+        None if link.namespace == Namespace::Lexical && link.parent.is_none() => {
+            follow(link.file, link.name, Namespace::Exported)
+        }
         None => module
             .stars
             .iter()
             .filter_map(|from| module.resolved.get(from))
-            .find_map(|target| follow(target, link.name)),
+            .find_map(|target| follow(target, link.name, Namespace::Exported)),
     }
+}
+
+/// Declaration existence with the same namespace and package guards as lookup.
+fn declaration_exists(declarations: &Declarations, link: &Chain<'_>) -> bool {
+    !declarations.too_deep(link.file, link.parent)
+        && !Chain::contains(link.parent, link.file, link.name, link.namespace)
+        && declarations
+            .modules
+            .get(link.file)
+            .is_some_and(|module| module_declares(declarations, module, link))
 }
 
 /// Whether `dir` is a package directory of `cache`: `<algorithm>/<hex>` in it.
@@ -331,19 +426,40 @@ fn module_declares(
     module: &DeclarationFile,
     link: &Chain<'_>,
 ) -> bool {
-    module.declared.contains(link.name)
-        || match module.names.get(link.name) {
-            Some(Definition::Import { from, name: imported }) => module
-                .resolved
-                .get(from)
-                .is_some_and(|target| declarations.declares(target, imported, Some(link))),
-            Some(Definition::Alias { .. } | Definition::Enum(_)) => true,
-            None => module
-                .stars
-                .iter()
-                .filter_map(|from| module.resolved.get(from))
-                .any(|target| declarations.declares(target, link.name, Some(link))),
+    let follow = |file: &Path, name: &str, namespace| {
+        declaration_exists(
+            declarations,
+            &Chain { file, name, arguments: &[], parent: Some(link), namespace },
+        )
+    };
+    let names = match link.namespace {
+        Namespace::Lexical => &module.names,
+        Namespace::Exported => &module.exports,
+    };
+    match names.get(link.name) {
+        Some(Definition::Import { from: Some(from), name }) => module
+            .resolved
+            .get(from)
+            .is_some_and(|target| follow(target, name, Namespace::Exported)),
+        Some(Definition::Import { from: None, name }) => {
+            follow(link.file, name, Namespace::Lexical)
         }
+        Some(Definition::Alias { .. } | Definition::Enum(_)) => true,
+        None if link.namespace == Namespace::Exported
+            && (module.names.contains_key(link.name) || module.declared.contains(link.name)) =>
+        {
+            follow(link.file, link.name, Namespace::Lexical)
+        }
+        None if link.namespace == Namespace::Lexical && module.declared.contains(link.name) => true,
+        None if link.namespace == Namespace::Lexical && link.parent.is_none() => {
+            follow(link.file, link.name, Namespace::Exported)
+        }
+        None => module
+            .stars
+            .iter()
+            .filter_map(|from| module.resolved.get(from))
+            .any(|target| follow(target, link.name, Namespace::Exported)),
+    }
 }
 
 fn alias_expansion(
@@ -441,10 +557,12 @@ pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Resolution) -> Decla
         .map(|from| from.value.to_string_lossy().into_owned())
         .collect();
     let names: BTreeMap<String, Definition> = entries.into_iter().collect();
+    let exports: BTreeMap<String, Definition> = parsed.body.iter().flat_map(item_exports).collect();
     let resolutions: Vec<(String, Resolution)> = names
         .values()
+        .chain(exports.values())
         .filter_map(|definition| match definition {
-            Definition::Import { from, .. } => Some(from),
+            Definition::Import { from, .. } => from.as_ref(),
             Definition::Alias { .. } | Definition::Enum(_) => None,
         })
         .chain(&stars)
@@ -472,19 +590,22 @@ pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Resolution) -> Decla
             Resolution::Found(_) | Resolution::Nowhere(_) => None,
         })
         .collect();
-    DeclarationFile { names, declared: declared.collect(), stars, resolved, missing, absent }
+    DeclarationFile {
+        names,
+        exports,
+        declared: declared.collect(),
+        stars,
+        resolved,
+        missing,
+        absent,
+    }
 }
 
-/// The names `item` defines: what it imports or re-exports by name, or the
+/// The lexical names `item` defines: what it imports by name, or the
 /// alias, interface or enum it declares.
 fn item_definitions(item: &ModuleItem, source: &str) -> Vec<(String, Definition)> {
     match item {
-        ModuleItem::ModuleDecl(ModuleDecl::ExportNamed(export)) => export
-            .specifiers
-            .iter()
-            .filter_map(|specifier| export_definition(specifier, export))
-            .collect(),
-        ModuleItem::ModuleDecl(ModuleDecl::ExportAll(_)) => Vec::new(),
+        ModuleItem::ModuleDecl(ModuleDecl::ExportNamed(_) | ModuleDecl::ExportAll(_)) => Vec::new(),
         ModuleItem::ModuleDecl(ModuleDecl::Import(import)) => import
             .specifiers
             .iter()
@@ -497,21 +618,30 @@ fn item_definitions(item: &ModuleItem, source: &str) -> Vec<(String, Definition)
     }
 }
 
-/// `export { orig as exported } from 'from'`: `exported` imported from `from`.
+/// The public names `item` forwards to local bindings or another module.
+fn item_exports(item: &ModuleItem) -> Vec<(String, Definition)> {
+    let ModuleItem::ModuleDecl(ModuleDecl::ExportNamed(export)) = item else {
+        return Vec::new();
+    };
+    export.specifiers.iter().filter_map(|specifier| export_definition(specifier, export)).collect()
+}
+
+/// A named export forwarding to its source module or its local name.
 fn export_definition(
     specifier: &ExportSpecifier,
     export: &NamedExport,
 ) -> Option<(String, Definition)> {
-    let (ExportSpecifier::Named(named), Some(from)) = (specifier, &export.src) else {
+    let ExportSpecifier::Named(named) = specifier else {
         return None;
     };
-    Some((
-        named.exported.as_ref().unwrap_or(&named.orig).atom().to_string(),
-        Definition::Import {
-            from: from.value.to_string_lossy().into_owned(),
-            name: named.orig.atom().to_string(),
-        },
-    ))
+    let name = named.orig.atom().to_string();
+    let exported = named.exported.as_ref().unwrap_or(&named.orig).atom().to_string();
+    let from = export.src.as_ref().map(|from| from.value.to_string_lossy().into_owned());
+    // An identity export must keep the original declaration or import binding.
+    if from.is_none() && exported == name {
+        return None;
+    }
+    Some((exported, Definition::Import { from, name }))
 }
 
 /// `import { imported as local } from 'from'`: `local` imported from `from`.
@@ -525,7 +655,7 @@ fn import_definition(
     Some((
         named.local.sym.to_string(),
         Definition::Import {
-            from: import.src.value.to_string_lossy().into_owned(),
+            from: Some(import.src.value.to_string_lossy().into_owned()),
             name: named
                 .imported
                 .as_ref()
@@ -586,7 +716,7 @@ fn import_alias(import: &TsImportType, params: &[Param]) -> Option<Definition> {
         return None;
     };
     (import.type_args.is_none() && params.is_empty()).then(|| Definition::Import {
-        from: import.arg.value.to_string_lossy().into_owned(),
+        from: Some(import.arg.value.to_string_lossy().into_owned()),
         name: name.sym.to_string(),
     })
 }
@@ -688,7 +818,7 @@ mod tests {
         crate::packages::exports::declarations(
             root,
             root,
-            modules.iter().map(|module| entry(root, module)),
+            modules.iter().map(|module| preferred_entry(root, module)),
             &fixture_scope(&pins, &cache),
         )
         .0
@@ -721,7 +851,7 @@ mod tests {
     /// `name` looked up in `file` without arguments, as the first link.
     fn lookup(declarations: &Declarations, file: &Path, name: &str) -> Option<ResolvedType> {
         declarations.lookup(
-            &Chain { file, name, arguments: &[], parent: None },
+            &Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical },
             &model::TypeLookup::new(declarations, file, &[]),
         )
     }
@@ -731,7 +861,7 @@ mod tests {
     fn follows_dependency_packages_recursively() {
         let root = "../../tests/fixtures/lion/dist-types";
         let declarations = load(root, &["components/input-tel/src/LionInputTel.js"]);
-        let tel = entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
+        let tel = preferred_entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
         assert!(lookup(&declarations, &tel, "RegionCode").is_some());
         assert!(reaches(
             &declarations,

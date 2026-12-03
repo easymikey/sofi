@@ -142,10 +142,14 @@ impl ManifestDirectory {
             .zip(files)
             .find(|(_, file)| matches!(file, File::Found { .. }))
             .ok_or_else(|| file::Error::Missing { path: dir.join("package.json") })?;
-        let library = if library.as_os_str().is_empty() { Path::new(".") } else { library };
+        let library = explicit_directory(library);
         let roots = add::library_roots(&library.display().to_string(), file)?;
         Ok(LibraryRequirements { dir: library.to_owned(), roots })
     }
+}
+
+fn explicit_directory(dir: &Path) -> &Path {
+    if dir.as_os_str().is_empty() { Path::new(".") } else { dir }
 }
 
 /// The library folder and what its package.json asks for, before its `.npmrc` is read.

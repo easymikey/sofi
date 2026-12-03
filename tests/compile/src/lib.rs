@@ -26,14 +26,6 @@ pub mod for_html {
         colliding_features, colliding_modules, details_features, details_split,
         keyword_features, keyword_modules
     ]);
-
-    /// The readme example.
-    #[expect(dead_code, reason = "the readme example is only compiled")]
-    pub mod readme {
-        use super::shoelace;
-
-        include!(concat!(env!("OUT_DIR"), "/readme/html.rs"));
-    }
 }
 
 /// The maud port.
@@ -57,13 +49,6 @@ pub mod for_leptos {
     generated!("for_leptos", files: [
         binary_tag, binding_locals, button, button_acme, clash, details, dotted_tag, emoji_tag, plain, raw, shoelace, unicode_tag
     ], modules: [details_features, shoelace_split]);
-
-    /// The readme example.
-    pub mod readme {
-        use super::shoelace;
-
-        include!(concat!(env!("OUT_DIR"), "/readme/leptos.rs"));
-    }
 
     #[cfg(test)]
     mod tests {
@@ -143,13 +128,6 @@ pub mod for_dioxus {
         binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw, shoelace,
         slot_and_property, stripped_helpers, unicode_tag
     ], modules: [details_features, shoelace_split]);
-
-    /// The readme example.
-    pub mod readme {
-        use super::shoelace;
-
-        include!(concat!(env!("OUT_DIR"), "/readme/dioxus.rs"));
-    }
 
     #[cfg(test)]
     mod tests {

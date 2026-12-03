@@ -54,15 +54,12 @@ mod tests {
     }
 
     #[rstest]
-    #[case::missing(false)]
-    #[case::unreadable_directory(true)]
-    fn removing_with_a_broken_library_manifest_keeps_the_pins(#[case] directory: bool) {
+    #[case::missing("kept")]
+    #[case::unreadable_directory("kept/package.json")]
+    fn removing_with_a_broken_library_manifest_keeps_the_pins(#[case] directory: &str) {
         let project = tempfile::tempdir().unwrap();
         let dir = project.path();
-        let manifest = dir.join("kept/package.json");
-        if directory {
-            std::fs::create_dir_all(&manifest).unwrap();
-        }
+        std::fs::create_dir_all(dir.join(directory)).unwrap();
         let path = dir.join("sofi.toml");
         let config = "[dependencies]\ngone = { path = 'gone' }\nkept = { path = 'kept' }\n[pins]\nlit = { version = '3.0.0', integrity = 'sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==' }\n";
         std::fs::write(&path, config).unwrap();

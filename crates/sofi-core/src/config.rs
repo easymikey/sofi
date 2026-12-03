@@ -942,8 +942,7 @@ fn edit_entries(
         drop(entries.insert(edit.name.as_str(), value(range)));
         return Ok(());
     }
-    // A bare range has no output yet, as a new entry has none.
-    let needs_default_output = !matches!(state, Entry::Table);
+    let new_table = !matches!(state, Entry::Table);
     if let Entry::Bare(range) = state {
         let table: InlineTable = [(VERSION, range)].into_iter().collect();
         drop(entries.insert(edit.name.as_str(), Item::Value(Value::InlineTable(table))));
@@ -953,7 +952,7 @@ fn edit_entries(
         .or_insert(Item::Value(Value::InlineTable(InlineTable::new())))
         .as_table_like_mut()
         .ok_or_else(|| Error::DependenciesNotATable { path: path.to_path_buf() })?;
-    apply_dependency_edit(entry, edit, needs_default_output)
+    apply_dependency_edit(entry, edit, new_table)
 }
 
 /// What a `[dependencies]` entry is before an edit.
@@ -1056,11 +1055,11 @@ fn pin_item(pin: &Pin) -> Item {
     Item::Value(Value::InlineTable(fields.into_iter().collect()))
 }
 
-/// Writes `edit` into its `entry`; a new table also gets the default output.
+/// Writes `edit` into its `entry`.
 fn apply_dependency_edit(
     entry: &mut dyn TableLike,
     edit: &DependencyEdit,
-    needs_default_output: bool,
+    new_table: bool,
 ) -> Result<(), Error> {
     // An entry has one source: the new one replaces the other key.
     match &edit.source {
@@ -1088,6 +1087,7 @@ fn apply_dependency_edit(
     if let Some(backend) = backend {
         set(entry, BACKEND, backend.name());
     }
+    let needs_default_output = new_table || (backend.is_some() && !entry.contains_key(OUTPUT));
     output
         .clone()
         .or_else(|| needs_default_output.then(|| default_output(&edit.name)))

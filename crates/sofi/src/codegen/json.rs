@@ -351,9 +351,13 @@ fn tuple_type(
             }
         })
         .unzip();
+    let max_len = proc_macro2::Literal::usize_unsuffixed(items.len());
     let read = quote! {
         {
             let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
+            if array.length() > #max_len {
+                return None;
+            }
             (#(#reads,)*)
         }
     };
@@ -744,15 +748,12 @@ pub(super) fn read_own(id: &Ident) -> TokenStream {
 /// for undefined or null.
 pub(super) fn read_at(source: &TokenStream, read: &TokenStream, presence: Presence) -> TokenStream {
     match presence {
-        Presence::Optional => {
-            let read = some(read);
-            quote! {
-                {
-                    let value = &#source;
-                    if value.is_undefined() || value.is_null() { None } else { #read }
-                }
+        Presence::Optional => quote! {
+            {
+                let value = &#source;
+                if value.is_undefined() || value.is_null() { None } else { Some(#read) }
             }
-        }
+        },
         Presence::Required => quote! { { let value = &#source; #read } },
     }
 }

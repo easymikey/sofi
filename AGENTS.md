@@ -1,1 +1,0 @@
-Define concrete Rust error types with `#[derive(thiserror::Error)]` and specify their `Display` messages with `#[error(...)]`. Mark underlying errors with `#[source]` or `#[from]` to preserve the causal chain.

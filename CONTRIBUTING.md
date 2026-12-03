@@ -1,72 +1,83 @@
 # Contributing
 
+Bug fixes, documentation improvements, and small cleanups can go straight to a pull request. Open an issue first before changing the public API, CLI flags, `sofi.toml` schema, or adding a backend.
+
+To report a bug, use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.yml).
+
+## Architecture and design goals
+
+The workspace layers flow in one direction:
+
+- `sofi-types`: internal shared types.
+- `sofi`: the `build.rs` codegen library.
+- `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates (verified by [tests/architecture.rs](tests/architecture.rs)).
+- `sofi-cli`: thin I/O shell around `sofi-core`.
+
+Follow these design rules across all crates:
+
+- Deterministic output and value flow: use `BTreeMap` and `BTreeSet` instead of `HashMap` and `HashSet`, and build collections with iterators (`collect`, `map`, `fold`) instead of mutation. [clippy.toml](clippy.toml) enforces these rules.
+- Error handling: production code returns typed `thiserror` errors and never panics; tests may `unwrap` and `assert!`.
+
 ## Setup
 
+Install `rustup` and [`just`](https://github.com/casey/just), then run these commands from the workspace root:
+
 ```sh
-brew install just
 cargo install cargo-run-bin --locked
 rustup toolchain install
 just setup
 ```
 
-- `rust-toolchain.toml` pins the stable toolchain, and `rustup toolchain install` installs it.
-- Every other tool is pinned in `Cargo.toml` under `[workspace.metadata.bin]` and runs as `cargo bin <tool>`. `just setup` installs them into `.bin/` and installs the git hooks.
+- [rust-toolchain.toml](rust-toolchain.toml) pins the Rust toolchain, components, and targets.
+- `just setup` installs the tools pinned in `Cargo.toml` into `.bin/` and configures the Git hooks in [prek.toml](prek.toml).
+- Library crates target MSRV `1.88`, and the CLI and test packages target `1.100`. CI checks each workspace member against its minimum Rust version.
 
-Libraries declare Rust 1.88 as their MSRV; executable packages declare Rust 1.100. Development uses the stable toolchain. `just msrv` checks each workspace member with its declared minimum.
+## Verifying changes
 
-## Checks
-
-Each command lives once, as a `just` recipe (`just --list`). The git hooks (`prek.toml`) and CI call the same recipes; `just gate` runs the whole set.
-
-| Stage | Runs |
-|---|---|
-| commit | whitespace, TOML and YAML checks, `just fmt-check`, `just spell` |
-| commit message | `committed` (Conventional Commits) |
-| push | `just lint`, `just test`, `just doc`, `just style`, `just unused-deps`, and `just deps` when a `Cargo.toml` or `Cargo.lock` changed |
-| CI extra | `just check-backend leptos` and `just check-backend dioxus`, which build the framework test targets, and `just e2e-registry`, which runs sofi against a private Verdaccio in Docker (under Colima, `colima start` first) |
-| weekly (CI) | `just audit`, `just msrv` |
-| release (by hand) | `just release-check` |
-
-A real word the spell check flags goes under `[default.extend-words]` in `typos.toml`.
-
-For manual release checks on Linux, run each GNU and musl CLI binary in a Docker image with the matching architecture and C library. On both ARM64 and x86_64, run `sofi --help`, then `sofi gen` and `sofi gen --check` against the same manifest and output.
-
-For Windows, type-check the CLI for both MSVC targets. These commands stop before linking. Testing either executable requires a separate smoke test on Windows.
+Before opening a pull request, run the full local check suite from the workspace root:
 
 ```sh
-cargo check --locked -p sofi-cli --target x86_64-pc-windows-msvc
-cargo check --locked -p sofi-cli --target aarch64-pc-windows-msvc
+just check
 ```
+
+`just check` runs formatting, spelling, lints, tests, and documentation checks. While iterating locally, run the targeted suite for your change:
+
+- `just test <filter>` (for example `just test registry` or `just test -p sofi-core`) runs fast unit and integration tests without `trybuild` or doctests.
+- `cargo test -p sofi-tests --all-features --locked` verifies the generator API, output, and diagnostics.
+- `cargo test -p sofi-compile-tests --features maud --locked` compiles generated bindings in a consumer crate (replace `maud` with `leptos` or `dioxus` to check another backend).
+- Follow the [Lit example](examples/lit/README.md) for a browser smoke check.
+
+When updating outputs or CLI definitions:
+
+- Review `insta` snapshot diffs carefully, and set `INSTA_UPDATE=always` only when updating snapshots intentionally.
+- Run `just cli-docs` whenever `clap` definitions or help text change so [docs/reference/cli.md](docs/reference/cli.md) stays up to date.
 
 ## Commit messages
 
-[Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject`, the subject in lower case and without a version number (`committed` does not check the last rule; review does). Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`. A breaking change takes `!` after the type or scope (`feat!: ...`) or a `BREAKING CHANGE:` footer.
+Write [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) in English with `type(scope): subject` and a lowercase subject, such as `fix(cli): resolve declarations for module entries`.
 
-The type does not decide the version: the maintainer picks the release level by hand.
+- Allowed types: `feat`, `fix`, `refactor`, `perf`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`.
+- Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
+- Keep commits atomic: every commit in a pull request branch must build, pass tests, and pass `committed` ([ci.yml](.github/workflows/ci.yml) checks `origin/main..HEAD`).
+- Separate refactors from feature changes and clean up `WIP` or `fixup` commits with `git rebase -i`.
 
 ## Code
 
-- Production code does not panic; tests may `unwrap`.
-- Nesting stays at depth 2 and functions take at most 4 parameters (`excessive-nesting-threshold`, `too-many-arguments-threshold` in the root `clippy.toml`): move deeper blocks into named functions and group parameters that belong together into a struct.
-- Suppress a lint with `#[expect(lint, reason = "..")]`, never with a bare `#[allow]`.
-- Every public item has rustdoc: a one-line summary, `# Errors` on functions that return `Result`, `# Examples` that use `?`.
+- Keep nesting shallow (depth 2) and functions to at most 4 parameters (`excessive-nesting-threshold` and `too-many-arguments-threshold` in [clippy.toml](clippy.toml)).
+- Suppress lints only with `#[expect(lint, reason = "..")]`, never with `#[allow]`.
+- Document every public item with rustdoc: a one-line summary, `# Errors` on functions returning `Result`, and `# Examples` using `?`.
 
 ## Docs
 
-- `docs/` follows [Diátaxis](https://diataxis.fr): `tutorial/`, `how-to/`, `reference/`, `explanation/`. One type per page; start a page from the `_template.md` of its section.
-- Document only what is implemented, in the same commit as the code. Code in a page comes from a compiled example or runs as a doctest.
-- Language: English, active voice, one line per paragraph, one term per concept. Avoid "simply", "just" and "easily". No dashes in text the user sees in the program.
+- Place user guides under `docs/guides/` and reference tables under `docs/reference/`, and link new pages from `docs/index.md`.
+- Document only implemented behavior in the same commit as the code. Code snippets in docs must come from a compiled example or run as a doctest.
+- Write in English using active voice, one line per paragraph, and one term per concept. Avoid "simply", "just", and "easily", and avoid dashes in user-facing program output.
 
 ## Changelog
 
-Write the changelog by hand under `## Unreleased` in the root `CHANGELOG.md`, in the same commit as the change. Groups: `Added`, `Changed`, `Fixed`, `Removed`; one line per change, starting with what the user types or sees. A breaking change goes in a first paragraph, `Breaking: ...`, with the steps to migrate.
+For a user-visible change, add an entry under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) in the same commit:
 
-## Releases
+- Group entries under `Breaking`, `Features`, or `Fixes` using `- **scope:** summary`.
+- Include migration steps in `Breaking` entries.
 
-The workspace crates share one version, one changelog and one tag named `v<version>` until 1.0.
-
-1. Prepare and commit the release notes under `## Unreleased` on `main`.
-2. Run `just release-check`.
-3. After maintainer approval, run `just release 0.1.0` for the first release. For later releases, run `just release <level>` with `patch`, `minor` or `major`. The recipe adds the version heading, commits the release and creates a local tag. Inspect the notes with `just release-notes v<version>`.
-4. After explicit maintainer agreement, run `just push-release` to push main and its release tag. Publish to crates.io with `just publish` only when the maintainer explicitly approves publication.
-5. Once the maintainer approves the GitHub release, run `gh release create v<version> --verify-tag --notes "$(just release-notes v<version>)"`.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in sofi is dual-licensed under the [Apache License, Version 2.0](LICENSE-APACHE) and [MIT License](LICENSE-MIT), without additional terms or conditions.

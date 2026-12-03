@@ -8,7 +8,8 @@ mod tests {
         time::SystemTime,
     };
 
-    use sofi::{Codegen, Errors, OutputFilePlan, html::Elements, reconcile};
+    use rstest::rstest;
+    use sofi::{Codegen, Errors, Input, OutputFilePlan, html::Elements, reconcile};
 
     use crate::support::parsed;
 
@@ -305,6 +306,36 @@ mod tests {
         assert_eq!(plan.write_to(root).unwrap(), planned_output);
         assert!(planned_output.files.keys().any(|path| path.ends_with("mod.rs")));
         assert_eq!(pending_changes(&plan, root, "shoelace"), OutputFilePlan::default());
+    }
+
+    #[rstest]
+    #[case::mjs("mjs", "d.mts")]
+    #[case::cjs("cjs", "d.cts")]
+    fn fallback_declaration_is_an_input_instead_of_the_absent_preferred_file(
+        #[case] extension: &str,
+        #[case] preferred_extension: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let manifest = root.join("custom-elements.json");
+        let declaration = root.join("element.d.ts");
+        let preferred = root.join(format!("element.{preferred_extension}"));
+        let cem = serde_json::json!({"modules": [{
+            "path": format!("element.{extension}"),
+            "declarations": [{
+                "name": "Element", "customElement": true, "tagName": "x-element",
+                "attributes": [{"name": "mode", "type": {"text": "Mode"}}]
+            }]
+        }]});
+        std::fs::write(&manifest, cem.to_string()).unwrap();
+        std::fs::write(root.join("package.json"), r#"{"name":"fallback-test","version":"1.0.0"}"#)
+            .unwrap();
+        std::fs::write(&declaration, "export type Mode = 'small' | 'large';\n").unwrap();
+
+        let output = Codegen::file("elements.rs", Elements::new(manifest)).output().unwrap();
+
+        assert!(output.inputs.contains(&Input::Project { path: declaration }));
+        assert!(!output.inputs.contains(&Input::Absent { path: preferred }));
     }
 
     #[test]

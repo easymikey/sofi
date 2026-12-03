@@ -2,6 +2,7 @@
 //!
 //! This crate is internal and makes no stability promise. Use the types
 //! through `sofi` or `sofi-core`, which re-export them.
+#![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 extern crate alloc;
 

@@ -3,7 +3,7 @@
 # test registry (tests/support.rs) serves. `{registry}` in a tarball URL
 # is replaced by the server's address. Needs jq, openssl, tar, gzip.
 set -eu
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../../../.." && pwd)
 out=$root/crates/sofi-cli/tests/fixtures/registry
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

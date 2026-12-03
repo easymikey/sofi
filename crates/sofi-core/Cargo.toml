@@ -10,6 +10,7 @@ authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen", "cli"]
 categories = ["development-tools", "command-line-utilities"]
 description = "The pure part of the sofi binary: everything except the real world"
+include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 # No dependency here can reach a file, a socket or a terminal.
 [dependencies]
@@ -138,7 +139,7 @@ undocumented_unsafe_blocks = "deny"
 missing_errors_doc = "deny"
 missing_panics_doc = "deny"
 
-# Tests assert: `just lint` denies this lint for `--lib --bins` only.
+# Tests assert; crate roots deny this lint under cfg(not(test)).
 disallowed_macros = "allow"
 disallowed_methods = "deny"
 disallowed_types = "deny"

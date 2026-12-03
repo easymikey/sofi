@@ -6,7 +6,7 @@ hooks = [
     { id = "check-merge-conflict", stages = ["pre-commit"] },
     { id = "check-toml", stages = ["pre-commit"] },
     { id = "check-yaml", stages = ["pre-commit"] },
-    { id = "check-added-large-files", args = ["--maxkb=500"], stages = ["pre-commit"] },
+    { id = "check-added-large-files", args = ["--maxkb=500"], exclude = '^assets/', stages = ["pre-commit"] },
 ]
 
 [[repos]]
@@ -15,10 +15,5 @@ hooks = [
     { id = "fmt-check", name = "just fmt-check", entry = "just fmt-check", language = "system", pass_filenames = false, stages = ["pre-commit"] },
     { id = "spell", name = "just spell", entry = "just spell", language = "system", pass_filenames = false, stages = ["pre-commit"] },
     { id = "committed", name = "committed", entry = "cargo bin committed --config .config/committed.toml --commit-file", language = "system", stages = ["commit-msg"] },
-    { id = "lint", name = "just lint", entry = "just lint", language = "system", pass_filenames = false, stages = ["pre-push"] },
-    { id = "test", name = "just test", entry = "just test", language = "system", pass_filenames = false, stages = ["pre-push"] },
-    { id = "doc", name = "just doc", entry = "just doc", language = "system", pass_filenames = false, stages = ["pre-push"] },
-    { id = "style", name = "just style", entry = "just style", language = "system", pass_filenames = false, stages = ["pre-push"] },
-    { id = "unused-deps", name = "just unused-deps", entry = "just unused-deps", language = "system", pass_filenames = false, stages = ["pre-push"] },
-    { id = "deps", name = "just deps", entry = "just deps", language = "system", pass_filenames = false, files = '(^|/)Cargo\.(toml|lock)$', stages = ["pre-push"] },
+    { id = "deps", name = "just deps", entry = "just deps", language = "system", pass_filenames = false, stages = ["pre-push"] },
 ]

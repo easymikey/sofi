@@ -2,6 +2,7 @@
 //!
 //! Add `sofi = { package = "sofi-cli", version = "0.1" }` under
 //! `[build-dependencies]`, then call `sofi::build()` in `build.rs`.
+#![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 use std::{
     collections::BTreeMap,
