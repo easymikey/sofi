@@ -2,7 +2,6 @@
 //! for overlaps, whatever the file system.
 use std::{
     ffi::OsString,
-    iter::once,
     path::{Component, Path, PathBuf},
 };
 
@@ -23,12 +22,21 @@ pub fn normal(path: &Path) -> PathBuf {
     path.components().fold(Vec::new(), step).into_iter().collect()
 }
 
-fn step<'a>(kept: Vec<Component<'a>>, part: Component<'a>) -> Vec<Component<'a>> {
-    match (part, kept.split_last()) {
-        (Component::CurDir, _) => kept,
-        (Component::ParentDir, Some((Component::Normal(_), rest))) => rest.to_vec(),
-        (part, _) => kept.into_iter().chain(once(part)).collect(),
+#[expect(
+    clippy::disallowed_methods,
+    reason = "linear in-place component stack avoids quadratic Vec rebuilds"
+)]
+fn step<'a>(mut kept: Vec<Component<'a>>, part: Component<'a>) -> Vec<Component<'a>> {
+    match part {
+        Component::CurDir => {}
+        Component::ParentDir if matches!(kept.last(), Some(Component::Normal(_))) => {
+            kept.pop();
+        }
+        Component::ParentDir | Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+            kept.push(part);
+        }
     }
+    kept
 }
 
 /// Whether `path` is the `root` or inside it, comparing normal forms without regard
@@ -95,6 +103,36 @@ mod tests {
     #[case::absolute("/a/./b", "/a/b")]
     fn normal_forms(#[case] path: &str, #[case] want: &str) {
         assert_eq!(normal(Path::new(path)), Path::new(want));
+    }
+
+    #[rstest]
+    #[case::plain("a/b")]
+    #[case::leading_dot("./a/b")]
+    #[case::inner_dot("a/./b")]
+    #[case::parent("out/../a")]
+    #[case::leading_parent("../../a")]
+    #[case::parent_of_parent("a/../../b")]
+    #[case::root("/a/../b")]
+    #[case::root_parent("/../a")]
+    #[case::only_dot(".")]
+    #[case::empty("")]
+    fn normal_is_idempotent(#[case] path: &str) {
+        let once = normal(Path::new(path));
+        assert_eq!(normal(&once), once);
+    }
+
+    #[test]
+    fn normal_scales_linearly_on_deep_paths() {
+        let deep: PathBuf = (0..1_000).flat_map(|_| ["a", "b", ".."]).collect();
+        let expected: PathBuf = core::iter::repeat_n("a", 1_000).collect();
+
+        let started = std::time::Instant::now();
+        let normalized = normal(&deep);
+        let elapsed = started.elapsed();
+
+        assert_eq!(normalized, expected);
+        assert_eq!(normal(&normalized), normalized);
+        assert!(elapsed < core::time::Duration::from_secs(2), "took {elapsed:?}");
     }
 
     #[rstest]

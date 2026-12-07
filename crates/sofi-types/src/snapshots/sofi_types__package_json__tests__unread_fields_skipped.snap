@@ -15,7 +15,7 @@ PackageJson {
     exports: None,
     module: None,
     main: Some(
-        IgnoredAny,
+        "i.js",
     ),
     dependencies: Dependencies(
         {},

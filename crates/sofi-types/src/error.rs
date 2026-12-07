@@ -1,15 +1,17 @@
 //! Errors that stop a run, and [`Errors`] that accumulate them.
 
-use std::{
+use alloc::{collections::BTreeMap, vec::IntoIter};
+use core::{
+    error::Error as CoreError,
     fmt,
     iter::{Chain, Once, once, successors},
-    path::PathBuf,
 };
+use std::path::PathBuf;
 
 use crate::element::TagName;
 
 /// A foreign error kept as the source of an [`Error`] without naming its type.
-pub type Source = Box<dyn std::error::Error + Send + Sync>;
+pub type Source = Box<dyn CoreError + Send + Sync>;
 
 /// Everything that can stop a `sofi gen` run.
 #[derive(Debug, thiserror::Error)]
@@ -246,7 +248,7 @@ impl From<Error> for Errors {
 
 impl IntoIterator for Errors {
     type Item = Error;
-    type IntoIter = Chain<Once<Error>, std::vec::IntoIter<Error>>;
+    type IntoIter = Chain<Once<Error>, IntoIter<Error>>;
 
     fn into_iter(self) -> Self::IntoIter {
         once(self.first).chain(self.rest)
@@ -255,32 +257,38 @@ impl IntoIterator for Errors {
 
 /// `error` and its sources, joined by `: `.
 fn chain(error: &Error) -> String {
-    let first: &dyn std::error::Error = error;
-    successors(Some(first), |cause| cause.source())
+    let first: &(dyn CoreError + 'static) = error;
+    successors(Some(first), |cause| (*cause).source())
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(": ")
 }
 
-/// `lines` and `line`, unless `lines` has it already.
-fn distinct(lines: Vec<String>, line: String) -> Vec<String> {
-    if lines.contains(&line) {
-        return lines;
-    }
-    lines.into_iter().chain(once(line)).collect()
+/// `lines` deduplicated in first-seen order.
+fn distinct(lines: impl Iterator<Item = String>) -> Vec<String> {
+    let seen = lines.enumerate().fold(BTreeMap::new(), |mut seen, (seq, line)| {
+        seen.entry(line).or_insert(seq);
+        seen
+    });
+    let mut ordered: Vec<(usize, String)> =
+        seen.into_iter().map(|(line, seq)| (seq, line)).collect();
+    ordered.sort_unstable_by_key(|&(seq, _)| seq);
+    ordered.into_iter().map(|(_, line)| line).collect()
 }
 
 /// `first` and `rest` as one line for a single error, else as a count and an
 /// indented line per error; each line holds the error with its sources, and an
 /// identical line comes once.
 fn list(first: &Error, rest: &[Error]) -> String {
-    let lines = once(first).chain(rest).map(chain).fold(Vec::new(), distinct);
-    match lines.as_slice() {
-        [line] => line.clone(),
-        _ => lines
-            .iter()
-            .fold(format!("{} errors:", lines.len()), |text, line| format!("{text}\n  {line}")),
-    }
+    let lines = distinct(once(first).chain(rest).map(chain));
+    let [line] = lines.as_slice() else {
+        let header = format!("{} errors:", lines.len());
+        return once(header.as_str())
+            .chain(lines.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("\n  ");
+    };
+    line.clone()
 }
 
 impl fmt::Debug for Errors {
@@ -424,5 +432,45 @@ mod tests {
     )]
     fn errors_show_a_line_each_with_the_reason(#[case] errors: Errors, #[case] text: &str) {
         assert_eq!((errors.to_string(), format!("{errors:?}")), (text.to_owned(), text.to_owned()));
+    }
+
+    #[test]
+    fn distinct_preserves_first_seen_order() {
+        let link = |name: &str| Errors::from(Error::Symlink { link: name.into() });
+        let errors = link("b")
+            .combine(link("a"))
+            .combine(link("b"))
+            .combine(link("c"))
+            .combine(link("a"))
+            .combine(link("d"));
+
+        assert_eq!(
+            errors.to_string(),
+            "4 errors:\n  b is a symbolic link; sofi does not write through it\n  a is a symbolic link; sofi does not write through it\n  c is a symbolic link; sofi does not write through it\n  d is a symbolic link; sofi does not write through it"
+        );
+    }
+
+    #[test]
+    fn deduplicates_two_thousand_errors_preserving_order() {
+        let first = Error::Symlink { link: "link-0000".into() };
+        let rest: Vec<Error> = (1..2_000)
+            .map(|idx| Error::Symlink { link: format!("link-{:04}", idx % 1_000).into() })
+            .collect();
+        let errors = Errors { first, rest };
+
+        let started = std::time::Instant::now();
+        let rendered = errors.to_string();
+        let elapsed = started.elapsed();
+
+        let mut lines = rendered.lines();
+        assert_eq!(lines.next(), Some("1000 errors:"));
+        let collected: Vec<&str> = lines.collect();
+        assert_eq!(collected.len(), 1_000);
+        assert_eq!(collected[0], "  link-0000 is a symbolic link; sofi does not write through it");
+        assert_eq!(
+            collected[999],
+            "  link-0999 is a symbolic link; sofi does not write through it"
+        );
+        assert!(elapsed < core::time::Duration::from_secs(2), "took {elapsed:?}");
     }
 }

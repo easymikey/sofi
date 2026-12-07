@@ -2,11 +2,32 @@ use std::collections::BTreeMap;
 
 use sofi_types::{
     element::TagName,
-    registry_url::{RedactedUrl, RegistryUrl, TarballUrl}, package_json::Dependencies, integrity::Integrity, package_name::PackageName, pin::Pins,
+    exports::{PackageSubpath, ShippedTarget},
+    integrity::Integrity,
+    package_json::{CaseFoldedPath, Dependencies},
+    package_name::{NpmScope, PackageName},
+    pin::Pins,
+    registry_url::{RedactedUrl, RegistryUrl, TarballUrl},
 };
 
 fn name() -> PackageName {
     PackageName("left-pad".into())
+}
+
+fn scope() -> NpmScope {
+    NpmScope("@lit".into())
+}
+
+fn subpath() -> PackageSubpath {
+    PackageSubpath(".".into())
+}
+
+fn shipped() -> ShippedTarget {
+    ShippedTarget("index.js".into())
+}
+
+fn folded() -> CaseFoldedPath {
+    CaseFoldedPath("dist".to_owned())
 }
 
 fn tag() -> TagName {
