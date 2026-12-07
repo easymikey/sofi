@@ -374,18 +374,16 @@ pub fn shipped_browser_plan(
         target.is_url_verbatim()
             && ordinary.iter().any(|(file, _)| is_browser_entry(file, target.as_str()))
     });
-    let explicit_extensionless = explicit_extensionless_targets(package.exports.as_ref());
     let has_assets = ordinary.iter().any(|(file, _)| matches_asset(file, configured_assets));
     let has_runtime = !lacks_runtime_files(ordinary.iter().map(|(file, _)| *file));
-    if entry.is_none() && !has_assets && !has_runtime && explicit_extensionless.is_empty() {
+    if entry.is_none() && !has_assets && !has_runtime {
         return BrowserPackagePlan::default();
     }
-    let is_browser_file = |(file, target): &(&Path, ShippedTarget)| {
+    let is_browser_file = |(file, _): &(&Path, ShippedTarget)| {
         is_runtime_file(file)
             || declared_entry
                 .as_ref()
                 .is_some_and(|declared| is_browser_entry(file, declared.as_str()))
-            || explicit_extensionless.contains(target)
     };
     let shipped_files = ordinary
         .iter()
@@ -409,20 +407,6 @@ fn to_shipped_target(file: &Path) -> Option<ShippedTarget> {
 
 fn matches_asset(file: &Path, configured_assets: &[PathBuf]) -> bool {
     configured_assets.iter().any(|asset| crate::paths::inside(file, asset))
-}
-
-fn explicit_extensionless_targets(exports: Option<&serde_json::Value>) -> BTreeSet<ShippedTarget> {
-    let Some(map) = exports.and_then(serde_json::Value::as_object) else {
-        return BTreeSet::new();
-    };
-    map.keys()
-        .filter(|key| key.starts_with("./") && !key.contains('*'))
-        .filter_map(|key| export_target(exports?, key, BROWSER))
-        .filter_map(|raw| raw.parse::<ShippedTarget>().ok())
-        .filter(|target| {
-            target.is_url_verbatim() && Path::new(target.as_str()).extension().is_none()
-        })
-        .collect()
 }
 
 fn collect_subpath_exports(
@@ -545,15 +529,12 @@ mod tests {
         assert_eq!(plan.entry.as_ref().map(ShippedTarget::as_str), Some("dist/index.js"));
         assert_eq!(
             plan.subpath_exports,
-            vec![
-                ("button".to_owned(), "dist/button.js".parse().unwrap()),
-                ("cli".to_owned(), "dist/cli".parse().unwrap()),
-            ]
+            vec![("button".to_owned(), "dist/button.js".parse().unwrap())]
         );
         let shipped: Vec<&str> = plan.shipped_files.iter().map(ShippedTarget::as_str).collect();
         assert_eq!(
             shipped,
-            vec!["assets/logo.svg", "dist/button.js", "dist/cli", "dist/index.js", "package.json"]
+            vec!["assets/logo.svg", "dist/button.js", "dist/index.js", "package.json"]
         );
     }
 

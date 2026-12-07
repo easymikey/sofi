@@ -19,4 +19,5 @@ pub mod package_name;
 pub mod paths;
 pub mod pin;
 pub mod range;
+pub mod reconcile;
 pub mod registry_url;

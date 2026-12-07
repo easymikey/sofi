@@ -1,10 +1,9 @@
 //! The settings of the generated code, shared by the command line, the config
 //! file and the generator.
+#![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-};
+use alloc::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use crate::{
     element::{TagName, is_tag_char},
