@@ -2,10 +2,13 @@
 //! knows about one package, already parsed.
 
 use alloc::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
-use core::str::FromStr;
+use core::{fmt, ops::Deref, str::FromStr};
+
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::{
     integrity::Integrity,
@@ -38,16 +41,50 @@ pub enum Error {
 /// ```
 /// # use sofi_core::registry::Packument;
 /// let packument = Packument::default();
-/// assert!(packument.releases.is_empty());
+/// assert!(packument.releases().is_empty());
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Packument {
     /// Every usable release, by version.
-    pub releases: BTreeMap<Version, Rc<Release>>,
+    pub(crate) releases: BTreeMap<Version, Rc<Release>>,
     /// Published versions with a legacy shasum and no usable release under any version alias.
-    pub shasum_only: BTreeSet<Version>,
+    pub(crate) shasum_only: BTreeSet<Version>,
     /// The `latest` dist-tag, when it names a release.
-    pub latest: Option<Version>,
+    pub(crate) latest: Option<Version>,
+}
+
+impl Packument {
+    /// Constructs a packument while enforcing its invariants:
+    /// `releases ∩ shasum_only == ∅` and `latest ∈ releases ∪ shasum_only`.
+    #[must_use]
+    pub fn new(
+        releases: BTreeMap<Version, Rc<Release>>,
+        mut shasum_only: BTreeSet<Version>,
+        latest: Option<Version>,
+    ) -> Self {
+        shasum_only.retain(|version| !releases.contains_key(version));
+        let latest = latest
+            .filter(|version| releases.contains_key(version) || shasum_only.contains(version));
+        Self { releases, shasum_only, latest }
+    }
+
+    /// Every usable release, by version.
+    #[must_use]
+    pub fn releases(&self) -> &BTreeMap<Version, Rc<Release>> {
+        &self.releases
+    }
+
+    /// Published versions with a legacy shasum and no usable release under any version alias.
+    #[must_use]
+    pub fn shasum_only(&self) -> &BTreeSet<Version> {
+        &self.shasum_only
+    }
+
+    /// The `latest` dist-tag, when it names a release or shasum-only version.
+    #[must_use]
+    pub const fn latest(&self) -> Option<&Version> {
+        self.latest.as_ref()
+    }
 }
 
 /// A release is published, but has no supported digest for its pin.
@@ -86,46 +123,456 @@ pub struct Release {
     pub integrity: Integrity,
 }
 
+/// A JSON string borrowed from the input when unescaped, or owned when escaped.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct BorrowedStr<'de>(Cow<'de, str>);
+
+impl AsRef<str> for BorrowedStr<'_> {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Deref for BorrowedStr<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+struct StrVisitor;
+
+impl<'de> Visitor<'de> for StrVisitor {
+    type Value = BorrowedStr<'de>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string")
+    }
+
+    fn visit_borrowed_str<E: serde::de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+        Ok(BorrowedStr(Cow::Borrowed(v)))
+    }
+
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(BorrowedStr(Cow::Owned(v.to_owned())))
+    }
+
+    fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+        Ok(BorrowedStr(Cow::Owned(v)))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BorrowedStr<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(StrVisitor)
+    }
+}
+
+/// Whether a JSON value is a string, without allocating it.
+#[derive(Default)]
+struct IsJsonString(bool);
+
+struct AnyStringVisitor;
+
+fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<IsJsonString, A::Error> {
+    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    Ok(IsJsonString(false))
+}
+
+fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<IsJsonString, A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(IsJsonString(false))
+}
+
+impl<'de> Visitor<'de> for AnyStringVisitor {
+    type Value = IsJsonString;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+        Ok(IsJsonString(false))
+    }
+
+    fn visit_i64<E>(self, _v: i64) -> Result<Self::Value, E> {
+        Ok(IsJsonString(false))
+    }
+
+    fn visit_u64<E>(self, _v: u64) -> Result<Self::Value, E> {
+        Ok(IsJsonString(false))
+    }
+
+    fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+        Ok(IsJsonString(false))
+    }
+
+    fn visit_str<E>(self, _v: &str) -> Result<Self::Value, E> {
+        Ok(IsJsonString(true))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(IsJsonString(false))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for IsJsonString {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(AnyStringVisitor)
+    }
+}
+
 /// What a registry sends of one package, as far as the resolver reads it.
-#[derive(Debug, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(rename = "Raw")]
 struct RawPackument {
     #[serde(default)]
-    versions: BTreeMap<String, RawRelease>,
+    versions: ParsedVersions,
     #[serde(default, rename = "dist-tags")]
-    dist_tags: BTreeMap<String, String>,
+    dist_tags: LatestTag,
 }
 
-/// One entry of `versions`.
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct RawRelease {
-    dependencies: BTreeMap<String, String>,
-    peer_dependencies: BTreeMap<String, String>,
-    optional_dependencies: BTreeMap<String, String>,
-    peer_dependencies_meta: BTreeMap<String, RawPeerMeta>,
-    dist: RawDist,
+/// The `latest` version parsed from `dist-tags`, skipping all other tags.
+#[derive(Default)]
+struct LatestTag(Option<Version>);
+
+struct DistTagsVisitor;
+
+fn read_dist_tags<'de, A: MapAccess<'de>>(mut map: A) -> Result<LatestTag, A::Error> {
+    let mut latest = None;
+    while let Some(tag) = map.next_key::<BorrowedStr<'de>>()? {
+        latest = read_dist_tag_entry(&tag, &mut map, latest)?;
+    }
+    Ok(LatestTag(latest))
+}
+
+fn read_dist_tag_entry<'de, A: MapAccess<'de>>(
+    tag: &str,
+    map: &mut A,
+    current: Option<Version>,
+) -> Result<Option<Version>, A::Error> {
+    if tag == "latest" {
+        return Ok(Version::parse(&map.next_value::<BorrowedStr<'de>>()?).ok());
+    }
+    map.next_value::<IgnoredAny>()?;
+    Ok(current)
+}
+
+impl<'de> Visitor<'de> for DistTagsVisitor {
+    type Value = LatestTag;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a dist-tags map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        read_dist_tags(map)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for LatestTag {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(DistTagsVisitor)
+    }
+}
+
+/// Single-pass folded `versions` map separating verified releases from shasum-only versions.
+#[derive(Default)]
+struct ParsedVersions {
+    releases: BTreeMap<Version, Rc<Release>>,
+    shasum_only: BTreeSet<Version>,
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-pass fold of streaming MapAccess entries into BTreeMap/BTreeSet"
+)]
+fn record_shasum_only(parsed: &mut ParsedVersions, version: Version) {
+    if !parsed.releases.contains_key(&version) {
+        parsed.shasum_only.insert(version);
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-pass fold of streaming MapAccess entries into BTreeMap/BTreeSet"
+)]
+fn record_classified_version(
+    parsed: &mut ParsedVersions,
+    version: Version,
+    classified: ClassifiedRelease,
+) {
+    match classified {
+        ClassifiedRelease::Verified(release) => {
+            parsed.shasum_only.remove(&version);
+            parsed.releases.insert(version, release);
+        }
+        ClassifiedRelease::ShasumOnly => record_shasum_only(parsed, version),
+        ClassifiedRelease::Unusable => {}
+    }
+}
+
+fn read_version_entry<'de, A: MapAccess<'de>>(
+    parsed: &mut ParsedVersions,
+    key: &str,
+    map: &mut A,
+) -> Result<(), A::Error> {
+    let Ok(version) = Version::parse(key) else {
+        map.next_value::<IgnoredAny>()?;
+        return Ok(());
+    };
+    let classified = map.next_value::<ClassifiedRelease>()?;
+    record_classified_version(parsed, version, classified);
+    Ok(())
+}
+
+fn read_versions_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<ParsedVersions, A::Error> {
+    let mut parsed = ParsedVersions::default();
+    while let Some(key) = map.next_key::<BorrowedStr<'de>>()? {
+        read_version_entry(&mut parsed, &key, &mut map)?;
+    }
+    Ok(parsed)
+}
+
+struct VersionsVisitor;
+
+impl<'de> Visitor<'de> for VersionsVisitor {
+    type Value = ParsedVersions;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a versions map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        read_versions_map(map)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ParsedVersions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(VersionsVisitor)
+    }
+}
+
+/// Classification of one valid-version entry in `versions`.
+enum ClassifiedRelease {
+    Verified(Rc<Release>),
+    ShasumOnly,
+    Unusable,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(field_identifier, rename_all = "camelCase")]
+enum ReleaseField {
+    Dependencies,
+    PeerDependencies,
+    OptionalDependencies,
+    PeerDependenciesMeta,
+    Dist,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Default)]
+struct ReleaseDeps<'de> {
+    dependencies: BTreeMap<BorrowedStr<'de>, BorrowedStr<'de>>,
+    peer_dependencies: BTreeMap<BorrowedStr<'de>, BorrowedStr<'de>>,
+    optional_dependencies: BTreeMap<BorrowedStr<'de>, BorrowedStr<'de>>,
+    peer_dependencies_meta: BTreeMap<BorrowedStr<'de>, RawPeerMeta>,
+}
+
+#[derive(Default)]
+struct ReleaseBuilder<'de> {
+    deps: ReleaseDeps<'de>,
+    dist: Option<DistKind>,
+}
+
+fn step_release_field<'de, A: MapAccess<'de>>(
+    builder: &mut ReleaseBuilder<'de>,
+    field: ReleaseField,
+    map: &mut A,
+) -> Result<(), A::Error> {
+    if matches!(builder.dist, Some(DistKind::ShasumOnly | DistKind::Unusable)) {
+        map.next_value::<IgnoredAny>()?;
+        return Ok(());
+    }
+    match field {
+        ReleaseField::Dependencies => builder.deps.dependencies = map.next_value()?,
+        ReleaseField::PeerDependencies => builder.deps.peer_dependencies = map.next_value()?,
+        ReleaseField::OptionalDependencies => {
+            builder.deps.optional_dependencies = map.next_value()?;
+        }
+        ReleaseField::PeerDependenciesMeta => {
+            builder.deps.peer_dependencies_meta = map.next_value()?;
+        }
+        ReleaseField::Dist => builder.dist = Some(map.next_value::<DistKind>()?),
+        ReleaseField::Other => drop(map.next_value::<IgnoredAny>()?),
+    }
+    Ok(())
+}
+
+fn finish_release(builder: ReleaseBuilder<'_>) -> ClassifiedRelease {
+    match builder.dist {
+        Some(DistKind::Verified { tarball, integrity }) => {
+            build_verified_release(builder.deps, tarball, integrity)
+                .map(Rc::new)
+                .map(ClassifiedRelease::Verified)
+                .unwrap_or(ClassifiedRelease::Unusable)
+        }
+        Some(DistKind::ShasumOnly) => ClassifiedRelease::ShasumOnly,
+        Some(DistKind::Unusable) | None => ClassifiedRelease::Unusable,
+    }
+}
+
+fn build_verified_release(
+    deps: ReleaseDeps<'_>,
+    tarball: TarballUrl,
+    integrity: Integrity,
+) -> Option<Release> {
+    let required = required_entries(
+        deps.dependencies,
+        deps.peer_dependencies,
+        |name| deps.optional_dependencies.contains_key(name),
+        |name| deps.peer_dependencies_meta.get(name).is_some_and(|meta| meta.optional),
+    );
+    let parsed = required
+        .into_iter()
+        .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
+        .collect::<Option<Dependencies>>()?;
+    Some(Release { dependencies: parsed, tarball, integrity })
+}
+
+fn read_release_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<ClassifiedRelease, A::Error> {
+    let mut builder = ReleaseBuilder::default();
+    while let Some(field) = map.next_key::<ReleaseField>()? {
+        step_release_field(&mut builder, field, &mut map)?;
+    }
+    Ok(finish_release(builder))
+}
+
+struct ReleaseVisitor;
+
+impl<'de> Visitor<'de> for ReleaseVisitor {
+    type Value = ClassifiedRelease;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a release object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        read_release_map(map)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ClassifiedRelease {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(ReleaseVisitor)
+    }
 }
 
 /// One entry of `peerDependenciesMeta`.
-#[derive(Debug, Default, serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct RawPeerMeta {
     optional: bool,
 }
 
-/// The `dist` of a release.
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(default)]
-struct RawDist {
-    tarball: Option<String>,
-    integrity: Option<String>,
-    shasum: serde_json::Value,
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(field_identifier, rename_all = "lowercase")]
+enum DistField {
+    Tarball,
+    Integrity,
+    Shasum,
+    #[serde(other)]
+    Other,
 }
 
-impl RawDist {
-    fn has_only_shasum(&self) -> bool {
-        self.shasum.is_string() && self.integrity.is_none()
+#[derive(Default)]
+struct DistState {
+    tarball: Option<TarballUrl>,
+    integrity: Option<Integrity>,
+    has_integrity_field: bool,
+    has_shasum: bool,
+}
+
+fn read_dist_integrity<'de, A: MapAccess<'de>>(
+    state: &mut DistState,
+    map: &mut A,
+) -> Result<(), A::Error> {
+    let raw = map.next_value::<Option<BorrowedStr<'de>>>()?;
+    state.has_integrity_field = raw.is_some();
+    state.integrity = raw.and_then(|digest| digest.parse::<Integrity>().ok());
+    Ok(())
+}
+
+fn step_dist_field<'de, A: MapAccess<'de>>(
+    state: &mut DistState,
+    field: DistField,
+    map: &mut A,
+) -> Result<(), A::Error> {
+    match field {
+        DistField::Tarball => {
+            state.tarball = map
+                .next_value::<Option<BorrowedStr<'de>>>()?
+                .and_then(|url| TarballUrl::try_from(&*url).ok());
+        }
+        DistField::Integrity => read_dist_integrity(state, map)?,
+        DistField::Shasum => state.has_shasum = map.next_value::<IsJsonString>()?.0,
+        DistField::Other => drop(map.next_value::<IgnoredAny>()?),
+    }
+    Ok(())
+}
+
+fn finish_dist(state: DistState) -> DistKind {
+    if state.has_shasum && !state.has_integrity_field {
+        return DistKind::ShasumOnly;
+    }
+    match (state.tarball, state.integrity) {
+        (Some(tarball), Some(integrity)) => DistKind::Verified { tarball, integrity },
+        (None, _) | (_, None) => DistKind::Unusable,
+    }
+}
+
+fn read_dist_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<DistKind, A::Error> {
+    let mut state = DistState::default();
+    while let Some(field) = map.next_key::<DistField>()? {
+        step_dist_field(&mut state, field, &mut map)?;
+    }
+    Ok(finish_dist(state))
+}
+
+enum DistKind {
+    Verified { tarball: TarballUrl, integrity: Integrity },
+    ShasumOnly,
+    Unusable,
+}
+
+struct DistVisitor;
+
+impl<'de> Visitor<'de> for DistVisitor {
+    type Value = DistKind;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a dist object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        read_dist_map(map)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DistKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(DistVisitor)
     }
 }
 
@@ -165,51 +612,9 @@ pub(crate) fn required_dependencies(json: &serde_json::Value) -> BTreeMap<&str, 
     )
 }
 
-impl RawRelease {
-    /// The release, unless it has no usable tarball URL or no supported digest to
-    /// verify it with, or a dependency named by no package name.
-    fn into_release(self) -> Option<Release> {
-        let tarball = TarballUrl::try_from(self.dist.tarball.as_deref()?).ok()?;
-        let integrity = self.dist.integrity.as_deref()?.parse::<Integrity>().ok()?;
-        let required = required_entries(
-            self.dependencies,
-            self.peer_dependencies,
-            |name| self.optional_dependencies.contains_key(name),
-            |name| self.peer_dependencies_meta.get(name).is_some_and(|meta| meta.optional),
-        );
-        Some(Release {
-            dependencies: required
-                .into_iter()
-                .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
-                .collect::<Option<_>>()?,
-            tarball,
-            integrity,
-        })
-    }
-}
-
-/// A `versions` entry as a release, unless its version or release is unusable.
-fn parse_release((version, release): (String, RawRelease)) -> Option<(Version, Rc<Release>)> {
-    Some((Version::parse(version).ok()?, Rc::new(release.into_release()?)))
-}
-
 impl RawPackument {
     fn into_packument(self) -> Packument {
-        let mut shasum_only: BTreeSet<_> = self
-            .versions
-            .iter()
-            .filter(|(_, release)| release.dist.has_only_shasum())
-            .filter_map(|(version, _)| Version::parse(version).ok())
-            .collect();
-        let releases: BTreeMap<Version, Rc<Release>> =
-            self.versions.into_iter().filter_map(parse_release).collect();
-        shasum_only.retain(|version| !releases.contains_key(version));
-        let latest = self
-            .dist_tags
-            .get("latest")
-            .and_then(|version| Version::parse(version).ok())
-            .filter(|version| releases.contains_key(version) || shasum_only.contains(version));
-        Packument { releases, shasum_only, latest }
+        Packument::new(self.versions.releases, self.versions.shasum_only, self.dist_tags.0)
     }
 }
 
@@ -236,8 +641,8 @@ mod tests {
             "2.0.0":{"dist":{"tarball":"https://r/b.tgz"}}},
             "dist-tags":{"latest":"2.0.0"}}"#;
         let packument: Packument = text.parse()?;
-        assert_eq!(packument.releases.len(), 1);
-        assert_eq!(packument.latest, None);
+        assert_eq!(packument.releases().len(), 1);
+        assert_eq!(packument.latest(), None);
         Ok(())
     }
 
@@ -248,8 +653,20 @@ mod tests {
             "v1.0.0":{"dist":{"tarball":"https://r/new.tgz","integrity":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}
         }}"#.parse()?;
         let version = Version::parse("1.0.0")?;
-        assert!(packument.releases.contains_key(&version));
-        assert!(!packument.shasum_only.contains(&version));
+        assert!(packument.releases().contains_key(&version));
+        assert!(!packument.shasum_only().contains(&version));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_with_verified_before_shasum_alias_is_not_shasum_only() -> TestResult {
+        let packument: Packument = r#"{"versions":{
+            "v1.0.0":{"dist":{"tarball":"https://r/new.tgz","integrity":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}},
+            "1.0.0":{"dist":{"tarball":"https://r/old.tgz","shasum":"legacy"}}
+        }}"#.parse()?;
+        let version = Version::parse("1.0.0")?;
+        assert!(packument.releases().contains_key(&version));
+        assert!(!packument.shasum_only().contains(&version));
         Ok(())
     }
 
@@ -271,9 +688,10 @@ mod tests {
         });
         let path = required_dependencies(&metadata);
         assert_eq!(path, BTreeMap::from([("both", "^2"), ("peer", "^4")]));
-        let release = serde_json::from_value::<RawRelease>(metadata.clone())?
-            .into_release()
-            .ok_or("missing release")?;
+        let release = match serde_json::from_value::<ClassifiedRelease>(metadata.clone())? {
+            ClassifiedRelease::Verified(release) => Ok(release),
+            ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => Err("missing release"),
+        }?;
         let expected = path
             .into_iter()
             .map(|(name, range)| Ok((name.parse()?, range.parse())))
@@ -299,13 +717,13 @@ mod tests {
             }}"#
         .parse()?;
         let release =
-            packument.releases.get(&Version::parse("1.0.0")?).ok_or("1.0.0 is missing")?;
+            packument.releases().get(&Version::parse("1.0.0")?).ok_or("1.0.0 is missing")?;
         assert_eq!(
             release.dependencies.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
             ["a", "b"]
         );
-        assert_eq!(packument.releases.len(), 1);
-        assert_eq!(packument.latest, Some(Version::parse("1.0.0")?));
+        assert_eq!(packument.releases().len(), 1);
+        assert_eq!(packument.latest(), Some(&Version::parse("1.0.0")?));
         Ok(())
     }
 
@@ -317,10 +735,117 @@ mod tests {
             }}}"#
             .parse()?;
         let release =
-            packument.releases.get(&Version::parse("1.0.0")?).ok_or("1.0.0 is missing")?;
+            packument.releases().get(&Version::parse("1.0.0")?).ok_or("1.0.0 is missing")?;
         let bad = release.dependencies.get(&"b".parse::<PackageName>()?);
         assert_eq!(bad, Some(&Err(ParseError::Range { text: "banana".into() })));
         assert!(release.dependencies.get(&"a".parse::<PackageName>()?).is_some_and(Result::is_ok));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_version_keys_skip_dependency_deserialization() -> TestResult {
+        let packument: Packument = r#"{"versions": {
+            "not-a-version": {
+                "dependencies": {"invalid-shape": 123},
+                "dist": {"tarball": "https://r/bad.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
+            },
+            "1.0.0": {
+                "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
+            }
+        }}"#
+        .parse()?;
+        assert_eq!(packument.releases().len(), 1);
+        assert!(packument.releases().contains_key(&Version::parse("1.0.0")?));
+        Ok(())
+    }
+
+    #[test]
+    fn early_dist_discard_skips_trailing_dependencies() -> TestResult {
+        let packument: Packument = r#"{"versions": {
+            "1.0.0": {
+                "dist": {"tarball": "https://r/old.tgz", "shasum": "legacy"},
+                "dependencies": {"invalid-shape": 123}
+            }
+        }}"#
+        .parse()?;
+        let version = Version::parse("1.0.0")?;
+        assert!(packument.releases().is_empty());
+        assert!(packument.shasum_only().contains(&version));
+        Ok(())
+    }
+
+    #[test]
+    fn json_escaped_version_dist_and_dependency_strings_parse_properly() -> TestResult {
+        let packument: Packument = r#"{
+            "dist-tags": {"\u006catest": "1.0.\u0030"},
+            "versions": {
+                "1.0.\u0030": {
+                    "dependencies": {"\u0061": "\u005e1"},
+                    "dist": {
+                        "tarball": "https://r/\u0078.tgz",
+                        "integrity": "sha512-\u0065AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                    }
+                }
+            }
+        }"#
+        .parse()?;
+        let v1 = Version::parse("1.0.0")?;
+        let release = packument.releases().get(&v1).ok_or("1.0.0 is missing")?;
+        assert_eq!(packument.latest(), Some(&v1));
+        assert_eq!(release.tarball.as_str(), "https://r/x.tgz");
+        assert!(release.dependencies.get(&"a".parse::<PackageName>()?).is_some_and(Result::is_ok));
+        Ok(())
+    }
+
+    #[test]
+    fn verified_with_shasum_is_not_shasum_only() -> TestResult {
+        let packument: Packument = r#"{"versions": {
+            "1.0.0": {
+                "dist": {
+                    "tarball": "https://r/x.tgz",
+                    "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+                    "shasum": "deadbeef"
+                }
+            }
+        }}"#
+        .parse()?;
+        let v1 = Version::parse("1.0.0")?;
+        assert!(packument.releases().contains_key(&v1));
+        assert!(!packument.shasum_only().contains(&v1));
+        Ok(())
+    }
+
+    #[test]
+    fn packument_new_enforces_disjoint_sets_and_valid_latest() -> TestResult {
+        let v1 = Version::parse("1.0.0")?;
+        let v2 = Version::parse("2.0.0")?;
+        let v3 = Version::parse("3.0.0")?;
+        let release = Rc::new(Release {
+            dependencies: Dependencies::default(),
+            tarball: TarballUrl::try_from("https://r/x.tgz")?,
+            integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
+        });
+
+        let with_release_latest = Packument::new(
+            BTreeMap::from([(v1.clone(), Rc::clone(&release))]),
+            BTreeSet::from([v1.clone(), v2.clone()]),
+            Some(v1.clone()),
+        );
+        assert!(with_release_latest.releases().contains_key(&v1));
+        assert!(!with_release_latest.shasum_only().contains(&v1));
+        assert!(with_release_latest.shasum_only().contains(&v2));
+        assert_eq!(with_release_latest.latest(), Some(&v1));
+
+        let with_shasum_latest = Packument::new(
+            BTreeMap::from([(v1.clone(), Rc::clone(&release))]),
+            BTreeSet::from([v2.clone()]),
+            Some(v2.clone()),
+        );
+        assert_eq!(with_shasum_latest.latest(), Some(&v2));
+
+        let with_missing_latest =
+            Packument::new(BTreeMap::from([(v1, release)]), BTreeSet::from([v2]), Some(v3));
+        assert_eq!(with_missing_latest.latest(), None);
         Ok(())
     }
 }

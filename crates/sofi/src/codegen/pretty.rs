@@ -2,7 +2,7 @@
 //! one long line, so components put a placeholder in the macro and the body
 //! the backend printed as text is spliced in here, indented to the macro.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use proc_macro2::Ident;
@@ -17,7 +17,10 @@ use crate::{Error, error::GenerationError};
 /// belongs to and a role, the macro it goes into: the placeholder of the
 /// `view` body of `SlButton` is `__sofi_body_SlButton_view`.
 #[derive(Debug, Default)]
-pub(crate) struct Bodies(Vec<(String, String)>);
+pub(crate) struct Bodies {
+    entries: BTreeMap<String, String>,
+    duplicates: BTreeSet<String>,
+}
 
 impl Bodies {
     /// The identifier to put in the macro where the `role` body of `name`
@@ -33,19 +36,19 @@ impl Bodies {
     /// under the same name and role is an error when the file is printed.
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
-    pub(crate) fn with(self, name: &Ident, role: &str, body: String) -> Self {
-        Self(
-            self.0
-                .into_iter()
-                .chain(std::iter::once((Self::placeholder(name, role).to_string(), body)))
-                .collect(),
-        )
+    pub(crate) fn with(mut self, name: &Ident, role: &str, body: String) -> Self {
+        self.insert_entry(Self::placeholder(name, role).to_string(), body);
+        self
     }
 
     /// The bodies of both.
     #[must_use]
     pub(crate) fn merge(self, other: Self) -> Self {
-        Self(self.0.into_iter().chain(other.0).collect())
+        merge_bodies(self, other)
+    }
+
+    fn insert_entry(&mut self, key: String, body: String) {
+        insert_entry(&mut self.entries, &mut self.duplicates, key, body);
     }
 
     /// Checks the printed `tokens` against the bodies.
@@ -60,117 +63,213 @@ impl Bodies {
     /// string or a body contains one, when a body's placeholder is not exactly
     /// one identifier of `tokens` or a placeholder identifier has no body.
     pub(super) fn verify(&self, tokens: &TokenStream) -> Result<(), Error> {
-        self.check(&Scan::of(tokens)).map_err(Error::from)
+        self.check(&scan_tokens(tokens, &self.entries)).map_err(Error::from)
     }
 
     /// `code`, the printed module or a file of it, with each
     /// `{ placeholder }` replaced by its body, indented one level deeper than
     /// the placeholder's line. A placeholder `code` lacks is skipped.
     pub(super) fn apply(&self, code: String) -> String {
-        self.0.iter().fold(code, |code, (placeholder, body)| splice_one(code, placeholder, body))
+        apply_bodies(&self.entries, code)
     }
 
     /// The tokens of the body behind `placeholder`; none for any other name,
     /// or for a body that does not lex.
     pub(super) fn tokens(&self, placeholder: &str) -> TokenStream {
-        self.0
-            .iter()
-            .find(|(name, _)| name == placeholder)
-            .and_then(|(_, body)| body.parse().ok())
+        placeholder
+            .starts_with(PREFIX)
+            .then(|| self.entries.get(placeholder))
+            .flatten()
+            .and_then(|body| body.parse().ok())
             .unwrap_or_default()
     }
 
     fn check(&self, scan: &Scan) -> Result<(), GenerationError> {
-        let placeholders: BTreeSet<&str> =
-            self.0.iter().map(|(placeholder, _)| placeholder.as_str()).collect();
-        let count =
-            |placeholder: &str| scan.idents.iter().filter(|ident| *ident == placeholder).count();
-        let texts = || scan.literals.iter().chain(self.0.iter().map(|(_, body)| body));
-        let in_text = placeholders
-            .iter()
-            .find(|placeholder| texts().any(|text| text.contains(**placeholder)))
-            .map(|placeholder| GenerationError::PlaceholderInText((*placeholder).to_owned()));
-        let unmatched = placeholders
-            .iter()
-            .copied()
-            .find(|placeholder| count(placeholder) != 1)
-            .or_else(|| unknown_placeholder(scan, &placeholders))
-            .map(|placeholder| GenerationError::UnmatchedPlaceholder(placeholder.to_owned()));
-        let duplicate = duplicate(&self.0)
+        let duplicate = self
+            .duplicates
+            .first()
             .map(|placeholder| GenerationError::DuplicateBody(placeholder.clone()));
+        let in_body = find_body_placeholder(&self.entries);
+        let in_text = [scan.placeholder_in_literal.clone(), in_body]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(GenerationError::PlaceholderInText);
+        let unmatched = self
+            .entries
+            .keys()
+            .find(|placeholder| scan.ident_counts.get(*placeholder).copied().unwrap_or(0) != 1)
+            .or_else(|| scan.ident_counts.keys().find(|ident| !self.entries.contains_key(*ident)))
+            .cloned()
+            .map(GenerationError::UnmatchedPlaceholder);
         duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
     }
 }
 
-/// The first placeholder of `bodies` that a later body has too.
-fn duplicate(bodies: &[(String, String)]) -> Option<&String> {
-    bodies.iter().enumerate().find_map(|(at, (placeholder, _))| {
-        bodies.iter().skip(at + 1).any(|(other, _)| other == placeholder).then_some(placeholder)
-    })
+fn merge_bodies(mut into: Bodies, other: Bodies) -> Bodies {
+    for key in other.duplicates {
+        crate::claim(&mut into.duplicates, key);
+    }
+    for (key, body) in other.entries {
+        into.insert_entry(key, body);
+    }
+    into
 }
 
-/// The first placeholder identifier of `scan` that has no body.
-fn unknown_placeholder<'a>(scan: &'a Scan, placeholders: &BTreeSet<&str>) -> Option<&'a str> {
-    scan.idents.iter().map(String::as_str).find(|ident| !placeholders.contains(ident))
+fn insert_entry(
+    entries: &mut BTreeMap<String, String>,
+    duplicates: &mut BTreeSet<String>,
+    key: String,
+    body: String,
+) {
+    match entries.entry(key) {
+        Entry::Vacant(slot) => {
+            slot.insert(body);
+        }
+        Entry::Occupied(slot) => {
+            crate::claim(duplicates, slot.key().clone());
+        }
+    }
 }
 
-/// What [`Bodies::check`] looks at in the tokens, collected in one walk: the
-/// text of every literal (docs are `#[doc = "…"]`) and every identifier
-/// that starts like a placeholder.
+fn find_body_placeholder(entries: &BTreeMap<String, String>) -> Option<String> {
+    entries.keys().find(|placeholder| any_body_contains(entries, placeholder)).cloned()
+}
+
+fn any_body_contains(entries: &BTreeMap<String, String>, placeholder: &str) -> bool {
+    entries.values().any(|body| body.contains(PREFIX) && body.contains(placeholder))
+}
+
+fn apply_bodies(entries: &BTreeMap<String, String>, code: String) -> String {
+    if entries.is_empty() {
+        return code;
+    }
+    let mut cursor = Some(0_usize);
+    let mut matches = code.match_indices(PREFIX);
+    core::iter::from_fn(|| next_spliced_chunk(entries, &code, &mut cursor, &mut matches)).collect()
+}
+
+fn next_spliced_chunk(
+    entries: &BTreeMap<String, String>,
+    code: &str,
+    cursor: &mut Option<usize>,
+    matches: &mut std::str::MatchIndices<'_, &str>,
+) -> Option<String> {
+    let at_cursor = (*cursor)?;
+    if let Some((open, close, body)) = next_splice(entries, code, at_cursor, matches) {
+        let prefix = code.get(at_cursor..open).unwrap_or_default();
+        let formatted = format_spliced_body(code, open, body);
+        *cursor = Some(close + 1);
+        return Some(format!("{prefix}{formatted}"));
+    }
+    *cursor = None;
+    code.get(at_cursor..).filter(|tail| !tail.is_empty()).map(str::to_owned)
+}
+
+fn next_splice<'a>(
+    entries: &'a BTreeMap<String, String>,
+    code: &str,
+    cursor: usize,
+    matches: &mut std::str::MatchIndices<'_, &str>,
+) -> Option<(usize, usize, &'a str)> {
+    matches.find_map(|(at, _)| splice_at(entries, code, cursor, at))
+}
+
+fn splice_at<'a>(
+    entries: &'a BTreeMap<String, String>,
+    code: &str,
+    cursor: usize,
+    at: usize,
+) -> Option<(usize, usize, &'a str)> {
+    (at >= cursor).then(|| splice_target(entries, code, cursor, at)).flatten()
+}
+
+fn splice_target<'a>(
+    entries: &'a BTreeMap<String, String>,
+    code: &str,
+    cursor: usize,
+    at: usize,
+) -> Option<(usize, usize, &'a str)> {
+    let ident_char = |c: char| c.is_alphanumeric() || c == '_';
+    let before = code.get(..at).and_then(|text| text.chars().next_back());
+    if before.is_some_and(ident_char) {
+        return None;
+    }
+    let tail = code.get(at..)?;
+    let len = tail.find(|c: char| !ident_char(c)).unwrap_or(tail.len());
+    let placeholder = tail.get(..len)?;
+    let body = entries.get(placeholder)?;
+    let open = code.get(cursor..at).and_then(|seg| seg.rfind('{')).map(|rel| cursor + rel)?;
+    let end = at + len;
+    let close = code.get(end..).and_then(|after| after.find('}')).map(|rel| end + rel)?;
+    Some((open, close, body.as_str()))
+}
+
+/// What [`Bodies::check`] looks at in the tokens, collected in one streaming
+/// $O(T)$ pass: placeholder identifier counts and the earliest placeholder
+/// found inside a literal (docs are `#[doc = "…"]`).
 #[derive(Debug, Default)]
 struct Scan {
-    literals: Vec<String>,
-    idents: Vec<String>,
+    ident_counts: BTreeMap<String, usize>,
+    placeholder_in_literal: Option<String>,
 }
 
-impl Scan {
-    fn of(tokens: &TokenStream) -> Self {
-        tokens.clone().into_iter().fold(Self::default(), scan_tree)
-    }
+fn scan_tokens(tokens: &TokenStream, entries: &BTreeMap<String, String>) -> Scan {
+    token_trees(tokens).fold(Scan::default(), |scan, tree| scan_tree(scan, tree, entries))
 }
 
-/// `scan` with what `tree` adds.
-fn scan_tree(scan: Scan, tree: TokenTree) -> Scan {
+fn scan_tree(mut scan: Scan, tree: TokenTree, entries: &BTreeMap<String, String>) -> Scan {
     match tree {
-        TokenTree::Literal(literal) => Scan {
-            literals: scan.literals.into_iter().chain([literal.to_string()]).collect(),
-            ..scan
-        },
-        TokenTree::Ident(ident) => scan_ident(scan, ident.unraw().to_string()),
-        TokenTree::Group(group) => {
-            let inner = Scan::of(&group.stream());
-            Scan {
-                literals: scan.literals.into_iter().chain(inner.literals).collect(),
-                idents: scan.idents.into_iter().chain(inner.idents).collect(),
-            }
-        }
-        TokenTree::Punct(_) => scan,
+        TokenTree::Literal(literal) => record_literal(&mut scan, entries, &literal.to_string()),
+        TokenTree::Ident(ident) => record_ident(&mut scan, ident.unraw().to_string()),
+        TokenTree::Group(_) | TokenTree::Punct(_) => {}
+    }
+    scan
+}
+
+fn record_ident(scan: &mut Scan, name: String) {
+    if name.starts_with(PREFIX) {
+        *scan.ident_counts.entry(name).or_insert(0_usize) += 1;
     }
 }
 
-/// `scan` with the identifier `text` when it starts like a placeholder.
-fn scan_ident(scan: Scan, text: String) -> Scan {
-    if text.starts_with(PREFIX) {
-        Scan { idents: scan.idents.into_iter().chain([text]).collect(), ..scan }
-    } else {
-        scan
+fn record_literal(scan: &mut Scan, entries: &BTreeMap<String, String>, text: &str) {
+    if !text.contains(PREFIX) {
+        return;
+    }
+    let Some(hit) = entries.keys().find(|placeholder| text.contains(placeholder.as_str())) else {
+        return;
+    };
+    if scan.placeholder_in_literal.as_ref().is_none_or(|prev| hit < prev) {
+        scan.placeholder_in_literal = Some(hit.clone());
+    }
+}
+
+/// Yields every non-group token tree in `tokens` depth-first without recursion.
+fn token_trees(tokens: &TokenStream) -> impl Iterator<Item = TokenTree> {
+    let mut stack = vec![tokens.clone().into_iter()];
+    core::iter::from_fn(move || next_token_tree(&mut stack))
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "explicit stack replaces recursion for depth-first TokenTree streaming"
+)]
+fn next_token_tree(stack: &mut Vec<proc_macro2::token_stream::IntoIter>) -> Option<TokenTree> {
+    loop {
+        match stack.last_mut()?.next() {
+            Some(TokenTree::Group(group)) => stack.push(group.stream().into_iter()),
+            Some(tree) => return Some(tree),
+            None => drop(stack.pop()),
+        }
     }
 }
 
 /// How every placeholder starts.
 const PREFIX: &str = "__sofi_body_";
 
-/// `code` with the braces around `placeholder` replaced by `body`; `code`
-/// as is when it has none.
-fn splice_one(code: String, placeholder: &str, body: &str) -> String {
-    let Some(at) = whole_word(&code, placeholder) else {
-        return code;
-    };
-    let open = code.get(..at).and_then(|before| before.rfind('{'));
-    let close = code.get(at..).and_then(|after| after.find('}')).map(|end| at + end);
-    let (Some(open), Some(close)) = (open, close) else {
-        return code;
-    };
+/// `{` ... `}` containing `body` indented one level deeper than the line of `open`.
+fn format_spliced_body(code: &str, open: usize, body: &str) -> String {
     let line =
         code.get(..open).and_then(|before| before.rfind('\n')).map(|start| start + 1).unwrap_or(0);
     let indent: String =
@@ -182,23 +281,7 @@ fn splice_one(code: String, placeholder: &str, body: &str) -> String {
             body_line => format!("{indent}    {body_line}\n"),
         })
         .collect();
-    format!(
-        "{}{{\n{lines}{indent}}}{}",
-        code.get(..open).unwrap_or_default(),
-        code.get(close + 1..).unwrap_or_default(),
-    )
-}
-
-/// Where `word` first occurs in `code` with no identifier character on
-/// either side, so `__sofi_body_Sl_view` never matches inside
-/// `__sofi_body_SlButton_view` or `x__sofi_body_Sl_view`.
-fn whole_word(code: &str, word: &str) -> Option<usize> {
-    let ident_char = |c: char| c.is_alphanumeric() || c == '_';
-    code.match_indices(word).map(|(at, _)| at).find(|at| {
-        let before = code.get(..*at).and_then(|text| text.chars().next_back());
-        let after = code.get(at + word.len()..).and_then(|rest| rest.chars().next());
-        !before.is_some_and(ident_char) && !after.is_some_and(ident_char)
-    })
+    format!("{{\n{lines}{indent}}}")
 }
 
 /// `text` with every line after the first indented one level, for a
@@ -375,5 +458,79 @@ mod tests {
         #[case] expected: &str,
     ) {
         assert_eq!(spliced(&bodies, &extra, &code), expected);
+    }
+
+    #[test]
+    fn merge_detects_duplicates_and_splices_multiple_bodies() {
+        let a = Bodies::default().with(&name("Alpha"), "view", "<a-one>\n<a-two>".to_owned()).with(
+            &name("Unused"),
+            "view",
+            "<unused>".to_owned(),
+        );
+        let b = Bodies::default().with(&name("Beta"), "rsx", "rsx!(\n    div {}\n)".to_owned());
+        let merged = a.merge(b);
+        let code = format!(
+            "fn a() {{\n    {}\n}}\nfn b() {{\n    rsx! {{ {} }}\n}}\n",
+            view(&name("Alpha")),
+            Bodies::placeholder(&name("Beta"), "rsx"),
+        );
+        let expected = "\
+fn a() {
+    view! {
+        <a-one>
+        <a-two>
+    }
+}
+fn b() {
+    rsx! {
+        rsx!(
+            div {}
+        )
+    }
+}
+";
+        assert_eq!(merged.apply(code), expected);
+        assert_eq!(
+            merged.tokens(&Bodies::placeholder(&name("Beta"), "rsx").to_string()).to_string(),
+            quote!(rsx!(div {})).to_string()
+        );
+        assert!(merged.tokens("not_a_placeholder").is_empty());
+
+        let dup = Bodies::default()
+            .with(&name("One"), "view", "first".to_owned())
+            .merge(Bodies::default().with(&name("One"), "view", "second".to_owned()));
+        assert_eq!(
+            spliced(&dup, &quote! {}, &view(&name("One"))),
+            "two markup bodies for __sofi_body_One_view"
+        );
+    }
+
+    #[test]
+    fn verify_scans_ten_thousand_literals_linearly() {
+        let bodies = Bodies::default().with(&name("One"), "view", "ok".to_owned());
+        let placeholder = Bodies::placeholder(&name("One"), "view");
+        let literals: TokenStream = (0_usize..10_000)
+            .map(|i| format!("item_{i}"))
+            .map(|text| quote! { let _ = #text; })
+            .collect();
+        let valid = quote! {
+            fn f() {
+                #literals
+                view! { #placeholder }
+            }
+        };
+        bodies.verify(&valid).unwrap();
+
+        let invalid = quote! {
+            fn f() {
+                #literals
+                let _ = ("__sofi_body_One_view");
+                view! { #placeholder }
+            }
+        };
+        assert_eq!(
+            bodies.verify(&invalid).unwrap_err().source().map(ToString::to_string).as_deref(),
+            Some(IN_TEXT)
+        );
     }
 }

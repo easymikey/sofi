@@ -222,10 +222,10 @@ fn resolve_tarball_url(package: &fetch::Package) -> Result<TarballUrl, fetch::Er
             },
         )
     })?;
-    if let Some(release) = packument.releases.get(&package.id.version) {
+    if let Some(release) = packument.releases().get(&package.id.version) {
         return Ok(release.tarball.clone());
     }
-    let cause = if packument.shasum_only.contains(&package.id.version) {
+    let cause = if packument.shasum_only().contains(&package.id.version) {
         sofi_core::registry::LegacyShasum(package.id.clone()).into()
     } else {
         RegistryError::NoVersion { id: package.id.clone(), registry: registry.clone() }

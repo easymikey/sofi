@@ -7,7 +7,7 @@ use super::{Ident, Span, ToSnakeCase, ToUpperCamelCase, deunicode_with_tofu, for
 #[must_use]
 pub(crate) fn slot_base(taken: &Names, slot: &str) -> String {
     let base = field_base(slot);
-    if taken.taken.contains(&base) { format!("{base}_slot") } else { base }
+    if taken.contains(&base) { format!("{base}_slot") } else { base }
 }
 
 /// Names taken in one scope; repeats get `2`, `3` (`_2` after a digit or in
@@ -20,6 +20,17 @@ pub(crate) struct Names {
 }
 
 impl Names {
+    /// Whether `name` is already taken in this scope.
+    #[must_use]
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.taken.contains(name)
+    }
+
+    /// Marks `name` as taken in this scope; returns whether it was newly taken.
+    pub(crate) fn reserve(&mut self, name: String) -> bool {
+        crate::claim(&mut self.taken, name)
+    }
+
     /// The names with `bases` taken in order (repeats get `2`, `3`).
     pub(crate) fn taking<'a>(bases: impl IntoIterator<Item = &'a str>) -> Self {
         let mut names = Self::default();
@@ -41,16 +52,32 @@ impl Names {
     /// `base`, or `base2`/`base_2`, … when taken; returns the name and takes
     /// it.
     pub(crate) fn fresh(&mut self, base: &str) -> String {
-        let separator = count_separator(base);
-        let start = self.counts.get(base).copied().unwrap_or(1);
-        let (count, name) = std::iter::once((start, base.to_owned()))
-            .chain(
-                (start + 1..=usize::MAX).map(|count| (count, format!("{base}{separator}{count}"))),
-            )
-            .find(|(_, name)| crate::claim(&mut self.taken, name.clone()))
-            .unwrap_or_else(|| (start, base.to_owned()));
-        *self.counts.entry(base.to_owned()).or_insert(count) = count;
-        name
+        fresh_name(self, base)
+    }
+}
+
+fn fresh_name(names: &mut Names, base: &str) -> String {
+    if !names.contains(base) {
+        names.reserve(base.to_owned());
+        record_count(&mut names.counts, base, 1);
+        return base.to_owned();
+    }
+    let separator = count_separator(base);
+    let start = names.counts.get(base).copied().unwrap_or(1);
+    let (count, name) = (start + 1..=usize::MAX)
+        .map(|count| (count, format!("{base}{separator}{count}")))
+        .find(|(_, candidate)| !names.contains(candidate))
+        .unwrap_or_else(|| (start, base.to_owned()));
+    names.reserve(name.clone());
+    record_count(&mut names.counts, base, count);
+    name
+}
+
+fn record_count(counts: &mut std::collections::BTreeMap<String, usize>, base: &str, count: usize) {
+    if let Some(entry) = counts.get_mut(base) {
+        *entry = count;
+    } else {
+        counts.entry(base.to_owned()).or_insert(count);
     }
 }
 
@@ -137,5 +164,21 @@ mod tests {
     fn thread_allocates_distinct_names_for_repeated_bases() {
         let (_, given) = Names::default().thread(["a", "a"], Names::fresh);
         assert_eq!(given, ["a", "a_2"]);
+    }
+
+    #[test]
+    fn contains_and_reserve_avoid_collisions() {
+        let mut names = Names::default();
+        assert!(!names.contains("size"));
+        assert!(names.reserve("size".to_owned()));
+        assert!(!names.reserve("size".to_owned()));
+        assert!(names.contains("size"));
+        assert_eq!(names.fresh("size"), "size_2");
+        assert_eq!(super::slot_base(&names, "size"), "size_slot");
+        assert_eq!(super::slot_base(&names, "other"), "other");
+        assert_eq!(names.fresh("Size"), "Size");
+        assert_eq!(names.fresh("Size"), "Size2");
+        assert_eq!(names.fresh("V1"), "V1");
+        assert_eq!(names.fresh("V1"), "V1_2");
     }
 }
