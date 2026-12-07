@@ -49,10 +49,29 @@ impl Names {
         (self, made)
     }
 
+    /// Runs `each` on `item` when `Some`, threading these names through.
+    #[cfg_attr(
+        not(any(feature = "leptos", feature = "dioxus")),
+        expect(dead_code, reason = "used by client backends")
+    )]
+    pub(crate) fn thread_opt<T, R>(
+        mut self,
+        item: Option<T>,
+        each: impl FnOnce(&mut Self, T) -> R,
+    ) -> (Self, Option<R>) {
+        let made = item.map(|item| each(&mut self, item));
+        (self, made)
+    }
+
     /// `base`, or `base2`/`base_2`, … when taken; returns the name and takes
     /// it.
     pub(crate) fn fresh(&mut self, base: &str) -> String {
         fresh_name(self, base)
+    }
+
+    /// Allocates a fresh field identifier from `base`.
+    pub(crate) fn next(&mut self, base: &str) -> Ident {
+        field_ident(&self.fresh(base))
     }
 }
 

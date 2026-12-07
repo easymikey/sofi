@@ -18,9 +18,9 @@ pub(crate) use crate::{
 pub(crate) use crate::{
     codegen::{
         docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
-        markup_expr, property_type, slot_base,
+        markup_expr, property_type_of, slot_base,
     },
-    model::{Access, AttributeFormat, Nullish, ValueKind},
+    model::{Access, AttributeFormat, Nullish, PropertyType, ValueKind},
 };
 
 /// A manifest value field and the events that report edits to it.
@@ -68,6 +68,33 @@ pub(crate) fn changed_binding(binding: &ValueBinding<'_>, current: &TokenStream)
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn primitive_binding(ty: &PropertyType) -> (Option<(TokenStream, TokenStream)>, Nullish) {
+    use quote::quote;
+
+    let (kind, nullish) = match ty {
+        PropertyType::Modelled(vt) => (&vt.kind, vt.nullish),
+        PropertyType::OnlyNullish { allowed, fallback: Some(fb) } => {
+            (&fb.kind, allowed.union(fb.nullish))
+        }
+        PropertyType::JsOnly { .. }
+        | PropertyType::OnlyNullish { fallback: None, .. }
+        | PropertyType::Unmodelled { .. }
+        | PropertyType::Untyped => return (None, Nullish::Neither),
+    };
+    let primitive = match kind {
+        ValueKind::String => Some((quote! { String }, quote! { value.as_string() })),
+        ValueKind::Number => Some((quote! { f64 }, quote! { value.as_f64() })),
+        ValueKind::Boolean => Some((quote! { bool }, quote! { value.as_bool() })),
+        ValueKind::Union(_)
+        | ValueKind::Alias { .. }
+        | ValueKind::Json(_)
+        | ValueKind::JsOnly(_)
+        | ValueKind::Unknown(_) => None,
+    };
+    (primitive, nullish)
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
     use quote::quote;
 
@@ -84,19 +111,10 @@ pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
     if events.is_empty() {
         return None;
     }
-    let primitive = match &value.kind {
-        ValueKind::String => Some((quote! { String }, quote! { value.as_string() })),
-        ValueKind::Number => Some((quote! { f64 }, quote! { value.as_f64() })),
-        ValueKind::Boolean => Some((quote! { bool }, quote! { value.as_bool() })),
-        ValueKind::Union(_)
-        | ValueKind::Alias { .. }
-        | ValueKind::Json(_)
-        | ValueKind::JsOnly(_)
-        | ValueKind::Unknown(_) => None,
-    };
+    let (primitive, value_nullish) = primitive_binding(&value.ty);
     #[cfg(feature = "leptos")]
     let js_only = primitive.is_none();
-    let test = match value.nullish {
+    let test = match value_nullish {
         Nullish::Neither => None,
         Nullish::Null => Some(quote! { value.is_null() }),
         Nullish::Undefined => Some(quote! { value.is_undefined() }),
@@ -106,7 +124,7 @@ pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
         (Some((ty, read)), Some(test)) => {
             let decode =
                 quote! { .and_then(|value| if #test { Some(None) } else { #read.map(Some) }) };
-            (quote! { Option<#ty> }, decode, value.nullish)
+            (quote! { Option<#ty> }, decode, value_nullish)
         }
         (Some((ty, read)), None) => (ty, quote! { .and_then(|value| #read) }, Nullish::Neither),
         (None, _) => (quote! { wasm_bindgen::JsValue }, TokenStream::new(), Nullish::Neither),
@@ -128,21 +146,24 @@ fn is_value_event(name: &str, prefix: &str) -> bool {
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-pub(crate) fn value_binding_helpers() -> TokenStream {
-    quote::quote! {
-        fn changed_value(event: &web_sys::Event, current: &wasm_bindgen::JsValue) -> Option<wasm_bindgen::JsValue> {
-            let host = event.current_target()?;
-            let value = js_sys::Reflect::get(&host, &wasm_bindgen::JsValue::from_str("value")).ok()?;
-            (!js_sys::Object::is(&value, current)).then_some(value)
-        }
-
-        fn write_value(host: &web_sys::Element, value: &wasm_bindgen::JsValue) {
-            let key = wasm_bindgen::JsValue::from_str("value");
-            if js_sys::Reflect::get(host, &key).is_ok_and(|old| !js_sys::Object::is(&old, value)) {
-                let _ = js_sys::Reflect::set(host, &key, value);
+pub(crate) fn value_binding_helpers() -> [TokenStream; 2] {
+    [
+        quote::quote! {
+            fn changed_value(event: &web_sys::Event, current: &wasm_bindgen::JsValue) -> Option<wasm_bindgen::JsValue> {
+                let host = event.current_target()?;
+                let value = js_sys::Reflect::get(&host, &wasm_bindgen::JsValue::from_str("value")).ok()?;
+                (!js_sys::Object::is(&value, current)).then_some(value)
             }
-        }
-    }
+        },
+        quote::quote! {
+            fn write_value(host: &web_sys::Element, value: &wasm_bindgen::JsValue) {
+                let key = wasm_bindgen::JsValue::from_str("value");
+                if js_sys::Reflect::get(host, &key).is_ok_and(|old| !js_sys::Object::is(&old, value)) {
+                    let _ = js_sys::Reflect::set(host, &key, value);
+                }
+            }
+        },
+    ]
 }
 
 /// Selects the output of [`Elements`](crate::Elements).
@@ -202,6 +223,21 @@ pub(crate) trait Generator {
     /// Type-name suffixes taken per element struct before structs are named
     /// (`Props`: `SlButton` reserves `SlButtonProps`).
     const RESERVED_SUFFIXES: &'static [&'static str] = &[];
+    /// Prelude statements emitted at the top of `pub mod components`.
+    #[cfg_attr(
+        not(any(feature = "leptos", feature = "dioxus")),
+        expect(dead_code, reason = "only client backends emit a components module")
+    )]
+    const COMPONENT_PRELUDE: &'static [&'static str] = &[];
+    /// Type names brought into scope by [`Self::COMPONENT_PRELUDE`] that
+    /// shortened element struct names must avoid.
+    const RESERVED_PRELUDE_TYPES: &'static [&'static str] = &[];
+
+    /// Helper type names emitted in `pub mod components` for `elements` that
+    /// top-level structs must not collide with.
+    fn reserved_component_types(&self, _elements: &[Element]) -> Vec<&'static str> {
+        Vec::new()
+    }
 
     /// The type of element children and named slots, and how `Display` writes
     /// it.
@@ -249,6 +285,10 @@ pub(crate) trait Erased: Sync {
     fn reserved_type_names(&self, struct_base: &str) -> Vec<String>;
     /// [`Generator::RESERVED_FIELDS`].
     fn reserved_field_names(&self) -> &'static [&'static str];
+    /// [`Generator::RESERVED_PRELUDE_TYPES`].
+    fn reserved_prelude_types(&self) -> &'static [&'static str];
+    /// [`Generator::reserved_component_types`].
+    fn reserved_component_types(&self, elements: &[Element]) -> Vec<&'static str>;
     /// The [`Diagnostic::Unsupported`] of every element, from
     /// [`Generator::unsupported`].
     fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic>;
@@ -300,6 +340,14 @@ impl<B: Backend> Erased for B {
 
     fn reserved_field_names(&self) -> &'static [&'static str] {
         B::RESERVED_FIELDS
+    }
+
+    fn reserved_prelude_types(&self) -> &'static [&'static str] {
+        B::RESERVED_PRELUDE_TYPES
+    }
+
+    fn reserved_component_types(&self, elements: &[Element]) -> Vec<&'static str> {
+        B::reserved_component_types(self, elements)
     }
 
     fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
@@ -437,8 +485,121 @@ pub(crate) enum Helper {
     JsNumber,
 }
 
-/// What a port emits: code, items for the file, the helpers the code calls
-/// and the markup bodies it left as placeholders.
+/// Module-level support items a component inside `pub mod components` can require.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ComponentSupport {
+    /// `use super::*;` importing parent types and root helpers.
+    #[cfg_attr(
+        all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
+        expect(dead_code, reason = "only client backends emit a components module")
+    )]
+    ParentImport,
+    /// `mounted_ref` wiring `on_ref` callbacks to mounted elements.
+    #[cfg_attr(
+        all(not(test), not(feature = "leptos")),
+        expect(dead_code, reason = "only Leptos emits mounted_ref")
+    )]
+    MountedRef,
+    /// `changed_value` and `write_value` synchronizing `bind_value` signals.
+    #[cfg_attr(
+        not(any(feature = "leptos", feature = "dioxus")),
+        expect(dead_code, reason = "only client backends emit value bindings")
+    )]
+    ValueBinding,
+    /// `Listeners`, `use_listeners`, and `listen` attaching DOM event listeners.
+    #[cfg_attr(
+        not(feature = "dioxus"),
+        expect(dead_code, reason = "only Dioxus emits event listener helpers")
+    )]
+    EventListeners,
+    /// `SentProperties` and `set_properties` syncing JS properties on mount/render.
+    #[cfg_attr(
+        not(feature = "dioxus"),
+        expect(dead_code, reason = "only Dioxus emits property sync helpers")
+    )]
+    SyncedProperties,
+}
+
+/// What enables one member inside `pub mod components` under `Gating::PerFeature`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ComponentMemberRole {
+    /// Prelude imports needed by every component in the module.
+    #[cfg_attr(
+        not(any(feature = "leptos", feature = "dioxus")),
+        expect(dead_code, reason = "only client backends emit a components module")
+    )]
+    Prelude,
+    /// A support item needed only by components recording that [`ComponentSupport`].
+    #[cfg_attr(
+        all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
+        expect(dead_code, reason = "only client backends emit a components module")
+    )]
+    Support(ComponentSupport),
+    /// The component generated for element `usize`.
+    #[cfg_attr(
+        all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
+        expect(dead_code, reason = "only client backends emit a components module")
+    )]
+    Component(usize),
+}
+
+/// One top-level item inside `pub mod components` paired with its role.
+#[derive(Debug)]
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+pub(crate) struct ComponentMemberIr {
+    pub(crate) role: ComponentMemberRole,
+    pub(crate) tokens: TokenStream,
+}
+
+/// Structured IR for `pub mod components` carrying exact per-element support provenance.
+#[derive(Debug, Default)]
+pub(crate) struct ComponentModuleIr {
+    /// Doc comment for `pub mod components`.
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    pub(crate) doc: &'static str,
+    /// Members of `pub mod components`, in emission order.
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    pub(crate) members: Vec<ComponentMemberIr>,
+    /// Support provenance recorded per element index.
+    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
+}
+
+/// Send+Sync provenance plan retained by [`ModuleSource`](crate::codegen::ModuleSource).
+#[derive(Debug, Default)]
+pub(crate) struct ComponentModulePlan {
+    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
+    pub(crate) member_roles: Vec<ComponentMemberRole>,
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+impl ComponentModuleIr {
+    /// Builds `pub mod components` tokens together with its [`ComponentModulePlan`].
+    pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentModulePlan) {
+        let doc = self.doc;
+        let member_tokens = self.members.iter().map(|member| &member.tokens);
+        let tokens = quote::quote! {
+            #[doc = #doc]
+            pub mod components {
+                #(#member_tokens)*
+            }
+        };
+        let member_roles = self.members.into_iter().map(|member| member.role).collect();
+        (tokens, ComponentModulePlan { element_support: self.element_support, member_roles })
+    }
+}
+
+#[cfg(not(any(feature = "leptos", feature = "dioxus")))]
+impl ComponentModuleIr {
+    pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentModulePlan) {
+        (
+            TokenStream::new(),
+            ComponentModulePlan { element_support: self.element_support, member_roles: Vec::new() },
+        )
+    }
+}
+
+/// What a port emits: code, items for the file, the helpers the code calls,
+/// an optional `components` module IR, and the markup bodies behind placeholders.
 #[derive(Debug, Default)]
 pub(crate) struct BackendOutput {
     /// The code itself.
@@ -447,29 +608,71 @@ pub(crate) struct BackendOutput {
     pub(crate) items: Vec<TokenStream>,
     /// Helpers `tokens` and `items` call.
     pub(crate) helpers: BTreeSet<Helper>,
-    /// Tags whose emitted components use the parent import.
-    pub(crate) parent_import_users: BTreeSet<String>,
+    /// The `components` module IR when the backend builds one.
+    pub(crate) component_module: Option<ComponentModuleIr>,
     /// The `view!` and `rsx!` bodies behind the placeholders in `tokens`.
     pub(crate) bodies: Bodies,
 }
 
+/// Output of one generated component together with its direct support provenance.
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-impl BackendOutput {
-    /// What both emitted: the code of `self`, then the code of `other`.
-    #[must_use]
-    pub(crate) fn merge(mut self, other: Self) -> Self {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "keep the accumulated tag set across merges"
-        )]
-        self.parent_import_users.extend(other.parent_import_users);
-        Self {
-            tokens: [self.tokens, other.tokens].into_iter().collect(),
-            items: self.items.into_iter().chain(other.items).collect(),
-            helpers: self.helpers.into_iter().chain(other.helpers).collect(),
-            bodies: self.bodies.merge(other.bodies),
-            parent_import_users: self.parent_import_users,
-        }
+#[derive(Debug, Default)]
+pub(crate) struct ComponentOutput {
+    pub(crate) tokens: TokenStream,
+    pub(crate) helpers: BTreeSet<Helper>,
+    pub(crate) bodies: Bodies,
+    pub(crate) support: BTreeSet<ComponentSupport>,
+}
+
+/// All rendered components of a module with accumulated helpers, bodies, and provenance.
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+#[derive(Debug, Default)]
+pub(crate) struct RenderedComponents {
+    pub(crate) members: Vec<ComponentMemberIr>,
+    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
+    pub(crate) helpers: BTreeSet<Helper>,
+    pub(crate) bodies: Bodies,
+    used_support: BTreeSet<ComponentSupport>,
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn prelude_member(stmt: &str) -> Option<ComponentMemberIr> {
+    let tokens: TokenStream = stmt.parse().ok()?;
+    Some(ComponentMemberIr { role: ComponentMemberRole::Prelude, tokens })
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+impl RenderedComponents {
+    pub(crate) fn has_support(&self, support: ComponentSupport) -> bool {
+        self.used_support.contains(&support)
+    }
+
+    pub(crate) fn prelude_members<'a>(
+        prelude: &'a [&'a str],
+    ) -> impl Iterator<Item = ComponentMemberIr> + 'a {
+        prelude.iter().filter_map(|stmt| prelude_member(stmt))
+    }
+
+    pub(crate) fn support_member(
+        support: ComponentSupport,
+        tokens: TokenStream,
+    ) -> ComponentMemberIr {
+        ComponentMemberIr { role: ComponentMemberRole::Support(support), tokens }
+    }
+
+    fn absorb(&mut self, index: usize, rendered: ComponentOutput) {
+        #[expect(clippy::disallowed_methods, reason = "accumulate component provenance in order")]
+        self.used_support.extend(rendered.support.iter().copied());
+        #[expect(clippy::disallowed_methods, reason = "accumulate component helpers in order")]
+        self.helpers.extend(rendered.helpers);
+        self.bodies = std::mem::take(&mut self.bodies).merge(rendered.bodies);
+        #[expect(clippy::disallowed_methods, reason = "append one component member per element")]
+        self.members.push(ComponentMemberIr {
+            role: ComponentMemberRole::Component(index),
+            tokens: rendered.tokens,
+        });
+        #[expect(clippy::disallowed_methods, reason = "record one support set per element")]
+        self.element_support.push(rendered.support);
     }
 }
 
@@ -542,40 +745,57 @@ pub(crate) struct ModuleCode<'a> {
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn needs_parent_import(
+    fields: &[FieldCode<'_>],
+    helpers: &BTreeSet<Helper>,
+    parent_types: &BTreeSet<&str>,
+) -> bool {
+    !helpers.is_empty()
+        || fields
+            .iter()
+            .flat_map(|field| crate::codegen::idents(field.ty.clone()))
+            .any(|name| parent_types.contains(name.as_str()))
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn render_element_component(
+    code: &ElementCode<'_>,
+    parent_types: &BTreeSet<&str>,
+    accepts: fn(&str) -> bool,
+    render: fn(&ElementCode<'_>) -> ComponentOutput,
+) -> ComponentOutput {
+    let fields: Vec<_> =
+        code.fields.iter().filter(|field| accepts(&field.attribute.name)).copied().collect();
+    let mut rendered = render(&ElementCode { fields: &fields, ..*code });
+    if needs_parent_import(&fields, &rendered.helpers, parent_types) {
+        crate::claim(&mut rendered.support, ComponentSupport::ParentImport);
+    }
+    rendered
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn collect_components(
+    elements: &[ElementCode<'_>],
+    parent_types: &BTreeSet<&str>,
+    accepts: fn(&str) -> bool,
+    render: fn(&ElementCode<'_>) -> ComponentOutput,
+) -> RenderedComponents {
+    let mut acc = RenderedComponents::default();
+    for (index, code) in elements.iter().enumerate() {
+        acc.absorb(index, render_element_component(code, parent_types, accepts, render));
+    }
+    acc
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl ModuleCode<'_> {
-    /// Renders components and records which of them import parent types or helpers.
+    /// Renders components and records exact support provenance per element.
     pub(crate) fn components(
         &self,
         accepts: fn(&str) -> bool,
-        render: fn(&ElementCode<'_>) -> BackendOutput,
-    ) -> BackendOutput {
-        self.elements
-            .iter()
-            .map(|code| self.component(code, accepts, render))
-            .fold(BackendOutput::default(), BackendOutput::merge)
-    }
-
-    fn component(
-        &self,
-        code: &ElementCode<'_>,
-        accepts: fn(&str) -> bool,
-        render: fn(&ElementCode<'_>) -> BackendOutput,
-    ) -> BackendOutput {
-        let fields: Vec<_> =
-            code.fields.iter().filter(|field| accepts(&field.attribute.name)).copied().collect();
-        let rendered = render(&ElementCode { fields: &fields, ..*code });
-        let imports = !rendered.helpers.is_empty()
-            || fields
-                .iter()
-                .flat_map(|field| crate::codegen::idents(field.ty.clone()))
-                .any(|name| self.parent_types.contains(name.as_str()));
-        BackendOutput {
-            parent_import_users: imports
-                .then(|| code.element.tag.to_string())
-                .into_iter()
-                .collect(),
-            ..rendered
-        }
+        render: fn(&ElementCode<'_>) -> ComponentOutput,
+    ) -> RenderedComponents {
+        collect_components(self.elements, &self.parent_types, accepts, render)
     }
 }
 

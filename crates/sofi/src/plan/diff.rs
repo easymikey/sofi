@@ -9,7 +9,7 @@ use sofi_types::{
 
 use crate::{
     GeneratedModule,
-    model::{Access, Element, JsonShape, Property, SlotKey, UnionMember, ValueKind},
+    model::{Access, Element, JsonShape, Property, PropertyType, SlotKey, UnionMember, ValueKind},
 };
 
 enum MergeItem<'a, K, V> {
@@ -132,10 +132,10 @@ fn property_changes(
         (Access::ReadOnly, Access::ReadWrite) => {
             Some((Magnitude::Minor, format!("property `{name}` setter added")))
         }
-        (Access::ReadWrite, Access::ReadWrite) if old.kind() != new.kind() => changed_type(
+        (Access::ReadWrite, Access::ReadWrite) => changed_type(
             &format!("property `{name}` setter"),
-            &js_property_type(old.kind()),
-            &js_property_type(new.kind()),
+            &js_property_type(&old.ty),
+            &js_property_type(&new.ty),
         ),
         _ => None,
     };
@@ -149,19 +149,37 @@ fn changed_type(label: &str, before: &str, after: &str) -> Option<(Magnitude, St
     (before != after).then(|| (Magnitude::Major, format!("{label} type `{before}` → `{after}`")))
 }
 
-fn js_property_type(kind: &ValueKind) -> String {
-    crate::codegen::property_type(kind).0.to_string().replace(" :: ", "::")
+fn js_property_type(ty: &PropertyType) -> String {
+    crate::codegen::property_type_of(ty).0.to_string().replace(" :: ", "::")
+}
+
+fn modelled_kind(ty: &PropertyType) -> Option<&ValueKind> {
+    let kind = match ty {
+        PropertyType::Modelled(vt) => &vt.kind,
+        PropertyType::OnlyNullish { fallback: Some(fb), .. } => &fb.kind,
+        PropertyType::JsOnly { .. }
+        | PropertyType::OnlyNullish { fallback: None, .. }
+        | PropertyType::Unmodelled { .. }
+        | PropertyType::Untyped => return None,
+    };
+    match kind {
+        ValueKind::String
+        | ValueKind::Number
+        | ValueKind::Boolean
+        | ValueKind::Union(_)
+        | ValueKind::Alias { .. }
+        | ValueKind::Json(_) => Some(kind),
+        ValueKind::JsOnly(_) | ValueKind::Unknown(_) => None,
+    }
 }
 
 fn getter_changes(name: &str, old: &Property, new: &Property) -> ElementChanges {
-    if old.kind() == new.kind() {
-        return vec![];
+    if let (Some(old_kind), Some(new_kind)) = (modelled_kind(&old.ty), modelled_kind(&new.ty)) {
+        return type_changes("property", name, old_kind, new_kind);
     }
-    let js = |p: &Property| matches!(p.kind(), ValueKind::JsOnly(_) | ValueKind::Unknown(_));
-    if !js(old) && !js(new) {
-        return type_changes("property", name, old.kind(), new.kind());
-    }
-    let base = |p: &Property| if js(p) { js_property_type(p.kind()) } else { rust_type(p.kind()) };
+    let base = |p: &Property| {
+        modelled_kind(&p.ty).map(rust_type).unwrap_or_else(|| js_property_type(&p.ty))
+    };
     let before = base(old);
     let after = base(new);
     if before == after {

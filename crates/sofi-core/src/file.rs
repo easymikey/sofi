@@ -226,8 +226,10 @@ impl fmt::Display for Dir {
     note = "`.read()` goes on a value with `impl file::Paths`, at a value that holds one"
 )]
 pub trait Paths {
-    /// The files to read.
-    fn paths(&self) -> Vec<PathBuf>;
+    /// The non-config files to read, disjoint from [`Paths::config`].
+    fn paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
 
     /// The directory whose `.npmrc` is read with the files, as the config
     /// file it sits beside is: its registries come with the answer
@@ -237,9 +239,11 @@ pub trait Paths {
         None
     }
 
-    /// The config file, the first of the paths: the read also asks for the
-    /// `Cargo.toml` beside it, and answers with the file that holds the config
-    /// ([`config::select_config_file`](crate::config::select_config_file)). None when no path is one.
+    /// The config file, disjoint from [`Paths::paths`]: the read also asks for
+    /// any `Cargo.toml` beside it, and answers with the selected file
+    /// ([`config::select_config_file`](crate::config::select_config_file)) in
+    /// [`Read::into_config_parts`](crate::plan::answer::Read::into_config_parts).
+    /// None when no config file is read.
     fn config(&self) -> Option<&Path> {
         None
     }

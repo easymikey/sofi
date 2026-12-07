@@ -61,27 +61,35 @@ impl<T> Audited<T> {
     }
 }
 
-/// A value and the files it wanted, in the order it named them: what
-/// `.read()` answered.
+/// A value, its selected config file if any, and the non-config files it wanted:
+/// what `.read()` answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "files that were read do nothing until a pure step uses them"]
 pub struct Read<T> {
     pub(super) value: T,
+    pub(super) config: Option<File>,
     pub(super) files: Vec<File>,
     pub(super) registries: Registries,
 }
 
 impl<T> Read<T> {
-    /// The value and its files, each owned.
+    /// The value and its non-config files, each owned.
     pub fn into_parts(self) -> (T, Vec<File>) {
         (self.value, self.files)
     }
 
-    /// The value, its files and the registries of the `.npmrc` it named
+    /// The value, its non-config files and the registries of the `.npmrc` it named
     /// ([`Paths::npmrc`](crate::file::Paths::npmrc)), each owned; the default
     /// registries when it named none.
     pub fn into_parts_with_registries(self) -> (T, Vec<File>, Registries) {
         (self.value, self.files, self.registries)
+    }
+
+    /// The value, its selected config file ([`Paths::config`](crate::file::Paths::config)),
+    /// its non-config files ([`Paths::paths`](crate::file::Paths::paths)), and the
+    /// registries of its `.npmrc` ([`Paths::npmrc`](crate::file::Paths::npmrc)), each owned.
+    pub fn into_config_parts(self) -> (T, Option<File>, Vec<File>, Registries) {
+        (self.value, self.config, self.files, self.registries)
     }
 }
 

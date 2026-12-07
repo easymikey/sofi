@@ -138,10 +138,10 @@ impl IntoReport for Linted {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run},
+        cli::{pending_requests, round_error, round_report, run},
         elements::MarkupFinding,
         event::Verbosity,
-        exchange::{Request, Responses},
+        exchange::{Request, Responses, Wavefront},
         file::File,
     };
     use alloc::collections::BTreeMap;
@@ -196,11 +196,17 @@ mod tests {
     #[test]
     fn the_files_are_read_before_the_generator_is_asked() -> Fallible {
         let first = run(lint(Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(first), Some((Request::Reads(vec!["page.html".into()]), 0)));
+        assert_eq!(
+            pending_requests(first),
+            Some((Wavefront::from([Request::Read("page.html".into())]), 0))
+        );
 
         let unchecked = Responses { lint: BTreeMap::new(), ..responses(page())? };
         let round = run(lint(Format::Text), &unchecked, Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Lint(page_lint_request()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((Wavefront::from([Request::Lint(page_lint_request())]), 0))
+        );
         Ok(())
     }
 

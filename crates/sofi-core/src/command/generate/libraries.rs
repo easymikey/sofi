@@ -164,10 +164,6 @@ impl Error {
 }
 
 impl Paths for Generate {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
@@ -464,9 +460,9 @@ impl LibraryJobs<LibrarySource> {
     /// The config file read: each entry's library, and the pin of a
     /// registry dependency within its range.
     fn from_config(read: Read<Generate>) -> Result<Self, error::Error> {
-        let (Generate { config, print_features, .. }, files) = read.into_parts();
-        let missing = || file::Error::Missing { path: config.clone() };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Generate { config: asked, print_features, .. }, config, _, _) =
+            read.into_config_parts();
+        let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let (dir, file) = read_file(&path, &text)
             .map_err(|problems| error::Error::from(Error::Config { problems }))?;
         let project = ProjectConfig { path, dir, pins: file.pins };
@@ -634,11 +630,12 @@ fn listed(jobs: Vec<GenerationJob>) -> Report {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         codegen::{Backend, Diagnostic, Loader},
         event::Verbosity,
         exchange::{
             CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Request, Responses,
+            Wavefront,
         },
         package_name::PackageName,
         pin::Pin,
@@ -790,13 +787,25 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(ListJobs(flags(false)), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("app/sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Wavefront::from([
+                    Request::Read("app/Cargo.toml".into()),
+                    Request::Read("app/sofi.toml".into()),
+                ]),
+                0
+            ))
+        );
     }
 
     #[test]
     fn a_registry_dependency_asks_the_cache_for_its_pin_next() -> Fallible {
         let round = run(ListJobs(flags(false)), &responses(REGISTRY, &[]), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Cached(lit_integrity()?), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((Wavefront::from([Request::Cached(lit_integrity()?)]), 0))
+        );
         Ok(())
     }
 
@@ -1025,8 +1034,8 @@ b = { path = "b", output = "b", layout = "modules" }"#;
 
         let round = run(flags(false), &answers, Verbosity::Normal);
         assert_eq!(
-            pending_request(round),
-            Some((Request::Generate(Box::new(requested_jobs()?)), 0))
+            pending_requests(round),
+            Some((Wavefront::from([Request::Generate(Box::new(requested_jobs()?))]), 0))
         );
         Ok(())
     }

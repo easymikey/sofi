@@ -74,17 +74,55 @@ pub(super) enum Alias {
     Object(Vec<Field>),
 }
 
+/// Borrowed view of an [`Alias`] for zero-clone lookup before insertion.
+#[derive(Clone, Copy)]
+pub(super) enum AliasRef<'a> {
+    Members(&'a [UnionMember]),
+    Object(&'a [Field]),
+}
+
+fn alias_matches(alias: &Alias, other: AliasRef<'_>) -> bool {
+    match (alias, other) {
+        (Alias::Members(a), AliasRef::Members(b)) => a.as_slice() == b,
+        (Alias::Object(a), AliasRef::Object(b)) => a.as_slice() == b,
+        (Alias::Members(_), AliasRef::Object(_)) | (Alias::Object(_), AliasRef::Members(_)) => {
+            false
+        }
+    }
+}
+
+impl Alias {
+    fn matches(&self, other: AliasRef<'_>) -> bool {
+        alias_matches(self, other)
+    }
+
+    fn into_owned(other: AliasRef<'_>) -> Self {
+        match other {
+            AliasRef::Members(members) => Self::Members(members.to_vec()),
+            AliasRef::Object(fields) => Self::Object(fields.to_vec()),
+        }
+    }
+}
+
+/// Methods generated per type, deduplicated by `(type_name, MethodKind)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum MethodKind {
+    WriteJson,
+    FromJs,
+    FromEvent,
+}
+
 /// Type names in the file and the types JSON-valued attributes need, each
 /// emitted once.
 pub(super) struct Json {
     pub(super) items: std::collections::VecDeque<TokenStream>,
     pub(super) taken: TypeNames,
-    /// Declared types by declared name and definition, with their Rust names.
-    pub(super) aliases: Vec<(String, Alias, Ident)>,
+    /// Declared types indexed by declared name, preserving colliding definitions.
+    pub(super) aliases: std::collections::BTreeMap<String, Vec<(Alias, Ident)>>,
     /// Named enums already emitted.
     pub(super) emitted_enums: std::collections::BTreeSet<String>,
     /// Generated type methods already emitted, including JSON writers and client readers.
-    pub(super) emitted_methods: std::collections::BTreeSet<String>,
+    pub(super) emitted_methods: std::collections::BTreeSet<(String, MethodKind)>,
     /// The runtime helpers the emitted code calls.
     pub(super) helpers: std::collections::BTreeSet<Helper>,
     /// With client readers, types get `from_js` and event details
@@ -116,13 +154,17 @@ impl Json {
         Self {
             items: std::collections::VecDeque::new(),
             taken: TypeNames(taken),
-            aliases: Vec::new(),
+            aliases: std::collections::BTreeMap::new(),
             emitted_enums: std::collections::BTreeSet::new(),
             emitted_methods: std::collections::BTreeSet::new(),
             helpers: std::collections::BTreeSet::new(),
             interop,
             bodies: Bodies::default(),
         }
+    }
+
+    pub(super) fn claim_method(&mut self, name: String, kind: MethodKind) -> bool {
+        crate::claim(&mut self.emitted_methods, (name, kind))
     }
 
     /// Takes in what a port emitted: its helpers join the file's, its items
@@ -167,16 +209,17 @@ pub(super) struct Types<'a> {
 /// The Rust name for the declared type `name` with `definition`, and
 /// whether it is new: identical definitions share one name, different
 /// ones under the same name get `2`, `3`.
-pub(super) fn alias(json: &mut Json, name: &str, definition: Alias) -> (Ident, bool) {
-    if let Some((_, _, id)) = json.aliases.iter().find(|(alias_name, alias_definition, _)| {
-        alias_name == name && alias_definition == &definition
-    }) {
+pub(super) fn alias(json: &mut Json, name: &str, definition: AliasRef<'_>) -> (Ident, bool) {
+    if let Some((_, id)) =
+        json.aliases.get(name).and_then(|defs| defs.iter().find(|(def, _)| def.matches(definition)))
+    {
         return (id.clone(), false);
     }
     let id = json.taken.fresh(&pascal(name));
-    json.aliases = std::mem::take(&mut json.aliases)
+    let bucket = json.aliases.entry(name.to_owned()).or_default();
+    *bucket = std::mem::take(bucket)
         .into_iter()
-        .chain([(name.to_owned(), definition, id.clone())])
+        .chain([(Alias::into_owned(definition), id.clone())])
         .collect();
     (id, true)
 }
@@ -225,7 +268,7 @@ pub(super) fn typed(
         JsonShape::Boolean => (quote! { bool }, quote! { value.as_bool()? }),
         JsonShape::Array(inner) => {
             let (inner, read) = typed(types, inner, base);
-            (quote! { Vec<#inner> }, read_array(&quote! { value }, &read))
+            (quote! { Vec<#inner> }, read_array(ArraySource::DirectValue, &read))
         }
         JsonShape::Tuple(items) => tuple_type(types, items, base),
         JsonShape::Rest { first, rest } => rest_type(types, first, rest, base),
@@ -263,7 +306,7 @@ fn named_union(
     name: &str,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    let (id, _) = alias(types.json, name, Alias::Members(members.to_vec()));
+    let (id, _) = alias(types.json, name, AliasRef::Members(members));
     union_items(types, &id, members)
 }
 
@@ -289,13 +332,13 @@ fn union_items(
         types.json.add(item);
     }
     if types.writer == JsonWriter::Included
-        && crate::claim(&mut types.json.emitted_methods, id.to_string())
+        && types.json.claim_method(id.to_string(), MethodKind::WriteJson)
     {
         let write = union_json(types.json, id, members, &names);
         types.json.add(write);
     }
     if types.json.interop == Interop::ClientReaders
-        && crate::claim(&mut types.json.emitted_methods, format!("{id} from_js"))
+        && types.json.claim_method(id.to_string(), MethodKind::FromJs)
     {
         let from_js = union_from_js(types.json, id, members, &names);
         types.json.add(from_js);
@@ -310,7 +353,7 @@ fn named_object(
     fields: &[Field],
     dropped: &[String],
 ) -> (TokenStream, TokenStream) {
-    let (id, new) = alias(types.json, name, Alias::Object(fields.to_vec()));
+    let (id, new) = alias(types.json, name, AliasRef::Object(fields));
     if !new {
         return (quote! { #id }, read_own(&id));
     }
@@ -376,7 +419,7 @@ fn rest_type(
     let (rest_ty, rest_read) = typed(types, rest, &format!("{base}Rest"));
     if types.json.interop == Interop::ClientReaders {
         let first_read_at = read_at(&quote! { array.get(0) }, &first_read, Presence::Required);
-        let rest_read = read_array(&quote! { array.iter().skip(1) }, &rest_read);
+        let rest_read = read_array(ArraySource::Iter(quote! { array.iter().skip(1) }), &rest_read);
         types.json.add(from_js(
             &id,
             &quote! {
@@ -426,7 +469,7 @@ fn one_or_many_type(
     let id = types.json.taken.fresh(base);
     let (item, read) = typed(types, inner, &format!("{base}Item"));
     if types.json.interop == Interop::ClientReaders {
-        let many = read_array(&quote! { array.iter() }, &read);
+        let many = read_array(ArraySource::Iter(quote! { array.iter() }), &read);
         types.json.add(from_js(
             &id,
             &quote! {
@@ -761,13 +804,19 @@ pub(super) fn read_at(source: &TokenStream, read: &TokenStream, presence: Presen
     }
 }
 
-/// The `Vec` read item by item with `read` from the JS array `value`, or
-/// from the iterator `items` when it is not `value`.
-pub(super) fn read_array(items: &TokenStream, read: &TokenStream) -> TokenStream {
-    let items = if items.to_string() == "value" {
-        quote! { wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?.iter() }
-    } else {
-        items.clone()
+/// Where an array element iterator comes from when decoding `Vec<_>`.
+pub(super) enum ArraySource {
+    DirectValue,
+    Iter(TokenStream),
+}
+
+/// The `Vec` read item by item with `read` from `source`.
+pub(super) fn read_array(source: ArraySource, read: &TokenStream) -> TokenStream {
+    let items = match source {
+        ArraySource::DirectValue => {
+            quote! { wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?.iter() }
+        }
+        ArraySource::Iter(items) => items,
     };
     let read = some(read);
     quote! {

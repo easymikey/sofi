@@ -149,10 +149,6 @@ macro_rules! registry_config_paths {
     ($($command:ty),+) => {
         $(
             impl Paths for $command {
-                fn paths(&self) -> Vec<PathBuf> {
-                    vec![self.config.clone()]
-                }
-
                 fn config(&self) -> Option<&Path> {
                     Some(&self.config)
                 }

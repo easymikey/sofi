@@ -58,9 +58,8 @@ impl Prune {
     fn project_roots(
         read: Read<Self>,
     ) -> Result<ProjectRoots<(ConfigDocument, PathBuf), PathLibraries>, error::Error> {
-        let (Self { config: asked, .. }, files, registries) = read.into_parts_with_registries();
-        let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Self { config: asked, .. }, config_file, _, registries) = read.into_config_parts();
+        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
         let config = Config::read(&path, &text, registries)
             .map_err(|problems| error::Error::Config { problems })?;
@@ -157,9 +156,9 @@ impl IntoReport for PruneResult {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Request, Responses, Wavefront},
         file::File,
         registry_url::RegistryUrl,
         report::ExitStatus,
@@ -244,7 +243,17 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(prune(Format::Text, false), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Wavefront::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
+                ]),
+                0
+            ))
+        );
     }
 
     #[rstest]

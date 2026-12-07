@@ -1,8 +1,6 @@
 //! Rust source for the model: one struct per element, one enum per literal
 //! union.
 
-use std::collections::BTreeSet;
-
 use deunicode::deunicode_with_tofu;
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
@@ -43,41 +41,76 @@ pub(crate) use idents::{Names, field_base, field_ident, slot_base};
 use idents::{TypeNames, pascal};
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 pub(crate) use json::json_write_statements;
-use json::{Alias, Json, JsonWriter, Types, alias, js_number, some, typed, write, write_json_str};
+use json::{
+    AliasRef, Json, JsonWriter, Types, alias, js_number, some, typed, write, write_json_str,
+};
 pub(crate) use pretty::Bodies;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
 
-/// A module printed with its `view!` and `rsx!` bodies still placeholders:
+/// Rendered one-file Rust module (`Send + Sync`) stored inside
+/// [`GeneratedModule`](crate::GeneratedModule).
+#[derive(Debug)]
+pub(crate) struct RenderedSource(pub(crate) String);
+
+impl RenderedSource {
+    pub(crate) fn code(&self) -> String {
+        self.0.clone()
+    }
+}
+
+/// A parsed module syntax tree with its `view!` and `rsx!` bodies still placeholders:
 /// printing flattens a macro body onto one line, so each file of the module
 /// gets its bodies after any split.
-#[derive(Debug)]
 pub(crate) struct ModuleSource {
-    /// The module under its header.
-    text: String,
-    source: String,
-    header_note: &'static str,
-    /// The checked bodies behind the placeholders of `text`.
+    /// The syntax tree before printing or splitting.
+    pub(crate) file: syn::File,
+    pub(crate) source: String,
+    pub(crate) header_note: &'static str,
+    /// The checked bodies behind the placeholders of `file`.
     pub(crate) bodies: Bodies,
     /// Allocated DOM handle names in element order.
-    ref_names: Vec<Option<String>>,
-    parent_import_users: BTreeSet<String>,
+    pub(crate) ref_names: Vec<Option<String>>,
+    /// Provenance plan for `pub mod components` when emitted.
+    pub(crate) components: Option<ComponentModulePlan>,
+}
+
+impl std::fmt::Debug for ModuleSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModuleSource")
+            .field("source", &self.source)
+            .field("header_note", &self.header_note)
+            .field("bodies", &self.bodies)
+            .field("ref_names", &self.ref_names)
+            .field("components", &self.components)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ModuleSource {
     /// The one-file module.
     pub(crate) fn code(&self) -> String {
-        self.render(self.text.clone())
-    }
-
-    fn render(&self, text: String) -> String {
-        let code = self.bodies.apply(text);
-        format!(
-            "{GENERATED_HEADER} from {}. Do not edit.{}\n\n{code}",
-            self.source.escape_debug(),
+        render_module(
+            &self.source,
             self.header_note,
+            &self.bodies,
+            prettyplease::unparse(&self.file),
         )
     }
+}
+
+pub(crate) fn render_module(
+    source: &str,
+    header_note: &'static str,
+    bodies: &Bodies,
+    text: String,
+) -> String {
+    let code = bodies.apply(text);
+    format!(
+        "{GENERATED_HEADER} from {}. Do not edit.{}\n\n{code}",
+        source.escape_debug(),
+        header_note,
+    )
 }
 
 /// How a client stores and converts the projected Rust property type.
@@ -91,6 +124,15 @@ pub(crate) enum PropertyStorage {
     Raw,
 }
 
+pub(super) fn host_property_type(host: &HostValue) -> (TokenStream, PropertyStorage) {
+    match host.kind {
+        HostKind::Element => (quote! { web_sys::Element }, PropertyStorage::Host),
+        HostKind::Date => (quote! { js_sys::Date }, PropertyStorage::Host),
+        HostKind::Function => (quote! { js_sys::Function }, PropertyStorage::Host),
+        HostKind::Opaque => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
+    }
+}
+
 /// The Rust type of a read-write JS property of `kind` and where it may live.
 #[must_use]
 pub(crate) fn property_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) {
@@ -98,16 +140,24 @@ pub(crate) fn property_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) 
         ValueKind::String => (quote! { String }, PropertyStorage::Send),
         ValueKind::Number => (quote! { f64 }, PropertyStorage::Send),
         ValueKind::Boolean => (quote! { bool }, PropertyStorage::Send),
-        ValueKind::JsOnly(host) => match host.kind {
-            HostKind::Element => (quote! { web_sys::Element }, PropertyStorage::Host),
-            HostKind::Date => (quote! { js_sys::Date }, PropertyStorage::Host),
-            HostKind::Function => (quote! { js_sys::Function }, PropertyStorage::Host),
-            HostKind::Opaque => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
-        },
+        ValueKind::JsOnly(host) => host_property_type(host),
         ValueKind::Union(_)
         | ValueKind::Alias { .. }
         | ValueKind::Json(_)
         | ValueKind::Unknown(_) => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
+    }
+}
+
+/// The Rust type of a [`PropertyType`] and where it may live.
+#[must_use]
+pub(crate) fn property_type_of(ty: &PropertyType) -> (TokenStream, PropertyStorage) {
+    match ty {
+        PropertyType::Modelled(vt) => property_type(&vt.kind),
+        PropertyType::JsOnly { host, .. } => host_property_type(host),
+        PropertyType::OnlyNullish { fallback: Some(fb), .. } => property_type(&fb.kind),
+        PropertyType::OnlyNullish { fallback: None, .. }
+        | PropertyType::Unmodelled { .. }
+        | PropertyType::Untyped => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
     }
 }
 
@@ -124,12 +174,12 @@ pub const GENERATED_HEADER: &str = "// Generated by sofi";
 use crate::{
     Error,
     backend::{
-        BackendOutput, Children, Content, ElementCode, Equality, Erased, FieldCode, Helper,
-        Interop, ModuleCode, Setters,
+        BackendOutput, Children, ComponentModulePlan, Content, ElementCode, Equality, Erased,
+        FieldCode, Helper, Interop, ModuleCode, Setters,
     },
     model::{
-        Access, Attribute, Detail, Element, Event, Field, HostKind, JsonShape, Named, Presence,
-        Slot, UnionMember, ValueKind,
+        Attribute, Detail, Element, Event, Field, HostKind, HostValue, JsonShape, Named, Presence,
+        PropertyType, Slot, UnionMember, ValueKind,
     },
 };
 
@@ -227,7 +277,7 @@ pub(crate) fn generate_module(
     let fields = element::field_codes(elements, &element_fields);
     let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &element_fields);
     let handles = client_ref::handles(&codes, json);
-    let (renders, module, parent_import_users) = backend_items(&codes, tag.as_ref(), backend, json);
+    let (renders, module, components) = backend_items(&codes, tag.as_ref(), backend, json);
     let import_map = imports.map(scripts::import_map);
     let scripts = tag.as_ref().map(|tag| scripts::items(elements, &structs, dependencies, tag));
     json.helpers = std::mem::take(&mut json.helpers)
@@ -260,10 +310,10 @@ pub(crate) fn generate_module(
     let file = allow_deprecated(syn::parse2(tokens).map_err(crate::error::emit)?);
     Ok((
         ModuleSource {
-            text: prettyplease::unparse(&file),
+            file,
             source: source.to_owned(),
             header_note: backend.header_note(),
-            parent_import_users,
+            components,
             bodies: std::mem::take(&mut json.bodies),
             ref_names: refs.into_iter().map(|name| name.map(|name| name.to_string())).collect(),
         },
@@ -272,26 +322,30 @@ pub(crate) fn generate_module(
     ))
 }
 
-/// Emits backend items and keeps the component import users for a feature-gated split.
+/// Emits backend items and keeps the component module provenance for a feature-gated split.
 fn backend_items(
     codes: &[ElementCode<'_>],
     tag: Option<&Ident>,
     backend: &dyn Erased,
     json: &mut Json,
-) -> (Vec<TokenStream>, TokenStream, BTreeSet<String>) {
+) -> (Vec<TokenStream>, TokenStream, Option<ComponentModulePlan>) {
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     let reserved_types = Json::new(backend.interop()).taken.0.taken;
     let renders: Vec<TokenStream> =
         codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
-    let module = backend.module_items(&ModuleCode {
+    let mut module = backend.module_items(&ModuleCode {
         elements: codes,
         tag,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
         parent_types: json.taken.0.taken.difference(&reserved_types).map(String::as_str).collect(),
     });
-    let parent_import_users = module.parent_import_users;
-    let module = json.absorb(BackendOutput { parent_import_users: BTreeSet::new(), ..module });
-    (renders, module, parent_import_users)
+    let components = module.component_module.take().map(|ir| {
+        let (tokens, plan) = ir.into_tokens_and_plan();
+        module.tokens = [module.tokens.clone(), tokens].into_iter().collect();
+        plan
+    });
+    let module = json.absorb(module);
+    (renders, module, components)
 }
 
 /// The enum name of each attribute of each element, and the enums that
@@ -335,7 +389,7 @@ fn alias_enum(
     members: &[UnionMember],
     json: &mut Json,
 ) -> (Option<Ident>, Option<TokenStream>) {
-    let (id, new) = alias(json, declared, Alias::Members(members.to_vec()));
+    let (id, new) = alias(json, declared, AliasRef::Members(members));
     let item = new.then(|| {
         crate::claim(&mut json.emitted_enums, id.to_string());
         union_enum(&id, None, members, json)
@@ -434,7 +488,7 @@ mod tests {
         let output = module_source.code();
         let (banner, code) = output.split_once("\n\n").unwrap();
         assert_eq!(banner, r"// Generated by sofi from café\r\nlabels\t2026.json. Do not edit.");
-        assert_eq!(code, module_source.text);
+        assert_eq!(code, prettyplease::unparse(&module_source.file));
     }
 
     #[test]

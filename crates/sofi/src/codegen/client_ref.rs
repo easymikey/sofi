@@ -4,12 +4,12 @@ use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
 use super::{
-    Element, Json, JsonWriter, Names, Types, code_text, deprecation, docs, field_base, field_ident,
-    pascal, property_type, some, typed,
+    Element, Json, JsonWriter, Names, Types, code_text, deprecation, docs, field_base,
+    host_property_type, pascal, some, typed,
 };
 use crate::{
     backend::ElementCode,
-    model::{Named, Nullish, Property},
+    model::{Named, Nullish, Property, PropertyType, ValueKind},
 };
 
 /// Emits one DOM handle per client component and the invocation helper they share.
@@ -36,12 +36,15 @@ fn handle(name: &Ident, element: &Element, json: &mut Json) -> TokenStream {
     let tag = code_text(element.tag.as_str());
     let summary = format!("A handle to a mounted `<{tag}>` element.");
     let example = format!("`let handle = {name}::from(element);`");
-    let (names, methods) = Names::taking(["as_ref", "from", "clone", "clone_from"])
-        .thread(&element.methods, |names, method| {
-            method_item(method, &field_ident(&names.fresh(&field_base(&method.name))))
-        });
+    let (names, methods) = Names::taking(["as_ref", "from", "clone", "clone_from"]).thread(
+        &element.methods,
+        |names, method| {
+            let ident = names.next(&field_base(&method.name));
+            method_item(method, &ident)
+        },
+    );
     let (_, getters) = names.thread(element.js_fields(), |names, prop| {
-        let getter = field_ident(&names.fresh(&field_base(&prop.name)));
+        let getter = names.next(&field_base(&prop.name));
         property_item(name, &getter, prop, json)
     });
     let members = (!methods.is_empty() || !getters.is_empty()).then(|| {
@@ -102,65 +105,119 @@ fn method_item(method: &Named, ident: &Ident) -> TokenStream {
     }
 }
 
+struct ValueDecoder {
+    ty: TokenStream,
+    decoder: TokenStream,
+    body: TokenStream,
+}
+
+fn value_decoder(base: &str, kind: &ValueKind, json: &mut Json, mismatch: &str) -> ValueDecoder {
+    if let Some(shape) = kind.clone().into_shape(None) {
+        let (ty, read) = typed(&mut Types { json, writer: JsonWriter::Omitted }, &shape, base);
+        let read = some(&read);
+        let decoder = quote! { fn decode(value: &wasm_bindgen::JsValue) -> Option<#ty> { #read } };
+        let body =
+            quote! { decode(&value).ok_or_else(|| js_sys::TypeError::new(#mismatch).into()) };
+        return ValueDecoder { ty, decoder, body };
+    }
+    let (ty, _) = super::property_type(kind);
+    ValueDecoder {
+        ty,
+        decoder: TokenStream::new(),
+        body: quote! { wasm_bindgen::JsCast::dyn_into(value) },
+    }
+}
+
+fn nullish_check(nullish: Nullish, mismatch: &str) -> Option<(TokenStream, TokenStream)> {
+    let reject = |test: TokenStream| {
+        quote! { if #test { return Err(js_sys::TypeError::new(#mismatch).into()); } }
+    };
+    match nullish {
+        Nullish::Neither => None,
+        Nullish::Null => {
+            Some((quote! { value.is_null() }, reject(quote! { value.is_undefined() })))
+        }
+        Nullish::Undefined => {
+            Some((quote! { value.is_undefined() }, reject(quote! { value.is_null() })))
+        }
+        Nullish::Both => {
+            Some((quote! { value.is_null() || value.is_undefined() }, TokenStream::new()))
+        }
+    }
+}
+
+fn apply_presence(
+    nullish: Nullish,
+    required_value: bool,
+    base: ValueDecoder,
+    mismatch: &str,
+) -> ValueDecoder {
+    let ValueDecoder { ty, decoder, body } = base;
+    if let Some((absent, reject)) = nullish_check(nullish, mismatch) {
+        return ValueDecoder {
+            ty: quote! { Option<#ty> },
+            decoder,
+            body: quote! {
+                if #absent { return Ok(None); }
+                #reject
+                { #body }.map(Some)
+            },
+        };
+    }
+    if required_value {
+        let reject = quote! {
+            if value.is_null() || value.is_undefined() {
+                return Err(js_sys::TypeError::new(#mismatch).into());
+            }
+        };
+        return ValueDecoder { ty, decoder, body: quote! { #reject #body } };
+    }
+    ValueDecoder { ty, decoder, body }
+}
+
 fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Json) -> TokenStream {
     let key = &prop.name;
     let summary = format!("Reads the `{}` property of the mounted element.", code_text(key));
     let example = format!("`let value = handle.{getter}()?;`");
     let mismatch = format!("{key} does not match its manifest type");
-    let (ty, decoder, body) = if let Some(shape) = prop.kind.clone().into_shape(None) {
-        let base = format!("{handle}{}", pascal(key));
-        let (ty, read) = typed(&mut Types { json, writer: JsonWriter::Omitted }, &shape, &base);
-        let read = some(&read);
-        let decoder = quote! { fn decode(value: &wasm_bindgen::JsValue) -> Option<#ty> { #read } };
-        (
-            ty,
-            decoder,
-            quote! { decode(&value).ok_or_else(|| js_sys::TypeError::new(#mismatch).into()) },
-        )
-    } else {
-        let (ty, _) = property_type(&prop.kind);
-        (ty, TokenStream::new(), quote! { wasm_bindgen::JsCast::dyn_into(value) })
+    let js_cast = |ty: TokenStream| ValueDecoder {
+        ty,
+        decoder: TokenStream::new(),
+        body: quote! { wasm_bindgen::JsCast::dyn_into(value) },
     };
-    let reject_when = |test: TokenStream| {
-        quote! {
-            if #test { return Err(js_sys::TypeError::new(#mismatch).into()); }
-        }
-    };
-    let nullish = match prop.only_nullish.unwrap_or(prop.nullish) {
-        Nullish::Neither => None,
-        Nullish::Null => {
-            Some((quote! { value.is_null() }, reject_when(quote! { value.is_undefined() })))
-        }
-        Nullish::Undefined => {
-            Some((quote! { value.is_undefined() }, reject_when(quote! { value.is_null() })))
-        }
-        Nullish::Both => {
-            Some((quote! { value.is_null() || value.is_undefined() }, TokenStream::new()))
-        }
-    };
-    let (ty, decoder, body) = match nullish {
-        Some((absent, _)) if prop.only_nullish.is_some() => (
-            quote! { Option<#ty> },
-            TokenStream::new(),
-            quote! {
-                if #absent { return Ok(None); }
-                Err(js_sys::TypeError::new(#mismatch).into())
-            },
+    let base = format!("{handle}{}", pascal(key));
+    let ValueDecoder { ty, decoder, body } = match &prop.ty {
+        PropertyType::Modelled(vt) => apply_presence(
+            vt.nullish,
+            false,
+            value_decoder(&base, &vt.kind, json, &mismatch),
+            &mismatch,
         ),
-        Some((absent, reject)) => (
-            quote! { Option<#ty> },
-            decoder,
-            quote! {
-                if #absent { return Ok(None); }
-                #reject
-                { #body }.map(Some)
-            },
+        PropertyType::JsOnly { host, nullish, required_value } => apply_presence(
+            *nullish,
+            *required_value,
+            js_cast(host_property_type(host).0),
+            &mismatch,
         ),
-        None if prop.required_value => {
-            let reject = reject_when(quote! { value.is_null() || value.is_undefined() });
-            (ty, decoder, quote! { #reject #body })
+        PropertyType::Unmodelled { nullish, required_value, .. } => apply_presence(
+            *nullish,
+            *required_value,
+            js_cast(quote! { wasm_bindgen::JsValue }),
+            &mismatch,
+        ),
+        PropertyType::Untyped => js_cast(quote! { wasm_bindgen::JsValue }),
+        PropertyType::OnlyNullish { allowed, fallback } => {
+            let ty = fallback
+                .as_ref()
+                .map(|fb| value_decoder(&base, &fb.kind, json, &mismatch).ty)
+                .unwrap_or_else(|| quote! { wasm_bindgen::JsValue });
+            let reject = quote! { Err(js_sys::TypeError::new(#mismatch).into()) };
+            let body = match nullish_check(*allowed, &mismatch) {
+                Some((absent, _)) => quote! { if #absent { return Ok(None); } #reject },
+                None => reject,
+            };
+            ValueDecoder { ty: quote! { Option<#ty> }, decoder: TokenStream::new(), body }
         }
-        None => (ty, decoder, body),
     };
     quote! {
         #[doc = #summary]

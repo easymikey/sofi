@@ -251,16 +251,10 @@ pub(crate) struct Property {
     pub(crate) exposure: FieldExposure,
     /// Whether the field can be written.
     pub(crate) access: Access,
-    /// Transitional compat fields kept until Leaf 1.5.2 switches `codegen` / `backend` / `plan::elements`.
-    pub(crate) kind: ValueKind,
-    pub(crate) nullish: Nullish,
-    pub(crate) only_nullish: Option<Nullish>,
-    pub(crate) required_value: bool,
 }
 
 impl Property {
-    /// Builds a property from its orthogonal [`PropertyType`], deriving the
-    /// transitional codegen fields deterministically.
+    /// Builds a property from its orthogonal [`PropertyType`].
     pub(crate) fn new(
         name: String,
         text: String,
@@ -268,13 +262,7 @@ impl Property {
         ty: PropertyType,
     ) -> Self {
         let (exposure, access) = meta;
-        let (kind, nullish, only_nullish, required_value) = compat_fields(&ty);
-        Self { name, text, ty, exposure, access, kind, nullish, only_nullish, required_value }
-    }
-
-    /// The `ValueKind` view used by codegen and diff.
-    pub(crate) fn kind(&self) -> &ValueKind {
-        &self.kind
+        Self { name, text, ty, exposure, access }
     }
 
     /// The effective optionality of this property in Rust.
@@ -299,25 +287,6 @@ fn ty_is_optional(ty: &PropertyType) -> bool {
         }
         PropertyType::OnlyNullish { .. } => true,
         PropertyType::Untyped => false,
-    }
-}
-
-fn compat_fields(ty: &PropertyType) -> (ValueKind, Nullish, Option<Nullish>, bool) {
-    match ty {
-        PropertyType::Modelled(vt) => (vt.kind.clone(), vt.nullish, None, false),
-        PropertyType::JsOnly { host, nullish, required_value } => {
-            (ValueKind::JsOnly(host.clone()), *nullish, None, *required_value)
-        }
-        PropertyType::OnlyNullish { allowed, fallback: Some(fb) } => {
-            (fb.kind.clone(), allowed.union(fb.nullish), Some(*allowed), false)
-        }
-        PropertyType::OnlyNullish { allowed, fallback: None } => {
-            (ValueKind::Unknown(String::new()), *allowed, Some(*allowed), false)
-        }
-        PropertyType::Unmodelled { text, nullish, required_value } => {
-            (ValueKind::Unknown(text.clone()), *nullish, None, *required_value)
-        }
-        PropertyType::Untyped => (ValueKind::Unknown(String::new()), Nullish::Neither, None, false),
     }
 }
 
@@ -366,7 +335,7 @@ pub(crate) enum Nullish {
 }
 
 impl Nullish {
-    fn union(self, other: Self) -> Self {
+    pub(crate) fn union(self, other: Self) -> Self {
         match (self, other) {
             (Self::Neither, value) | (value, Self::Neither) => value,
             (Self::Null, Self::Null) => Self::Null,
@@ -736,7 +705,7 @@ mod tests {
         );
         assert_eq!(js.effective_access(), super::Access::ReadWrite);
         assert!(!js.is_optional());
-        assert!(js.required_value);
+        assert!(matches!(js.ty, super::PropertyType::JsOnly { required_value: true, .. }));
         assert!(
             super::Slot::Default.key()
                 < super::Slot::Named { name: "a".to_owned(), description: None }.key()

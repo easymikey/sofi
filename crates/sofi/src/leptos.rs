@@ -73,11 +73,12 @@ use crate::backend::{changed_binding, encode_binding, value_binding, value_bindi
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
-        Access, AttributeFormat, BackendOutput, Bodies, Children, Element, ElementCode, Generator,
-        Helper, Interop, ModuleCode, Names, PropertyStorage, Scripts, Setters, Unsupported,
+        Access, AttributeFormat, BackendOutput, Bodies, Children, ComponentModuleIr,
+        ComponentOutput, ComponentSupport, Element, ElementCode, Generator, Helper, Interop,
+        ModuleCode, Names, PropertyStorage, RenderedComponents, Scripts, Setters, Unsupported,
         ValueBinding, ValueKind, can_emit_markup_tag, doc_attributes as docs, field_base,
         field_ident, indent_lines, json_value_expression, markup_children, markup_expr,
-        property_type, slot_base,
+        property_type_of, slot_base,
     },
     codegen::code_text,
 };
@@ -101,7 +102,7 @@ pub type Elements = crate::Elements<Leptos>;
 ///
 /// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
-    Codegen::file("elements.rs", Elements::new(manifest)).run()
+    Elements::build(manifest)
 }
 
 /// Components for client-side rendering with leptos.
@@ -128,40 +129,50 @@ impl Generator for Leptos {
 
 /// `pub mod components` with a component per element.
 fn components(module: &ModuleCode<'_>) -> BackendOutput {
-    let items = module.components(attribute_name, component);
-    let components = &items.tokens;
-    let mounted_ref = module.elements.iter().any(|code| code.ref_name.is_some()).then(|| {
-        quote! {
-            fn mounted_ref<R: From<web_sys::Element> + 'static>(
-                callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
-            ) -> impl leptos::tachys::html::attribute::Attribute {
-                use leptos::prelude::*;
-                let Some(callback) = callback else {
-                    return leptos::either::Either::Right(());
-                };
-                let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
-                node.on_load(move |element| callback.run((R::from(element.into()),)));
-                leptos::either::Either::Left(leptos::tachys::html::node_ref::node_ref(node))
-            }
-        }
+    let rendered = module.components(attribute_name, component);
+    let has = |kind| rendered.has_support(kind);
+    let prelude = RenderedComponents::prelude_members(Leptos::COMPONENT_PRELUDE);
+    let parent_import = has(ComponentSupport::ParentImport).then(|| {
+        RenderedComponents::support_member(ComponentSupport::ParentImport, quote! { use super::*; })
     });
-    let binding_helpers = module
-        .elements
-        .iter()
-        .any(|code| value_binding(code.element).is_some())
-        .then(value_binding_helpers);
-    let import = (!items.parent_import_users.is_empty()).then(|| quote! { use super::*; });
-    let tokens = quote! {
-        /// Leptos components wrapping the elements, for client-side rendering.
-        pub mod components {
-            #import
-
-            #mounted_ref
-            #binding_helpers
-            #components
-        }
+    let mounted_ref = has(ComponentSupport::MountedRef).then(|| {
+        RenderedComponents::support_member(
+            ComponentSupport::MountedRef,
+            quote! {
+                fn mounted_ref<R: From<web_sys::Element> + 'static>(
+                    callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
+                ) -> impl leptos::tachys::html::attribute::Attribute {
+                    use leptos::prelude::*;
+                    let Some(callback) = callback else {
+                        return leptos::either::Either::Right(());
+                    };
+                    let node = NodeRef::<leptos::html::Custom<&'static str>>::new();
+                    node.on_load(move |element| callback.run((R::from(element.into()),)));
+                    leptos::either::Either::Left(leptos::tachys::html::node_ref::node_ref(node))
+                }
+            },
+        )
+    });
+    let binding_helpers =
+        has(ComponentSupport::ValueBinding).then(value_binding_helpers).into_iter().flatten().map(
+            |tokens| RenderedComponents::support_member(ComponentSupport::ValueBinding, tokens),
+        );
+    let ir = ComponentModuleIr {
+        doc: " Leptos components wrapping the elements, for client-side rendering.",
+        members: prelude
+            .chain(parent_import)
+            .chain(mounted_ref)
+            .chain(binding_helpers)
+            .chain(rendered.members)
+            .collect(),
+        element_support: rendered.element_support,
     };
-    BackendOutput { tokens, ..items }
+    BackendOutput {
+        helpers: rendered.helpers,
+        bodies: rendered.bodies,
+        component_module: Some(ir),
+        ..BackendOutput::default()
+    }
 }
 
 /// Names of `element` that [`component`] skips.
@@ -228,13 +239,13 @@ fn view_body(tag: &str, attributes: &[TokenStream], children: &[String]) -> Stri
     format!("{{\n    {}\n}}", indent_lines(&host))
 }
 
-fn component(code: &ElementCode<'_>) -> BackendOutput {
-    let (element, name) = (code.element, code.struct_name);
-    let has_children = code.children == Children::Default;
-    let (taken, _) = Names::default().thread(has_children.then_some("children"), Names::fresh);
-    let (taken, parts) = taken.thread(code.fields, |taken, field| {
+fn attribute_props(
+    fields: &[crate::backend::FieldCode<'_>],
+    taken: Names,
+) -> (Names, Vec<PropBinding>, BTreeSet<Helper>) {
+    let (taken, parts) = taken.thread(fields, |taken, field| {
         let (attribute, ty) = (field.attribute, field.ty);
-        let prop = field_ident(&taken.fresh(&field_base(&attribute.name)));
+        let prop = taken.next(&field_base(&attribute.name));
         let doc = docs(attribute.description.as_deref());
         let (value, called) = attribute_value(&attribute.ty.kind);
         let key = &attribute.name;
@@ -252,10 +263,20 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             called,
         )
     });
-    let helpers: BTreeSet<Helper> =
-        parts.iter().flat_map(|(_, _, called)| called.iter().copied()).collect();
-    let (part_props, part_attributes): (Vec<_>, Vec<_>) =
-        parts.into_iter().map(|(prop, entry, _)| (prop, entry)).unzip();
+    let helpers = parts.iter().flat_map(|(_, _, called)| called.iter().copied()).collect();
+    let props = parts.into_iter().map(|(prop, entry, _)| (prop, entry)).collect();
+    (taken, props, helpers)
+}
+
+fn component(code: &ElementCode<'_>) -> ComponentOutput {
+    let (element, name) = (code.element, code.struct_name);
+    let has_children = code.children == Children::Default;
+    let mut taken = Names::default();
+    if has_children {
+        taken.reserve("children".to_owned());
+    }
+    let (taken, part_entries, helpers) = attribute_props(code.fields, taken);
+    let (part_props, part_attributes): (Vec<_>, Vec<_>) = part_entries.into_iter().unzip();
     let (taken, properties) = properties(element, taken);
     let (property_props, property_attributes): (Vec<_>, Vec<_>) = properties.into_iter().unzip();
     let children = has_children.then(|| {
@@ -270,8 +291,8 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
     });
     let (taken, (slot_props, slot_texts)) = named_slots(element, taken);
     let (taken, events) = events(element, taken);
-    let (mut taken, mounted) = taken.thread(code.ref_name, |taken, handle| {
-        let prop = field_ident(&taken.fresh("on_ref"));
+    let (mut taken, mounted) = taken.thread_opt(code.ref_name, |taken, handle| {
+        let prop = taken.next("on_ref");
         (
             quote! {
                 /// Receives the typed handle when the element mounts.
@@ -282,11 +303,18 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         )
     });
     let binding = value_binding(element).map(|binding| {
-        let prop = field_ident(&taken.fresh("bind_value"));
+        let prop = taken.next("bind_value");
         binding_entries(&prop, &binding)
     });
+    let support: BTreeSet<ComponentSupport> = [
+        mounted.is_some().then_some(ComponentSupport::MountedRef),
+        binding.is_some().then_some(ComponentSupport::ValueBinding),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let (binding_prop, binding_attributes) = binding.unzip();
-    let (ref_props, ref_attributes): (Vec<_>, Vec<_>) = mounted.into_iter().unzip();
+    let (ref_prop, ref_attr) = mounted.unzip();
     let (event_props, event_attributes): (Vec<_>, Vec<_>) = events.into_iter().unzip();
     let (children_prop, children_slot) = children.unzip();
     let props: Vec<TokenStream> = part_props
@@ -295,7 +323,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .chain(children_prop)
         .chain(slot_props)
         .chain(event_props)
-        .chain(ref_props)
+        .chain(ref_prop)
         .chain(binding_prop)
         .collect();
     let attributes: Vec<TokenStream> = part_attributes
@@ -303,7 +331,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         .chain(property_attributes)
         .chain(binding_attributes.into_iter().flatten())
         .chain(event_attributes)
-        .chain(ref_attributes)
+        .chain(ref_attr)
         .collect();
     let slots: Vec<String> = children_slot.into_iter().chain(slot_texts).collect();
     let doc = docs(element.description.as_deref());
@@ -316,7 +344,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             view! { #body }
         }
     };
-    BackendOutput {
+    ComponentOutput {
         tokens,
         helpers,
         bodies: Bodies::default().with(
@@ -324,7 +352,7 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             "view",
             view_body(element.tag.as_ref(), &attributes, &slots),
         ),
-        ..BackendOutput::default()
+        support,
     }
 }
 
@@ -372,7 +400,7 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
     };
     let (taken, slots) = taken.thread(element.named_slots(), |taken, (slot, description)| {
         let prop = taken.fresh(&slot_base(taken, slot));
-        let markup = field_ident(&taken.fresh(&format!("{prop}_markup")));
+        let markup = taken.next(&format!("{prop}_markup"));
         let prop = field_ident(&prop);
         let doc = docs(description);
         let note = format!(
@@ -403,8 +431,8 @@ fn properties(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
             property.access == Access::ReadWrite && markup_name(&property.name, '_')
         }),
         |taken, property| {
-            let prop = field_ident(&taken.fresh(&field_base(&property.name)));
-            let (ty, storage) = property_type(&property.kind);
+            let prop = taken.next(&field_base(&property.name));
+            let (ty, storage) = property_type_of(&property.ty);
             let (storage, value) = property_signal(storage);
             let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
             let key = &property.name;
@@ -441,7 +469,7 @@ fn events(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
     taken.thread(
         element.events.iter().filter(|event| markup_name(&event.name, '-')),
         |taken, event| {
-            let prop = field_ident(&taken.fresh(&format!("on_{}", field_base(&event.name))));
+            let prop = taken.next(&format!("on_{}", field_base(&event.name)));
             let note = format!(" Called on `{}`.", code_text(&event.name));
             let descriptor = match event.name.as_str() {
                 "change" => quote! { leptos::ev::change },

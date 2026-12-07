@@ -556,6 +556,22 @@ fn vendored_entry_files(entry: &std::fs::DirEntry) -> Result<Vec<PathBuf>, FileE
     }
 }
 
+enum FlatStep<I, E> {
+    Items(I),
+    Error(Option<E>),
+}
+
+impl<T, I: Iterator<Item = T>, E> Iterator for FlatStep<I, E> {
+    type Item = Result<T, E>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Items(iter) => iter.next().map(Ok),
+            Self::Error(err) => err.take().map(Err),
+        }
+    }
+}
+
 /// The files under `dir`, each with `dir` in front.
 fn walk(
     dir: &Path,
@@ -565,9 +581,11 @@ fn walk(
         |error: io::Error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) };
     std::fs::read_dir(dir)
         .map_err(unreadable)?
-        .map(|entry| entry.map_err(unreadable).and_then(|entry| files(&entry)))
-        .collect::<Result<Vec<_>, _>>()
-        .map(|found| found.concat())
+        .flat_map(|entry| match entry.map_err(unreadable).and_then(|entry| files(&entry)) {
+            Ok(paths) => FlatStep::Items(paths.into_iter()),
+            Err(error) => FlatStep::Error(Some(error)),
+        })
+        .collect()
 }
 
 /// The files of one directory `entry`: itself, or those under it.

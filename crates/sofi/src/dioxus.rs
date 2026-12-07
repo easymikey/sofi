@@ -67,10 +67,11 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
-        Access, Attribute, AttributeFormat, BackendOutput, Bodies, Children, Element, ElementCode,
-        Generator, Helper, Interop, ModuleCode, Names, Scripts, Setters, can_emit_markup_tag,
+        Access, Attribute, AttributeFormat, BackendOutput, Bodies, Children, ComponentModuleIr,
+        ComponentOutput, ComponentSupport, Element, ElementCode, Generator, Helper, Interop,
+        ModuleCode, Names, RenderedComponents, Scripts, Setters, can_emit_markup_tag,
         doc_attributes as docs, field_base, field_ident, indent_lines, json_value_expression,
-        markup_children, markup_expr, property_type, slot_base,
+        markup_children, markup_expr, property_type_of, slot_base,
     },
     backend::{
         ValueBinding, changed_binding, encode_binding, value_binding, value_binding_helpers,
@@ -101,7 +102,7 @@ pub type Elements = crate::Elements<Dioxus>;
 ///
 /// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
-    Codegen::file("elements.rs", Elements::new(manifest)).run()
+    Elements::build(manifest)
 }
 
 /// Components for the web renderer of dioxus.
@@ -117,32 +118,68 @@ impl Generator for Dioxus {
     // `#[component] fn X` defines `XProps` next to the component.
     const RESERVED_SUFFIXES: &'static [&'static str] = &["Props"];
     const RESERVED_FIELDS: &'static [&'static str] = RESERVED_FIELDS;
+    const COMPONENT_PRELUDE: &'static [&'static str] = &["use dioxus::prelude::*;"];
+    const RESERVED_PRELUDE_TYPES: &'static [&'static str] = &["Element", "EventHandler", "Signal"];
+
+    fn reserved_component_types(&self, elements: &[Element]) -> Vec<&'static str> {
+        let has_events = elements.iter().any(|el| !el.events.is_empty());
+        let has_props = elements
+            .iter()
+            .flat_map(|el| &el.properties)
+            .any(|prop| prop.access == Access::ReadWrite);
+        [has_events.then_some("Listeners"), has_props.then_some("SentProperties")]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
-        let items = module.components(|_| true, component);
-        let tokens = components_module(&items, module);
-        BackendOutput { tokens, ..items }
+        components_module(module)
     }
 }
 
 /// The `components` module holding the element components; their props
 /// name the element types from the parent module.
-fn components_module(items: &BackendOutput, module: &ModuleCode<'_>) -> TokenStream {
-    let components = &items.tokens;
-    let import = (!items.parent_import_users.is_empty()).then(|| quote! { use super::*; });
-    let events = module.elements.iter().any(|code| !code.element.events.is_empty());
-    let properties = module
-        .elements
-        .iter()
-        .flat_map(|code| &code.element.properties)
-        .any(|property| property.access == Access::ReadWrite);
-    let bindings = module
-        .elements
-        .iter()
-        .any(|code| value_binding(code.element).is_some())
-        .then(value_binding_helpers);
-    let listeners = events.then(listeners);
-    let set = properties.then(|| {
+fn components_module(module: &ModuleCode<'_>) -> BackendOutput {
+    let rendered = module.components(|_| true, component);
+    let has = |kind| rendered.has_support(kind);
+    let prelude = RenderedComponents::prelude_members(Dioxus::COMPONENT_PRELUDE);
+    let parent_import = has(ComponentSupport::ParentImport).then(|| {
+        RenderedComponents::support_member(ComponentSupport::ParentImport, quote! { use super::*; })
+    });
+    let listener_items =
+        has(ComponentSupport::EventListeners).then(listeners).into_iter().flatten().map(|tokens| {
+            RenderedComponents::support_member(ComponentSupport::EventListeners, tokens)
+        });
+    let sync_items =
+        has(ComponentSupport::SyncedProperties).then(synced_properties).into_iter().flatten().map(
+            |tokens| RenderedComponents::support_member(ComponentSupport::SyncedProperties, tokens),
+        );
+    let binding_items =
+        has(ComponentSupport::ValueBinding).then(value_binding_helpers).into_iter().flatten().map(
+            |tokens| RenderedComponents::support_member(ComponentSupport::ValueBinding, tokens),
+        );
+    let ir = ComponentModuleIr {
+        doc: " Dioxus components, one per element, named like the element structs.",
+        members: prelude
+            .chain(parent_import)
+            .chain(listener_items)
+            .chain(sync_items)
+            .chain(binding_items)
+            .chain(rendered.members)
+            .collect(),
+        element_support: rendered.element_support,
+    };
+    BackendOutput {
+        helpers: rendered.helpers,
+        bodies: rendered.bodies,
+        component_module: Some(ir),
+        ..BackendOutput::default()
+    }
+}
+
+fn synced_properties() -> [TokenStream; 2] {
+    [
         quote! {
             /// The element a component mounted and the property values last
             /// set on it.
@@ -151,7 +188,8 @@ fn components_module(items: &BackendOutput, module: &ModuleCode<'_>) -> TokenStr
                 element: Option<web_sys::Element>,
                 values: Vec<wasm_bindgen::JsValue>,
             }
-
+        },
+        quote! {
             /// Sets the JS properties of the mounted element that have a value
             /// other than the one last set (`Object.is`).
             fn set_properties<const N: usize>(
@@ -177,100 +215,106 @@ fn components_module(items: &BackendOutput, module: &ModuleCode<'_>) -> TokenStr
                     last.clone_from(value);
                 }
             }
-        }
-    });
-    quote! {
-        /// Dioxus components, one per element, named like the element structs.
-        pub mod components {
-            use dioxus::prelude::*;
-            #import
-
-            #listeners
-            #set
-            #bindings
-            #components
-        }
-    }
+        },
+    ]
 }
 
 /// The listener store and its helpers, for components with events.
-fn listeners() -> TokenStream {
-    quote! {
-        /// Event listeners a component added, removed when it unmounts.
-        type Listeners = std::rc::Rc<
-            std::cell::RefCell<
-                Vec<(
-                    web_sys::Element,
-                    &'static str,
-                    wasm_bindgen::closure::Closure<dyn FnMut(web_sys::Event)>,
-                )>,
-            >,
-        >;
-
-        /// A listener store whose listeners are removed on unmount.
-        fn use_listeners() -> Listeners {
-            let listeners = use_hook(Listeners::default);
-            let store = listeners.clone();
-            use_drop(move || {
-                for (element, name, closure) in store.borrow_mut().drain(..) {
-                    // Removing a listener the element no longer has is harmless.
-                    let _ = element.remove_event_listener_with_callback(
-                        name,
-                        wasm_bindgen::JsCast::unchecked_ref(closure.as_ref()),
-                    );
-                }
-            });
-            listeners
-        }
-
-        /// Calls `handler` on each `name` event of `element`.
-        fn listen(
-            listeners: &Listeners,
-            element: &web_sys::Element,
-            name: &'static str,
-            handler: Option<EventHandler<web_sys::CustomEvent>>,
-        ) {
-            let Some(handler) = handler else {
-                return;
-            };
-            let closure = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(
-                move |event: web_sys::Event| handler.call(wasm_bindgen::JsCast::unchecked_into(event)),
-            );
-            let target = wasm_bindgen::JsCast::unchecked_ref(closure.as_ref());
-            if element.add_event_listener_with_callback(name, target).is_ok() {
-                listeners.borrow_mut().push((element.clone(), name, closure));
+fn listeners() -> [TokenStream; 3] {
+    [
+        quote! {
+            /// Event listeners a component added, removed when it unmounts.
+            type Listeners = std::rc::Rc<
+                std::cell::RefCell<
+                    Vec<(
+                        web_sys::Element,
+                        &'static str,
+                        wasm_bindgen::closure::Closure<dyn FnMut(web_sys::Event)>,
+                    )>,
+                >,
+            >;
+        },
+        quote! {
+            /// A listener store whose listeners are removed on unmount.
+            fn use_listeners() -> Listeners {
+                let listeners = use_hook(Listeners::default);
+                let store = listeners.clone();
+                use_drop(move || {
+                    for (element, name, closure) in store.borrow_mut().drain(..) {
+                        // Removing a listener the element no longer has is harmless.
+                        let _ = element.remove_event_listener_with_callback(
+                            name,
+                            wasm_bindgen::JsCast::unchecked_ref(closure.as_ref()),
+                        );
+                    }
+                });
+                listeners
             }
-        }
-    }
+        },
+        quote! {
+            /// Calls `handler` on each `name` event of `element`.
+            fn listen(
+                listeners: &Listeners,
+                element: &web_sys::Element,
+                name: &'static str,
+                handler: Option<EventHandler<web_sys::CustomEvent>>,
+            ) {
+                let Some(handler) = handler else {
+                    return;
+                };
+                let closure = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(
+                    move |event: web_sys::Event| handler.call(wasm_bindgen::JsCast::unchecked_into(event)),
+                );
+                let target = wasm_bindgen::JsCast::unchecked_ref(closure.as_ref());
+                if element.add_event_listener_with_callback(name, target).is_ok() {
+                    listeners.borrow_mut().push((element.clone(), name, closure));
+                }
+            }
+        },
+    ]
+}
+
+fn property_prop_decls(
+    properties: &[(Ident, &crate::model::Property)],
+) -> (Vec<TokenStream>, Vec<TokenStream>) {
+    properties
+        .iter()
+        .map(|(prop, property)| {
+            let (ty, _) = property_type_of(&property.ty);
+            let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
+            let decl = quote! { #[doc = #note] #prop: Option<#ty>, };
+            let key = &property.name;
+            let value = quote! { (#key, #prop.clone().map(wasm_bindgen::JsValue::from)) };
+            (decl, value)
+        })
+        .unzip()
 }
 
 /// `#[component] fn #name` rendering the element: one optional prop per
 /// attribute (as the element struct has them), one per named slot and
 /// `children`.
-fn component(code: &ElementCode<'_>) -> BackendOutput {
+fn component(code: &ElementCode<'_>) -> ComponentOutput {
     let (element, name) = (code.element, code.struct_name);
     let children = code.children == Children::Default;
     // Props are named in a copy of the struct's names, so they never rename a
     // slot or a global.
     let doc = docs(element.description.as_deref());
-    let (names, slot_idents) =
-        code.field_names.clone().thread(["slot"], |taken, base| field_ident(&taken.fresh(base)));
+    let mut names = code.field_names.clone();
+    let slot_prop = names.next("slot");
     let (taken, properties) = names.thread(
         element.properties.iter().filter(|property| property.access == Access::ReadWrite),
-        |taken, property| (field_ident(&taken.fresh(&field_base(&property.name))), property),
+        |taken, property| (taken.next(&field_base(&property.name)), property),
     );
     let (taken, slots) = slots(element, taken);
     let (slot_props, slot_renders): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
     let (taken, events) = taken.thread(element.events.iter(), |taken, event| {
-        let prop = format!("on_{}", field_base(&event.name));
-        (field_ident(&taken.fresh(&prop)), event)
+        (taken.next(&format!("on_{}", field_base(&event.name))), event)
     });
-    let (mut taken, mounted_refs) = taken.thread(code.ref_name, mounted_ref);
-    let listener_store = field_ident(&taken.fresh("sofi_listeners"));
+    let (mut taken, mounted_ref) = taken.thread_opt(code.ref_name, mounted_ref);
+    let listener_store = taken.next("sofi_listeners");
     let binding = value_binding(element)
         .map(|binding| binding_entries(&mut taken, &binding, &listener_store));
-    let (ref_props, mount_refs): (Vec<_>, Vec<_>) = mounted_refs.into_iter().unzip();
-    let slot_prop = slot_idents.first();
+    let (ref_prop, mount_ref) = mounted_ref.unzip();
     let slot_attribute = quote! {
         /// Written as the `slot` attribute of the element: how it goes into a
         /// named slot of its parent.
@@ -280,35 +324,18 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         let (ident, ty) = (field.ident, field.ty);
         quote! { #ident: Option<#ty>, }
     });
-    let property_props = properties.iter().map(|(prop, property)| {
-        let (ty, _) = property_type(&property.kind);
-        let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
-        quote! {
-            #[doc = #note]
-            #prop: Option<#ty>,
-        }
-    });
+    let (property_props, values) = property_prop_decls(&properties);
     let event_props = events.iter().map(|(prop, event)| {
         let note = format!(" Called on `{}`.", code_text(&event.name));
-        quote! {
-            #[doc = #note]
-            #prop: Option<EventHandler<web_sys::CustomEvent>>,
-        }
+        quote! { #[doc = #note] #prop: Option<EventHandler<web_sys::CustomEvent>>, }
     });
     let props: Vec<TokenStream> = field_props
         .chain([slot_attribute])
         .chain(property_props)
         .chain(slot_props)
         .chain(event_props)
-        .chain(ref_props)
+        .chain(ref_prop)
         .chain(binding.as_ref().map(|(prop, _, _)| prop.clone()))
-        .collect();
-    let values: Vec<TokenStream> = properties
-        .iter()
-        .map(|(prop, property)| {
-            let key = &property.name;
-            quote! { (#key, #prop.clone().map(wasm_bindgen::JsValue::from)) }
-        })
         .collect();
     let listeners =
         (!events.is_empty()).then(|| quote! { let #listener_store = self::use_listeners(); });
@@ -322,13 +349,21 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
         let key = &event.name;
         quote! { self::listen(&#listener_store, sofi_element, #key, #prop); }
     });
+    let support: BTreeSet<ComponentSupport> = [
+        (!events.is_empty() || binding.is_some()).then_some(ComponentSupport::EventListeners),
+        (!properties.is_empty()).then_some(ComponentSupport::SyncedProperties),
+        binding.is_some().then_some(ComponentSupport::ValueBinding),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let mounted: Vec<TokenStream> = mount_properties
         .into_iter()
         .chain(binding.map(|(_, _, mount)| mount))
         .chain(mount_events)
-        .chain(mount_refs)
+        .chain(mount_ref)
         .collect();
-    let (attributes, helpers) = attributes(code, &mounted, slot_prop);
+    let (attributes, helpers) = attributes(code, &mounted, Some(&slot_prop));
     let children_prop = children.then(|| quote! { children: Element, });
     let children_render: Vec<String> =
         children.then(|| "{children}".to_owned()).into_iter().chain(slot_renders).collect();
@@ -344,11 +379,11 @@ fn component(code: &ElementCode<'_>) -> BackendOutput {
             rsx! { #body }
         }
     };
-    BackendOutput {
+    ComponentOutput {
         tokens,
         helpers,
         bodies: Bodies::default().with(name, "rsx", markup),
-        ..BackendOutput::default()
+        support,
     }
 }
 
@@ -373,7 +408,7 @@ fn rsx_tag(tag: &str) -> (&str, Option<TokenStream>) {
 }
 
 fn mounted_ref(taken: &mut Names, handle: &Ident) -> (TokenStream, TokenStream) {
-    let prop = field_ident(&taken.fresh("on_ref"));
+    let prop = taken.next("on_ref");
     (
         quote! {
             /// Receives the typed handle when the element mounts.
@@ -391,9 +426,9 @@ fn binding_entries(
     binding: &ValueBinding<'_>,
     listener_store: &Ident,
 ) -> (TokenStream, TokenStream, TokenStream) {
-    let prop = field_ident(&taken.fresh("bind_value"));
-    let host = field_ident(&taken.fresh("sofi_binding_host"));
-    let read_value = field_ident(&taken.fresh("sofi_read_value"));
+    let prop = taken.next("bind_value");
+    let host = taken.next("sofi_binding_host");
+    let read_value = taken.next("sofi_read_value");
     let ty = &binding.ty;
     let tracked = encode_binding(binding, &quote! { signal() });
     let peek = quote! { signal.with_peek(Clone::clone) };
@@ -438,7 +473,7 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
     };
     taken.thread(element.named_slots(), |taken, (slot, description)| {
         let prop = taken.fresh(&slot_base(taken, slot));
-        let markup = field_ident(&taken.fresh(&format!("{prop}_markup")));
+        let markup = taken.next(&format!("{prop}_markup"));
         let prop = field_ident(&prop);
         let slot_doc = docs(description);
         // Every string in `rsx!` is a format string: braces are doubled.
@@ -482,8 +517,8 @@ fn property_statements(
     if values.is_empty() {
         return None;
     }
-    let sent = field_ident(&taken.fresh("sofi_sent"));
-    let properties = field_ident(&taken.fresh("sofi_properties"));
+    let sent = taken.next("sofi_sent");
+    let properties = taken.next("sofi_properties");
     let setup = quote! {
         let #sent = dioxus::prelude::use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(SentProperties::default())));
         let #properties = move || [#(#values),*];

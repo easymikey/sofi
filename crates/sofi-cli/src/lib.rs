@@ -21,7 +21,7 @@ use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 use clap_complete::Shell;
 use sofi::Cache;
 use sofi_core::{
-    Cli, Request, Responses, Round, Subcommand,
+    Cli, Request, Responses, Round, Subcommand, Wavefront,
     error::Error,
     event::{Event, Verbosity},
     execute,
@@ -93,18 +93,34 @@ pub fn build() -> miette::Result<()> {
         .unwrap_or_else(|| Err(miette::miette!("generation stopped")))
 }
 
+fn generate_only(requests: &Wavefront) -> Option<&sofi_core::exchange::CodegenRequest> {
+    if requests.len() != 1 {
+        return None;
+    }
+    match requests.first()? {
+        Request::Generate(request) => Some(request),
+        Request::Read(_)
+        | Request::List(_)
+        | Request::Npmrc(_)
+        | Request::Packument { .. }
+        | Request::Advisories { .. }
+        | Request::Fetch { .. }
+        | Request::Cached(_)
+        | Request::CompareManifests(_)
+        | Request::Lint(_) => None,
+    }
+}
+
 fn build_round(
     cli: &Cli,
     cache: Option<&Cache>,
     responses: Responses,
 ) -> ControlFlow<miette::Result<()>, Responses> {
     match execute(cli.clone(), &responses) {
-        Some(Round::Requests { request: Request::Generate(request), .. }) => {
-            ControlFlow::Break(build_jobs(&request, cache, &responses))
-        }
-        Some(Round::Requests { request, .. }) => {
-            ControlFlow::Continue(fulfil(request, cli, cache, responses))
-        }
+        Some(Round::Requests { requests, .. }) => match generate_only(&requests) {
+            Some(request) => ControlFlow::Break(build_jobs(request, cache, &responses)),
+            None => ControlFlow::Continue(fulfil(requests, cli, cache, responses)),
+        },
         Some(Round::Done { result: Err(error), .. }) => {
             ControlFlow::Break(Err(miette::Report::new(*error)))
         }
@@ -281,9 +297,9 @@ fn round(
             drop(writeln!(std::io::stderr(), "this command has no plan yet"));
             ControlFlow::Break(ExitStatus::Error)
         }
-        Some(Round::Requests { request, events }) => {
+        Some(Round::Requests { requests, events }) => {
             events.iter().skip(printed_events).for_each(print_event);
-            ControlFlow::Continue((fulfil(request, cli, cache, responses), events.len()))
+            ControlFlow::Continue((fulfil(requests, cli, cache, responses), events.len()))
         }
         Some(Round::Done { result, format, events }) => {
             events.iter().skip(printed_events).for_each(print_event);
@@ -322,16 +338,27 @@ fn with<K: Ord, V>(mut map: BTreeMap<K, V>, key: K, value: V) -> BTreeMap<K, V> 
     map
 }
 
+/// Performs all requests in a wavefront and records their responses for the next round.
+fn fulfil(
+    requests: Wavefront,
+    cli: &Cli,
+    cache: Option<&Cache>,
+    responses: Responses,
+) -> Responses {
+    requests.into_iter().fold(responses, |acc, request| fulfil_one(request, cli, cache, acc))
+}
+
 /// Performs one shell request and records its response for the next round.
-fn fulfil(request: Request, cli: &Cli, cache: Option<&Cache>, responses: Responses) -> Responses {
-    let read_file = |files, path: PathBuf| {
-        let file = shell::read_file(&path);
-        with(files, path, file)
-    };
+fn fulfil_one(
+    request: Request,
+    cli: &Cli,
+    cache: Option<&Cache>,
+    responses: Responses,
+) -> Responses {
     match request {
-        Request::Read(path) => Responses { read: read_file(responses.read, path), ..responses },
-        Request::Reads(paths) => {
-            Responses { read: paths.into_iter().fold(responses.read, read_file), ..responses }
+        Request::Read(path) => {
+            let file = shell::read_file(&path);
+            Responses { read: with(responses.read, path, file), ..responses }
         }
         Request::Npmrc(dir) => {
             let text = shell::npmrc_beside(&dir);

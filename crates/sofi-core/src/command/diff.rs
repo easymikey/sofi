@@ -150,11 +150,11 @@ impl IntoReport for Changes {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run},
+        cli::{pending_requests, round_error, round_report, run},
         elements::{Change, InvalidTagName, ManifestDiff},
         error::Error as Failure,
         event::Verbosity,
-        exchange::Responses,
+        exchange::{Responses, Wavefront},
     };
     use rstest::rstest;
 
@@ -189,13 +189,13 @@ mod tests {
     #[test]
     fn the_selection_and_both_manifests_go_to_the_generator() -> Fallible {
         let round = run(diff(&["x-*"]), &Responses::default(), Verbosity::Normal);
-        let (request, _) = pending_request(round).ok_or("no request")?;
+        let (requests, _) = pending_requests(round).ok_or("no request")?;
         let expected = ManifestComparison {
             after: Manifest::File("new.json".into()),
             before: Box::new(Manifest::File("old.json".into())),
             selection: Box::new(Selection { only: vec!["x-*".parse()?], ..Selection::default() }),
         };
-        assert_eq!(request, crate::Request::CompareManifests(expected));
+        assert_eq!(requests, Wavefront::from([crate::Request::CompareManifests(expected)]));
         Ok(())
     }
 

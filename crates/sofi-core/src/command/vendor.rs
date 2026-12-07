@@ -863,9 +863,9 @@ impl CopyPlan {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Request, Responses},
+        exchange::{Request, Responses, Wavefront},
         report::FileOp,
     };
     use rstest::rstest;
@@ -1088,7 +1088,7 @@ mod tests {
     fn every_file_to_copy_and_its_target_is_asked_in_one_request() {
         let answers = responses(r#"{"main": "a.js"}"#, &["a.js", "b.js"], &[]);
 
-        let round = pending_request(run(vendor(), &answers, Verbosity::Normal));
+        let round = pending_requests(run(vendor(), &answers, Verbosity::Normal));
 
         let paths = [
             "cache/kit@1.0.0/a.js",
@@ -1096,8 +1096,8 @@ mod tests {
             "cache/kit@1.0.0/b.js",
             "static/kit@1.0.0/b.js",
         ];
-        let asked = Request::Reads(paths.map(PathBuf::from).to_vec());
-        assert_eq!(round.map(|(request, _)| request), Some(asked));
+        let asked: Wavefront = paths.map(|path| Request::Read(path.into())).into_iter().collect();
+        assert_eq!(round.map(|(requests, _)| requests), Some(asked));
     }
 
     #[test]

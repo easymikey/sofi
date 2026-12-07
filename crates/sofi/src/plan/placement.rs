@@ -11,7 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use proc_macro2::Ident;
 use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
     element::TagName,
@@ -80,7 +79,12 @@ enum Layout {
 /// mix backends.
 trait Describe: fmt::Debug + Send + Sync {
     fn manifest_path(&self) -> &Path;
-    fn produce(&self) -> Result<GeneratedModule, Errors>;
+    fn produce_placed(
+        &self,
+        path: &Path,
+        layout: Layout,
+        link: Link<'_>,
+    ) -> Result<(Files, GeneratedModule), Errors>;
 }
 
 impl<B: Backend + Default + 'static> Describe for Elements<B> {
@@ -88,9 +92,56 @@ impl<B: Backend + Default + 'static> Describe for Elements<B> {
         &self.manifest
     }
 
-    fn produce(&self) -> Result<GeneratedModule, Errors> {
-        self.generate()
+    fn produce_placed(
+        &self,
+        path: &Path,
+        layout: Layout,
+        link: Link<'_>,
+    ) -> Result<(Files, GeneratedModule), Errors> {
+        place_source(self.generate_source()?, path, layout, link)
     }
+}
+
+fn place_source(
+    source: crate::plan::elements::GeneratedSource,
+    path: &Path,
+    layout: Layout,
+    link: Link<'_>,
+) -> Result<(Files, GeneratedModule), Errors> {
+    let gating = match layout {
+        Layout::File => {
+            let text = source.module_source.code();
+            let module = source.into_module(codegen::RenderedSource(text.clone()));
+            return Ok((Files::One(text), module));
+        }
+        Layout::Modules => Gating::Ungated,
+        Layout::Features => Gating::PerFeature,
+    };
+    let crate::plan::elements::GeneratedSource {
+        module_source,
+        elements,
+        structs,
+        diagnostics,
+        inputs,
+        package_json,
+    } = source;
+    let split = codegen::split_with(
+        module_source,
+        &elements,
+        &structs,
+        codegen::ModuleLayout { link, gating },
+    )?;
+    let files = once(("mod.rs".to_owned(), split.shared))
+        .chain(split.files)
+        .map(|(name, text)| (path.join(name), text))
+        .collect();
+    let features = split.features.map(FeatureTable::from_map);
+    let module = GeneratedModule {
+        diagnostics,
+        inputs,
+        parts: ModuleParts::new(codegen::RenderedSource(String::new()), elements, package_json),
+    };
+    Ok((Files::Modules { files, features }, module))
 }
 
 impl Codegen {
@@ -465,15 +516,9 @@ impl Placement {
     }
 
     fn place(&self, link: fn(&str) -> Link<'_>) -> Result<GeneratedPlacement, Errors> {
-        let generated = self.elements.produce()?;
         let dir = slashed(&self.path);
-        let link = link(&dir);
-        let path = &self.path;
-        let files = match self.layout {
-            Layout::File => Files::One(generated.to_string()),
-            Layout::Modules => generated.modules(path, Gating::Ungated, link)?,
-            Layout::Features => generated.modules(path, Gating::PerFeature, link)?,
-        };
+        let (files, generated) =
+            self.elements.produce_placed(&self.path, self.layout, link(&dir))?;
         Ok(GeneratedPlacement {
             manifest: self.elements.manifest_path().to_path_buf(),
             path: self.path.clone(),
@@ -638,41 +683,23 @@ fn slashed(path: &Path) -> String {
 pub(crate) struct ModuleParts {
     /// The elements the module emits, under their renamed tags.
     pub(crate) elements: Vec<model::Element>,
-    /// The struct names of `elements`, in order; text because a `proc_macro2`
-    /// identifier is not `Send`.
-    structs: Vec<String>,
-    /// The module with its macro bodies still placeholders, which a split
-    /// formats per file.
-    pub(crate) module_source: codegen::ModuleSource,
+    /// The rendered single-file source (`Send + Sync`).
+    pub(crate) module_source: codegen::RenderedSource,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PathBuf>,
 }
 
 impl ModuleParts {
     pub(crate) fn new(
-        module_source: codegen::ModuleSource,
+        module_source: codegen::RenderedSource,
         elements: Vec<model::Element>,
-        structs: &[Ident],
+        package_json: Option<PathBuf>,
     ) -> Self {
-        Self {
-            module_source,
-            elements,
-            structs: structs.iter().map(ToString::to_string).collect(),
-            package_json: None,
-        }
+        Self { elements, module_source, package_json }
     }
 }
 
 impl GeneratedModule {
-    /// `self`, or [`Error::NothingSelected`] when the module emits no
-    /// element; `manifest` is the manifest as given.
-    pub(crate) fn nonempty(self, manifest: &str) -> Result<Self, Errors> {
-        let hint = self.diagnostics.iter().find_map(closest_glob);
-        let selected = !self.elements().is_empty();
-        let nothing = Error::NothingSelected { manifest: PathBuf::from(manifest), hint };
-        selected.then_some(self).ok_or_else(|| nothing.into())
-    }
-
     /// The elements the module emits, under their renamed tags.
     pub(crate) fn elements(&self) -> &[model::Element] {
         &self.parts.elements
@@ -682,42 +709,6 @@ impl GeneratedModule {
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
         self.diagnostics.iter()
     }
-
-    /// This module with `diagnostics` after its own.
-    pub(crate) fn with_diagnostics(self, diagnostics: Vec<Diagnostic>) -> Self {
-        Self { diagnostics: self.diagnostics.into_iter().chain(diagnostics).collect(), ..self }
-    }
-
-    /// This module, generated from a manifest with the package.json at
-    /// `path`, when there is one.
-    pub(crate) fn with_package_json(self, path: Option<PathBuf>) -> Self {
-        Self { parts: ModuleParts { package_json: path, ..self.parts }, ..self }
-    }
-
-    /// `mod.rs` and a file per element in `dir`, with their texts; `mod.rs`
-    /// reaches the files as `link` says, gated as `gating` says.
-    fn modules(&self, dir: &Path, gating: Gating, link: Link<'_>) -> Result<Files, Errors> {
-        let parts = &self.parts;
-        let split = codegen::split_with(
-            &parts.module_source,
-            &parts.elements,
-            &parts.structs,
-            codegen::ModuleLayout { link, gating },
-        )?;
-        let files = once(("mod.rs".to_owned(), split.shared))
-            .chain(split.files)
-            .map(|(name, text)| (dir.join(name), text))
-            .collect();
-        Ok(Files::Modules { files, features: split.features.map(FeatureTable::from_map) })
-    }
-}
-
-/// The closest tag an unused glob was meant to match, for a hint.
-fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {
-    let Diagnostic::UnusedGlob { closest, .. } = diagnostic else {
-        return None;
-    };
-    closest.as_ref().map(ToString::to_string)
 }
 
 #[cfg(test)]
@@ -739,9 +730,14 @@ impl Describe for CountingGenerator {
         self.inner.manifest_path()
     }
 
-    fn produce(&self) -> Result<GeneratedModule, Errors> {
+    fn produce_placed(
+        &self,
+        path: &Path,
+        layout: Layout,
+        link: Link<'_>,
+    ) -> Result<(Files, GeneratedModule), Errors> {
         self.generation_count.fetch_add(1, Ordering::SeqCst);
-        self.inner.produce()
+        self.inner.produce_placed(path, layout, link)
     }
 }
 

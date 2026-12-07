@@ -237,12 +237,12 @@ pub(super) fn config_file_error(error: config::Error) -> error::Error {
     error::Error::Config { problems: vec![Problem::File(error)] }
 }
 
-/// The files `add` wants first: the config file, then the folder that the
-/// spec may name; a bare name is probed as a folder beside the config file.
+/// The files `add` wants first: the config file, and any folder `package.json`
+/// the spec may name; a bare name is probed as a folder beside the config file.
 impl Paths for Add {
     fn paths(&self) -> Vec<PathBuf> {
         let dir = self.config.parent().unwrap_or_else(|| Path::new(""));
-        [self.config.clone()].into_iter().chain(self.spec.package_json(dir)).collect()
+        self.spec.package_json(dir).into_iter().collect()
     }
 
     fn config(&self) -> Option<&Path> {
@@ -497,7 +497,7 @@ struct AddInputs<L = LibraryRequirements> {
 impl AddInputs<PathLibraries> {
     /// The config file and the folder read: what the spec is.
     fn from_config(read: Read<Add>) -> Result<Self, error::Error> {
-        let (add, files, registries) = read.into_parts_with_registries();
+        let (add, config_file, files, registries) = read.into_config_parts();
         let Add {
             spec,
             backend,
@@ -508,14 +508,13 @@ impl AddInputs<PathLibraries> {
             instructions,
             ..
         } = add;
-        let (file, rest) =
-            files.split_first().ok_or_else(|| file::Error::Missing { path: config.clone() })?;
-        let (path, bytes) = file.clone().into_bytes_or_empty();
+        let file = config_file.ok_or_else(|| file::Error::Missing { path: config.clone() })?;
+        let (path, bytes) = file.into_bytes_or_empty();
         let text =
             String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
         let doc = ConfigDocument::parse(&path, &text).map_err(config_file_error)?;
         let AddTarget { entry, route, roots, package_to_update } =
-            target(spec, registry, rest.first(), &doc)?;
+            target(spec, registry, files.first(), &doc)?;
         // The entry that is added is replaced whatever is wrong with it.
         let key = entry.key();
         let remaining_doc = doc
@@ -883,9 +882,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Request, Responses, Wavefront},
         range::Version,
         secret::Text,
     };
@@ -955,7 +954,17 @@ mod tests {
     #[test]
     fn a_plan_asks_for_the_config_file_first() -> Fallible {
         let round = run(add("lit@^3", None)?, &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Wavefront::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
+                ]),
+                0
+            ))
+        );
         Ok(())
     }
 
