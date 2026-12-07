@@ -139,12 +139,14 @@ impl FeatureTable {
         self.0.is_empty()
     }
 
-    /// Merges two disjoint feature tables associatively, failing with every
-    /// overlapping feature key rather than silently overwriting.
+    /// Merges two feature tables as an idempotent partial join-semilattice:
+    /// identical definitions (`existing == incoming`) unify cleanly, while
+    /// differing dependency lists for the same Cargo feature key fail instead
+    /// of silently overwriting.
     ///
     /// # Errors
     ///
-    /// Returns every Cargo feature key present in both `self` and `other`.
+    /// Returns every Cargo feature key whose dependency list differs between `self` and `other`.
     pub fn try_merge(self, other: Self) -> Result<Self, Vec<FeatureConflict>> {
         let conflicts = collect_feature_conflicts(&self.0, &other.0);
         conflicts
@@ -175,6 +177,7 @@ fn collect_feature_conflicts(
         .filter_map(|(feature, existing)| {
             incoming_map
                 .get(feature)
+                .filter(|incoming| *incoming != existing)
                 .map(|incoming| make_feature_conflict(feature, existing, incoming))
         })
         .collect()
@@ -614,25 +617,20 @@ mod tests {
     }
 
     #[test]
-    fn feature_table_rejects_differing_and_duplicate_keys() {
+    fn feature_table_unifies_identical_keys_and_rejects_differing_keys() {
         let left = table(&[("sl-button", &["sl-icon"]), ("sl-card", &[])]);
         let right = table(&[("sl-button", &["sl-icon"]), ("sl-card", &["sl-badge"])]);
+
+        assert_eq!(left.clone().try_merge(left.clone()), Ok(left.clone()));
 
         let conflicts = left.try_merge(right).unwrap_err();
         assert_eq!(
             conflicts,
-            vec![
-                FeatureConflict {
-                    feature: "sl-button".to_owned(),
-                    existing: vec!["sl-icon".to_owned()],
-                    incoming: vec!["sl-icon".to_owned()],
-                },
-                FeatureConflict {
-                    feature: "sl-card".to_owned(),
-                    existing: vec![],
-                    incoming: vec!["sl-badge".to_owned()],
-                },
-            ]
+            vec![FeatureConflict {
+                feature: "sl-card".to_owned(),
+                existing: vec![],
+                incoming: vec!["sl-badge".to_owned()],
+            }]
         );
         assert_eq!(FeatureTable::new().to_toml_table(), "");
     }

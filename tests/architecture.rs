@@ -61,10 +61,6 @@ const BANNED_PATHS: &[(&[&str], &str)] = &[
 
 const COMMAND_RULE: &str = "dependency modules do not import commands";
 
-/// Known breaches, a file and the path it uses: `Codegen::run` hands stdout to the build script writer.
-/// Remove the entry once that moves to the shell.
-const ALLOWED: &[(&str, &str)] = &[("sofi/src/plan/placement.rs", "std::io::stdout")];
-
 /// Paths under a banned prefix that are plain values and do no IO: `ExitCode` is what `ExitStatus` turns into.
 const VALUES: &[&str] = &["std::process::ExitCode"];
 
@@ -118,6 +114,10 @@ impl PathVisitor {
 }
 
 impl<'ast> Visit<'ast> for PathVisitor {
+    fn visit_item(&mut self, i: &'ast syn::Item) {
+        visit_non_test_item(self, i);
+    }
+
     fn visit_use_path(&mut self, i: &'ast UsePath) {
         let inner = [self.prefix.as_slice(), &[i.ident.to_string()]].concat();
         let outer = mem::replace(&mut self.prefix, inner);
@@ -173,6 +173,40 @@ fn scan_file(mut scan: PathVisitor, file: &syn::File) -> PathVisitor {
     scan
 }
 
+fn visit_non_test_item(visitor: &mut PathVisitor, i: &syn::Item) {
+    if !has_cfg_test(item_attrs(i)) {
+        visit::visit_item(visitor, i);
+    }
+}
+
+fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr.meta.require_list().is_ok_and(|list| list.tokens.to_string() == "test")
+    })
+}
+
+fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+    match item {
+        syn::Item::Const(i) => &i.attrs,
+        syn::Item::Enum(i) => &i.attrs,
+        syn::Item::ExternCrate(i) => &i.attrs,
+        syn::Item::Fn(i) => &i.attrs,
+        syn::Item::ForeignMod(i) => &i.attrs,
+        syn::Item::Impl(i) => &i.attrs,
+        syn::Item::Macro(i) => &i.attrs,
+        syn::Item::Mod(i) => &i.attrs,
+        syn::Item::Static(i) => &i.attrs,
+        syn::Item::Struct(i) => &i.attrs,
+        syn::Item::Trait(i) => &i.attrs,
+        syn::Item::TraitAlias(i) => &i.attrs,
+        syn::Item::Type(i) => &i.attrs,
+        syn::Item::Union(i) => &i.attrs,
+        syn::Item::Use(i) => &i.attrs,
+        syn::Item::Verbatim(_) | _ => &[],
+    }
+}
+
 /// The banned paths and macros in a Rust source.
 fn violations(source: &str) -> Result<Vec<RuleViolation>, syn::Error> {
     let file = syn::parse_file(source)?;
@@ -214,7 +248,6 @@ fn file_violations(file: &Path, src: &Path) -> TestResult<Vec<String>> {
     Ok(violations(&source)?
         .into_iter()
         .filter(|hit| hit.rule != COMMAND_RULE || !command_layer)
-        .filter(|hit| !ALLOWED.iter().any(|(f, path)| file.ends_with(f) && hit.path == *path))
         .map(|hit| format!("{}: {hit}", file.display()))
         .collect())
 }
@@ -342,6 +375,7 @@ mod tests {
     #[case("sofi-core/src", &[])]
     // the backends are modules of `sofi`, so they are scanned with the generator
     #[case("sofi/src", &["files", "packages"])]
+    #[case("sofi-types/src", &[])]
     fn pure_sources_do_no_io(#[case] dir: &str, #[case] exempt: &[&str]) {
         let found = layer_violations(dir, exempt).unwrap();
 
@@ -400,5 +434,14 @@ mod tests {
             violations("use std::fs;").unwrap().iter().map(ToString::to_string).collect::<Vec<_>>();
 
         assert_eq!(lines, ["`std::fs` breaks the rule: no disk IO outside files/ and packages/"]);
+    }
+
+    #[test]
+    fn cfg_test_items_are_ignored_while_cfg_not_test_is_checked() {
+        let source = "\
+            #[cfg(test)] mod tests { fn bench() { let _ = std::time::Instant::now(); } }\n\
+            #[cfg(not(test))] fn prod() { let _ = std::fs::read(\"x\"); }\n";
+        let found: Vec<String> = violations(source).unwrap().into_iter().map(|v| v.path).collect();
+        assert_eq!(found, ["std::fs::read"]);
     }
 }

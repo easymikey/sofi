@@ -1,6 +1,6 @@
 //! The cargo side: `OUT_DIR`, and what a build script tells cargo.
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     io::Write,
     path::{Path, PathBuf},
 };
@@ -22,15 +22,31 @@ pub(super) fn run_in(
     let placements = plan.generate_placements(|dir| Link::Include(dir));
     let manifests = placements.manifests.clone();
     let root = out.as_ref().ok().cloned();
-    let write_plan = placements.plan_writes(out);
-    let inputs = write_plan.as_ref().map(|write_plan| &write_plan.output.inputs).ok();
-    if let Some(root) = root {
-        let rerun = rerun_lines(&manifests, inputs, &root)?;
-        print_all(stdout, &rerun)?;
-    }
-    let write_plan = write_plan?;
-    write_plan.apply()?;
+    let write_plan = match placements.plan_writes(out) {
+        Ok(write_plan) => write_plan,
+        Err(errors) => {
+            emit_rerun(stdout, &manifests, None, root.as_deref())?;
+            return Err(errors);
+        }
+    };
+    let apply_result = write_plan.apply();
+    let inputs = apply_result.is_ok().then_some(&write_plan.output.inputs);
+    emit_rerun(stdout, &manifests, inputs, root.as_deref())?;
+    apply_result?;
     print_all(stdout, &warning_lines(&notes(&write_plan))).map_err(Errors::from)
+}
+
+fn emit_rerun(
+    stdout: &mut impl Write,
+    manifests: &[PathBuf],
+    inputs: Option<&BTreeSet<Input>>,
+    root: Option<&Path>,
+) -> Result<(), Error> {
+    let Some(root) = root else {
+        return Ok(());
+    };
+    let rerun = rerun_lines(manifests, inputs, root)?;
+    print_all(stdout, &rerun)
 }
 
 /// `cargo::rerun-if-changed=` for the manifests, also of a placement that
@@ -103,18 +119,10 @@ fn placement_notes(write_plan: &WritePlan, placement: &GeneratedPlacement) -> Ve
         format!(
             "add to Cargo.toml for the features of {}:\n{}",
             dir.display(),
-            features_text(table)
+            table.to_toml_table()
         )
     });
     warnings.chain(features).collect()
-}
-
-/// The `[features]` table of Cargo.toml for `features`.
-fn features_text(features: &BTreeMap<String, Vec<String>>) -> String {
-    features.iter().fold("[features]".to_owned(), |text, (feature, needs)| {
-        let needs = needs.iter().map(|need| format!("{need:?}")).collect::<Vec<_>>().join(", ");
-        format!("{text}\n{feature:?} = [{needs}]")
-    })
 }
 
 /// `cargo::warning=` for every one of `notes`.
@@ -233,9 +241,13 @@ mod tests {
 
     #[test]
     fn features_print_the_table_to_add() {
-        let features = BTreeMap::from([("sl-button".to_owned(), vec!["sl-icon".to_owned()])]);
+        let features =
+            sofi_types::reconcile::FeatureTable::from_map(std::collections::BTreeMap::from([(
+                "sl-button".to_owned(),
+                vec!["sl-icon".to_owned()],
+            )]));
         assert_eq!(
-            warning_lines(&[features_text(&features)]),
+            warning_lines(&[features.to_toml_table()]),
             "cargo::warning=[features]\ncargo::warning=\"sl-button\" = [\"sl-icon\"]\n"
         );
     }

@@ -9,10 +9,14 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{
-    Error,
-    plan::placement::{ExistingFiles, GeneratedPlacement},
-};
+use sofi_types::reconcile::DiskEntry;
+
+use crate::Error;
+
+/// Returns a handle to standard output for build script directives.
+pub(crate) fn stdout() -> std::io::Stdout {
+    std::io::stdout()
+}
 
 /// The Cargo watch for a missing config or preferred declaration with a fallback.
 /// Other missing inputs retain their original retry policy.
@@ -52,16 +56,29 @@ pub fn absent_watch_path(path: &Path, out: &Path) -> std::io::Result<PathBuf> {
     let mut hash = DefaultHasher::new();
     target.hash(&mut hash);
     let dir = out.join(format!(".sofi-watch-{:016x}", hash.finish()));
-    if fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
-        && fs::read_link(dir.join("input"))? == target
-    {
+    if watch_dir_matches(&dir, &target) {
         return Ok(dir);
     }
     let staging = tempfile::tempdir_in(out)?;
     prepare_watch(staging.path(), &target)?;
-    fs::rename(staging.path(), &dir)?;
-    drop(staging.keep());
-    Ok(dir)
+    match fs::rename(staging.path(), &dir) {
+        Ok(()) => {
+            drop(staging.keep());
+            Ok(dir)
+        }
+        Err(err)
+            if matches!(err.kind(), ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty)
+                && watch_dir_matches(&dir, &target) =>
+        {
+            Ok(dir)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn watch_dir_matches(dir: &Path, target: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
+        && std::fs::read_link(dir.join("input")).is_ok_and(|link| link == target)
 }
 
 // Creating the link is not itself a change to the input.
@@ -96,28 +113,45 @@ fn prepare_watch(_: &Path, _: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(ErrorKind::Unsupported, "use an external CARGO_TARGET_DIR"))
 }
 
-/// What `root` holds at the files and module directories of `placements`: the
-/// text of each file a placement writes that exists, and of every `.rs` file
-/// in a module directory (empty for a file that is not text).
-pub(crate) fn read_target(
-    root: &Path,
-    placements: &[GeneratedPlacement],
-) -> Result<ExistingFiles, Error> {
-    let relative = Path::new("");
-    let dirs = placements.iter().filter_map(|placement| placement.dir(relative));
-    let planned = placements.iter().flat_map(|placement| placement.paths(relative));
-    Ok(target_files(root, dirs, planned)?
-        .into_iter()
-        .map(|(path, text)| (root.join(path), text))
-        .collect())
-}
-
-/// Reads existing planned files and Rust sources in module directories, keyed by path under `root`.
+/// Reads existing planned files and Rust sources in module directories as [`DiskEntry`] values,
+/// keyed by path under `root`.
 ///
 /// # Errors
 ///
 /// Returns an error if a path crosses a symbolic link below `root`, a directory cannot be
-/// listed, or an existing planned file cannot be read.
+/// listed, or an existing file cannot be read.
+pub(crate) fn target_disk_entries(
+    root: &Path,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    planned: impl IntoIterator<Item = PathBuf>,
+) -> Result<BTreeMap<PathBuf, DiskEntry>, Error> {
+    let listed = dirs
+        .into_iter()
+        .map(|dir| list_rs(root, &dir))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten();
+    let paths: BTreeSet<PathBuf> = listed.chain(planned).collect();
+    paths
+        .into_iter()
+        .map(|path| {
+            let full = root.join(&path);
+            check_read(root, &full)?;
+            Ok(read_disk_entry(&full)?.map(|entry| (path, entry)))
+        })
+        .filter_map(Result::transpose)
+        .collect()
+}
+
+/// Reads existing planned files and Rust sources in module directories, keyed by path under `root`.
+///
+/// Non-UTF-8 files are represented as empty strings (which never carry the generated header) so
+/// callers treat them as foreign files rather than overwriting or removing them.
+///
+/// # Errors
+///
+/// Returns an error if a path crosses a symbolic link below `root`, a directory cannot be
+/// listed, or an existing file cannot be read.
 ///
 /// # Examples
 ///
@@ -135,23 +169,16 @@ pub fn target_files(
     dirs: impl IntoIterator<Item = PathBuf>,
     planned: impl IntoIterator<Item = PathBuf>,
 ) -> Result<BTreeMap<PathBuf, String>, Error> {
-    let listed = dirs
+    Ok(target_disk_entries(root, dirs, planned)?
         .into_iter()
-        .map(|dir| list_rs(root, &dir))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .map(|path| {
-            let full = root.join(&path);
-            check_read(root, &full)?;
-            Ok((path, std::fs::read_to_string(full).unwrap_or_default()))
-        });
-    let planned = planned.into_iter().collect::<BTreeSet<_>>().into_iter().map(|path| {
-        let full = root.join(&path);
-        check_read(root, &full)?;
-        Ok(read_existing(&full)?.map(|text| (path, text)))
-    });
-    listed.chain(planned.filter_map(Result::transpose)).collect()
+        .map(|(path, entry)| {
+            let text = match entry {
+                DiskEntry::Utf8(text) => text,
+                DiskEntry::NonUtf8 => String::new(),
+            };
+            (path, text)
+        })
+        .collect())
 }
 
 fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
@@ -387,10 +414,12 @@ fn create_temporary(target: &Path) -> std::io::Result<(File, PathBuf)> {
         .unwrap_or_else(|| Err(std::io::Error::other("no free name for a temporary file")))
 }
 
-/// The text of `path`, or `None` when it does not exist.
-fn read_existing(path: &Path) -> Result<Option<String>, Error> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
+/// The entry at `path`, or `None` when it does not exist.
+fn read_disk_entry(path: &Path) -> Result<Option<DiskEntry>, Error> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            Ok(Some(String::from_utf8(bytes).map(DiskEntry::Utf8).unwrap_or(DiskEntry::NonUtf8)))
+        }
         Err(source) if source.kind() == ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
     }
@@ -533,5 +562,76 @@ mod tests {
         std::os::unix::fs::symlink(&real, &root).unwrap();
         write_under(&root, &root.join("a/b.js"), b"new").unwrap();
         assert_eq!(std::fs::read_to_string(real.join("a/b.js")).unwrap(), "new");
+    }
+
+    #[test]
+    fn non_utf8_files_are_preserved_as_foreign_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("ui")).unwrap();
+        std::fs::write(root.join("ui/binary.rs"), [0xff, 0xfe]).unwrap();
+        std::fs::write(root.join("planned.rs"), [0xff]).unwrap();
+
+        let entries = target_disk_entries(root, ["ui".into()], ["planned.rs".into()]).unwrap();
+        assert_eq!(
+            entries,
+            BTreeMap::from([
+                (PathBuf::from("planned.rs"), DiskEntry::NonUtf8),
+                (PathBuf::from("ui/binary.rs"), DiskEntry::NonUtf8),
+            ])
+        );
+
+        let files = target_files(root, ["ui".into()], ["planned.rs".into()]).unwrap();
+        assert_eq!(
+            files,
+            BTreeMap::from([
+                (PathBuf::from("planned.rs"), String::new()),
+                (PathBuf::from("ui/binary.rs"), String::new()),
+            ])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_files_in_module_dirs_propagate_read_errors() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("ui")).unwrap();
+        let unreadable = root.join("ui/secret.rs");
+        std::fs::write(&unreadable, "fn secret() {}").unwrap();
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let entries_err = target_disk_entries(root, ["ui".into()], []);
+        let files_err = target_files(root, ["ui".into()], []);
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        assert!(matches!(entries_err, Err(Error::Read { .. })));
+        assert!(matches!(files_err, Err(Error::Read { .. })));
+    }
+
+    fn spawn_watches<'scope>(
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        missing: &'scope Path,
+        out: &'scope Path,
+    ) -> Vec<PathBuf> {
+        (0..4)
+            .map(|_| scope.spawn(|| absent_watch_path(missing, out)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|handle| handle.join().unwrap().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn concurrent_absent_watch_path_calls_succeed_inside_target_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("target");
+        std::fs::create_dir(&out).unwrap();
+        let missing = dir.path().join("sofi.toml");
+
+        let paths = std::thread::scope(|scope| spawn_watches(scope, &missing, &out));
+        assert!(paths.iter().all(|path| path == &paths[0]));
+        assert!(watch_dir_matches(&paths[0], &std::path::absolute(&missing).unwrap()));
     }
 }

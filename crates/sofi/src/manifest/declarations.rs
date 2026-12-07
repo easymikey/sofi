@@ -162,6 +162,7 @@ pub(crate) type ResolvedType = (String, ValueType);
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Opaque,
+    CutOff,
     Alias(&'a [Param], &'a str),
     Enum(&'a [UnionMember]),
 }
@@ -239,7 +240,7 @@ impl Declarations {
         lookup_with(self, link, &|instance, at| match instance {
             Target::Alias(params, text) => alias_instance(params, text, at, caller),
             Target::Enum(members) => enum_instance(members, at),
-            Target::Opaque => None,
+            Target::Opaque | Target::CutOff => None,
         })
     }
 
@@ -320,10 +321,13 @@ impl Declarations {
         declaration_exists(self, &link)
     }
 
-    /// Whether looking into `file` would enter a dependency package beyond
-    /// [`MAX_PACKAGE_DEPTH`] packages on the current lookup chain.
+    /// Whether looking into `file` would exceed [`MAX_CHAIN_DEPTH`] hops or
+    /// enter a dependency package beyond [`MAX_PACKAGE_DEPTH`] packages.
     fn too_deep(&self, file: &Path, chain: Option<&Chain<'_>>) -> bool {
-        self.dependency_root(file).is_some_and(|package| self.one_package_too_many(package, chain))
+        Chain::steps(chain).take(MAX_CHAIN_DEPTH).count() >= MAX_CHAIN_DEPTH
+            || self
+                .dependency_root(file)
+                .is_some_and(|package| self.one_package_too_many(package, chain))
     }
 
     /// Whether entering `package` would make the packages on `chain` more
@@ -366,7 +370,7 @@ fn lookup_with<T>(
     if declarations.too_deep(link.file, link.parent)
         || Chain::contains(link.parent, link.file, link.name, link.namespace)
     {
-        return read(Target::Opaque, link);
+        return read(Target::CutOff, link);
     }
     let module = declarations.modules.get(link.file)?;
     let targets = &module.resolved;
@@ -411,60 +415,16 @@ fn lookup_with<T>(
 
 /// Declaration existence with the same namespace and package guards as lookup.
 fn declaration_exists(declarations: &Declarations, link: &Chain<'_>) -> bool {
-    !declarations.too_deep(link.file, link.parent)
-        && !Chain::contains(link.parent, link.file, link.name, link.namespace)
-        && declarations
-            .modules
-            .get(link.file)
-            .is_some_and(|module| module_declares(declarations, module, link))
+    lookup_with(declarations, link, &|target, _| match target {
+        Target::CutOff => None,
+        Target::Opaque | Target::Alias(_, _) | Target::Enum(_) => Some(()),
+    })
+    .is_some()
 }
 
 /// Whether `dir` is a package directory of `cache`: `<algorithm>/<hex>` in it.
 fn is_package_dir(dir: &Path, cache: &Path) -> bool {
     dir.parent().and_then(Path::parent) == Some(cache)
-}
-
-/// Whether `module` declares the name of `link` or imports or re-exports it
-/// from a file that does.
-fn module_declares(
-    declarations: &Declarations,
-    module: &DeclarationFile,
-    link: &Chain<'_>,
-) -> bool {
-    let follow = |file: &Path, name: &str, namespace| {
-        declaration_exists(
-            declarations,
-            &Chain { file, name, arguments: &[], parent: Some(link), namespace },
-        )
-    };
-    let names = match link.namespace {
-        Namespace::Lexical => &module.names,
-        Namespace::Exported => &module.exports,
-    };
-    match names.get(link.name) {
-        Some(Definition::Import { from: Some(from), name }) => module
-            .resolved
-            .get(from)
-            .is_some_and(|target| follow(target, name, Namespace::Exported)),
-        Some(Definition::Import { from: None, name }) => {
-            follow(link.file, name, Namespace::Lexical)
-        }
-        Some(Definition::Alias { .. } | Definition::Enum(_)) => true,
-        None if link.namespace == Namespace::Exported
-            && (module.names.contains_key(link.name) || module.declared.contains(link.name)) =>
-        {
-            follow(link.file, link.name, Namespace::Lexical)
-        }
-        None if link.namespace == Namespace::Lexical && module.declared.contains(link.name) => true,
-        None if link.namespace == Namespace::Lexical && link.parent.is_none() => {
-            follow(link.file, link.name, Namespace::Exported)
-        }
-        None => module
-            .stars
-            .iter()
-            .filter_map(|from| module.resolved.get(from))
-            .any(|target| follow(target, link.name, Namespace::Exported)),
-    }
 }
 
 fn alias_expansion(
@@ -476,7 +436,7 @@ fn alias_expansion(
     let (params, text) = match target {
         Target::Alias(params, text) => (params, text),
         Target::Enum(_) => return NullishExpansion::Concrete,
-        Target::Opaque => return NullishExpansion::Other,
+        Target::Opaque | Target::CutOff => return NullishExpansion::Other,
     };
     if arguments.len() > params.len() {
         return NullishExpansion::Other;
@@ -542,9 +502,12 @@ fn enum_instance(members: &[UnionMember], link: &Chain<'_>) -> Option<ResolvedTy
 /// How many dependency packages one lookup chain may pass through, so a chain of re-exports ends.
 const MAX_PACKAGE_DEPTH: usize = 8;
 
+/// How many lookup hops one chain may follow, so deep intra-package re-export chains cannot overflow the stack.
+const MAX_CHAIN_DEPTH: usize = 64;
+
 /// The names `source` declares; `resolve` says where each specifier it
 /// imports leads.
-pub(crate) fn parse(source: &str, resolve: impl Fn(&str) -> Resolution) -> DeclarationFile {
+pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -> DeclarationFile {
     // A file that does not parse declares nothing.
     let Some((parsed, _)) = model::parse_module(source, true) else {
         return DeclarationFile::default();
@@ -1032,5 +995,45 @@ mod tests {
             |path: &str| declarations.dependency_root(Path::new(path)).map(Path::to_path_buf);
         assert_eq!(root("/c/npm/sha512/0a/c/d.d.ts"), Some("/c/npm/sha512/0a".into()));
         assert_eq!(root("/a/b.d.ts"), None);
+    }
+
+    fn chain_file(i: usize) -> (PathBuf, DeclarationFile) {
+        let path = PathBuf::from(format!("f{i}.d.ts"));
+        let target = PathBuf::from(format!("f{}.d.ts", i + 1));
+        let src = match i {
+            4999 => "export type Deep = 'ok';\nexport declare class OpaqueClass {}\n".to_owned(),
+            n => format!("export {{ Deep, OpaqueClass }} from './f{}';\n", n + 1),
+        };
+        (path, parse(&src, |_| Resolution::Found(target.clone())))
+    }
+
+    #[test]
+    fn deep_intra_package_chain_is_bounded_and_distinguishes_opaque_from_cutoff() {
+        let modules: BTreeMap<PathBuf, DeclarationFile> = (0..5000)
+            .map(chain_file)
+            .chain(std::iter::once((
+                PathBuf::from("local.d.ts"),
+                parse("export declare class LocalOpaque {}\n", |_| Resolution::Nowhere(None)),
+            )))
+            .collect();
+        let declarations = Declarations::new(PathBuf::new(), modules, None, None);
+        let entry = Path::new("f0.d.ts");
+        assert!(lookup(&declarations, entry, "Deep").is_none());
+        assert!(!declarations.declares(entry, "Deep", None));
+        let local = Path::new("local.d.ts");
+        assert!(lookup(&declarations, local, "LocalOpaque").is_none());
+        assert!(declarations.declares(local, "LocalOpaque", None));
+        assert!(
+            declarations.nullish_expansion(
+                &Chain {
+                    file: local,
+                    name: "LocalOpaque",
+                    arguments: &[],
+                    parent: None,
+                    namespace: Namespace::Lexical,
+                },
+                &[],
+            ) == NullishExpansion::Other
+        );
     }
 }
