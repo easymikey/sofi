@@ -3,7 +3,7 @@
 //! [`ConfigDocument`] by the commands that write it. Reading and writing the file
 //! are the binary's. The same keys may sit in the `[package.metadata.sofi]`
 //! table of a `Cargo.toml`.
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, btree_map};
 mod registry_edit;
 mod vendor;
 use std::{
@@ -19,10 +19,11 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 use crate::{
     codegen::{Backend, CodegenSettings, Layout, Loader, RenameRule, TagGlob},
     file::{self, File},
+    integrity::Integrity,
     npmrc::{Registries, Routes},
-    package_name::PackageName,
+    package_name::{NpmScope, PackageName},
     pin::{Pin, Pins},
-    range::{ParseError, Range},
+    range::{ParseError, Range, Version},
     registry_url::RegistryUrl,
     resolve::{self, Requester, Requirement},
 };
@@ -148,33 +149,38 @@ impl RawDependency {
         .find_map(|(key, given)| given.then_some(key))
     }
 
-    fn into_checked_entry(self, name: PackageName) -> Result<CheckedEntry, Error> {
+    fn into_checked_entry(self, key: &str) -> Result<CheckedEntry, Vec<Error>> {
+        let name = key.parse::<PackageName>().map_err(|cause| vec![Error::from(cause)]);
         let output_only_key = self.output_only_key();
-        let source = Source::read(self.path, self.version.as_deref())?;
-        let dependency = match (self.output, output_only_key) {
-            (Some(output), _) => Dependency::WithOutput(LibraryGeneration {
-                source,
-                settings: CodegenSettings {
-                    output,
-                    types: self.types,
-                    backend: self.backend.unwrap_or_default(),
-                    layout: self.layout.unwrap_or_default(),
-                    loader: self.loader.unwrap_or_default(),
-                    only: self.only,
-                    except: self.except,
-                    rename: self.rename,
-                    strip_prefix: self.strip_prefix,
-                },
-            }),
-            (None, Some(key)) => return Err(Error::KeyWithoutOutput { key }),
-            (None, None) => Dependency::WithoutOutput(source),
+        let has_version = self.version.is_some();
+        let source = Source::read(self.path, self.version.as_deref()).map_err(|e| vec![e]);
+        let registry =
+            parse_entry_registry(name.as_ref().ok(), has_version, self.registry.as_deref());
+        let delivery = parse_delivery(self.bundle, self.loader, self.assets);
+        let settings = match (self.output, output_only_key) {
+            (Some(output), _) => Ok(Some(CodegenSettings {
+                output,
+                types: self.types,
+                backend: self.backend.unwrap_or_default(),
+                layout: self.layout.unwrap_or_default(),
+                loader: self.loader.unwrap_or_default(),
+                only: self.only,
+                except: self.except,
+                rename: self.rename,
+                strip_prefix: self.strip_prefix,
+            })),
+            (None, Some(bad_key)) => Err(vec![Error::KeyWithoutOutput { key: bad_key }]),
+            (None, None) => Ok(None),
         };
-        let registry = match (self.registry.as_deref(), self.version) {
-            (None, _) => None,
-            (Some(_), None) => return Err(Error::RegistryWithoutScope),
-            (Some(url), Some(_)) => Some(checked_registry(&name, url)?),
+        let ((((name, source), settings), delivery), registry) = zip_problems(
+            zip_problems(zip_problems(zip_problems(name, source), settings), delivery),
+            registry,
+        )?;
+        let dependency = match settings {
+            Some(settings) => Dependency::WithOutput(LibraryGeneration { source, settings }),
+            None => Dependency::WithoutOutput(source),
         };
-        Ok(CheckedEntry { name, dependency, assets: self.assets, bundle: self.bundle, registry })
+        Ok(CheckedEntry { name, dependency, delivery, registry })
     }
 }
 
@@ -373,7 +379,7 @@ struct RawRegistry {
 struct NamedRegistry {
     name: String,
     url: RegistryUrl,
-    scopes: Vec<String>,
+    scopes: Vec<NpmScope>,
     strict_ssl: bool,
 }
 
@@ -530,57 +536,97 @@ pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, ConfigEntries), Ve
     let raw_config = table::<RawConfig>(path, text).map_err(|source| {
         vec![Problem::File(Error::Toml { path: path.to_path_buf(), source: Box::new(source) })]
     })?;
-    let RawConfig { registry, registries, dependencies, pins } = raw_config.unwrap_or_default();
-    let dependencies = dependencies
+    let RawConfig { registry, registries, dependencies: raw_deps, pins } =
+        raw_config.unwrap_or_default();
+    let raw_deps = raw_deps
         .or_else(|| (registry.is_some() || !registries.is_empty()).then(BTreeMap::new))
         .ok_or_else(|| vec![Problem::File(Error::NoDependencies { path: path.to_path_buf() })])?;
-    let entries = together(
-        dependencies
-            .into_iter()
-            .map(|(name, DependencyEntry(raw))| parse_dependency(path, &name, raw)),
-    )?;
+    let parsed_entries = together(
+        raw_deps.into_iter().map(|(name, DependencyEntry(raw))| parse_dependency(path, &name, raw)),
+    );
     let default = registry
         .as_deref()
         .map(RegistryUrl::try_from)
         .transpose()
-        .map_err(|error| vec![Problem::File(Error::RegistryUrl(error))])?;
-    let named =
-        together(registries.into_iter().map(|(name, raw)| parse_named_registry(name, raw)))?;
-    let routes = Routes {
-        default,
-        scopes: scope_routes(path, &entries, &named)?,
-        strict_ssl: tls_policies_by_url(&named)?,
-    };
-    let assets = entries
-        .iter()
-        .filter(|entry| !entry.assets.is_empty())
-        .map(|entry| (entry.name.clone(), entry.assets.clone()))
-        .collect();
-    let bundles = Bundles {
-        files: entries
-            .iter()
-            .filter_map(|entry| {
-                entry.bundle.as_ref().map(|bundle| (entry.name.clone(), bundle.clone()))
-            })
-            .collect(),
-        roots: entries.iter().map(|entry| entry.name.clone()).collect(),
-    };
-    let file = ConfigEntries {
-        bundles,
-        routes,
-        dependencies: entries.into_iter().map(|entry| (entry.name, entry.dependency)).collect(),
-        assets,
-        pins,
-    };
+        .map_err(|error| vec![Problem::File(Error::RegistryUrl(error))]);
+    let parsed_named =
+        together(registries.into_iter().map(|(name, raw)| parse_named_registry(name, raw)));
+    let named_with_tls = parsed_named
+        .and_then(|named| tls_policies_by_url(&named).map(|strict_ssl| (named, strict_ssl)));
+    let entries_and_routes = zip_problems(parsed_entries, named_with_tls).and_then(
+        |(checked_entries, (named, strict_ssl))| {
+            scope_routes(path, &checked_entries, &named)
+                .map(|scopes| (checked_entries, scopes, strict_ssl))
+        },
+    );
+    let (default, (checked_entries, scopes, strict_ssl)) =
+        zip_problems(default, entries_and_routes)?;
+    let routes = Routes { default, scopes, strict_ssl };
+    let (dependencies, assets, bundles) = checked_entries
+        .into_iter()
+        .fold((BTreeMap::new(), Assets::new(), Bundles::default()), collect_checked_entry);
+    let file = ConfigEntries { bundles, routes, dependencies, assets, pins };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-pass fold populates disjoint maps from owned entries without cloning payloads"
+)]
+fn collect_checked_entry(
+    (mut dependencies, mut assets, mut bundles): (
+        BTreeMap<PackageName, Dependency>,
+        Assets,
+        Bundles,
+    ),
+    entry: CheckedEntry,
+) -> (BTreeMap<PackageName, Dependency>, Assets, Bundles) {
+    let name = entry.name;
+    bundles.roots.insert(name.clone());
+    let (entry_assets, bundle) = match entry.delivery {
+        PackageDelivery::Standard { assets: list } => (list, None),
+        PackageDelivery::Bundled { bundle, source_map } => {
+            (source_map.into_iter().collect(), Some(bundle.0))
+        }
+    };
+    if !entry_assets.is_empty() {
+        drop(assets.insert(name.clone(), entry_assets));
+    }
+    if let Some(file) = bundle {
+        drop(bundles.files.insert(name.clone(), file));
+    }
+    drop(dependencies.insert(name, entry.dependency));
+    (dependencies, assets, bundles)
+}
+
+/// A validated `.min.js` bundle path inside a package.
+struct MinJsBundlePath(AssetPath);
+
+impl MinJsBundlePath {
+    fn parse(path: AssetPath) -> Result<Self, Error> {
+        let is_min_js = path
+            .as_path()
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| name.ends_with(".min.js"));
+        is_min_js
+            .then_some(())
+            .ok_or_else(|| Error::BundleFile { path: path.as_path().to_owned() })?;
+        Ok(Self(path))
+    }
+}
+
+/// How an entry's package files are vendored and served.
+enum PackageDelivery {
+    Standard { assets: Vec<AssetPath> },
+    Bundled { bundle: MinJsBundlePath, source_map: Option<AssetPath> },
 }
 
 /// A checked dependency and the files and registry configured for it.
 struct CheckedEntry {
     name: PackageName,
     dependency: Dependency,
-    assets: Vec<AssetPath>,
-    bundle: Option<AssetPath>,
+    delivery: PackageDelivery,
     registry: Option<RegistryUrl>,
 }
 
@@ -595,46 +641,85 @@ fn scope_routes(
     let inline = entries.iter().filter_map(|entry| {
         Some((entry.name.as_str(), entry.name.scope()?, entry.registry.as_ref()?))
     });
-    let mut scoped = inline.chain(declared);
-    let routes: BTreeMap<_, _> =
-        scoped.clone().map(|(_, scope, registry)| (scope.to_owned(), registry.clone())).collect();
-    match scoped.find(|(_, scope, registry)| routes.get(*scope) != Some(*registry)) {
-        Some((name, scope, _)) => Err(vec![Problem::Entry {
-            path: path.to_path_buf(),
-            name: name.to_owned(),
-            cause: Error::RegistryConflict { scope: scope.to_owned() },
-        }]),
-        None => Ok(routes),
+    let (routes, problems) = inline.chain(declared).fold(
+        (BTreeMap::new(), Vec::new()),
+        |(mut routes, mut problems), route| {
+            record_scope_route(path, &mut routes, &mut problems, route);
+            (routes, problems)
+        },
+    );
+    if problems.is_empty() { Ok(routes) } else { Err(problems) }
+}
+
+fn record_scope_route(
+    path: &Path,
+    routes: &mut BTreeMap<String, RegistryUrl>,
+    problems: &mut Vec<Problem>,
+    (name, scope, registry): (&str, &str, &RegistryUrl),
+) {
+    match routes.entry(scope.to_owned()) {
+        btree_map::Entry::Vacant(slot) => {
+            slot.insert(registry.clone());
+        }
+        btree_map::Entry::Occupied(existing) if existing.get() != registry => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "accumulates all scope route conflicts in a single fold pass"
+            )]
+            problems.push(Problem::Entry {
+                path: path.to_path_buf(),
+                name: name.to_owned(),
+                cause: Error::RegistryConflict { scope: scope.to_owned() },
+            });
+        }
+        btree_map::Entry::Occupied(_) => {}
     }
 }
 
 fn parse_named_registry(name: String, raw: RawRegistry) -> Result<NamedRegistry, Vec<Problem>> {
-    if let Some(scope) = raw.scopes.iter().find(|scope| !is_npm_scope(scope)) {
-        return Err(vec![Problem::File(Error::RegistryScope { name, scope: scope.clone() })]);
-    }
+    let scopes = together(raw.scopes.into_iter().map(|scope| {
+        scope
+            .parse::<NpmScope>()
+            .map_err(|_| vec![Problem::File(Error::RegistryScope { name: name.clone(), scope })])
+    }));
     let url = RegistryUrl::try_from(raw.url.as_str())
-        .map_err(|error| vec![Problem::File(Error::RegistryUrl(error))])?;
-    Ok(NamedRegistry { name, url, scopes: raw.scopes, strict_ssl: raw.strict_ssl.unwrap_or(true) })
-}
-
-fn is_npm_scope(scope: &str) -> bool {
-    format!("{scope}/a").parse::<PackageName>().is_ok_and(|name| name.scope() == Some(scope))
+        .map_err(|error| vec![Problem::File(Error::RegistryUrl(error))]);
+    let (scopes, url) = zip_problems(scopes, url)?;
+    Ok(NamedRegistry { name, url, scopes, strict_ssl: raw.strict_ssl.unwrap_or(true) })
 }
 
 fn tls_policies_by_url(
     named: &[NamedRegistry],
 ) -> Result<BTreeMap<RegistryUrl, bool>, Vec<Problem>> {
-    let policies: BTreeMap<_, _> =
-        named.iter().map(|entry| (entry.url.clone(), entry.strict_ssl)).collect();
-    if let Some(entry) =
-        named.iter().find(|entry| policies.get(&entry.url) != Some(&entry.strict_ssl))
-    {
-        return Err(vec![Problem::File(Error::RegistryTlsConflict {
-            name: entry.name.clone(),
-            url: entry.url.clone(),
-        })]);
+    let (policies, problems) =
+        named.iter().fold((BTreeMap::new(), Vec::new()), |(mut policies, mut problems), entry| {
+            record_tls_policy(&mut policies, &mut problems, entry);
+            (policies, problems)
+        });
+    if problems.is_empty() { Ok(policies) } else { Err(problems) }
+}
+
+fn record_tls_policy(
+    policies: &mut BTreeMap<RegistryUrl, bool>,
+    problems: &mut Vec<Problem>,
+    entry: &NamedRegistry,
+) {
+    match policies.entry(entry.url.clone()) {
+        btree_map::Entry::Vacant(slot) => {
+            slot.insert(entry.strict_ssl);
+        }
+        btree_map::Entry::Occupied(existing) if *existing.get() != entry.strict_ssl => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "accumulates all TLS policy conflicts in a single fold pass"
+            )]
+            problems.push(Problem::File(Error::RegistryTlsConflict {
+                name: entry.name.clone(),
+                url: entry.url.clone(),
+            }));
+        }
+        btree_map::Entry::Occupied(_) => {}
     }
-    Ok(policies)
 }
 
 fn checked_registry(name: &PackageName, url: &str) -> Result<RegistryUrl, Error> {
@@ -644,34 +729,67 @@ fn checked_registry(name: &PackageName, url: &str) -> Result<RegistryUrl, Error>
     RegistryUrl::try_from(url).map_err(Error::RegistryUrl)
 }
 
+fn parse_entry_registry(
+    name: Option<&PackageName>,
+    has_version: bool,
+    registry: Option<&str>,
+) -> Result<Option<RegistryUrl>, Vec<Error>> {
+    match (registry, has_version) {
+        (None, _) => Ok(None),
+        (Some(_), false) => Err(vec![Error::RegistryWithoutScope]),
+        (Some(url), true) => match name {
+            Some(pkg) => checked_registry(pkg, url).map(Some).map_err(|e| vec![e]),
+            None => {
+                RegistryUrl::try_from(url).map(|_| None).map_err(|e| vec![Error::RegistryUrl(e)])
+            }
+        },
+    }
+}
+
+fn parse_delivery(
+    bundle: Option<AssetPath>,
+    loader: Option<Loader>,
+    assets: Vec<AssetPath>,
+) -> Result<PackageDelivery, Vec<Error>> {
+    let Some(bundle) = bundle else {
+        return Ok(PackageDelivery::Standard { assets });
+    };
+    let settings_ok = loader == Some(Loader::Bundle)
+        && match assets.as_slice() {
+            [] => true,
+            [map] => map.as_path() == bundle.as_path().with_extension("js.map"),
+            _ => false,
+        };
+    let settings = settings_ok.then_some(()).ok_or_else(|| vec![Error::BundleSettings]);
+    let bundle_path = MinJsBundlePath::parse(bundle).map_err(|e| vec![e]);
+    let ((), min_js) = zip_problems(settings, bundle_path)?;
+    let source_map = assets.into_iter().next();
+    Ok(PackageDelivery::Bundled { bundle: min_js, source_map })
+}
+
 fn parse_dependency(
     path: &Path,
     key: &str,
     raw: RawDependency,
 ) -> Result<CheckedEntry, Vec<Problem>> {
-    let entry =
-        |cause| vec![Problem::Entry { path: path.to_path_buf(), name: key.to_owned(), cause }];
-    let name = key.parse::<PackageName>().map_err(|cause| entry(Error::from(cause)))?;
-    let valid_assets = |bundle: &AssetPath| match raw.assets.as_slice() {
-        [] => true,
-        [map] => map.as_path() == bundle.as_path().with_extension("js.map"),
-        _ => false,
-    };
-    if let Some(bundle) = &raw.bundle
-        && (raw.loader != Some(Loader::Bundle) || !valid_assets(bundle))
-    {
-        return Err(entry(Error::BundleSettings));
+    raw.into_checked_entry(key).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|cause| Problem::Entry { path: path.to_path_buf(), name: key.to_owned(), cause })
+            .collect()
+    })
+}
+
+/// Combines two independent problem-accumulating results without short-circuiting.
+pub(crate) fn zip_problems<A, B, E>(
+    left: Result<A, Vec<E>>,
+    right: Result<B, Vec<E>>,
+) -> Result<(A, B), Vec<E>> {
+    match (left, right) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(errors), Ok(_)) | (Ok(_), Err(errors)) => Err(errors),
+        (Err(first), Err(second)) => Err(first.into_iter().chain(second).collect()),
     }
-    if let Some(bundle) = raw.bundle.as_ref().filter(|bundle| {
-        !bundle
-            .as_path()
-            .file_name()
-            .and_then(OsStr::to_str)
-            .is_some_and(|s| s.ends_with(".min.js"))
-    }) {
-        return Err(entry(Error::BundleFile { path: bundle.as_path().to_owned() }));
-    }
-    raw.into_checked_entry(name).map_err(entry)
 }
 
 /// The values of `results`, or every problem of the failed ones.
@@ -982,13 +1100,6 @@ pub(crate) struct NamedRegistryEdit<'a> {
     pub(crate) strict_ssl: bool,
 }
 
-/// The `[pins]` of a config file alone.
-#[derive(Default, serde::Deserialize)]
-struct PinsOnly {
-    #[serde(default)]
-    pins: Pins,
-}
-
 impl ConfigDocument {
     /// The config file `path` with `text`; an empty text is an empty file. A
     /// pin that does not parse is an error, so no edit drops it silently.
@@ -1018,9 +1129,7 @@ impl ConfigDocument {
         })?;
         let location = ConfigLocation::of(path);
         validate_settings_path(doc.as_table(), location.settings_path(), path)?;
-        let pins = table::<PinsOnly>(path, text)
-            .map_err(|source| Error::Toml { path: path.to_path_buf(), source: Box::new(source) })?;
-        let PinsOnly { pins } = pins.unwrap_or_default();
+        let pins = parse_pins(&doc, location, path)?;
         Ok(Self { doc, pins, path: path.to_path_buf(), location })
     }
 
@@ -1334,6 +1443,43 @@ fn same_recorded_pins(current: &Pins, requested: &Pins) -> bool {
             .all(|((_, old), (_, new))| old.version.build() == new.version.build())
 }
 
+fn parse_pins(doc: &DocumentMut, location: ConfigLocation, path: &Path) -> Result<Pins, Error> {
+    let settings = location
+        .settings_path()
+        .iter()
+        .try_fold(doc.as_item(), |item, &key| item.get(key))
+        .and_then(Item::as_table_like);
+    let Some(pins_item) = settings.and_then(|table| table.get(PINS)) else {
+        return Ok(Pins::default());
+    };
+    let toml_err = |msg: String| Error::Toml {
+        path: path.to_path_buf(),
+        source: Box::new(<toml::de::Error as serde::de::Error>::custom(msg)),
+    };
+    let pins_table =
+        pins_item.as_table_like().ok_or_else(|| toml_err(format!("{PINS} must be a table")))?;
+    pins_table.iter().map(|(name, item)| parse_pin_entry(name, item).map_err(toml_err)).collect()
+}
+
+fn parse_pin_entry(name: &str, item: &Item) -> Result<(PackageName, Pin), String> {
+    let package = name.parse::<PackageName>().map_err(|err| err.to_string())?;
+    let table = item.as_table_like().ok_or_else(|| format!("pin {name} must be a table"))?;
+    if let Some((unknown, _)) = table.iter().find(|(key, _)| !matches!(*key, VERSION | INTEGRITY)) {
+        return Err(format!("unknown field `{unknown}`, expected `{VERSION}` or `{INTEGRITY}`"));
+    }
+    let version = table
+        .get(VERSION)
+        .and_then(Item::as_str)
+        .ok_or_else(|| format!("pin {name} is missing string field `{VERSION}`"))
+        .and_then(|text| Version::parse(text).map_err(|err| err.to_string()))?;
+    let integrity = table
+        .get(INTEGRITY)
+        .and_then(Item::as_str)
+        .ok_or_else(|| format!("pin {name} is missing string field `{INTEGRITY}`"))
+        .and_then(|text| text.parse::<Integrity>().map_err(|err| err.to_string()))?;
+    Ok((package, Pin { version, integrity }))
+}
+
 /// Serde also accepts positional arrays for structs. An editable Cargo metadata path
 /// may contain only tables, including inline tables.
 fn validate_settings_path(
@@ -1433,10 +1579,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::{
-        super::{integrity::Integrity, range::Version},
-        Error as ConfigError, *,
-    };
+    use super::{Error as ConfigError, *};
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -2005,5 +2148,127 @@ strict-ssl = false
     /// A failure value that is not an `Error`, as text.
     fn debug(failure: impl Debug) -> String {
         format!("{failure:?}")
+    }
+
+    #[test]
+    fn read_file_accumulates_errors_across_registry_registries_and_dependencies() {
+        let text = r#"
+registry = "not-a-url"
+
+[registries.broken]
+url = "also-bad"
+scopes = ["no-at", "@acme/pkg"]
+
+[dependencies]
+bad_entry = { backend = "maud", bundle = "not-min.js" }
+"#;
+        let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
+        assert!(
+            problems.iter().any(|p| matches!(p, Problem::File(ConfigError::RegistryUrl(_)))),
+            "expected default registry URL error in {problems:?}"
+        );
+        assert_eq!(
+            problems
+                .iter()
+                .filter(|p| matches!(p, Problem::File(ConfigError::RegistryScope { .. })))
+                .count(),
+            2,
+            "expected both invalid scopes in {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| matches!(
+                p,
+                Problem::Entry { name, cause: ConfigError::NoSource, .. } if name == "bad_entry"
+            )),
+            "expected NoSource in {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| matches!(
+                p,
+                Problem::Entry { name, cause: ConfigError::KeyWithoutOutput { key: "backend" }, .. }
+                    if name == "bad_entry"
+            )),
+            "expected KeyWithoutOutput in {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| matches!(
+                p,
+                Problem::Entry { name, cause: ConfigError::BundleSettings, .. }
+                    if name == "bad_entry"
+            )),
+            "expected BundleSettings in {problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| matches!(
+                p,
+                Problem::Entry { name, cause: ConfigError::BundleFile { .. }, .. }
+                    if name == "bad_entry"
+            )),
+            "expected BundleFile in {problems:?}"
+        );
+        assert!(problems.len() >= 7, "expected all 7+ problems, got {problems:?}");
+    }
+
+    #[test]
+    fn duplicate_scope_routes_report_all_conflicts_deterministically() {
+        let text = r#"
+[registries.first]
+url = "https://one.example.com/"
+scopes = ["@acme", "@ui"]
+
+[registries.second]
+url = "https://two.example.com/"
+scopes = ["@acme", "@ui"]
+
+[dependencies]
+"@acme/a" = "^1"
+"#;
+        let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
+        let conflicts: Vec<_> = problems
+            .iter()
+            .filter_map(|p| match p {
+                Problem::Entry { name, cause: ConfigError::RegistryConflict { scope }, .. } => {
+                    Some((name.as_str(), scope.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(conflicts, [("second", "@acme"), ("second", "@ui")]);
+    }
+
+    #[test]
+    fn single_pass_fold_preserves_bundled_source_map_and_standard_assets() -> Outcome {
+        let text = r#"
+[dependencies]
+bundled = { version = "^1", bundle = "dist/app.min.js", loader = "bundle", assets = ["dist/app.min.js.map"] }
+plain = { version = "^2", assets = ["dist/icons"] }
+"#;
+        let (_, file) = read_file(Path::new("sofi.toml"), text).map_err(debug)?;
+        assert_eq!(
+            file.bundles.files.get("bundled").map(AssetPath::as_path),
+            Some(Path::new("dist/app.min.js"))
+        );
+        assert_eq!(
+            file.assets,
+            Assets::from([
+                ("bundled".parse()?, vec!["dist/app.min.js.map".parse()?]),
+                ("plain".parse()?, vec!["dist/icons".parse()?]),
+            ])
+        );
+        assert_eq!(file.bundles.roots.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn config_document_parse_rejects_invalid_pins_without_reparse() {
+        let text = r#"
+[dependencies]
+lit = "^3"
+
+[pins]
+lit = { version = "not-a-version", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
+"#;
+        let err = ConfigDocument::parse(Path::new("sofi.toml"), text).unwrap_err();
+        assert!(matches!(err, ConfigError::Toml { .. }), "expected Error::Toml, got {err:?}");
     }
 }

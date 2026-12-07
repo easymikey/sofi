@@ -3,13 +3,14 @@
 //! values; reading them is the world's job.
 
 use crate::{
+    config::{together, zip_problems},
     exchange::{CertificateVerification, Registry},
     package_name::PackageName,
     range::ParseError,
     registry_url::RegistryUrl,
     secret::{Bearer, Text},
 };
-use alloc::collections::BTreeMap;
+use alloc::{collections::BTreeMap, sync::Arc};
 
 /// Why an `.npmrc` text cannot be used.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -30,6 +31,13 @@ pub enum Error {
         #[source]
         #[diagnostic_source]
         source: ParseError,
+    },
+    /// Multiple `.npmrc` lines or variables failed validation.
+    #[error("{}", .errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    Multiple {
+        /// Every problem found in `.npmrc`.
+        #[related]
+        errors: Vec<Error>,
     },
 }
 
@@ -73,8 +81,22 @@ impl Routes {
 /// # use sofi_core::npmrc::Tokens;
 /// assert!(Tokens::default().for_key("//npm.acme.dev/lit.tgz").is_none());
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Tokens(BTreeMap<TokenScope, (usize, Bearer)>);
+#[derive(Debug, Default, PartialOrd, Ord)]
+pub struct Tokens(Arc<BTreeMap<TokenScope, (usize, Bearer)>>);
+
+impl Clone for Tokens {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl PartialEq for Tokens {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Eq for Tokens {}
 
 impl Tokens {
     /// Returns the token for the longest matching path with the same host and explicit or omitted port.
@@ -228,6 +250,32 @@ fn entries(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
         .map(|(key, value)| (key.trim().to_owned(), value.trim().trim_matches('"').to_owned()))
 }
 
+fn collapse_errors(errors: Vec<Error>) -> Error {
+    let mut errors = errors.into_iter();
+    match (errors.next(), errors.next()) {
+        (Some(first), None) => first,
+        (Some(first), Some(second)) => {
+            Error::Multiple { errors: [first, second].into_iter().chain(errors).collect() }
+        }
+        (None, _) => Error::Multiple { errors: Vec::new() },
+    }
+}
+
+fn interpolate_all(
+    value: &str,
+    env: &impl Fn(&str) -> Option<String>,
+) -> Result<String, Vec<Error>> {
+    match value.split_once("${").and_then(|(before, rest)| Some((before, rest.split_once('}')?))) {
+        None => Ok(value.to_owned()),
+        Some((before, (name, after))) => {
+            let var =
+                env(name).ok_or_else(|| vec![Error::MissingVariable { name: name.to_owned() }]);
+            let rest = interpolate_all(after, env);
+            zip_problems(var, rest).map(|(var, rest)| format!("{before}{var}{rest}"))
+        }
+    }
+}
+
 /// `value` with each `${VAR}` replaced by the variable `env` knows.
 ///
 /// # Examples
@@ -244,26 +292,7 @@ fn entries(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
 ///
 /// [`Error::MissingVariable`] when `env` does not know a variable.
 pub fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
-    match value.split_once("${").and_then(|(before, rest)| Some((before, rest.split_once('}')?))) {
-        None => Ok(value.to_owned()),
-        Some((before, (name, after))) => {
-            let var = env(name).ok_or_else(|| Error::MissingVariable { name: name.to_owned() })?;
-            Ok(format!("{before}{var}{}", interpolate(after, env)?))
-        }
-    }
-}
-
-/// The values of the keys `key_of` picks, interpolated and by the name it
-/// returns; a `${VAR}` still in the text is a missing variable.
-fn interpolated_entries(
-    settings: &BTreeMap<String, String>,
-    key_of: impl Fn(&str) -> Option<&str>,
-) -> Result<BTreeMap<String, String>, Error> {
-    settings
-        .iter()
-        .filter_map(|(key, value)| Some((key_of(key)?, value)))
-        .map(|(name, value)| Ok((name.to_owned(), interpolate(value, &|_| None)?)))
-        .collect()
+    interpolate_all(value, env).map_err(collapse_errors)
 }
 
 /// The registry URL of the `.npmrc` line `key=url`.
@@ -303,45 +332,56 @@ impl TokenScope {
     }
 }
 
-fn read_tokens(text: &str) -> Result<Tokens, Error> {
+fn read_tokens_all(text: &str) -> Result<Tokens, Vec<Error>> {
     let scopes: BTreeMap<_, _> = entries(text)
         .enumerate()
         .filter_map(|(line, (key, value))| {
             Some((token_scope(key.strip_suffix(":_authToken")?)?, (line, value)))
         })
         .collect();
-    scopes
-        .into_iter()
-        .map(|(scope, (line, value))| {
-            let token = interpolate(&value, &|_| None)?;
-            Ok((scope, (line, Bearer::new(format!("Bearer {token}")))))
+    let resolved = together(scopes.into_iter().map(|(scope, (line, value))| {
+        interpolate_all(&value, &|_| None)
+            .map(|token| (scope, (line, Bearer::new(format!("Bearer {token}")))))
+    }))?;
+    Ok(Tokens(Arc::new(resolved.into_iter().collect())))
+}
+
+/// The routes and tokens of `text`; a later line wins over an earlier one,
+/// accumulating all variable and URL errors across lines.
+fn parse_all(text: &str) -> Result<(Routes, Tokens), Vec<Error>> {
+    let settings: BTreeMap<String, String> = entries(text).collect();
+    let default = settings
+        .get("registry")
+        .map(|url| {
+            interpolate_all(url, &|_| None)
+                .and_then(|resolved| registry_url("registry", &resolved).map_err(|e| vec![e]))
         })
-        .collect::<Result<_, _>>()
-        .map(Tokens)
+        .transpose();
+    let scopes = together(
+        settings
+            .iter()
+            .filter_map(|(key, value)| {
+                let scope = key.strip_suffix(":registry").filter(|scope| scope.starts_with('@'))?;
+                Some((key, scope, value))
+            })
+            .map(|(key, scope, value)| {
+                interpolate_all(value, &|_| None)
+                    .and_then(|resolved| registry_url(key, &resolved).map_err(|e| vec![e]))
+                    .map(|url| (scope.to_owned(), url))
+            }),
+    )
+    .map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
+    let tokens = read_tokens_all(text);
+    let ((default, scopes), tokens) = zip_problems(zip_problems(default, scopes), tokens)?;
+    // Keep endpoint policies even when a Sofi scope or default supersedes the npmrc route.
+    let strict_ssl =
+        default.iter().chain(scopes.values()).cloned().map(|url| (url, true)).collect();
+    Ok((Routes { default, scopes, strict_ssl }, tokens))
 }
 
 /// The routes and tokens of `text`; a later line wins over an earlier one.
 fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
-    let settings: BTreeMap<String, String> = entries(text).collect();
-    let default = settings
-        .get("registry")
-        .map(|url| interpolate(url, &|_| None))
-        .transpose()?
-        .map(|url| registry_url("registry", &url))
-        .transpose()?;
-    let scopes = interpolated_entries(&settings, |key| {
-        key.strip_suffix(":registry").filter(|scope| scope.starts_with('@'))
-    })?
-    .into_iter()
-    .map(|(scope, url)| {
-        let url = registry_url(&format!("{scope}:registry"), &url)?;
-        Ok((scope, url))
-    })
-    .collect::<Result<BTreeMap<_, _>, _>>()?;
-    // Keep endpoint policies even when a Sofi scope or default supersedes the npmrc route.
-    let strict_ssl =
-        default.iter().chain(scopes.values()).cloned().map(|url| (url, true)).collect();
-    Ok((Routes { default, scopes, strict_ssl }, read_tokens(text)?))
+    parse_all(text).map_err(collapse_errors)
 }
 
 #[cfg(test)]
@@ -546,5 +586,38 @@ mod tests {
         let (_, tokens) = parse(text)?;
         assert_eq!(bearer_of_tarball(&tokens, url)?, expected.map(str::to_owned));
         Ok(())
+    }
+
+    #[test]
+    fn registries_of_shares_tokens_arc_and_fast_eq() -> TestResult {
+        let text = Text::new("//npm.acme.dev/:_authToken=s3cret\n".to_owned());
+        let registries = Registries::read(&text)?;
+        let first = registries.of(&"@acme/one".parse::<PackageName>()?);
+        let second = registries.of(&"@acme/two".parse::<PackageName>()?);
+        assert!(Arc::ptr_eq(&first.tokens.0, &second.tokens.0));
+        assert_eq!(first.tokens, second.tokens);
+        Ok(())
+    }
+
+    #[test]
+    fn parse_all_accumulates_errors_across_routes_and_tokens() {
+        let text = Text::new(
+            "registry=not-a-url\n\
+             @acme:registry=https://${HOST}/${PATH}\n\
+             //h/:_authToken=${TOKEN}\n"
+                .to_owned(),
+        );
+        let errors = parse_all(text.as_str()).unwrap_err();
+        assert_eq!(errors.len(), 4, "expected 4 accumulated errors, got {errors:?}");
+        assert!(matches!(errors[0], Error::Url { ref key, .. } if key == "registry"));
+        assert!(matches!(errors[1], Error::MissingVariable { ref name } if name == "HOST"));
+        assert!(matches!(errors[2], Error::MissingVariable { ref name } if name == "PATH"));
+        assert!(matches!(errors[3], Error::MissingVariable { ref name } if name == "TOKEN"));
+
+        let combined = Registries::read(&text).unwrap_err();
+        assert!(
+            matches!(combined, Error::Multiple { ref errors } if errors.len() == 4),
+            "expected Error::Multiple with 4 errors, got {combined:?}"
+        );
     }
 }

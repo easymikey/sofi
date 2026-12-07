@@ -84,8 +84,12 @@ impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
             .into_iter()
             .collect(),
         };
-        let lines: Vec<String> = self.advisories().iter().map(line).collect();
-        let status = lines.first().map(|_| ExitStatus::Failure).unwrap_or(ExitStatus::Success);
+        let advisories = self.advisories();
+        let status = match advisories {
+            [] => ExitStatus::Success,
+            [_, ..] => ExitStatus::Failure,
+        };
+        let lines: Vec<String> = advisories.iter().map(line).collect();
         Report { lines, status, ..Report::default() }
     }
 }

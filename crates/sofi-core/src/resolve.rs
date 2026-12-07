@@ -1,7 +1,7 @@
 //! Version resolution: from root requests (`name`, npm range) to one exact
 //! version per package of the whole dependency tree, as the pins to write.
-//! Pure: a packument the search has not been given stops it with
-//! `ControlFlow::Continue(name)`, and the caller adds it and asks again; `Break` carries the result.
+//! Pure: packuments the search has not been given stop it with
+//! `ControlFlow::Continue(missing)`, and the caller adds them and asks again; `Break` carries the result.
 
 use alloc::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -240,19 +240,111 @@ enum Outcome {
     DeadEnd(Conflict),
 }
 
-/// Why a search ends before its outcome: a packument it lacks, or an error.
-enum Stop {
-    Request(PackageName),
-    Failed(Error),
+/// Non-empty set of missing packuments, preserving the first encountered name.
+struct MissingWave {
+    first: PackageName,
+    all: BTreeSet<PackageName>,
 }
 
-/// The steps left and the outcome, or why the search stopped.
-type SearchResult = Result<(u32, Outcome), Stop>;
+impl MissingWave {
+    fn singleton(name: PackageName) -> Self {
+        Self { first: name.clone(), all: BTreeSet::from([name]) }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "accumulate unique missing packuments across the wavefront"
+    )]
+    fn record(&mut self, name: PackageName) {
+        let _inserted: bool = self.all.insert(name);
+    }
+}
+
+/// Why a search ends before its outcome: a wavefront of missing packuments, or an error.
+enum Stop {
+    Request(BTreeSet<PackageName>),
+    Failed(Error),
+}
 
 /// Registry packuments and the versions the resolver should try first.
 struct ResolverInputs<'a> {
     packuments: &'a Packuments,
     preferred_versions: &'a PreferredVersions,
+}
+
+/// Ownership-scoped search state mutated in place along the active branch and
+/// unwound via [`TrailMark`] on dead-end backtracking.
+struct SearchState {
+    chosen: SelectedReleases,
+    requirements_by_package: RequirementsByPackage,
+    remaining_steps: u32,
+}
+
+/// Undo token for a single branching decision in [`SearchState`].
+struct TrailMark {
+    picked: PackageName,
+    pushed_asks: Vec<PackageName>,
+}
+
+impl SearchState {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "FBIP trail mutates ownership-scoped branch state in place and unwinds via undo"
+    )]
+    fn push(
+        &mut self,
+        name: PackageName,
+        picked: ResolvedRelease,
+        dependencies: Requirements,
+    ) -> TrailMark {
+        drop(self.chosen.insert(name.clone(), picked));
+        TrailMark {
+            picked: name,
+            pushed_asks: push_asks(&mut self.requirements_by_package, dependencies),
+        }
+    }
+
+    fn undo(&mut self, mark: TrailMark) {
+        drop(self.chosen.remove(&mark.picked));
+        undo_asks(&mut self.requirements_by_package, mark.pushed_asks);
+    }
+}
+
+fn push_asks(
+    requirements_by_package: &mut RequirementsByPackage,
+    dependencies: Requirements,
+) -> Vec<PackageName> {
+    dependencies
+        .into_iter()
+        .map(|(dep, ask)| push_one_ask(requirements_by_package, dep, ask))
+        .collect()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "FBIP trail appends one requirement per branch ask and pops it on backtrack"
+)]
+fn push_one_ask(
+    requirements_by_package: &mut RequirementsByPackage,
+    dep: PackageName,
+    ask: Requirement,
+) -> PackageName {
+    requirements_by_package.entry(dep.clone()).or_default().push(ask);
+    dep
+}
+
+fn undo_asks(requirements_by_package: &mut RequirementsByPackage, pushed_asks: Vec<PackageName>) {
+    for dep in pushed_asks.into_iter().rev() {
+        pop_ask(requirements_by_package, &dep);
+    }
+}
+
+fn pop_ask(requirements_by_package: &mut RequirementsByPackage, dep: &PackageName) {
+    let Some(asks) = requirements_by_package.get_mut(dep) else { return };
+    drop(asks.pop());
+    if asks.is_empty() {
+        drop(requirements_by_package.remove(dep));
+    }
 }
 
 /// Resolves `requirements` (package name, range asked and by whom) with the
@@ -287,24 +379,62 @@ pub fn resolve(
     resolve_within(MAX_STEPS, requirements, preferred_versions, packuments)
 }
 
+/// Resolves `requirements` with the available `packuments`, or returns the full
+/// wavefront of every currently known package lacking a packument.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::{package_name::PackageName, range::{ParseError, Range}, resolve::{Requirement, Packuments, Requester, resolve_wave}};
+/// # use core::ops::ControlFlow;
+/// # use std::collections::BTreeSet;
+/// # fn main() -> Result<(), ParseError> {
+/// let name = "lit".parse::<PackageName>()?;
+/// let ask = Requirement { range: "^3".parse::<Range>()?, by: Requester::Project };
+/// let found = resolve_wave(&[(name.clone(), ask)], &Default::default(), &Packuments::default());
+/// assert_eq!(found, ControlFlow::Continue(BTreeSet::from([name])));
+/// # Ok(())
+/// # }
+/// ```
+pub fn resolve_wave(
+    requirements: &[(PackageName, Requirement)],
+    preferred_versions: &PreferredVersions,
+    packuments: &Packuments,
+) -> ControlFlow<Result<Resolution, Error>, BTreeSet<PackageName>> {
+    resolve_wave_within(MAX_STEPS, requirements, preferred_versions, packuments)
+}
+
 fn resolve_within(
     remaining_steps: u32,
     requirements: &[(PackageName, Requirement)],
     preferred_versions: &PreferredVersions,
     packuments: &Packuments,
 ) -> ControlFlow<Result<Resolution, Error>, PackageName> {
+    match resolve_wave_within(remaining_steps, requirements, preferred_versions, packuments) {
+        ControlFlow::Break(result) => ControlFlow::Break(result),
+        ControlFlow::Continue(missing) => match missing.into_iter().next() {
+            Some(first) => ControlFlow::Continue(first),
+            None => ControlFlow::Break(Err(Error::Unsettled)),
+        },
+    }
+}
+
+fn resolve_wave_within(
+    remaining_steps: u32,
+    requirements: &[(PackageName, Requirement)],
+    preferred_versions: &PreferredVersions,
+    packuments: &Packuments,
+) -> ControlFlow<Result<Resolution, Error>, BTreeSet<PackageName>> {
     let inputs = ResolverInputs { packuments, preferred_versions };
-    match search(
-        &inputs,
+    let mut state = SearchState {
+        chosen: BTreeMap::new(),
+        requirements_by_package: merge_requirements(BTreeMap::new(), requirements.iter().cloned()),
         remaining_steps,
-        &BTreeMap::new(),
-        &merge_requirements(BTreeMap::new(), requirements.iter().cloned()),
-    ) {
-        Ok((_, Outcome::Solved(entries))) => ControlFlow::Break(Ok(Resolution(entries))),
-        Ok((_, Outcome::DeadEnd(conflict))) => {
-            ControlFlow::Break(Err(conflict.into_error(packuments)))
-        }
-        Err(Stop::Request(name)) => ControlFlow::Continue(name),
+    };
+    match search(&inputs, &mut state) {
+        Ok(Outcome::Solved(entries)) => ControlFlow::Break(Ok(Resolution(entries))),
+        Ok(Outcome::DeadEnd(conflict)) => ControlFlow::Break(Err(conflict.into_error(packuments))),
+        Err(Stop::Request(missing)) => ControlFlow::Continue(missing),
         Err(Stop::Failed(error)) => ControlFlow::Break(Err(error)),
     }
 }
@@ -331,15 +461,61 @@ pub fn tree_of(
     pinned_versions: &PreferredVersions,
     packuments: &Packuments,
 ) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, PackageName> {
+    match walk_tree(names, pinned_versions, packuments) {
+        ControlFlow::Break(result) => ControlFlow::Break(result),
+        ControlFlow::Continue(missing) => ControlFlow::Continue(missing.first),
+    }
+}
+
+/// `names` and every package reachable from them through the releases
+/// `pinned_versions` names, returning every currently missing packument in one wavefront.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::{package_name::PackageName, range::ParseError, resolve::{Packuments, tree_of_wave}};
+/// # use core::ops::ControlFlow;
+/// # fn main() -> Result<(), ParseError> {
+/// let names = std::collections::BTreeSet::new();
+/// assert_eq!(
+///     tree_of_wave(&names, &Default::default(), &Packuments::default()),
+///     ControlFlow::Break(Ok(names.clone()))
+/// );
+/// # Ok(())
+/// # }
+/// ```
+pub fn tree_of_wave(
+    names: &BTreeSet<PackageName>,
+    pinned_versions: &PreferredVersions,
+    packuments: &Packuments,
+) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, BTreeSet<PackageName>> {
+    match walk_tree(names, pinned_versions, packuments) {
+        ControlFlow::Break(result) => ControlFlow::Break(result),
+        ControlFlow::Continue(missing) => ControlFlow::Continue(missing.all),
+    }
+}
+
+fn walk_tree(
+    names: &BTreeSet<PackageName>,
+    pinned_versions: &PreferredVersions,
+    packuments: &Packuments,
+) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, MissingWave> {
     let inputs = ResolverInputs { preferred_versions: pinned_versions, packuments };
     let mut seen = names.clone(); // mut: record each dependency when it enters the queue.
     let mut todo: VecDeque<_> = names.iter().collect(); // mut: visit names in discovery order.
     let missing = core::iter::from_fn(|| {
         Some(queue_dependencies(todo.pop_front()?, &inputs, &mut seen, &mut todo))
     })
-    .find_map(Result::err);
+    .filter_map(Result::err)
+    .fold(None, |wave: Option<MissingWave>, name| match wave {
+        Some(mut wave) => {
+            wave.record(name);
+            Some(wave)
+        }
+        None => Some(MissingWave::singleton(name)),
+    });
     match missing {
-        Some(name) => ControlFlow::Continue(name),
+        Some(wave) => ControlFlow::Continue(wave),
         None => ControlFlow::Break(Ok(seen)),
     }
 }
@@ -367,52 +543,57 @@ fn queue_dependencies<'a>(
 
 /// Chooses a version for the first package asked for and not chosen yet, then
 /// for the rest; a dead end comes back as the deepest conflict met.
-fn search(
-    inputs: &ResolverInputs<'_>,
-    remaining_steps: u32,
-    chosen: &SelectedReleases,
-    requirements_by_package: &RequirementsByPackage,
-) -> SearchResult {
-    match requirements_by_package.iter().find(|(name, _)| !chosen.contains_key(*name)) {
-        None => Ok((remaining_steps, Outcome::Solved(chosen.clone()))),
-        Some((name, requirements)) => choose_release(
-            &PackageChoice { inputs, chosen, requirements_by_package, name },
-            remaining_steps,
-            requirements,
-        ),
+fn search(inputs: &ResolverInputs<'_>, state: &mut SearchState) -> Result<Outcome, Stop> {
+    let missing: BTreeSet<PackageName> = state
+        .requirements_by_package
+        .keys()
+        .filter(|name| !inputs.packuments.0.contains_key(*name))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        return Err(Stop::Request(missing));
+    }
+    let next = state
+        .requirements_by_package
+        .keys()
+        .find(|name| !state.chosen.contains_key(*name))
+        .cloned();
+    match next {
+        None => Ok(Outcome::Solved(core::mem::take(&mut state.chosen))),
+        Some(name) => choose_release(inputs, state, &name),
     }
 }
 
-/// The resolver inputs, chosen versions and accumulated asks when picking a version for `name`.
-struct PackageChoice<'a> {
+/// The resolver inputs and package name when picking a version for `name`.
+struct ChoiceContext<'a> {
     inputs: &'a ResolverInputs<'a>,
-    chosen: &'a SelectedReleases,
-    requirements_by_package: &'a RequirementsByPackage,
     name: &'a PackageName,
 }
 
-/// Tries the versions of `step.name` that satisfy `requirements` in turn; a dead
+/// Tries the versions of `name` that satisfy its requirements in turn; a dead
 /// end comes back as the deepest conflict met.
 fn choose_release(
-    step: &PackageChoice<'_>,
-    remaining_steps: u32,
-    requirements: &[Requirement],
-) -> SearchResult {
-    let packument =
-        step.inputs.packuments.0.get(step.name).ok_or_else(|| Stop::Request(step.name.clone()))?;
+    inputs: &ResolverInputs<'_>,
+    state: &mut SearchState,
+    name: &PackageName,
+) -> Result<Outcome, Stop> {
+    let packument = inputs
+        .packuments
+        .0
+        .get(name)
+        .ok_or_else(|| Stop::Request(BTreeSet::from([name.clone()])))?;
+    let requirements = state.requirements_by_package.get(name).cloned().unwrap_or_default();
     let initial_conflict = Conflict {
-        depth: step.chosen.len(),
-        name: step.name.clone(),
-        requirements: requirements.to_vec(),
+        depth: state.chosen.len(),
+        name: name.clone(),
+        requirements: requirements.clone(),
     };
-    let attempts =
-        candidates(requirements, packument, step.inputs.preferred_versions.get(step.name))
-            .try_fold((remaining_steps, initial_conflict), |(left, best), candidate| {
-                attempt(step, left, best, candidate)
-            });
+    let choice = ChoiceContext { inputs, name };
+    let attempts = candidates(&requirements, packument, inputs.preferred_versions.get(name))
+        .try_fold(initial_conflict, |best, candidate| attempt(&choice, state, best, candidate));
     match attempts {
         ControlFlow::Break(result) => result,
-        ControlFlow::Continue((left, best)) => Ok((left, Outcome::DeadEnd(best))),
+        ControlFlow::Continue(best) => Ok(Outcome::DeadEnd(best)),
     }
 }
 
@@ -436,66 +617,90 @@ fn candidates<'a>(
     tagged.filter_map(|version| packument.releases.get_key_value(version)).chain(rest)
 }
 
-/// Chooses `candidate` for `name` and searches on. `Continue` is a dead end (the
-/// deeper conflict of it and `best`), `Break` the end of the whole search.
+/// Chooses `candidate` for `choice.name` and searches on. `Continue` is a dead end
+/// (the deeper conflict of it and `best`), `Break` the end of the whole search.
 fn attempt(
-    step: &PackageChoice<'_>,
-    remaining_steps: u32,
+    choice: &ChoiceContext<'_>,
+    state: &mut SearchState,
     best: Conflict,
     candidate: (&Version, &Rc<Release>),
-) -> ControlFlow<SearchResult, (u32, Conflict)> {
-    remaining_steps
-        .checked_sub(1)
-        .map(|left| descend(step, left, best, candidate))
-        .unwrap_or(ControlFlow::Break(Err(Stop::Failed(Error::Unsettled))))
+) -> ControlFlow<Result<Outcome, Stop>, Conflict> {
+    match state.remaining_steps.checked_sub(1) {
+        Some(left) => {
+            state.remaining_steps = left;
+            descend(choice, state, best, candidate)
+        }
+        None => ControlFlow::Break(Err(Stop::Failed(Error::Unsettled))),
+    }
 }
 
 fn descend(
-    step: &PackageChoice<'_>,
-    remaining_steps: u32,
+    choice: &ChoiceContext<'_>,
+    state: &mut SearchState,
     best: Conflict,
     (version, release): (&Version, &Rc<Release>),
-) -> ControlFlow<SearchResult, (u32, Conflict)> {
+) -> ControlFlow<Result<Outcome, Stop>, Conflict> {
     let picked = ResolvedRelease { version: version.clone(), release: Rc::clone(release) };
-    let dependencies = match dependency_requirements(step.name, &picked) {
+    let dependencies = match dependency_requirements(choice.name, &picked) {
         Ok(dependencies) => dependencies,
         Err(error) => return ControlFlow::Break(Err(Stop::Failed(error))),
     };
-    let mut chosen = step.chosen.clone(); // mut: add this pick only to its own branch.
-    #[expect(clippy::disallowed_methods, reason = "insert one pick into the branch snapshot")]
-    drop(chosen.insert(step.name.clone(), picked));
-    match search_with_dependencies(step, remaining_steps, &chosen, dependencies) {
-        Ok((left, Outcome::DeadEnd(conflict))) => {
-            ControlFlow::Continue((left, deeper(best, conflict)))
+    let mark = state.push(choice.name.clone(), picked, dependencies);
+    match search_with_dependencies(choice.inputs, state, &mark.pushed_asks) {
+        Ok(Outcome::DeadEnd(conflict)) => {
+            state.undo(mark);
+            ControlFlow::Continue(deeper(best, conflict))
         }
         result => ControlFlow::Break(result),
     }
 }
 
-/// Reuse the parent requirements for leaves; only new asks need a branch snapshot.
+/// Checks already-chosen violations and 1-step MAC-1 domain wipeouts for newly
+/// constrained dependencies before continuing search.
 fn search_with_dependencies(
-    step: &PackageChoice<'_>,
-    remaining_steps: u32,
-    chosen: &SelectedReleases,
-    dependencies: Requirements,
-) -> SearchResult {
-    if dependencies.is_empty() {
-        return search(step.inputs, remaining_steps, chosen, step.requirements_by_package);
+    inputs: &ResolverInputs<'_>,
+    state: &mut SearchState,
+    pushed_asks: &[PackageName],
+) -> Result<Outcome, Stop> {
+    if let Some(conflict) = first_conflict(inputs, state, pushed_asks) {
+        return Ok(Outcome::DeadEnd(conflict));
     }
-    let violated = dependencies.iter().find_map(|(name, ask)| {
-        let (name, picked) = chosen.get_key_value(name)?;
-        (!ask.range.allows(&picked.version)).then_some(name)
-    });
-    let merged = merge_requirements(step.requirements_by_package.clone(), dependencies);
-    if let Some(name) = violated {
-        let conflict = Conflict {
-            depth: chosen.len(),
-            name: name.clone(),
-            requirements: merged.get(name).cloned().unwrap_or_default(),
-        };
-        return Ok((remaining_steps, Outcome::DeadEnd(conflict)));
+    search(inputs, state)
+}
+
+fn first_conflict(
+    inputs: &ResolverInputs<'_>,
+    state: &SearchState,
+    pushed_asks: &[PackageName],
+) -> Option<Conflict> {
+    let violated = pushed_asks.iter().find_map(|dep| violated_for(state, dep));
+    violated.or_else(|| pushed_asks.iter().find_map(|dep| wipeout_for(inputs, state, dep)))
+}
+
+fn violated_for(state: &SearchState, dep: &PackageName) -> Option<Conflict> {
+    let picked = state.chosen.get(dep)?;
+    let asks = state.requirements_by_package.get(dep)?;
+    let latest_ask = asks.last()?;
+    (!latest_ask.range.allows(&picked.version)).then(|| Conflict {
+        depth: state.chosen.len(),
+        name: dep.clone(),
+        requirements: asks.clone(),
+    })
+}
+
+fn wipeout_for(
+    inputs: &ResolverInputs<'_>,
+    state: &SearchState,
+    dep: &PackageName,
+) -> Option<Conflict> {
+    if state.chosen.contains_key(dep) {
+        return None;
     }
-    search(step.inputs, remaining_steps, chosen, &merged)
+    let packument = inputs.packuments.0.get(dep)?;
+    let asks = state.requirements_by_package.get(dep)?;
+    candidates(asks, packument, inputs.preferred_versions.get(dep)).next().is_none().then(|| {
+        Conflict { depth: state.chosen.len(), name: dep.clone(), requirements: asks.clone() }
+    })
 }
 
 /// What `picked`, the choice for `name`, asks of its dependencies; a range of
@@ -976,5 +1181,160 @@ mod tests {
             tree_of(&roots, &pinned, &packuments),
             ControlFlow::Break(Ok(BTreeSet::from([name("a").unwrap(), name("b").unwrap()])))
         );
+    }
+
+    #[test]
+    fn resolve_wave_collects_all_missing_roots_and_branch_dependencies_in_one_call() -> TestResult {
+        let roots = requirements(&[("a", "*"), ("b", "*")])?;
+        assert_eq!(
+            resolve_wave(&roots, &PreferredVersions::new(), &Packuments::default()),
+            ControlFlow::Continue(BTreeSet::from([name("a")?, name("b")?]))
+        );
+
+        let branch_roots = requirements(&[("app", "^1.0.0")])?;
+        let app_only = Packuments::default().with(name("app")?, packument_of("app")?);
+        assert_eq!(
+            resolve_wave(&branch_roots, &PreferredVersions::new(), &app_only),
+            ControlFlow::Continue(BTreeSet::from([name("lib")?, name("util")?]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tree_of_wave_collects_all_missing_roots_and_dependencies_in_one_call() -> TestResult {
+        let roots = BTreeSet::from([name("a")?, name("z")?]);
+        let pinned = preferred_versions(&[("a", "1.0.0"), ("c", "1.0.0"), ("z", "1.0.0")])?;
+        let packuments = Packuments::default().with(name("a")?, packument_of("a")?);
+        assert_eq!(
+            tree_of_wave(&roots, &pinned, &packuments),
+            ControlFlow::Continue(BTreeSet::from([name("c")?, name("z")?]))
+        );
+
+        let app_roots = BTreeSet::from([name("app")?]);
+        let app_pinned =
+            preferred_versions(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])?;
+        let app_only = Packuments::default().with(name("app")?, packument_of("app")?);
+        assert_eq!(
+            tree_of_wave(&app_roots, &app_pinned, &app_only),
+            ControlFlow::Continue(BTreeSet::from([name("lib")?, name("util")?]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn wide_backtrack_prunes_dead_branch_in_one_step_with_mac1() -> TestResult {
+        let plugins: Vec<_> = (0..48).map(|i| format!("plugin-{i:02}")).collect();
+        let common = plugins.iter().map(|name| (name.as_str(), "*"));
+        let latest: Vec<_> = common.clone().chain([("preview", "*"), ("runtime", "^2")]).collect();
+        let stable: Vec<_> = common.chain([("runtime", "^1")]).collect();
+        let leaf = packument(&[("1.0.0", &[])], "1.0.0")?;
+        let add_leaf =
+            |memo: Packuments, package| name(package).map(|n| memo.with(n, leaf.clone()));
+
+        // Only 1 step is spent on app@2.0.0 before MAC-1 wipes out runtime, leaving
+        // 50 steps for app@1.0.0 + 48 plugins + runtime (51 total instead of 100).
+        let both = packument(&[("2.0.0", &latest), ("1.0.0", &stable)], "2.0.0")?;
+        let registry = plugins
+            .iter()
+            .map(String::as_str)
+            .chain(["preview", "runtime"])
+            .try_fold(Packuments::default().with(name("app")?, both), add_leaf)?;
+        let roots = requirements(&[("app", "*"), ("runtime", "^1")])?;
+        let resolved = resolve_wave_within(51, &roots, &PreferredVersions::new(), &registry)
+            .break_value()
+            .ok_or("unexpected missing packument")??;
+        let expected: PreferredVersions = plugins
+            .iter()
+            .map(String::as_str)
+            .chain(["app", "runtime"])
+            .map(|package| Ok((name(package)?, Version::parse("1.0.0")?)))
+            .collect::<Fallible<_>>()?;
+        let picked: PreferredVersions =
+            resolved.0.into_iter().map(|(package, pick)| (package, pick.version)).collect();
+        assert_eq!(picked, expected);
+
+        // When only app@2.0.0 exists, MAC-1 reports the runtime conflict in a single step.
+        let dead_only = packument(&[("2.0.0", &latest)], "2.0.0")?;
+        let dead_registry = plugins
+            .iter()
+            .map(String::as_str)
+            .chain(["preview", "runtime"])
+            .try_fold(Packuments::default().with(name("app")?, dead_only), add_leaf)?;
+        let conflict = resolve_within(1, &roots, &PreferredVersions::new(), &dead_registry);
+        assert_eq!(
+            conflict,
+            ControlFlow::Break(Err(Error::Conflict {
+                name: name("runtime")?,
+                requirements: vec![ask("^1", Requester::Project)?, ask("^2", by("app", "2.0.0")?)?,],
+            }))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fbip_trail_unwind_leaves_zero_residual_requirements_across_backtracks() -> TestResult {
+        let leaf = packument(&[("1.0.0", &[])], "1.0.0")?;
+        let registry = Packuments::default()
+            .with(
+                name("a")?,
+                packument(
+                    &[("2.0.0", &[("b", "*"), ("x", "^2")]), ("1.0.0", &[("k", "^1")])],
+                    "2.0.0",
+                )?,
+            )
+            .with(
+                name("b")?,
+                packument(
+                    &[
+                        ("2.0.0", &[("ghost-1", "*"), ("x", "^1")]),
+                        ("1.0.0", &[("ghost-2", "*"), ("y", "^2")]),
+                    ],
+                    "2.0.0",
+                )?,
+            )
+            .with(name("c")?, packument(&[("1.0.0", &[("y", "^1")])], "1.0.0")?)
+            .with(name("ghost-1")?, leaf.clone())
+            .with(name("ghost-2")?, leaf.clone())
+            .with(name("k")?, leaf.clone())
+            .with(name("x")?, packument(&[("1.0.0", &[]), ("2.0.0", &[])], "2.0.0")?)
+            .with(name("y")?, leaf);
+
+        let roots = requirements(&[("a", "*"), ("c", "*")])?;
+        let resolution = resolve_wave(&roots, &PreferredVersions::new(), &registry)
+            .break_value()
+            .ok_or("unexpected missing packument")??;
+        let picked: PreferredVersions =
+            resolution.0.into_iter().map(|(package, pick)| (package, pick.version)).collect();
+        assert_eq!(
+            picked,
+            preferred_versions(&[("a", "1.0.0"), ("c", "1.0.0"), ("k", "1.0.0"), ("y", "1.0.0")])?
+        );
+
+        let initial = merge_requirements(BTreeMap::new(), roots);
+        let mut state = SearchState {
+            chosen: BTreeMap::new(),
+            requirements_by_package: initial.clone(),
+            remaining_steps: 100,
+        };
+        let release_a = pick(&("a", "2.0.0"))?.1;
+        let mark_a = state.push(
+            name("a")?,
+            release_a.clone(),
+            dependency_requirements(&name("a")?, &release_a)?,
+        );
+        let release_b = pick(&("b", "1.0.0"))?.1;
+        let mark_b = state.push(
+            name("b")?,
+            release_b,
+            vec![
+                (name("a")?, ask("^2", by("b", "1.0.0")?)?),
+                (name("ghost-2")?, ask("*", by("b", "1.0.0")?)?),
+            ],
+        );
+        state.undo(mark_b);
+        state.undo(mark_a);
+        assert!(state.chosen.is_empty());
+        assert_eq!(state.requirements_by_package, initial);
+        Ok(())
     }
 }

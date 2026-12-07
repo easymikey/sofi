@@ -2,9 +2,10 @@
 use toml_edit::{Array, Item, TableLike, Value, value};
 
 use super::{
-    DEPENDENCIES, Error, REGISTRY, RegistryUrl, SettingsTable, is_npm_scope, registry_table,
-    registry_tables, write_registry_url,
+    DEPENDENCIES, Error, REGISTRY, RegistryUrl, SettingsTable, registry_table, registry_tables,
+    write_registry_url,
 };
+use crate::package_name::NpmScope;
 
 pub(super) fn set_scope(
     SettingsTable { table: settings, path }: SettingsTable<'_>,
@@ -12,9 +13,8 @@ pub(super) fn set_scope(
     url: &RegistryUrl,
     no_strict_ssl: bool,
 ) -> Result<(), Error> {
-    if !is_npm_scope(scope) {
-        return Err(Error::InvalidNpmScope);
-    }
+    let scope = scope.parse::<NpmScope>().map_err(|_| Error::InvalidNpmScope)?;
+    let scope = scope.as_str();
     if let Some(dependencies) = settings.get_mut(DEPENDENCIES).and_then(Item::as_table_like_mut) {
         dependencies
             .iter_mut()
