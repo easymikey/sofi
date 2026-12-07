@@ -1,36 +1,17 @@
-//! What a `sofi gen` run tells its user, as lines: errors in, text or JSON
-//! lines out. Pure: `main.rs` prints them.
+//! Error rendering for `sofi gen` pre-plan job problems.
+use sofi_core::report::{ExitStatus, Report};
+
 use crate::render::{Format, render};
 
-/// The lines for stdout and for stderr. Reports combine: `Default` is empty
-/// and `FromIterator` concatenates.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Report {
-    /// Lines for stdout.
-    pub stdout: Vec<String>,
-    /// Lines for stderr.
-    pub stderr: Vec<String>,
-}
-
-impl FromIterator<Report> for Report {
-    fn from_iter<I: IntoIterator<Item = Self>>(iter: I) -> Self {
-        let (out, err): (Vec<_>, Vec<_>) =
-            iter.into_iter().map(|report| (report.stdout, report.stderr)).unzip();
-        Self {
-            stdout: out.into_iter().flatten().collect(),
-            stderr: err.into_iter().flatten().collect(),
-        }
-    }
-}
-
-/// The lines of each of `errors`, as [`render`] gives them.
+/// Renders `errors` onto stderr in `format` with [`ExitStatus::Error`].
 pub(crate) fn render_errors(
     errors: impl IntoIterator<Item = impl miette::Diagnostic>,
     format: Format,
 ) -> Report {
     Report {
-        stdout: Vec::new(),
         stderr: errors.into_iter().flat_map(|error| render(&error, format)).collect(),
+        status: ExitStatus::Error,
+        ..Report::default()
     }
 }
 

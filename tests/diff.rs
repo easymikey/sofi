@@ -51,4 +51,32 @@ mod tests {
         assert_eq!(whats(&default, &named), ["default slot removed", "slot `x` added"]);
         assert_eq!(whats(&named, &default), ["slot `x` removed", "default slot added"]);
     }
+
+    #[rstest::rstest]
+    #[case::privacy_toggle(
+        r#"{"modules":[{"path":"x.js","declarations":[{"name":"X","customElement":true,"tagName":"x-a","members":[{"kind":"field","name":"callbacks","privacy":"protected","type":{"text":"string"}}]}]}]}"#,
+        r#"{"modules":[{"path":"x.js","declarations":[{"name":"X","customElement":true,"tagName":"x-a","members":[{"kind":"field","name":"callbacks","privacy":"private","type":{"text":"string"}}]}]}]}"#,
+        &[],
+    )]
+    #[case::nullish_property_and_readonly(
+        r#"{"modules":[{"path":"x.js","declarations":[{"name":"X","customElement":true,"tagName":"x-a","members":[{"kind":"field","name":"callbacks","type":{"text":"string"}}]}]}]}"#,
+        r#"{"modules":[{"path":"x.js","declarations":[{"name":"X","customElement":true,"tagName":"x-a","members":[{"kind":"field","name":"callbacks","readonly":true,"type":{"text":"string | null"}}]}]}]}"#,
+        &[
+            "property `callbacks` setter removed",
+            "property `callbacks` getter return became optional",
+        ],
+    )]
+    fn property_and_privacy_diff_cases(
+        #[case] old_json: &str,
+        #[case] new_json: &str,
+        #[case] expected: &[&str],
+    ) {
+        let build = |json: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("custom-elements.json");
+            std::fs::write(&path, json).unwrap();
+            sofi::html::Elements::new(path).generate().unwrap()
+        };
+        assert_eq!(whats(&build(old_json), &build(new_json)), expected);
+    }
 }

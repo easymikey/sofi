@@ -3,18 +3,20 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use swc_common::Spanned;
 use swc_ecma_ast::{
     Decl, ExportSpecifier, Expr, ImportDecl, ImportSpecifier, Lit, ModuleDecl, ModuleItem,
     NamedExport, Stmt, TsEntityName, TsEnumDecl, TsEnumMember, TsEnumMemberId, TsImportType,
-    TsInterfaceDecl, TsType, TsTypeAliasDecl, TsTypeParamDecl,
+    TsInterfaceDecl, TsType, TsTypeAliasDecl, TsTypeLit, TsTypeParamDecl,
 };
 
 use crate::{
     manifest::cem::{Declaration, Manifest, Reference},
-    model::{self, JsonShape, Nullish, NullishExpansion, UnionMember, ValueKind, ValueType},
+    model::{
+        self, ExpansionLattice, JsonShape, Nullish, TypeAnalysis, UnionMember, ValueKind, ValueType,
+    },
 };
 
 /// The `.d.ts` files of one package, parsed and linked; every lookup is a
@@ -51,7 +53,7 @@ pub(crate) enum Namespace {
 pub(crate) struct Chain<'a> {
     pub(crate) file: &'a Path,
     pub(crate) name: &'a str,
-    pub(crate) arguments: &'a [String],
+    pub(crate) arguments: &'a [Argument],
     pub(crate) parent: Option<&'a Chain<'a>>,
     pub(crate) namespace: Namespace,
 }
@@ -128,11 +130,11 @@ pub(crate) struct UncachedPackage {
 
 #[derive(Debug)]
 enum Definition {
-    /// Alias or interface body: its type parameters and the aliased type
-    /// text.
+    /// Alias or interface body: its type parameters, AST body, and shared file source.
     Alias {
         params: Vec<Param>,
-        text: String,
+        body: Arc<TsType>,
+        source: Arc<str>,
     },
     Enum(Vec<UnionMember>),
     /// An imported or exported name; no `from` means the same file.
@@ -142,28 +144,61 @@ enum Definition {
     },
 }
 
-/// A type parameter and the text of its default, if any.
+/// A type parameter and its default AST node, if any.
 #[derive(Debug)]
 struct Param {
     name: String,
-    default: Option<String>,
+    default: Option<Arc<TsType>>,
 }
 
-/// A type argument lowered where it was written, with its spelling for instance names.
-#[derive(Debug)]
+/// Precedence of a rendered type argument for minimal parenthesization during AST span substitution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TypePrecedence {
+    Atomic,
+    Union,
+    Intersection,
+    Low,
+}
+
+/// A type argument lowered where it was written with its canonical substituted text.
+#[derive(Debug, Clone)]
 pub(crate) struct Argument {
     pub(crate) text: String,
     pub(crate) ty: ValueType,
+    pub(crate) lattice: ExpansionLattice,
+    pub(crate) is_fn_type: bool,
+    pub(crate) is_never: bool,
+    pub(crate) prec: TypePrecedence,
 }
 
 /// A named type found in the package: its declared name and lowered type.
 pub(crate) type ResolvedType = (String, ValueType);
 
+/// Single-pass lookup outcome carrying both optional lowered type and expansion lattice.
+#[derive(Debug, Clone)]
+pub(crate) enum LookupOutcome {
+    Resolved { name: Option<String>, analysis: TypeAnalysis },
+    OpaqueOrCutoff,
+    Unresolved,
+}
+
+struct Alias<'a> {
+    params: &'a [Param],
+    body: &'a TsType,
+    source: &'a str,
+}
+
+struct BindCtx<'a> {
+    params: &'a [Param],
+    arguments: &'a [Argument],
+    source: &'a str,
+}
+
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Opaque,
     CutOff,
-    Alias(&'a [Param], &'a str),
+    Alias { params: &'a [Param], body: &'a TsType, source: &'a str },
     Enum(&'a [UnionMember]),
 }
 
@@ -230,56 +265,45 @@ impl Declarations {
         self.entry_fallbacks.get(&preferred).cloned().unwrap_or(preferred)
     }
 
-    /// Looks the name of `link` instantiated with its arguments (TS type
-    /// text) up in its file, following imports and re-exports.
+    /// Looks the name of `link` instantiated with its arguments up in its file,
+    /// returning both lowered value type and expansion lattice in a single pass.
+    pub(crate) fn lookup_analysis(
+        &self,
+        link: &Chain<'_>,
+        caller: &model::TypeLookup<'_>,
+    ) -> LookupOutcome {
+        lookup_with(self, link, &|instance, at| read_target(instance, at, caller))
+            .unwrap_or(LookupOutcome::Unresolved)
+    }
+
+    /// Looks up a public name before reading its underlying lexical binding, returning full analysis.
+    pub(crate) fn lookup_exported_analysis(
+        &self,
+        link: &Chain<'_>,
+        caller: &model::TypeLookup<'_>,
+    ) -> LookupOutcome {
+        self.lookup_analysis(&Chain { namespace: Namespace::Exported, ..*link }, caller)
+    }
+
+    /// Looks the name of `link` instantiated with its arguments up in its file,
+    /// following imports and re-exports.
+    #[cfg(test)]
     pub(crate) fn lookup(
         &self,
         link: &Chain<'_>,
         caller: &model::TypeLookup<'_>,
     ) -> Option<ResolvedType> {
-        lookup_with(self, link, &|instance, at| match instance {
-            Target::Alias(params, text) => alias_instance(params, text, at, caller),
-            Target::Enum(members) => enum_instance(members, at),
-            Target::Opaque | Target::CutOff => None,
-        })
-    }
-
-    /// Looks up a public name before reading its underlying lexical binding.
-    pub(crate) fn lookup_exported(
-        &self,
-        link: &Chain<'_>,
-        caller: &model::TypeLookup<'_>,
-    ) -> Option<ResolvedType> {
-        self.lookup(&Chain { namespace: Namespace::Exported, ..*link }, caller)
-    }
-
-    pub(crate) fn nullish_expansion(
-        &self,
-        link: &Chain<'_>,
-        arguments: &[NullishExpansion],
-    ) -> NullishExpansion {
-        let read =
-            |target: Target<'_>, at: &Chain<'_>| Some(alias_expansion(self, target, arguments, at));
-        lookup_with(self, link, &read).unwrap_or(NullishExpansion::Unresolved)
-    }
-
-    /// Classifies the lexical binding behind a public name.
-    pub(crate) fn nullish_expansion_exported(
-        &self,
-        link: &Chain<'_>,
-        arguments: &[NullishExpansion],
-    ) -> NullishExpansion {
-        self.nullish_expansion(&Chain { namespace: Namespace::Exported, ..*link }, arguments)
+        outcome_to_resolved(self.lookup_analysis(link, caller))
     }
 
     /// Looks `name` up in the package's own files when the file that names it
     /// does not import it (a `@fires` type is not in the `.d.ts`). A name
     /// two files declare is ambiguous and stays unresolved.
-    pub(crate) fn lookup_declared(
+    pub(crate) fn lookup_declared_analysis(
         &self,
         link: &Chain<'_>,
         caller: &model::TypeLookup<'_>,
-    ) -> Option<ResolvedType> {
+    ) -> LookupOutcome {
         let owners: Vec<_> = self
             .modules
             .iter()
@@ -287,8 +311,8 @@ impl Declarations {
             .take(2)
             .collect();
         match owners.as_slice() {
-            [(file, _)] => self.lookup(&Chain { file, ..*link }, caller),
-            _ => None,
+            [(file, _)] => self.lookup_analysis(&Chain { file, ..*link }, caller),
+            _ => LookupOutcome::Unresolved,
         }
     }
 
@@ -365,12 +389,12 @@ impl Declarations {
 fn lookup_with<T>(
     declarations: &Declarations,
     link: &Chain<'_>,
-    read: &impl Fn(Target<'_>, &Chain<'_>) -> Option<T>,
+    read: &impl Fn(Target<'_>, &Chain<'_>) -> T,
 ) -> Option<T> {
     if declarations.too_deep(link.file, link.parent)
         || Chain::contains(link.parent, link.file, link.name, link.namespace)
     {
-        return read(Target::CutOff, link);
+        return Some(read(Target::CutOff, link));
     }
     let module = declarations.modules.get(link.file)?;
     let targets = &module.resolved;
@@ -386,8 +410,10 @@ fn lookup_with<T>(
         Namespace::Exported => &module.exports,
     };
     match names.get(link.name) {
-        Some(Definition::Alias { params, text }) => read(Target::Alias(params, text), link),
-        Some(Definition::Enum(members)) => read(Target::Enum(members), link),
+        Some(Definition::Alias { params, body, source }) => {
+            Some(read(Target::Alias { params, body, source }, link))
+        }
+        Some(Definition::Enum(members)) => Some(read(Target::Enum(members), link)),
         Some(Definition::Import { from: Some(from), name }) => {
             follow(targets.get(from)?, name, Namespace::Exported)
         }
@@ -400,7 +426,7 @@ fn lookup_with<T>(
             follow(link.file, link.name, Namespace::Lexical)
         }
         None if link.namespace == Namespace::Lexical && module.declared.contains(link.name) => {
-            read(Target::Opaque, link)
+            Some(read(Target::Opaque, link))
         }
         None if link.namespace == Namespace::Lexical && link.parent.is_none() => {
             follow(link.file, link.name, Namespace::Exported)
@@ -415,11 +441,7 @@ fn lookup_with<T>(
 
 /// Declaration existence with the same namespace and package guards as lookup.
 fn declaration_exists(declarations: &Declarations, link: &Chain<'_>) -> bool {
-    lookup_with(declarations, link, &|target, _| match target {
-        Target::CutOff => None,
-        Target::Opaque | Target::Alias(_, _) | Target::Enum(_) => Some(()),
-    })
-    .is_some()
+    lookup_with(declarations, link, &|target, _| !matches!(target, Target::CutOff)).unwrap_or(false)
 }
 
 /// Whether `dir` is a package directory of `cache`: `<algorithm>/<hex>` in it.
@@ -427,76 +449,98 @@ fn is_package_dir(dir: &Path, cache: &Path) -> bool {
     dir.parent().and_then(Path::parent) == Some(cache)
 }
 
-fn alias_expansion(
-    declarations: &Declarations,
-    target: Target<'_>,
-    arguments: &[NullishExpansion],
+fn read_target(
+    instance: Target<'_>,
     at: &Chain<'_>,
-) -> NullishExpansion {
-    let (params, text) = match target {
-        Target::Alias(params, text) => (params, text),
-        Target::Enum(_) => return NullishExpansion::Concrete,
-        Target::Opaque | Target::CutOff => return NullishExpansion::Other,
-    };
-    if arguments.len() > params.len() {
-        return NullishExpansion::Other;
+    caller: &model::TypeLookup<'_>,
+) -> LookupOutcome {
+    match instance {
+        Target::Alias { params, body, source } => {
+            alias_analysis(&Alias { params, body, source }, at, caller)
+        }
+        Target::Enum(members) => enum_analysis(members, at),
+        Target::Opaque | Target::CutOff => LookupOutcome::OpaqueOrCutoff,
     }
-    let scope = model::TypeLookup::in_lookup(declarations, at.file, at);
-    let bindings =
-        params.iter().enumerate().try_fold(BTreeMap::new(), |mut bindings, (i, param)| {
-            let classify =
-                |default: &str| model::nullish_expansion(default, Some(&scope), &bindings);
-            let value =
-                arguments.get(i).copied().or_else(|| param.default.as_deref().map(classify))?;
-            bindings.entry(param.name.as_str()).or_insert(value);
-            Some(bindings)
-        });
-    bindings
-        .map(|bindings| model::nullish_expansion(text, Some(&scope), &bindings))
-        .unwrap_or(NullishExpansion::Other)
 }
 
-fn alias_instance(
-    params: &[Param],
-    text: &str,
+#[cfg(test)]
+fn outcome_to_resolved(outcome: LookupOutcome) -> Option<ResolvedType> {
+    let LookupOutcome::Resolved { name: Some(name), analysis } = outcome else {
+        return None;
+    };
+    (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither)
+        .then_some((name, analysis.ty))
+}
+
+fn with_object_name(kind: ValueKind, name: &str) -> ValueKind {
+    match kind {
+        ValueKind::Json(JsonShape::Object { name: None, fields, dropped }) => {
+            ValueKind::Json(JsonShape::Object { name: Some(name.to_owned()), fields, dropped })
+        }
+        other @ (ValueKind::String
+        | ValueKind::Number
+        | ValueKind::Boolean
+        | ValueKind::Union(_)
+        | ValueKind::Alias { .. }
+        | ValueKind::Json(_)
+        | ValueKind::JsOnly(_)
+        | ValueKind::Unknown(_)) => other,
+    }
+}
+
+fn alias_analysis(
+    alias: &Alias<'_>,
     link: &Chain<'_>,
     caller: &model::TypeLookup<'_>,
-) -> Option<ResolvedType> {
-    if link.arguments.len() > params.len() {
-        return None;
+) -> LookupOutcome {
+    if link.arguments.len() > alias.params.len() {
+        return LookupOutcome::OpaqueOrCutoff;
     }
     let scope = caller.definition_scope(link);
-    let scope = params.iter().enumerate().try_fold(scope, |scope, (i, param)| {
-        let argument = link
-            .arguments
-            .get(i)
-            .map(|actual| caller.argument(actual))
-            .or_else(|| param.default.as_deref().map(|default| scope.argument(default)))?;
-        Some(scope.with_argument(&param.name, argument))
-    })?;
-    let name = instance_name(link.name, link.arguments, caller);
-    let ty = model::parse_in(text, Some(&scope));
-    let kind = if let ValueKind::Json(JsonShape::Object { name: object, fields, dropped }) = ty.kind
-    {
-        ValueKind::Json(JsonShape::Object {
-            name: object.or_else(|| Some(name.clone())),
-            fields,
-            dropped,
-        })
-    } else {
-        ty.kind
+    let name = instance_name(link.name, link.arguments);
+    let ctx = BindCtx { params: alias.params, arguments: link.arguments, source: alias.source };
+    bind_params(&ctx, 0, &scope, &|bound_scope| {
+        let analysis = model::analyze_ast(alias.body, alias.source, Some(bound_scope));
+        let kind = with_object_name(analysis.ty.kind, &name);
+        let ty = ValueType { kind, ..analysis.ty };
+        let resolved_name =
+            (!ty.kind.is_unknown() || ty.nullish != Nullish::Neither).then(|| name.clone());
+        LookupOutcome::Resolved { name: resolved_name, analysis: TypeAnalysis { ty, ..analysis } }
+    })
+    .unwrap_or(LookupOutcome::OpaqueOrCutoff)
+}
+
+fn bind_params<R>(
+    ctx: &BindCtx<'_>,
+    index: usize,
+    scope: &model::TypeLookup<'_>,
+    finish: &impl Fn(&model::TypeLookup<'_>) -> R,
+) -> Option<R> {
+    let Some(param) = ctx.params.get(index) else {
+        return Some(finish(scope));
     };
-    let ty = ValueType { kind, ..ty };
-    (!ty.kind.is_unknown() || ty.nullish != Nullish::Neither).then_some((name, ty))
+    let argument = ctx.arguments.get(index).cloned().or_else(|| {
+        param.default.as_deref().map(|default| scope.argument_ast(default, ctx.source))
+    })?;
+    let frame = model::Frame { name: &param.name, argument, parent: scope.frame() };
+    let next = scope.with_frame(&frame);
+    bind_params(ctx, index + 1, &next, finish)
 }
 
 /// The enum of `members` named as `link` names it, as a required union; an
 /// enum takes no type arguments.
-fn enum_instance(members: &[UnionMember], link: &Chain<'_>) -> Option<ResolvedType> {
-    link.arguments.is_empty().then(|| {
-        let ty = ValueKind::Union(members.to_vec());
-        (link.name.to_owned(), ValueType { kind: ty, nullish: Nullish::Neither })
-    })
+fn enum_analysis(members: &[UnionMember], link: &Chain<'_>) -> LookupOutcome {
+    let ty = ValueType { kind: ValueKind::Union(members.to_vec()), nullish: Nullish::Neither };
+    let name = link.arguments.is_empty().then(|| link.name.to_owned());
+    LookupOutcome::Resolved {
+        name,
+        analysis: TypeAnalysis {
+            ty,
+            lattice: ExpansionLattice::CONCRETE,
+            is_fn_type: false,
+            is_never: false,
+        },
+    }
 }
 
 /// How many dependency packages one lookup chain may pass through, so a chain of re-exports ends.
@@ -512,8 +556,9 @@ pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -
     let Some((parsed, _)) = model::parse_module(source, true) else {
         return DeclarationFile::default();
     };
+    let shared_source: Arc<str> = Arc::from(source);
     let entries: Vec<(String, Definition)> =
-        parsed.body.iter().flat_map(|item| item_definitions(item, source)).collect();
+        parsed.body.iter().flat_map(|item| item_definitions(item, &shared_source)).collect();
     let declared = parsed.body.iter().filter_map(item_decl).filter_map(declared_name);
     let stars: Vec<String> = parsed
         .body
@@ -571,7 +616,7 @@ pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -
 
 /// The lexical names `item` defines: what it imports by name, or the
 /// alias, interface or enum it declares.
-fn item_definitions(item: &ModuleItem, source: &str) -> Vec<(String, Definition)> {
+fn item_definitions(item: &ModuleItem, source: &Arc<str>) -> Vec<(String, Definition)> {
     match item {
         ModuleItem::ModuleDecl(ModuleDecl::ExportNamed(_) | ModuleDecl::ExportAll(_)) => Vec::new(),
         ModuleItem::ModuleDecl(ModuleDecl::Import(import)) => import
@@ -635,7 +680,7 @@ fn import_definition(
 
 /// The alias, interface or enum `declaration` defines, if it is one sofi
 /// models.
-fn decl_definition(declaration: &Decl, source: &str) -> Option<(String, Definition)> {
+fn decl_definition(declaration: &Decl, source: &Arc<str>) -> Option<(String, Definition)> {
     match declaration {
         Decl::TsTypeAlias(alias) => alias_definition(alias, source),
         Decl::TsEnum(declaration) => enum_definition(declaration),
@@ -664,14 +709,15 @@ fn declared_name(declaration: &Decl) -> Option<String> {
     }
 }
 
-fn alias_definition(alias: &TsTypeAliasDecl, source: &str) -> Option<(String, Definition)> {
-    let params = params(alias.type_params.as_deref(), source);
+fn alias_definition(alias: &TsTypeAliasDecl, source: &Arc<str>) -> Option<(String, Definition)> {
+    let params = params(alias.type_params.as_deref());
     let definition = if let TsType::TsImportType(import) = &*alias.type_ann {
         import_alias(import, &params)?
     } else {
         Definition::Alias {
             params,
-            text: model::text_of(&alias.type_ann.span(), source).to_owned(),
+            body: Arc::new((*alias.type_ann).clone()),
+            source: Arc::clone(source),
         }
     };
     Some((alias.id.sym.to_string(), definition))
@@ -689,42 +735,41 @@ fn import_alias(import: &TsImportType, params: &[Param]) -> Option<Definition> {
     })
 }
 
-/// An interface without `extends`, as the text of its body, which reads as
-/// an object type.
+/// An interface without `extends`, stored directly as its `TsTypeLit` AST body.
 fn interface_definition(
     declaration: &TsInterfaceDecl,
-    source: &str,
+    source: &Arc<str>,
 ) -> Option<(String, Definition)> {
     declaration.extends.is_empty().then(|| {
+        let body = TsType::TsTypeLit(TsTypeLit {
+            span: declaration.body.span,
+            members: declaration.body.body.clone(),
+        });
         (
             declaration.id.sym.to_string(),
             Definition::Alias {
-                params: params(declaration.type_params.as_deref(), source),
-                text: model::text_of(&declaration.body.span, source).to_owned(),
+                params: params(declaration.type_params.as_deref()),
+                body: Arc::new(body),
+                source: Arc::clone(source),
             },
         )
     })
 }
 
-fn params(declaration: Option<&TsTypeParamDecl>, source: &str) -> Vec<Param> {
+fn params(declaration: Option<&TsTypeParamDecl>) -> Vec<Param> {
     declaration
         .iter()
         .flat_map(|declaration| &declaration.params)
         .map(|param| Param {
             name: param.name.sym.to_string(),
-            default: param
-                .default
-                .as_ref()
-                .map(|default| model::text_of(&default.span(), source).to_owned()),
+            default: param.default.as_ref().map(|default| Arc::new((**default).clone())),
         })
         .collect()
 }
 
 /// `Box` with `number` → `BoxNumber`: the name of one instantiation.
-fn instance_name(name: &str, arguments: &[String], caller: &model::TypeLookup<'_>) -> String {
-    let spellings: Vec<_> = arguments.iter().map(|argument| caller.spelling(argument)).collect();
-    let words =
-        spellings.iter().flat_map(|argument| argument.split(|c: char| !c.is_alphanumeric()));
+fn instance_name(name: &str, arguments: &[Argument]) -> String {
+    let words = arguments.iter().flat_map(|arg| arg.text.split(|c: char| !c.is_alphanumeric()));
     let capitalised = words.map(|word| {
         word.chars()
             .next()
@@ -1023,8 +1068,8 @@ mod tests {
         let local = Path::new("local.d.ts");
         assert!(lookup(&declarations, local, "LocalOpaque").is_none());
         assert!(declarations.declares(local, "LocalOpaque", None));
-        assert!(
-            declarations.nullish_expansion(
+        assert!(matches!(
+            declarations.lookup_analysis(
                 &Chain {
                     file: local,
                     name: "LocalOpaque",
@@ -1032,8 +1077,9 @@ mod tests {
                     parent: None,
                     namespace: Namespace::Lexical,
                 },
-                &[],
-            ) == NullishExpansion::Other
-        );
+                &model::TypeLookup::new(&declarations, local, &[]),
+            ),
+            LookupOutcome::OpaqueOrCutoff
+        ));
     }
 }

@@ -459,10 +459,10 @@ mod tests {
         );
 
         let report = round_report(round).ok_or("asked or failed")?;
-        let (new_build_script, _) =
-            report.files.get(Path::new("sofi.toml")).ok_or("no config written")?;
+        let new_build_script =
+            report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no config written")?;
         assert!(
-            String::from_utf8(new_build_script.clone())?
+            String::from_utf8(new_build_script.to_vec())?
                 .contains(r#"lit = { version = "^3", backend = "maud", output = "src/ui.rs" }"#)
         );
         Ok(())

@@ -147,7 +147,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report = round_report(run(pins(format), &found(config), Verbosity::Normal));
         let report = report.ok_or("not done")?;
         assert_eq!(
-            (report.lines, report.files.is_empty(), report.status),
+            (report.lines, report.effects.is_empty(), report.status),
             (lines.iter().map(ToString::to_string).collect(), true, ExitStatus::Success)
         );
         Ok(())

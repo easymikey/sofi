@@ -218,10 +218,19 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     use core::str::from_utf8;
 
     fn report_snapshot(report: &Report) -> String {
+        use crate::report::FileOp;
         let files = report
-            .files
+            .effects
+            .ops()
             .iter()
-            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .filter_map(|(path, op)| match op {
+                FileOp::Write { bytes, policy } => Some(format!(
+                    "{path:?} {:?}\n{}",
+                    policy.mode(),
+                    from_utf8(bytes).unwrap_or_default()
+                )),
+                FileOp::Remove { .. } => None,
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
@@ -288,7 +297,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report = report(prune(format, dry_run), &needed)?;
 
         assert_eq!(report.lines, [line]);
-        assert!(report.files.is_empty());
+        assert!(report.effects.is_empty());
         assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }

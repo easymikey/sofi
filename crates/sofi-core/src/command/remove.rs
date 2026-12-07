@@ -332,10 +332,19 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     use core::str::from_utf8;
 
     fn report_snapshot(report: &Report) -> String {
+        use crate::report::FileOp;
         let files = report
-            .files
+            .effects
+            .ops()
             .iter()
-            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .filter_map(|(path, op)| match op {
+                FileOp::Write { bytes, policy } => Some(format!(
+                    "{path:?} {:?}\n{}",
+                    policy.mode(),
+                    from_utf8(bytes).unwrap_or_default()
+                )),
+                FileOp::Remove { .. } => None,
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
@@ -405,7 +414,8 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report =
             removal_report(command, &responses(&config, Some(registry))?).ok_or("not done")?;
 
-        let (written, _) = report.files.get(Path::new("sofi.toml")).ok_or("no config edit")?;
+        let written =
+            report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no config edit")?;
         let expected = config.replace("kit = { version = \"^1\", output = \"kit.rs\" }\n", "");
         assert_eq!(from_utf8(written)?, expected);
         assert_eq!(report.lines, [r#"{"kind":"unused_output","path":"kit.rs"}"#]);

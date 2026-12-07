@@ -4,7 +4,10 @@
 mod libraries;
 pub(crate) mod work;
 
-use alloc::{collections::BTreeMap, sync::Arc};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use std::path::{Path, PathBuf};
 
 pub(crate) use libraries::Error;
@@ -14,7 +17,7 @@ use crate::{
     codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
     command::Command,
     plan::{Plan, Project, answer::Generated},
-    report::{ExitStatus, Format, Report},
+    report::{EffectConflict, EffectPlan, ExitStatus, Format, Report},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
@@ -140,29 +143,22 @@ fn generation_report(generated: Generated<GenerationPlan>) -> Report {
     let (GenerationPlan { run, .. }, response) = generated.into_parts();
     match response {
         Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
-        Ok(CodegenResponse { jobs, custom_data_files }) => {
-            let custom_data_report = match custom_data_files {
-                Ok(files) => Report {
-                    files: files
-                        .into_iter()
-                        .map(|(path, text)| (path, (text.into_bytes(), None)))
-                        .collect(),
-                    ..Report::default()
-                },
-                Err(errors) => error_report(errors),
-            };
-            let job_reports = jobs.into_iter().map(|job| match job {
-                Ok(changes) => run.report(&changes),
-                Err(errors) => error_report(errors),
-            });
-            job_reports.chain([custom_data_report]).fold(Report::default(), merge_reports)
-        }
+        Ok(response) => run.report_response(response),
     }
 }
 
 /// A part that failed, for the shell to say why.
 fn error_report(errors: Arc<Errors>) -> Report {
     Report { errors: vec![errors], status: ExitStatus::Error, ..Report::default() }
+}
+
+/// Report of `--vscode-data` / `--css-data` outputs, each guarded at its own parent directory.
+fn custom_data_report(files: Vec<(PathBuf, String)>) -> Report {
+    let effects = files.into_iter().fold(EffectPlan::new(), |plan, (path, text)| {
+        let guard_root = path.parent().map(Path::to_path_buf);
+        plan.with_generated_write(path, text.into_bytes(), guard_root)
+    });
+    Report { effects, ..Report::default() }
 }
 
 /// Keep the accumulated buffer while moving the next job's entries into it.
@@ -172,19 +168,60 @@ fn joined<T>(mut accumulated: Vec<T>, next: Vec<T>) -> Vec<T> {
     accumulated
 }
 
-/// Both reports in one: the second after the first, the status the worse.
-fn merge_reports(first: Report, second: Report) -> Report {
-    Report {
-        files: first.files.into_iter().chain(second.files).collect(),
-        project_edits: Vec::new(),
-        generated_under: joined(first.generated_under, second.generated_under),
-        removed: joined(first.removed, second.removed),
+fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
+    match format {
+        Format::Text => conflict.to_string(),
+        Format::Json => serde_json::json!({
+            "kind": "error",
+            "severity": "error",
+            "message": conflict.to_string(),
+            "causes": [],
+            "labels": [],
+            "related": [],
+        })
+        .to_string(),
+    }
+}
+
+/// Both reports in one, accumulating path collisions across all steps.
+fn merge_report_pair(
+    (first, prior_conflicts): (Report, BTreeSet<PathBuf>),
+    second: Report,
+    format: Format,
+) -> (Report, BTreeSet<PathBuf>) {
+    let (effects, conflicts) = first.effects.merge(second.effects);
+    let newly_conflicted = conflicts.iter().map(|conflict| conflict.path.clone());
+    let all_conflicts: BTreeSet<PathBuf> =
+        prior_conflicts.into_iter().chain(newly_conflicted).collect();
+    let safe_effects: EffectPlan =
+        effects.into_ops().into_iter().filter(|(path, _)| !all_conflicts.contains(path)).collect();
+    let conflict_lines = conflicts.iter().map(|conflict| conflict_line(conflict, format));
+    let conflict_status =
+        if conflicts.is_empty() { ExitStatus::Success } else { ExitStatus::Error };
+    let report = Report {
+        effects: safe_effects,
         lines: joined(first.lines, second.lines),
-        stderr: joined(first.stderr, second.stderr),
+        stderr: joined(first.stderr, second.stderr).into_iter().chain(conflict_lines).collect(),
         errors: joined(first.errors, second.errors),
         warnings: joined(first.warnings, second.warnings),
-        status: first.status.max(second.status),
-    }
+        status: first.status.max(second.status).max(conflict_status),
+    };
+    (report, all_conflicts)
+}
+
+/// Both reports in one: the second after the first, the status the worse.
+#[cfg(test)]
+fn merge_reports(first: Report, second: Report) -> Report {
+    merge_report_pair((first, BTreeSet::new()), second, Format::Text).0
+}
+
+fn changes_effects(changes: &CodegenChanges) -> EffectPlan {
+    let after_writes = changes.write.iter().fold(EffectPlan::new(), |plan, (path, (_, new))| {
+        plan.with_generated_write(path.clone(), new.as_bytes().to_vec(), Some(changes.root.clone()))
+    });
+    changes.remove.keys().fold(after_writes, |plan, path| {
+        plan.with_generated_remove(path.clone(), changes.root.clone())
+    })
 }
 
 impl RunOptions {
@@ -207,20 +244,31 @@ impl RunOptions {
             Format::Json => (table.into_iter().chain(messages).collect(), Vec::new()),
             Format::Text => (table, messages),
         };
-        Report {
-            files: changes
-                .write
-                .iter()
-                .filter(|_| !self.check)
-                .map(|(path, (_, new))| (path.clone(), (new.clone().into_bytes(), None)))
-                .collect(),
-            generated_under: vec![changes.root.clone()],
-            removed: changes.remove.keys().filter(|_| !self.check).cloned().collect(),
-            lines,
-            stderr,
-            status,
-            ..Report::default()
-        }
+        let effects = match (self.check,) {
+            (true,) => EffectPlan::new(),
+            (false,) => changes_effects(changes),
+        };
+        Report { effects, lines, stderr, status, ..Report::default() }
+    }
+
+    /// Combines every job and custom data result of a [`CodegenResponse`] into
+    /// one [`Report`], preserving disjoint policies and flagging collisions.
+    pub fn report_response(self, response: CodegenResponse) -> Report {
+        let CodegenResponse { jobs, custom_data_files } = response;
+        let custom_data_report = match custom_data_files {
+            Ok(files) => custom_data_report(files),
+            Err(errors) => error_report(errors),
+        };
+        let job_reports = jobs.into_iter().map(|job| match job {
+            Ok(changes) => self.report(&changes),
+            Err(errors) => error_report(errors),
+        });
+        let format = self.format;
+        let init = (Report::default(), BTreeSet::new());
+        job_reports
+            .chain([custom_data_report])
+            .fold(init, |acc, next| merge_report_pair(acc, next, format))
+            .0
     }
 }
 
@@ -345,8 +393,76 @@ mod tests {
         );
 
         assert_eq!(report.errors.len(), 1);
-        assert_eq!(report.files.len(), 1);
+        assert_eq!(report.effects.len(), 1);
         assert_eq!(report.status, ExitStatus::Error);
+    }
+
+    #[test]
+    fn root_empty_output_and_parent_custom_data_keep_independent_guard_roots() {
+        use crate::report::{FileOp, FileRole, WritePolicy};
+
+        let response = CodegenResponse {
+            jobs: vec![Ok(CodegenChanges {
+                root: PathBuf::new(),
+                write: [("ui.rs".into(), (None, "pub fn ui() {}\n".into()))].into(),
+                ..CodegenChanges::default()
+            })],
+            custom_data_files: Ok(vec![("../editor.json".into(), "{}\n".into())]),
+        };
+        let report = RUN.report_response(response);
+
+        assert_eq!(report.status, ExitStatus::Success);
+        assert_eq!(
+            report.effects.get(Path::new("ui.rs")),
+            Some(&FileOp::Write {
+                bytes: b"pub fn ui() {}\n".to_vec(),
+                policy: WritePolicy::generated(Some(PathBuf::new()), None, FileRole::Ordinary),
+            })
+        );
+        assert_eq!(
+            report.effects.get(Path::new("../editor.json")),
+            Some(&FileOp::Write {
+                bytes: b"{}\n".to_vec(),
+                policy: WritePolicy::generated(Some("..".into()), None, FileRole::Ordinary),
+            })
+        );
+    }
+
+    #[test]
+    fn merge_reports_preserves_project_cas_and_rejects_path_collisions() {
+        use crate::report::{Expected, FileOp, WritePolicy};
+
+        let project_report = Report::config_edit("sofi.toml".into(), "[pins]\n".into());
+        let first_gen = RUN.report(&CodegenChanges {
+            root: "out".into(),
+            write: [
+                ("out/a.rs".into(), (None, "first\n".into())),
+                ("out/keep.rs".into(), (None, "keep\n".into())),
+            ]
+            .into(),
+            ..CodegenChanges::default()
+        });
+        let colliding_gen = RUN.report(&CodegenChanges {
+            root: "out".into(),
+            write: [("out/a.rs".into(), (None, "second\n".into()))].into(),
+            ..CodegenChanges::default()
+        });
+
+        let merged = [project_report, first_gen, colliding_gen]
+            .into_iter()
+            .fold(Report::default(), merge_reports);
+
+        assert_eq!(merged.status, ExitStatus::Error);
+        assert_eq!(merged.stderr, ["conflicting file effect at out/a.rs"]);
+        assert_eq!(
+            merged.effects.get(Path::new("sofi.toml")),
+            Some(&FileOp::Write {
+                bytes: b"[pins]\n".to_vec(),
+                policy: WritePolicy::project_cas(Expected::OriginalRead, 0),
+            })
+        );
+        assert_eq!(merged.effects.written_bytes(Path::new("out/keep.rs")), Some(&b"keep\n"[..]));
+        assert_eq!(merged.effects.get(Path::new("out/a.rs")), None);
     }
 
     #[test]

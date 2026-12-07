@@ -22,7 +22,7 @@ use crate::{
     },
     range::{ParseError, Range},
     registry_url::RegistryUrl,
-    report::{Expected, Format, IntoReport, Report},
+    report::{EffectPlan, Expected, Format, IntoReport, Report, WritePolicy},
     resolve::{self, PreferredVersions, Requester, Requirement, Requirements},
 };
 
@@ -730,6 +730,17 @@ struct AddReport {
     notes: Vec<String>,
 }
 
+fn with_optional_cas(
+    effects: EffectPlan,
+    file: Option<FileWrite>,
+    expected: Expected,
+) -> EffectPlan {
+    let Some((path, (bytes, _))) = file else {
+        return effects;
+    };
+    effects.with_write(path, bytes, WritePolicy::project_cas(expected, 1))
+}
+
 impl IntoReport for AddReport {
     fn report(self, format: Format) -> Report {
         let Self { config: (path, text), npmrc, build_script, progress, changes, notes } = self;
@@ -752,19 +763,11 @@ impl IntoReport for AddReport {
                 progress.into_iter().chain(notes).collect(),
             ),
         };
-        let report = Report::config_edit(path, text);
-        Report {
-            project_edits: report
-                .project_edits
-                .into_iter()
-                .chain(npmrc.iter().map(|(rc, _)| (rc.clone(), Expected::OriginalRead)))
-                .chain(build_script.iter().map(|(script, _)| (script.clone(), Expected::Missing)))
-                .collect(),
-            files: report.files.into_iter().chain(npmrc).chain(build_script).collect(),
-            lines,
-            stderr,
-            ..report
-        }
+        let effects =
+            EffectPlan::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
+        let effects = with_optional_cas(effects, npmrc, Expected::OriginalRead);
+        let effects = with_optional_cas(effects, build_script, Expected::Missing);
+        Report { effects, lines, stderr, ..Report::default() }
     }
 }
 
@@ -892,10 +895,19 @@ mod tests {
     use core::str::from_utf8;
 
     fn report_snapshot(report: &Report) -> String {
+        use crate::report::FileOp;
         let files = report
-            .files
+            .effects
+            .ops()
             .iter()
-            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .filter_map(|(path, op)| match op {
+                FileOp::Write { bytes, policy } => Some(format!(
+                    "{path:?} {:?}\n{}",
+                    policy.mode(),
+                    from_utf8(bytes).unwrap_or_default()
+                )),
+                FileOp::Remove { .. } => None,
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)

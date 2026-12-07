@@ -377,14 +377,6 @@ fn download_tarball(
     .map_err(|error| no_answer(name, registry, kind_of(&error)))
 }
 
-/// Writes `bytes` to `path` through a temporary file beside it and a rename,
-/// so an interrupted write leaves the old file whole; its permissions stay.
-pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    // A symlinked file keeps its link: the file it points at is replaced.
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    sofi::__private::replace_file(&target, bytes)
-}
-
 /// Missing means an unoccupied name, not a dangling symbolic link.
 pub(crate) fn check_project_edit(
     path: &Path,
@@ -1024,7 +1016,10 @@ strict-ssl = false"#,
         let path = dir.path().join(".npmrc");
         std::fs::write(&path, "//h/:_authToken=secret\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        replace(&path, b"registry=https://h/\n").unwrap();
+        assert_eq!(
+            replace_project_file(&read_file(&path).unwrap(), b"registry=https://h/\n"),
+            Ok(true)
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "registry=https://h/\n");
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -1038,7 +1033,7 @@ strict-ssl = false"#,
         std::fs::write(&real, "old").unwrap();
         std::fs::write(dir.path().join("real.toml.tmp"), "mine").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        replace(&link, b"new").unwrap();
+        assert_eq!(replace_project_file(&read_file(&link).unwrap(), b"new"), Ok(true));
         assert_eq!(
             (
                 std::fs::read_to_string(&real).unwrap(),

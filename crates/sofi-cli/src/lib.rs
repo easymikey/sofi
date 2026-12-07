@@ -26,7 +26,7 @@ use sofi_core::{
     event::{Event, Verbosity},
     execute,
     file::{self, Cause, Dir},
-    report::{ExitStatus, Format, Report},
+    report::{EffectPlan, ExitStatus, Expected, FileOp, FileRole, Format, Report, WritePolicy},
 };
 
 /// Runs the command with the arguments of this process.
@@ -39,13 +39,7 @@ use sofi_core::{
 pub fn command() -> ExitCode {
     let cli = Cli::parse();
     match &cli.command {
-        Subcommand::Generate(args) => match generate::generate_from_flags(args) {
-            Some(outcome) => {
-                print(&outcome.report);
-                ExitCode::from(outcome.status)
-            }
-            None => ExitCode::from(run(&cli)),
-        },
+        Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args)),
         Subcommand::Completions(args) => write_out(Ok(completion_script(args.shell))),
         Subcommand::Man(args) => write_out(match &args.dir {
             Some(dir) => man_pages(dir),
@@ -164,6 +158,16 @@ fn build_jobs(
     plan.run().into_diagnostic()
 }
 
+fn run_generate(cli: &Cli, args: &sofi_core::cli::Generate) -> ExitStatus {
+    match generate::generate_from_flags(args) {
+        Some(report) => finish_command(
+            Ok(carry_out(report, cli, args.format, &Responses::default())),
+            args.format,
+        ),
+        None => run(cli),
+    }
+}
+
 /// Writes a generated page to stdout, or prints why there is none.
 fn write_out(page: Result<Vec<u8>, clap::Error>) -> ExitCode {
     match page {
@@ -177,13 +181,6 @@ fn write_out(page: Result<Vec<u8>, clap::Error>) -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-/// Prints the report's lines.
-fn print(report: &generate::report::Report) {
-    // A closed stream only loses the notes, not the run.
-    drop(report.stdout.iter().try_for_each(|line| writeln!(std::io::stdout(), "{line}")));
-    drop(report.stderr.iter().try_for_each(|line| writeln!(std::io::stderr(), "{line}")));
 }
 
 /// The completion script of `shell`, built from the clap definitions.
@@ -414,9 +411,9 @@ fn print_event(event: &Event) {
     drop(writeln!(std::io::stderr(), "{event}"));
 }
 
-/// Applies the config edit first, then the other files in path order, and prints the report.
+/// Applies `report.effects` in a staged transaction and prints the report.
 fn carry_out(
-    mut report: Report,
+    report: Report,
     cli: &Cli,
     format: Format,
     responses: &Responses,
@@ -428,21 +425,7 @@ fn carry_out(
     let quiet_pins = cli.quiet
         && format == Format::Json
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
-    commit_project_edits(&mut report, responses, verbosity)?;
-    let roots = report.generated_under;
-    report.files.into_iter().try_for_each(|(path, file)| {
-        let root = generated_root(&roots, &path);
-        write(path, &file, root, verbosity)
-    })?;
-    report.removed.iter().try_for_each(|path| {
-        let root = generated_root(&roots, path).ok_or_else(|| file::Error::Write {
-            path: path.clone(),
-            cause: Cause::from(std::io::ErrorKind::InvalidInput),
-        })?;
-        check_link(root, path)?;
-        std::fs::remove_file(path)
-            .map_err(|error| file::Error::Write { path: path.clone(), cause: Cause::from(&error) })
-    })?;
+    commit_effects(report.effects, responses, verbosity)?;
     // A closed stream only loses the lines, not the run.
     report.lines.iter().for_each(|line| drop(writeln!(std::io::stdout(), "{line}")));
     report
@@ -461,79 +444,234 @@ fn carry_out(
     Ok(report.status)
 }
 
-/// Validate every planned edit before publishing any. This is not a transaction:
-/// a late conflict or I/O error can leave earlier edits published.
-fn commit_project_edits(
-    report: &mut Report,
+struct ProjectEdit<'r> {
+    path: PathBuf,
+    original: &'r file::File,
+    bytes: Vec<u8>,
+    order: u8,
+}
+
+struct GeneratedWrite {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    guard_root: Option<PathBuf>,
+    mode: Option<u32>,
+    role: FileRole,
+}
+
+struct GeneratedRemove {
+    path: PathBuf,
+    guard_root: PathBuf,
+}
+
+#[derive(Default)]
+struct PartitionedEffects<'r> {
+    project_edits: Vec<ProjectEdit<'r>>,
+    writes: Vec<GeneratedWrite>,
+    removes: Vec<GeneratedRemove>,
+}
+
+enum ClassifiedOp<'r> {
+    Project(ProjectEdit<'r>),
+    Write(GeneratedWrite),
+    Remove(GeneratedRemove),
+}
+
+struct StagedWrite {
+    temp: tempfile::NamedTempFile,
+    path: PathBuf,
+    role: FileRole,
+}
+
+/// Executes `effects` in one staged order:
+/// validate all preconditions -> stage generated temp files -> commit CAS edits
+/// -> rename ordinary outputs then `mod.rs` -> execute guarded removals.
+fn commit_effects(
+    effects: EffectPlan,
     responses: &Responses,
     verbosity: Verbosity,
 ) -> Result<(), file::Error> {
-    let edits = report
-        .project_edits
-        .iter()
-        .map(|(path, expected)| {
-            let changed = || file::Error::ConfigChanged { path: path.clone() };
-            let original =
-                responses.read.get(path).ok_or_else(changed)?.as_ref().map_err(Clone::clone)?;
-            shell::check_project_edit(path, *expected, original)?;
-            let (bytes, _) = report.files.remove(path).ok_or_else(changed)?;
-            Ok((path, original, bytes))
-        })
-        .collect::<Result<Vec<_>, file::Error>>()?;
-    edits.into_iter().try_for_each(|(path, original, bytes)| {
-        shell::replace_project_file(original, &bytes)?
-            .then(|| report_write(path.clone(), verbosity));
-        Ok(())
-    })
+    let grouped = partition_effects(effects, responses)?;
+    let staged: Vec<StagedWrite> =
+        grouped.writes.into_iter().map(stage_generated).collect::<Result<_, _>>()?;
+    grouped.project_edits.into_iter().try_for_each(|edit| commit_project_edit(edit, verbosity))?;
+    let (module_roots, ordinary): (Vec<_>, Vec<_>) =
+        staged.into_iter().partition(|item| item.role == FileRole::ModuleRoot);
+    ordinary
+        .into_iter()
+        .chain(module_roots)
+        .try_for_each(|item| persist_staged(item, verbosity))?;
+    grouped.removes.into_iter().try_for_each(execute_remove)
 }
 
-fn generated_root<'a>(roots: &'a [PathBuf], path: &Path) -> Option<&'a Path> {
-    roots
-        .iter()
-        .map(PathBuf::as_path)
-        .filter(|root| path.starts_with(root))
-        .min_by_key(|root| root.components().count())
+fn partition_effects(
+    effects: EffectPlan,
+    responses: &Responses,
+) -> Result<PartitionedEffects<'_>, file::Error> {
+    let mut grouped = effects
+        .into_ops()
+        .into_iter()
+        .map(|entry| classify_op(entry, responses))
+        .filter_map(Result::transpose)
+        .try_fold(PartitionedEffects::default(), |acc, item| Ok(push_classified(acc, item?)))?;
+    grouped.project_edits.sort_by_key(|edit| edit.order);
+    Ok(grouped)
+}
+
+fn classify_op(
+    (path, op): (PathBuf, FileOp),
+    responses: &Responses,
+) -> Result<Option<ClassifiedOp<'_>>, file::Error> {
+    match op {
+        FileOp::Write { bytes, policy: WritePolicy::ProjectCas { expected, order } } => {
+            prepare_project_edit(path, bytes, (expected, order), responses)
+                .map(|edit| Some(ClassifiedOp::Project(edit)))
+        }
+        FileOp::Write { bytes, policy: WritePolicy::Generated { guard_root, mode, role } } => {
+            validate_generated_write(GeneratedWrite { path, bytes, guard_root, mode, role })
+                .map(|opt| opt.map(ClassifiedOp::Write))
+        }
+        FileOp::Remove { guard_root } => {
+            check_link(&guard_root, &path)?;
+            Ok(Some(ClassifiedOp::Remove(GeneratedRemove { path, guard_root })))
+        }
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "partition EffectPlan ops into typed stage vectors in one pass"
+)]
+fn push_classified<'r>(
+    mut acc: PartitionedEffects<'r>,
+    item: ClassifiedOp<'r>,
+) -> PartitionedEffects<'r> {
+    match item {
+        ClassifiedOp::Project(edit) => acc.project_edits.push(edit),
+        ClassifiedOp::Write(write) => acc.writes.push(write),
+        ClassifiedOp::Remove(remove) => acc.removes.push(remove),
+    }
+    acc
+}
+
+fn prepare_project_edit(
+    path: PathBuf,
+    bytes: Vec<u8>,
+    (expected, order): (Expected, u8),
+    responses: &Responses,
+) -> Result<ProjectEdit<'_>, file::Error> {
+    let changed = || file::Error::ConfigChanged { path: path.clone() };
+    let original = responses.read.get(&path).ok_or_else(changed)?.as_ref().map_err(Clone::clone)?;
+    shell::check_project_edit(&path, expected, original)?;
+    Ok(ProjectEdit { path, original, bytes, order })
+}
+
+fn validate_generated_write(write: GeneratedWrite) -> Result<Option<GeneratedWrite>, file::Error> {
+    if let Some(root) = &write.guard_root {
+        check_link(root, &write.path)?;
+    }
+    if std::fs::metadata(&write.path).is_ok_and(|meta| meta.is_dir()) {
+        return Err(write_error(write.path, Cause::from(std::io::ErrorKind::IsADirectory)));
+    }
+    // Vendor has already compared both the contents and the requested permissions.
+    let unchanged =
+        write.mode.is_none() && std::fs::read(&write.path).is_ok_and(|held| held == write.bytes);
+    Ok((!unchanged).then_some(write))
+}
+
+fn stage_generated(write: GeneratedWrite) -> Result<StagedWrite, file::Error> {
+    let failed = |error: std::io::Error| write_error(write.path.clone(), Cause::from(&error));
+    let parent = write
+        .path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(failed)?;
+    let existing_permissions = write
+        .mode
+        .is_none()
+        .then(|| std::fs::metadata(&write.path).ok())
+        .flatten()
+        .map(|meta| meta.permissions());
+    let temp = tempfile::Builder::new()
+        .prefix(".sofi-tmp-")
+        .make_in(parent, create_new_file)
+        .map_err(failed)?;
+    apply_staged_permissions(temp.as_file(), write.mode, existing_permissions).map_err(failed)?;
+    temp.as_file()
+        .write_all(&write.bytes)
+        .and_then(|()| temp.as_file().sync_all())
+        .map_err(failed)?;
+    Ok(StagedWrite { temp, path: write.path, role: write.role })
+}
+
+fn create_new_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create_new(path)
+}
+
+#[cfg(unix)]
+fn apply_staged_permissions(
+    file: &std::fs::File,
+    mode: Option<u32>,
+    existing: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if let Some(bits) = mode {
+        return file.set_permissions(std::fs::Permissions::from_mode(bits));
+    }
+    if let Some(perms) = existing {
+        return file.set_permissions(perms);
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn apply_staged_permissions(
+    file: &std::fs::File,
+    _: Option<u32>,
+    existing: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    if let Some(perms) = existing {
+        return file.set_permissions(perms);
+    }
+    Ok(())
+}
+
+fn commit_project_edit(edit: ProjectEdit<'_>, verbosity: Verbosity) -> Result<(), file::Error> {
+    if shell::replace_project_file(edit.original, &edit.bytes)? {
+        report_write(edit.path, verbosity);
+    }
+    Ok(())
+}
+
+fn persist_staged(item: StagedWrite, verbosity: Verbosity) -> Result<(), file::Error> {
+    let path = item.path;
+    item.temp.persist(&path).map_err(|err| write_error(path.clone(), Cause::from(&err.error)))?;
+    report_write(path, verbosity);
+    Ok(())
+}
+
+fn execute_remove(remove: GeneratedRemove) -> Result<(), file::Error> {
+    check_link(&remove.guard_root, &remove.path)?;
+    std::fs::remove_file(&remove.path)
+        .map_err(|error| write_error(remove.path, Cause::from(&error)))
+}
+
+fn write_error(path: PathBuf, cause: Cause) -> file::Error {
+    file::Error::Write { path, cause }
+}
+
+pub(crate) fn link_under_io(root: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> {
+    sofi::__private::link_under(root, path)
 }
 
 fn check_link(root: &Path, path: &Path) -> Result<(), file::Error> {
-    match sofi::__private::link_under(root, path)
-        .map_err(|error| file::Error::Write { path: path.to_owned(), cause: Cause::from(&error) })?
+    match link_under_io(root, path)
+        .map_err(|error| write_error(path.to_owned(), Cause::from(&error)))?
     {
         Some(link) => Err(file::Error::Symlink { link }),
         None => Ok(()),
     }
-}
-
-/// `content` as the whole of `path` with `mode`, told when `verbosity` shows it.
-/// A file below `generated` is never written or given a mode through a
-/// symbolic link; a file the user owns, such as `sofi.toml`, keeps its link.
-fn write(
-    path: PathBuf,
-    (content, mode): &(Vec<u8>, Option<u32>),
-    generated: Option<&Path>,
-    verbosity: Verbosity,
-) -> Result<(), file::Error> {
-    let failed = |error: std::io::Error| file::Error::Write {
-        path: path.clone(),
-        cause: Cause::from(&error),
-    };
-    if let Some(root) = generated {
-        check_link(root, &path)?;
-    }
-    // Vendor has already compared both the contents and the requested permissions.
-    if mode.is_none() && std::fs::read(&path).is_ok_and(|held| held == *content) {
-        return Ok(());
-    }
-    // A generated module may go into a directory that is not there yet.
-    let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
-    parent
-        .map(std::fs::create_dir_all)
-        .unwrap_or(Ok(()))
-        .and_then(|()| shell::replace(&path, content))
-        .and_then(|()| mode.map(|mode| shell::chmod(&path, mode)).unwrap_or(Ok(())))
-        .map_err(failed)?;
-    report_write(path, verbosity);
-    Ok(())
 }
 
 fn report_write(path: PathBuf, verbosity: Verbosity) {
@@ -599,21 +737,90 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&outside, "mine").unwrap();
         std::os::unix::fs::symlink(&outside, &path).unwrap();
-        let file = (b"evil".to_vec(), Some(0o755));
-        let result = write(path.clone(), &file, Some(&vendor), Verbosity::Quiet);
+        let report = Report {
+            effects: EffectPlan::new().with_write(
+                path.clone(),
+                b"evil".to_vec(),
+                WritePolicy::generated(Some(vendor), Some(0o755), FileRole::Ordinary),
+            ),
+            ..Report::default()
+        };
+        let cli = Cli::try_parse_from(["sofi", "vendor", "vendor"]).unwrap();
+        let result = carry_out(report, &cli, Format::Text, &Responses::default());
         assert_eq!(result, Err(file::Error::Symlink { link: path }));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine");
     }
 
     #[test]
-    fn the_outermost_generated_root_is_used_in_either_order() {
-        let outer = Path::new("generated");
-        let inner = outer.join("nested");
-        let path = inner.join("file.rs");
-        assert_eq!(generated_root(&[outer.to_owned(), inner.clone()], &path), Some(outer));
-        let roots = [inner, outer.to_owned()];
-        assert_eq!(generated_root(&roots, &path), Some(outer));
-        assert_eq!(generated_root(&roots, Path::new("sofi.toml")), None);
+    fn staging_failure_rolls_back_earlier_generated_writes_without_leaving_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("a_out/ui.rs");
+        let blocker = dir.path().join("z_blocker");
+        std::fs::write(&blocker, "not a dir").unwrap();
+        let bad_target = blocker.join("nested/editor.json");
+        let effects = EffectPlan::new()
+            .with_generated_write(first.clone(), b"new".to_vec(), Some(dir.path().to_owned()))
+            // Omit guard_root on the second target so pre-validation passes and staging hits ENOTDIR.
+            .with_generated_write(bad_target.clone(), b"{}".to_vec(), None);
+        let report = Report { effects, ..Report::default() };
+        let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
+        let err = carry_out(report, &cli, Format::Text, &Responses::default()).unwrap_err();
+        assert!(matches!(err, file::Error::Write { path, .. } if path == bad_target));
+        assert_eq!(
+            std::fs::symlink_metadata(&first).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound,
+        );
+        let out_entries: Vec<_> = std::fs::read_dir(dir.path().join("a_out"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(out_entries.is_empty(), "{out_entries:?}");
+    }
+
+    #[test]
+    fn partition_effects_orders_project_cas_ascending_and_marks_module_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("sofi.toml");
+        let npmrc = dir.path().join(".npmrc");
+        let responses = Responses {
+            read: [&config, &npmrc]
+                .into_iter()
+                .map(|path| (path.clone(), shell::read_file(path)))
+                .collect(),
+            ..Responses::default()
+        };
+        let effects = EffectPlan::new()
+            .with_write(
+                npmrc.clone(),
+                b"rc".to_vec(),
+                WritePolicy::project_cas(Expected::OriginalRead, 1),
+            )
+            .with_project_edit(config.clone(), b"cfg".to_vec(), Expected::OriginalRead)
+            .with_generated_write(
+                dir.path().join("gen/mod.rs"),
+                b"mod btn;".to_vec(),
+                Some(dir.path().to_owned()),
+            )
+            .with_generated_write(
+                dir.path().join("gen/btn.rs"),
+                b"struct Btn;".to_vec(),
+                Some(dir.path().to_owned()),
+            );
+        let grouped = partition_effects(effects, &responses).unwrap();
+        let cas_paths: Vec<_> = grouped.project_edits.iter().map(|e| e.path.clone()).collect();
+        assert_eq!(cas_paths, [config, npmrc]);
+        let roles: Vec<_> = grouped
+            .writes
+            .iter()
+            .map(|w| (w.path.file_name().unwrap().to_owned(), w.role))
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                (std::ffi::OsString::from("btn.rs"), FileRole::Ordinary),
+                (std::ffi::OsString::from("mod.rs"), FileRole::ModuleRoot),
+            ]
+        );
     }
 
     #[cfg(unix)]
@@ -623,8 +830,7 @@ mod tests {
         let link = dir.path().join("old.rs");
         std::os::unix::fs::symlink(dir.path().join("absent"), &link).unwrap();
         let report = Report {
-            generated_under: vec![dir.path().to_owned()],
-            removed: vec![link.clone()],
+            effects: EffectPlan::new().with_generated_remove(link.clone(), dir.path().to_owned()),
             ..Report::default()
         };
         let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
@@ -640,19 +846,19 @@ mod tests {
         let config = dir.path().join("sofi.toml");
         let registry = dir.path().join(".npmrc");
         std::fs::write(&registry, "# old").unwrap();
-        let paths = vec![config.clone(), registry.clone()];
+        let paths = [config.clone(), registry.clone()];
         let responses = Responses {
             read: paths.iter().map(|path| (path.clone(), shell::read_file(path))).collect(),
             ..Responses::default()
         };
-        let report = Report {
-            files: paths.iter().map(|path| (path.clone(), (b"planned".to_vec(), None))).collect(),
-            project_edits: paths
-                .into_iter()
-                .map(|path| (path, sofi_core::report::Expected::OriginalRead))
-                .collect(),
-            ..Report::default()
-        };
+        let effects = EffectPlan::new()
+            .with_project_edit(config.clone(), b"planned".to_vec(), Expected::OriginalRead)
+            .with_write(
+                registry.clone(),
+                b"planned".to_vec(),
+                WritePolicy::project_cas(Expected::OriginalRead, 1),
+            );
+        let report = Report { effects, ..Report::default() };
         std::fs::write(&registry, "# concurrent edit").unwrap();
         let cli = Cli::try_parse_from(["sofi", "add", "lit"]).unwrap();
         assert_eq!(

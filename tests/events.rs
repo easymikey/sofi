@@ -74,4 +74,30 @@ mod tests {
         );
         assert!(generated.contains("pub struct UiListOpenDetail {\n    pub modal: bool,"));
     }
+
+    #[rstest::rstest]
+    #[case::conditional_detail("CustomEvent<NonNull<'a' | 'b' | null>>", "pub enum NonNullAbNull")]
+    #[case::quote_parity_host(
+        r#"CustomEvent<"a'b" | function>"#,
+        r#"ty: "CustomEvent<\"a'b\" | function>""#
+    )]
+    fn event_details_support_conditionals_and_quoted_host_unions(
+        #[case] event_ty: &str,
+        #[case] expected: &str,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("x.d.ts"),
+            "export type NonNull<T> = T extends null ? never : T;\n",
+        )
+        .unwrap();
+        let manifest = serde_json::json!({"modules":[{"path":"x.js","declarations":[{
+            "name":"X","customElement":true,"tagName":"x-e",
+            "events":[{"name":"events-detail","type":{"text":event_ty}}]
+        }]}]});
+        let path = dir.path().join("custom-elements.json");
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        let generated = sofi::html::Elements::new(&path).generate().unwrap().to_string();
+        assert!(generated.contains(expected), "missing `{expected}` in:\n{generated}");
+    }
 }

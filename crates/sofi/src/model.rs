@@ -10,9 +10,9 @@ mod value_type;
 
 pub(crate) use from_manifest::elements;
 pub(crate) use specifier::with_specifiers;
-pub(crate) use typescript::{
-    NullishExpansion, TypeLookup, nullish_expansion, parse_in, parse_module, text_of,
-};
+#[cfg(test)]
+pub(crate) use typescript::parse_in;
+pub(crate) use typescript::{Frame, TypeAnalysis, TypeLookup, analyze_ast, parse_module};
 
 /// One custom element, with the names it exposes to markup and CSS.
 #[derive(Debug)]
@@ -63,6 +63,50 @@ impl Element {
             Slot::Named { name, description } => Some((name.as_str(), description.as_deref())),
             Slot::Default => None,
         })
+    }
+}
+
+/// Join-semilattice summarizing whether a TypeScript type can yield concrete
+/// non-nullish values, unresolved references, or opaque/`any`/`unknown` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExpansionLattice {
+    pub(crate) has_concrete: bool,
+    pub(crate) has_unresolved: bool,
+    pub(crate) has_opaque_or_any: bool,
+}
+
+impl ExpansionLattice {
+    pub(crate) const NULLISH: Self =
+        Self { has_concrete: false, has_unresolved: false, has_opaque_or_any: false };
+    pub(crate) const CONCRETE: Self =
+        Self { has_concrete: true, has_unresolved: false, has_opaque_or_any: false };
+    pub(crate) const UNRESOLVED: Self =
+        Self { has_concrete: false, has_unresolved: true, has_opaque_or_any: false };
+    pub(crate) const OPAQUE_OR_ANY: Self =
+        Self { has_concrete: false, has_unresolved: false, has_opaque_or_any: true };
+
+    #[must_use]
+    pub(crate) const fn join(self, other: Self) -> Self {
+        Self {
+            has_concrete: self.has_concrete || other.has_concrete,
+            has_unresolved: self.has_unresolved || other.has_unresolved,
+            has_opaque_or_any: self.has_opaque_or_any || other.has_opaque_or_any,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn is_only_nullish(self) -> bool {
+        !self.has_concrete && !self.has_unresolved && !self.has_opaque_or_any
+    }
+
+    #[must_use]
+    pub(crate) const fn permits_fallback(self) -> bool {
+        !self.has_concrete && !self.has_opaque_or_any
+    }
+
+    #[must_use]
+    pub(crate) const fn is_strictly_concrete(self) -> bool {
+        self.has_concrete && !self.has_unresolved && !self.has_opaque_or_any
     }
 }
 
@@ -169,6 +213,31 @@ pub(crate) enum Detail {
     None,
 }
 
+/// Whether a JS field has only a property or also reflects an HTML attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldExposure {
+    /// Field exists only as a JavaScript property.
+    PropertyOnly,
+    /// Field also reflects an HTML attribute.
+    ReflectedAttribute,
+}
+
+/// Orthogonal semantic type of a JS property, eliminating sentinel strings
+/// and contradictory nullish/required combinations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PropertyType {
+    /// A modelled non-nullish value type (`String`, `Number`, `Boolean`, `Union`, `Alias`, `Json`).
+    Modelled(ValueType),
+    /// A JS-only host type (`Element`, `Date`, `Function`, `Opaque`).
+    JsOnly { host: HostValue, nullish: Nullish, required_value: bool },
+    /// Exclusively `null` and/or `undefined`, optionally retaining a fallback type for storage.
+    OnlyNullish { allowed: Nullish, fallback: Option<Box<ValueType>> },
+    /// An unmodelled non-empty type.
+    Unmodelled { text: String, nullish: Nullish, required_value: bool },
+    /// Property had no declared type in the manifest.
+    Untyped,
+}
+
 /// A public instance field of the JavaScript element.
 #[derive(Debug)]
 pub(crate) struct Property {
@@ -176,16 +245,80 @@ pub(crate) struct Property {
     pub(crate) name: String,
     /// The TS type text as the manifest has it, empty when absent.
     pub(crate) text: String,
-    /// The type, as for an attribute.
-    pub(crate) kind: ValueKind,
-    /// The nullish values the declared type permits.
-    pub(crate) nullish: Nullish,
-    /// The full set of valid values when the declared or resolved type is exclusively nullish.
-    pub(crate) only_nullish: Option<Nullish>,
-    /// Whether an untyped JavaScript getter must reject both nullish values.
-    pub(crate) required_value: bool,
+    /// Orthogonal semantic type of this property.
+    pub(crate) ty: PropertyType,
+    /// Whether the field is JS-only or also reflects an HTML attribute.
+    pub(crate) exposure: FieldExposure,
     /// Whether the field can be written.
     pub(crate) access: Access,
+    /// Transitional compat fields kept until Leaf 1.5.2 switches `codegen` / `backend` / `plan::elements`.
+    pub(crate) kind: ValueKind,
+    pub(crate) nullish: Nullish,
+    pub(crate) only_nullish: Option<Nullish>,
+    pub(crate) required_value: bool,
+}
+
+impl Property {
+    /// Builds a property from its orthogonal [`PropertyType`], deriving the
+    /// transitional codegen fields deterministically.
+    pub(crate) fn new(
+        name: String,
+        text: String,
+        meta: (FieldExposure, Access),
+        ty: PropertyType,
+    ) -> Self {
+        let (exposure, access) = meta;
+        let (kind, nullish, only_nullish, required_value) = compat_fields(&ty);
+        Self { name, text, ty, exposure, access, kind, nullish, only_nullish, required_value }
+    }
+
+    /// The `ValueKind` view used by codegen and diff.
+    pub(crate) fn kind(&self) -> &ValueKind {
+        &self.kind
+    }
+
+    /// The effective optionality of this property in Rust.
+    pub(crate) fn is_optional(&self) -> bool {
+        ty_is_optional(&self.ty)
+    }
+
+    /// The effective write access of this JS field (reflected attributes are read-only in props API).
+    pub(crate) fn effective_access(&self) -> Access {
+        match self.exposure {
+            FieldExposure::PropertyOnly => self.access,
+            FieldExposure::ReflectedAttribute => Access::ReadOnly,
+        }
+    }
+}
+
+fn ty_is_optional(ty: &PropertyType) -> bool {
+    match ty {
+        PropertyType::Modelled(vt) => vt.nullish != Nullish::Neither,
+        PropertyType::JsOnly { nullish, .. } | PropertyType::Unmodelled { nullish, .. } => {
+            *nullish != Nullish::Neither
+        }
+        PropertyType::OnlyNullish { .. } => true,
+        PropertyType::Untyped => false,
+    }
+}
+
+fn compat_fields(ty: &PropertyType) -> (ValueKind, Nullish, Option<Nullish>, bool) {
+    match ty {
+        PropertyType::Modelled(vt) => (vt.kind.clone(), vt.nullish, None, false),
+        PropertyType::JsOnly { host, nullish, required_value } => {
+            (ValueKind::JsOnly(host.clone()), *nullish, None, *required_value)
+        }
+        PropertyType::OnlyNullish { allowed, fallback: Some(fb) } => {
+            (fb.kind.clone(), allowed.union(fb.nullish), Some(*allowed), false)
+        }
+        PropertyType::OnlyNullish { allowed, fallback: None } => {
+            (ValueKind::Unknown(String::new()), *allowed, Some(*allowed), false)
+        }
+        PropertyType::Unmodelled { text, nullish, required_value } => {
+            (ValueKind::Unknown(text.clone()), *nullish, None, *required_value)
+        }
+        PropertyType::Untyped => (ValueKind::Unknown(String::new()), Nullish::Neither, None, false),
+    }
 }
 
 /// Whether a property can be written.
@@ -428,7 +561,7 @@ pub(crate) struct Field {
 }
 
 /// One member of a [`ValueKind::Union`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum UnionMember {
     /// String literal, and the TS enum member name when it has one.
     StringLiteral {
@@ -475,6 +608,13 @@ impl UnionMember {
     }
 }
 
+/// Canonical identity key of a slot (`Default` vs `Named`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SlotKey<'a> {
+    Default,
+    Named(&'a str),
+}
+
 /// A slot of an element.
 #[derive(Debug)]
 pub(crate) enum Slot {
@@ -487,6 +627,16 @@ pub(crate) enum Slot {
         /// The description, when the manifest has one.
         description: Option<String>,
     },
+}
+
+impl Slot {
+    /// The canonical identity key of this slot.
+    pub(crate) fn key(&self) -> SlotKey<'_> {
+        match self {
+            Self::Default => SlotKey::Default,
+            Self::Named { name, .. } => SlotKey::Named(name.as_str()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -509,6 +659,87 @@ mod tests {
         assert_eq!(
             ValueKind::Union(vec![UnionMember::String]).markup_format(),
             AttributeFormat::Open
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::nullish(crate::model::ExpansionLattice::NULLISH, true, true, false)]
+    #[case::concrete(crate::model::ExpansionLattice::CONCRETE, false, false, true)]
+    #[case::unresolved(crate::model::ExpansionLattice::UNRESOLVED, false, true, false)]
+    #[case::opaque(crate::model::ExpansionLattice::OPAQUE_OR_ANY, false, false, false)]
+    #[case::concrete_unresolved(
+        crate::model::ExpansionLattice::CONCRETE.join(crate::model::ExpansionLattice::UNRESOLVED),
+        false,
+        false,
+        false,
+    )]
+    fn expansion_lattice_predicates_and_identity(
+        #[case] lattice: super::ExpansionLattice,
+        #[case] only_nullish: bool,
+        #[case] permits_fallback: bool,
+        #[case] strictly_concrete: bool,
+    ) {
+        assert_eq!(lattice.is_only_nullish(), only_nullish);
+        assert_eq!(lattice.permits_fallback(), permits_fallback);
+        assert_eq!(lattice.is_strictly_concrete(), strictly_concrete);
+        assert_eq!(super::ExpansionLattice::NULLISH.join(lattice), lattice);
+        assert_eq!(lattice.join(super::ExpansionLattice::NULLISH), lattice);
+        assert_eq!(lattice.join(lattice), lattice);
+    }
+
+    fn pair_laws(
+        basis: &[super::ExpansionLattice],
+        a: super::ExpansionLattice,
+        b: super::ExpansionLattice,
+    ) -> bool {
+        a.join(b) == b.join(a) && basis.iter().all(|&c| a.join(b).join(c) == a.join(b.join(c)))
+    }
+
+    #[test]
+    fn expansion_lattice_join_is_commutative_and_associative() {
+        let basis = [
+            super::ExpansionLattice::NULLISH,
+            super::ExpansionLattice::CONCRETE,
+            super::ExpansionLattice::UNRESOLVED,
+            super::ExpansionLattice::OPAQUE_OR_ANY,
+            super::ExpansionLattice::CONCRETE.join(super::ExpansionLattice::UNRESOLVED),
+        ];
+        assert!(basis.iter().all(|&a| basis.iter().all(|&b| pair_laws(&basis, a, b))));
+    }
+
+    #[test]
+    fn property_access_and_slot_key_invariants() {
+        let reflected = super::Property::new(
+            "label".to_owned(),
+            "string | null".to_owned(),
+            (super::FieldExposure::ReflectedAttribute, super::Access::ReadWrite),
+            super::PropertyType::Modelled(super::ValueType {
+                kind: ValueKind::String,
+                nullish: super::Nullish::Null,
+            }),
+        );
+        assert_eq!(reflected.effective_access(), super::Access::ReadOnly);
+        assert!(reflected.is_optional());
+
+        let js = super::Property::new(
+            "handler".to_owned(),
+            "Function".to_owned(),
+            (super::FieldExposure::PropertyOnly, super::Access::ReadWrite),
+            super::PropertyType::JsOnly {
+                host: super::HostValue {
+                    kind: super::HostKind::Function,
+                    text: "Function".to_owned(),
+                },
+                nullish: super::Nullish::Neither,
+                required_value: true,
+            },
+        );
+        assert_eq!(js.effective_access(), super::Access::ReadWrite);
+        assert!(!js.is_optional());
+        assert!(js.required_value);
+        assert!(
+            super::Slot::Default.key()
+                < super::Slot::Named { name: "a".to_owned(), description: None }.key()
         );
     }
 }

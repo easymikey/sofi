@@ -1574,6 +1574,14 @@ fn set(table: &mut dyn TableLike, key: &str, text: &str) {
 }
 
 #[cfg(test)]
+fn registry_conflict_entry(problem: &Problem) -> Option<(&str, &str)> {
+    let Problem::Entry { name, cause: Error::RegistryConflict { scope }, .. } = problem else {
+        return None;
+    };
+    Some((name.as_str(), scope.as_str()))
+}
+
+#[cfg(test)]
 mod tests {
     use core::{error::Error, fmt::Debug};
 
@@ -2224,15 +2232,7 @@ scopes = ["@acme", "@ui"]
 "@acme/a" = "^1"
 "#;
         let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
-        let conflicts: Vec<_> = problems
-            .iter()
-            .filter_map(|p| match p {
-                Problem::Entry { name, cause: ConfigError::RegistryConflict { scope }, .. } => {
-                    Some((name.as_str(), scope.as_str()))
-                }
-                _ => None,
-            })
-            .collect();
+        let conflicts: Vec<_> = problems.iter().filter_map(registry_conflict_entry).collect();
         assert_eq!(conflicts, [("second", "@acme"), ("second", "@ui")]);
     }
 

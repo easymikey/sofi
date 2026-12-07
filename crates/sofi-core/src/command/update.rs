@@ -487,7 +487,7 @@ mod tests {
         let report = round_report(round).ok_or("not done")?;
 
         assert_eq!(report.lines, ["[pins]: 0 fetched, 1 already cached", "everything is current"]);
-        assert!(report.files.is_empty());
+        assert!(report.effects.is_empty());
         Ok(())
     }
 
@@ -512,8 +512,8 @@ mod tests {
                 "minor <x-b> element added"
             ]
         );
-        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        let text = String::from_utf8(bytes.clone())?;
+        let bytes = report.effects.written_bytes(Path::new("sofi.toml")).ok_or("not written")?;
+        let text = String::from_utf8(bytes.to_vec())?;
         assert!(
             text.contains("lit = { version = \"3.1.0\", integrity = \"sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }"),
             "{text}"
@@ -539,7 +539,7 @@ mod tests {
                 why: elements::Error::NoElements { manifest: Manifest::File("m.json".into()) },
             }]
         );
-        assert_eq!(report.files.len(), 1);
+        assert_eq!(report.effects.len(), 1);
         Ok(())
     }
 }

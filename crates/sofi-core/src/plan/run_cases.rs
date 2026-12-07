@@ -14,7 +14,7 @@ use crate::{
     npmrc::Registries,
     package_name::PackageName,
     registry_url::RegistryUrl,
-    report::{Report, Write},
+    report::{EffectPlan, Report, Write},
     resolve::{PreferredVersions, Requirements},
     secret::Text,
 };
@@ -26,14 +26,14 @@ const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz"
 
 /// A report that says `lines` and writes `out.txt`.
 fn output_report(lines: Vec<String>) -> Report {
-    let files = [(PathBuf::from("out.txt"), (vec![1], None))].into_iter().collect();
-    Report { files, lines, ..Report::default() }
+    let effects = EffectPlan::new().with_generated_write("out.txt".into(), vec![1], None);
+    Report { effects, lines, ..Report::default() }
 }
 
 /// The report of a round, as its lines and how many files it writes.
 fn report_output(command: impl Command, responses: &Responses) -> Option<(Vec<String>, usize)> {
     round_report(run(command, responses, Verbosity::Normal))
-        .map(|report| (report.lines, report.files.len()))
+        .map(|report| (report.lines, report.effects.len()))
 }
 
 /// The answers of a project whose `path` is `text`.

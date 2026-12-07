@@ -41,7 +41,10 @@ pub(crate) fn plan(
 }
 
 /// Plans custom data files once all Rust outputs have been planned.
-fn plan_outputs(named: &[(String, Job)], custom_data: &CustomDataOutputs) -> CodegenResponse {
+pub(crate) fn plan_outputs(
+    named: &[(String, Job)],
+    custom_data: &CustomDataOutputs,
+) -> CodegenResponse {
     let jobs: Vec<Job> = named.iter().map(|(_, job)| job.clone()).collect();
     let planned: Vec<_> = jobs.iter().map(|job| changes::plan(job).map_err(Arc::new)).collect();
     let custom_data_files = if planned.iter().any(Result::is_err) {

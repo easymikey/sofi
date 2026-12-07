@@ -209,7 +209,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                 r#"{"kind":"advisory","name":"kit","version":"1.0.0","id":"GHSA-1","title":"prototype pollution"}"#
             ]
         );
-        assert!(json.files.is_empty());
+        assert!(json.effects.is_empty());
         Ok(())
     }
 

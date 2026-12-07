@@ -364,31 +364,32 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         assert_eq!(help_text.as_deref(), Some(help));
     }
 
+    fn dep_packument(deps: &[(&str, &str)]) -> String {
+        let integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+        let deps_map: alloc::collections::BTreeMap<_, _> = deps.iter().copied().collect();
+        serde_json::json!({
+            "versions": {
+                "1.0.0": {
+                    "dist": { "tarball": "https://r/p.tgz", "integrity": integrity },
+                    "dependencies": deps_map,
+                }
+            }
+        })
+        .to_string()
+    }
+
     #[test]
     fn deep_chain_terminates_dead_cycles_and_preserves_order() -> Fallible {
-        let integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
-        let pack = |deps: &[(&str, &str)]| {
-            let deps_map: alloc::collections::BTreeMap<_, _> = deps.iter().copied().collect();
-            serde_json::json!({
-                "versions": {
-                    "1.0.0": {
-                        "dist": { "tarball": "https://r/p.tgz", "integrity": integrity },
-                        "dependencies": deps_map,
-                    }
-                }
-            })
-            .to_string()
-        };
         let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [
-            ("root", pack(&[("dead", "^1"), ("mid1", "^1")])),
-            ("dead", pack(&[("cycle", "^1")])),
-            ("cycle", pack(&[("dead", "^1")])),
-            ("mid1", pack(&[("mid2", "^1")])),
-            ("mid2", pack(&[("mid3", "^1")])),
-            ("mid3", pack(&[("target", "^1")])),
-            ("target", pack(&[])),
+            ("root", dep_packument(&[("dead", "^1"), ("mid1", "^1")])),
+            ("dead", dep_packument(&[("cycle", "^1")])),
+            ("cycle", dep_packument(&[("dead", "^1")])),
+            ("mid1", dep_packument(&[("mid2", "^1")])),
+            ("mid2", dep_packument(&[("mid3", "^1")])),
+            ("mid3", dep_packument(&[("target", "^1")])),
+            ("target", dep_packument(&[])),
         ]
         .into_iter()
         .map(|(name, text)| Ok((key(name)?, Ok(text))))

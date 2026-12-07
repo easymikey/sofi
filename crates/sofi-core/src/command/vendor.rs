@@ -22,7 +22,7 @@ use crate::{
         stage::{Settled, Stage},
     },
     range::{ParseError, Version},
-    report::Report,
+    report::{EffectPlan, FileRole, Report, WritePolicy},
 };
 
 /// Copies the JavaScript of the libraries into a directory a server serves.
@@ -823,6 +823,14 @@ fn group_summary(
     format!("{label}: {count} files written to {}", out.display())
 }
 
+fn add_copy_effect(effects: EffectPlan, out: &Path, (path, (bytes, mode)): Copy) -> EffectPlan {
+    effects.with_write(
+        path,
+        bytes,
+        WritePolicy::generated(Some(out.to_path_buf()), mode, FileRole::Ordinary),
+    )
+}
+
 impl CopyPlan {
     /// Each file whose target differs, with its bytes and its mode, and a line
     /// for each group: how many files it wrote.
@@ -844,8 +852,10 @@ impl CopyPlan {
         let skipped_summary =
             (skipped > 0).then(|| format!("skipped {skipped} type-only package{plural}"));
         let lines = group_summaries.chain(skipped_summary).collect();
-        let files = file_writes.into_iter().map(|(_, copy)| copy).collect::<BTreeMap<_, _>>();
-        Ok(Report { files, generated_under: vec![out], lines, ..Report::default() })
+        let effects = file_writes
+            .into_iter()
+            .fold(EffectPlan::new(), |effects, (_, copy)| add_copy_effect(effects, &out, copy));
+        Ok(Report { effects, lines, ..Report::default() })
     }
 }
 
@@ -856,6 +866,7 @@ mod tests {
         cli::{pending_request, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Request, Responses},
+        report::FileOp,
     };
     use rstest::rstest;
 
@@ -944,7 +955,7 @@ mod tests {
         };
         let result = || run(vendor(), &answers, Verbosity::Normal);
         assert_eq!(round_error(result()).map(|err| err.to_string()).as_deref(), error);
-        assert_eq!(round_report(result()).map(|report| report.files.len()), expected);
+        assert_eq!(round_report(result()).map(|report| report.effects.len()), expected);
     }
 
     #[test]
@@ -981,7 +992,11 @@ mod tests {
 
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
-        let copied = report.files.keys().map(|path| path.display().to_string()).collect::<Vec<_>>();
+        let copied = report
+            .effects
+            .written_files()
+            .map(|(path, _)| path.display().to_string())
+            .collect::<Vec<_>>();
         assert_eq!(
             (copied, report.lines),
             (
@@ -1022,8 +1037,18 @@ mod tests {
 
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
-        let copied = (PathBuf::from("static/kit@1.0.0/a.js"), (b"new".to_vec(), Some(0o755)));
-        assert_eq!(report.files, BTreeMap::from([copied]));
+        let copied = (
+            PathBuf::from("static/kit@1.0.0/a.js"),
+            FileOp::Write {
+                bytes: b"new".to_vec(),
+                policy: WritePolicy::generated(
+                    Some("static".into()),
+                    Some(0o755),
+                    FileRole::Ordinary,
+                ),
+            },
+        );
+        assert_eq!(report.effects.ops(), &BTreeMap::from([copied]));
         assert_eq!(report.lines, ["kit@1.0.0: 1 files written to static"]);
     }
 
@@ -1045,8 +1070,18 @@ mod tests {
 
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
-        let expected = (PathBuf::from("static/kit@1.0.0/a.js"), (b"new".to_vec(), Some(copied)));
-        assert_eq!(report.files, BTreeMap::from([expected]));
+        let expected = (
+            PathBuf::from("static/kit@1.0.0/a.js"),
+            FileOp::Write {
+                bytes: b"new".to_vec(),
+                policy: WritePolicy::generated(
+                    Some("static".into()),
+                    Some(copied),
+                    FileRole::Ordinary,
+                ),
+            },
+        );
+        assert_eq!(report.effects.ops(), &BTreeMap::from([expected]));
     }
 
     #[test]
@@ -1072,8 +1107,8 @@ mod tests {
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         assert_eq!(
-            (report.files, report.lines),
-            (BTreeMap::new(), vec!["skipped 1 type-only package".to_owned()])
+            (report.effects, report.lines),
+            (EffectPlan::new(), vec!["skipped 1 type-only package".to_owned()])
         );
     }
 
@@ -1090,7 +1125,11 @@ mod tests {
 
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
-        let copied = report.files.keys().map(|path| path.display().to_string()).collect::<Vec<_>>();
+        let copied = report
+            .effects
+            .written_files()
+            .map(|(path, _)| path.display().to_string())
+            .collect::<Vec<_>>();
         assert_eq!(
             (copied, report.lines),
             (
@@ -1207,15 +1246,21 @@ mod tests {
             .iter()
             .chain(plan.subpath_exports.iter().map(|(_, target)| target))
             .map(|target| target.join_under(Path::new("static/kit@1.0.0")))
-            .filter(|dest| !report.files.contains_key(dest))
+            .filter(|dest| report.effects.written_bytes(dest).is_none())
             .map(|dest| dest.display().to_string())
             .collect();
         assert!(missing.is_empty(), "missing vendored targets: {missing:?}");
         assert_eq!(plan.entry.as_deref(), Some("dist/index.mjs"));
-        assert!(!report.files.contains_key(Path::new("static/kit@1.0.0/docs/guide.js")));
-        assert!(!report.files.contains_key(Path::new("static/kit@1.0.0/test/helper.js")));
-        assert!(!report.files.contains_key(Path::new("static/kit@1.0.0/.secret.json")));
-        assert!(!report.files.contains_key(Path::new("static/kit@1.0.0/dist/button.d.ts")));
+        assert_eq!(report.effects.written_bytes(Path::new("static/kit@1.0.0/docs/guide.js")), None);
+        assert_eq!(
+            report.effects.written_bytes(Path::new("static/kit@1.0.0/test/helper.js")),
+            None
+        );
+        assert_eq!(report.effects.written_bytes(Path::new("static/kit@1.0.0/.secret.json")), None);
+        assert_eq!(
+            report.effects.written_bytes(Path::new("static/kit@1.0.0/dist/button.d.ts")),
+            None
+        );
     }
 
     #[test]
@@ -1275,7 +1320,7 @@ mod tests {
 
         let report = round_report(run(command, &answers, Verbosity::Normal)).unwrap();
 
-        assert_eq!(report.files.len(), 2);
+        assert_eq!(report.effects.len(), 2);
         assert_eq!(report.lines, vec!["ui/custom-elements.json: 2 files written to static"]);
     }
 }

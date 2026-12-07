@@ -114,4 +114,29 @@ mod tests {
         assert!(text.contains("pub struct Config {\n    pub alpha: f64,"));
         assert!(text.contains("pub struct Config2 {\n    pub beta: String,"));
     }
+
+    #[rstest::rstest]
+    #[case::generic_rest_tuple(
+        "export type List<T> = [...T]; export interface Item { id: number }",
+        "CustomEvent<List<[Item, string]>>",
+        "pub struct Item {"
+    )]
+    #[case::generic_conditional_object(
+        "export type NonNull<T> = T extends null ? never : T; export interface Go { count: number }",
+        "CustomEvent<NonNull<Go | null>>",
+        "pub struct Go {"
+    )]
+    fn generic_rest_tuples_and_conditionals_resolve_across_dts(
+        #[case] defs: &str,
+        #[case] event_ty: &str,
+        #[case] expected_struct: &str,
+    ) {
+        let manifest = format!(
+            r#"{{"modules":[{},{}]}}"#,
+            module("a.js", "x-a", &event(event_ty)),
+            module("types.js", "x-t", &attribute("string")),
+        );
+        let text = generate(&manifest, &[("a.d.ts", ""), ("types.d.ts", defs)]);
+        assert!(text.contains(expected_struct), "missing `{expected_struct}` in:\n{text}");
+    }
 }

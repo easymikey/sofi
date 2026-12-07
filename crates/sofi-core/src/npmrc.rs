@@ -616,7 +616,7 @@ mod tests {
 
         let combined = Registries::read(&text).unwrap_err();
         assert!(
-            matches!(combined, Error::Multiple { ref errors } if errors.len() == 4),
+            matches!(combined, Error::Multiple { errors: ref nested } if nested.len() == 4),
             "expected Error::Multiple with 4 errors, got {combined:?}"
         );
     }

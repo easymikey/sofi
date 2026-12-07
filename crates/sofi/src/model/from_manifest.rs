@@ -1,18 +1,20 @@
 //! Lowers a manifest to the element model: inheritance, slots, events,
 //! dependencies.
 
+use std::collections::BTreeSet;
+
 use sofi_types::element::{InvalidTagName, TagName};
 use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
-    Access, Attribute, CssCustomProperty, Detail, Element, Event, HostKind, HostValue, JsonShape,
-    Module, ModulePath, Named, Nullish, NullishExpansion, Property, Slot, Style, ValueKind,
-    ValueType,
+    Access, Attribute, CssCustomProperty, Detail, Element, Event, FieldExposure, HostKind,
+    HostValue, JsonShape, Module, ModulePath, Named, Nullish, Property, PropertyType, Slot,
+    SlotKey, Style, ValueKind, ValueType,
     typescript::{
-        TypeLookup, nullish_expansion, parse_in, parse_typed, text_of, type_arguments,
-        union_members, unparen, with_type,
+        Arm, TypeLookup, analyze_ast, arm, parse_type_ast, parse_typed_analysis, type_arguments,
+        union_members, unparen,
     },
-    value_type::split_host,
+    value_type::{analyze_arms, has_host_member, split_host_arms, union_text},
 };
 use crate::{
     manifest::declarations,
@@ -47,9 +49,7 @@ fn split<T>(
 /// The first item of each key, in order.
 fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T> {
     items
-        .scan(std::collections::BTreeSet::new(), |seen, item| {
-            Some(crate::claim(seen, key(&item)).then_some(item))
-        })
+        .scan(BTreeSet::new(), |seen, item| Some(crate::claim(seen, key(&item)).then_some(item)))
         .flatten()
         .collect()
 }
@@ -90,6 +90,20 @@ pub(super) fn parsed_dependencies(
 /// from the superclass and mixins declared in the same manifest, parent-first;
 /// the first attribute of each name wins. Later declarations of a tag are
 /// diagnostics.
+fn is_custom_element_definition(kind: &cem::ExportKind) -> bool {
+    match kind {
+        cem::ExportKind::CustomElementDefinition => true,
+        cem::ExportKind::Js | cem::ExportKind::Other(_) => false,
+    }
+}
+
+fn is_public(privacy: Option<cem::Privacy>) -> bool {
+    match privacy {
+        None | Some(cem::Privacy::Public) => true,
+        Some(cem::Privacy::Protected | cem::Privacy::Private | cem::Privacy::Other) => false,
+    }
+}
+
 pub(crate) fn elements(
     manifest: &Manifest,
     declarations: Option<&declarations::Declarations>,
@@ -102,7 +116,7 @@ pub(crate) fn elements(
             module
                 .exports
                 .iter()
-                .filter(|export| export.kind == "custom-element-definition")
+                .filter(|export| is_custom_element_definition(&export.kind))
                 .map(|export| (export.name.as_str(), module.path.as_str()))
         })
         .collect();
@@ -120,7 +134,7 @@ pub(crate) fn elements(
         .modules
         .iter()
         .flat_map(|module| module.exports.iter().map(move |export| (module, export)))
-        .filter(|(_, export)| export.kind == "custom-element-definition")
+        .filter(|(_, export)| is_custom_element_definition(&export.kind))
         .filter_map(|(module, export)| Some((module, export, export.declaration.as_ref()?)))
         .filter(|(_, _, reference)| reference.package.is_none() && !reference.name.is_empty())
         .filter_map(|(module, export, reference)| {
@@ -136,13 +150,10 @@ pub(crate) fn elements(
         .map(|(path, import, declaration, text)| {
             (path, import, declaration, text, text.parse::<TagName>())
         });
-    let candidates: Vec<_> = tagged.chain(registered).collect();
-    let (elements, diagnostics): (Vec<_>, Vec<_>) = candidates
-        .iter()
-        .enumerate()
-        .map(|(position, candidate)| {
-            let earlier = candidates.get(..position).unwrap_or_default();
-            candidate_element(&index, earlier, candidate)
+    let (elements, diagnostics): (Vec<_>, Vec<_>) = tagged
+        .chain(registered)
+        .scan(BTreeSet::new(), |seen_tags, candidate| {
+            Some(candidate_element(&index, seen_tags, &candidate))
         })
         .unzip();
     (elements.into_iter().flatten().collect(), diagnostics.into_iter().flatten().collect())
@@ -154,10 +165,10 @@ type ElementCandidate<'m> =
     (&'m str, &'m str, &'m cem::Declaration, &'m str, Result<TagName, InvalidTagName>);
 
 /// The element `candidate` declares, or the diagnostics why it declares none;
-/// `earlier` holds the candidates before it, which win a shared tag.
+/// `seen_tags` records already-claimed tags in O(log N).
 fn candidate_element(
     index: &DeclarationIndex<'_>,
-    earlier: &[ElementCandidate<'_>],
+    seen_tags: &mut BTreeSet<TagName>,
     &(path, import, declaration, text, ref parsed): &ElementCandidate<'_>,
 ) -> (Option<Element>, Vec<crate::Diagnostic>) {
     let Ok(tag) = parsed else {
@@ -165,7 +176,7 @@ fn candidate_element(
             crate::Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
         return (None, vec![invalid]);
     };
-    if earlier.iter().any(|(_, _, _, _, before)| before.as_ref() == Ok(tag)) {
+    if !crate::claim(seen_tags, tag.clone()) {
         let duplicate =
             crate::Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
         return (None, vec![duplicate]);
@@ -175,12 +186,15 @@ fn candidate_element(
         split(members.attributes.into_iter().map(|attribute| valid_name(tag, attribute)));
     let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependency_tags, bad_dependencies) = parsed_dependencies(tag, declaration);
-    let properties = |reflected| {
+    let properties = |exposure: FieldExposure| {
         members
             .properties
             .iter()
-            .filter(|(_, member)| member.attribute.is_some() == reflected)
-            .map(|(at, member)| property(index.declarations, at, member))
+            .filter(|(_, member)| match exposure {
+                FieldExposure::PropertyOnly => member.attribute.is_none(),
+                FieldExposure::ReflectedAttribute => member.attribute.is_some(),
+            })
+            .map(|(at, member)| property(index.declarations, at, member, exposure))
             .collect()
     };
     let element = Element {
@@ -189,8 +203,8 @@ fn candidate_element(
         deprecated: declaration.deprecated.clone(),
         methods: members.methods,
         attributes,
-        properties: properties(false),
-        reflected_properties: properties(true),
+        properties: properties(FieldExposure::PropertyOnly),
+        reflected_properties: properties(FieldExposure::ReflectedAttribute),
         events: members.events,
         style: members.style,
         slots,
@@ -298,33 +312,32 @@ impl<'m> DeclarationIndex<'m> {
 }
 
 /// `declaration` and its ancestors depth-first, parents in order, each once,
-/// on an explicit stack so a deep chain cannot overflow the call stack.
+/// on an explicit stack without cloning state per step.
 fn lineage<'m>(
     index: &DeclarationIndex<'m>,
     path: &'m str,
     declaration: &'m cem::Declaration,
 ) -> Vec<ModuleDeclaration<'m>> {
-    std::iter::successors(
-        Some((vec![(path, declaration)], std::collections::BTreeSet::new(), None)),
-        |(stack, visited, _): &(Vec<ModuleDeclaration<'m>>, std::collections::BTreeSet<_>, _)| {
-            let (&(at, current), rest) = stack.split_last()?;
-            let key = (at, current.name.as_str());
-            let fresh = !visited.contains(&key);
-            let parents: Vec<_> = current
-                .superclass
-                .iter()
-                .chain(&current.mixins)
-                .filter_map(|parent| index.resolve(parent))
-                .collect();
-            Some((
-                rest.iter().copied().chain(parents.into_iter().rev().filter(|_| fresh)).collect(),
-                visited.iter().copied().chain(fresh.then_some(key)).collect(),
-                fresh.then_some((at, current)),
-            ))
-        },
-    )
-    .filter_map(|(_, _, node)| node)
-    .collect()
+    let mut stack = vec![(path, declaration)];
+    let mut visited = BTreeSet::new();
+    core::iter::from_fn(move || pop_fresh(index, &mut stack, &mut visited)).collect()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "in-place DFS stack/visited state in from_fn avoids cloning per step"
+)]
+fn pop_fresh<'m>(
+    index: &DeclarationIndex<'m>,
+    stack: &mut Vec<ModuleDeclaration<'m>>,
+    visited: &mut BTreeSet<(&'m str, &'m str)>,
+) -> Option<ModuleDeclaration<'m>> {
+    let (at, current) = core::iter::from_fn(|| stack.pop())
+        .find(|&(at, current)| visited.insert((at, current.name.as_str())))?;
+    stack.extend(
+        current.superclass.iter().chain(&current.mixins).rev().filter_map(|p| index.resolve(p)),
+    );
+    Some((at, current))
 }
 
 /// The instance fields `node` declares, each with the module path `at`.
@@ -334,11 +347,14 @@ fn instance_fields<'m>(
 ) -> impl Iterator<Item = (&'m str, &'m cem::Member)> {
     node.members
         .iter()
-        .filter(|member| member.kind == "field" && !member.is_static)
+        .filter(|member| match member.kind {
+            cem::MemberKind::Field => !member.is_static,
+            cem::MemberKind::Method | cem::MemberKind::Other(_) => false,
+        })
         .map(move |member| (at, member))
 }
 
-/// The attributes `node` declares: its own, then the ones its non-private
+/// The attributes `node` declares: its own, then the ones its public
 /// fields reflect.
 fn declared_attributes<'m>(
     declarations: Option<&'m declarations::Declarations>,
@@ -353,7 +369,7 @@ fn declared_attributes<'m>(
         deprecated: own.deprecated.as_ref(),
     });
     let reflected = instance_fields(at, node)
-        .filter(|(_, member)| member.privacy.as_deref() != Some("private"))
+        .filter(|(_, member)| is_public(member.privacy))
         .filter_map(|(_, member)| reflected_attribute(member));
     own.chain(reflected).map(move |declared| attribute(declarations, at, &declared))
 }
@@ -369,32 +385,45 @@ fn reflected_attribute(member: &cem::Member) -> Option<DeclaredAttribute<'_>> {
     })
 }
 
+fn is_public_method(member: &cem::Member) -> bool {
+    match member.kind {
+        cem::MemberKind::Method => {
+            !member.is_static && is_public(member.privacy) && !member.name.starts_with(['#', '_'])
+        }
+        cem::MemberKind::Field | cem::MemberKind::Other(_) => false,
+    }
+}
+
+fn cem_slot_key(item: &cem::Slot) -> SlotKey<'_> {
+    if item.name.is_empty() { SlotKey::Default } else { SlotKey::Named(item.name.as_str()) }
+}
+
 fn members<'m>(
     index: &DeclarationIndex<'m>,
     path: &'m str,
     declaration: &'m cem::Declaration,
 ) -> Members<'m> {
     let lineage = lineage(index, path, declaration);
-    let public = |member: &cem::Member| member.privacy.as_deref().is_none_or(|p| p == "public");
     let attributes =
         lineage.iter().flat_map(|&(at, node)| declared_attributes(index.declarations, at, node));
-    let methods = lineage.iter().flat_map(|(_, node)| &node.members).filter(|member| {
-        member.kind == "method"
-            && !member.is_static
-            && public(member)
-            && !member.name.starts_with(['#', '_'])
-    });
+    let methods =
+        lineage.iter().flat_map(|(_, node)| &node.members).filter(|m| is_public_method(m));
     let properties = first_by(
         lineage
             .iter()
             .flat_map(|&(at, node)| instance_fields(at, node))
-            .filter(|(_, member)| public(member) && !member.name.starts_with('#')),
+            .filter(|(_, member)| is_public(member.privacy) && !member.name.starts_with('#')),
         |&(_, member)| member.name.as_str(),
     );
     let events = lineage
         .iter()
         .flat_map(|&(at, node)| node.events.iter().map(move |event| (at, event)))
         .filter(|(_, event)| !event.name.is_empty());
+    let slots =
+        first_by(lineage.iter().flat_map(|(_, node)| &node.slots), |item| cem_slot_key(item))
+            .into_iter()
+            .map(slot)
+            .collect();
     Members {
         attributes: first_by(attributes, |attribute| attribute.name.clone()),
         properties,
@@ -410,12 +439,7 @@ fn members<'m>(
                 deprecated: member.deprecated.clone(),
             })
             .collect(),
-        slots: first_by(lineage.iter().flat_map(|(_, node)| &node.slots).map(slot), |slot| {
-            match slot {
-                Slot::Default => None,
-                Slot::Named { name, .. } => Some(name.clone()),
-            }
-        }),
+        slots,
         style: style(&lineage),
     }
 }
@@ -440,10 +464,9 @@ fn event(
     let detail = match &event.ty {
         None => Detail::None,
         Some(_) if text.is_empty() => Detail::None,
-        Some(ty) => detail_text(text)
-            .and_then(|inner| detail_shape(declarations, path, ty, &inner))
-            .map(Detail::Mapped)
-            .unwrap_or(Detail::JsOnly),
+        Some(ty) => {
+            detail_shape(declarations, path, ty, text).map(Detail::Mapped).unwrap_or(Detail::JsOnly)
+        }
     };
     Event {
         name: event.name.clone(),
@@ -453,50 +476,40 @@ fn event(
     }
 }
 
-/// The detail type text of event type `text`; `None` for a DOM event.
-fn detail_text(text: &str) -> Option<String> {
-    // Shoelace and Web Awesome write the detail type alone.
-    custom_event_detail(text).or_else(|| {
-        let dom = text.ends_with("Event") && text.chars().all(|c| c.is_ascii_alphanumeric());
-        (!dom).then(|| text.to_owned())
-    })
-}
-
-/// The JSON shape of detail type text `inner`, from event type `ty` declared
-/// in manifest module `path`.
+/// The JSON shape of event type `ty`, parsed once without re-parsing `CustomEvent<A>` arguments.
 fn detail_shape(
     declarations: Option<&declarations::Declarations>,
     path: &str,
     ty: &cem::TypeText,
-    inner: &str,
+    text: &str,
 ) -> Option<JsonShape> {
     let scope = type_scope(declarations, path, ty).map(TypeLookup::in_package);
-    parse_in(inner, scope.as_ref()).kind.into_shape(None)
+    let ast = parse_type_ast(text)?;
+    let custom_args: Option<Vec<&TsType>> =
+        union_members(&ast.ty).iter().map(|member| custom_event_argument(member)).collect();
+    if let Some(args) = custom_args {
+        return analyze_arms(&args, &ast.source, scope.as_ref()).ty.kind.into_shape(None);
+    }
+    let dom = text.ends_with("Event") && text.chars().all(|c| c.is_ascii_alphanumeric());
+    (!dom)
+        .then(|| analyze_ast(&ast.ty, &ast.source, scope.as_ref()).ty.kind.into_shape(None))
+        .flatten()
 }
 
 fn property(
     declarations: Option<&declarations::Declarations>,
     path: &str,
     member: &cem::Member,
+    exposure: FieldExposure,
 ) -> Property {
     let text = member.ty.as_ref().map(|ty| ty.text.as_str()).unwrap_or_default();
-    let (ty, only_nullish, required_value) =
-        member.ty.as_ref().map(|ty| property_type(declarations, path, ty)).unwrap_or_else(|| {
-            (
-                ValueType { kind: ValueKind::Unknown(String::new()), nullish: Nullish::Neither },
-                None,
-                false,
-            )
-        });
-    Property {
-        name: member.name.clone(),
-        text: text.trim().to_owned(),
-        kind: ty.kind,
-        nullish: ty.nullish,
-        only_nullish,
-        required_value,
-        access: if member.readonly { Access::ReadOnly } else { Access::ReadWrite },
-    }
+    let access = if member.readonly { Access::ReadOnly } else { Access::ReadWrite };
+    let ty = member
+        .ty
+        .as_ref()
+        .map(|ty| property_type(declarations, path, ty))
+        .unwrap_or(PropertyType::Untyped);
+    Property::new(member.name.clone(), text.trim().to_owned(), (exposure, access), ty)
 }
 
 /// Preserves presence and treats an unmodelled type with a host part as JS-only.
@@ -504,37 +517,53 @@ fn property_type(
     declarations: Option<&declarations::Declarations>,
     path: &str,
     ty: &cem::TypeText,
-) -> (ValueType, Option<Nullish>, bool) {
+) -> PropertyType {
     let scope = type_scope(declarations, path, ty);
-    let (parsed, only_nullish) = parse_typed(ty, scope.as_ref());
-    let classify =
-        |text: &str| nullish_expansion(text, scope.as_ref(), &std::collections::BTreeMap::new());
-    let required_value = parsed.nullish == Nullish::Neither
-        && matches!(parsed.kind, ValueKind::Unknown(_) | ValueKind::JsOnly(_))
-        && match classify(&ty.text) {
-            NullishExpansion::Concrete => true,
-            NullishExpansion::Unresolved => ty
-                .fallback
-                .as_deref()
-                .is_some_and(|text| classify(text) == NullishExpansion::Concrete),
-            NullishExpansion::Nullish | NullishExpansion::Other => false,
-        };
-    if let ValueKind::Unknown(unmodelled) = &parsed.kind
-        && split_host(unmodelled, scope.as_ref()).is_some()
-    {
-        return (
-            ValueType {
-                kind: ValueKind::JsOnly(HostValue {
-                    kind: HostKind::Opaque,
-                    text: unmodelled.clone(),
-                }),
-                ..parsed
-            },
-            only_nullish,
-            required_value,
-        );
+    let typed = parse_typed_analysis(ty, scope.as_ref());
+    if let Some(allowed) = typed.only_nullish {
+        let fallback = (!typed.effective.kind.is_unknown()).then(|| Box::new(typed.effective));
+        return PropertyType::OnlyNullish { allowed, fallback };
     }
-    (parsed, only_nullish, required_value)
+    match typed.effective.kind {
+        ValueKind::JsOnly(host) => PropertyType::JsOnly {
+            host,
+            nullish: typed.effective.nullish,
+            required_value: typed.required_value,
+        },
+        ValueKind::Unknown(unmodelled) => unmodelled_property_type(
+            unmodelled,
+            typed.declared_ast.as_ref(),
+            (typed.effective.nullish, typed.required_value),
+            scope.as_ref(),
+        ),
+        ValueKind::String
+        | ValueKind::Number
+        | ValueKind::Boolean
+        | ValueKind::Union(_)
+        | ValueKind::Alias { .. }
+        | ValueKind::Json(_) => PropertyType::Modelled(typed.effective),
+    }
+}
+
+fn unmodelled_property_type(
+    unmodelled: String,
+    declared_ast: Option<&super::typescript::ParsedType>,
+    (nullish, required_value): (Nullish, bool),
+    scope: Option<&TypeLookup<'_>>,
+) -> PropertyType {
+    let has_host =
+        !unmodelled.is_empty() && declared_ast.is_some_and(|ast| has_host_member(&ast.ty, scope));
+    if has_host {
+        return PropertyType::JsOnly {
+            host: HostValue { kind: HostKind::Opaque, text: unmodelled },
+            nullish,
+            required_value,
+        };
+    }
+    if unmodelled.is_empty() && nullish == Nullish::Neither {
+        return PropertyType::Untyped;
+    }
+    PropertyType::Unmodelled { text: unmodelled, nullish, required_value }
 }
 
 /// An attribute as the manifest declares it, on its own or through a field.
@@ -573,21 +602,22 @@ fn attribute(
 }
 
 /// The type of an attribute typed `ty`, and the host part of it that server
-/// render drops.
+/// render drops, computed directly over parsed union arms without string re-parsing.
 fn typed_attribute(
     declarations: Option<&declarations::Declarations>,
     path: &str,
     ty: &cem::TypeText,
 ) -> (ValueType, Option<String>) {
     let scope = type_scope(declarations, path, ty);
-    let (first, _) = parse_typed(ty, scope.as_ref());
-    let split = first
+    let typed = parse_typed_analysis(ty, scope.as_ref());
+    let first = typed.effective;
+    let rescued = first
         .kind
         .is_unknown()
-        .then(|| split_host(&ty.text, scope.as_ref()))
+        .then_some(typed.declared_ast.as_ref())
         .flatten()
-        .and_then(|(renderable, host)| Some((parse_in(&renderable?, scope.as_ref()), host)));
-    let rescued = split.filter(|(kept, _)| !kept.kind.is_unknown());
+        .and_then(|ast| rescue_non_host_arms(&ast.ty, &ast.source, scope.as_ref()))
+        .filter(|(kept, _)| !kept.kind.is_unknown());
     let (parsed, dropped) = rescued.map(|(kept, host)| (kept, Some(host))).unwrap_or((first, None));
     // Nothing renderable: server render treats it as any unmodelled type.
     let kind = match parsed.kind {
@@ -603,28 +633,28 @@ fn typed_attribute(
     (ValueType { kind, ..parsed }, dropped)
 }
 
-/// The detail type text of `CustomEvent<A>`, or `A | B` of
-/// `CustomEvent<A> | CustomEvent<B>`; `None` for anything else.
-pub(super) fn custom_event_detail(text: &str) -> Option<String> {
-    with_type(text, |ty, source| {
-        union_members(ty)
-            .iter()
-            .map(|member| custom_event_argument(member, source))
-            .collect::<Option<Vec<_>>>()
-            .map(|details| details.join(" | "))
-    })
-    .flatten()
+fn rescue_non_host_arms(
+    ty: &TsType,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> Option<(ValueType, String)> {
+    let (host, rest) = split_host_arms(ty, scope);
+    if host.is_empty() {
+        return None;
+    }
+    let has_renderable =
+        rest.iter().any(|member| !matches!(arm(member, source), Arm::Null | Arm::Undefined));
+    has_renderable
+        .then(|| (analyze_arms(&rest, source, scope).ty, union_text(&host, source, scope)))
 }
 
-/// The text of `A` when `member` is `CustomEvent<A>`.
-fn custom_event_argument<'s>(member: &TsType, source: &'s str) -> Option<&'s str> {
+/// The detail type node `A` when `member` is `CustomEvent<A>`.
+fn custom_event_argument(member: &TsType) -> Option<&TsType> {
     let TsType::TsTypeRef(reference) = unparen(member) else {
         return None;
     };
     match (&reference.type_name, type_arguments(reference).as_slice()) {
-        (TsEntityName::Ident(name), [detail]) if name.sym == "CustomEvent" => {
-            Some(text_of(*detail, source))
-        }
+        (TsEntityName::Ident(name), [detail]) if name.sym == "CustomEvent" => Some(detail),
         _ => None,
     }
 }
@@ -771,5 +801,43 @@ mod tests {
              "superclass": {"name": "Base", "module": "a.js"}}
         ]}]}"#;
         assert_eq!(slots_of(json).unwrap(), ["Default"]);
+    }
+
+    #[rstest::rstest]
+    #[case::public_included("public", &["shown"], &["shownAttr"], &["act"])]
+    #[case::protected_excluded("protected", &[], &[], &[])]
+    #[case::private_excluded("private", &[], &[], &[])]
+    fn member_privacy_filters_fields_attributes_and_methods_consistently(
+        #[case] privacy: &str,
+        #[case] expected_props: &[&str],
+        #[case] expected_attrs: &[&str],
+        #[case] expected_methods: &[&str],
+    ) {
+        let json = format!(
+            r#"{{"modules":[{{"path":"a.js","declarations":[{{"name":"X","customElement":true,"tagName":"x-p","members":[
+                {{"kind":"field","name":"shown","privacy":"{privacy}","type":{{"text":"string"}}}},
+                {{"kind":"field","name":"shownAttr","attribute":"shown-attr","privacy":"{privacy}","type":{{"text":"string"}}}},
+                {{"kind":"method","name":"act","privacy":"{privacy}"}}
+            ]}}]}}]}}"#
+        );
+        let manifest: crate::manifest::cem::Manifest = serde_json::from_str(&json).unwrap();
+        let (elements, diagnostics) = super::elements(&manifest, None);
+        assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
+        let el = &elements[0];
+        let props: Vec<_> = el.properties.iter().map(|p| p.name.as_str()).collect();
+        let attrs: Vec<_> = el.attributes.iter().map(|a| a.name.as_str()).collect();
+        let methods: Vec<_> = el.methods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(props, expected_props);
+        if privacy == "public" {
+            assert_eq!(attrs, ["shown-attr"]);
+            assert!(
+                el.reflected_properties
+                    .iter()
+                    .all(|p| p.effective_access() == super::Access::ReadOnly)
+            );
+        } else {
+            assert_eq!(attrs, expected_attrs);
+        }
+        assert_eq!(methods, expected_methods);
     }
 }

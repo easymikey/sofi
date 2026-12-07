@@ -1,7 +1,6 @@
 //! `sofi outdated`: each registry entry of the config file, its pin, and the
 //! newest version the registry offers.
 
-use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -173,11 +172,7 @@ impl IntoReport for VersionReport {
             Format::Text => status.text(name),
             Format::Json => status.json(name),
         };
-        Report {
-            files: BTreeMap::new(),
-            lines: self.entries.iter().map(line).collect(),
-            ..Report::default()
-        }
+        Report { lines: self.entries.iter().map(line).collect(), ..Report::default() }
     }
 }
 
@@ -270,7 +265,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let round = run(outdated(format), &responses(config)?, Verbosity::Normal);
         let report = round_report(round).ok_or("not done")?;
         assert_eq!(
-            (report.lines, report.files.is_empty(), report.status),
+            (report.lines, report.effects.is_empty(), report.status),
             (
                 expected.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(),
                 true,
