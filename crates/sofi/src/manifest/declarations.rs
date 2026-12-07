@@ -349,7 +349,12 @@ impl Declarations {
     /// The paths that were looked for in vain, whose appearing may change the
     /// types.
     pub(crate) fn absent_files(&self) -> impl Iterator<Item = &PathBuf> {
-        self.modules.values().flat_map(DeclarationFile::absent)
+        let preferred = self
+            .entry_fallbacks
+            .iter()
+            .filter(|(_, file)| self.modules.contains_key(*file))
+            .map(|(preferred, _)| preferred);
+        self.modules.values().flat_map(DeclarationFile::absent).chain(preferred)
     }
 }
 

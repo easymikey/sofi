@@ -165,17 +165,24 @@ fn error_report(errors: Arc<Errors>) -> Report {
     Report { errors: vec![errors], status: ExitStatus::Error, ..Report::default() }
 }
 
+/// Keep the accumulated buffer while moving the next job's entries into it.
+fn joined<T>(mut accumulated: Vec<T>, next: Vec<T>) -> Vec<T> {
+    #[expect(clippy::disallowed_methods, reason = "reuse the growing report buffer across jobs")]
+    accumulated.extend(next);
+    accumulated
+}
+
 /// Both reports in one: the second after the first, the status the worse.
 fn merge_reports(first: Report, second: Report) -> Report {
     Report {
         files: first.files.into_iter().chain(second.files).collect(),
-        config_path: None,
-        generated_under: [first.generated_under, second.generated_under].concat(),
-        removed: [first.removed, second.removed].concat(),
-        lines: [first.lines, second.lines].concat(),
-        stderr: [first.stderr, second.stderr].concat(),
-        errors: [first.errors, second.errors].concat(),
-        warnings: [first.warnings, second.warnings].concat(),
+        project_edits: Vec::new(),
+        generated_under: joined(first.generated_under, second.generated_under),
+        removed: joined(first.removed, second.removed),
+        lines: joined(first.lines, second.lines),
+        stderr: joined(first.stderr, second.stderr),
+        errors: joined(first.errors, second.errors),
+        warnings: joined(first.warnings, second.warnings),
         status: first.status.max(second.status),
     }
 }

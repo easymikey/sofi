@@ -311,7 +311,7 @@ mod tests {
     #[rstest]
     #[case::mjs("mjs", "d.mts")]
     #[case::cjs("cjs", "d.cts")]
-    fn fallback_declaration_is_an_input_instead_of_the_absent_preferred_file(
+    fn fallback_and_absent_preferred_declarations_are_both_inputs(
         #[case] extension: &str,
         #[case] preferred_extension: &str,
     ) {
@@ -335,7 +335,7 @@ mod tests {
         let output = Codegen::file("elements.rs", Elements::new(manifest)).output().unwrap();
 
         assert!(output.inputs.contains(&Input::Project { path: declaration }));
-        assert!(!output.inputs.contains(&Input::Absent { path: preferred }));
+        assert!(output.inputs.contains(&Input::Absent { path: preferred }));
     }
 
     #[test]

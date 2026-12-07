@@ -2,7 +2,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use crate::{
@@ -21,11 +21,13 @@ pub(super) fn run_in(
 ) -> Result<(), Errors> {
     let placements = plan.generate_placements(|dir| Link::Include(dir));
     let manifests = placements.manifests.clone();
-    let has_out = out.is_ok();
+    let root = out.as_ref().ok().cloned();
     let write_plan = placements.plan_writes(out);
     let inputs = write_plan.as_ref().map(|write_plan| &write_plan.output.inputs).ok();
-    let rerun = rerun_lines(&manifests, inputs);
-    has_out.then(|| print_all(stdout, &rerun)).transpose()?;
+    if let Some(root) = root {
+        let rerun = rerun_lines(&manifests, inputs, &root)?;
+        print_all(stdout, &rerun)?;
+    }
     let write_plan = write_plan?;
     write_plan.apply()?;
     print_all(stdout, &warning_lines(&notes(&write_plan))).map_err(Errors::from)
@@ -37,11 +39,19 @@ pub(super) fn run_in(
 /// package does not change under its version, which the lock names. A path with
 /// a line break would start another cargo instruction, so it is not printed as
 /// one: a `cargo::warning=` names it escaped instead.
-fn rerun_lines(manifests: &[PathBuf], inputs: Option<&BTreeSet<Input>>) -> String {
-    let read = inputs.into_iter().flatten().filter_map(watched);
+fn rerun_lines(
+    manifests: &[PathBuf],
+    inputs: Option<&BTreeSet<Input>>,
+    out: &Path,
+) -> Result<String, Error> {
+    let read = inputs
+        .into_iter()
+        .flatten()
+        .filter_map(|input| watched(input, out))
+        .collect::<Result<Vec<_>, _>>()?;
     let (broken, plain): (Vec<_>, Vec<_>) = manifests
         .iter()
-        .chain(read)
+        .chain(&read)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .partition(|file| file.display().to_string().contains(['\n', '\r']));
@@ -52,20 +62,24 @@ fn rerun_lines(manifests: &[PathBuf], inputs: Option<&BTreeSet<Input>>) -> Strin
             format!("not watched, the path has a line break: \"{}\"", text.escape_debug())
         })
         .collect();
-    plain
+    Ok(plain
         .iter()
         .map(|file| format!("cargo::rerun-if-changed={}\n", file.display()))
         .chain(std::iter::once(warning_lines(&skipped)))
-        .collect()
+        .collect())
 }
 
 /// The path of a file of the project or of an absent path; none for a cached
 /// package.
-fn watched(input: &Input) -> Option<&PathBuf> {
-    let (Input::Project { path } | Input::Absent { path }) = input else {
-        return None;
-    };
-    Some(path)
+fn watched(input: &Input, out: &Path) -> Option<Result<PathBuf, Error>> {
+    if let Input::Absent { path } = input {
+        return Some(
+            crate::files::write::absent_watch_path(path, out)
+                .map_err(|source| Error::Write { path: out.into(), source }),
+        );
+    }
+    let Input::Project { path } = input else { return None };
+    Some(Ok(path.clone()))
 }
 
 /// What a build script says of `write_plan`, a line each: the diagnostic of
@@ -174,8 +188,12 @@ mod tests {
             lit,
             absent,
         ]);
-        let lines =
-            rerun_lines(&[PathBuf::from("a.json"), PathBuf::from("bad.json")], Some(&inputs));
+        let lines = rerun_lines(
+            &[PathBuf::from("a.json"), PathBuf::from("bad.json")],
+            Some(&inputs),
+            Path::new("."),
+        )
+        .unwrap();
         assert_eq!(
             lines,
             "cargo::rerun-if-changed=a/package.json\n\
@@ -193,7 +211,7 @@ mod tests {
             Input::Project { path: PathBuf::from("b.d.ts\rcargo::rustc-env=A=B") },
         ]);
         assert_eq!(
-            rerun_lines(&[PathBuf::from("a.json")], Some(&inputs)),
+            rerun_lines(&[PathBuf::from("a.json")], Some(&inputs), Path::new(".")).unwrap(),
             "cargo::rerun-if-changed=a.json\n\
              cargo::warning=not watched, the path has a line break: \"a.d.ts\\ncargo::rustc-link-arg=-evil\"\n\
              cargo::warning=not watched, the path has a line break: \"b.d.ts\\rcargo::rustc-env=A=B\"\n"

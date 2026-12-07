@@ -10,7 +10,7 @@ pub use crate::command::generate::{
     work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
 };
 use crate::{
-    advisory::Advisory,
+    advisory::AdvisoryRecord,
     elements,
     fetch::{self, FetchOutcome, Package, RegistryError, TarballChangePolicy},
     file::{self, Dir, File},
@@ -213,8 +213,8 @@ pub struct Responses {
     pub npmrc: BTreeMap<PathBuf, Result<Text, file::Error>>,
     /// The packuments, as sent.
     pub packument: BTreeMap<(PackageName, Registry), Result<String, RegistryError>>,
-    /// The advisories.
-    pub advisories: BTreeMap<(PackageId, Registry), Result<Vec<Advisory>, RegistryError>>,
+    /// Registry warnings in response order, keyed by the requested release and registry.
+    pub advisories: BTreeMap<(PackageId, Registry), Result<Vec<AdvisoryRecord>, RegistryError>>,
     /// The packages put into the cache.
     pub fetch: BTreeMap<(Package, TarballChangePolicy), Result<FetchOutcome, fetch::Error>>,
     /// What the cache holds, by digest.

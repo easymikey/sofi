@@ -11,6 +11,10 @@
 
 See [tests/compile/Cargo.toml](../../tests/compile/Cargo.toml) and [tests/compile/src/lib.rs](../../tests/compile/src/lib.rs) for working Leptos and Dioxus dependency features and component calls.
 
+### Migrating generated client properties from 0.1.0
+
+After regenerating Leptos or Dioxus bindings, check properties whose TypeScript type *contains* a callback. For `Array<() => void>`, pass the JavaScript array as a `wasm_bindgen::JsValue` (in a local `Signal` for Leptos), not a `js_sys::Function`. The mounted getter now returns `Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>` for that non-null array; inspect it as an array rather than calling it. A single nullable callback such as `null | (() => void)` has a `Result<Option<js_sys::Function>, wasm_bindgen::JsValue>` getter.
+
 ## SSR, hydration, and FOUC
 
 `html` and `maud` emit HTML attributes and slotted children only. `leptos` and `dioxus` also set JS-only properties and attach `on_<event>` listeners on mount or client hydration (events fired before hydration do not run callbacks).

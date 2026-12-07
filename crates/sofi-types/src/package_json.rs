@@ -128,6 +128,25 @@ impl FromStr for PackageJson {
     }
 }
 
+/// Whether the ordinary package walk includes this file or directory name.
+/// Explicit bundle selections use their own, narrower list of paths.
+#[must_use]
+pub fn ordinary_package_name(name: &std::ffi::OsStr, directory: bool) -> bool {
+    !name.as_encoded_bytes().starts_with(b".")
+        && !(directory
+            && (name.eq_ignore_ascii_case("node_modules")
+                || matches!(name.to_str(), Some("test" | "tests" | "docs" | "__tests__"))))
+}
+
+/// Whether an ordinary walk can reach this package-relative regular file.
+#[must_use]
+pub fn ordinary_package_file(file: &Path) -> bool {
+    let normal = |component, directory| matches!(component, std::path::Component::Normal(name) if ordinary_package_name(name, directory));
+    let mut parts = file.components();
+    parts.next_back().is_some_and(|name| normal(name, false))
+        && parts.all(|name| normal(name, true))
+}
+
 /// Extensions a browser loads from a package; sources, declarations, source
 /// maps, docs and tests stay behind.
 const RUNTIME_EXTENSIONS: &[&str] = &["js", "mjs", "cjs", "json", "css", "wasm"];
@@ -153,7 +172,10 @@ pub fn is_runtime_file(file: &Path) -> bool {
 /// Whether the declared browser entry is shipped as a runtime file, including extensionless entries.
 #[must_use]
 pub fn is_browser_entry(file: &Path, entry: &str) -> bool {
-    file == Path::new(entry) && (file.extension().is_none() || is_runtime_file(file))
+    file == Path::new(entry)
+        && ordinary_package_file(file)
+        && (is_runtime_file(file)
+            || (file.extension().is_none() && crate::exports::safe_url_path(entry)))
 }
 
 /// Whether the package has no runtime files apart from its root `package.json`.
@@ -179,6 +201,18 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case("dist/start", true)]
+    #[case(".notes", false)]
+    #[case("dist/.drafts/start", false)]
+    #[case("docs/start", false)]
+    fn selecting_an_extensionless_entry_does_not_override_walk_exclusions(
+        #[case] entry: &str,
+        #[case] allowed: bool,
+    ) {
+        assert_eq!(is_browser_entry(Path::new(entry), entry), allowed);
+    }
 
     #[rstest]
     #[case(

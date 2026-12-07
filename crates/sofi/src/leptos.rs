@@ -405,11 +405,7 @@ fn properties(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
         |taken, property| {
             let prop = field_ident(&taken.fresh(&field_base(&property.name)));
             let (ty, storage) = property_type(&property.kind);
-            let storage = match storage {
-                PropertyStorage::Send => None,
-                PropertyStorage::JsOnly => Some(quote! { , leptos::prelude::LocalStorage }),
-            };
-            let value = signal_value(&ty);
+            let (storage, value) = property_signal(storage);
             let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
             let key = &property.name;
             (
@@ -426,12 +422,14 @@ fn properties(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
     )
 }
 
-/// Reads `signal` as a `JsValue`, converting unless it already is one.
-fn signal_value(ty: &TokenStream) -> TokenStream {
-    if ty.to_string() == "wasm_bindgen :: JsValue" {
-        quote! { signal.get() }
-    } else {
-        quote! { wasm_bindgen::JsValue::from(signal.get()) }
+/// The storage parameter and value reader for a JS property signal.
+fn property_signal(storage: PropertyStorage) -> (Option<TokenStream>, TokenStream) {
+    let local = || Some(quote! { , leptos::prelude::LocalStorage });
+    let converted = || quote! { wasm_bindgen::JsValue::from(signal.get()) };
+    match storage {
+        PropertyStorage::Send => (None, converted()),
+        PropertyStorage::Host => (local(), converted()),
+        PropertyStorage::Raw => (local(), quote! { signal.get() }),
     }
 }
 

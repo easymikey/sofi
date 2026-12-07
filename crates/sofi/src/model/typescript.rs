@@ -1,4 +1,4 @@
-//! Parses CEM `type.text` into a small TypeScript type tree through swc.
+//! Parses CEM `type.text` with SWC for model lowering.
 
 use std::{
     collections::BTreeMap,
@@ -7,9 +7,8 @@ use std::{
 
 use swc_common::{BytePos, FileName, SourceMap, Spanned};
 use swc_ecma_ast::{
-    Decl, EsVersion, Module, ModuleItem, Stmt, TsEntityName, TsFnOrConstructorType,
-    TsKeywordTypeKind, TsLit, TsTupleElement, TsType, TsTypeOperatorOp, TsTypeRef,
-    TsUnionOrIntersectionType,
+    Decl, EsVersion, Module, ModuleItem, Stmt, TsEntityName, TsKeywordTypeKind, TsLit, TsType,
+    TsTypeOperatorOp, TsTypeRef, TsUnionOrIntersectionType,
 };
 use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, error::Error, lexer::Lexer};
 
@@ -204,31 +203,18 @@ fn quoted_len(text: &str, first: char) -> usize {
         .unwrap_or(text.len())
 }
 
-/// TypeScript type tree, as far as sofi walks it.
+/// Facts a lowering step needs about one union arm. Structured shapes use the SWC node.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Type {
+pub(super) enum Arm<'s> {
     String,
     Number,
     Boolean,
     Null,
     Undefined,
-    StringLiteral(String),
+    StringLiteral(&'s swc_ecma_ast::Str),
     NumberLiteral(f64),
-    BooleanLiteral(bool),
-    Union(Vec<Type>),
-    /// `T[]` and `Array<T>`.
-    Array(Box<Type>),
-    Tuple(Vec<Type>),
-    /// Object type literal; holds its source text.
-    Object(String),
-    Reference {
-        name: String,
-        arguments: Vec<Type>,
-    },
-    /// Function type; holds its source text.
-    Function(String),
-    /// Any other type; holds its source text.
-    Other(String),
+    Reference(&'s str),
+    Other,
 }
 
 pub(super) const PREFIX: &str = "type __T = ";
@@ -323,7 +309,7 @@ fn member_expansion(
         return *value;
     }
     let builtin =
-        name == "Record" || !matches!(reference_tree(reference, source), Type::Reference { .. });
+        name == "Record" || !matches!(reference_arm(reference, source), Arm::Reference(_));
     if is_host(ty, scope) || (builtin && !scope.is_some_and(|scope| scope.declares(name))) {
         return NullishExpansion::Concrete;
     }
@@ -462,10 +448,10 @@ pub(super) fn type_arguments(reference: &TsTypeRef) -> Vec<&TsType> {
 /// Union members, with resolved names spliced in; `None` when any member is
 /// not modelled.
 pub(super) fn union(
-    trees: &[Type],
+    arms: &[Arm<'_>],
     resolved: &[Option<declarations::ResolvedType>],
 ) -> Option<Vec<UnionMember>> {
-    let out = trees.iter().zip(resolved).try_fold(Vec::new(), |out, (member, found)| {
+    let out = arms.iter().zip(resolved).try_fold(Vec::new(), |out, (member, found)| {
         Some(member_values(member, found.as_ref())?.into_iter().fold(out, with_new_member))
     })?;
     (!out.is_empty()).then_some(out)
@@ -473,7 +459,7 @@ pub(super) fn union(
 
 /// The union members one `member` stands for; `None` when it is not modelled.
 fn member_values(
-    member: &Type,
+    member: &Arm<'_>,
     found: Option<&declarations::ResolvedType>,
 ) -> Option<Vec<UnionMember>> {
     Some(match (member, found) {
@@ -486,28 +472,19 @@ fn member_values(
                 return None;
             }
         },
-        (Type::StringLiteral(value), None) => {
-            vec![UnionMember::StringLiteral { value: value.clone(), label: None }]
+        (Arm::StringLiteral(value), None) => {
+            vec![UnionMember::StringLiteral {
+                value: value.value.to_string_lossy().into_owned(),
+                label: None,
+            }]
         }
-        (Type::NumberLiteral(value), None) => {
+        (Arm::NumberLiteral(value), None) => {
             vec![UnionMember::NumberLiteral { text: format!("{value}"), label: None }]
         }
-        (Type::String, None) => vec![UnionMember::String],
-        (Type::Number, None) => vec![UnionMember::Number],
-        (Type::Boolean, None) => vec![UnionMember::Boolean],
-        (
-            Type::Null
-            | Type::Undefined
-            | Type::BooleanLiteral(_)
-            | Type::Union(_)
-            | Type::Array(_)
-            | Type::Tuple(_)
-            | Type::Object(_)
-            | Type::Reference { .. }
-            | Type::Function(_)
-            | Type::Other(_),
-            None,
-        ) => return None,
+        (Arm::String, None) => vec![UnionMember::String],
+        (Arm::Number, None) => vec![UnionMember::Number],
+        (Arm::Boolean, None) => vec![UnionMember::Boolean],
+        (Arm::Null | Arm::Undefined | Arm::Reference(_) | Arm::Other, None) => return None,
     })
 }
 
@@ -546,14 +523,14 @@ pub(crate) fn text_of<'s>(node: &impl Spanned, source: &'s str) -> &'s str {
     offset(span.lo).zip(offset(span.hi)).and_then(|(lo, hi)| source.get(lo..hi)).unwrap_or_default()
 }
 
-pub(super) fn tree(ty: &TsType, source: &str) -> Type {
-    match ty {
-        TsType::TsKeywordType(keyword) => match keyword.kind {
-            TsKeywordTypeKind::TsStringKeyword => Type::String,
-            TsKeywordTypeKind::TsNumberKeyword => Type::Number,
-            TsKeywordTypeKind::TsBooleanKeyword => Type::Boolean,
-            TsKeywordTypeKind::TsNullKeyword => Type::Null,
-            TsKeywordTypeKind::TsUndefinedKeyword => Type::Undefined,
+pub(super) fn arm<'s>(ty: &'s TsType, source: &'s str) -> Arm<'s> {
+    match unparen(ty) {
+        TsType::TsKeywordType(k) => match k.kind {
+            TsKeywordTypeKind::TsStringKeyword => Arm::String,
+            TsKeywordTypeKind::TsNumberKeyword => Arm::Number,
+            TsKeywordTypeKind::TsBooleanKeyword => Arm::Boolean,
+            TsKeywordTypeKind::TsNullKeyword => Arm::Null,
+            TsKeywordTypeKind::TsUndefinedKeyword => Arm::Undefined,
             TsKeywordTypeKind::TsAnyKeyword
             | TsKeywordTypeKind::TsUnknownKeyword
             | TsKeywordTypeKind::TsObjectKeyword
@@ -561,32 +538,18 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
             | TsKeywordTypeKind::TsSymbolKeyword
             | TsKeywordTypeKind::TsVoidKeyword
             | TsKeywordTypeKind::TsNeverKeyword
-            | TsKeywordTypeKind::TsIntrinsicKeyword => Type::Other(text_of(ty, source).to_owned()),
+            | TsKeywordTypeKind::TsIntrinsicKeyword => Arm::Other,
         },
-        TsType::TsLitType(literal) => match &literal.lit {
-            TsLit::Str(value) => Type::StringLiteral(value.value.to_string_lossy().into_owned()),
-            TsLit::Number(value) => Type::NumberLiteral(value.value),
-            TsLit::Bool(value) => Type::BooleanLiteral(value.value),
-            TsLit::BigInt(_) | TsLit::Tpl(_) => Type::Other(text_of(ty, source).to_owned()),
+        TsType::TsLitType(lit) => match &lit.lit {
+            TsLit::Str(s) => Arm::StringLiteral(s),
+            TsLit::Number(n) => Arm::NumberLiteral(n.value),
+            TsLit::Bool(_) | TsLit::BigInt(_) | TsLit::Tpl(_) => Arm::Other,
         },
-        TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(union)) => {
-            Type::Union(union.types.iter().map(|member| tree(member, source)).collect())
-        }
-        TsType::TsParenthesizedType(_) | TsType::TsTypeOperator(_)
-            if !std::ptr::eq(unparen(ty), ty) =>
-        {
-            tree(unparen(ty), source)
-        }
-        TsType::TsArrayType(array) => Type::Array(Box::new(tree(&array.elem_type, source))),
-        TsType::TsTupleType(tuple) => Type::Tuple(
-            tuple.elem_types.iter().map(|element| tuple_element(element, source)).collect(),
-        ),
-        TsType::TsTypeLit(_) => Type::Object(text_of(ty, source).to_owned()),
-        TsType::TsFnOrConstructorType(TsFnOrConstructorType::TsFnType(_)) => {
-            Type::Function(text_of(ty, source).to_owned())
-        }
-        TsType::TsTypeRef(reference) => reference_tree(reference, source),
-        TsType::TsThisType(_)
+        TsType::TsTypeRef(reference) => reference_arm(reference, source),
+        TsType::TsArrayType(_)
+        | TsType::TsTupleType(_)
+        | TsType::TsTypeLit(_)
+        | TsType::TsThisType(_)
         | TsType::TsTypeQuery(_)
         | TsType::TsOptionalType(_)
         | TsType::TsRestType(_)
@@ -599,93 +562,19 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
         | TsType::TsParenthesizedType(_)
         | TsType::TsTypeOperator(_)
         | TsType::TsFnOrConstructorType(_)
-        | TsType::TsUnionOrIntersectionType(_) => Type::Other(text_of(ty, source).to_owned()),
+        | TsType::TsUnionOrIntersectionType(_) => Arm::Other,
     }
 }
 
-/// A tuple element; labelled, optional and rest elements stay text.
-fn tuple_element(element: &TsTupleElement, source: &str) -> Type {
-    if element.label.is_some()
-        || matches!(&*element.ty, TsType::TsOptionalType(_) | TsType::TsRestType(_))
-    {
-        Type::Other(text_of(element, source).to_owned())
-    } else {
-        tree(&element.ty, source)
-    }
-}
-
-/// A type reference: arrays and boxed primitives, or a named reference.
-fn reference_tree(reference: &TsTypeRef, source: &str) -> Type {
-    let arguments: Vec<Type> =
-        type_arguments(reference).into_iter().map(|argument| tree(argument, source)).collect();
-    match (&reference.type_name, arguments.as_slice()) {
-        (TsEntityName::Ident(name), [_]) if name.sym == "Array" || name.sym == "ReadonlyArray" => {
-            Type::Array(Box::new(arguments.into_iter().next().unwrap_or(Type::Undefined)))
+pub(super) fn reference_arm<'s>(reference: &TsTypeRef, source: &'s str) -> Arm<'s> {
+    let arity = reference.type_params.as_ref().map(|params| params.params.len()).unwrap_or(0);
+    match (&reference.type_name, arity) {
+        (TsEntityName::Ident(name), 1) if name.sym == "Array" || name.sym == "ReadonlyArray" => {
+            Arm::Other
         }
-        (TsEntityName::Ident(name), []) if name.sym == "String" => Type::String,
-        (TsEntityName::Ident(name), []) if name.sym == "Number" => Type::Number,
-        (TsEntityName::Ident(name), []) if name.sym == "Boolean" => Type::Boolean,
-        (name, _) => Type::Reference { name: text_of(name, source).to_owned(), arguments },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Type, tree, with_type};
-
-    fn tree_of(text: &str) -> Type {
-        with_type(text, tree).unwrap_or_else(|| Type::Other(String::new()))
-    }
-
-    #[test]
-    fn builds_type_tree() {
-        let string = || Type::StringLiteral("a".to_owned());
-        let cases = [
-            ("string", Type::String),
-            ("number", Type::Number),
-            ("boolean", Type::Boolean),
-            ("null", Type::Null),
-            ("undefined", Type::Undefined),
-            ("'a'", string()),
-            ("1.5", Type::NumberLiteral(1.5)),
-            ("true", Type::BooleanLiteral(true)),
-            ("-2", Type::NumberLiteral(-2.0)),
-            (
-                "function | null",
-                Type::Union(vec![
-                    Type::Reference { name: "function".to_owned(), arguments: Vec::new() },
-                    Type::Null,
-                ]),
-            ),
-            (
-                "function | 'function'",
-                Type::Union(vec![
-                    Type::Reference { name: "function".to_owned(), arguments: Vec::new() },
-                    Type::StringLiteral("function".to_owned()),
-                ]),
-            ),
-            ("\n | 'a'\n | 'b'", Type::Union(vec![string(), Type::StringLiteral("b".to_owned())])),
-            ("('a')", string()),
-            ("string[]", Type::Array(Box::new(Type::String))),
-            ("Array<string>", Type::Array(Box::new(Type::String))),
-            (
-                "string[] | undefined",
-                Type::Union(vec![Type::Array(Box::new(Type::String)), Type::Undefined]),
-            ),
-            ("[string, number]", Type::Tuple(vec![Type::String, Type::Number])),
-            ("{ a: string }", Type::Object("{ a: string }".to_owned())),
-            (
-                "Map<string, number>",
-                Type::Reference {
-                    name: "Map".to_owned(),
-                    arguments: vec![Type::String, Type::Number],
-                },
-            ),
-            ("(value: number) => string", Type::Function("(value: number) => string".to_owned())),
-            ("keyof T", Type::Other("keyof T".to_owned())),
-        ];
-        let actual = cases.iter().map(|(text, _)| tree_of(text)).collect::<Vec<_>>();
-        let expected = cases.into_iter().map(|(_, tree)| tree).collect::<Vec<_>>();
-        assert_eq!(actual, expected);
+        (TsEntityName::Ident(name), 0) if name.sym == "String" => Arm::String,
+        (TsEntityName::Ident(name), 0) if name.sym == "Number" => Arm::Number,
+        (TsEntityName::Ident(name), 0) if name.sym == "Boolean" => Arm::Boolean,
+        (name, _) => Arm::Reference(text_of(name, source)),
     }
 }

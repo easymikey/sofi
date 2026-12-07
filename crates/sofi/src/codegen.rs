@@ -80,13 +80,15 @@ impl ModuleSource {
     }
 }
 
-/// Whether a JS property type can be sent between threads.
+/// How a client stores and converts the projected Rust property type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PropertyStorage {
-    /// It can: `String`, `f64` and `bool`.
+    /// A sendable primitive: `String`, `f64` or `bool`.
     Send,
-    /// It lives in JS only (`!Send`): everything else.
-    JsOnly,
+    /// A typed host object, stored locally and convertible to `JsValue`.
+    Host,
+    /// An opaque value, stored locally without conversion.
+    Raw,
 }
 
 /// The Rust type of a read-write JS property of `kind` and where it may live.
@@ -96,22 +98,16 @@ pub(crate) fn property_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) 
         ValueKind::String => (quote! { String }, PropertyStorage::Send),
         ValueKind::Number => (quote! { f64 }, PropertyStorage::Send),
         ValueKind::Boolean => (quote! { bool }, PropertyStorage::Send),
-        ValueKind::JsOnly(text) => (js_only_type(text), PropertyStorage::JsOnly),
+        ValueKind::JsOnly(host) => match host.kind {
+            HostKind::Element => (quote! { web_sys::Element }, PropertyStorage::Host),
+            HostKind::Date => (quote! { js_sys::Date }, PropertyStorage::Host),
+            HostKind::Function => (quote! { js_sys::Function }, PropertyStorage::Host),
+            HostKind::Opaque => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
+        },
         ValueKind::Union(_)
         | ValueKind::Alias { .. }
         | ValueKind::Json(_)
-        | ValueKind::Unknown(_) => (quote! { wasm_bindgen::JsValue }, PropertyStorage::JsOnly),
-    }
-}
-
-/// The Rust type of a JS-only property typed `text` in TypeScript.
-fn js_only_type(text: &str) -> TokenStream {
-    let text = text.replace(" | undefined", "").replace(" | null", "");
-    match text.trim() {
-        "Element" => quote! { web_sys::Element },
-        "Date" => quote! { js_sys::Date },
-        text if text == "Function" || text.contains("=>") => quote! { js_sys::Function },
-        _ => quote! { wasm_bindgen::JsValue },
+        | ValueKind::Unknown(_) => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
     }
 }
 
@@ -132,8 +128,8 @@ use crate::{
         Interop, ModuleCode, Setters,
     },
     model::{
-        Access, Attribute, Detail, Element, Event, Field, JsonShape, Named, Presence, Slot,
-        UnionMember, ValueKind,
+        Access, Attribute, Detail, Element, Event, Field, HostKind, JsonShape, Named, Presence,
+        Slot, UnionMember, ValueKind,
     },
 };
 
@@ -339,7 +335,7 @@ fn alias_enum(
     members: &[UnionMember],
     json: &mut Json,
 ) -> (Option<Ident>, Option<TokenStream>) {
-    let (id, new) = alias(json, declared, &Alias::Members(members.to_vec()));
+    let (id, new) = alias(json, declared, Alias::Members(members.to_vec()));
     let item = new.then(|| {
         crate::claim(&mut json.emitted_enums, id.to_string());
         union_enum(&id, None, members, json)

@@ -107,7 +107,10 @@ fn read_frontier(
         .flat_map(DeclarationFile::links)
         .cloned()
         .collect();
-    let files: DeclarationFiles = files.into_iter().chain(modules).collect();
+    let files = modules.into_iter().fold(files, |mut visited, (path, module)| {
+        visited.entry(path).or_insert(module);
+        visited
+    });
     let next = links.into_iter().filter(|file| !files.contains_key(file)).collect();
     ControlFlow::Continue((files, next))
 }
@@ -357,7 +360,7 @@ fn under(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
     let nested = entries
         .map(|entry| of_entry(root, &entry.map_err(unread)?, unread))
         .collect::<Result<Vec<_>, Error>>()?;
-    Ok(nested.concat())
+    Ok(nested.into_iter().flatten().collect())
 }
 
 /// The files of `entry`: itself, or what is under it when it is a directory;
@@ -368,9 +371,15 @@ fn of_entry(
     unread: impl Fn(std::io::Error) -> Error,
 ) -> Result<Vec<PathBuf>, Error> {
     let path = entry.path();
-    match entry.file_type().map_err(unread)? {
-        kind if kind.is_dir() => under(root, &path),
-        _ => Ok(path.strip_prefix(root).map(Path::to_path_buf).into_iter().collect()),
+    let kind = entry.file_type().map_err(unread)?;
+    if !sofi_types::package_json::ordinary_package_name(&entry.file_name(), kind.is_dir()) {
+        Ok(Vec::new())
+    } else if kind.is_dir() {
+        under(root, &path)
+    } else if kind.is_file() {
+        Ok(path.strip_prefix(root).map(Path::to_path_buf).into_iter().collect())
+    } else {
+        Ok(Vec::new())
     }
 }
 

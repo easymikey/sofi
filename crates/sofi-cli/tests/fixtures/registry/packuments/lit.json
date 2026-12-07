@@ -39,6 +39,12 @@
         "tarball": "{registry}/tarballs/lit/lit-3.3.1.tgz",
         "integrity": "sha512-RH8URD15aboikXyE9ua468rbg5v1RSecCMC8sS9rqdFk/PIJjD0MwJU5V4Du8b+5gweSXx9xUKufVofNzxP4vg=="
       }
+    },
+    "v3.0.0": {
+      "dist": {
+        "tarball": "{registry}/unused",
+        "shasum": "0000000000000000000000000000000000000000"
+      }
     }
   }
 }

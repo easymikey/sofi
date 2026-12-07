@@ -11,7 +11,7 @@ use std::{
 use serde_json::Value;
 
 use sofi_types::{
-    exports::{BROWSER, browser_entry, browser_export_keys, export_target},
+    exports::{BROWSER, browser_entry, browser_export_keys, export_target, safe_url_path},
     package_json::{is_browser_entry, is_runtime_file, lacks_runtime_files},
     package_name::PackageName,
     pin::{Pin, Pins},
@@ -200,7 +200,7 @@ fn package_entries(
         has_entry
             .then(|| (name.to_string(), format!("{package_url}/{entry}")))
             .into_iter()
-            .chain(dependency_exports(name, &package_url, &package))
+            .chain(dependency_exports(name, &package_url, &package, &entry))
             .chain([prefix])
             .collect()
     };
@@ -212,12 +212,17 @@ fn dependency_exports(
     name: &PackageName,
     package_url: &str,
     package: &CachedPackage,
+    entry: &str,
 ) -> Vec<(String, String)> {
-    let Some(exports) = package.json.get("exports") else { return Vec::new() };
+    let Some(exports) = package.json.get("exports").filter(|exports| {
+        exports.as_object().is_some_and(|entries| entries.keys().any(|key| key.starts_with("./")))
+    }) else {
+        return Vec::new();
+    };
     let files: BTreeSet<_> = package
         .files
         .iter()
-        .filter(|file| is_runtime_file(file))
+        .filter(|file| is_runtime_file(file) || is_browser_entry(file, entry))
         .filter_map(|file| file.to_str().map(|text| text.replace(std::path::MAIN_SEPARATOR, "/")))
         .filter(|file| safe_url_path(file))
         .collect();
@@ -231,12 +236,6 @@ fn dependency_exports(
                 .then(|| (format!("{name}/{subpath}"), format!("{package_url}/{file}")))
         })
         .collect()
-}
-
-fn safe_url_path(path: &str) -> bool {
-    path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
-        && !path.contains(['\\', '?', '#', '%', '*'])
-        && !path.contains(char::is_control)
 }
 
 /// The entries of the library `name` at `version`: each of `specifiers`

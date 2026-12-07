@@ -94,6 +94,7 @@ impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
 mod tests {
     use super::*;
     use crate::{
+        advisory::AdvisoryRecord,
         cli::{pending_request, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Responses},
@@ -136,8 +137,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let lit = "lit".parse::<PackageName>()?;
         let asked =
             (PackageId { name: lit.clone(), version: Version::parse("3.0.0")? }, registry.clone());
-        let records =
-            vec![Advisory { package: asked.0.clone(), id: "GHSA-2".into(), title: "xss".into() }];
+        let records = vec![AdvisoryRecord { id: "GHSA-2".into(), title: "xss".into() }];
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", LIBRARY), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
@@ -163,11 +163,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         );
         let records = advisories
             .iter()
-            .map(|(id, title)| Advisory {
-                package: asked.0.clone(),
-                id: (*id).into(),
-                title: (*title).into(),
-            })
+            .map(|(id, title)| AdvisoryRecord { id: (*id).into(), title: (*title).into() })
             .collect();
         Ok(Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(found))]),

@@ -239,6 +239,15 @@ local = {{ path = "local" }}
     }
 
     #[test]
+    fn add_fetches_the_supported_release_even_with_a_legacy_version_alias() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let added = registry.add(&["lit@3.0.0"], None).unwrap();
+        assert!(added.status.success(), "{}", stderr(&added));
+        assert_eq!(added_pins(&added), ["lit@3.0.0"]);
+        assert!(cached_dir(added.project.path(), "lit").unwrap().join("package.json").is_file());
+    }
+
+    #[test]
     fn every_pinned_package_comes_with_its_integrity_and_is_downloaded() {
         // given a registry
         let registry = MiniRegistry::start(None).unwrap();

@@ -191,6 +191,25 @@ mod tests {
         assert!(!project.path().join("sofi.toml").exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn registry_edit_refuses_an_occupied_npmrc_name_before_creating_config() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let dir = project.path();
+        std::fs::create_dir(dir.join("home")).unwrap();
+        std::fs::write(dir.join("home/.npmrc"), format!("registry={}\n", registry.url)).unwrap();
+        let target = dir.join("absent");
+        let npmrc = dir.join(".npmrc");
+        std::os::unix::fs::symlink(&target, &npmrc).unwrap();
+        let added = sofi(dir, "add", &["--registry", &registry.url, KIT]).unwrap();
+        assert_eq!(added.status.code(), Some(2), "{}", stderr(&added));
+        assert!(stderr(&added).contains(".npmrc changed"), "{}", stderr(&added));
+        assert_eq!(std::fs::read_link(npmrc).unwrap(), target);
+        assert!(!target.exists());
+        assert!(!dir.join("sofi.toml").exists());
+    }
+
     #[test]
     fn registry_adds_the_scope_line_to_the_npmrc_and_nothing_else() {
         // given a default registry and a private one that no .npmrc line routes

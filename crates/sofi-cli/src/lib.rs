@@ -122,9 +122,16 @@ fn build_round(
 
 fn watch_config_input(
     input: &Result<file::File, file::Error>,
+    out: &Path,
     stdout: &mut impl std::io::Write,
 ) -> std::io::Result<()> {
-    let Ok(file::File::Found { path, .. }) = input else { return Ok(()) };
+    let path = match input {
+        Ok(file::File::Found { path, .. }) => path.clone(),
+        Ok(file::File::Missing { path }) if path.ends_with("sofi.toml") => {
+            sofi::__private::absent_watch_path(path, out)?
+        }
+        _ => return Ok(()),
+    };
     let path = path.display().to_string();
     if path.contains(['\r', '\n']) {
         writeln!(stdout, "cargo::warning=not watched, the path has a line break: {path:?}")
@@ -144,10 +151,11 @@ fn build_jobs(
         .into_iter()
         .try_for_each(|name| writeln!(stdout, "cargo::rerun-if-env-changed={name}"))
         .into_diagnostic()?;
+    let out = std::env::var_os("OUT_DIR").ok_or_else(|| miette::miette!("OUT_DIR is not set"))?;
     responses
         .read
         .values()
-        .try_for_each(|input| watch_config_input(input, &mut stdout))
+        .try_for_each(|input| watch_config_input(input, Path::new(&out), &mut stdout))
         .into_diagnostic()?;
     drop(stdout);
     let jobs = generate::configured::jobs(request, cache).map_err(error::JobErrors)?;
@@ -420,10 +428,7 @@ fn carry_out(
     let quiet_pins = cli.quiet
         && format == Format::Json
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
-    // Refuse a stale config edit before touching any accompanying .npmrc or build.rs.
-    if let Some(path) = commit_config(&mut report, responses)? {
-        report_write(path, verbosity);
-    }
+    commit_project_edits(&mut report, responses, verbosity)?;
     let roots = report.generated_under;
     report.files.into_iter().try_for_each(|(path, file)| {
         let root = generated_root(&roots, &path);
@@ -456,16 +461,30 @@ fn carry_out(
     Ok(report.status)
 }
 
-fn commit_config(
+/// Validate every planned edit before publishing any. This is not a transaction:
+/// a late conflict or I/O error can leave earlier edits published.
+fn commit_project_edits(
     report: &mut Report,
     responses: &Responses,
-) -> Result<Option<PathBuf>, file::Error> {
-    let Some(path) = report.config_path.take() else { return Ok(None) };
-    let changed = || file::Error::ConfigChanged { path: path.clone() };
-    let original =
-        responses.read.get(&path).and_then(|read| read.as_ref().ok()).ok_or_else(changed)?;
-    let (bytes, _) = report.files.remove(&path).ok_or_else(changed)?;
-    Ok(shell::replace_config(original, &bytes)?.then_some(path))
+    verbosity: Verbosity,
+) -> Result<(), file::Error> {
+    let edits = report
+        .project_edits
+        .iter()
+        .map(|(path, expected)| {
+            let changed = || file::Error::ConfigChanged { path: path.clone() };
+            let original =
+                responses.read.get(path).ok_or_else(changed)?.as_ref().map_err(Clone::clone)?;
+            shell::check_project_edit(path, *expected, original)?;
+            let (bytes, _) = report.files.remove(path).ok_or_else(changed)?;
+            Ok((path, original, bytes))
+        })
+        .collect::<Result<Vec<_>, file::Error>>()?;
+    edits.into_iter().try_for_each(|(path, original, bytes)| {
+        shell::replace_project_file(original, &bytes)?
+            .then(|| report_write(path.clone(), verbosity));
+        Ok(())
+    })
 }
 
 fn generated_root<'a>(roots: &'a [PathBuf], path: &Path) -> Option<&'a Path> {
@@ -558,10 +577,17 @@ mod tests {
         let mut directives = Vec::new(); // mut: Write takes a mutable receiver.
         let metadata =
             file::File::Found { path: "Cargo.toml".into(), bytes: Vec::new(), mode: None };
-        let absent = file::File::Missing { path: "sofi.toml".into() };
-        watch_config_input(&Ok(metadata), &mut directives).unwrap();
-        watch_config_input(&Ok(absent), &mut directives).unwrap();
-        assert_eq!(directives, b"cargo::rerun-if-changed=Cargo.toml\n");
+        let root = tempfile::tempdir().unwrap();
+        let absent = file::File::Missing { path: root.path().join("sofi.toml") };
+        watch_config_input(&Ok(metadata), Path::new("."), &mut directives).unwrap();
+        watch_config_input(&Ok(absent), Path::new("."), &mut directives).unwrap();
+        assert_eq!(
+            String::from_utf8(directives).unwrap(),
+            format!(
+                "cargo::rerun-if-changed=Cargo.toml\ncargo::rerun-if-changed={}\n",
+                std::fs::canonicalize(root.path()).unwrap().display()
+            )
+        );
     }
 
     #[cfg(unix)]
@@ -608,6 +634,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_stale_registry_edit_leaves_both_project_files_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("sofi.toml");
+        let registry = dir.path().join(".npmrc");
+        std::fs::write(&registry, "# old").unwrap();
+        let paths = vec![config.clone(), registry.clone()];
+        let responses = Responses {
+            read: paths.iter().map(|path| (path.clone(), shell::read_file(path))).collect(),
+            ..Responses::default()
+        };
+        let report = Report {
+            files: paths.iter().map(|path| (path.clone(), (b"planned".to_vec(), None))).collect(),
+            project_edits: paths
+                .into_iter()
+                .map(|path| (path, sofi_core::report::Expected::OriginalRead))
+                .collect(),
+            ..Report::default()
+        };
+        std::fs::write(&registry, "# concurrent edit").unwrap();
+        let cli = Cli::try_parse_from(["sofi", "add", "lit"]).unwrap();
+        assert_eq!(
+            carry_out(report, &cli, Format::Text, &responses),
+            Err(file::Error::ConfigChanged { path: registry.clone() })
+        );
+        assert_eq!(std::fs::read(registry).unwrap(), b"# concurrent edit");
+        assert_eq!(shell::read_file(&config), Ok(file::File::Missing { path: config }));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_config_file_that_is_a_link_keeps_its_link() {
@@ -615,7 +670,7 @@ mod tests {
         let (real, link) = (dir.path().join("real.toml"), dir.path().join("sofi.toml"));
         std::fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        shell::replace_config(&shell::read_file(&link).unwrap(), b"new").unwrap();
+        shell::replace_project_file(&shell::read_file(&link).unwrap(), b"new").unwrap();
         assert_eq!(
             (
                 std::fs::read_to_string(&real).unwrap(),

@@ -27,20 +27,25 @@ pub fn export_target(
 pub const BROWSER: &[&str] = &["browser", "import", "default"];
 
 /// The subpath (`./sub`) under which `exports` exposes the package file
-/// `file` (`./dir/file.js`): the first key whose target, picked as
-/// [`export_target`] picks it, is `file` or a pattern matching it.
+/// `file` (`./dir/file.js`): the first concrete candidate that resolves
+/// back to `file` under [`export_target`], after exact and pattern precedence.
 #[must_use]
 pub fn reverse_export(
     exports: &serde_json::Value,
     file: &str,
     conditions: &[&str],
 ) -> Option<String> {
-    exports.as_object()?.iter().find_map(|(key, target)| {
-        match condition_target(target, None, conditions)? {
-            ExportTarget::Path(target) => subpath_of(key, &target, file),
-            ExportTarget::Null => None,
-        }
-    })
+    exports
+        .as_object()?
+        .iter()
+        .filter(|(key, _)| key.as_str() == "." || key.starts_with("./"))
+        .find_map(|(key, target)| {
+            let target = condition_target(target, None, conditions)?.path()?;
+            let candidate = subpath_of(key, &target, file)?;
+            (!candidate.contains('*')
+                && export_target(exports, &candidate, conditions).as_deref() == Some(file))
+            .then_some(candidate)
+        })
 }
 
 /// The `exports` key `key` with its `*` filled when its `target` matches
@@ -174,20 +179,52 @@ fn escape(part: &str) -> Option<(u8, &str)> {
     all_hex.then(|| u8::from_str_radix(hex, 16).ok()).flatten().map(|byte| (byte, rest))
 }
 
+/// Whether a package-relative path can be used verbatim in an import-map URL.
+#[must_use]
+pub fn safe_url_path(path: &str) -> bool {
+    path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+        && !path.contains(['\\', '?', '#', '%', '*'])
+        && !path.contains(char::is_control)
+}
+
 /// The file of the package that its bare name loads in a browser: `exports`
 /// for `.`, else `module`, `main`, `index.js`.
 #[must_use]
 pub fn browser_entry(package_json: &serde_json::Value) -> String {
-    package_json
-        .get("exports")
-        .and_then(|exports| export_target(exports, ".", BROWSER))
-        .or_else(|| {
-            ["module", "main"]
-                .iter()
-                .find_map(|field| package_json.get(*field)?.as_str())
-                .filter(|file| !file.is_empty())
-                .map(str::to_owned)
-        })
-        .map(|file| file.trim_start_matches("./").to_owned())
-        .unwrap_or_else(|| "index.js".to_owned())
+    let exported =
+        package_json.get("exports").and_then(|exports| export_target(exports, ".", BROWSER));
+    let fallback = || {
+        ["module", "main"]
+            .into_iter()
+            .filter_map(|field| package_json.get(field)?.as_str())
+            .find(|file| !file.is_empty())
+    };
+    exported.as_deref().or_else(fallback).unwrap_or("index.js").trim_start_matches("./").to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_module_does_not_hide_main() {
+        let manifest = serde_json::json!({"module": "", "main": "./main.js"});
+        assert_eq!(browser_entry(&manifest), "main.js");
+    }
+
+    #[rstest::rstest]
+    #[case("./dist/button.js", "./public/button")]
+    #[case("./dist/ui/card.js", "./public/ui/card")]
+    #[case("./dist/index.js", "./index")]
+    fn reverse_skips_shadowed_candidates_and_continues_to_a_public_alias(
+        #[case] file: &str,
+        #[case] key: &str,
+    ) {
+        let exports = serde_json::json!({
+            "./*": "./dist/*.js", "./button": null,
+            "./ui/*": "./other/*.js", "./public/*": "./dist/*.js"
+        });
+        assert_eq!(reverse_export(&exports, file, BROWSER).as_deref(), Some(key));
+        assert_eq!(export_target(&exports, key, BROWSER).as_deref(), Some(file));
+    }
 }

@@ -22,7 +22,7 @@ use crate::{
     },
     range::{ParseError, Range},
     registry_url::RegistryUrl,
-    report::{Format, IntoReport, Report},
+    report::{Expected, Format, IntoReport, Report},
     resolve::{self, PreferredVersions, Requester, Requirement, Requirements},
 };
 
@@ -754,6 +754,12 @@ impl IntoReport for AddReport {
         };
         let report = Report::config_edit(path, text);
         Report {
+            project_edits: report
+                .project_edits
+                .into_iter()
+                .chain(npmrc.iter().map(|(rc, _)| (rc.clone(), Expected::OriginalRead)))
+                .chain(build_script.iter().map(|(script, _)| (script.clone(), Expected::Missing)))
+                .collect(),
             files: report.files.into_iter().chain(npmrc).chain(build_script).collect(),
             lines,
             stderr,

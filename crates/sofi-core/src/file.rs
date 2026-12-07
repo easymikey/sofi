@@ -61,15 +61,15 @@ pub enum Error {
         #[source]
         cause: Cause,
     },
-    /// The project config changed since the command read it.
+    /// The project file changed since the command read it.
     #[error("{} changed while sofi was preparing the edit", path.display())]
     #[diagnostic(help("rerun the command to apply the edit to the current file"))]
     ConfigChanged {
-        /// The config that was going to be edited.
+        /// The project file that was going to be edited.
         path: PathBuf,
     },
-    /// Another config edit owns the staging file beside the config.
-    #[error("cannot edit the config while {} exists", lock.display())]
+    /// Another project edit owns the staging file beside the target.
+    #[error("cannot edit the file while {} exists", lock.display())]
     #[diagnostic(help(
         "retry after the other sofi command finishes. If it was interrupted, remove the stale lock first"
     ))]

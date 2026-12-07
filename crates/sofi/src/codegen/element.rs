@@ -512,7 +512,7 @@ pub(super) fn field(
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let unknown = match &attribute.ty.kind {
-        ValueKind::JsOnly(text) | ValueKind::Unknown(text) => {
+        ValueKind::JsOnly(crate::model::HostValue { text, .. }) | ValueKind::Unknown(text) => {
             let note = format!(" Manifest type: `{}`.", code_text(text));
             Some(quote! { #[doc = #note] })
         }

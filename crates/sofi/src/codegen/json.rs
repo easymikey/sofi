@@ -2,8 +2,8 @@
 
 use super::{
     BackendOutput, Bodies, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
-    TypeNames, UnionMember, code_text, field_base, field_ident, format_ident, other_variant,
-    pascal, quote, union_enum, variants,
+    TypeNames, UnionMember, code_text, enums::named_union_enum, field_base, field_ident,
+    format_ident, other_variant, pascal, quote, variants,
 };
 
 /// The number formatter attributes and JSON share: shortest round-trip
@@ -68,7 +68,7 @@ pub(crate) fn json_write_statements(
 }
 
 /// A type the TS source declares under a name.
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 pub(super) enum Alias {
     Members(Vec<UnionMember>),
     Object(Vec<Field>),
@@ -167,16 +167,16 @@ pub(super) struct Types<'a> {
 /// The Rust name for the declared type `name` with `definition`, and
 /// whether it is new: identical definitions share one name, different
 /// ones under the same name get `2`, `3`.
-pub(super) fn alias(json: &mut Json, name: &str, definition: &Alias) -> (Ident, bool) {
+pub(super) fn alias(json: &mut Json, name: &str, definition: Alias) -> (Ident, bool) {
     if let Some((_, _, id)) = json.aliases.iter().find(|(alias_name, alias_definition, _)| {
-        alias_name == name && alias_definition == definition
+        alias_name == name && alias_definition == &definition
     }) {
         return (id.clone(), false);
     }
     let id = json.taken.fresh(&pascal(name));
     json.aliases = std::mem::take(&mut json.aliases)
         .into_iter()
-        .chain([(name.to_owned(), definition.clone(), id.clone())])
+        .chain([(name.to_owned(), definition, id.clone())])
         .collect();
     (id, true)
 }
@@ -263,7 +263,7 @@ fn named_union(
     name: &str,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    let (id, _) = alias(types.json, name, &Alias::Members(members.to_vec()));
+    let (id, _) = alias(types.json, name, Alias::Members(members.to_vec()));
     union_items(types, &id, members)
 }
 
@@ -283,20 +283,21 @@ fn union_items(
     id: &Ident,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
+    let names = std::cell::LazyCell::new(|| variants(members));
     if crate::claim(&mut types.json.emitted_enums, id.to_string()) {
-        let item = union_enum(id, None, members, types.json);
+        let item = named_union_enum(id, members, &names, types.json);
         types.json.add(item);
     }
     if types.writer == JsonWriter::Included
         && crate::claim(&mut types.json.emitted_methods, id.to_string())
     {
-        let write = union_json(types.json, id, members);
+        let write = union_json(types.json, id, members, &names);
         types.json.add(write);
     }
     if types.json.interop == Interop::ClientReaders
         && crate::claim(&mut types.json.emitted_methods, format!("{id} from_js"))
     {
-        let from_js = union_from_js(types.json, id, members);
+        let from_js = union_from_js(types.json, id, members, &names);
         types.json.add(from_js);
     }
     (quote! { #id }, read_own(id))
@@ -309,7 +310,7 @@ fn named_object(
     fields: &[Field],
     dropped: &[String],
 ) -> (TokenStream, TokenStream) {
-    let (id, new) = alias(types.json, name, &Alias::Object(fields.to_vec()));
+    let (id, new) = alias(types.json, name, Alias::Object(fields.to_vec()));
     if !new {
         return (quote! { #id }, read_own(&id));
     }
@@ -478,17 +479,15 @@ fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String
         let doc = format!(" Leaves out the function members {names}: they only exist in JS.");
         quote! { #[doc = #doc] }
     });
-    let parts: Vec<(TokenStream, TokenStream, Option<TokenStream>)> = fields
+    let mut taken = Names::default();
+    let (reads, defs, writes): (Vec<_>, Vec<_>, TokenStream) = fields
         .iter()
-        .scan(Names::default(), |taken, field| {
+        .map(|field| {
             let name = field_ident(&taken.fresh(&field_base(&field.name)));
-            Some(object_field(types, id, field, &name))
+            let (read, def, write) = object_field(types, id, field, &name);
+            (read, def, write.unwrap_or_default())
         })
         .collect();
-    let (reads, rest): (Vec<_>, Vec<_>) =
-        parts.into_iter().map(|(read, def, write)| (read, (def, write))).unzip();
-    let (defs, writes): (Vec<_>, Vec<_>) = rest.into_iter().unzip();
-    let writes: Vec<TokenStream> = writes.into_iter().flatten().collect();
     let from_js = (types.json.interop == Interop::ClientReaders).then(|| {
         from_js(
             id,
@@ -523,7 +522,7 @@ fn object(types: &mut Types<'_>, id: &Ident, fields: &[Field], dropped: &[String
             fn write_json(&self, out: &mut String) {
                 out.push('{');
                 let start = out.len();
-                #(#writes)*
+                #writes
                 out.push('}');
             }
         }
@@ -571,13 +570,17 @@ fn object_field(
     (read, def, entry)
 }
 
-/// `write_json` for a union enum made by [`union_enum`].
-fn union_json(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenStream {
-    let variants = variants(members);
+/// `write_json` for a union enum made by [`named_union_enum`].
+fn union_json(
+    json: &mut Json,
+    id: &Ident,
+    members: &[UnionMember],
+    variants: &[Ident],
+) -> TokenStream {
     let literal = members.iter().all(|member| member.literal_text().is_some());
     let arms: Vec<TokenStream> = members
         .iter()
-        .zip(&variants)
+        .zip(variants)
         .map(|(member, v)| match member {
             UnionMember::StringLiteral { value, .. } => {
                 let text = json_string(value);
@@ -600,7 +603,7 @@ fn union_json(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenStre
             }
         })
         .collect();
-    let other = literal.then(|| other_arm(json, &variants, members));
+    let other = literal.then(|| other_arm(json, variants, members));
     quote! {
         impl #id {
             fn write_json(&self, out: &mut String) {
@@ -788,18 +791,22 @@ pub(super) fn some(read: &TokenStream) -> TokenStream {
     }
 }
 
-/// `from_js` for a union enum made by [`union_enum`]: literals match the raw
+/// `from_js` for a union enum made by [`named_union_enum`]: literals match the raw
 /// value, open members take any value of their type.
-fn union_from_js(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenStream {
+fn union_from_js(
+    json: &mut Json,
+    id: &Ident,
+    members: &[UnionMember],
+    variants: &[Ident],
+) -> TokenStream {
     let literal = members.iter().all(|member| member.literal_text().is_some());
     let number_literal =
         members.iter().any(|member| matches!(member, UnionMember::NumberLiteral { .. }));
     if literal || number_literal {
         crate::claim(&mut json.helpers, Helper::JsNumber);
     }
-    let variants = variants(members);
     let (literals, open): (Vec<_>, Vec<_>) =
-        members.iter().zip(&variants).partition(|(member, _)| {
+        members.iter().zip(variants).partition(|(member, _)| {
             matches!(member, UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. })
         });
     let checks = literals.into_iter().chain(open).map(|(member, v)| match member {
@@ -830,7 +837,7 @@ fn union_from_js(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenS
         },
     });
     let other = literal.then(|| {
-        let other = other_variant(&variants);
+        let other = other_variant(variants);
         quote! {
             if let Some(text) = value.as_string().or_else(|| value.as_f64().map(js_number)) {
                 return Some(Self::#other(text));
@@ -843,4 +850,23 @@ fn union_from_js(json: &mut Json, id: &Ident, members: &[UnionMember]) -> TokenS
 /// `value` as a JSON string literal.
 pub(super) fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Interop, Json, JsonWriter, Types, UnionMember, named_union};
+
+    #[test]
+    fn client_union_reads_a_literal_before_its_open_type_despite_name_collision() {
+        let members = [
+            UnionMember::String,
+            UnionMember::StringLiteral { value: "exact".into(), label: Some("String".into()) },
+        ];
+        let mut json = Json::new(Interop::ClientReaders);
+        let mut types = Types { json: &mut json, writer: JsonWriter::Included };
+        drop(named_union(&mut types, "Choice", &members));
+        let source = prettyplease::unparse(&syn::parse2(json.items.into_iter().collect()).unwrap());
+        let (_, reader_after_literal) = source.split_once("return Some(Self::String2);").unwrap();
+        assert!(reader_after_literal.contains("return Some(Self::String(text));"));
+    }
 }

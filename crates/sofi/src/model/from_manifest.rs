@@ -5,8 +5,9 @@ use sofi_types::element::{InvalidTagName, TagName};
 use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
-    Access, Attribute, CssCustomProperty, Detail, Element, Event, JsonShape, Module, ModulePath,
-    Named, Nullish, NullishExpansion, Property, Slot, Style, ValueKind, ValueType,
+    Access, Attribute, CssCustomProperty, Detail, Element, Event, HostKind, HostValue, JsonShape,
+    Module, ModulePath, Named, Nullish, NullishExpansion, Property, Slot, Style, ValueKind,
+    ValueType,
     typescript::{
         TypeLookup, nullish_expansion, parse_in, parse_typed, text_of, type_arguments,
         union_members, unparen, with_type,
@@ -522,7 +523,13 @@ fn property_type(
         && split_host(unmodelled, scope.as_ref()).is_some()
     {
         return (
-            ValueType { kind: ValueKind::JsOnly(unmodelled.clone()), ..parsed },
+            ValueType {
+                kind: ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Opaque,
+                    text: unmodelled.clone(),
+                }),
+                ..parsed
+            },
             only_nullish,
             required_value,
         );
@@ -584,7 +591,7 @@ fn typed_attribute(
     let (parsed, dropped) = rescued.map(|(kept, host)| (kept, Some(host))).unwrap_or((first, None));
     // Nothing renderable: server render treats it as any unmodelled type.
     let kind = match parsed.kind {
-        ValueKind::JsOnly(text) => ValueKind::Unknown(text),
+        ValueKind::JsOnly(host) => ValueKind::Unknown(host.text),
         kind @ (ValueKind::String
         | ValueKind::Number
         | ValueKind::Boolean

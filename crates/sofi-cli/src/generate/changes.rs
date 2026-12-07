@@ -1,8 +1,5 @@
 //! Plans file changes by comparing generated modules with the current output.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use sofi::{
     __private::GENERATED_HEADER, CodegenOutput, Error, Errors, OutputFilePlan, PlacementProblem,
@@ -10,13 +7,13 @@ use sofi::{
 };
 use sofi_core::exchange::CodegenChanges;
 
-use super::job::Job;
+use super::job::{Job, JobOutput};
 
 /// What `job` would change, or every problem with it.
 pub(crate) fn plan(job: &Job) -> Result<CodegenChanges, Errors> {
     let root = job.output().root();
     let generated = job.plan().output()?;
-    let disk = on_disk(root, &generated).map_err(Errors::from)?;
+    let disk = on_disk(job.output(), &generated).map_err(Errors::from)?;
     let foreign = overwrite_errors(job, &generated, &disk);
     foreign.into_iter().map(Errors::from).reduce(Errors::combine).map(Err).unwrap_or(Ok(()))?;
     let OutputFilePlan { write, remove, keep } = reconcile(&generated, &disk);
@@ -65,18 +62,15 @@ fn overwrite_errors(
 
 /// What `root` holds at the planned files and at every `.rs` file of a module
 /// directory, by path under `root`; a file that is not there does not exist.
-fn on_disk(root: &Path, generated: &CodegenOutput) -> Result<BTreeMap<PathBuf, String>, Error> {
-    let dirs: BTreeSet<&Path> = generated
-        .files
-        .keys()
-        .filter(|path| path.file_name().is_some_and(|name| name == "mod.rs"))
-        .filter_map(|path| path.parent())
-        .collect();
-    sofi::__private::target_files(
-        root,
-        dirs.into_iter().map(Path::to_path_buf),
-        generated.files.keys().cloned(),
-    )
+fn on_disk(
+    output: &JobOutput,
+    generated: &CodegenOutput,
+) -> Result<BTreeMap<PathBuf, String>, Error> {
+    let owned_dir = match output {
+        JobOutput::ModuleDir { dir, .. } => Some(dir.clone()),
+        JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => None,
+    };
+    sofi::__private::target_files(output.root(), owned_dir, generated.files.keys().cloned())
 }
 
 #[cfg(test)]

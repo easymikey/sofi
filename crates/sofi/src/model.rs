@@ -252,6 +252,22 @@ pub(crate) struct ValueType {
     pub(crate) nullish: Nullish,
 }
 
+/// Which client type can represent the whole non-nullish host value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostKind {
+    Element,
+    Date,
+    Function,
+    Opaque,
+}
+
+/// The host type and its TypeScript spelling for diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HostValue {
+    pub(crate) kind: HostKind,
+    pub(crate) text: String,
+}
+
 /// The non-nullish kind of a modelled value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ValueKind {
@@ -276,7 +292,7 @@ pub(crate) enum ValueKind {
     Json(JsonShape),
     /// A type that only exists in JS (DOM nodes, `Date`, functions, …);
     /// holds the original type text.
-    JsOnly(String),
+    JsOnly(HostValue),
     /// Anything sofi does not model; holds the original type text.
     Unknown(String),
 }

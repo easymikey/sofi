@@ -94,9 +94,86 @@ fn cache_lit(tmp: &Path, integrity: &str) -> TestResult {
     Ok(())
 }
 
+fn alias_project(dir: &Path) -> TestResult {
+    let integrity = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+    let package = dir.join("cache/npm").join(integrity.parse::<Integrity>()?.cache_path());
+    std::fs::create_dir_all(package.join("docs"))?;
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"kit","version":"1.0.0","exports":{
+        ".":"./start", "./entry":"./start", "./widgets/*":"./*.js", "./widgets/preview":null,
+        "./manual":"./docs/demo.js", "./notes":"./.notes.json", "./extra":"./extra"}}"#,
+    )?;
+    for file in ["start", "button.js", "preview.js", "docs/demo.js", ".notes.json", "extra"] {
+        std::fs::write(package.join(file), file)?;
+    }
+    std::fs::create_dir(dir.join("lib"))?;
+    std::fs::write(
+        dir.join("lib/package.json"),
+        r#"{"name":"ui","version":"1.0.0","customElements":"custom-elements.json","dependencies":{"kit":"1"}}"#,
+    )?;
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/button.json"),
+        dir.join("lib/custom-elements.json"),
+    )?;
+    std::fs::write(
+        dir.join("sofi.toml"),
+        format!(
+            "[dependencies]\nui = {{ path = 'lib', output = 'ui.rs', backend = 'maud' }}\nkit = '^1'\n[pins]\nkit = {{ version = '1.0.0', integrity = '{integrity}' }}\n"
+        ),
+    )?;
+    Ok(())
+}
+
+fn run_with_cache(dir: &Path, args: &[&str]) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(args)
+        .args(["--cache", "cache"])
+        .current_dir(dir)
+        .env("HOME", dir.join("home"))
+        .output()
+}
+
+#[cfg(test)]
+fn assert_public_aliases(dir: &Path, map: &serde_json::Value) {
+    for (alias, file) in
+        [("kit", "start"), ("kit/entry", "start"), ("kit/widgets/button", "button.js")]
+    {
+        let url = map["imports"][alias].as_str().ok_or("missing alias").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(url.trim_start_matches('/'))).unwrap(), file);
+    }
+    assert!(map["imports"].get("kit/widgets/preview").is_none());
+    assert!(dir.join("vendor/kit@1.0.0/preview.js").is_file());
+    for (alias, file) in [("manual", "docs/demo.js"), ("notes", ".notes.json"), ("extra", "extra")]
+    {
+        assert!(map["imports"].get(format!("kit/{alias}")).is_none());
+        assert!(!dir.join("vendor/kit@1.0.0").join(file).exists());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gen_and_vendor_agree_on_public_dependency_aliases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        alias_project(dir).unwrap();
+        let gen_run = run_with_cache(dir, &["gen"]).unwrap();
+        assert!(gen_run.status.success(), "{}", stderr(&gen_run));
+        let vendor_run = run_with_cache(dir, &["vendor", "vendor"]).unwrap();
+        assert!(vendor_run.status.success(), "{}", stderr(&vendor_run));
+        let code = std::fs::read_to_string(dir.join("ui.rs")).unwrap();
+        let literal = code
+            .lines()
+            .find_map(|line| line.strip_prefix("pub const IMPORT_MAP: &str = "))
+            .ok_or("missing import map")
+            .unwrap();
+        let json: String = serde_json::from_str(literal.trim_end_matches(';')).unwrap();
+        let map: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_public_aliases(dir, &map);
+    }
 
     #[test]
     fn fetch_resolves_the_package_json_through_the_registry_and_ignores_a_lock() {

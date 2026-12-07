@@ -44,7 +44,7 @@ pub enum Error {
 pub struct Packument {
     /// Every usable release, by version.
     pub releases: BTreeMap<Version, Rc<Release>>,
-    /// Published versions with a legacy shasum and no dist.integrity.
+    /// Published versions with a legacy shasum and no usable release under any version alias.
     pub shasum_only: BTreeSet<Version>,
     /// The `latest` dist-tag, when it names a release.
     pub latest: Option<Version>,
@@ -169,6 +169,8 @@ impl RawRelease {
     /// The release, unless it has no usable tarball URL or no supported digest to
     /// verify it with, or a dependency named by no package name.
     fn into_release(self) -> Option<Release> {
+        let tarball = TarballUrl::try_from(self.dist.tarball.as_deref()?).ok()?;
+        let integrity = self.dist.integrity.as_deref()?.parse::<Integrity>().ok()?;
         let required = required_entries(
             self.dependencies,
             self.peer_dependencies,
@@ -180,20 +182,20 @@ impl RawRelease {
                 .into_iter()
                 .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
                 .collect::<Option<_>>()?,
-            tarball: self.dist.tarball.and_then(|url| TarballUrl::try_from(url.as_str()).ok())?,
-            integrity: self.dist.integrity.and_then(|text| text.parse::<Integrity>().ok())?,
+            tarball,
+            integrity,
         })
     }
 }
 
 /// A `versions` entry as a release, unless its version or release is unusable.
 fn parse_release((version, release): (String, RawRelease)) -> Option<(Version, Rc<Release>)> {
-    Version::parse(version).ok().zip(release.into_release().map(Rc::new))
+    Some((Version::parse(version).ok()?, Rc::new(release.into_release()?)))
 }
 
 impl RawPackument {
     fn into_packument(self) -> Packument {
-        let shasum_only: BTreeSet<_> = self
+        let mut shasum_only: BTreeSet<_> = self
             .versions
             .iter()
             .filter(|(_, release)| release.dist.has_only_shasum())
@@ -201,6 +203,7 @@ impl RawPackument {
             .collect();
         let releases: BTreeMap<Version, Rc<Release>> =
             self.versions.into_iter().filter_map(parse_release).collect();
+        shasum_only.retain(|version| !releases.contains_key(version));
         let latest = self
             .dist_tags
             .get("latest")
@@ -235,6 +238,18 @@ mod tests {
         let packument: Packument = text.parse()?;
         assert_eq!(packument.releases.len(), 1);
         assert_eq!(packument.latest, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_with_a_usable_alias_is_not_shasum_only() -> TestResult {
+        let packument: Packument = r#"{"versions":{
+            "1.0.0":{"dist":{"tarball":"https://r/old.tgz","shasum":"legacy"}},
+            "v1.0.0":{"dist":{"tarball":"https://r/new.tgz","integrity":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}
+        }}"#.parse()?;
+        let version = Version::parse("1.0.0")?;
+        assert!(packument.releases.contains_key(&version));
+        assert!(!packument.shasum_only.contains(&version));
         Ok(())
     }
 

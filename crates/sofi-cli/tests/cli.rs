@@ -543,6 +543,91 @@ mod tests {
         assert!(std::fs::read_to_string(dir.join("out/b.rs")).unwrap().contains("maud::Render"));
     }
 
+    #[rstest::rstest]
+    #[case::single_file("out/mod.rs")]
+    #[case::file_per_manifest("out")]
+    fn file_layout_leaves_adjacent_generated_files_alone(#[case] target: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        library(dir, "mod", &fixture("button.json")).unwrap();
+        let run = |manifest: &Path, destination: &str, extra: &[&str]| {
+            bin()
+                .current_dir(dir)
+                .args(["gen", "--manifest"])
+                .arg(manifest)
+                .args(["-o", destination])
+                .args(extra)
+                .output()
+        };
+        let manifest = Path::new("mod/custom-elements.json");
+        let initial = run(manifest, target, &[]).unwrap();
+        assert!(initial.status.success(), "{}", stderr(&initial));
+        let neighbor = dir.join("out/neighbor.rs");
+        let first = run(&fixture("named.json"), "out/neighbor.rs", &[]).unwrap();
+        assert!(first.status.success(), "{}", stderr(&first));
+        let expected = std::fs::read(&neighbor).unwrap();
+        for extra in [&["--check"][..], &[]] {
+            let output = run(manifest, target, extra).unwrap();
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert_eq!(std::fs::read(&neighbor).unwrap(), expected);
+            assert!(dir.join("out/mod.rs").is_file());
+        }
+    }
+
+    #[rstest::rstest]
+    fn split_layout_checks_then_removes_a_stale_module(
+        #[values("modules", "features")] layout: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let run = |extra: &[&str]| {
+            bin()
+                .current_dir(dir)
+                .args(["gen", "--manifest"])
+                .arg(fixture("dependent.json"))
+                .args(["-o", "out", "--layout", layout])
+                .args(extra)
+                .output()
+        };
+        let first = run(&[]).unwrap();
+        assert!(first.status.success(), "{}", stderr(&first));
+        let stale = dir.join("out/xa.rs");
+        let index = dir.join("out/mod.rs");
+        let manual = dir.join("out/manual.rs");
+        std::fs::write(&manual, "// handwritten").unwrap();
+        let (old_module, old_index) =
+            (std::fs::read(&stale).unwrap(), std::fs::read(&index).unwrap());
+        let check = run(&["--except", "x-a", "--check"]).unwrap();
+        assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
+        assert_eq!(std::fs::read(&stale).unwrap(), old_module);
+        assert_eq!(std::fs::read(&index).unwrap(), old_index);
+        let write = run(&["--except", "x-a"]).unwrap();
+        assert!(write.status.success(), "{}", stderr(&write));
+        assert!(!stale.exists());
+        assert_ne!(std::fs::read(&index).unwrap(), old_index);
+        assert_eq!(std::fs::read_to_string(manual).unwrap(), "// handwritten");
+        assert!(run(&["--except", "x-a", "--check"]).unwrap().status.success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn entries_whose_outputs_alias_through_a_directory_link_fail_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        library(dir, "a", &fixture("button.json")).unwrap();
+        library(dir, "b", &fixture("named.json")).unwrap();
+        std::fs::create_dir(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", dir.join("alias")).unwrap();
+        let output = gen_config(
+            dir,
+            "a = { path = 'a', output = 'real/out.rs' }\nb = { path = 'b', output = 'alias/out.rs' }",
+            &[],
+        ).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("the entries a and b both write"));
+        assert!(!dir.join("real/out.rs").exists());
+    }
+
     #[test]
     fn entries_with_overlapping_outputs_fail_naming_both() {
         let tmp = tempfile::tempdir().unwrap();

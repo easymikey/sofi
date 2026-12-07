@@ -11,7 +11,7 @@ use std::{
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
 use sofi::{Cache, PackageDir};
 use sofi_core::{
-    advisory::Advisory,
+    advisory::AdvisoryRecord,
     elements::{
         self, FileFinding, Kept, LintRequest, Manifest, ManifestComparison, ManifestDiff, Selection,
     },
@@ -20,6 +20,7 @@ use sofi_core::{
     file::{Cause, Error as FileError, File},
     npmrc::interpolate,
     registry::Packument,
+    report::Expected,
     secret::Text,
 };
 
@@ -221,18 +222,15 @@ fn resolve_tarball_url(package: &fetch::Package) -> Result<TarballUrl, fetch::Er
             },
         )
     })?;
-    if packument.shasum_only.contains(&package.id.version) {
-        let cause = sofi_core::registry::LegacyShasum(package.id.clone());
-        return Err(download_error(package, cause.into()));
+    if let Some(release) = packument.releases.get(&package.id.version) {
+        return Ok(release.tarball.clone());
     }
-    packument.releases.get(&package.id.version).map(|release| release.tarball.clone()).ok_or_else(
-        || {
-            download_error(
-                package,
-                RegistryError::NoVersion { id: package.id.clone(), registry: registry.clone() },
-            )
-        },
-    )
+    let cause = if packument.shasum_only.contains(&package.id.version) {
+        sofi_core::registry::LegacyShasum(package.id.clone()).into()
+    } else {
+        RegistryError::NoVersion { id: package.id.clone(), registry: registry.clone() }
+    };
+    Err(download_error(package, cause))
 }
 
 /// `package` in `cache` and its directory: left alone when it is there under
@@ -387,8 +385,28 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     sofi::__private::replace_file(&target, bytes)
 }
 
-/// Stages a config edit beside its target and publishes it only against the original read.
-pub(crate) fn replace_config(original: &File, bytes: &[u8]) -> Result<bool, FileError> {
+/// Missing means an unoccupied name, not a dangling symbolic link.
+pub(crate) fn check_project_edit(
+    path: &Path,
+    condition: Expected,
+    original: &File,
+) -> Result<(), FileError> {
+    let matches = match (condition, original) {
+        (Expected::Missing, File::Found { .. }) => false,
+        (Expected::OriginalRead, File::Found { .. }) => read_file(path)? == *original,
+        (_, File::Missing { path: expected }) => match std::fs::symlink_metadata(path) {
+            Ok(_) => false,
+            Err(error) if error.kind() == ErrorKind::NotFound => path == expected,
+            Err(error) => {
+                return Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&error) });
+            }
+        },
+    };
+    matches.then_some(()).ok_or_else(|| FileError::ConfigChanged { path: path.to_owned() })
+}
+
+/// Stages a project edit beside its target and publishes it only against the original read.
+pub(crate) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool, FileError> {
     use std::io::Write as _;
 
     let (path, expected) = match original {
@@ -405,7 +423,10 @@ pub(crate) fn replace_config(original: &File, bytes: &[u8]) -> Result<bool, File
         return (read_file(path)? == *original).then_some(false).ok_or_else(changed);
     }
 
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+    let target = match expected {
+        None => path.clone(),
+        Some(_) => std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()),
+    };
     let parent =
         target.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).map_err(failed)?;
@@ -475,9 +496,6 @@ pub(crate) fn chmod(path: &Path, mode: u32) -> io::Result<()> {
 pub(crate) const fn chmod(_: &Path, _: u32) -> io::Result<()> {
     Ok(())
 }
-
-/// Directories that hold no runtime file.
-const SKIPPED: &[&str] = &["node_modules", "test", "tests", "docs", "__tests__"];
 
 /// Lists package files, including explicitly selected bundles in test or documentation folders.
 pub(crate) fn list_package_files(
@@ -574,10 +592,11 @@ fn entry_files(
         .file_type()
         .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) })?;
     let name = entry.file_name();
-    let skipped = match selected {
-        Some(files) => name.eq_ignore_ascii_case("node_modules") || files.contains(&path),
-        None => name.to_str().is_some_and(|name| SKIPPED.contains(&name)),
-    };
+    if selected.is_none() && !sofi_core::package_json::ordinary_package_name(&name, kind.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let skipped = selected
+        .is_some_and(|files| name.eq_ignore_ascii_case("node_modules") || files.contains(&path));
     if kind.is_dir()
         && !skipped
         && !out.is_some_and(|out| std::fs::canonicalize(&path).is_ok_and(|real| real == out))
@@ -635,7 +654,7 @@ pub(crate) fn packument_text(
 pub(crate) fn advisories(
     id: &PackageId,
     registry: &Registry,
-) -> Result<Vec<Advisory>, RegistryError> {
+) -> Result<Vec<AdvisoryRecord>, RegistryError> {
     let PackageId { name, version } = id;
     let request_body = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
     let url = format!("{}/-/npm/v1/security/advisories/bulk", registry.url.as_str());
@@ -649,30 +668,23 @@ pub(crate) fn advisories(
         .and_then(|body| {
             serde_json::from_str(&body)
                 .ok()
-                .and_then(|answer| parse_advisories(id, &answer))
+                .and_then(|answer| parse_advisories(name, &answer))
                 .ok_or_else(|| no_answer(name, registry, ErrorKind::InvalidData))
         })
 }
 
-fn advisory_record(release: &PackageId, advisory: &serde_json::Value) -> Option<Advisory> {
+fn advisory_record(advisory: &serde_json::Value) -> Option<AdvisoryRecord> {
     let id = advisory.get("url")?.as_str()?.rsplit('/').next()?;
     let title = advisory.get("title")?.as_str()?.split_whitespace().collect::<Vec<_>>();
-    (!id.is_empty() && !id.contains(char::is_whitespace) && !title.is_empty()).then(|| Advisory {
-        package: release.clone(),
-        id: id.to_owned(),
-        title: title.join(" "),
-    })
+    (!id.is_empty() && !id.contains(char::is_whitespace) && !title.is_empty())
+        .then(|| AdvisoryRecord { id: id.to_owned(), title: title.join(" ") })
 }
 
 /// Reads npm's advisory identifiers and normalizes titles for single-line output.
-fn parse_advisories(release: &PackageId, answer: &serde_json::Value) -> Option<Vec<Advisory>> {
+fn parse_advisories(name: &PackageName, answer: &serde_json::Value) -> Option<Vec<AdvisoryRecord>> {
     let found = answer.as_object()?.iter().try_fold(None, |found, (package, records)| {
-        let lines = records
-            .as_array()?
-            .iter()
-            .map(|item| advisory_record(release, item))
-            .collect::<Option<Vec<_>>>()?;
-        Some((package == release.name.as_str()).then_some(lines).or(found))
+        let lines = records.as_array()?.iter().map(advisory_record).collect::<Option<Vec<_>>>()?;
+        Some((package == name.as_str()).then_some(lines).or(found))
     })?;
     Some(found.unwrap_or_default())
 }
@@ -885,9 +897,9 @@ strict-ssl = false"#,
         let path = project.path().join("sofi.toml");
         let missing = read_file(&path).unwrap();
 
-        assert_eq!(replace_config(&missing, b"# first\n"), Ok(true));
+        assert_eq!(replace_project_file(&missing, b"# first\n"), Ok(true));
         assert_eq!(
-            replace_config(&missing, b"# second\n"),
+            replace_project_file(&missing, b"# second\n"),
             Err(FileError::ConfigChanged { path: path.clone() })
         );
         assert_eq!(std::fs::read(path).unwrap(), b"# first\n");

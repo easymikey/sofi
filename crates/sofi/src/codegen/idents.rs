@@ -22,7 +22,9 @@ pub(crate) struct Names {
 impl Names {
     /// The names with `bases` taken in order (repeats get `2`, `3`).
     pub(crate) fn taking<'a>(bases: impl IntoIterator<Item = &'a str>) -> Self {
-        Self::default().thread(bases, Self::fresh).0
+        let mut names = Self::default();
+        bases.into_iter().for_each(|base| drop(names.fresh(base)));
+        names
     }
 
     /// Runs `each` over `items` in order with these names carried through;
@@ -123,6 +125,13 @@ pub(super) fn pascal(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::Names;
+
+    #[test]
+    fn taking_reserves_numbered_names_in_order() {
+        let mut names = Names::taking(["a", "a", "a_2"]);
+        assert_eq!(names.fresh("a_2"), "a_2_3");
+        assert_eq!(names.fresh("a"), "a_3");
+    }
 
     #[test]
     fn thread_allocates_distinct_names_for_repeated_bases() {

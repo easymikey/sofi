@@ -6,10 +6,10 @@ use swc_ecma_ast::{
 };
 
 use super::{
-    Field, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
+    Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
     typescript::{
-        Type, TypeLookup, flatten_union, text_of, tree, type_arguments, union, union_members,
-        unparen, with_type,
+        Arm, TypeLookup, arm, flatten_union, reference_arm, text_of, type_arguments, union,
+        union_members, unparen, with_type,
     },
 };
 use crate::manifest::declarations;
@@ -26,7 +26,7 @@ pub(super) fn split_host(
             union_members(ty).into_iter().partition(|member| is_host(member, scope));
         let renderable = rest
             .iter()
-            .any(|member| !matches!(tree(member, source), Type::Null | Type::Undefined))
+            .any(|member| !matches!(arm(member, source), Arm::Null | Arm::Undefined))
             .then(|| union_text(&rest, source));
         (!host.is_empty()).then(|| (renderable, union_text(&host, source)))
     })
@@ -42,10 +42,14 @@ fn union_text(types: &[&TsType], source: &str) -> String {
 /// functions, and arrays of them. A name the package declares itself is not
 /// a host type.
 pub(super) fn is_host(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> bool {
+    host_kind(ty, scope).is_some()
+}
+
+fn host_kind(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> Option<HostKind> {
     match unparen(ty) {
-        TsType::TsFnOrConstructorType(_) => true,
-        TsType::TsArrayType(array) => is_host(&array.elem_type, scope),
-        TsType::TsTypeRef(reference) => is_host_reference(reference, scope),
+        TsType::TsFnOrConstructorType(_) => Some(HostKind::Function),
+        TsType::TsArrayType(array) => is_host(&array.elem_type, scope).then_some(HostKind::Opaque),
+        TsType::TsTypeRef(reference) => host_reference(reference, scope),
         TsType::TsKeywordType(_)
         | TsType::TsThisType(_)
         | TsType::TsTypeQuery(_)
@@ -62,41 +66,39 @@ pub(super) fn is_host(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> bool {
         | TsType::TsMappedType(_)
         | TsType::TsLitType(_)
         | TsType::TsTypePredicate(_)
-        | TsType::TsImportType(_) => false,
+        | TsType::TsImportType(_) => None,
     }
 }
 
-/// Whether the type `reference` names is a host type.
-fn is_host_reference(reference: &TsTypeRef, scope: Option<&TypeLookup<'_>>) -> bool {
-    let TsEntityName::Ident(name) = &reference.type_name else {
-        return false;
-    };
+fn host_value(argument: &declarations::Argument) -> Option<&HostValue> {
+    let ValueKind::JsOnly(host) = &argument.ty.kind else { return None };
+    Some(host)
+}
+
+fn host_reference(reference: &TsTypeRef, scope: Option<&TypeLookup<'_>>) -> Option<HostKind> {
+    let TsEntityName::Ident(name) = &reference.type_name else { return None };
     if let Some(argument) = scope.and_then(|scope| scope.bound(reference)) {
-        return matches!(argument.ty.kind, ValueKind::JsOnly(_));
+        return host_value(argument).map(|host| host.kind);
     }
-    let arguments = type_arguments(reference);
     let name = &*name.sym;
     if scope.is_some_and(|scope| scope.declares(name)) {
-        return false;
+        return None;
     }
-    match (name, arguments.as_slice()) {
-        ("Array" | "ReadonlyArray", [element]) => is_host(element, scope),
-        _ => {
-            matches!(
-                name,
-                "Element"
-                    | "Node"
-                    | "Date"
-                    | "Event"
-                    | "File"
-                    | "Blob"
-                    | "Promise"
-                    | "Map"
-                    | "Set"
-                    | "RegExp"
-                    | "Function"
-            ) || (name.starts_with("HTML") && name.ends_with("Element"))
+    let params = reference.type_params.as_ref().map(|p| p.params.as_slice()).unwrap_or_default();
+    match (name, params) {
+        ("Array" | "ReadonlyArray", [element]) => {
+            is_host(element, scope).then_some(HostKind::Opaque)
         }
+        ("Function", []) => Some(HostKind::Function),
+        ("Element", []) => Some(HostKind::Element),
+        ("Date", []) => Some(HostKind::Date),
+        (
+            "Node" | "Event" | "File" | "Blob" | "Promise" | "Map" | "Set" | "RegExp" | "Function"
+            | "Element" | "Date",
+            _,
+        ) => Some(HostKind::Opaque),
+        _ if name.starts_with("HTML") && name.ends_with("Element") => Some(HostKind::Opaque),
+        _ => None,
     }
 }
 
@@ -110,9 +112,9 @@ pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -
         .into_iter()
         .map(|member| {
             let resolved_type = resolve(member, source, scope);
-            let (empty, only_empty) = match (tree(member, source), &resolved_type) {
-                (Type::Null, _) => (Nullish::Null, true),
-                (Type::Undefined, _) => (Nullish::Undefined, true),
+            let (empty, only_empty) = match (arm(member, source), &resolved_type) {
+                (Arm::Null, _) => (Nullish::Null, true),
+                (Arm::Undefined, _) => (Nullish::Undefined, true),
                 (_, Some((_, alias))) => (
                     alias.nullish,
                     matches!(&alias.kind, ValueKind::Unknown(text) if text.is_empty()),
@@ -125,8 +127,8 @@ pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -
     let nullish = members.iter().fold(Nullish::Neither, |all, (empty, _)| all.union(*empty));
     let (rest, resolved): (Vec<_>, Vec<_>) =
         members.into_iter().filter_map(|(_, present)| present).unzip();
-    let trees: Vec<Type> = rest.iter().map(|member| tree(member, source)).collect();
-    let kind = match (trees.as_slice(), resolved.as_slice()) {
+    let arms: Vec<Arm<'_>> = rest.iter().map(|member| arm(member, source)).collect();
+    let kind = match (arms.as_slice(), resolved.as_slice()) {
         (_, [Some((_, resolved_type))])
             if rest.first().and_then(|arm| bound(arm, scope)).is_some() =>
         {
@@ -144,18 +146,32 @@ pub(super) fn lower(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -
             | ValueKind::JsOnly(_) => resolved_type.kind.clone(),
             ValueKind::Unknown(_) => ValueKind::Unknown(union_text(&rest, source)),
         },
-        ([Type::String], _) => ValueKind::String,
-        ([Type::Number], _) => ValueKind::Number,
-        ([Type::Boolean], _) => ValueKind::Boolean,
-        _ if !rest.is_empty() && rest.iter().all(|member| is_host(member, scope)) => {
-            let text = union_text(&rest, source);
-            ValueKind::JsOnly(scope.map(|scope| scope.spelling(&text)).unwrap_or(text))
-        }
-        _ => union(&trees, &resolved)
-            .map(ValueKind::Union)
-            .unwrap_or_else(|| json_or_unknown(&rest, source, scope)),
+        ([Arm::String], _) => ValueKind::String,
+        ([Arm::Number], _) => ValueKind::Number,
+        ([Arm::Boolean], _) => ValueKind::Boolean,
+        _ => match host_union(&rest, scope) {
+            Some(kind) => {
+                let text = union_text(&rest, source);
+                ValueKind::JsOnly(HostValue {
+                    kind,
+                    text: scope.map(|scope| scope.spelling(&text)).unwrap_or(text),
+                })
+            }
+            None => union(&arms, &resolved)
+                .map(ValueKind::Union)
+                .unwrap_or_else(|| json_or_unknown(&rest, source, scope)),
+        },
     };
     ValueType { kind, nullish }
+}
+
+/// A union of host values has no single typed client projection.
+fn host_union(types: &[&TsType], scope: Option<&TypeLookup<'_>>) -> Option<HostKind> {
+    match types {
+        [] => None,
+        [single] => host_kind(single, scope),
+        many => many.iter().all(|member| is_host(member, scope)).then_some(HostKind::Opaque),
+    }
 }
 
 /// The JSON shape of `rest`, or its text when it has none.
@@ -174,16 +190,14 @@ pub(super) fn resolve(
     if let Some(arg) = bound(ty, scope) {
         return Some((arg.text.clone(), arg.ty.clone()));
     }
-    let (Type::Reference { name, .. }, Some(scope), TsType::TsTypeRef(reference)) =
-        (tree(ty, source), scope, unparen(ty))
-    else {
-        return None;
-    };
+    let scope = scope?;
+    let TsType::TsTypeRef(reference) = unparen(ty) else { return None };
+    let Arm::Reference(name) = reference_arm(reference, source) else { return None };
     let arguments: Vec<_> = type_arguments(reference)
         .into_iter()
         .map(|argument| text_of(argument, source).to_owned())
         .collect();
-    scope.lookup(&name, &arguments)
+    scope.lookup(name, &arguments)
 }
 
 /// The JSON shape of union members `types`, null and undefined already
@@ -221,9 +235,9 @@ pub(super) fn literal_union(
     source: &str,
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<JsonShape> {
-    let trees: Vec<Type> = types.iter().map(|member| tree(member, source)).collect();
+    let arms: Vec<Arm<'_>> = types.iter().map(|member| arm(member, source)).collect();
     let resolved: Vec<_> = types.iter().map(|member| resolve(member, source, scope)).collect();
-    union(&trees, &resolved).map(|members| JsonShape::Union { name: None, members })
+    union(&arms, &resolved).map(|members| JsonShape::Union { name: None, members })
 }
 
 /// Members of a union type, without `null` and `undefined`, and whether any
@@ -233,7 +247,7 @@ pub(super) fn present<'b>(ty: &'b TsType, source: &str) -> (Vec<&'b TsType>, Pre
     let count = members.len();
     let rest: Vec<_> = members
         .into_iter()
-        .filter(|member| !matches!(tree(member, source), Type::Null | Type::Undefined))
+        .filter(|member| !matches!(arm(member, source), Arm::Null | Arm::Undefined))
         .collect();
     let presence = if rest.len() == count { Presence::Required } else { Presence::Optional };
     (rest, presence)
@@ -388,9 +402,8 @@ fn function(ty: &TsType) -> bool {
 
 fn function_property(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> bool {
     function(ty)
-        || bound(ty, scope).is_some_and(|arg| {
-            matches!(&arg.ty.kind,
-        ValueKind::JsOnly(text) if with_type(text, |resolved, _| function(resolved)) == Some(true))
+        || bound(ty, scope).and_then(host_value).is_some_and(|host| {
+            with_type(&host.text, |resolved, _| function(resolved)) == Some(true)
         })
 }
 
@@ -494,8 +507,8 @@ pub(super) fn is_key(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) 
 #[cfg(test)]
 mod tests {
     use super::super::{
-        Field, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
-        typescript::parse_type,
+        Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind,
+        ValueType, typescript::parse_type,
     };
 
     fn lit(values: &[&str]) -> ValueKind {
@@ -524,7 +537,10 @@ mod tests {
             ("\"x\" | 'y' | undefined", lit(&["x", "y"]), Nullish::Undefined),
             (
                 "HTMLElement | undefined",
-                ValueKind::JsOnly("HTMLElement".to_owned()),
+                ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Opaque,
+                    text: "HTMLElement".to_owned(),
+                }),
                 Nullish::Undefined,
             ),
             (
@@ -675,13 +691,34 @@ mod tests {
                     dropped: Vec::new(),
                 }),
             ),
-            ("Element[]", ValueKind::JsOnly("Element[]".to_owned())),
-            ("() => void", ValueKind::JsOnly("() => void".to_owned())),
+            (
+                "Element[]",
+                ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Opaque,
+                    text: "Element[]".to_owned(),
+                }),
+            ),
+            (
+                "() => void",
+                ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Function,
+                    text: "() => void".to_owned(),
+                }),
+            ),
             (
                 "Promise<void> | HTMLInputElement",
-                ValueKind::JsOnly("Promise<void> | HTMLInputElement".to_owned()),
+                ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Opaque,
+                    text: "Promise<void> | HTMLInputElement".to_owned(),
+                }),
             ),
-            ("Array<Date>", ValueKind::JsOnly("Array<Date>".to_owned())),
+            (
+                "Array<Date>",
+                ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Opaque,
+                    text: "Array<Date>".to_owned(),
+                }),
+            ),
             ("{ f(): void }", ValueKind::Unknown("{ f(): void }".to_owned())),
             (
                 "{ a: string; f(): void; g?: () => void }",

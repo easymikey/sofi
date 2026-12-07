@@ -190,34 +190,42 @@ fn check_custom_data_outputs<'a>(
     if problems.is_empty() { Ok(()) } else { Err(problems) }
 }
 
+fn overlapping_jobs(
+    config: &Path,
+    earlier: &OutputPath<'_>,
+    later: &OutputPath<'_>,
+) -> Option<JobError> {
+    if earlier.name == later.name || !paths::overlap(&later.resolved, &earlier.resolved) {
+        return None;
+    }
+    let nested = if paths::inside(&later.resolved, &earlier.resolved) { later } else { earlier };
+    Some(JobError::Overlap {
+        config: config.to_path_buf(),
+        first: earlier.name.to_owned(),
+        second: later.name.to_owned(),
+        output: nested.path.clone(),
+    })
+}
+
 /// Every two entries of `named`, from the config file `config`, where one
 /// writes a path the other writes too or one inside it.
 pub(crate) fn overlaps(config: &Path, named: &[(String, Job)]) -> Vec<JobError> {
-    let outputs: Vec<(&str, PathBuf)> = named
+    let outputs = named
         .iter()
-        .flat_map(|(name, job)| job.output_paths().map(move |path| (name.as_str(), path)))
-        .collect();
+        .flat_map(|(name, job)| job.output_paths().map(move |path| OutputPath::new(name, path)))
+        .collect::<Result<Vec<_>, _>>();
+    let outputs = match outputs {
+        Ok(outputs) => outputs,
+        Err(problem) => return vec![problem],
+    };
     outputs
         .iter()
         .enumerate()
-        .flat_map(|(at, later)| overlaps_of(config, later, outputs.iter().take(at)))
-        .collect()
-}
-
-/// The overlaps of the output `later` with the `earlier` outputs of other
-/// entries.
-fn overlaps_of<'a>(
-    config: &Path,
-    (second, path): &(&str, PathBuf),
-    earlier: impl Iterator<Item = &'a (&'a str, PathBuf)>,
-) -> Vec<JobError> {
-    earlier
-        .filter(|(first, other)| first != second && paths::overlap(path, other))
-        .map(|(first, other)| JobError::Overlap {
-            config: config.to_path_buf(),
-            first: (*first).to_owned(),
-            second: (*second).to_owned(),
-            output: if paths::inside(path, other) { path.clone() } else { other.clone() },
+        .flat_map(|(at, later)| {
+            outputs
+                .iter()
+                .take(at)
+                .filter_map(move |earlier| overlapping_jobs(config, earlier, later))
         })
         .collect()
 }

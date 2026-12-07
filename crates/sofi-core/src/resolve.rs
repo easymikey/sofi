@@ -214,6 +214,9 @@ impl Conflict {
 }
 
 fn matching_legacy(packument: &Packument, requirements: &[Requirement]) -> Option<Version> {
+    if candidates(requirements, packument, None).next().is_some() {
+        return None;
+    }
     packument
         .shasum_only
         .iter()
@@ -295,7 +298,7 @@ fn resolve_within(
         &inputs,
         remaining_steps,
         &BTreeMap::new(),
-        &merge_requirements(&BTreeMap::new(), requirements),
+        &merge_requirements(BTreeMap::new(), requirements.iter().cloned()),
     ) {
         Ok((_, Outcome::Solved(entries))) => ControlFlow::Break(Ok(Resolution(entries))),
         Ok((_, Outcome::DeadEnd(conflict))) => {
@@ -454,29 +457,45 @@ fn descend(
     (version, release): (&Version, &Rc<Release>),
 ) -> ControlFlow<SearchResult, (u32, Conflict)> {
     let picked = ResolvedRelease { version: version.clone(), release: Rc::clone(release) };
-    let new_requirements = dependency_requirements(step.name, &picked);
-    let chosen: SelectedReleases = step
-        .chosen
-        .iter()
-        .map(|(other, kept)| (other.clone(), kept.clone()))
-        .chain([(step.name.clone(), picked)])
-        .collect();
-    let next_choice = new_requirements.map(|dependency_requirements| {
-        let requirements_by_package =
-            merge_requirements(step.requirements_by_package, &dependency_requirements);
-        let conflict = violation(&chosen, &dependency_requirements, &requirements_by_package);
-        (requirements_by_package, conflict)
-    });
-    match next_choice {
-        Err(error) => ControlFlow::Break(Err(Stop::Failed(error))),
-        Ok((_, Some(conflict))) => ControlFlow::Continue((remaining_steps, deeper(best, conflict))),
-        Ok((next, None)) => match search(step.inputs, remaining_steps, &chosen, &next) {
-            Ok((left, Outcome::DeadEnd(conflict))) => {
-                ControlFlow::Continue((left, deeper(best, conflict)))
-            }
-            result => ControlFlow::Break(result),
-        },
+    let dependencies = match dependency_requirements(step.name, &picked) {
+        Ok(dependencies) => dependencies,
+        Err(error) => return ControlFlow::Break(Err(Stop::Failed(error))),
+    };
+    let mut chosen = step.chosen.clone(); // mut: add this pick only to its own branch.
+    #[expect(clippy::disallowed_methods, reason = "insert one pick into the branch snapshot")]
+    drop(chosen.insert(step.name.clone(), picked));
+    match search_with_dependencies(step, remaining_steps, &chosen, dependencies) {
+        Ok((left, Outcome::DeadEnd(conflict))) => {
+            ControlFlow::Continue((left, deeper(best, conflict)))
+        }
+        result => ControlFlow::Break(result),
     }
+}
+
+/// Reuse the parent requirements for leaves; only new asks need a branch snapshot.
+fn search_with_dependencies(
+    step: &PackageChoice<'_>,
+    remaining_steps: u32,
+    chosen: &SelectedReleases,
+    dependencies: Requirements,
+) -> SearchResult {
+    if dependencies.is_empty() {
+        return search(step.inputs, remaining_steps, chosen, step.requirements_by_package);
+    }
+    let violated = dependencies.iter().find_map(|(name, ask)| {
+        let (name, picked) = chosen.get_key_value(name)?;
+        (!ask.range.allows(&picked.version)).then_some(name)
+    });
+    let merged = merge_requirements(step.requirements_by_package.clone(), dependencies);
+    if let Some(name) = violated {
+        let conflict = Conflict {
+            depth: chosen.len(),
+            name: name.clone(),
+            requirements: merged.get(name).cloned().unwrap_or_default(),
+        };
+        return Ok((remaining_steps, Outcome::DeadEnd(conflict)));
+    }
+    search(step.inputs, remaining_steps, chosen, &merged)
 }
 
 /// What `picked`, the choice for `name`, asks of its dependencies; a range of
@@ -504,49 +523,15 @@ fn dependency_requirements(
 }
 
 /// `requirements_by_package` with `more` added, each package's asks in the order they were made.
+#[expect(clippy::disallowed_methods, reason = "append each ask once in discovery order")]
 fn merge_requirements(
-    requirements_by_package: &RequirementsByPackage,
-    more: &[(PackageName, Requirement)],
+    mut requirements_by_package: RequirementsByPackage,
+    more: impl IntoIterator<Item = (PackageName, Requirement)>,
 ) -> RequirementsByPackage {
+    for (name, ask) in more {
+        requirements_by_package.entry(name).or_default().push(ask);
+    }
     requirements_by_package
-        .keys()
-        .chain(more.iter().map(|(name, _)| name))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|name| {
-            (
-                name.clone(),
-                requirements_by_package
-                    .get(name)
-                    .into_iter()
-                    .flatten()
-                    .cloned()
-                    .chain(
-                        more.iter().filter(|(asked, _)| asked == name).map(|(_, ask)| ask.clone()),
-                    )
-                    .collect(),
-            )
-        })
-        .collect()
-}
-
-/// The conflict of a package already chosen whose version fails one of the
-/// new `requests`, if any.
-fn violation(
-    chosen: &SelectedReleases,
-    requests: &[(PackageName, Requirement)],
-    requirements_by_package: &RequirementsByPackage,
-) -> Option<Conflict> {
-    requests
-        .iter()
-        .find(|(name, ask)| {
-            chosen.get(name).is_some_and(|picked| !ask.range.allows(&picked.version))
-        })
-        .map(|(name, _)| Conflict {
-            depth: chosen.len(),
-            name: name.clone(),
-            requirements: requirements_by_package.get(name).cloned().unwrap_or_default(),
-        })
 }
 
 /// The conflict reached after more choices; `first` when they tie.
@@ -733,6 +718,22 @@ mod tests {
     }
 
     #[test]
+    fn a_matching_supported_release_keeps_a_dependency_conflict_from_becoming_legacy() -> TestResult
+    {
+        let registry: Packument = r#"{"versions":{
+            "2.0.0":{"dependencies":{"app":"^1"},"dist":{"tarball":"https://r/x.tgz","integrity":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}},
+            "1.1.0":{"dist":{"tarball":"https://r/y.tgz","shasum":"legacy"}},
+            "1.0.0":{"dependencies":{"app":"^2"},"dist":{"tarball":"https://r/z.tgz","integrity":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}
+        }}"#.parse()?;
+        let packages = Packuments::default().with(name("app")?, registry);
+        assert!(matches!(
+            resolve(&requirements(&[("app", "*")])?, &PreferredVersions::new(), &packages),
+            ControlFlow::Break(Err(Error::Conflict { .. }))
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn a_search_with_no_packument_needs_the_first_root() -> TestResult {
         assert_eq!(
             resolve(
@@ -826,6 +827,34 @@ mod tests {
             result,
             resolved_versions(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")]).unwrap()
         );
+    }
+
+    #[test]
+    fn wide_backtrack_keeps_only_the_winning_branches_asks_and_picks() -> TestResult {
+        let plugins: Vec<_> = (0..48).map(|i| format!("plugin-{i:02}")).collect();
+        let common = plugins.iter().map(|name| (name.as_str(), "*"));
+        let latest: Vec<_> = common.clone().chain([("preview", "*"), ("runtime", "^2")]).collect();
+        let stable: Vec<_> = common.chain([("runtime", "^1")]).collect();
+        let app = packument(&[("2.0.0", &latest), ("1.0.0", &stable)], "2.0.0")?;
+        let leaf = packument(&[("1.0.0", &[])], "1.0.0")?;
+        let app_registry = Packuments::default().with(name("app")?, app);
+        let mut packages = plugins.iter().map(String::as_str).chain(["preview", "runtime"]);
+        let add_leaf =
+            |memo: Packuments, package| name(package).map(|n| memo.with(n, leaf.clone()));
+        let registry = packages.try_fold(app_registry, add_leaf)?;
+        let roots = requirements(&[("app", "*"), ("runtime", "^1")])?;
+        let result = resolve(&roots, &PreferredVersions::new(), &registry);
+        let resolution = result.break_value().ok_or("unexpected missing packument")??;
+        let expected = plugins
+            .iter()
+            .map(String::as_str)
+            .chain(["app", "runtime"])
+            .map(|package| Ok((name(package)?, Version::parse("1.0.0")?)))
+            .collect::<Fallible<PreferredVersions>>()?;
+        let picked: PreferredVersions =
+            resolution.0.into_iter().map(|(name, pick)| (name, pick.version)).collect();
+        assert_eq!(picked, expected);
+        Ok(())
     }
 
     #[test]

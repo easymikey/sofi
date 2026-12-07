@@ -12,16 +12,25 @@ pub(super) fn union_enum(
     members: &[UnionMember],
     json: &mut Json,
 ) -> TokenStream {
+    let doc = docs(description);
+    let item = named_union_enum(name, members, &variants(members), json);
+    quote! { #doc #item }
+}
+
+/// The enum body using the variant names shared by its readers and writers.
+pub(super) fn named_union_enum(
+    name: &Ident,
+    members: &[UnionMember],
+    variants: &[Ident],
+    json: &mut Json,
+) -> TokenStream {
     if members.iter().any(|member| matches!(member, UnionMember::Number)) {
         crate::claim(&mut json.helpers, Helper::JsNumber);
     }
-    let doc = docs(description);
-    let variants = variants(members);
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();
     if let Some(literals) = literals {
-        let other = other_variant(&variants);
+        let other = other_variant(variants);
         return quote! {
-            #doc
             #[derive(Debug, Clone, PartialEq, Eq)]
             #[non_exhaustive]
             pub enum #name {
@@ -42,13 +51,13 @@ pub(super) fn union_enum(
             }
         };
     }
-    let defs = members.iter().zip(&variants).map(|(member, v)| match member {
+    let defs = members.iter().zip(variants).map(|(member, v)| match member {
         UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. } => quote! { #v },
         UnionMember::String => quote! { #v(String) },
         UnionMember::Number => quote! { #v(f64) },
         UnionMember::Boolean => quote! { #v(bool) },
     });
-    let arms = members.iter().zip(&variants).map(|(member, v)| match member {
+    let arms = members.iter().zip(variants).map(|(member, v)| match member {
         UnionMember::StringLiteral { value, .. } => {
             quote! { Self::#v => f.write_str(#value), }
         }
@@ -62,7 +71,6 @@ pub(super) fn union_enum(
         UnionMember::Boolean => quote! { Self::#v(value) => write!(f, "{value}"), },
     });
     quote! {
-        #doc
         #[derive(Debug, Clone, PartialEq)]
         pub enum #name {
             #(#defs,)*

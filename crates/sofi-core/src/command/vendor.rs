@@ -13,7 +13,7 @@ use crate::{
     exchange::{CacheKeys, InCache},
     file::{self, Dir, Dirs, File, Paths},
     integrity::Integrity,
-    package_json::{is_browser_entry, is_runtime_file, lacks_runtime_files},
+    package_json::{is_browser_entry, is_runtime_file, lacks_runtime_files, ordinary_package_file},
     package_name::{PackageId, PackageName},
     plan::{
         Plan, Project,
@@ -448,6 +448,7 @@ fn group(
         let pairs = paths.iter().map(|path| pair(path)).collect();
         return Ok(Some(CopyGroup { label: label.clone(), pairs }));
     }
+    let files = || files.iter().filter(|file| ordinary_package_file(file));
     let listed = package
         .name
         .as_ref()
@@ -457,7 +458,7 @@ fn group(
     if let Some((name, asset)) = package
         .name
         .as_ref()
-        .zip(listed.iter().find(|asset| !files.iter().any(|p| p.starts_with(asset.as_path()))))
+        .zip(listed.iter().find(|asset| !files().any(|p| p.starts_with(asset.as_path()))))
     {
         return Err(Error::NoAsset { name: name.clone(), path: asset.as_path().to_owned() });
     }
@@ -466,14 +467,13 @@ fn group(
         .map(|json| sofi_types::exports::browser_entry(&json));
     let is_entry = |file: &Path| entry.as_ref().is_some_and(|entry| is_browser_entry(file, entry));
     if package.cached
-        && !files.iter().any(|file| is_entry(file))
+        && !files().any(|file| is_entry(file))
         && listed.is_empty()
-        && lacks_runtime_files(files.iter().map(PathBuf::as_path))
+        && lacks_runtime_files(files().map(PathBuf::as_path))
     {
         return Ok(None);
     }
-    let pairs = files
-        .iter()
+    let pairs = files()
         .filter(|file| {
             is_runtime_file(file)
                 || is_entry(file)

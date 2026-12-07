@@ -50,7 +50,7 @@ use core::{marker::PhantomData, ops::ControlFlow};
 use std::path::{Path, PathBuf};
 
 use crate::{
-    advisory::{self, Advisory},
+    advisory::{self, Advisory, AdvisoryRecord},
     cli::{self, Round},
     command::{Command, generate::work::Generations},
     config::{self, Config},
@@ -244,7 +244,7 @@ impl Shell<'_> {
         &self,
         release: &PackageId,
         by: &Registry,
-    ) -> Result<Result<Vec<Advisory>, RegistryError>, Stop> {
+    ) -> Result<Result<Vec<AdvisoryRecord>, RegistryError>, Stop> {
         let key = (release.clone(), by.clone());
         let request = |(id, registry)| Request::Advisories { id, registry };
         self.lookup(|a| &a.advisories, key, request)
@@ -627,10 +627,16 @@ fn audit_all<T: Resolvable>(
     let advisories = Pins::from(&value.resolution)
         .into_iter()
         .map(|(name, pin)| {
-            audit_release(shell, value.value.registries(), PackageId { name, version: pin.version })
+            audit_release(
+                shell,
+                value.value.registries(),
+                &PackageId { name, version: pin.version },
+            )
         })
         .collect::<Result<Vec<_>, Stop>>()?
-        .concat();
+        .into_iter()
+        .flatten()
+        .collect();
     Ok(Audited { value, advisories })
 }
 
@@ -728,13 +734,17 @@ fn compare_manifests(
 fn audit_release(
     shell: &mut Shell<'_>,
     registries: &Registries,
-    id: PackageId,
+    id: &PackageId,
 ) -> Result<Vec<Advisory>, Stop> {
     let registry = registries.of(&id.name);
     shell.emit(Event::Auditing { id: id.clone(), registry: registry.url.clone() });
-    Ok(shell
-        .advisories(&id, &registry)?
-        .map_err(|source| advisory::Error::Lookup { id, source })?)
+    let records = shell
+        .advisories(id, &registry)?
+        .map_err(|source| advisory::Error::Lookup { id: id.clone(), source })?;
+    Ok(records
+        .into_iter()
+        .map(|record| Advisory { package: id.clone(), id: record.id, title: record.title })
+        .collect())
 }
 
 /// The search of `value`, fed packuments until it is done. The outer error
