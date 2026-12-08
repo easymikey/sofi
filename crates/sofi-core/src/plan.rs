@@ -33,7 +33,7 @@
 //!
 //! A plan reaches nothing: an effect step looks up what the shell has
 //! brought so far ([`Responses`]), and when the answer is not there yet the
-//! plan stops at that [`Request`], and every later step is skipped. The shell
+//! plan stops at that [`crate::Request`], and every later step is skipped. The shell
 //! fetches the answer and plans again from the start; the plan is
 //! deterministic, so the same steps run to the same point and one step
 //! further. What a plan wants written and printed is the `Report` its last
@@ -57,7 +57,7 @@ use crate::{
     elements::{LintRequest, ManifestComparisons},
     error,
     event::{Event, Verbosity},
-    exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Responses, Wavefront},
+    exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses},
     fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError},
     file::{self, Dirs, File, Paths},
     npmrc::Registries,
@@ -130,7 +130,7 @@ pub trait Resolvable {
 /// Why a plan went no further: the shell has to bring a wavefront, or a step failed.
 #[derive(Debug)]
 enum Stop {
-    Requests(Wavefront),
+    Requests(Requests),
     Failed(error::Error),
     /// The config file is not there; the registries beside it are, for `or_default`.
     Unconfigured {
@@ -245,7 +245,7 @@ fn shell_wave<Q: Query>(
     for event in unique.iter().filter_map(Query::event) {
         shell.emit(event);
     }
-    let missing: Wavefront = unique
+    let missing: Requests = unique
         .into_iter()
         .filter(|query| !table.contains_key(query.key()))
         .map(Query::into_request)

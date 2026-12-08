@@ -331,7 +331,7 @@ mod tests {
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         elements::{Change, InvalidTagName, Magnitude},
         event::Verbosity,
-        exchange::{self, Registry, Responses, Wavefront},
+        exchange::{self, Registry, Requests, Responses},
         fetch::{FetchOutcome, PackageKind},
         file::File,
         integrity::Integrity,
@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(
             pending_requests(round),
             Some((
-                Wavefront::from([
+                Requests::from([
                     exchange::Request::Read("Cargo.toml".into()),
                     exchange::Request::Read("sofi.toml".into()),
                     exchange::Request::Npmrc("".into()),

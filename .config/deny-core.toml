@@ -1,0 +1,15 @@
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    { crate = "terminal_size", reason = "sofi-core never probes terminal dimensions" },
+    { crate = "supports-color", reason = "sofi-core never probes terminal color" },
+    { crate = "supports-hyperlinks", reason = "sofi-core never probes terminal hyperlinks" },
+    { crate = "supports-unicode", reason = "sofi-core never probes terminal unicode" },
+    { crate = "owo-colors", reason = "sofi-core emits unstyled diagnostics" },
+    { crate = "is-terminal", reason = "sofi-core never probes TTY state" },
+    { crate = "ureq", reason = "sofi-core performs no HTTP" },
+    { crate = "ureq-proto", reason = "sofi-core performs no HTTP" },
+    { crate = "tar", reason = "sofi-core performs no archive extraction" },
+    { crate = "flate2", reason = "sofi-core performs no gzip compression" },
+]

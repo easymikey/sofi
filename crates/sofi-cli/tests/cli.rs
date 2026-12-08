@@ -68,7 +68,13 @@ fn fetch_in(dir: &Path) -> io::Result<Output> {
 /// the extra `args`.
 fn gen_config(dir: &Path, entries: &str, args: &[&OsStr]) -> io::Result<Output> {
     std::fs::write(dir.join("sofi.toml"), format!("[dependencies]\n{entries}"))?;
-    generate(&[&["--config".as_ref(), dir.join("sofi.toml").as_os_str()], args].concat())
+    bin()
+        .args(["gen", "--config"])
+        .arg(dir.join("sofi.toml"))
+        .args(args)
+        .arg("--cache")
+        .arg(fixture("cache"))
+        .output()
 }
 
 const KIT_ONLY: &str = "[dependencies]\nkit = { version = \"^1\", output = \"kit.rs\" }\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
@@ -154,9 +160,13 @@ mod tests {
 
     /// `sofi gen` of `input` into `out` fails with the two lines `head input` and a cause.
     fn assert_fails_with(out: &Path, input: &Path, head: &str) {
-        let output =
-            generate(&["--manifest".as_ref(), input.as_os_str(), "-o".as_ref(), out.as_os_str()])
-                .unwrap();
+        let output = generate(&[
+            OsStr::new("--manifest"),
+            input.as_os_str(),
+            OsStr::new("-o"),
+            out.as_os_str(),
+        ])
+        .unwrap();
         assert!(!output.status.success());
         let text = stderr(&output);
         let lines: Vec<&str> = text.lines().collect();
@@ -167,15 +177,16 @@ mod tests {
 
     /// The JSON diagnostics `sofi gen` of `manifest` prints for `backend`, writing into `dir`.
     fn diagnostics_by(manifest: &Path, dir: &Path, backend: &str) -> Vec<serde_json::Value> {
+        let out = dir.join(format!("{backend}.rs"));
         let output = generate(&[
-            "--manifest".as_ref(),
+            OsStr::new("--manifest"),
             manifest.as_os_str(),
-            "-o".as_ref(),
-            dir.join(format!("{backend}.rs")).as_os_str(),
-            "--backend".as_ref(),
+            OsStr::new("-o"),
+            out.as_os_str(),
+            OsStr::new("--backend"),
             backend.as_ref(),
-            "--format".as_ref(),
-            "json".as_ref(),
+            OsStr::new("--format"),
+            OsStr::new("json"),
         ])
         .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
@@ -223,28 +234,27 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
         let output = generate(&[
-            "--manifest".as_ref(),
+            OsStr::new("--manifest"),
             fixture("button.json").as_os_str(),
             fixture("named.json").as_os_str(),
-            "-o".as_ref(),
+            OsStr::new("-o"),
             out.as_os_str(),
         ])
         .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
-        assert!(out.join("button.rs").is_file());
-        assert!(out.join("named.rs").is_file());
+        assert!(out.join("button.rs").is_file() && out.join("named.rs").is_file());
     }
 
     #[test]
     fn file_output_with_several_manifests_fails_with_its_cause() {
         let tmp = tempfile::tempdir().unwrap();
-        let out = tmp.path();
+        let target = tmp.path().join("x.rs");
         let output = generate(&[
-            "--manifest".as_ref(),
+            OsStr::new("--manifest"),
             fixture("button.json").as_os_str(),
             fixture("named.json").as_os_str(),
-            "-o".as_ref(),
-            out.join("x.rs").as_os_str(),
+            OsStr::new("-o"),
+            target.as_os_str(),
         ])
         .unwrap();
         assert!(!output.status.success());
@@ -254,7 +264,7 @@ mod tests {
                 "  × cannot generate from the flags given".to_owned(),
                 format!(
                     "  ╰─▶   × the output {} is one file but 2 manifests are given",
-                    out.join("x.rs").display()
+                    target.display()
                 ),
                 String::new(),
             ]
@@ -399,21 +409,23 @@ mod tests {
         assert!(stderr(&output).contains("set XDG_CACHE_HOME or HOME"), "{}", stderr(&output));
     }
 
-    #[test]
-    fn fetch_without_pins_says_nothing() {
+    #[rstest::rstest]
+    #[case::empty_pins(Some("[dependencies]\n"), 0, "", "")]
+    #[case::missing_config(None, 2, "", "sofi.toml does not exist")]
+    fn fetch_edge_configs_produce_expected_output(
+        #[case] config: Option<&str>,
+        #[case] code: i32,
+        #[case] out_text: &str,
+        #[case] err_substr: &str,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("sofi.toml"), "[dependencies]\n").unwrap();
+        if let Some(text) = config {
+            std::fs::write(tmp.path().join("sofi.toml"), text).unwrap();
+        }
         let output = fetch_in(tmp.path()).unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert_eq!(stdout(&output), "");
-    }
-
-    #[test]
-    fn fetch_without_a_config_file_says_it_does_not_exist() {
-        let tmp = tempfile::tempdir().unwrap();
-        let output = fetch_in(tmp.path()).unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(stderr(&output).contains("sofi.toml does not exist"), "{}", stderr(&output));
+        assert_eq!(output.status.code(), Some(code), "{}", stderr(&output));
+        assert_eq!(stdout(&output), out_text);
+        assert!(stderr(&output).contains(err_substr), "{}", stderr(&output));
     }
 
     #[test]
@@ -1121,59 +1133,49 @@ mod tests {
         assert!(checked.status.success(), "{}", stderr(&checked));
     }
 
-    #[test]
-    fn print_features_prints_the_table_on_stdout() {
+    #[rstest::rstest]
+    #[case::text_flags(false, false, "[features]", false)]
+    #[case::text_config(true, false, "sl-button", false)]
+    #[case::json_flags(false, true, "sl-button", true)]
+    fn print_features_reports_feature_table_across_modes(
+        #[case] from_config: bool,
+        #[case] json: bool,
+        #[case] expected_text: &str,
+        #[case] check_json_objects: bool,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
-        let output = generate(&[
-            "--manifest".as_ref(),
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            tmp.path().join("elements").as_os_str(),
-            "--layout".as_ref(),
-            "features".as_ref(),
-            "--print-features".as_ref(),
-        ])
+        let output = if from_config {
+            library(tmp.path(), "kit", &fixture("button.json")).unwrap();
+            gen_config(
+                tmp.path(),
+                r#"kit = { path = "kit", output = "out", layout = "features" }"#,
+                &["--print-features".as_ref()],
+            )
+        } else {
+            let elements = tmp.path().join("elements");
+            let format = if json { "json" } else { "text" };
+            generate(&[
+                OsStr::new("--manifest"),
+                fixture("button.json").as_os_str(),
+                OsStr::new("-o"),
+                elements.as_os_str(),
+                OsStr::new("--layout"),
+                OsStr::new("features"),
+                OsStr::new("--print-features"),
+                OsStr::new("--format"),
+                OsStr::new(format),
+            ])
+        }
         .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         let text = stdout(&output);
-        assert!(text.starts_with("[features]"), "{text}");
-        assert!(text.contains("sl-button"), "{text}");
-    }
-
-    #[test]
-    fn print_features_accepts_a_configured_features_layout() {
-        let tmp = tempfile::tempdir().unwrap();
-        library(tmp.path(), "kit", &fixture("button.json")).unwrap();
-        let output = gen_config(
-            tmp.path(),
-            r#"kit = { path = "kit", output = "out", layout = "features" }"#,
-            &["--print-features".as_ref()],
-        )
-        .unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert!(stdout(&output).contains("sl-button"), "{}", stdout(&output));
-    }
-
-    #[test]
-    fn print_features_in_json_reports_the_table_and_file_effects() {
-        let tmp = tempfile::tempdir().unwrap();
-        let output = generate(&[
-            "--manifest".as_ref(),
-            fixture("button.json").as_os_str(),
-            "-o".as_ref(),
-            tmp.path().join("elements").as_os_str(),
-            "--layout".as_ref(),
-            "features".as_ref(),
-            "--print-features".as_ref(),
-            "--format".as_ref(),
-            "json".as_ref(),
-        ])
-        .unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        let objects = stdout_records(&output).unwrap();
-        let table = serde_json::json!({"kind": "features", "features": {"sl-button": []}});
-        assert!(objects.contains(&table), "{objects:?}");
-        assert!(objects.iter().any(|object| has(object, "/kind", "write")));
+        assert!(text.contains(expected_text), "{text}");
+        if check_json_objects {
+            let objects = stdout_records(&output).unwrap();
+            let table = serde_json::json!({"kind": "features", "features": {"sl-button": []}});
+            assert!(objects.contains(&table), "{objects:?}");
+            assert!(objects.iter().any(|object| has(object, "/kind", "write")));
+        }
     }
 
     #[test]

@@ -73,12 +73,11 @@ use crate::backend::{changed_binding, encode_binding, value_binding, value_bindi
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
-        Access, AttributeFormat, BackendOutput, Bodies, Children, ComponentModuleIr,
-        ComponentOutput, ComponentSupport, Element, ElementCode, Generator, Helper, Interop,
-        ModuleCode, Names, PropertyStorage, RenderedComponents, Scripts, Setters, Unsupported,
-        ValueBinding, ValueKind, can_emit_markup_tag, doc_attributes as docs, field_base,
-        field_ident, indent_lines, json_value_expression, markup_children, markup_expr,
-        property_type_of, slot_base,
+        Access, AttributeFormat, BackendOutput, Bodies, Children, ComponentModule, ComponentOutput,
+        Element, ElementCode, Generator, Helper, Interop, ModuleCode, Names, PropertyStorage,
+        RenderedComponents, RuntimeHelper, Scripts, Setters, Unsupported, ValueBinding, ValueKind,
+        can_emit_markup_tag, doc_attributes as docs, field_base, field_ident, indent_lines,
+        json_value_expression, markup_children, markup_expr, property_type_of, slot_base,
     },
     codegen::code_text,
 };
@@ -132,12 +131,12 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
     let rendered = module.components(attribute_name, component);
     let has = |kind| rendered.has_support(kind);
     let prelude = RenderedComponents::prelude_members(Leptos::COMPONENT_PRELUDE);
-    let parent_import = has(ComponentSupport::ParentImport).then(|| {
-        RenderedComponents::support_member(ComponentSupport::ParentImport, quote! { use super::*; })
+    let parent_import = has(RuntimeHelper::ParentImport).then(|| {
+        RenderedComponents::support_member(RuntimeHelper::ParentImport, quote! { use super::*; })
     });
-    let mounted_ref = has(ComponentSupport::MountedRef).then(|| {
+    let mounted_ref = has(RuntimeHelper::MountedRef).then(|| {
         RenderedComponents::support_member(
-            ComponentSupport::MountedRef,
+            RuntimeHelper::MountedRef,
             quote! {
                 fn mounted_ref<R: From<web_sys::Element> + 'static>(
                     callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
@@ -153,11 +152,12 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
             },
         )
     });
-    let binding_helpers =
-        has(ComponentSupport::ValueBinding).then(value_binding_helpers).into_iter().flatten().map(
-            |tokens| RenderedComponents::support_member(ComponentSupport::ValueBinding, tokens),
-        );
-    let ir = ComponentModuleIr {
+    let binding_helpers = has(RuntimeHelper::ValueBinding)
+        .then(value_binding_helpers)
+        .into_iter()
+        .flatten()
+        .map(|tokens| RenderedComponents::support_member(RuntimeHelper::ValueBinding, tokens));
+    let ir = ComponentModule {
         doc: " Leptos components wrapping the elements, for client-side rendering.",
         members: prelude
             .chain(parent_import)
@@ -306,9 +306,9 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         let prop = taken.next("bind_value");
         binding_entries(&prop, &binding)
     });
-    let support: BTreeSet<ComponentSupport> = [
-        mounted.is_some().then_some(ComponentSupport::MountedRef),
-        binding.is_some().then_some(ComponentSupport::ValueBinding),
+    let support: BTreeSet<RuntimeHelper> = [
+        mounted.is_some().then_some(RuntimeHelper::MountedRef),
+        binding.is_some().then_some(RuntimeHelper::ValueBinding),
     ]
     .into_iter()
     .flatten()

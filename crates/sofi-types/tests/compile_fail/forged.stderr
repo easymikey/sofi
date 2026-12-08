@@ -14,41 +14,41 @@ note: constructor is not visible here due to private fields
 error[E0423]: cannot initialize a tuple struct which contains private fields
   --> tests/compile_fail/forged.rs:18:5
    |
-18 |     NpmScope("@lit".into())
-   |     ^^^^^^^^
+18 |     PackageScope("@lit".into())
+   |     ^^^^^^^^^^^^
    |
-   = note: a struct named `NpmScope` exists in another namespace
+   = note: a struct named `PackageScope` exists in another namespace
 note: constructor is not visible here due to private fields
   --> src/package_name.rs
    |
-   | pub struct NpmScope(Box<str>);
-   |                     ^^^^^^^^ private field
+   | pub struct PackageScope(Box<str>);
+   |                         ^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
   --> tests/compile_fail/forged.rs:22:5
    |
-22 |     PackageSubpath(".".into())
-   |     ^^^^^^^^^^^^^^
+22 |     ExportSubpath(".".into())
+   |     ^^^^^^^^^^^^^
    |
-   = note: a struct named `PackageSubpath` exists in another namespace
+   = note: a struct named `ExportSubpath` exists in another namespace
 note: constructor is not visible here due to private fields
   --> src/exports.rs
    |
-   | pub struct PackageSubpath(Box<str>);
-   |                           ^^^^^^^^ private field
+   | pub struct ExportSubpath(Box<str>);
+   |                          ^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
   --> tests/compile_fail/forged.rs:26:5
    |
-26 |     ShippedTarget("index.js".into())
-   |     ^^^^^^^^^^^^^
+26 |     PackagePath("index.js".into())
+   |     ^^^^^^^^^^^
    |
-   = note: a struct named `ShippedTarget` exists in another namespace
+   = note: a struct named `PackagePath` exists in another namespace
 note: constructor is not visible here due to private fields
   --> src/exports.rs
    |
-   | pub struct ShippedTarget(Box<str>);
-   |                          ^^^^^^^^ private field
+   | pub struct PackagePath(Box<str>);
+   |                        ^^^^^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
   --> tests/compile_fail/forged.rs:30:5

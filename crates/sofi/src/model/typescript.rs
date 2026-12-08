@@ -15,7 +15,7 @@ use swc_ecma_ast::{
 use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, error::Error, lexer::Lexer};
 
 use super::{
-    ExpansionLattice, Nullish, UnionMember, ValueKind, ValueType, value_type::analyze_ast_value,
+    Nullish, TypeCertainty, UnionMember, ValueKind, ValueType, value_type::analyze_ast_value,
 };
 use crate::{
     manifest::cem,
@@ -33,7 +33,7 @@ pub(crate) struct ParsedType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TypeAnalysis {
     pub(crate) ty: ValueType,
-    pub(crate) lattice: ExpansionLattice,
+    pub(crate) lattice: TypeCertainty,
     pub(crate) is_fn_type: bool,
     pub(crate) is_never: bool,
 }
@@ -649,11 +649,8 @@ pub(crate) fn analyze_ast(
 
 fn unparsed_analysis(text: &str) -> TypeAnalysis {
     let trimmed = text.trim();
-    let lattice = if trimmed.is_empty() {
-        ExpansionLattice::UNRESOLVED
-    } else {
-        ExpansionLattice::OPAQUE_OR_ANY
-    };
+    let lattice =
+        if trimmed.is_empty() { TypeCertainty::UNRESOLVED } else { TypeCertainty::OPAQUE_OR_ANY };
     TypeAnalysis {
         ty: ValueType { kind: ValueKind::Unknown(trimmed.to_owned()), nullish: Nullish::Neither },
         lattice,
@@ -718,8 +715,8 @@ pub(super) fn parse_typed_analysis(
 
 fn is_required_value(
     effective: &ValueType,
-    declared: ExpansionLattice,
-    fallback: Option<ExpansionLattice>,
+    declared: TypeCertainty,
+    fallback: Option<TypeCertainty>,
 ) -> bool {
     if effective.nullish != Nullish::Neither
         || !matches!(effective.kind, ValueKind::Unknown(_) | ValueKind::JsOnly(_))
@@ -729,7 +726,7 @@ fn is_required_value(
     declared.is_strictly_concrete()
         || (declared.permits_fallback()
             && declared.has_unresolved
-            && fallback.is_some_and(ExpansionLattice::is_strictly_concrete))
+            && fallback.is_some_and(TypeCertainty::is_strictly_concrete))
 }
 
 /// The aliased type when `source` is exactly one `type` alias that parses

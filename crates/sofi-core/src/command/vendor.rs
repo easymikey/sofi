@@ -22,7 +22,7 @@ use crate::{
         stage::{Settled, Stage},
     },
     range::{ParseError, Version},
-    report::{EffectPlan, FileRole, Report, WritePolicy},
+    report::{FileChanges, FileRole, Report, WritePolicy},
 };
 
 /// Copies the JavaScript of the libraries into a directory a server serves.
@@ -647,7 +647,7 @@ struct CopyPaths {
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct CopyPlan {
     group_entries: Vec<(GroupKey, String)>,
-    pairs: Vec<CopyPaths>,
+    pairs: BTreeMap<DestinationKey, CopyPaths>,
     skipped: usize,
     out: PathBuf,
 }
@@ -667,23 +667,24 @@ impl DestinationKey {
 }
 
 fn record_destination(
-    mut seen: BTreeMap<DestinationKey, PathBuf>,
-    pair: &CopyPaths,
-) -> Result<BTreeMap<DestinationKey, PathBuf>, Error> {
+    mut seen: BTreeMap<DestinationKey, CopyPaths>,
+    pair: CopyPaths,
+) -> Result<BTreeMap<DestinationKey, CopyPaths>, Error> {
     match seen.entry(DestinationKey::of(&pair.to)) {
         Entry::Vacant(slot) => {
-            slot.insert(pair.to.clone());
+            slot.insert(pair);
             Ok(seen)
         }
         Entry::Occupied(slot) => {
-            Err(Error::CaseCollision { first: slot.get().clone(), second: pair.to.clone() })
+            Err(Error::CaseCollision { first: slot.get().to.clone(), second: pair.to })
         }
     }
 }
 
-fn check_destination_collisions(pairs: &[CopyPaths]) -> Result<(), Error> {
-    pairs.iter().try_fold(BTreeMap::new(), record_destination)?;
-    Ok(())
+fn verified_destinations(
+    pairs: impl IntoIterator<Item = CopyPaths>,
+) -> Result<BTreeMap<DestinationKey, CopyPaths>, Error> {
+    pairs.into_iter().try_fold(BTreeMap::new(), record_destination)
 }
 
 /// The files to copy. A manifest given as a flag names one group of
@@ -719,28 +720,24 @@ fn planned_copies(listed: Listed<VendorSelection>) -> Result<CopyPlan, Error> {
             .map(|group| (GroupKey::Package(group.label.clone()), group.label.clone()))
             .collect(),
     };
-    let pairs: Vec<CopyPaths> = groups
-        .into_iter()
-        .flat_map(|group| {
-            let group_key = match &mode {
-                VendorMode::SingleManifest(_) => GroupKey::Manifest,
-                VendorMode::PerPackage => GroupKey::Package(group.label),
-            };
-            group.pairs.into_iter().map(move |(from, to)| CopyPaths {
-                group: group_key.clone(),
-                from,
-                to,
-            })
+    let pairs = verified_destinations(groups.into_iter().flat_map(|group| {
+        let group_key = match &mode {
+            VendorMode::SingleManifest(_) => GroupKey::Manifest,
+            VendorMode::PerPackage => GroupKey::Package(group.label),
+        };
+        group.pairs.into_iter().map(move |(from, to)| CopyPaths {
+            group: group_key.clone(),
+            from,
+            to,
         })
-        .collect();
-    check_destination_collisions(&pairs)?;
+    }))?;
     Ok(CopyPlan { group_entries, pairs, skipped, out })
 }
 
 /// Each file, then its target: read in pairs.
 impl Paths for CopyPlan {
     fn paths(&self) -> Vec<PathBuf> {
-        self.pairs.iter().flat_map(|pair| [pair.from.clone(), pair.to.clone()]).collect()
+        self.pairs.values().flat_map(|pair| [pair.from.clone(), pair.to.clone()]).collect()
     }
 }
 
@@ -769,8 +766,8 @@ fn changed_file(
     }
 }
 
-fn source_read_counts(pairs: &[CopyPaths]) -> BTreeMap<PathBuf, usize> {
-    pairs.iter().fold(BTreeMap::new(), |mut counts, pair| {
+fn source_read_counts(pairs: &BTreeMap<DestinationKey, CopyPaths>) -> BTreeMap<PathBuf, usize> {
+    pairs.values().fold(BTreeMap::new(), |mut counts, pair| {
         *counts.entry(pair.from.clone()).or_insert(0) += 1;
         counts
     })
@@ -823,7 +820,7 @@ fn group_summary(
     format!("{label}: {count} files written to {}", out.display())
 }
 
-fn add_copy_effect(effects: EffectPlan, out: &Path, (path, (bytes, mode)): Copy) -> EffectPlan {
+fn add_copy_effect(effects: FileChanges, out: &Path, (path, (bytes, mode)): Copy) -> FileChanges {
     effects.with_write(
         path,
         bytes,
@@ -842,7 +839,7 @@ impl CopyPlan {
             requested_paths.into_iter().zip(found).collect();
         let mut remaining_sources = source_read_counts(&pairs);
         let file_writes = pairs
-            .into_iter()
+            .into_values()
             .filter_map(|pair| take_changed_file(pair, &mut files_by_path, &mut remaining_sources))
             .collect::<Result<Vec<_>, _>>()?;
         let counts = count_by_group(&file_writes);
@@ -854,7 +851,7 @@ impl CopyPlan {
         let lines = group_summaries.chain(skipped_summary).collect();
         let effects = file_writes
             .into_iter()
-            .fold(EffectPlan::new(), |effects, (_, copy)| add_copy_effect(effects, &out, copy));
+            .fold(FileChanges::new(), |effects, (_, copy)| add_copy_effect(effects, &out, copy));
         Ok(Report { effects, lines, ..Report::default() })
     }
 }
@@ -865,7 +862,7 @@ mod tests {
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Request, Responses, Wavefront},
+        exchange::{Request, Requests, Responses},
         report::FileOp,
     };
     use rstest::rstest;
@@ -975,11 +972,12 @@ mod tests {
         assert!(source.downcast_ref::<serde_json::Error>().unwrap().is_eof());
     }
 
-    #[test]
-    fn every_file_under_a_listed_asset_is_copied_whatever_it_is() {
-        let answers = with_assets(responses(
+    #[rstest]
+    #[case::listed_assets(
+        (
+            true,
             r#"{"main": "a.js"}"#,
-            &["a.js", "dist/assets/icons/x.svg", "dist/assets/b.js", "other/y.svg"],
+            &["a.js", "dist/assets/icons/x.svg", "dist/assets/b.js", "other/y.svg"][..],
             &[
                 ("cache/kit@1.0.0/a.js", "a"),
                 ("static/kit@1.0.0/a.js", ""),
@@ -987,39 +985,80 @@ mod tests {
                 ("static/kit@1.0.0/dist/assets/icons/x.svg", ""),
                 ("cache/kit@1.0.0/dist/assets/b.js", "b"),
                 ("static/kit@1.0.0/dist/assets/b.js", ""),
-            ],
-        ));
-
+            ][..],
+        ),
+        (
+            &[
+                "static/kit@1.0.0/a.js",
+                "static/kit@1.0.0/dist/assets/b.js",
+                "static/kit@1.0.0/dist/assets/icons/x.svg",
+            ][..],
+            &["kit@1.0.0: 3 files written to static"][..],
+        ),
+    )]
+    #[case::declarations_only(
+        (false, r#"{"types": "index.d.ts"}"#, &["index.d.ts"][..], &[][..]),
+        (&[][..], &["skipped 1 type-only package"][..]),
+    )]
+    #[case::subpath_without_entry(
+        (
+            false,
+            r#"{"name": "kit", "version": "1.0.0"}"#,
+            &["button/filled-button.js", "button/filled-button.d.ts"][..],
+            &[
+                ("cache/kit@1.0.0/button/filled-button.js", "export {}"),
+                ("static/kit@1.0.0/button/filled-button.js", ""),
+            ][..],
+        ),
+        (&["static/kit@1.0.0/button/filled-button.js"][..], &["kit@1.0.0: 1 files written to static"][..]),
+    )]
+    fn vendor_copies_expected_files_and_summaries(
+        #[case] input: (bool, &str, &[&str], &[(&str, &str)]),
+        #[case] expected: (&[&str], &[&str]),
+    ) {
+        let (use_assets, package_json, files, read) = input;
+        let (expected_copied, expected_lines) = expected;
+        let base = responses(package_json, files, read);
+        let answers = if use_assets { with_assets(base) } else { base };
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
-
-        let copied = report
-            .effects
-            .written_files()
-            .map(|(path, _)| path.display().to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            (copied, report.lines),
-            (
-                vec![
-                    "static/kit@1.0.0/a.js".to_owned(),
-                    "static/kit@1.0.0/dist/assets/b.js".to_owned(),
-                    "static/kit@1.0.0/dist/assets/icons/x.svg".to_owned(),
-                ],
-                vec!["kit@1.0.0: 3 files written to static".to_owned()]
-            )
-        );
+        let copied: Vec<_> =
+            report.effects.written_files().map(|(path, _)| path.display().to_string()).collect();
+        assert_eq!(copied, expected_copied);
+        assert_eq!(report.lines, expected_lines);
     }
 
-    #[test]
-    fn an_asset_the_package_lacks_is_an_error_naming_the_entry_and_the_path() {
-        let answers = with_assets(responses(r#"{"main": "a.js"}"#, &["a.js", "other/y.svg"], &[]));
-
+    #[rstest]
+    #[case::missing_asset(
+        (true, false, r#"{"main": "a.js"}"#, &["a.js", "other/y.svg"][..]),
+        ("kit lists the asset dist/assets and the package has no such file", None),
+    )]
+    #[case::uncached_pin(
+        (false, true, "{}", &[][..]),
+        ("kit@1.0.0 is not in the cache", Some("run sofi fetch")),
+    )]
+    #[case::case_collision(
+        (false, false, r#"{"main": "dist/Button.js"}"#, &["dist/Button.js", "dist/button.js"][..]),
+        (
+            "vendored destinations static/kit@1.0.0/dist/Button.js and static/kit@1.0.0/dist/button.js collide on case-insensitive filesystems",
+            Some("remove or rename one of the colliding files before vendoring"),
+        ),
+    )]
+    fn vendor_reports_errors_and_help(
+        #[case] input: (bool, bool, &str, &[&str]),
+        #[case] expected: (&str, Option<&str>),
+    ) {
+        let (use_assets, absent_cache, package_json, files) = input;
+        let (message, help) = expected;
+        let mut answers = responses(package_json, files, &[]);
+        if use_assets {
+            answers = with_assets(answers);
+        }
+        if absent_cache {
+            answers.cached = [(cache_key(), InCache::Absent)].into_iter().collect();
+        }
         let error = round_error(run(vendor(), &answers, Verbosity::Normal)).unwrap();
-
-        assert_eq!(
-            error.to_string(),
-            "kit lists the asset dist/assets and the package has no such file"
-        );
+        assert_eq!(error.to_string(), message);
+        assert_eq!(miette::Diagnostic::help(&error).map(|h| h.to_string()).as_deref(), help);
     }
 
     #[test]
@@ -1096,61 +1135,8 @@ mod tests {
             "cache/kit@1.0.0/b.js",
             "static/kit@1.0.0/b.js",
         ];
-        let asked: Wavefront = paths.map(|path| Request::Read(path.into())).into_iter().collect();
+        let asked: Requests = paths.map(|path| Request::Read(path.into())).into_iter().collect();
         assert_eq!(round.map(|(requests, _)| requests), Some(asked));
-    }
-
-    #[test]
-    fn a_package_with_only_declarations_is_counted_and_not_copied() {
-        let answers = responses(r#"{"types": "index.d.ts"}"#, &["index.d.ts"], &[]);
-
-        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
-
-        assert_eq!(
-            (report.effects, report.lines),
-            (EffectPlan::new(), vec!["skipped 1 type-only package".to_owned()])
-        );
-    }
-
-    #[test]
-    fn a_package_without_an_entry_point_is_copied_for_its_files_imported_by_path() {
-        let answers = responses(
-            r#"{"name": "kit", "version": "1.0.0"}"#,
-            &["button/filled-button.js", "button/filled-button.d.ts"],
-            &[
-                ("cache/kit@1.0.0/button/filled-button.js", "export {}"),
-                ("static/kit@1.0.0/button/filled-button.js", ""),
-            ],
-        );
-
-        let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
-
-        let copied = report
-            .effects
-            .written_files()
-            .map(|(path, _)| path.display().to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            (copied, report.lines),
-            (
-                vec!["static/kit@1.0.0/button/filled-button.js".to_owned()],
-                vec!["kit@1.0.0: 1 files written to static".to_owned()]
-            )
-        );
-    }
-
-    #[test]
-    fn a_package_the_cache_lacks_says_to_fetch() {
-        let answers = Responses {
-            cached: [(cache_key(), InCache::Absent)].into_iter().collect(),
-            ..responses("{}", &[], &[])
-        };
-
-        let error = round_error(run(vendor(), &answers, Verbosity::Normal)).unwrap();
-
-        assert_eq!(error.to_string(), "kit@1.0.0 is not in the cache");
-        let help = miette::Diagnostic::help(&error).map(|help| help.to_string());
-        assert_eq!(help, Some("run sofi fetch".to_owned()));
     }
 
     #[rstest]
@@ -1178,19 +1164,6 @@ mod tests {
         assert_eq!(
             library_label(parse_package_json(&json).ok().as_ref(), Path::new("ui")).unwrap(),
             None
-        );
-    }
-
-    #[test]
-    fn case_folded_destination_collisions_are_rejected_cleanly() {
-        let answers =
-            responses(r#"{"main": "dist/Button.js"}"#, &["dist/Button.js", "dist/button.js"], &[]);
-
-        let error = round_error(run(vendor(), &answers, Verbosity::Normal)).unwrap();
-
-        assert_eq!(
-            error.to_string(),
-            "vendored destinations static/kit@1.0.0/dist/Button.js and static/kit@1.0.0/dist/button.js collide on case-insensitive filesystems"
         );
     }
 

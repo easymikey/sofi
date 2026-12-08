@@ -23,4 +23,6 @@ PackageJson {
     peer_dependencies: Dependencies(
         {},
     ),
+    optional_dependencies: {},
+    peer_dependencies_meta: {},
 }

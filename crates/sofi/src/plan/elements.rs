@@ -646,13 +646,15 @@ fn generate_core(
     })
 }
 
-fn unmodelled_property_type(ty: &model::PropertyType) -> Option<&str> {
+fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {
     match ty {
-        model::PropertyType::Unmodelled { text, .. } => (!text.is_empty()).then_some(text.as_str()),
-        model::PropertyType::Modelled(_)
-        | model::PropertyType::JsOnly { .. }
-        | model::PropertyType::OnlyNullish { .. }
-        | model::PropertyType::Untyped => None,
+        model::JsPropertyType::Unmodelled { text, .. } => {
+            (!text.is_empty()).then_some(text.as_str())
+        }
+        model::JsPropertyType::Modelled(_)
+        | model::JsPropertyType::JsOnly { .. }
+        | model::JsPropertyType::OnlyNullish { .. }
+        | model::JsPropertyType::Untyped => None,
     }
 }
 

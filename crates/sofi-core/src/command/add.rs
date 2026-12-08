@@ -22,7 +22,7 @@ use crate::{
     },
     range::{ParseError, Range},
     registry_url::RegistryUrl,
-    report::{EffectPlan, Expected, Format, IntoReport, Report, WritePolicy},
+    report::{Expected, FileChanges, Format, IntoReport, Report, WritePolicy},
     resolve::{self, PreferredVersions, Requester, Requirement, Requirements},
 };
 
@@ -187,15 +187,6 @@ pub enum Error {
         /// The column where the JSON breaks.
         column: usize,
     },
-    /// The package.json `name` is no npm package name.
-    #[error("{} has a name that is no package name", path.display())]
-    BadName {
-        /// The package.json.
-        path: PathBuf,
-        /// What is wrong with the name.
-        #[source]
-        source: ParseError,
-    },
     /// The package.json has no `name`.
     #[error("{} has no name field", path.display())]
     NoName {
@@ -338,11 +329,9 @@ fn target(
 fn path_target(dir: String, file: Option<&File>) -> Result<AddTarget, error::Error> {
     let missing = || File::Missing { path: Path::new(&dir).join("package.json") };
     let (path, text) = file.cloned().unwrap_or_else(missing).into_text()?;
-    let package_json = json(&path, &text)?;
-    let name = library_name(&path, &package_json)?
-        .parse::<PackageName>()
-        .map_err(|source| Error::BadName { path: path.clone(), source })?;
-    let roots = roots_of(&dir, &package_json)?;
+    let package = package_json(&path, &text)?;
+    let name = manifest_library_name(&path, &package)?.clone();
+    let roots = roots_of(&dir, &package)?;
     Ok(AddTarget {
         entry: NewDependency::Path { name, dir },
         route: RegistryRoute::Keep,
@@ -395,15 +384,6 @@ pub(super) fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
     })
 }
 
-/// The package.json `text` of `path` as JSON.
-pub(super) fn json(path: &Path, text: &str) -> Result<serde_json::Value, Error> {
-    serde_json::from_str(text).map_err(|error| Error::NotJson {
-        path: path.to_owned(),
-        line: error.line(),
-        column: error.column(),
-    })
-}
-
 /// The package.json `text` of `path` as a library's.
 pub(super) fn package_json(path: &Path, text: &str) -> Result<PackageJson, Error> {
     text.parse().map_err(|NotPackageJson { source }| Error::NotJson {
@@ -413,14 +393,6 @@ pub(super) fn package_json(path: &Path, text: &str) -> Result<PackageJson, Error
     })
 }
 
-/// The `name` of a library, which must have `customElements` too.
-pub(super) fn library_name(path: &Path, package: &serde_json::Value) -> Result<String, Error> {
-    let field = |key| package.get(key).and_then(serde_json::Value::as_str);
-    field("customElements").ok_or_else(|| Error::NoCustomElements { path: path.to_owned() })?;
-    field("name").map(str::to_owned).ok_or_else(|| Error::NoName { path: path.to_owned() })
-}
-
-// shortcut: `path_target` still reads a `Value`; drop `library_name` when it reads a `PackageJson`.
 /// The `name` of a typed library, which must have `customElements` too.
 pub(super) fn manifest_library_name<'a>(
     path: &Path,
@@ -434,19 +406,18 @@ pub(super) fn manifest_library_name<'a>(
 }
 
 /// What the library in `dir` depends on at run time, asked by the library.
-fn roots_of(dir: &str, package: &serde_json::Value) -> Result<Requirements, resolve::Error> {
+fn roots_of(dir: &str, package: &PackageJson) -> Result<Requirements, resolve::Error> {
     let by = Requester::Library { path: PathBuf::from(dir) };
-    crate::registry::required_dependencies(package)
+    package
+        .required_dependencies()
         .into_iter()
         .map(|(name, range)| {
-            let wrong = |source| resolve::Error::Dependency {
+            let range = range.clone().map_err(|source| resolve::Error::Dependency {
                 by: by.clone(),
-                dependency: name.to_owned(),
+                dependency: name.to_string(),
                 source,
-            };
-            let requirement =
-                Requirement { range: range.parse::<Range>().map_err(wrong)?, by: by.clone() };
-            Ok((name.parse::<PackageName>().map_err(wrong)?, requirement))
+            })?;
+            Ok((name.clone(), Requirement { range, by: by.clone() }))
         })
         .collect()
 }
@@ -454,7 +425,8 @@ fn roots_of(dir: &str, package: &serde_json::Value) -> Result<Requirements, reso
 /// The requirements of the library in `dir`, whose package.json is `file`.
 pub(super) fn library_roots(dir: &str, file: File) -> Result<Requirements, error::Error> {
     let (path, text) = file.into_text()?;
-    Ok(roots_of(dir, &json(&path, &text)?)?)
+    let package = package_json(&path, &text)?;
+    Ok(roots_of(dir, &package)?)
 }
 
 /// The config of `doc`; one with no `[dependencies]` table has no entries.
@@ -729,15 +701,15 @@ struct AddReport {
     notes: Vec<String>,
 }
 
-fn with_optional_cas(
-    effects: EffectPlan,
+fn with_optional_guarded_write(
+    effects: FileChanges,
     file: Option<FileWrite>,
     expected: Expected,
-) -> EffectPlan {
+) -> FileChanges {
     let Some((path, (bytes, _))) = file else {
         return effects;
     };
-    effects.with_write(path, bytes, WritePolicy::project_cas(expected, 1))
+    effects.with_write(path, bytes, WritePolicy::guarded_project(expected, 1))
 }
 
 impl IntoReport for AddReport {
@@ -763,9 +735,9 @@ impl IntoReport for AddReport {
             ),
         };
         let effects =
-            EffectPlan::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
-        let effects = with_optional_cas(effects, npmrc, Expected::OriginalRead);
-        let effects = with_optional_cas(effects, build_script, Expected::Missing);
+            FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
+        let effects = with_optional_guarded_write(effects, npmrc, Expected::OriginalRead);
+        let effects = with_optional_guarded_write(effects, build_script, Expected::Missing);
         Report { effects, lines, stderr, ..Report::default() }
     }
 }
@@ -884,7 +856,7 @@ mod tests {
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses, Wavefront},
+        exchange::{Registry, Request, Requests, Responses},
         range::Version,
         secret::Text,
     };
@@ -957,7 +929,7 @@ mod tests {
         assert_eq!(
             pending_requests(round),
             Some((
-                Wavefront::from([
+                Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
                     Request::Npmrc("".into()),

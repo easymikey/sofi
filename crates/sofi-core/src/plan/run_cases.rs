@@ -12,13 +12,13 @@ use crate::{
     command::audit::Audit,
     config::Config,
     event::{Event, Verbosity},
-    exchange::{CacheKeys, Registry, Request, Responses, Wavefront},
+    exchange::{CacheKeys, Registry, Request, Requests, Responses},
     file::{File, Paths},
     npmrc::Registries,
     package_name::{PackageId, PackageName},
     range::Version,
     registry_url::RegistryUrl,
-    report::{EffectPlan, Format, Report, Write},
+    report::{FileChanges, Format, Report, Write},
     resolve::{PreferredVersions, Requirements},
     secret::Text,
 };
@@ -38,7 +38,7 @@ const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz"
 
 /// A report that says `lines` and writes `out.txt`.
 fn output_report(lines: Vec<String>) -> Report {
-    let effects = EffectPlan::new().with_generated_write("out.txt".into(), vec![1], None);
+    let effects = FileChanges::new().with_generated_write("out.txt".into(), vec![1], None);
     Report { effects, lines, ..Report::default() }
 }
 
@@ -151,7 +151,7 @@ fn a_plan_stops_at_what_the_shell_has_not_brought_and_goes_on_when_it_has() {
     let before = run(CountBytes { dry_run: false }, &Responses::default(), Verbosity::Verbose);
     assert_eq!(
         pending_requests(before),
-        Some((Wavefront::from([Request::Read("a.txt".into())]), 1))
+        Some((Requests::from([Request::Read("a.txt".into())]), 1))
     );
     let responses = file("a.txt", "abc");
     assert_eq!(
@@ -207,7 +207,7 @@ fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestRes
     let before = pending_requests(run(ListResolvedPins, &routed, Verbosity::Normal));
     assert_eq!(
         before.map(|(requests, _)| requests),
-        Some(Wavefront::from([Request::Packument {
+        Some(Requests::from([Request::Packument {
             name: lit.clone(),
             registry: registry.clone(),
         }]))
@@ -279,7 +279,7 @@ fn root_with_three_dependencies_resolves_all_three_in_one_wavefront_round() -> T
     let wave = pending_requests(run(ListResolvedPins, &root_only, Verbosity::Normal))
         .ok_or("expected wavefront")?
         .0;
-    let expected: Wavefront = ["dep-a", "dep-b", "dep-c"]
+    let expected: Requests = ["dep-a", "dep-b", "dep-c"]
         .into_iter()
         .map(|name| Ok(Request::Packument { name: name.parse()?, registry: registry.clone() }))
         .collect::<Result<_, crate::range::ParseError>>()?;
@@ -347,7 +347,7 @@ fn arc_packument_memoization_parses_each_packument_once_across_rounds() -> TestR
 }
 
 fn fulfil_from_pool(
-    requests: Wavefront,
+    requests: Requests,
     limit: usize,
     pool: &Responses,
     current: Responses,
@@ -382,7 +382,7 @@ fn fulfil_from_pool(
 
 fn report_key(
     report: Report,
-) -> (EffectPlan, Vec<String>, Vec<String>, usize, crate::report::ExitStatus) {
+) -> (FileChanges, Vec<String>, Vec<String>, usize, crate::report::ExitStatus) {
     (report.effects, report.lines, report.stderr, report.errors.len(), report.status)
 }
 
@@ -707,7 +707,7 @@ fn update_tree_of_wave_batches_multiple_selected_packages() -> TestResult {
     };
     let (wave, _) =
         pending_requests(run(cmd, &responses, Verbosity::Normal)).ok_or("expected wave")?;
-    let expected = Wavefront::from([
+    let expected = Requests::from([
         Request::Packument { name: "dep-a".parse()?, registry: registry.clone() },
         Request::Packument { name: "dep-b".parse()?, registry },
     ]);

@@ -2,14 +2,14 @@
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 use alloc::collections::BTreeSet;
-use core::{fmt, ops::Deref, str::FromStr};
+use core::str::FromStr;
 use std::{
     ffi::{OsStr, OsString},
     path::{Component, Path, PathBuf},
 };
 
 use crate::{
-    exports::{BROWSER, ShippedTarget, browser_export_keys, export_target, safe_url_path},
+    exports::{BROWSER, PackagePath, browser_export_keys, export_target, safe_url_path},
     package_name::PackageName,
     range::{ParseError, Range, Version},
 };
@@ -126,6 +126,32 @@ pub struct PackageJson {
     /// The packages its user must bring.
     #[serde(default)]
     pub peer_dependencies: Dependencies,
+    /// Keys of optional runtime dependencies (`optionalDependencies`).
+    #[serde(default, deserialize_with = "deserialize_keys")]
+    pub optional_dependencies: BTreeSet<String>,
+    /// Per-peer dependency metadata (`peerDependenciesMeta`).
+    #[serde(default)]
+    pub peer_dependencies_meta: alloc::collections::BTreeMap<String, PeerDependencyMeta>,
+}
+
+/// Per-peer dependency metadata in `peerDependenciesMeta`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct PeerDependencyMeta {
+    /// Whether the peer dependency is marked optional.
+    #[serde(default)]
+    pub optional: bool,
+}
+
+#[expect(
+    clippy::zero_sized_map_values,
+    reason = "deserialize JSON object keys without retaining or allocating values"
+)]
+fn deserialize_keys<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeSet<String>, D::Error> {
+    let entries: alloc::collections::BTreeMap<String, serde::de::IgnoredAny> =
+        serde::Deserialize::deserialize(deserializer)?;
+    Ok(entries.into_keys().collect())
 }
 
 fn lenient_opt_string<'de, D: serde::Deserializer<'de>>(
@@ -154,15 +180,15 @@ fn entry_fallback(package: &PackageJson) -> Option<&str> {
 }
 
 impl PackageJson {
-    /// The `customElements` manifest path as a validated [`ShippedTarget`].
+    /// The `customElements` manifest path as a validated [`PackagePath`].
     #[must_use]
-    pub fn custom_elements_target(&self) -> Option<ShippedTarget> {
+    pub fn custom_elements_target(&self) -> Option<PackagePath> {
         self.custom_elements.as_deref().and_then(|raw| raw.parse().ok())
     }
 
-    /// The `types` / `typings` path as a validated [`ShippedTarget`].
+    /// The `types` / `typings` path as a validated [`PackagePath`].
     #[must_use]
-    pub fn types_target(&self) -> Option<ShippedTarget> {
+    pub fn types_target(&self) -> Option<PackagePath> {
         self.types.as_deref().and_then(|raw| raw.parse().ok())
     }
 
@@ -179,36 +205,28 @@ impl PackageJson {
             .to_owned()
     }
 
-    /// The browser entry as a validated [`ShippedTarget`], if it stays safely inside the package.
+    /// Required runtime and non-optional peer dependencies, where runtime
+    /// `dependencies` take precedence over `peerDependencies`.
     #[must_use]
-    pub fn browser_entry_target(&self) -> Option<ShippedTarget> {
-        self.browser_entry().parse().ok()
+    pub fn required_dependencies(
+        &self,
+    ) -> alloc::collections::BTreeMap<&PackageName, &Result<Range, ParseError>> {
+        self.peer_dependencies
+            .iter()
+            .filter(|(name, _)| !self.is_optional_peer(name))
+            .chain(self.dependencies.iter())
+            .filter(|(name, _)| !self.optional_dependencies.contains(name.as_str()))
+            .collect()
     }
 
-    /// Converts the parsed fields back into a JSON object for legacy value-based helpers.
-    #[must_use]
-    pub fn to_json_value(&self) -> serde_json::Value {
-        use serde_json::Value;
+    fn is_optional_peer(&self, name: &PackageName) -> bool {
+        self.peer_dependencies_meta.get(name.as_str()).is_some_and(|meta| meta.optional)
+    }
 
-        let files = (!self.files.is_empty())
-            .then(|| Value::Array(self.files.iter().cloned().map(Value::String).collect()));
-        let entries = [
-            self.name.as_ref().map(|name| ("name", Value::String(name.as_str().to_owned()))),
-            self.version.as_ref().map(|version| ("version", Value::String(version.to_string()))),
-            self.custom_elements
-                .as_ref()
-                .map(|path| ("customElements", Value::String(path.clone()))),
-            files.map(|list| ("files", list)),
-            self.types.as_ref().map(|path| ("types", Value::String(path.clone()))),
-            self.exports.as_ref().map(|exports| ("exports", exports.clone())),
-            self.module.as_ref().map(|path| ("module", Value::String(path.clone()))),
-            self.main.as_ref().map(|path| ("main", Value::String(path.clone()))),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|(key, value)| (key.to_owned(), value))
-        .collect::<serde_json::Map<String, Value>>();
-        Value::Object(entries)
+    /// The browser entry as a validated [`PackagePath`], if it stays safely inside the package.
+    #[must_use]
+    pub fn browser_entry_target(&self) -> Option<PackagePath> {
+        self.browser_entry().parse().ok()
     }
 }
 
@@ -291,6 +309,8 @@ pub fn lacks_runtime_files<'a>(files: impl IntoIterator<Item = &'a Path>) -> boo
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CaseFoldedPath(String);
 
+impl_str_newtype!(CaseFoldedPath, doc = "The normalized, case-folded path text.");
+
 impl CaseFoldedPath {
     /// Normalizes `path` lexically and folds every UTF-8 component to lowercase;
     /// returns `None` if the normalized path is not valid UTF-8.
@@ -298,12 +318,6 @@ impl CaseFoldedPath {
     pub fn from_path(path: &Path) -> Option<Self> {
         let folded: PathBuf = crate::paths::normal(path).components().map(fold_component).collect();
         folded.to_str().map(|text| Self(text.to_owned()))
-    }
-
-    /// The normalized, case-folded path text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 
     /// Whether `self` equals `root` or lies inside it under [`crate::paths::inside`].
@@ -324,36 +338,16 @@ impl From<&str> for CaseFoldedPath {
     }
 }
 
-impl fmt::Display for CaseFoldedPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl AsRef<str> for CaseFoldedPath {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Deref for CaseFoldedPath {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
 /// The browser-loadable entry, concrete export subpaths, and shipped files of
 /// a package, shared by `import_map` and `vendor`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BrowserPackagePlan {
     /// The package's bare-specifier entry target when URL-verbatim and present on disk.
-    pub entry: Option<ShippedTarget>,
-    /// Concrete export subpaths (without leading `./`) mapped to shipped targets on disk.
-    pub subpath_exports: Vec<(String, ShippedTarget)>,
+    pub entry: Option<PackagePath>,
+    /// Concrete export subpaths (without leading `./`) mapped to shipped paths on disk.
+    pub subpath_exports: Vec<(String, PackagePath)>,
     /// Every package-relative file selected for browser consumption.
-    pub shipped_files: BTreeSet<ShippedTarget>,
+    pub shipped_files: BTreeSet<PackagePath>,
 }
 
 /// Computes the unified browser package plan from `package`, the relative files
@@ -364,10 +358,10 @@ pub fn shipped_browser_plan(
     available_files: &[PathBuf],
     configured_assets: &[PathBuf],
 ) -> BrowserPackagePlan {
-    let ordinary: Vec<(&Path, ShippedTarget)> = available_files
+    let ordinary: Vec<(&Path, PackagePath)> = available_files
         .iter()
         .filter(|file| ordinary_package_file(file))
-        .filter_map(|file| to_shipped_target(file).map(|target| (file.as_path(), target)))
+        .filter_map(|file| to_package_path(file).map(|target| (file.as_path(), target)))
         .collect();
     let declared_entry = package.browser_entry_target();
     let entry = declared_entry.as_ref().filter(|target| {
@@ -379,7 +373,7 @@ pub fn shipped_browser_plan(
     if entry.is_none() && !has_assets && !has_runtime {
         return BrowserPackagePlan::default();
     }
-    let is_browser_file = |(file, _): &(&Path, ShippedTarget)| {
+    let is_browser_file = |(file, _): &(&Path, PackagePath)| {
         is_runtime_file(file)
             || declared_entry
                 .as_ref()
@@ -399,7 +393,7 @@ pub fn shipped_browser_plan(
     BrowserPackagePlan { entry: entry.cloned(), subpath_exports, shipped_files }
 }
 
-fn to_shipped_target(file: &Path) -> Option<ShippedTarget> {
+fn to_package_path(file: &Path) -> Option<PackagePath> {
     let text = file.to_str()?;
     let sep = std::path::MAIN_SEPARATOR;
     if sep == '/' { text.parse().ok() } else { text.replace(sep, "/").parse().ok() }
@@ -412,7 +406,7 @@ fn matches_asset(file: &Path, configured_assets: &[PathBuf]) -> bool {
 fn collect_subpath_exports(
     exports: Option<&serde_json::Value>,
     url_files: &BTreeSet<String>,
-) -> Vec<(String, ShippedTarget)> {
+) -> Vec<(String, PackagePath)> {
     let Some(exports) = exports.filter(|value| {
         value.as_object().is_some_and(|entries| entries.keys().any(|key| key.starts_with("./")))
     }) else {
@@ -422,7 +416,7 @@ fn collect_subpath_exports(
         .into_iter()
         .filter_map(|key| {
             let subpath = key.strip_prefix("./").filter(|subpath| safe_url_path(subpath))?;
-            let target = export_target(exports, &key, BROWSER)?.parse::<ShippedTarget>().ok()?;
+            let target = export_target(exports, &key, BROWSER)?.parse::<PackagePath>().ok()?;
             (target.as_str() != subpath && url_files.contains(target.as_str()))
                 .then(|| (subpath.to_owned(), target))
         })
@@ -486,9 +480,10 @@ mod tests {
         assert_eq!(manifest.main, None);
         assert_eq!(manifest.module, None);
         assert_eq!(manifest.browser_entry_target().unwrap().as_str(), "dist/browser.js");
-        let as_json = manifest.to_json_value();
-        assert_eq!(as_json["types"], "./dist/index.d.ts");
-        assert_eq!(as_json["exports"]["."]["browser"], "./dist/browser.js");
+        assert_eq!(
+            manifest.exports.as_ref().and_then(|e| e.get(".")).and_then(|v| v.get("browser")),
+            Some(&serde_json::json!("./dist/browser.js"))
+        );
     }
 
     #[test]
@@ -526,12 +521,12 @@ mod tests {
         .map(PathBuf::from);
         let assets = [PathBuf::from("assets")];
         let plan = shipped_browser_plan(&pkg, &files, &assets);
-        assert_eq!(plan.entry.as_ref().map(ShippedTarget::as_str), Some("dist/index.js"));
+        assert_eq!(plan.entry.as_ref().map(PackagePath::as_str), Some("dist/index.js"));
         assert_eq!(
             plan.subpath_exports,
             vec![("button".to_owned(), "dist/button.js".parse().unwrap())]
         );
-        let shipped: Vec<&str> = plan.shipped_files.iter().map(ShippedTarget::as_str).collect();
+        let shipped: Vec<&str> = plan.shipped_files.iter().map(PackagePath::as_str).collect();
         assert_eq!(
             shipped,
             vec!["assets/logo.svg", "dist/button.js", "dist/index.js", "package.json"]

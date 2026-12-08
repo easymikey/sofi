@@ -9,7 +9,9 @@ use sofi_types::{
 
 use crate::{
     GeneratedModule,
-    model::{Access, Element, JsonShape, Property, PropertyType, SlotKey, UnionMember, ValueKind},
+    model::{
+        Access, Element, JsPropertyType, JsonShape, Property, SlotKey, UnionMember, ValueKind,
+    },
 };
 
 enum MergeItem<'a, K, V> {
@@ -149,18 +151,18 @@ fn changed_type(label: &str, before: &str, after: &str) -> Option<(Magnitude, St
     (before != after).then(|| (Magnitude::Major, format!("{label} type `{before}` → `{after}`")))
 }
 
-fn js_property_type(ty: &PropertyType) -> String {
+fn js_property_type(ty: &JsPropertyType) -> String {
     crate::codegen::property_type_of(ty).0.to_string().replace(" :: ", "::")
 }
 
-fn modelled_kind(ty: &PropertyType) -> Option<&ValueKind> {
+fn modelled_kind(ty: &JsPropertyType) -> Option<&ValueKind> {
     let kind = match ty {
-        PropertyType::Modelled(vt) => &vt.kind,
-        PropertyType::OnlyNullish { fallback: Some(fb), .. } => &fb.kind,
-        PropertyType::JsOnly { .. }
-        | PropertyType::OnlyNullish { fallback: None, .. }
-        | PropertyType::Unmodelled { .. }
-        | PropertyType::Untyped => return None,
+        JsPropertyType::Modelled(vt) => &vt.kind,
+        JsPropertyType::OnlyNullish { fallback: Some(fb), .. } => &fb.kind,
+        JsPropertyType::JsOnly { .. }
+        | JsPropertyType::OnlyNullish { fallback: None, .. }
+        | JsPropertyType::Unmodelled { .. }
+        | JsPropertyType::Untyped => return None,
     };
     match kind {
         ValueKind::String
@@ -331,7 +333,7 @@ fn shape_type(shape: &JsonShape) -> String {
 ///
 /// let old = Elements::new("old/custom-elements.json").generate()?;
 /// let new = Elements::new("new/custom-elements.json").generate()?;
-/// let changes = sofi::__private::diff(&old, &new);
+/// let changes = sofi::diff::diff(&old, &new);
 /// # let _ = changes;
 /// # Ok(())
 /// # }
@@ -380,6 +382,14 @@ mod tests {
         assert_eq!(diff(&module, &module), Vec::new());
     }
 
+    #[expect(clippy::disallowed_methods, reason = "test writes temporary manifest fixtures")]
+    fn build_module(json: &str) -> GeneratedModule {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom-elements.json");
+        std::fs::write(&path, json).unwrap();
+        html::Elements::new(path).generate().unwrap()
+    }
+
     #[rstest::rstest]
     #[case::removed_and_added_variant(
         r#"{"modules":[{"path":"a.js","declarations":[{"name":"A","customElement":true,"tagName":"x-a","attributes":[{"name":"size","type":{"text":"'s' | 'm'"}}]}]}]}"#,
@@ -401,14 +411,10 @@ mod tests {
         #[case] new_json: &str,
         #[case] expected: &[&str],
     ) {
-        let build = |json: &str| {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("custom-elements.json");
-            std::fs::write(&path, json).unwrap();
-            html::Elements::new(path).generate().unwrap()
-        };
-        let actual: Vec<String> =
-            diff(&build(old_json), &build(new_json)).into_iter().map(|c| c.message).collect();
+        let actual: Vec<String> = diff(&build_module(old_json), &build_module(new_json))
+            .into_iter()
+            .map(|c| c.message)
+            .collect();
         assert_eq!(actual, expected);
     }
 }

@@ -107,7 +107,7 @@ pub enum WritePolicy {
     },
     /// A project-owned file (`sofi.toml`, `.npmrc`, `build.rs`) committed with
     /// compare-and-swap against its original read snapshot.
-    ProjectCas {
+    GuardedProject {
         /// Precondition checked against the original read before committing.
         expected: Expected,
         /// Publication order (ascending; config edits use `0` so companions follow).
@@ -122,10 +122,10 @@ impl WritePolicy {
         Self::Generated { guard_root, mode, role }
     }
 
-    /// A project compare-and-swap write policy with `expected` and publication `order`.
+    /// A guarded project write policy with `expected` and publication `order`.
     #[must_use]
-    pub const fn project_cas(expected: Expected, order: u8) -> Self {
-        Self::ProjectCas { expected, order }
+    pub const fn guarded_project(expected: Expected, order: u8) -> Self {
+        Self::GuardedProject { expected, order }
     }
 
     /// The Unix permission bits requested by this write, if any.
@@ -133,7 +133,7 @@ impl WritePolicy {
     pub const fn mode(&self) -> Option<u32> {
         match self {
             Self::Generated { mode, .. } => *mode,
-            Self::ProjectCas { .. } => None,
+            Self::GuardedProject { .. } => None,
         }
     }
 }
@@ -163,7 +163,7 @@ fn conflicting_path(
     other.get(path).filter(|incoming| *incoming != existing).map(|_| path.to_path_buf())
 }
 
-/// Two [`EffectPlan`]s scheduled differing operations for the same path.
+/// Two [`FileChanges`] plans scheduled differing operations for the same path.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 #[error("conflicting file effect at {}", path.display())]
 pub struct EffectConflict {
@@ -173,10 +173,10 @@ pub struct EffectConflict {
 
 /// The ordered map of filesystem operations planned by a command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EffectPlan(BTreeMap<PathBuf, FileOp>);
+pub struct FileChanges(BTreeMap<PathBuf, FileOp>);
 
-impl EffectPlan {
-    /// An empty effect plan.
+impl FileChanges {
+    /// An empty file changes plan.
     #[must_use]
     pub const fn new() -> Self {
         Self(BTreeMap::new())
@@ -273,7 +273,7 @@ impl EffectPlan {
     /// Schedules a project compare-and-swap edit at `path` with `order: 0`.
     #[must_use]
     pub fn with_project_edit(self, path: PathBuf, bytes: Vec<u8>, expected: Expected) -> Self {
-        self.with_write(path, bytes, WritePolicy::project_cas(expected, 0))
+        self.with_write(path, bytes, WritePolicy::guarded_project(expected, 0))
     }
 
     /// Combines `self` and `other`, unifying identical entries, removing any
@@ -307,13 +307,13 @@ impl EffectPlan {
     }
 }
 
-impl FromIterator<(PathBuf, FileOp)> for EffectPlan {
+impl FromIterator<(PathBuf, FileOp)> for FileChanges {
     fn from_iter<I: IntoIterator<Item = (PathBuf, FileOp)>>(iter: I) -> Self {
         Self(iter.into_iter().collect())
     }
 }
 
-impl IntoIterator for EffectPlan {
+impl IntoIterator for FileChanges {
     type Item = (PathBuf, FileOp);
     type IntoIter = alloc::collections::btree_map::IntoIter<PathBuf, FileOp>;
 
@@ -335,7 +335,7 @@ impl IntoIterator for EffectPlan {
 #[must_use = "a report is only data: the shell applies it"]
 pub struct Report {
     /// Filesystem writes and removals to commit, each carrying its own policy and guard root.
-    pub effects: EffectPlan,
+    pub effects: FileChanges,
     /// Lines for stdout.
     pub lines: Vec<String>,
     /// Lines for stderr.
@@ -352,7 +352,7 @@ impl Report {
     /// One config write for the shell to apply against the document it read.
     pub(crate) fn config_edit(path: PathBuf, text: String) -> Self {
         Self {
-            effects: EffectPlan::new().with_project_edit(
+            effects: FileChanges::new().with_project_edit(
                 path,
                 text.into_bytes(),
                 Expected::OriginalRead,
@@ -367,8 +367,8 @@ impl Report {
     /// # Examples
     ///
     /// ```
-    /// # use sofi_core::report::{EffectPlan, Format, Report};
-    /// let effects = EffectPlan::new().with_generated_write("a.rs".into(), vec![1], None);
+    /// # use sofi_core::report::{FileChanges, Format, Report};
+    /// let effects = FileChanges::new().with_generated_write("a.rs".into(), vec![1], None);
     /// let report = Report { effects, lines: vec!["done".to_owned()], ..Report::default() };
     /// let preview = report.preview(Format::Text);
     /// assert_eq!(preview.lines, ["would write a.rs", "done"]);
@@ -379,7 +379,7 @@ impl Report {
             self.effects.ops().iter().map(|(path, op)| preview_line(path, op, format)).collect();
         Self {
             lines: previews.into_iter().chain(self.lines).collect(),
-            effects: EffectPlan::new(),
+            effects: FileChanges::new(),
             ..self
         }
     }
@@ -474,7 +474,7 @@ mod tests {
         #[case] format: Format,
         #[case] expected: &[&str],
     ) {
-        let effects = EffectPlan::new()
+        let effects = FileChanges::new()
             .with_generated_write("out/a.rs".into(), b"new".to_vec(), Some("out".into()))
             .with_generated_remove("out/b.rs".into(), "out".into());
         let report = Report { effects, lines: vec!["done".to_owned()], ..Report::default() };
@@ -486,32 +486,32 @@ mod tests {
     }
 
     #[rstest]
-    #[case::disjoint_preserves_project_cas(
-        EffectPlan::new().with_project_edit("sofi.toml".into(), b"cfg".to_vec(), Expected::OriginalRead),
-        EffectPlan::new().with_generated_write("ui.rs".into(), b"rust".to_vec(), Some(PathBuf::new())),
-        Ok(EffectPlan::new()
+    #[case::disjoint_preserves_guarded_project(
+        FileChanges::new().with_project_edit("sofi.toml".into(), b"cfg".to_vec(), Expected::OriginalRead),
+        FileChanges::new().with_generated_write("ui.rs".into(), b"rust".to_vec(), Some(PathBuf::new())),
+        Ok(FileChanges::new()
             .with_project_edit("sofi.toml".into(), b"cfg".to_vec(), Expected::OriginalRead)
             .with_generated_write("ui.rs".into(), b"rust".to_vec(), Some(PathBuf::new())))
     )]
     #[case::identical_entry_unifies(
-        EffectPlan::new().with_generated_write("ui.rs".into(), b"same".to_vec(), Some(PathBuf::new())),
-        EffectPlan::new().with_generated_write("ui.rs".into(), b"same".to_vec(), Some(PathBuf::new())),
-        Ok(EffectPlan::new().with_generated_write("ui.rs".into(), b"same".to_vec(), Some(PathBuf::new())))
+        FileChanges::new().with_generated_write("ui.rs".into(), b"same".to_vec(), Some(PathBuf::new())),
+        FileChanges::new().with_generated_write("ui.rs".into(), b"same".to_vec(), Some(PathBuf::new())),
+        Ok(FileChanges::new().with_generated_write("ui.rs".into(), b"same".to_vec(), Some(PathBuf::new())))
     )]
     #[case::differing_writes_conflict(
-        EffectPlan::new().with_generated_write("ui.rs".into(), b"a".to_vec(), Some(PathBuf::new())),
-        EffectPlan::new().with_generated_write("ui.rs".into(), b"b".to_vec(), Some(PathBuf::new())),
+        FileChanges::new().with_generated_write("ui.rs".into(), b"a".to_vec(), Some(PathBuf::new())),
+        FileChanges::new().with_generated_write("ui.rs".into(), b"b".to_vec(), Some(PathBuf::new())),
         Err(vec![EffectConflict { path: "ui.rs".into() }])
     )]
     #[case::write_versus_remove_conflicts(
-        EffectPlan::new().with_generated_write("out/a.rs".into(), b"a".to_vec(), Some("out".into())),
-        EffectPlan::new().with_generated_remove("out/a.rs".into(), "out".into()),
+        FileChanges::new().with_generated_write("out/a.rs".into(), b"a".to_vec(), Some("out".into())),
+        FileChanges::new().with_generated_remove("out/a.rs".into(), "out".into()),
         Err(vec![EffectConflict { path: "out/a.rs".into() }])
     )]
     fn try_merge_checks_conflicts_and_preserves_policies(
-        #[case] left: EffectPlan,
-        #[case] right: EffectPlan,
-        #[case] expected: Result<EffectPlan, Vec<EffectConflict>>,
+        #[case] left: FileChanges,
+        #[case] right: FileChanges,
+        #[case] expected: Result<FileChanges, Vec<EffectConflict>>,
     ) {
         assert_eq!(left.try_merge(right), expected);
     }

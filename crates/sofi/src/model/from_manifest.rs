@@ -7,9 +7,9 @@ use sofi_types::element::{InvalidTagName, TagName};
 use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
-    Access, Attribute, CssCustomProperty, Detail, Element, Event, FieldExposure, HostKind,
-    HostValue, JsonShape, Module, ModulePath, Named, Nullish, Property, PropertyType, Slot,
-    SlotKey, Style, ValueKind, ValueType,
+    Access, Attribute, AttributeReflection, CssCustomProperty, Detail, Element, Event, HostKind,
+    HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath, Named, Nullish, Property,
+    Slot, SlotKey, Style, ValueKind, ValueType,
     typescript::{
         Arm, TypeLookup, analyze_ast, arm, parse_type_ast, parse_typed_analysis, type_arguments,
         union_members, unparen,
@@ -24,18 +24,9 @@ use crate::{
     },
 };
 
-/// The diagnostic when `name` is no markup name.
-fn invalid_name(tag: &TagName, name: &str) -> Option<crate::Diagnostic> {
-    (!is_markup_name(name))
-        .then(|| crate::Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() })
-}
-
-/// `attribute`, or the diagnostic when its name is no markup name.
-fn valid_name(tag: &TagName, attribute: Attribute) -> Result<Attribute, crate::Diagnostic> {
-    match invalid_name(tag, &attribute.name) {
-        Some(diagnostic) => Err(diagnostic),
-        None => Ok(attribute),
-    }
+fn parse_markup_name(tag: &TagName, name: &str) -> Result<MarkupName, crate::Diagnostic> {
+    name.parse::<MarkupName>()
+        .map_err(|_| crate::Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() })
 }
 
 /// The `Ok` values of `items`, and the diagnostics of the `Err` ones.
@@ -57,17 +48,11 @@ fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) ->
 /// The slots of `slots` whose names are markup names, or the default slot
 /// when there are none, so `children` exists; with the diagnostics of the
 /// others.
-fn checked_slots(tag: &TagName, slots: Vec<Slot>) -> (Vec<Slot>, Vec<crate::Diagnostic>) {
+fn checked_slots(tag: &TagName, slots: Vec<&cem::Slot>) -> (Vec<Slot>, Vec<crate::Diagnostic>) {
     if slots.is_empty() {
         return (vec![Slot::Default], Vec::new());
     }
-    split(slots.into_iter().map(|slot| {
-        let invalid = match &slot {
-            Slot::Default => None,
-            Slot::Named { name, .. } => invalid_name(tag, name),
-        };
-        invalid.map(Err).unwrap_or(Ok(slot))
-    }))
+    split(slots.into_iter().map(|item| slot(tag, item)))
 }
 
 /// The dependencies of `declaration` that are tags; the others become
@@ -182,17 +167,21 @@ fn candidate_element(
         return (None, vec![duplicate]);
     }
     let members = members(index, path, declaration);
-    let (attributes, invalid) =
-        split(members.attributes.into_iter().map(|attribute| valid_name(tag, attribute)));
+    let (attributes, invalid) = split(
+        members
+            .attributes
+            .into_iter()
+            .map(|declared| attribute(tag, index.declarations, declared.at, &declared)),
+    );
     let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependency_tags, bad_dependencies) = parsed_dependencies(tag, declaration);
-    let properties = |exposure: FieldExposure| {
+    let properties = |exposure: AttributeReflection| {
         members
             .properties
             .iter()
             .filter(|(_, member)| match exposure {
-                FieldExposure::PropertyOnly => member.attribute.is_none(),
-                FieldExposure::ReflectedAttribute => member.attribute.is_some(),
+                AttributeReflection::PropertyOnly => member.attribute.is_none(),
+                AttributeReflection::ReflectedAttribute => member.attribute.is_some(),
             })
             .map(|(at, member)| property(index.declarations, at, member, exposure))
             .collect()
@@ -203,8 +192,8 @@ fn candidate_element(
         deprecated: declaration.deprecated.clone(),
         methods: members.methods,
         attributes,
-        properties: properties(FieldExposure::PropertyOnly),
-        reflected_properties: properties(FieldExposure::ReflectedAttribute),
+        properties: properties(AttributeReflection::PropertyOnly),
+        reflected_properties: properties(AttributeReflection::ReflectedAttribute),
         events: members.events,
         style: members.style,
         slots,
@@ -216,24 +205,14 @@ fn candidate_element(
     (Some(element), [invalid, bad_slots, bad_dependencies].concat())
 }
 
-/// Whether `name` can sit in markup unescaped as an attribute or slot name:
-/// not empty, no whitespace or control character, none of `"'<>/={}`: braces
-/// are format-string syntax in `rsx!`. Generated `is_name` applies the same
-/// rule, minus braces, to the names of `data`/`aria`/`extra` pairs: those are
-/// written by `Display` at run time, never put in an `rsx!`/`view!` literal.
-pub(crate) fn is_markup_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/={}".contains(c))
-}
-
 /// Attributes, properties, events, methods and slots collected along the
 /// inheritance walk; the first of each name wins.
 pub(super) struct Members<'m> {
-    attributes: Vec<Attribute>,
+    attributes: Vec<DeclaredAttribute<'m>>,
     properties: Vec<(&'m str, &'m cem::Member)>,
     events: Vec<Event>,
     methods: Vec<Named>,
-    slots: Vec<Slot>,
+    slots: Vec<&'m cem::Slot>,
     style: Style,
 }
 
@@ -357,11 +336,11 @@ fn instance_fields<'m>(
 /// The attributes `node` declares: its own, then the ones its public
 /// fields reflect.
 fn declared_attributes<'m>(
-    declarations: Option<&'m declarations::Declarations>,
     at: &'m str,
     node: &'m cem::Declaration,
-) -> impl Iterator<Item = Attribute> {
-    let own = node.attributes.iter().map(|own| DeclaredAttribute {
+) -> impl Iterator<Item = DeclaredAttribute<'m>> {
+    let own = node.attributes.iter().map(move |own| DeclaredAttribute {
+        at,
         name: &own.name,
         description: own.description.as_ref(),
         ty: own.ty.as_ref(),
@@ -370,13 +349,14 @@ fn declared_attributes<'m>(
     });
     let reflected = instance_fields(at, node)
         .filter(|(_, member)| is_public(member.privacy))
-        .filter_map(|(_, member)| reflected_attribute(member));
-    own.chain(reflected).map(move |declared| attribute(declarations, at, &declared))
+        .filter_map(move |(_, member)| reflected_attribute(at, member));
+    own.chain(reflected)
 }
 
 /// The attribute a field reflects, when it reflects one.
-fn reflected_attribute(member: &cem::Member) -> Option<DeclaredAttribute<'_>> {
+fn reflected_attribute<'m>(at: &'m str, member: &'m cem::Member) -> Option<DeclaredAttribute<'m>> {
     Some(DeclaredAttribute {
+        at,
         name: member.attribute.as_deref()?,
         description: member.description.as_ref(),
         ty: member.ty.as_ref(),
@@ -404,8 +384,7 @@ fn members<'m>(
     declaration: &'m cem::Declaration,
 ) -> Members<'m> {
     let lineage = lineage(index, path, declaration);
-    let attributes =
-        lineage.iter().flat_map(|&(at, node)| declared_attributes(index.declarations, at, node));
+    let attributes = lineage.iter().flat_map(|&(at, node)| declared_attributes(at, node));
     let methods =
         lineage.iter().flat_map(|(_, node)| &node.members).filter(|m| is_public_method(m));
     let properties = first_by(
@@ -420,12 +399,9 @@ fn members<'m>(
         .flat_map(|&(at, node)| node.events.iter().map(move |event| (at, event)))
         .filter(|(_, event)| !event.name.is_empty());
     let slots =
-        first_by(lineage.iter().flat_map(|(_, node)| &node.slots), |item| cem_slot_key(item))
-            .into_iter()
-            .map(slot)
-            .collect();
+        first_by(lineage.iter().flat_map(|(_, node)| &node.slots), |item| cem_slot_key(item));
     Members {
-        attributes: first_by(attributes, |attribute| attribute.name.clone()),
+        attributes: first_by(attributes, |declared| declared.name),
         properties,
         events: first_by(events, |&(_, event)| event.name.as_str())
             .into_iter()
@@ -500,7 +476,7 @@ fn property(
     declarations: Option<&declarations::Declarations>,
     path: &str,
     member: &cem::Member,
-    exposure: FieldExposure,
+    exposure: AttributeReflection,
 ) -> Property {
     let text = member.ty.as_ref().map(|ty| ty.text.as_str()).unwrap_or_default();
     let access = if member.readonly { Access::ReadOnly } else { Access::ReadWrite };
@@ -508,7 +484,7 @@ fn property(
         .ty
         .as_ref()
         .map(|ty| property_type(declarations, path, ty))
-        .unwrap_or(PropertyType::Untyped);
+        .unwrap_or(JsPropertyType::Untyped);
     Property::new(member.name.clone(), text.trim().to_owned(), (exposure, access), ty)
 }
 
@@ -517,15 +493,15 @@ fn property_type(
     declarations: Option<&declarations::Declarations>,
     path: &str,
     ty: &cem::TypeText,
-) -> PropertyType {
+) -> JsPropertyType {
     let scope = type_scope(declarations, path, ty);
     let typed = parse_typed_analysis(ty, scope.as_ref());
     if let Some(allowed) = typed.only_nullish {
         let fallback = (!typed.effective.kind.is_unknown()).then(|| Box::new(typed.effective));
-        return PropertyType::OnlyNullish { allowed, fallback };
+        return JsPropertyType::OnlyNullish { allowed, fallback };
     }
     match typed.effective.kind {
-        ValueKind::JsOnly(host) => PropertyType::JsOnly {
+        ValueKind::JsOnly(host) => JsPropertyType::JsOnly {
             host,
             nullish: typed.effective.nullish,
             required_value: typed.required_value,
@@ -541,7 +517,7 @@ fn property_type(
         | ValueKind::Boolean
         | ValueKind::Union(_)
         | ValueKind::Alias { .. }
-        | ValueKind::Json(_) => PropertyType::Modelled(typed.effective),
+        | ValueKind::Json(_) => JsPropertyType::Modelled(typed.effective),
     }
 }
 
@@ -550,24 +526,25 @@ fn unmodelled_property_type(
     declared_ast: Option<&super::typescript::ParsedType>,
     (nullish, required_value): (Nullish, bool),
     scope: Option<&TypeLookup<'_>>,
-) -> PropertyType {
+) -> JsPropertyType {
     let has_host =
         !unmodelled.is_empty() && declared_ast.is_some_and(|ast| has_host_member(&ast.ty, scope));
     if has_host {
-        return PropertyType::JsOnly {
+        return JsPropertyType::JsOnly {
             host: HostValue { kind: HostKind::Opaque, text: unmodelled },
             nullish,
             required_value,
         };
     }
     if unmodelled.is_empty() && nullish == Nullish::Neither {
-        return PropertyType::Untyped;
+        return JsPropertyType::Untyped;
     }
-    PropertyType::Unmodelled { text: unmodelled, nullish, required_value }
+    JsPropertyType::Unmodelled { text: unmodelled, nullish, required_value }
 }
 
 /// An attribute as the manifest declares it, on its own or through a field.
 struct DeclaredAttribute<'m> {
+    at: &'m str,
     name: &'m str,
     description: Option<&'m String>,
     ty: Option<&'m cem::TypeText>,
@@ -578,11 +555,13 @@ struct DeclaredAttribute<'m> {
 /// `path` is the manifest module declaring the attribute; named types are
 /// looked up from its declaration file.
 fn attribute(
+    tag: &TagName,
     declarations: Option<&declarations::Declarations>,
     path: &str,
     declared: &DeclaredAttribute<'_>,
-) -> Attribute {
-    let &DeclaredAttribute { name, description, ty, default, deprecated } = declared;
+) -> Result<Attribute, crate::Diagnostic> {
+    let &DeclaredAttribute { name, description, ty, default, deprecated, .. } = declared;
+    let name = parse_markup_name(tag, name)?;
     let default = default
         .map(str::trim)
         .filter(|text| !matches!(*text, "" | "undefined" | "null"))
@@ -591,14 +570,14 @@ fn attribute(
     let (ty, dropped) = ty.map(|ty| typed_attribute(declarations, path, ty)).unwrap_or_else(|| {
         (ValueType { kind: ValueKind::String, nullish: Nullish::Neither }, None)
     });
-    Attribute {
-        name: name.to_owned(),
+    Ok(Attribute {
+        name,
         description: description.cloned(),
         ty,
         dropped,
         default,
         deprecated: deprecated.cloned(),
-    }
+    })
 }
 
 /// The type of an attribute typed `ty`, and the host part of it that server
@@ -663,14 +642,14 @@ pub(super) fn first_line(description: Option<&str>) -> String {
     description.and_then(|text| text.split(['\r', '\n']).next()).unwrap_or("").trim().to_owned()
 }
 
-pub(super) fn slot(slot: &cem::Slot) -> Slot {
+pub(super) fn slot(tag: &TagName, slot: &cem::Slot) -> Result<Slot, crate::Diagnostic> {
     if slot.name.is_empty() {
-        Slot::Default
+        Ok(Slot::Default)
     } else {
-        Slot::Named {
-            name: slot.name.clone(),
+        Ok(Slot::Named {
+            name: parse_markup_name(tag, &slot.name)?,
             description: noted(slot.description.as_ref(), slot.deprecated.as_ref()),
-        }
+        })
     }
 }
 

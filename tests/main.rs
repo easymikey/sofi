@@ -1,7 +1,8 @@
 #![expect(
     missing_docs,
     clippy::disallowed_methods,
-    reason = "integration tests: no public items to document, and some read the disk"
+    clippy::disallowed_types,
+    reason = "integration tests: no public items to document, and tests inspect disk/clocks"
 )]
 
 mod architecture;

@@ -1,6 +1,10 @@
 //! The shell: every write of the files sofi touches, and the read of the target
 //! they replace. The pure core gets text in and gives text out; see
 //! `plan::placement` for what this module carries out.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the files module writes the disk and build-script stdout"
+)]
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
@@ -30,7 +34,7 @@ pub(crate) fn stdout() -> std::io::Stdout {
 /// # fn main() -> std::io::Result<()> {
 /// let project = tempfile::tempdir()?;
 /// let build = tempfile::tempdir()?;
-/// let watch = sofi::__private::absent_watch_path(&project.path().join("sofi.toml"), build.path())?;
+/// let watch = sofi::absent_watch_path(&project.path().join("sofi.toml"), build.path())?;
 /// assert_eq!(watch, project.path().canonicalize()?);
 /// # Ok(())
 /// # }
@@ -219,7 +223,7 @@ fn check_write(root: &Path, path: &Path) -> Result<(), Error> {
 /// ```
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let dir = tempfile::tempdir()?;
-/// assert_eq!(sofi::__private::link_under(dir.path(), &dir.path().join("out/a.rs"))?, None);
+/// assert_eq!(sofi::link_under(dir.path(), &dir.path().join("out/a.rs"))?, None);
 /// # Ok(())
 /// # }
 /// ```
@@ -418,44 +422,33 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn a_directory_link_under_the_root_is_refused_and_the_outside_is_untouched() {
+    #[rstest::rstest]
+    #[case::directory_link(true, "pkg/run.sh", "pkg")]
+    #[case::file_link(false, "run.sh", "run.sh")]
+    fn symlink_under_root_is_refused_leaving_outside_untouched(
+        #[case] link_dir: bool,
+        #[case] write_rel: &str,
+        #[case] expected_link_rel: &str,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let outside = dir.path().join("outside");
         let root = dir.path().join("vendor");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(outside.join("run.sh"), "mine").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("pkg")).unwrap();
-        let result = write_under(&root, &root.join("pkg/run.sh"), b"evil");
+        let outside_file = outside.join("run.sh");
+        std::fs::write(&outside_file, "mine").unwrap();
+        let link_target = if link_dir { outside.as_path() } else { outside_file.as_path() };
+        std::os::unix::fs::symlink(link_target, root.join(expected_link_rel)).unwrap();
+        let result = write_under(&root, &root.join(write_rel), b"evil");
         assert_eq!(
             result.unwrap_err().to_string(),
             format!(
                 "{} is a symbolic link; sofi does not write through it",
-                root.join("pkg").display()
+                root.join(expected_link_rel).display()
             )
         );
-        assert_eq!(std::fs::read_to_string(outside.join("run.sh")).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "mine");
         assert_eq!(names(&outside), [PathBuf::from("run.sh")]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_file_link_under_the_root_is_refused_and_the_outside_is_untouched() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("vendor");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(dir.path().join(".bashrc"), "mine").unwrap();
-        std::os::unix::fs::symlink(dir.path().join(".bashrc"), root.join("run.sh")).unwrap();
-        let result = write_under(&root, &root.join("run.sh"), b"evil");
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            format!(
-                "{} is a symbolic link; sofi does not write through it",
-                root.join("run.sh").display()
-            )
-        );
-        assert_eq!(std::fs::read_to_string(dir.path().join(".bashrc")).unwrap(), "mine");
     }
 
     #[cfg(unix)]

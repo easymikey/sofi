@@ -1,7 +1,7 @@
 //! Package names, npm scopes, and the id of one exact version.
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
-use core::{borrow::Borrow, fmt, ops::Deref, str::FromStr};
+use core::fmt;
 
 use crate::{
     pin::Pin,
@@ -9,35 +9,15 @@ use crate::{
 };
 
 /// An npm package name: `name` or `@scope/name`.
+///
+/// `name` or `@scope/name` by npm's rules for old packages: at most 214
+/// characters; each part non-empty, not starting with `.` or `_`, of URL-safe
+/// characters only, so `sofi::package_dir` never leaves the cache.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub struct PackageName(Box<str>);
 
-impl TryFrom<String> for PackageName {
-    type Error = ParseError;
-
-    fn try_from(text: String) -> Result<Self, ParseError> {
-        parse_name(text)
-    }
-}
-
-// Ordered as its text, so gen's reader looks pins up by the name as written.
-impl Borrow<str> for PackageName {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
-
-/// `name` or `@scope/name` by npm's rules for old packages: at most 214
-/// characters; each part non-empty, not starting with `.` or `_`, of URL-safe
-/// characters only, so `sofi::package_dir` never leaves the cache.
-impl FromStr for PackageName {
-    type Err = ParseError;
-
-    fn from_str(text: &str) -> Result<Self, ParseError> {
-        Self::try_from(text.to_owned())
-    }
-}
+impl_str_newtype!(PackageName, err = ParseError, parse = parse_name, doc = "The name as written.");
 
 impl PackageName {
     /// The `@scope` of a scoped name.
@@ -56,36 +36,20 @@ impl PackageName {
     pub fn scope(&self) -> Option<&str> {
         self.0.split_once('/').map(|(scope, _)| scope)
     }
-
-    /// The name as written.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_types::{package_name::PackageName, range::ParseError};
-    /// # fn main() -> Result<(), ParseError> {
-    /// assert_eq!("lit".parse::<PackageName>()?.as_str(), "lit");
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
-fn parse_name(text: String) -> Result<PackageName, ParseError> {
+fn parse_name(text: &str) -> Result<PackageName, ParseError> {
     let valid = text.len() <= 214
         && match text.strip_prefix('@') {
             Some(scoped) => scoped
                 .split_once('/')
                 .is_some_and(|(scope, name)| valid_part(scope) && valid_part(name)),
-            None => valid_part(&text),
+            None => valid_part(text),
         };
     if valid {
-        Ok(PackageName(text.into_boxed_str()))
+        Ok(PackageName(text.into()))
     } else {
-        Err(ParseError::PackageName { text })
+        Err(ParseError::PackageName { text: text.to_owned() })
     }
 }
 
@@ -102,21 +66,21 @@ fn is_valid_scope(text: &str) -> bool {
         })
 }
 
-/// The text is not an npm scope (`@scope`).
+/// The text is not a valid package scope (`@scope`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not an npm scope")]
-pub struct InvalidNpmScope(String);
+#[error("{0:?} is not a package scope")]
+pub struct InvalidPackageScope(String);
 
-/// A validated npm scope (`@scope`), parsed once.
+/// A validated package scope (`@scope`), parsed once.
 ///
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::package_name::{InvalidNpmScope, NpmScope};
-/// # fn main() -> Result<(), InvalidNpmScope> {
-/// let scope: NpmScope = "@lit".parse()?;
+/// # use sofi_types::package_name::{InvalidPackageScope, PackageScope};
+/// # fn main() -> Result<(), InvalidPackageScope> {
+/// let scope: PackageScope = "@lit".parse()?;
 /// assert_eq!(scope.as_str(), "@lit");
-/// assert!("@Scope".parse::<NpmScope>().is_err());
+/// assert!("@Scope".parse::<PackageScope>().is_err());
 /// # Ok(())
 /// # }
 /// ```
@@ -124,80 +88,19 @@ pub struct InvalidNpmScope(String);
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(try_from = "String")]
-pub struct NpmScope(Box<str>);
+pub struct PackageScope(Box<str>);
 
-impl NpmScope {
-    /// The scope as written, including its leading `@`.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+impl_str_newtype!(
+    PackageScope,
+    err = InvalidPackageScope,
+    parse = parse_scope,
+    doc = "The scope as written, including its leading `@`."
+);
 
-impl TryFrom<String> for NpmScope {
-    type Error = InvalidNpmScope;
-
-    fn try_from(text: String) -> Result<Self, InvalidNpmScope> {
-        parse_scope(text)
-    }
-}
-
-impl TryFrom<&str> for NpmScope {
-    type Error = InvalidNpmScope;
-
-    fn try_from(text: &str) -> Result<Self, InvalidNpmScope> {
-        is_valid_scope(text)
-            .then(|| Self(text.into()))
-            .ok_or_else(|| InvalidNpmScope(text.to_owned()))
-    }
-}
-
-fn parse_scope(text: String) -> Result<NpmScope, InvalidNpmScope> {
-    if is_valid_scope(&text) {
-        Ok(NpmScope(text.into_boxed_str()))
-    } else {
-        Err(InvalidNpmScope(text))
-    }
-}
-
-impl FromStr for NpmScope {
-    type Err = InvalidNpmScope;
-
-    fn from_str(text: &str) -> Result<Self, InvalidNpmScope> {
-        Self::try_from(text)
-    }
-}
-
-impl fmt::Display for NpmScope {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl AsRef<str> for NpmScope {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Borrow<str> for NpmScope {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Deref for NpmScope {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for PackageName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
+fn parse_scope(text: &str) -> Result<PackageScope, InvalidPackageScope> {
+    is_valid_scope(text)
+        .then(|| PackageScope(text.into()))
+        .ok_or_else(|| InvalidPackageScope(text.to_owned()))
 }
 
 /// One exact version of one package; Display gives `name@version`, as npm
@@ -284,38 +187,38 @@ mod tests {
     }
 
     #[rstest]
-    fn valid_npm_scopes_roundtrip(#[values("@lit", "@acme", "@a-b_c.d~e", "@0")] text: &str) {
-        let parsed: NpmScope = text.parse().unwrap();
+    fn valid_package_scopes_roundtrip(#[values("@lit", "@acme", "@a-b_c.d~e", "@0")] text: &str) {
+        let parsed: PackageScope = text.parse().unwrap();
         assert_eq!(parsed.to_string(), text);
         assert_eq!(parsed.as_str(), text);
         assert_eq!(parsed.as_ref(), text);
         assert_eq!(&*parsed, text);
-        assert_eq!(NpmScope::try_from(text).unwrap(), parsed);
-        assert_eq!(NpmScope::try_from(text.to_owned()).unwrap(), parsed);
-        let roundtrip: NpmScope = parsed.to_string().parse().unwrap();
+        assert_eq!(PackageScope::try_from(text).unwrap(), parsed);
+        assert_eq!(PackageScope::try_from(text.to_owned()).unwrap(), parsed);
+        let roundtrip: PackageScope = parsed.to_string().parse().unwrap();
         assert_eq!(roundtrip, parsed);
         let json = serde_json::to_string(&parsed).unwrap();
-        assert_eq!(serde_json::from_str::<NpmScope>(&json).unwrap(), parsed);
+        assert_eq!(serde_json::from_str::<PackageScope>(&json).unwrap(), parsed);
     }
 
     #[rstest]
-    fn invalid_npm_scopes_are_rejected_by_from_str_and_serde(
+    fn invalid_package_scopes_are_rejected_by_from_str_and_serde(
         #[values("", "lit", "@", "@Scope", "@LIT", "@lit/task", "@.a", "@_a", "@a b", "@a\\b")]
         text: &str,
     ) {
-        assert!(text.parse::<NpmScope>().is_err(), "expected {text:?} to fail FromStr");
+        assert!(text.parse::<PackageScope>().is_err(), "expected {text:?} to fail FromStr");
         let quoted = serde_json::to_string(text).unwrap();
         assert!(
-            serde_json::from_str::<NpmScope>(&quoted).is_err(),
+            serde_json::from_str::<PackageScope>(&quoted).is_err(),
             "expected {text:?} to fail serde"
         );
     }
 
     #[test]
-    fn npm_scope_respects_max_length() {
+    fn package_scope_respects_max_length() {
         let max = format!("@{}", "a".repeat(213));
         let over = format!("@{}", "a".repeat(214));
-        max.parse::<NpmScope>().unwrap();
-        over.parse::<NpmScope>().unwrap_err();
+        max.parse::<PackageScope>().unwrap();
+        over.parse::<PackageScope>().unwrap_err();
     }
 }

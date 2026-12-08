@@ -1,7 +1,5 @@
 //! The tag of a custom element, parsed once.
 
-use std::{borrow::Borrow, fmt, str::FromStr};
-
 /// The tag of a custom element, the HTML custom element name: a lower-case
 /// ASCII letter, then lower-case letters, digits, `-`, `.`, `_` or the
 /// non-ASCII letters the standard allows, with at least one `-`. The
@@ -9,7 +7,7 @@ use std::{borrow::Borrow, fmt, str::FromStr};
 /// reserves eight SVG and `MathML` names, which parsing rejects. Nothing else
 /// can reach the `view!`, `rsx!` or `html!` macro a port writes the tag into.
 ///
-/// Parsed with [`FromStr`], so a function that takes a `TagName` never checks
+/// Parsed with [`FromStr`](core::str::FromStr), so a function that takes a `TagName` never checks
 /// the text again.
 ///
 /// # Examples
@@ -26,31 +24,34 @@ use std::{borrow::Borrow, fmt, str::FromStr};
 #[serde(transparent)]
 pub struct TagName(Box<str>);
 
+impl_str_newtype!(
+    TagName,
+    err = InvalidTagName,
+    parse = parse_tag_name,
+    doc = "The tag as written in the manifest."
+);
+
 /// The text is not a custom element name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not a custom element name")]
 pub struct InvalidTagName(String);
 
-impl FromStr for TagName {
-    type Err = InvalidTagName;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
-            && text.contains('-')
-            && text.chars().all(is_tag_char)
-            && !matches!(
-                text,
-                "annotation-xml"
-                    | "color-profile"
-                    | "font-face"
-                    | "font-face-src"
-                    | "font-face-uri"
-                    | "font-face-format"
-                    | "font-face-name"
-                    | "missing-glyph"
-            );
-        valid.then(|| Self(text.into())).ok_or_else(|| InvalidTagName(text.to_owned()))
-    }
+fn parse_tag_name(text: &str) -> Result<TagName, InvalidTagName> {
+    let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
+        && text.contains('-')
+        && text.chars().all(is_tag_char)
+        && !matches!(
+            text,
+            "annotation-xml"
+                | "color-profile"
+                | "font-face"
+                | "font-face-src"
+                | "font-face-uri"
+                | "font-face-format"
+                | "font-face-name"
+                | "missing-glyph"
+        );
+    valid.then(|| TagName(text.into())).ok_or_else(|| InvalidTagName(text.to_owned()))
 }
 
 /// Whether `c` may follow the first letter of a tag (`PCENChar` of the HTML standard).
@@ -86,42 +87,6 @@ pub fn is_tag_char(c: char) -> bool {
                 | '\u{FDF0}'..='\u{FFFD}'
                 | '\u{10000}'..='\u{EFFFF}'
         )
-}
-
-impl TagName {
-    /// The tag as written in the manifest.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_types::element::{InvalidTagName, TagName};
-    /// # fn main() -> Result<(), InvalidTagName> {
-    /// assert_eq!("x-a".parse::<TagName>()?.as_str(), "x-a");
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for TagName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl AsRef<str> for TagName {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Borrow<str> for TagName {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
 }
 
 impl From<TagName> for String {

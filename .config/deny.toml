@@ -29,6 +29,36 @@ ignore = true
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"
+deny = [
+    # Network, archive, and compression belong strictly in sofi-cli.
+    { crate = "ureq", wrappers = ["sofi-cli"], reason = "HTTP belongs strictly in the CLI shell" },
+    { crate = "ureq-proto", wrappers = ["ureq"], reason = "HTTP protocol helpers belong behind ureq" },
+    { crate = "tar", wrappers = ["sofi-cli"], reason = "tarball extraction belongs strictly in the CLI shell" },
+    { crate = "flate2", wrappers = ["sofi-cli"], reason = "gzip decompression belongs strictly in the CLI shell" },
+    { crate = "reqwest", reason = "only ureq in sofi-cli performs HTTP" },
+    { crate = "hyper", reason = "only ureq in sofi-cli performs HTTP" },
+    { crate = "curl", reason = "only ureq in sofi-cli performs HTTP" },
+    { crate = "isahc", reason = "only ureq in sofi-cli performs HTTP" },
+    { crate = "attohttpc", reason = "only ureq in sofi-cli performs HTTP" },
+    { crate = "minreq", reason = "only ureq in sofi-cli performs HTTP" },
+    { crate = "surf", reason = "only ureq in sofi-cli performs HTTP" },
+    { crate = "tokio", reason = "sofi uses bounded synchronous IO only" },
+    { crate = "async-std", reason = "sofi uses bounded synchronous IO only" },
+    { crate = "smol", reason = "sofi uses bounded synchronous IO only" },
+    { crate = "crossterm", reason = "sofi uses no TUI libraries" },
+    { crate = "termion", reason = "sofi uses no TUI libraries" },
+    { crate = "console", reason = "sofi uses no TUI libraries" },
+    { crate = "dialoguer", reason = "sofi uses no interactive terminal prompts" },
+    { crate = "indicatif", reason = "sofi uses plain stderr event lines" },
+    { crate = "ratatui", reason = "sofi uses no TUI libraries" },
+    { crate = "rustyline", reason = "sofi reads no terminal input" },
+    { crate = "duct", reason = "sofi never spawns external processes in production" },
+    { crate = "xshell", reason = "sofi never spawns external processes in production" },
+    { crate = "subprocess", reason = "sofi never spawns external processes in production" },
+    # Workspace DAG: only sofi-cli may depend on sofi or sofi-core (in published workspace crates).
+    { crate = "sofi", wrappers = ["sofi-cli"], reason = "sofi-core never depends on codegen" },
+    { crate = "sofi-core", wrappers = ["sofi-cli"], reason = "pure CLI state machine is driven only by sofi-cli" },
+]
 
 [sources]
 unknown-registry = "deny"

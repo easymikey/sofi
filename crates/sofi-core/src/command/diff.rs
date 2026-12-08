@@ -154,7 +154,7 @@ mod tests {
         elements::{Change, InvalidTagName, ManifestDiff},
         error::Error as Failure,
         event::Verbosity,
-        exchange::{Responses, Wavefront},
+        exchange::{Requests, Responses},
     };
     use rstest::rstest;
 
@@ -195,7 +195,7 @@ mod tests {
             before: Box::new(Manifest::File("old.json".into())),
             selection: Box::new(Selection { only: vec!["x-*".parse()?], ..Selection::default() }),
         };
-        assert_eq!(requests, Wavefront::from([crate::Request::CompareManifests(expected)]));
+        assert_eq!(requests, Requests::from([crate::Request::CompareManifests(expected)]));
         Ok(())
     }
 

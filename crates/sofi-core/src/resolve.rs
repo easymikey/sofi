@@ -240,26 +240,6 @@ enum Outcome {
     DeadEnd(Conflict),
 }
 
-/// Non-empty set of missing packuments, preserving the first encountered name.
-struct MissingWave {
-    first: PackageName,
-    all: BTreeSet<PackageName>,
-}
-
-impl MissingWave {
-    fn singleton(name: PackageName) -> Self {
-        Self { first: name.clone(), all: BTreeSet::from([name]) }
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "accumulate unique missing packuments across the wavefront"
-    )]
-    fn record(&mut self, name: PackageName) {
-        let _inserted: bool = self.all.insert(name);
-    }
-}
-
 /// Why a search ends before its outcome: a wavefront of missing packuments, or an error.
 enum Stop {
     Request(BTreeSet<PackageName>),
@@ -347,38 +327,6 @@ fn pop_ask(requirements_by_package: &mut RequirementsByPackage, dep: &PackageNam
     }
 }
 
-/// Resolves `requirements` (package name, range asked and by whom) with the
-/// available `packuments`, or names the first packument it lacks.
-///
-/// One version per package, found by depth-first search: the packages in name
-/// order, the versions of each that satisfy every range asked for it so far,
-/// the version in `preferred_versions` first, then `latest`, then the highest. A choice
-/// that leaves a package with no version is undone and the next version is
-/// tried, so a preferred version moves only when nothing fits with it. A
-/// conflict names the asks of the package that failed at the deepest point
-/// reached.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::{package_name::PackageName, range::{ParseError, Range}, resolve::{Requirement, Packuments, Requester, resolve}};
-/// # use core::ops::ControlFlow;
-/// # fn main() -> Result<(), ParseError> {
-/// let name = "lit".parse::<PackageName>()?;
-/// let ask = Requirement { range: "^3".parse::<Range>()?, by: Requester::Project };
-/// let found = resolve(&[(name.clone(), ask)], &Default::default(), &Packuments::default());
-/// assert_eq!(found, ControlFlow::Continue(name));
-/// # Ok(())
-/// # }
-/// ```
-pub fn resolve(
-    requirements: &[(PackageName, Requirement)],
-    preferred_versions: &PreferredVersions,
-    packuments: &Packuments,
-) -> ControlFlow<Result<Resolution, Error>, PackageName> {
-    resolve_within(MAX_STEPS, requirements, preferred_versions, packuments)
-}
-
 /// Resolves `requirements` with the available `packuments`, or returns the full
 /// wavefront of every currently known package lacking a packument.
 ///
@@ -404,21 +352,6 @@ pub fn resolve_wave(
     resolve_wave_within(MAX_STEPS, requirements, preferred_versions, packuments)
 }
 
-fn resolve_within(
-    remaining_steps: u32,
-    requirements: &[(PackageName, Requirement)],
-    preferred_versions: &PreferredVersions,
-    packuments: &Packuments,
-) -> ControlFlow<Result<Resolution, Error>, PackageName> {
-    match resolve_wave_within(remaining_steps, requirements, preferred_versions, packuments) {
-        ControlFlow::Break(result) => ControlFlow::Break(result),
-        ControlFlow::Continue(missing) => match missing.into_iter().next() {
-            Some(first) => ControlFlow::Continue(first),
-            None => ControlFlow::Break(Err(Error::Unsettled)),
-        },
-    }
-}
-
 fn resolve_wave_within(
     remaining_steps: u32,
     requirements: &[(PackageName, Requirement)],
@@ -436,34 +369,6 @@ fn resolve_wave_within(
         Ok(Outcome::DeadEnd(conflict)) => ControlFlow::Break(Err(conflict.into_error(packuments))),
         Err(Stop::Request(missing)) => ControlFlow::Continue(missing),
         Err(Stop::Failed(error)) => ControlFlow::Break(Err(error)),
-    }
-}
-
-/// `names` and every package reachable from them through the releases
-/// `pinned_versions` names; a package without a pin is in the tree but leads nowhere.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::{package_name::PackageName, range::ParseError, resolve::{Packuments, tree_of}};
-/// # use core::ops::ControlFlow;
-/// # fn main() -> Result<(), ParseError> {
-/// let names = std::collections::BTreeSet::new();
-/// assert_eq!(
-///     tree_of(&names, &Default::default(), &Packuments::default()),
-///     ControlFlow::Break(Ok(names.clone()))
-/// );
-/// # Ok(())
-/// # }
-/// ```
-pub fn tree_of(
-    names: &BTreeSet<PackageName>,
-    pinned_versions: &PreferredVersions,
-    packuments: &Packuments,
-) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, PackageName> {
-    match walk_tree(names, pinned_versions, packuments) {
-        ControlFlow::Break(result) => ControlFlow::Break(result),
-        ControlFlow::Continue(missing) => ControlFlow::Continue(missing.first),
     }
 }
 
@@ -489,35 +394,15 @@ pub fn tree_of_wave(
     pinned_versions: &PreferredVersions,
     packuments: &Packuments,
 ) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, BTreeSet<PackageName>> {
-    match walk_tree(names, pinned_versions, packuments) {
-        ControlFlow::Break(result) => ControlFlow::Break(result),
-        ControlFlow::Continue(missing) => ControlFlow::Continue(missing.all),
-    }
-}
-
-fn walk_tree(
-    names: &BTreeSet<PackageName>,
-    pinned_versions: &PreferredVersions,
-    packuments: &Packuments,
-) -> ControlFlow<Result<BTreeSet<PackageName>, Error>, MissingWave> {
     let inputs = ResolverInputs { preferred_versions: pinned_versions, packuments };
     let mut seen = names.clone(); // mut: record each dependency when it enters the queue.
     let mut todo: VecDeque<_> = names.iter().collect(); // mut: visit names in discovery order.
-    let missing = core::iter::from_fn(|| {
+    let missing: BTreeSet<PackageName> = core::iter::from_fn(|| {
         Some(queue_dependencies(todo.pop_front()?, &inputs, &mut seen, &mut todo))
     })
     .filter_map(Result::err)
-    .fold(None, |wave: Option<MissingWave>, name| match wave {
-        Some(mut wave) => {
-            wave.record(name);
-            Some(wave)
-        }
-        None => Some(MissingWave::singleton(name)),
-    });
-    match missing {
-        Some(wave) => ControlFlow::Continue(wave),
-        None => ControlFlow::Break(Ok(seen)),
-    }
+    .collect();
+    if missing.is_empty() { ControlFlow::Break(Ok(seen)) } else { ControlFlow::Continue(missing) }
 }
 
 /// Queues each new dependency of the pinned release, or asks for its missing packument.
@@ -753,6 +638,7 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
     type Fallible<T> = Result<T, Box<dyn core::error::Error>>;
+    type SearchOutcome = ControlFlow<Result<Resolution, Error>, BTreeSet<PackageName>>;
 
     /// A packument of `releases` (version, dependencies) whose `latest` tag is
     /// `latest`.
@@ -842,9 +728,7 @@ mod tests {
     }
 
     /// The finished search that picks each `(package, version)` of the registry.
-    fn resolved_versions(
-        picks: &[(&str, &str)],
-    ) -> Fallible<ControlFlow<Result<Resolution, Error>, PackageName>> {
+    fn resolved_versions(picks: &[(&str, &str)]) -> Fallible<SearchOutcome> {
         Ok(ControlFlow::Break(Ok(Resolution(picks.iter().map(pick).collect::<Fallible<_>>()?))))
     }
 
@@ -857,35 +741,31 @@ mod tests {
         Ok((name(package)?, ResolvedRelease { version, release }))
     }
 
-    fn request(package: &str) -> Fallible<ControlFlow<Result<Resolution, Error>, PackageName>> {
-        Ok(ControlFlow::Continue(name(package)?))
+    fn request(packages: &[&str]) -> Fallible<SearchOutcome> {
+        Ok(ControlFlow::Continue(
+            packages.iter().map(|package| name(package)).collect::<Fallible<_>>()?,
+        ))
     }
 
-    /// `resolve` of the project's `requests` with the `preferred` versions and
+    /// `resolve_wave` of the project's `requests` with the `preferred` versions and
     /// every packument in the test registry.
-    fn settle(
-        requests: &[(&str, &str)],
-        preferred: &[(&str, &str)],
-    ) -> Fallible<ControlFlow<Result<Resolution, Error>, PackageName>> {
-        Ok(resolve(
+    fn settle(requests: &[(&str, &str)], preferred: &[(&str, &str)]) -> Fallible<SearchOutcome> {
+        Ok(resolve_wave(
             &requirements(requests)?,
             &preferred_versions(preferred)?,
             &registry_packuments()?,
         ))
     }
 
-    /// What `resolve` of `requests` answers with no packument, then after
+    /// What `resolve_wave` of `requests` answers with no packument, then after
     /// each packument of `names` is added in turn.
-    fn responses(
-        requests: &[(&str, &str)],
-        names: &[&str],
-    ) -> Fallible<Vec<ControlFlow<Result<Resolution, Error>, PackageName>>> {
+    fn responses(requests: &[(&str, &str)], names: &[&str]) -> Fallible<Vec<SearchOutcome>> {
         let requirements = requirements(requests)?;
         let first =
             |count| names.iter().take(count).try_fold(Packuments::default(), with_packument);
+        let preferred = PreferredVersions::new();
         (0..=names.len())
-            .map(first)
-            .map(|packuments| Ok(resolve(&requirements, &PreferredVersions::new(), &packuments?)))
+            .map(|count| Ok(resolve_wave(&requirements, &preferred, &first(count)?)))
             .collect()
     }
 
@@ -907,7 +787,7 @@ mod tests {
             "1.0.0":{"dist":{"tarball":"https://r/y.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}
         },"dist-tags":{"latest":"1.1.0"}}"#.parse()?;
         let packages = Packuments::default().with(name("app")?, registry);
-        let search = |requests: &[_]| resolve(requests, &PreferredVersions::new(), &packages);
+        let search = |requests: &[_]| resolve_wave(requests, &PreferredVersions::new(), &packages);
         let legacy =
             LegacyShasum(PackageId { name: name("app")?, version: Version::parse("1.1.0")? });
         assert_eq!(
@@ -932,7 +812,7 @@ mod tests {
         }}"#.parse()?;
         let packages = Packuments::default().with(name("app")?, registry);
         assert!(matches!(
-            resolve(&requirements(&[("app", "*")])?, &PreferredVersions::new(), &packages),
+            resolve_wave(&requirements(&[("app", "*")])?, &PreferredVersions::new(), &packages),
             ControlFlow::Break(Err(Error::Conflict { .. }))
         ));
         Ok(())
@@ -941,27 +821,38 @@ mod tests {
     #[test]
     fn a_search_with_no_packument_needs_the_first_root() -> TestResult {
         assert_eq!(
-            resolve(
+            resolve_wave(
                 &requirements(&[("app", "*")])?,
                 &PreferredVersions::new(),
                 &Packuments::default()
             ),
-            request("app")?
+            request(&["app"])?
         );
         Ok(())
     }
 
     #[rstest]
-    #[case::root_then_tree(&[("app", "^1.0.0")], &["app", "lib", "util"], &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])]
-    #[case::backtracking(&[("a", "*"), ("b", "*")], &["a", "b", "c"], &[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")])]
+    #[case::root_then_tree(
+        &[("app", "^1.0.0")],
+        &["app", "lib", "util"],
+        &[&["app"][..], &["lib", "util"], &["util"]],
+        &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")],
+    )]
+    #[case::backtracking(
+        &[("a", "*"), ("b", "*")],
+        &["a", "b", "c"],
+        &[&["a", "b"][..], &["b"], &["c"]],
+        &[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")],
+    )]
     fn packuments_fed_in_the_order_asked_finish_the_search(
         #[case] requests: &[(&str, &str)],
         #[case] fed: &[&str],
+        #[case] missing: &[&[&str]],
         #[case] picks: &[(&str, &str)],
     ) -> TestResult {
-        let expected = fed
+        let expected = missing
             .iter()
-            .map(|package| request(package))
+            .map(|wave| request(wave))
             .chain([resolved_versions(picks)])
             .collect::<Fallible<Vec<_>>>()?;
         assert_eq!(responses(requests, fed)?, expected);
@@ -993,23 +884,9 @@ mod tests {
     }
 
     #[test]
-    fn a_conflict_that_no_choice_avoids_names_every_ask_of_the_package() -> TestResult {
-        let error = Error::Conflict {
-            name: name("c")?,
-            requirements: vec![ask("^2", by("a", "2.0.0")?)?, ask("^1", by("b", "1.0.0")?)?],
-        };
-        assert_eq!(
-            error.to_string(),
-            "no version of c satisfies ^2 asked by a@2.0.0 and ^1 asked by b@1.0.0"
-        );
-        assert_eq!(settle(&[("a", "^2"), ("b", "*")], &[])?, ControlFlow::Break(Err(error)));
-        Ok(())
-    }
-
-    #[test]
     fn the_search_gives_up_when_its_step_budget_is_spent() -> TestResult {
         assert_eq!(
-            resolve_within(
+            resolve_wave_within(
                 1,
                 &requirements(&[("a", "*"), ("b", "*")])?,
                 &PreferredVersions::new(),
@@ -1026,7 +903,7 @@ mod tests {
         let preferred = preferred_versions(&[("a", "2.0.0")]).unwrap();
         let registry = registry_packuments().unwrap();
 
-        let result = resolve_within(5, &roots, &preferred, &registry);
+        let result = resolve_wave_within(5, &roots, &preferred, &registry);
 
         assert_eq!(
             result,
@@ -1034,31 +911,74 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wide_backtrack_keeps_only_the_winning_branches_asks_and_picks() -> TestResult {
+    fn app_packument<'a>(
+        stable: &[(&'a str, &'a str)],
+        latest: &[(&'a str, &'a str)],
+        include_stable: bool,
+    ) -> Fallible<Packument> {
+        let releases: Vec<_> =
+            [Some(("2.0.0", latest)), include_stable.then_some(("1.0.0", stable))]
+                .into_iter()
+                .flatten()
+                .collect();
+        packument(&releases, "2.0.0")
+    }
+
+    fn wide_backtrack_fixture(
+        include_stable: bool,
+    ) -> Fallible<(Packuments, Requirements, PreferredVersions)> {
         let plugins: Vec<_> = (0..48).map(|i| format!("plugin-{i:02}")).collect();
         let common = plugins.iter().map(|name| (name.as_str(), "*"));
         let latest: Vec<_> = common.clone().chain([("preview", "*"), ("runtime", "^2")]).collect();
         let stable: Vec<_> = common.chain([("runtime", "^1")]).collect();
-        let app = packument(&[("2.0.0", &latest), ("1.0.0", &stable)], "2.0.0")?;
+        let app = app_packument(&stable, &latest, include_stable)?;
         let leaf = packument(&[("1.0.0", &[])], "1.0.0")?;
-        let app_registry = Packuments::default().with(name("app")?, app);
-        let mut packages = plugins.iter().map(String::as_str).chain(["preview", "runtime"]);
         let add_leaf =
             |memo: Packuments, package| name(package).map(|n| memo.with(n, leaf.clone()));
-        let registry = packages.try_fold(app_registry, add_leaf)?;
+        let registry = plugins
+            .iter()
+            .map(String::as_str)
+            .chain(["preview", "runtime"])
+            .try_fold(Packuments::default().with(name("app")?, app), add_leaf)?;
         let roots = requirements(&[("app", "*"), ("runtime", "^1")])?;
-        let result = resolve(&roots, &PreferredVersions::new(), &registry);
-        let resolution = result.break_value().ok_or("unexpected missing packument")??;
         let expected = plugins
             .iter()
             .map(String::as_str)
             .chain(["app", "runtime"])
             .map(|package| Ok((name(package)?, Version::parse("1.0.0")?)))
             .collect::<Fallible<PreferredVersions>>()?;
+        Ok((registry, roots, expected))
+    }
+
+    #[rstest]
+    #[case::full_budget(None)]
+    #[case::mac1_pruned_budget(Some(51))]
+    fn wide_backtrack_keeps_only_the_winning_branch_within_budget(
+        #[case] budget: Option<u32>,
+    ) -> TestResult {
+        let (registry, roots, expected) = wide_backtrack_fixture(true)?;
+        let result = match budget {
+            Some(steps) => resolve_wave_within(steps, &roots, &PreferredVersions::new(), &registry),
+            None => resolve_wave(&roots, &PreferredVersions::new(), &registry),
+        };
+        let resolution = result.break_value().ok_or("unexpected missing packument")??;
         let picked: PreferredVersions =
-            resolution.0.into_iter().map(|(name, pick)| (name, pick.version)).collect();
+            resolution.0.into_iter().map(|(package, pick)| (package, pick.version)).collect();
         assert_eq!(picked, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn wide_backtrack_reports_conflict_in_a_single_step_with_mac1() -> TestResult {
+        let (dead_registry, roots, _) = wide_backtrack_fixture(false)?;
+        let conflict = resolve_wave_within(1, &roots, &PreferredVersions::new(), &dead_registry);
+        assert_eq!(
+            conflict,
+            ControlFlow::Break(Err(Error::Conflict {
+                name: name("runtime")?,
+                requirements: vec![ask("^1", Requester::Project)?, ask("^2", by("app", "2.0.0")?)?],
+            }))
+        );
         Ok(())
     }
 
@@ -1071,65 +991,77 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_conflict_names_the_package_and_who_asked_for_each_range() -> TestResult {
-        let error = Error::Conflict {
-            name: name("lib")?,
-            requirements: vec![
-                ask("^1.1.0", Requester::Project)?,
-                ask("^2", by("util", "1.0.0")?)?,
-            ],
-        };
-        assert_eq!(
-            error.to_string(),
-            "no version of lib satisfies ^1.1.0 asked by the project and ^2 asked by util@1.0.0"
-        );
-        assert_eq!(
-            settle(&[("lib", "^1.1.0"), ("util", "^1")], &[])?,
-            ControlFlow::Break(Err(error))
-        );
-        Ok(())
+    fn to_requester(who: Option<(&str, &str)>) -> Fallible<Requester> {
+        who.map(|(pkg, ver)| by(pkg, ver)).unwrap_or(Ok(Requester::Project))
     }
 
-    #[test]
-    fn a_range_nothing_satisfies_is_a_conflict_and_an_unknown_package_a_need() -> TestResult {
-        let error = Error::Conflict {
-            name: name("lib")?,
-            requirements: vec![ask("^9", Requester::Project)?],
-        };
-        assert_eq!(settle(&[("lib", "^9")], &[])?, ControlFlow::Break(Err(error)));
-        assert_eq!(settle(&[("nope", "*")], &[])?, request("nope")?);
-        Ok(())
+    fn expected_conflict(package: &str, asks: &[(&str, Option<(&str, &str)>)]) -> Fallible<Error> {
+        let requirements = asks
+            .iter()
+            .map(|&(range, who)| ask(range, to_requester(who)?))
+            .collect::<Fallible<_>>()?;
+        Ok(Error::Conflict { name: name(package)?, requirements })
     }
 
-    #[test]
-    fn a_release_with_a_range_it_cannot_read_fails_when_it_is_tried() -> TestResult {
-        let error = Error::Dependency {
+    #[rstest]
+    #[case::disjoint_branches(
+        &[("a", "^2"), ("b", "*")],
+        expected_conflict("c", &[("^2", Some(("a", "2.0.0"))), ("^1", Some(("b", "1.0.0")))])?,
+        "no version of c satisfies ^2 asked by a@2.0.0 and ^1 asked by b@1.0.0",
+        None,
+    )]
+    #[case::project_vs_dependency(
+        &[("lib", "^1.1.0"), ("util", "^1")],
+        expected_conflict("lib", &[("^1.1.0", None), ("^2", Some(("util", "1.0.0")))])?,
+        "no version of lib satisfies ^1.1.0 asked by the project and ^2 asked by util@1.0.0",
+        None,
+    )]
+    #[case::unsatisfied_range(
+        &[("lib", "^9")],
+        expected_conflict("lib", &[("^9", None)])?,
+        "no version of lib satisfies ^9 asked by the project",
+        None,
+    )]
+    #[case::bad_dependency_range(
+        &[("odd", "*")],
+        Error::Dependency {
             by: by("odd", "1.0.0")?,
             dependency: "lib".to_owned(),
             source: ParseError::Range { text: "banana".to_owned() },
-        };
-        assert_eq!(error.to_string(), "odd@1.0.0 has a dependency lib that cannot be read");
-        assert_eq!(
-            core::error::Error::source(&error).map(ToString::to_string),
-            Some("banana is not an npm range".to_owned())
-        );
-        assert_eq!(settle(&[("odd", "*")], &[])?, ControlFlow::Break(Err(error)));
+        },
+        "odd@1.0.0 has a dependency lib that cannot be read",
+        Some("banana is not an npm range"),
+    )]
+    #[case::workspace_dependency_failure(
+        &[("ws", "^2")],
+        Error::Dependency {
+            by: by("ws", "2.0.0")?,
+            dependency: "x".to_owned(),
+            source: ParseError::Range { text: "workspace:*".to_owned() },
+        },
+        "ws@2.0.0 has a dependency x that cannot be read",
+        Some("workspace:* is not an npm range"),
+    )]
+    fn resolution_errors_name_package_requesters_and_causes(
+        #[case] reqs: &[(&str, &str)],
+        #[case] error: Error,
+        #[case] message: &str,
+        #[case] cause: Option<&str>,
+    ) -> TestResult {
+        assert_eq!(error.to_string(), message);
+        assert_eq!(core::error::Error::source(&error).map(ToString::to_string).as_deref(), cause);
+        assert_eq!(settle(reqs, &[])?, ControlFlow::Break(Err(error)));
         Ok(())
     }
 
     #[test]
-    fn a_workspace_dependency_fails_only_the_tree_that_reaches_it() -> TestResult {
-        let error = Error::Dependency {
-            by: by("ws", "2.0.0")?,
-            dependency: "x".to_owned(),
-            source: ParseError::Range { text: "workspace:*".to_owned() },
-        };
-        assert_eq!(settle(&[("ws", "^2")], &[])?, ControlFlow::Break(Err(error)));
+    fn workspace_dependency_fails_only_the_tree_that_reaches_it_and_unknown_asks_packument()
+    -> TestResult {
         assert_eq!(
             settle(&[("ws", "^1")], &[])?,
             resolved_versions(&[("ws", "1.0.0"), ("lib", "1.2.0")])?
         );
+        assert_eq!(settle(&[("nope", "*")], &[])?, request(&["nope"])?);
         Ok(())
     }
 
@@ -1140,47 +1072,69 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn the_tree_of_a_name_follows_its_pins() -> TestResult {
-        let names = BTreeSet::from([name("app")?]);
-        let pinned = preferred_versions(&[
-            ("app", "1.1.0"),
-            ("lib", "1.2.0"),
-            ("util", "2.0.0"),
-            ("c", "2.0.0"),
-        ])?;
-        assert_eq!(
-            tree_of(&names, &pinned, &Packuments::default()),
-            ControlFlow::Continue(name("app")?)
-        );
-        assert_eq!(
-            tree_of(&names, &pinned, &registry_packuments()?),
-            ControlFlow::Break(Ok(BTreeSet::from([name("app")?, name("lib")?, name("util")?])))
-        );
+    #[rstest]
+    #[case::follows_pins(
+        &["app"],
+        &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0"), ("c", "2.0.0")],
+        false,
+        &["app", "lib", "util"],
+    )]
+    #[case::follows_cycle_and_keeps_unpinned(
+        &["a"],
+        &[("a", "1.0.0")],
+        true,
+        &["a", "b"],
+    )]
+    fn tree_of_wave_follows_pins_and_cycles(
+        #[case] root_names: &[&str],
+        #[case] pins: &[(&str, &str)],
+        #[case] cyclic: bool,
+        #[case] expected: &[&str],
+    ) -> TestResult {
+        let roots: BTreeSet<_> = root_names.iter().map(|n| name(n)).collect::<Fallible<_>>()?;
+        let pinned = preferred_versions(pins)?;
+        let packuments = if cyclic {
+            let releases = packument(&[("1.0.0", &[("a", "*"), ("b", "*")])], "1.0.0")?;
+            Packuments::default().with(name("a")?, releases)
+        } else {
+            registry_packuments()?
+        };
+        let expected: BTreeSet<_> = expected.iter().map(|n| name(n)).collect::<Fallible<_>>()?;
+        assert_eq!(tree_of_wave(&roots, &pinned, &packuments), ControlFlow::Break(Ok(expected)));
         Ok(())
     }
 
-    #[test]
-    fn the_tree_requests_roots_before_their_dependencies() {
-        let roots = BTreeSet::from([name("a").unwrap(), name("z").unwrap()]);
-        let pinned = preferred_versions(&[("a", "1.0.0"), ("c", "1.0.0"), ("z", "1.0.0")]).unwrap();
-        let packuments = Packuments::default().with(name("a").unwrap(), packument_of("a").unwrap());
-        assert_eq!(
-            tree_of(&roots, &pinned, &packuments),
-            ControlFlow::Continue(name("z").unwrap())
-        );
-    }
-
-    #[test]
-    fn the_tree_follows_a_cycle_once_and_keeps_unpinned_dependencies() {
-        let roots = BTreeSet::from([name("a").unwrap()]);
-        let pinned = preferred_versions(&[("a", "1.0.0")]).unwrap();
-        let releases = packument(&[("1.0.0", &[("a", "*"), ("b", "*")])], "1.0.0").unwrap();
-        let packuments = Packuments::default().with(name("a").unwrap(), releases);
-        assert_eq!(
-            tree_of(&roots, &pinned, &packuments),
-            ControlFlow::Break(Ok(BTreeSet::from([name("a").unwrap(), name("b").unwrap()])))
-        );
+    #[rstest]
+    #[case::empty_packuments(
+        &["app"],
+        &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")],
+        &[],
+        &["app"],
+    )]
+    #[case::roots_and_dependencies(
+        &["a", "z"],
+        &[("a", "1.0.0"), ("c", "1.0.0"), ("z", "1.0.0")],
+        &["a"],
+        &["c", "z"],
+    )]
+    #[case::transitive_wave(
+        &["app"],
+        &[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")],
+        &["app"],
+        &["lib", "util"],
+    )]
+    fn tree_of_wave_collects_all_missing_packuments(
+        #[case] root_names: &[&str],
+        #[case] pins: &[(&str, &str)],
+        #[case] present: &[&str],
+        #[case] missing: &[&str],
+    ) -> TestResult {
+        let roots: BTreeSet<_> = root_names.iter().map(|n| name(n)).collect::<Fallible<_>>()?;
+        let pinned = preferred_versions(pins)?;
+        let packuments = present.iter().try_fold(Packuments::default(), with_packument)?;
+        let missing: BTreeSet<_> = missing.iter().map(|n| name(n)).collect::<Fallible<_>>()?;
+        assert_eq!(tree_of_wave(&roots, &pinned, &packuments), ControlFlow::Continue(missing));
+        Ok(())
     }
 
     #[test]
@@ -1196,77 +1150,6 @@ mod tests {
         assert_eq!(
             resolve_wave(&branch_roots, &PreferredVersions::new(), &app_only),
             ControlFlow::Continue(BTreeSet::from([name("lib")?, name("util")?]))
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn tree_of_wave_collects_all_missing_roots_and_dependencies_in_one_call() -> TestResult {
-        let roots = BTreeSet::from([name("a")?, name("z")?]);
-        let pinned = preferred_versions(&[("a", "1.0.0"), ("c", "1.0.0"), ("z", "1.0.0")])?;
-        let packuments = Packuments::default().with(name("a")?, packument_of("a")?);
-        assert_eq!(
-            tree_of_wave(&roots, &pinned, &packuments),
-            ControlFlow::Continue(BTreeSet::from([name("c")?, name("z")?]))
-        );
-
-        let app_roots = BTreeSet::from([name("app")?]);
-        let app_pinned =
-            preferred_versions(&[("app", "1.1.0"), ("lib", "1.2.0"), ("util", "2.0.0")])?;
-        let app_only = Packuments::default().with(name("app")?, packument_of("app")?);
-        assert_eq!(
-            tree_of_wave(&app_roots, &app_pinned, &app_only),
-            ControlFlow::Continue(BTreeSet::from([name("lib")?, name("util")?]))
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn wide_backtrack_prunes_dead_branch_in_one_step_with_mac1() -> TestResult {
-        let plugins: Vec<_> = (0..48).map(|i| format!("plugin-{i:02}")).collect();
-        let common = plugins.iter().map(|name| (name.as_str(), "*"));
-        let latest: Vec<_> = common.clone().chain([("preview", "*"), ("runtime", "^2")]).collect();
-        let stable: Vec<_> = common.chain([("runtime", "^1")]).collect();
-        let leaf = packument(&[("1.0.0", &[])], "1.0.0")?;
-        let add_leaf =
-            |memo: Packuments, package| name(package).map(|n| memo.with(n, leaf.clone()));
-
-        // Only 1 step is spent on app@2.0.0 before MAC-1 wipes out runtime, leaving
-        // 50 steps for app@1.0.0 + 48 plugins + runtime (51 total instead of 100).
-        let both = packument(&[("2.0.0", &latest), ("1.0.0", &stable)], "2.0.0")?;
-        let registry = plugins
-            .iter()
-            .map(String::as_str)
-            .chain(["preview", "runtime"])
-            .try_fold(Packuments::default().with(name("app")?, both), add_leaf)?;
-        let roots = requirements(&[("app", "*"), ("runtime", "^1")])?;
-        let resolved = resolve_wave_within(51, &roots, &PreferredVersions::new(), &registry)
-            .break_value()
-            .ok_or("unexpected missing packument")??;
-        let expected: PreferredVersions = plugins
-            .iter()
-            .map(String::as_str)
-            .chain(["app", "runtime"])
-            .map(|package| Ok((name(package)?, Version::parse("1.0.0")?)))
-            .collect::<Fallible<_>>()?;
-        let picked: PreferredVersions =
-            resolved.0.into_iter().map(|(package, pick)| (package, pick.version)).collect();
-        assert_eq!(picked, expected);
-
-        // When only app@2.0.0 exists, MAC-1 reports the runtime conflict in a single step.
-        let dead_only = packument(&[("2.0.0", &latest)], "2.0.0")?;
-        let dead_registry = plugins
-            .iter()
-            .map(String::as_str)
-            .chain(["preview", "runtime"])
-            .try_fold(Packuments::default().with(name("app")?, dead_only), add_leaf)?;
-        let conflict = resolve_within(1, &roots, &PreferredVersions::new(), &dead_registry);
-        assert_eq!(
-            conflict,
-            ControlFlow::Break(Err(Error::Conflict {
-                name: name("runtime")?,
-                requirements: vec![ask("^1", Requester::Project)?, ask("^2", by("app", "2.0.0")?)?,],
-            }))
         );
         Ok(())
     }

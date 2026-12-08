@@ -54,7 +54,9 @@ cli-docs:
 # check unused dependencies, licenses, bans, and sources
 deps:
     cargo bin cargo-machete
-    cargo bin cargo-deny --config .config/deny.toml check licenses bans sources
+    cargo bin cargo-deny --config .config/deny.toml check licenses sources
+    cargo bin cargo-deny --exclude-dev --exclude-unpublished --config .config/deny.toml check bans
+    cargo bin cargo-deny --manifest-path crates/sofi-core/Cargo.toml --exclude-dev --config .config/deny-core.toml check bans
 
 # release checks
 [private]

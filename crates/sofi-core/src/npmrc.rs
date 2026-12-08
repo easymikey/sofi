@@ -3,7 +3,6 @@
 //! values; reading them is the world's job.
 
 use crate::{
-    config::{together, zip_problems},
     exchange::{CertificateVerification, Registry},
     package_name::PackageName,
     range::ParseError,
@@ -11,6 +10,7 @@ use crate::{
     secret::{Bearer, Text},
 };
 use alloc::{collections::BTreeMap, sync::Arc};
+use sofi_types::validated::{NonEmptyVec, Validated, collect_validated, zip_validated};
 
 /// Why an `.npmrc` text cannot be used.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -250,28 +250,18 @@ fn entries(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
         .map(|(key, value)| (key.trim().to_owned(), value.trim().trim_matches('"').to_owned()))
 }
 
-fn collapse_errors(errors: Vec<Error>) -> Error {
-    let mut errors = errors.into_iter();
-    match (errors.next(), errors.next()) {
-        (Some(first), None) => first,
-        (Some(first), Some(second)) => {
-            Error::Multiple { errors: [first, second].into_iter().chain(errors).collect() }
-        }
-        (None, _) => Error::Multiple { errors: Vec::new() },
-    }
+fn collapse_errors(errors: NonEmptyVec<Error>) -> Error {
+    errors.try_into_single().unwrap_or_else(|errors| Error::Multiple { errors })
 }
 
-fn interpolate_all(
-    value: &str,
-    env: &impl Fn(&str) -> Option<String>,
-) -> Result<String, Vec<Error>> {
+fn interpolate_all(value: &str, env: &impl Fn(&str) -> Option<String>) -> Validated<String, Error> {
     match value.split_once("${").and_then(|(before, rest)| Some((before, rest.split_once('}')?))) {
         None => Ok(value.to_owned()),
         Some((before, (name, after))) => {
-            let var =
-                env(name).ok_or_else(|| vec![Error::MissingVariable { name: name.to_owned() }]);
+            let var = env(name)
+                .ok_or_else(|| NonEmptyVec::from(Error::MissingVariable { name: name.to_owned() }));
             let rest = interpolate_all(after, env);
-            zip_problems(var, rest).map(|(var, rest)| format!("{before}{var}{rest}"))
+            zip_validated(var, rest).map(|(var, rest)| format!("{before}{var}{rest}"))
         }
     }
 }
@@ -332,14 +322,14 @@ impl TokenScope {
     }
 }
 
-fn read_tokens_all(text: &str) -> Result<Tokens, Vec<Error>> {
+fn read_tokens_all(text: &str) -> Validated<Tokens, Error> {
     let scopes: BTreeMap<_, _> = entries(text)
         .enumerate()
         .filter_map(|(line, (key, value))| {
             Some((token_scope(key.strip_suffix(":_authToken")?)?, (line, value)))
         })
         .collect();
-    let resolved = together(scopes.into_iter().map(|(scope, (line, value))| {
+    let resolved = collect_validated(scopes.into_iter().map(|(scope, (line, value))| {
         interpolate_all(&value, &|_| None)
             .map(|token| (scope, (line, Bearer::new(format!("Bearer {token}")))))
     }))?;
@@ -348,16 +338,16 @@ fn read_tokens_all(text: &str) -> Result<Tokens, Vec<Error>> {
 
 /// The routes and tokens of `text`; a later line wins over an earlier one,
 /// accumulating all variable and URL errors across lines.
-fn parse_all(text: &str) -> Result<(Routes, Tokens), Vec<Error>> {
+fn parse_all(text: &str) -> Validated<(Routes, Tokens), Error> {
     let settings: BTreeMap<String, String> = entries(text).collect();
     let default = settings
         .get("registry")
         .map(|url| {
             interpolate_all(url, &|_| None)
-                .and_then(|resolved| registry_url("registry", &resolved).map_err(|e| vec![e]))
+                .and_then(|resolved| registry_url("registry", &resolved).map_err(NonEmptyVec::from))
         })
         .transpose();
-    let scopes = together(
+    let scopes = collect_validated(
         settings
             .iter()
             .filter_map(|(key, value)| {
@@ -366,13 +356,13 @@ fn parse_all(text: &str) -> Result<(Routes, Tokens), Vec<Error>> {
             })
             .map(|(key, scope, value)| {
                 interpolate_all(value, &|_| None)
-                    .and_then(|resolved| registry_url(key, &resolved).map_err(|e| vec![e]))
+                    .and_then(|resolved| registry_url(key, &resolved).map_err(NonEmptyVec::from))
                     .map(|url| (scope.to_owned(), url))
             }),
     )
     .map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
     let tokens = read_tokens_all(text);
-    let ((default, scopes), tokens) = zip_problems(zip_problems(default, scopes), tokens)?;
+    let ((default, scopes), tokens) = zip_validated(zip_validated(default, scopes), tokens)?;
     // Keep endpoint policies even when a Sofi scope or default supersedes the npmrc route.
     let strict_ssl =
         default.iter().chain(scopes.values()).cloned().map(|url| (url, true)).collect();
@@ -607,7 +597,7 @@ mod tests {
              //h/:_authToken=${TOKEN}\n"
                 .to_owned(),
         );
-        let errors = parse_all(text.as_str()).unwrap_err();
+        let errors = parse_all(text.as_str()).unwrap_err().into_vec();
         assert_eq!(errors.len(), 4, "expected 4 accumulated errors, got {errors:?}");
         assert!(matches!(errors[0], Error::Url { ref key, .. } if key == "registry"));
         assert!(matches!(errors[1], Error::MissingVariable { ref name } if name == "HOST"));

@@ -1,9 +1,6 @@
 //! Registry and tarball URLs, checked once when parsed.
 
-use core::{
-    fmt,
-    net::{Ipv4Addr, Ipv6Addr},
-};
+use core::net::{Ipv4Addr, Ipv6Addr};
 
 use url::{Host, Url};
 
@@ -61,11 +58,7 @@ fn redact_credentials(mut url: Url, text: &str) -> String {
     (if text.ends_with('/') { shown } else { shown.trim_end_matches('/') }).to_owned()
 }
 
-impl fmt::Display for RedactedUrl {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+impl_str_newtype!(RedactedUrl, doc = "The redacted URL text.");
 
 /// A registry: https, or http to this machine; no user name or password. The
 /// path has no trailing `/`.
@@ -103,15 +96,13 @@ impl TryFrom<Url> for RegistryUrl {
     }
 }
 
-impl TryFrom<&str> for RegistryUrl {
-    type Error = ParseError;
-
-    fn try_from(text: &str) -> Result<Self, ParseError> {
-        Url::parse(text)
-            .map_err(|reason| ParseError::Url { url: RedactedUrl::from(text), reason })?
-            .try_into()
-    }
+fn parse_registry_url(text: &str) -> Result<RegistryUrl, ParseError> {
+    Url::parse(text)
+        .map_err(|reason| ParseError::Url { url: RedactedUrl::from(text), reason })?
+        .try_into()
 }
+
+impl_str_newtype!(@custom_as_str RegistryUrl, err = ParseError, parse = parse_registry_url);
 
 impl RegistryUrl {
     /// The URL without its trailing `/`.
@@ -245,15 +236,13 @@ impl TryFrom<Url> for TarballUrl {
     }
 }
 
-impl TryFrom<&str> for TarballUrl {
-    type Error = ParseError;
-
-    fn try_from(text: &str) -> Result<Self, ParseError> {
-        Url::parse(text)
-            .map_err(|reason| ParseError::Url { url: RedactedUrl::from(text), reason })?
-            .try_into()
-    }
+fn parse_tarball_url(text: &str) -> Result<TarballUrl, ParseError> {
+    Url::parse(text)
+        .map_err(|reason| ParseError::Url { url: RedactedUrl::from(text), reason })?
+        .try_into()
 }
+
+impl_str_newtype!(@custom_as_str TarballUrl, err = ParseError, parse = parse_tarball_url);
 
 impl TarballUrl {
     /// The `host[:port]` of the URL.

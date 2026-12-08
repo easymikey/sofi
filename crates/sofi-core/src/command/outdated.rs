@@ -183,7 +183,7 @@ mod tests {
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses, Wavefront},
+        exchange::{Registry, Request, Requests, Responses},
         file::File,
         registry_url::RegistryUrl,
         secret::Text,
@@ -242,7 +242,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         assert_eq!(
             pending_requests(round),
             Some((
-                Wavefront::from([
+                Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
                     Request::Npmrc("".into()),

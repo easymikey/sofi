@@ -9,7 +9,7 @@ use swc_ecma_ast::{
 };
 
 use super::{
-    ExpansionLattice, Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis,
+    Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
     UnionMember, ValueKind, ValueType,
     typescript::{
         Arm, Frame, TypeLookup, arm, flatten_union, reference_arm, render_type, text_of,
@@ -119,11 +119,11 @@ struct AnalyzedArm<'a> {
     only_empty: bool,
     is_never: bool,
     is_fn_type: bool,
-    lattice: ExpansionLattice,
+    lattice: TypeCertainty,
 }
 
 /// Single-pass banana-split analysis of `&TsType`: computes both `ValueType` and
-/// `ExpansionLattice` without redundant AST traversals.
+/// `TypeCertainty` without redundant AST traversals.
 pub(super) fn analyze_ast_value(
     ty: &TsType,
     source: &str,
@@ -146,13 +146,13 @@ pub(super) fn analyze_arms(
                 kind: ValueKind::Unknown(union_text(members, source, scope)),
                 nullish: Nullish::Neither,
             },
-            lattice: ExpansionLattice::CONCRETE,
+            lattice: TypeCertainty::CONCRETE,
             is_fn_type: false,
             is_never: true,
         };
     }
     let kept: Vec<_> = analyzed.into_iter().filter(|item| !item.is_never).collect();
-    let lattice = kept.iter().fold(ExpansionLattice::NULLISH, |acc, item| acc.join(item.lattice));
+    let lattice = kept.iter().fold(TypeCertainty::NULLISH, |acc, item| acc.join(item.lattice));
     let nullish = kept.iter().fold(Nullish::Neither, |acc, item| acc.union(item.nullish));
     let single_fn = matches!(kept.as_slice(), [one] if one.is_fn_type);
     let present: Vec<_> = kept.into_iter().filter(|item| !item.only_empty).collect();
@@ -325,7 +325,7 @@ fn analyze_reference_arm<'a>(
             only_empty: false,
             is_never: false,
             is_fn_type: false,
-            lattice: ExpansionLattice::CONCRETE,
+            lattice: TypeCertainty::CONCRETE,
         };
     }
     let Some(scope) = scope else {
@@ -337,7 +337,7 @@ fn analyze_reference_arm<'a>(
             only_empty: false,
             is_never: false,
             is_fn_type: false,
-            lattice: ExpansionLattice::UNRESOLVED,
+            lattice: TypeCertainty::UNRESOLVED,
         };
     };
     let arguments: Vec<_> =
@@ -367,7 +367,7 @@ fn analyze_reference_arm<'a>(
             only_empty: false,
             is_never: false,
             is_fn_type: false,
-            lattice: ExpansionLattice::OPAQUE_OR_ANY,
+            lattice: TypeCertainty::OPAQUE_OR_ANY,
         },
         LookupOutcome::Unresolved => AnalyzedArm {
             member,
@@ -377,28 +377,28 @@ fn analyze_reference_arm<'a>(
             only_empty: false,
             is_never: false,
             is_fn_type: false,
-            lattice: ExpansionLattice::UNRESOLVED,
+            lattice: TypeCertainty::UNRESOLVED,
         },
     }
 }
 
-fn unnamed_lattice(ty: &TsType) -> ExpansionLattice {
+fn unnamed_lattice(ty: &TsType) -> TypeCertainty {
     use TsKeywordTypeKind as Keyword;
 
     if let TsType::TsKeywordType(keyword) = ty {
         return match keyword.kind {
-            Keyword::TsNullKeyword | Keyword::TsUndefinedKeyword => ExpansionLattice::NULLISH,
+            Keyword::TsNullKeyword | Keyword::TsUndefinedKeyword => TypeCertainty::NULLISH,
             Keyword::TsAnyKeyword
             | Keyword::TsUnknownKeyword
             | Keyword::TsVoidKeyword
-            | Keyword::TsIntrinsicKeyword => ExpansionLattice::OPAQUE_OR_ANY,
+            | Keyword::TsIntrinsicKeyword => TypeCertainty::OPAQUE_OR_ANY,
             Keyword::TsStringKeyword
             | Keyword::TsBooleanKeyword
             | Keyword::TsNumberKeyword
             | Keyword::TsNeverKeyword
             | Keyword::TsObjectKeyword
             | Keyword::TsBigIntKeyword
-            | Keyword::TsSymbolKeyword => ExpansionLattice::CONCRETE,
+            | Keyword::TsSymbolKeyword => TypeCertainty::CONCRETE,
         };
     }
     matches!(
@@ -409,8 +409,8 @@ fn unnamed_lattice(ty: &TsType) -> ExpansionLattice {
             | TsType::TsTypeLit(_)
             | TsType::TsFnOrConstructorType(_)
     )
-    .then_some(ExpansionLattice::CONCRETE)
-    .unwrap_or(ExpansionLattice::OPAQUE_OR_ANY)
+    .then_some(TypeCertainty::CONCRETE)
+    .unwrap_or(TypeCertainty::OPAQUE_OR_ANY)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -498,37 +498,37 @@ fn arm_to_argument(arm: &CheckArm, template: &declarations::Argument) -> declara
     let (ty, lattice, is_fn_type, is_never) = match arm {
         CheckArm::Null => (
             ValueType { kind: ValueKind::Unknown(String::new()), nullish: Nullish::Null },
-            ExpansionLattice::NULLISH,
+            TypeCertainty::NULLISH,
             false,
             false,
         ),
         CheckArm::Undefined => (
             ValueType { kind: ValueKind::Unknown(String::new()), nullish: Nullish::Undefined },
-            ExpansionLattice::NULLISH,
+            TypeCertainty::NULLISH,
             false,
             false,
         ),
         CheckArm::Never => (
             ValueType { kind: ValueKind::Unknown("never".to_owned()), nullish: Nullish::Neither },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             false,
             true,
         ),
         CheckArm::String => (
             ValueType { kind: ValueKind::String, nullish: Nullish::Neither },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             false,
             false,
         ),
         CheckArm::Number => (
             ValueType { kind: ValueKind::Number, nullish: Nullish::Neither },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             false,
             false,
         ),
         CheckArm::Boolean => (
             ValueType { kind: ValueKind::Boolean, nullish: Nullish::Neither },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             false,
             false,
         ),
@@ -540,7 +540,7 @@ fn arm_to_argument(arm: &CheckArm, template: &declarations::Argument) -> declara
                 }]),
                 nullish: Nullish::Neither,
             },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             false,
             false,
         ),
@@ -552,19 +552,19 @@ fn arm_to_argument(arm: &CheckArm, template: &declarations::Argument) -> declara
                 }]),
                 nullish: Nullish::Neither,
             },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             false,
             false,
         ),
         CheckArm::Json(shape) => (
             ValueType { kind: ValueKind::Json(shape.clone()), nullish: Nullish::Neither },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             false,
             false,
         ),
         CheckArm::JsOnly(host, is_fn) => (
             ValueType { kind: ValueKind::JsOnly(host.clone()), nullish: Nullish::Neither },
-            ExpansionLattice::CONCRETE,
+            TypeCertainty::CONCRETE,
             *is_fn,
             false,
         ),
@@ -627,7 +627,7 @@ fn distribute_conditional(
                 kind: ValueKind::Unknown("never".to_owned()),
                 nullish: Nullish::Neither,
             },
-            lattice: ExpansionLattice::CONCRETE,
+            lattice: TypeCertainty::CONCRETE,
             is_fn_type: false,
             is_never: true,
         };
@@ -694,13 +694,13 @@ fn merge_analyses(results: Vec<TypeAnalysis>, fallback_text: &str) -> TypeAnalys
                 kind: ValueKind::Unknown("never".to_owned()),
                 nullish: Nullish::Neither,
             },
-            lattice: ExpansionLattice::CONCRETE,
+            lattice: TypeCertainty::CONCRETE,
             is_fn_type: false,
             is_never: true,
         };
     }
     let kept: Vec<_> = results.into_iter().filter(|r| !r.is_never).collect();
-    let lattice = kept.iter().fold(ExpansionLattice::NULLISH, |acc, r| acc.join(r.lattice));
+    let lattice = kept.iter().fold(TypeCertainty::NULLISH, |acc, r| acc.join(r.lattice));
     let nullish = kept.iter().fold(Nullish::Neither, |acc, r| acc.union(r.ty.nullish));
     let non_empty: Vec<_> = kept
         .iter()

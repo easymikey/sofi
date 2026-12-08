@@ -17,7 +17,7 @@ use crate::{
     codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
     command::Command,
     plan::{Plan, Project, answer::Generated},
-    report::{EffectConflict, EffectPlan, ExitStatus, Format, Report},
+    report::{EffectConflict, ExitStatus, FileChanges, Format, Report},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
@@ -154,7 +154,7 @@ fn error_report(errors: Arc<Errors>) -> Report {
 
 /// Report of `--vscode-data` / `--css-data` outputs, each guarded at its own parent directory.
 fn custom_data_report(files: Vec<(PathBuf, String)>) -> Report {
-    let effects = files.into_iter().fold(EffectPlan::new(), |plan, (path, text)| {
+    let effects = files.into_iter().fold(FileChanges::new(), |plan, (path, text)| {
         let guard_root = path.parent().map(Path::to_path_buf);
         plan.with_generated_write(path, text.into_bytes(), guard_root)
     });
@@ -193,7 +193,7 @@ fn merge_report_pair(
     let newly_conflicted = conflicts.iter().map(|conflict| conflict.path.clone());
     let all_conflicts: BTreeSet<PathBuf> =
         prior_conflicts.into_iter().chain(newly_conflicted).collect();
-    let safe_effects: EffectPlan =
+    let safe_effects: FileChanges =
         effects.into_ops().into_iter().filter(|(path, _)| !all_conflicts.contains(path)).collect();
     let conflict_lines = conflicts.iter().map(|conflict| conflict_line(conflict, format));
     let conflict_status =
@@ -215,8 +215,8 @@ fn merge_reports(first: Report, second: Report) -> Report {
     merge_report_pair((first, BTreeSet::new()), second, Format::Text).0
 }
 
-fn changes_effects(changes: &CodegenChanges) -> EffectPlan {
-    let after_writes = changes.write.iter().fold(EffectPlan::new(), |plan, (path, (_, new))| {
+fn changes_effects(changes: &CodegenChanges) -> FileChanges {
+    let after_writes = changes.write.iter().fold(FileChanges::new(), |plan, (path, (_, new))| {
         plan.with_generated_write(path.clone(), new.as_bytes().to_vec(), Some(changes.root.clone()))
     });
     changes.remove.keys().fold(after_writes, |plan, path| {
@@ -245,7 +245,7 @@ impl RunOptions {
             Format::Text => (table, messages),
         };
         let effects = match (self.check,) {
-            (true,) => EffectPlan::new(),
+            (true,) => FileChanges::new(),
             (false,) => changes_effects(changes),
         };
         Report { effects, lines, stderr, status, ..Report::default() }
@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_reports_preserves_project_cas_and_rejects_path_collisions() {
+    fn merge_reports_preserves_guarded_project_and_rejects_path_collisions() {
         use crate::report::{Expected, FileOp, WritePolicy};
 
         let project_report = Report::config_edit("sofi.toml".into(), "[pins]\n".into());
@@ -458,7 +458,7 @@ mod tests {
             merged.effects.get(Path::new("sofi.toml")),
             Some(&FileOp::Write {
                 bytes: b"[pins]\n".to_vec(),
-                policy: WritePolicy::project_cas(Expected::OriginalRead, 0),
+                policy: WritePolicy::guarded_project(Expected::OriginalRead, 0),
             })
         );
         assert_eq!(merged.effects.written_bytes(Path::new("out/keep.rs")), Some(&b"keep\n"[..]));

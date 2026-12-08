@@ -9,10 +9,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sofi_types::validated::{NonEmptyVec, collect_validated};
+
 use super::Generate;
 use crate::{
     codegen::{CodegenSettings, Layout},
-    config::{Section, Source, read_file, together},
+    config::{Section, Source, read_file},
     error,
     exchange::{CacheKeys, InCache},
     file::{self, Cause, File, Paths},
@@ -31,7 +33,7 @@ use crate::{
 /// package.json files give it: what the generator is built from.
 ///
 /// The library's `customElements` field is kept as written: whether it stays
-/// inside the library is for the generator (`sofi::__private::package_file`) to say.
+/// inside the library is for the generator (`sofi::PackagePath::join_under`) to say.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GenerationJob {
     /// The key of the entry: the package name.
@@ -471,7 +473,8 @@ impl LibraryJobs<LibrarySource> {
             .into_iter()
             .filter_map(|(name, entry)| Some((name.to_string(), entry.into_generation()?)))
             .map(|(name, library)| library_entry(name, library, &project, print_features));
-        let entries = together(entry_results).map_err(|problems| Error::Entries { problems })?;
+        let entries = collect_validated(entry_results)
+            .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
         Ok(Self { project, entries })
     }
 
@@ -496,14 +499,14 @@ fn library_entry(
     library: crate::config::LibraryGeneration,
     project: &ProjectConfig,
     print_features: bool,
-) -> Result<LibraryEntry<LibrarySource>, Vec<Entry>> {
+) -> Result<LibraryEntry<LibrarySource>, NonEmptyVec<Entry>> {
     let layout = library.settings.layout;
     if print_features && layout != Layout::Features {
-        return Err(vec![Entry {
+        return Err(NonEmptyVec::from(Entry {
             path: project.path.clone(),
             name,
             problem: Problem::PrintFeatures { layout: layout.name() },
-        }]);
+        }));
     }
     let state = match &library.source {
         Source::Path(path) => Ok(LibrarySource::Directory(project.dir.join(path))),
@@ -567,8 +570,8 @@ impl LibraryJobs<LibraryDependencies> {
         let cache_entries: BTreeMap<Integrity, InCache> =
             pending.cache_keys().into_iter().zip(found).collect();
         let LibraryJobs { project, entries } = pending;
-        together(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
-            .map_err(|problems| Error::Entries { problems })
+        collect_validated(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
+            .map_err(|problems| Error::Entries { problems: problems.into_vec() })
     }
 }
 
@@ -578,19 +581,17 @@ impl LibraryEntry<LibraryDependencies> {
         self,
         project: &ProjectConfig,
         cache_entries: &BTreeMap<Integrity, InCache>,
-    ) -> Result<GenerationJob, Vec<Entry>> {
+    ) -> Result<GenerationJob, NonEmptyVec<Entry>> {
         let Self { name, library, state } = self;
         let output = project.dir.join(&library.settings.output);
         let placed = |manifest| match layout_problem(&output, library.settings.layout) {
             Some(layout_problem) => Err(layout_problem),
             None => Ok(manifest),
         };
-        let entry_error =
-            |problem| vec![Entry { path: project.path.clone(), name: name.clone(), problem }];
         let manifest = state
             .and_then(|dependencies| dependencies.checked(cache_entries))
             .and_then(placed)
-            .map_err(entry_error)?;
+            .map_err(|problem| entry_error(&project.path, &name, problem))?;
         Ok(GenerationJob {
             name,
             dir: manifest.library,
@@ -603,6 +604,10 @@ impl LibraryEntry<LibraryDependencies> {
             pins: project.pins.clone(),
         })
     }
+}
+
+fn entry_error(path: &Path, name: &str, problem: Problem) -> NonEmptyVec<Entry> {
+    NonEmptyVec::from(Entry { path: path.to_path_buf(), name: name.to_owned(), problem })
 }
 
 #[cfg(test)]
@@ -634,8 +639,8 @@ mod tests {
         codegen::{Backend, Diagnostic, Loader},
         event::Verbosity,
         exchange::{
-            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Request, Responses,
-            Wavefront,
+            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Request, Requests,
+            Responses,
         },
         package_name::PackageName,
         pin::Pin,
@@ -790,7 +795,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         assert_eq!(
             pending_requests(round),
             Some((
-                Wavefront::from([
+                Requests::from([
                     Request::Read("app/Cargo.toml".into()),
                     Request::Read("app/sofi.toml".into()),
                 ]),
@@ -804,7 +809,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         let round = run(ListJobs(flags(false)), &responses(REGISTRY, &[]), Verbosity::Normal);
         assert_eq!(
             pending_requests(round),
-            Some((Wavefront::from([Request::Cached(lit_integrity()?)]), 0))
+            Some((Requests::from([Request::Cached(lit_integrity()?)]), 0))
         );
         Ok(())
     }
@@ -1035,7 +1040,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let round = run(flags(false), &answers, Verbosity::Normal);
         assert_eq!(
             pending_requests(round),
-            Some((Wavefront::from([Request::Generate(Box::new(requested_jobs()?))]), 0))
+            Some((Requests::from([Request::Generate(Box::new(requested_jobs()?))]), 0))
         );
         Ok(())
     }

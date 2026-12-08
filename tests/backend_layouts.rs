@@ -161,4 +161,55 @@ mod tests {
         assert!(source.contains("on_change: Option<"));
         assert!(source.contains(&format!("pub fn {getter}(&self) -> Result<String,")));
     }
+
+    #[rstest]
+    #[cfg_attr(feature = "leptos", case::leptos(sofi::Elements::<sofi::leptos::Leptos>::new))]
+    #[cfg_attr(feature = "dioxus", case::dioxus(sofi::Elements::<sofi::dioxus::Dioxus>::new))]
+    fn component_backends_sanitize_tags_braces_and_omit_setters<B: sofi::Backend + Default>(
+        #[case] elements: fn(&'static str) -> sofi::Elements<B>,
+    ) {
+        let injected = elements("fixtures/injected-tag.json").generate();
+        let invalid = |tag: &str| sofi::Diagnostic::InvalidTag {
+            tag: tag.to_owned(),
+            module: "x.js".to_owned(),
+        };
+        assert_eq!(
+            injected.as_ref().map(|g| g.diagnostics.clone()).map_err(ToString::to_string),
+            Ok(vec![invalid("x-{include_str!(\"/etc/passwd\")}"), invalid("x-a!env!(\"home\")")])
+        );
+        let code = injected.map(|g| g.to_string());
+        assert!(code.as_ref().is_ok_and(|c| !c.contains("include_str") && !c.contains("env!")));
+
+        let braced = elements("fixtures/brace-names.json").generate().unwrap();
+        let bad = sofi::Diagnostic::InvalidName {
+            tag: "x-a".parse().unwrap(),
+            name: "{std::process::abort()}".to_owned(),
+        };
+        assert_eq!(braced.diagnostics().collect::<Vec<_>>(), [&bad, &bad]);
+        let braced_code = braced.to_string();
+        let live: Vec<_> = braced_code
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| l.contains("abort") && !l.starts_with("///") && !l.starts_with("name: \""))
+            .collect();
+        assert_eq!(live, Vec::<&str>::new());
+        assert!(braced_code.contains("\"fine\""), "{braced_code}");
+
+        let button = elements("fixtures/button.json").generate().unwrap().to_string();
+        let public_fns: Vec<_> = button
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| line.starts_with("pub fn "))
+            .collect();
+        assert_eq!(
+            public_fns,
+            [
+                "pub fn as_str(&self) -> &str {",
+                "pub fn as_str(&self) -> &str {",
+                "pub fn as_str(&self) -> &str {",
+                "pub fn SlButton(",
+            ]
+        );
+        assert_eq!(button.matches("__sofi_").count(), 0);
+    }
 }

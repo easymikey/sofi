@@ -77,4 +77,6 @@ PackageJson {
             ),
         },
     ),
+    optional_dependencies: {},
+    peer_dependencies_meta: {},
 }

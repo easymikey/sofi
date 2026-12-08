@@ -86,7 +86,7 @@ mod tests {
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Request, Responses, Wavefront},
+        exchange::{Request, Requests, Responses},
         file::File,
     };
     use rstest::rstest;
@@ -123,7 +123,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         assert_eq!(
             pending_requests(round),
             Some((
-                Wavefront::from([
+                Requests::from([
                     Request::Read("Cargo.toml".into()),
                     Request::Read("sofi.toml".into()),
                 ]),

@@ -10,7 +10,10 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error as JobError, Nested};
 use job::{Job, JobInputs, Layout};
-use sofi::{__private::CustomDataElements, Cache, Errors};
+use sofi::{
+    Cache, Errors,
+    custom_data::{CustomDataAttribute, CustomDataElement, CustomDataElements},
+};
 use sofi_core::{
     codegen,
     exchange::{CustomDataOutputs, RunOptions},
@@ -19,7 +22,10 @@ use sofi_core::{
     report::Report,
 };
 
-use sofi_core::cli::Generate;
+use sofi_core::{
+    cli::Generate,
+    validated::{NonEmptyVec, Validated, collect_validated, zip_validated},
+};
 
 /// Checked generation inputs. Config entries get their layouts when the plan reads them.
 enum Input<'a> {
@@ -78,19 +84,22 @@ pub(crate) fn generate_from_flags(args: &Generate) -> Option<Report> {
 }
 
 fn run_explicit(job: Job, args: &Generate, options: RunOptions) -> Report {
-    if let Err(problems) = check_custom_data_outputs(
+    let verified = match check_custom_data_outputs(
         std::iter::once(("--output", &job)),
         args.vscode_data.as_deref(),
         args.css_data.as_deref(),
+        !options.check,
     ) {
-        return report::render_errors(problems, options.format);
-    }
-    let custom_data = CustomDataOutputs {
-        html: args.vscode_data.clone().filter(|_| !options.check),
-        css: args.css_data.clone().filter(|_| !options.check),
+        Ok(verified) => verified,
+        Err(problems) => return report::render_errors(problems.into_vec(), options.format),
     };
-    let response = configured::plan_outputs(&[(String::from("--output"), job)], &custom_data);
+    let response = configured::plan_outputs(&[(String::from("--output"), job)], &verified);
     options.report_response(response)
+}
+
+#[derive(Debug)]
+pub(crate) struct VerifiedOutputs {
+    pub(crate) custom_data: CustomDataOutputs,
 }
 
 struct OutputPath<'a> {
@@ -135,38 +144,35 @@ fn resolve_component(base: PathBuf, component: Component<'_>) -> Result<PathBuf,
     }
 }
 
-fn collect_outputs<'a>(
-    items: impl Iterator<Item = Result<OutputPath<'a>, JobError>>,
-) -> (Vec<OutputPath<'a>>, Vec<JobError>) {
-    let (oks, errs): (Vec<_>, Vec<_>) = items.partition(Result::is_ok);
-    (
-        oks.into_iter().filter_map(Result::ok).collect(),
-        errs.into_iter().filter_map(Result::err).collect(),
-    )
-}
-
-fn check_custom_data_outputs<'a>(
+pub(crate) fn check_custom_data_outputs<'a>(
     jobs: impl Iterator<Item = (&'a str, &'a Job)>,
     html: Option<&Path>,
     css: Option<&Path>,
-) -> Result<(), Vec<JobError>> {
+    write_custom_data: bool,
+) -> Validated<VerifiedOutputs, JobError> {
+    let outputs = CustomDataOutputs {
+        html: html.filter(|_| write_custom_data).map(Path::to_path_buf),
+        css: css.filter(|_| write_custom_data).map(Path::to_path_buf),
+    };
     if html.is_none() && css.is_none() {
-        return Ok(());
+        return Ok(VerifiedOutputs { custom_data: outputs });
     }
-    let (custom_data, custom_errs) = collect_outputs(
-        [("--vscode-data", html), ("--css-data", css)]
-            .into_iter()
-            .filter_map(|(flag, path)| path.map(|path| OutputPath::new(flag, path.to_owned()))),
+    let custom_res = collect_validated(
+        [("--vscode-data", html), ("--css-data", css)].into_iter().filter_map(|(flag, path)| {
+            path.map(|path| OutputPath::new(flag, path.to_owned()).map_err(NonEmptyVec::from))
+        }),
     );
-    let (rust, rust_errs) =
-        collect_outputs(jobs.flat_map(|(name, job)| {
-            job.output_paths().map(move |path| OutputPath::new(name, path))
-        }));
+    let rust_res = collect_validated(jobs.flat_map(|(name, job)| {
+        job.output_paths().map(move |path| OutputPath::new(name, path).map_err(NonEmptyVec::from))
+    }));
+    let (custom_data, rust) = zip_validated(custom_res, rust_res)?;
     let collisions = custom_data.iter().enumerate().flat_map(|(i, output)| {
         rust.iter().chain(custom_data.iter().take(i)).filter_map(|other| output.collision(other))
     });
-    let problems: Vec<_> = custom_errs.into_iter().chain(rust_errs).chain(collisions).collect();
-    if problems.is_empty() { Ok(()) } else { Err(problems) }
+    match NonEmptyVec::from_iter_non_empty(collisions) {
+        None => Ok(VerifiedOutputs { custom_data: outputs }),
+        Some(problems) => Err(problems),
+    }
 }
 
 fn overlapping_jobs(
@@ -189,12 +195,13 @@ fn overlapping_jobs(
 /// Every two entries of `named`, from the config file `config`, where one
 /// writes a path the other writes too or one inside it.
 pub(crate) fn overlaps(config: &Path, named: &[(String, Job)]) -> Vec<JobError> {
-    let (outputs, errors) =
-        collect_outputs(named.iter().flat_map(|(name, job)| {
-            job.output_paths().map(move |path| OutputPath::new(name, path))
-        }));
+    let (oks, errs): (Vec<_>, Vec<_>) = named
+        .iter()
+        .flat_map(|(name, job)| job.output_paths().map(move |path| OutputPath::new(name, path)))
+        .partition(Result::is_ok);
+    let outputs: Vec<_> = oks.into_iter().filter_map(Result::ok).collect();
+    let errors = errs.into_iter().filter_map(Result::err);
     errors
-        .into_iter()
         .chain(outputs.iter().enumerate().flat_map(|(at, later)| {
             outputs
                 .iter()
@@ -267,7 +274,7 @@ pub(crate) fn custom_data_files(
     if html.is_none() && css.is_none() {
         return Ok(Vec::new());
     }
-    let elements: Vec<sofi::__private::CustomDataElement> = jobs
+    let elements: Vec<CustomDataElement> = jobs
         .iter()
         .flat_map(Job::custom_data_elements)
         .map(|elements| elements.generate())
@@ -282,7 +289,7 @@ pub(crate) fn custom_data_files(
 }
 
 /// VS Code `html.customData`: tags with their attributes and literal values.
-fn html_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Value {
+fn html_data(elements: &[CustomDataElement]) -> serde_json::Value {
     let tags: Vec<serde_json::Value> = elements
         .iter()
         .map(|element| {
@@ -299,7 +306,7 @@ fn html_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Val
 }
 
 /// One attribute of `html.customData` with its literal values.
-fn attribute_data(attribute: &sofi::__private::CustomDataAttribute) -> serde_json::Value {
+fn attribute_data(attribute: &CustomDataAttribute) -> serde_json::Value {
     let values: Vec<serde_json::Value> =
         attribute.values.iter().map(|value| serde_json::json!({ "name": value })).collect();
     serde_json::json!({
@@ -310,9 +317,7 @@ fn attribute_data(attribute: &sofi::__private::CustomDataAttribute) -> serde_jso
 }
 
 /// The `::part()` pseudo-elements of `element` for `css.customData`.
-fn part_data(
-    element: &sofi::__private::CustomDataElement,
-) -> impl Iterator<Item = serde_json::Value> + '_ {
+fn part_data(element: &CustomDataElement) -> impl Iterator<Item = serde_json::Value> + '_ {
     element.parts.iter().map(move |item| {
         serde_json::json!({
             "name": format!("::part({})", item.name),
@@ -322,7 +327,7 @@ fn part_data(
 }
 
 /// VS Code `css.customData`: custom properties and `::part()` pseudo-elements.
-fn css_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Value {
+fn css_data(elements: &[CustomDataElement]) -> serde_json::Value {
     let properties: Vec<serde_json::Value> = elements
         .iter()
         .flat_map(|element| &element.css_properties)
@@ -389,8 +394,10 @@ mod tests {
             std::iter::empty(),
             Some(&link_a.join("editor.json")),
             Some(&link_b.join("css.json")),
+            true,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into_vec();
         assert_eq!(
             errors,
             [

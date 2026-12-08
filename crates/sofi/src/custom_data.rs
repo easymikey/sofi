@@ -22,7 +22,7 @@ pub struct CustomDataElement {
 /// # Examples
 ///
 /// ```
-/// use sofi::__private::CustomDataAttribute;
+/// use sofi::custom_data::CustomDataAttribute;
 ///
 /// let size = CustomDataAttribute {
 ///     name: "size".into(),
@@ -56,7 +56,7 @@ pub struct CustomDataName {
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
-/// use sofi::{__private::CustomDataElements, html::Elements};
+/// use sofi::{custom_data::CustomDataElements, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
 /// let CustomDataElements(elements) = CustomDataElements::from(&generated);
@@ -91,7 +91,7 @@ fn custom_data_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
                 .attributes
                 .iter()
                 .map(|attribute| CustomDataAttribute {
-                    name: attribute.name.clone(),
+                    name: attribute.name.to_string(),
                     description: attribute.description.clone(),
                     values: attribute
                         .ty

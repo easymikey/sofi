@@ -122,6 +122,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_types, reason = "test checks linear time complexity")]
     fn normal_scales_linearly_on_deep_paths() {
         let deep: PathBuf = (0..1_000).flat_map(|_| ["a", "b", ".."]).collect();
         let expected: PathBuf = core::iter::repeat_n("a", 1_000).collect();

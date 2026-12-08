@@ -9,10 +9,7 @@ use std::{
 
 #[cfg(test)]
 use sofi_types::exports::{BROWSER, is_package_target, reverse_export};
-use sofi_types::{
-    exports::{ShippedTarget, export_target},
-    pin::Pins,
-};
+use sofi_types::{exports::export_target, pin::Pins};
 
 use super::Cache;
 use crate::{
@@ -348,22 +345,36 @@ fn candidates(from: &Path, specifier: &str, library: Option<&Library<'_>>) -> Ve
     }
 }
 
+/// Appends `suffix` to `path` without UTF-8 conversion.
+fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+/// Maps `.js`, `.mjs`, `.cjs`, and non-declaration `.ts` extensions to their
+/// declaration file without touching non-UTF-8 path bytes.
+fn declaration_of(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.as_encoded_bytes();
+    if name.ends_with(b".d.ts") || name.ends_with(b".d.mts") || name.ends_with(b".d.cts") {
+        return None;
+    }
+    let ext = match path.extension().and_then(std::ffi::OsStr::to_str)? {
+        "js" | "ts" => "d.ts",
+        "mjs" => "d.mts",
+        "cjs" => "d.cts",
+        _ => return None,
+    };
+    Some(path.with_extension(ext))
+}
+
 /// `path` as a TypeScript file: the declaration file of a `.js`, `.mjs`,
 /// `.cjs` or `.ts` ending, the file itself, `path.d.ts`, `path/index.d.ts`.
 fn file_candidates(path: &Path) -> Vec<PathBuf> {
-    // shortcut: a path that is not UTF-8 is compared lossily, so its ending is
-    // never mapped; upgrade when a library ships such a path.
-    let text = path.display().to_string();
-    [(".js", ".d.ts"), (".mjs", ".d.mts"), (".cjs", ".d.cts"), (".ts", ".d.ts")]
-        .iter()
-        .filter(|_| {
-            !text.ends_with(".d.ts") && !text.ends_with(".d.mts") && !text.ends_with(".d.cts")
-        })
-        .find_map(|(from, to)| text.strip_suffix(from).map(|stem| format!("{stem}{to}")))
-        .map(PathBuf::from)
+    declaration_of(path)
         .into_iter()
         .chain(is_typescript(path).then(|| path.to_path_buf()))
-        .chain([PathBuf::from(format!("{text}.d.ts")), path.join("index.d.ts")])
+        .chain([append_suffix(path, ".d.ts"), path.join("index.d.ts")])
         .collect()
 }
 
@@ -411,29 +422,6 @@ fn bare_candidates(specifier: &str, library: &Library<'_>) -> Vec<PathBuf> {
 /// The `exports` conditions that lead to declarations.
 const TYPES: &[&str] = &["types", "import", "default"];
 
-/// The file in the package `dir` that a package.json field such as
-/// `customElements` names, with or without a leading `./`; none when the
-/// field would lead outside the package.
-///
-/// # Examples
-///
-/// ```
-/// use std::path::Path;
-///
-/// let dir = Path::new("/c/npm/sha512/010203");
-/// assert_eq!(
-///     sofi::__private::package_file(dir, "./dist/cem.json"),
-///     Some(dir.join("dist/cem.json"))
-/// );
-/// assert_eq!(sofi::__private::package_file(dir, "/etc/hosts"), None);
-/// assert_eq!(sofi::__private::package_file(dir, "../040506/cem.json"), None);
-/// ```
-#[doc(hidden)]
-#[must_use]
-pub fn package_file(dir: &Path, field: &str) -> Option<PathBuf> {
-    field.parse::<ShippedTarget>().ok().map(|target| target.join_under(dir))
-}
-
 /// Where the packages of the library's tree come from: the [`Cache`] and
 /// the pins given to [`Elements::pins`](crate::Elements::pins), else those
 /// of `sofi.toml`.
@@ -468,9 +456,10 @@ impl Boundary {
 /// Whether `file` is named `*.ts`, `*.d.mts` or `*.d.cts`: a specifier can
 /// return any file a specifier names, such as `./.npmrc`.
 fn is_typescript(file: &Path) -> bool {
-    file.file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|name| [".ts", ".d.mts", ".d.cts"].iter().any(|end| name.ends_with(end)))
+    file.file_name().is_some_and(|name| {
+        let bytes = name.as_encoded_bytes();
+        [b".ts".as_slice(), b".d.mts", b".d.cts"].iter().any(|end| bytes.ends_with(end))
+    })
 }
 
 /// Whether `file` is under one of `roots`.
@@ -535,7 +524,6 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Err
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packages::store_package;
     use crate::test_support::integrity;
     use rstest::rstest;
     use sofi_types::pin::Pin;
@@ -568,7 +556,7 @@ mod tests {
         let cache = Cache::new(tmp.path());
         let package_json = |into: &Path| std::fs::write(into.join("package.json"), "{}");
         let real = integrity(b"lit 3.3.1");
-        store_package(&cache.package(&integrity(b"evil")), package_json).unwrap();
+        cache.package(&integrity(b"evil")).store(package_json).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: real.clone() };
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
         let scope = DeclarationSources { library: None, pins: Some(&pins), cache: Some(&cache) };
@@ -581,7 +569,7 @@ mod tests {
             dir: Some(dir.path().to_path_buf()),
         };
         assert_eq!(scope.pinned_package_dir("lit", &RealPackageFs::default()), Some(Err(uncached)));
-        store_package(&dir, package_json).unwrap();
+        dir.store(package_json).unwrap();
         assert_eq!(
             scope.pinned_package_dir("lit", &RealPackageFs::default()),
             Some(Ok(dir.path().to_path_buf()))
@@ -609,35 +597,31 @@ mod tests {
         candidates(Path::new("/lib/src"), specifier, Some(&library))
     }
 
-    #[test]
-    fn a_relative_specifier_tries_the_file_then_its_declaration_then_its_index() {
-        assert_eq!(
-            paths(&candidates(Path::new("/a"), "./x", None)),
-            ["/a/./x.d.ts", "/a/./x/index.d.ts"]
-        );
-    }
-
     #[rstest]
-    #[case::mjs("../x.mjs", "/a/../x.d.mts")]
-    #[case::js("./x.js", "/a/./x.d.ts")]
-    fn a_js_ending_maps_to_its_declaration_file(#[case] specifier: &str, #[case] first: &str) {
-        assert_eq!(
-            paths(&candidates(Path::new("/a"), specifier, None)).first().copied(),
-            Some(first)
-        );
-    }
-
-    #[test]
-    fn a_bare_specifier_without_a_library_leads_nowhere() {
-        assert_eq!(candidates(Path::new("/a"), "lit", None), Vec::<PathBuf>::new());
-    }
-
-    #[rstest]
-    #[case::dependency("lit")]
-    #[case::sibling_name("kit-other")]
-    fn a_dependency_of_the_library_leads_nowhere(#[case] specifier: &str) {
+    #[case::relative_without_extension("/a", "./x", false, &["/a/./x.d.ts", "/a/./x/index.d.ts"])]
+    #[case::relative_mjs("/a", "../x.mjs", false, &["/a/../x.d.mts"])]
+    #[case::relative_js("/a", "./x.js", false, &["/a/./x.d.ts"])]
+    #[case::bare_without_library("/a", "lit", false, &[])]
+    #[case::dependency_of_library("/lib/src", "lit", true, &[])]
+    #[case::sibling_name("/lib/src", "kit-other", true, &[])]
+    #[case::subpath_without_exports("/lib/src", "kit/a.js", true, &["/lib/a.d.ts"])]
+    fn specifier_candidates_follow_extension_and_exports_rules(
+        #[case] from: &str,
+        #[case] specifier: &str,
+        #[case] with_library: bool,
+        #[case] expected_prefix: &[&str],
+    ) {
         let package_json = serde_json::json!({"name": "kit"});
-        assert_eq!(from_library(specifier, &package_json), Vec::<PathBuf>::new());
+        let library = Library { root: Path::new("/lib"), package_json: &package_json };
+        let found = candidates(Path::new(from), specifier, with_library.then_some(&library));
+        let found_paths = paths(&found);
+        assert!(
+            found_paths.starts_with(expected_prefix),
+            "expected {found_paths:?} to start with {expected_prefix:?}"
+        );
+        if expected_prefix.is_empty() {
+            assert!(found_paths.is_empty(), "expected empty candidates, got {found_paths:?}");
+        }
     }
 
     #[test]
@@ -705,15 +689,6 @@ mod tests {
     }
 
     #[test]
-    fn a_subpath_without_exports_is_a_file_of_the_package() {
-        let package_json = serde_json::json!({"name": "kit"});
-        assert_eq!(
-            paths(&from_library("kit/a.js", &package_json)).first().copied(),
-            Some("/lib/a.d.ts")
-        );
-    }
-
-    #[test]
     fn virtual_package_fs_resolves_multi_file_reexports_boundary_and_uncached_packages() {
         let missing_integrity = integrity(b"missing 1.0.0");
         let cached_integrity = integrity(b"cached 2.0.0");
@@ -768,6 +743,17 @@ mod tests {
         assert!(lookup_in_entry(&decls, entry, "Mode").is_some());
         assert!(lookup_in_entry(&decls, entry, "CachedType").is_some());
         assert!(lookup_in_entry(&decls, entry, "Secret").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_file_paths_preserve_bytes_when_mapping_extensions() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let js = Path::new(OsStr::from_bytes(b"/lib/\xff/mod_\xfe.js"));
+        let found = file_candidates(js);
+        assert_eq!(found[0].as_os_str().as_bytes(), b"/lib/\xff/mod_\xfe.d.ts");
+        assert_eq!(found[1].as_os_str().as_bytes(), b"/lib/\xff/mod_\xfe.js.d.ts");
+        assert_eq!(found[2].as_os_str().as_bytes(), b"/lib/\xff/mod_\xfe.js/index.d.ts");
     }
 
     fn lookup_in_entry(

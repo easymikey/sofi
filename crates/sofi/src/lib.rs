@@ -42,14 +42,19 @@
 
 mod backend;
 mod codegen;
-mod custom_data;
+pub mod custom_data;
+/// Comparing two generated custom-element modules.
+pub mod diff {
+    pub use crate::plan::diff::diff;
+    pub use sofi_types::diff::{Change, Magnitude};
+}
 #[cfg(feature = "dioxus")]
 pub mod dioxus;
 mod error;
 mod files;
 #[cfg(feature = "leptos")]
 pub mod leptos;
-mod lint;
+pub mod lint;
 mod manifest;
 #[cfg(feature = "maud")]
 pub mod maud;
@@ -62,6 +67,7 @@ mod test_support;
 pub use backend::{Backend, Html};
 use backend::{Interop, Scripts};
 pub use error::{Error, Errors, PlacementProblem};
+pub use files::write::{absent_watch_path, link_under};
 pub use packages::{Cache, PackageDir};
 pub use plan::elements::{Elements, html};
 pub use plan::import_map::{ImportBase, ImportBaseProblem};
@@ -73,30 +79,13 @@ pub use sofi_types::{
         RuleError, TagGlob, Unsupported,
     },
     element::{InvalidTagName, TagName},
+    exports::{InvalidPackagePath, PackagePath},
     integrity::{Algorithm, Integrity},
     package_name::{PackageId, PackageName},
     pin::{Pin, PinDiff, Pins},
     range::{ParseError, Version},
     registry_url::RedactedUrl,
 };
-
-/// Not public API: what the `sofi` command and the tests use, free to change in any release.
-#[doc(hidden)]
-pub mod __private {
-    pub use sofi_types::{
-        diff::{Change, Magnitude},
-        lint::{MarkupFinding, Syntax},
-    };
-
-    pub use crate::{
-        backend::obeys_name_law,
-        custom_data::{CustomDataAttribute, CustomDataElement, CustomDataElements, CustomDataName},
-        files::write::{absent_watch_path, link_under},
-        lint::Linter,
-        packages::{exports::package_file, store_package},
-        plan::diff::diff,
-    };
-}
 
 /// Adds `key` to `set`; whether it was new.
 #[expect(

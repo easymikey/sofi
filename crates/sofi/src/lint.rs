@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sofi_types::lint::{MarkupFinding, Syntax};
+pub use sofi_types::lint::{MarkupFinding, Syntax};
 
 use crate::{GeneratedModule, model};
 
@@ -11,7 +11,7 @@ use crate::{GeneratedModule, model};
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
-/// use sofi::{__private::{Linter, Syntax}, html::Elements};
+/// use sofi::{lint::{Linter, Syntax}, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
 /// let findings =
@@ -66,7 +66,7 @@ fn element_schema(element: &model::Element) -> (String, ElementSchema) {
     let attributes = element
         .attributes
         .iter()
-        .map(|attribute| (attribute.name.clone(), literals(&attribute.ty.kind)))
+        .map(|attribute| (attribute.name.to_string(), literals(&attribute.ty.kind)))
         .collect();
     let default = element.slots.iter().any(|s| matches!(s, model::Slot::Default));
     let slots = element

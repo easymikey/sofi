@@ -9,9 +9,10 @@ use sofi::{CodegenOutput, Error, Errors, PlacementProblem};
 use sofi_core::{
     exchange::CodegenChanges,
     report::reconcile::{
-        DiskEntry, FeatureTable, ModuleGating, OwnedScope, ReconcileConflict, ReconcileInput,
+        DiskEntry, FeatureTable, ManagedOutput, ModuleGating, ReconcileConflict, ReconcileInput,
         reconcile,
     },
+    validated::NonEmptyVec,
 };
 
 use super::job::{DirectoryLayout, Job, JobOutput};
@@ -47,27 +48,26 @@ fn reconcile_job(
     })
 }
 
-fn combine_conflicts(root: &Path, conflicts: Vec<ReconcileConflict>) -> Errors {
-    conflicts
-        .into_iter()
+fn combine_conflicts(root: &Path, conflicts: NonEmptyVec<ReconcileConflict>) -> Errors {
+    let (head, tail) = conflicts.into_parts();
+    let first = Errors::from(reconcile_error(root, head));
+    tail.into_iter()
         .map(|conflict| reconcile_error(root, conflict))
         .map(Errors::from)
-        .reduce(Errors::combine)
-        // `reconcile` returns `Err` only with a non-empty conflict vector.
-        .unwrap_or_else(|| Errors::from(Error::OutDir))
+        .fold(first, Errors::combine)
 }
 
-fn job_scopes(output: &JobOutput, generated: &CodegenOutput) -> Vec<OwnedScope> {
+fn job_scopes(output: &JobOutput, generated: &CodegenOutput) -> Vec<ManagedOutput> {
     match output {
         JobOutput::ModuleDir { dir, layout, .. } => {
             let gating = match layout {
                 DirectoryLayout::Modules => ModuleGating::Plain,
                 DirectoryLayout::Features => ModuleGating::Features,
             };
-            vec![OwnedScope::ModuleDir { dir: dir.clone(), gating }]
+            vec![ManagedOutput::ModuleDir { dir: dir.clone(), gating }]
         }
         JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => {
-            generated.files.keys().cloned().map(OwnedScope::SingleFile).collect()
+            generated.files.keys().cloned().map(ManagedOutput::SingleFile).collect()
         }
     }
 }
@@ -76,8 +76,8 @@ fn reconcile_error(root: &Path, conflict: ReconcileConflict) -> Error {
     match conflict {
         ReconcileConflict::ForeignFile { scope, path } => {
             let placement = match scope {
-                OwnedScope::SingleFile(file) => file,
-                OwnedScope::ModuleDir { dir, .. } => dir,
+                ManagedOutput::SingleFile(file) => file,
+                ManagedOutput::ModuleDir { dir, .. } => dir,
             };
             Error::Placement {
                 path: placement,

@@ -148,16 +148,16 @@ pub(crate) fn property_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) 
     }
 }
 
-/// The Rust type of a [`PropertyType`] and where it may live.
+/// The Rust type of a [`JsPropertyType`] and where it may live.
 #[must_use]
-pub(crate) fn property_type_of(ty: &PropertyType) -> (TokenStream, PropertyStorage) {
+pub(crate) fn property_type_of(ty: &JsPropertyType) -> (TokenStream, PropertyStorage) {
     match ty {
-        PropertyType::Modelled(vt) => property_type(&vt.kind),
-        PropertyType::JsOnly { host, .. } => host_property_type(host),
-        PropertyType::OnlyNullish { fallback: Some(fb), .. } => property_type(&fb.kind),
-        PropertyType::OnlyNullish { fallback: None, .. }
-        | PropertyType::Unmodelled { .. }
-        | PropertyType::Untyped => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
+        JsPropertyType::Modelled(vt) => property_type(&vt.kind),
+        JsPropertyType::JsOnly { host, .. } => host_property_type(host),
+        JsPropertyType::OnlyNullish { fallback: Some(fb), .. } => property_type(&fb.kind),
+        JsPropertyType::OnlyNullish { fallback: None, .. }
+        | JsPropertyType::Unmodelled { .. }
+        | JsPropertyType::Untyped => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
     }
 }
 
@@ -172,8 +172,8 @@ use crate::{
         FieldCode, Helper, Interop, ModuleCode, Setters,
     },
     model::{
-        Attribute, Detail, Element, Event, Field, HostKind, HostValue, JsonShape, Named, Presence,
-        PropertyType, Slot, UnionMember, ValueKind,
+        Attribute, Detail, Element, Event, Field, HostKind, HostValue, JsPropertyType, JsonShape,
+        Named, Presence, Slot, UnionMember, ValueKind,
     },
 };
 

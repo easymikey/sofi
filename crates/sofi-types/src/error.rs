@@ -451,6 +451,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_types, reason = "test checks deduplication time complexity")]
     fn deduplicates_two_thousand_errors_preserving_order() {
         let first = Error::Symlink { link: "link-0000".into() };
         let rest: Vec<Error> = (1..2_000)

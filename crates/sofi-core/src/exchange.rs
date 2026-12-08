@@ -201,7 +201,7 @@ pub enum Request {
 }
 
 /// A deterministic batch of independent [`Request`]s a round stops at together.
-pub type Wavefront = BTreeSet<Request>;
+pub type Requests = BTreeSet<Request>;
 
 mod sealed {
     pub(crate) trait Sealed {}
@@ -374,6 +374,10 @@ struct MemoEntry {
 /// Shared memo of parsed packuments keyed by `(PackageName, RegistryUrl)` so
 /// each packument JSON is parsed at most once across rounds.
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "memoizes parsed packuments across pure replay rounds without changing &Responses"
+)]
 pub struct PackumentMemo {
     entries: Arc<Mutex<BTreeMap<(PackageName, RegistryUrl), MemoEntry>>>,
     #[cfg(test)]

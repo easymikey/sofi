@@ -107,7 +107,7 @@ mod tests {
 
     fn errors_in(source: &str) -> usize {
         let generated = sofi::html::Elements::new("fixtures/button.json").generate().unwrap();
-        sofi::__private::Linter::new(&generated).check(source, sofi::__private::Syntax::Maud).len()
+        sofi::lint::Linter::new(&generated).check(source, sofi::lint::Syntax::Maud).len()
     }
 
     /// One class of the superclass chain.

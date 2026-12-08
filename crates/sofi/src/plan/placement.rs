@@ -16,7 +16,7 @@ use sofi_types::{
     element::TagName,
     paths::{normal, overlap},
     reconcile::{
-        DiskEntry, FeatureConflict, FeatureTable, ModuleGating, OwnedScope, ReconcileConflict,
+        DiskEntry, FeatureConflict, FeatureTable, ManagedOutput, ModuleGating, ReconcileConflict,
         ReconcileInput, ReconcilePlan,
     },
 };
@@ -54,6 +54,49 @@ use crate::{
 #[must_use]
 pub struct Codegen {
     placements: Vec<Placement>,
+}
+
+/// A validated relative placement path under an output root with only
+/// normal UTF-8 components and at least one component.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlacementPath(PathBuf);
+
+impl PlacementPath {
+    fn parse(raw: &Path) -> Result<Self, PlacementProblem> {
+        parse_placement_path(raw)
+    }
+
+    fn as_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn slashed(&self) -> String {
+        self.0
+            .components()
+            .filter_map(|component| component.as_os_str().to_str())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+}
+
+fn parse_placement_path(raw: &Path) -> Result<PlacementPath, PlacementProblem> {
+    let normal_path = normal(raw);
+    if let Some(problem) = normal_path.components().find_map(component_problem) {
+        return Err(problem);
+    }
+    if normal_path.components().all(|component| component == Component::CurDir) {
+        return Err(PlacementProblem::Empty);
+    }
+    Ok(PlacementPath(normal_path))
+}
+
+fn component_problem(component: Component<'_>) -> Option<PlacementProblem> {
+    match component {
+        Component::RootDir | Component::Prefix(_) => Some(PlacementProblem::Absolute),
+        Component::ParentDir => Some(PlacementProblem::Parent),
+        Component::Normal(name) => name.to_str().is_none().then_some(PlacementProblem::NotUtf8),
+        Component::CurDir => None,
+    }
 }
 
 /// One description at one relative path.
@@ -254,19 +297,25 @@ impl Codegen {
     /// `link` says how `mod.rs` reaches the files of a module directory, given
     /// the directory.
     pub(crate) fn generate_placements(&self, link: fn(&str) -> Link<'_>) -> PlacementResults {
+        let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
+            .placements
+            .iter()
+            .map(|placement| (placement, PlacementPath::parse(&placement.path)))
+            .collect();
+        let placement_errors = placement_errors(&checked);
+        let results = checked
+            .into_iter()
+            .filter_map(|(placement, path)| Some((placement, path.ok()?)))
+            .map(|(placement, path)| placement.place_named(&path, link))
+            .collect();
         PlacementResults {
             manifests: self
                 .placements
                 .iter()
                 .map(|placement| placement.elements.manifest_path().to_path_buf())
                 .collect(),
-            placement_errors: placement_errors(&self.placements),
-            results: self
-                .placements
-                .iter()
-                .filter(|placement| path_problem(&placement.path).is_none())
-                .map(|placement| placement.place_named(link))
-                .collect(),
+            placement_errors,
+            results,
         }
     }
 }
@@ -374,7 +423,7 @@ impl WritePlan {
         root: &Path,
         placements: Vec<GeneratedPlacement>,
         output: CodegenOutput,
-        scopes: Vec<OwnedScope>,
+        scopes: Vec<ManagedOutput>,
     ) -> Result<Self, Errors> {
         let dirs = placements.iter().filter_map(|placement| placement.dir(Path::new("")));
         let disk = write::target_disk_entries(root, dirs, output.files.keys().cloned())?;
@@ -391,7 +440,7 @@ impl WritePlan {
 
     /// The module directory of a placement, under the root.
     pub(crate) fn dir_of(&self, placement: &GeneratedPlacement) -> PathBuf {
-        self.root.join(&placement.path)
+        self.root.join(placement.path.as_path())
     }
 
     /// Writes the files that differ and removes the stale ones.
@@ -426,10 +475,10 @@ fn reconcile_error(root: &Path, conflict: ReconcileConflict) -> Error {
     }
 }
 
-fn scope_path(scope: OwnedScope) -> PathBuf {
+fn scope_path(scope: ManagedOutput) -> PathBuf {
     match scope {
-        OwnedScope::SingleFile(path) => path,
-        OwnedScope::ModuleDir { dir, .. } => dir,
+        ManagedOutput::SingleFile(path) => path,
+        ManagedOutput::ModuleDir { dir, .. } => dir,
     }
 }
 
@@ -452,7 +501,7 @@ fn merge_one_feature_table(
             );
             let new_errs = conflicts
                 .into_iter()
-                .map(|conflict| feature_conflict_error(&placement.path, conflict));
+                .map(|conflict| feature_conflict_error(placement.path.as_path(), conflict));
             (next, errs.into_iter().chain(new_errs).collect())
         }
     }
@@ -462,7 +511,7 @@ fn merge_one_feature_table(
 /// rejecting overlapping Cargo feature keys across placements.
 fn build_output(
     placements: &[GeneratedPlacement],
-) -> (CodegenOutput, Vec<OwnedScope>, Result<(), Errors>) {
+) -> (CodegenOutput, Vec<ManagedOutput>, Result<(), Errors>) {
     let (features, feature_errors) =
         placements.iter().fold((FeatureTable::new(), Vec::new()), merge_one_feature_table);
     let scopes = placements.iter().map(GeneratedPlacement::scope).collect();
@@ -495,7 +544,7 @@ fn build_output(
 /// output root.
 pub(crate) struct GeneratedPlacement {
     manifest: PathBuf,
-    path: PathBuf,
+    path: PlacementPath,
     files: Files,
     generated: GeneratedModule,
 }
@@ -510,18 +559,26 @@ enum Files {
 
 impl Placement {
     /// [`place`](Self::place), each error naming the manifest.
-    fn place_named(&self, link: fn(&str) -> Link<'_>) -> Result<GeneratedPlacement, Errors> {
+    fn place_named(
+        &self,
+        path: &PlacementPath,
+        link: fn(&str) -> Link<'_>,
+    ) -> Result<GeneratedPlacement, Errors> {
         let manifest = self.elements.manifest_path();
-        self.place(link).map_err(|errors| errors.map(|error| in_manifest(error, manifest)))
+        self.place(path, link).map_err(|errors| errors.map(|error| in_manifest(error, manifest)))
     }
 
-    fn place(&self, link: fn(&str) -> Link<'_>) -> Result<GeneratedPlacement, Errors> {
-        let dir = slashed(&self.path);
+    fn place(
+        &self,
+        path: &PlacementPath,
+        link: fn(&str) -> Link<'_>,
+    ) -> Result<GeneratedPlacement, Errors> {
+        let dir = path.slashed();
         let (files, generated) =
-            self.elements.produce_placed(&self.path, self.layout, link(&dir))?;
+            self.elements.produce_placed(path.as_path(), self.layout, link(&dir))?;
         Ok(GeneratedPlacement {
             manifest: self.elements.manifest_path().to_path_buf(),
-            path: self.path.clone(),
+            path: path.clone(),
             files,
             generated,
         })
@@ -542,7 +599,7 @@ impl GeneratedPlacement {
     pub(crate) fn dir(&self, root: &Path) -> Option<PathBuf> {
         match self.files {
             Files::One(_) => None,
-            Files::Modules { .. } => Some(root.join(&self.path)),
+            Files::Modules { .. } => Some(root.join(self.path.as_path())),
         }
     }
 
@@ -587,12 +644,12 @@ impl GeneratedPlacement {
         }
     }
 
-    /// The ownership scope of this placement under the output root.
-    fn scope(&self) -> OwnedScope {
+    /// The managed output of this placement under the output root.
+    fn scope(&self) -> ManagedOutput {
         match &self.files {
-            Files::One(_) => OwnedScope::SingleFile(self.path.clone()),
-            Files::Modules { features, .. } => OwnedScope::ModuleDir {
-                dir: self.path.clone(),
+            Files::One(_) => ManagedOutput::SingleFile(self.path.as_path().to_path_buf()),
+            Files::Modules { features, .. } => ManagedOutput::ModuleDir {
+                dir: self.path.as_path().to_path_buf(),
                 gating: features
                     .as_ref()
                     .map(|_| ModuleGating::Features)
@@ -615,67 +672,28 @@ impl GeneratedPlacement {
 
 /// Every bad path of the placements, and every placement that overlaps an
 /// earlier one.
-fn placement_errors(placements: &[Placement]) -> Vec<Error> {
-    let checked: Vec<PlacementPath<'_>> = placements
+fn placement_errors(
+    checked: &[(&Placement, Result<PlacementPath, PlacementProblem>)],
+) -> Vec<Error> {
+    checked
         .iter()
-        .map(|placement| PlacementPath {
-            path: &placement.path,
-            problem: path_problem(&placement.path),
+        .enumerate()
+        .flat_map(|(at, (placement, parsed))| match parsed {
+            Err(problem) => {
+                vec![Error::Placement { path: placement.path.clone(), problem: problem.clone() }]
+            }
+            Ok(path) => checked
+                .iter()
+                .take(at)
+                .filter_map(|(_, other)| other.as_ref().ok())
+                .filter(|other| overlap(path.as_path(), other.as_path()))
+                .map(|other| Error::Placement {
+                    path: path.as_path().to_path_buf(),
+                    problem: PlacementProblem::Overlaps(other.as_path().to_path_buf()),
+                })
+                .collect(),
         })
-        .collect();
-    checked.iter().enumerate().flat_map(|(at, one)| errors_of(one, &checked, at)).collect()
-}
-
-/// A placement's normal path and its problem.
-struct PlacementPath<'a> {
-    path: &'a Path,
-    problem: Option<PlacementProblem>,
-}
-
-/// The errors of the placement `checked` lists at `at`: its bad path, and
-/// every earlier placement it overlaps.
-fn errors_of(one: &PlacementPath<'_>, checked: &[PlacementPath<'_>], at: usize) -> Vec<Error> {
-    let own = one
-        .problem
-        .iter()
-        .map(|problem| Error::Placement { path: one.path.to_path_buf(), problem: problem.clone() });
-    let overlaps = checked
-        .iter()
-        .take(at)
-        .filter(|other| {
-            one.problem.is_none() && other.problem.is_none() && overlap(one.path, other.path)
-        })
-        .map(|other| Error::Placement {
-            path: one.path.to_path_buf(),
-            problem: PlacementProblem::Overlaps(other.path.to_path_buf()),
-        });
-    own.chain(overlaps).collect()
-}
-
-/// What keeps `path` from being relative to an output root with only normal
-/// components.
-fn path_problem(path: &Path) -> Option<PlacementProblem> {
-    path.components()
-        .find_map(|component| match component {
-            Component::RootDir | Component::Prefix(_) => Some(PlacementProblem::Absolute),
-            Component::ParentDir => Some(PlacementProblem::Parent),
-            Component::Normal(name) => name.to_str().is_none().then_some(PlacementProblem::NotUtf8),
-            Component::CurDir => None,
-        })
-        .or_else(|| {
-            path.components()
-                .all(|component| component == Component::CurDir)
-                .then_some(PlacementProblem::Empty)
-        })
-}
-
-/// The components of `path` joined by `/`.
-fn slashed(path: &Path) -> String {
-    path.components()
-        // A non-UTF-8 component was already rejected by `path_problem`.
-        .filter_map(|component| component.as_os_str().to_str())
-        .collect::<Vec<_>>()
-        .join("/")
+        .collect()
 }
 
 /// The module of a [`GeneratedModule`] and what placing it needs.
@@ -785,6 +803,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "test writes temporary manifest fixtures")]
     fn conflicting_feature_tables_fail_instead_of_overwriting() {
         let tmp = tempfile::tempdir().unwrap();
         let m1 = tmp.path().join("m1.json");
@@ -828,7 +847,7 @@ mod tests {
         let module = Elements::<crate::Html>::new(BUTTON).generate().unwrap();
         GeneratedPlacement {
             manifest: PathBuf::from(manifest),
-            path: PathBuf::from(path),
+            path: PlacementPath(PathBuf::from(path)),
             files: Files::One(String::new()),
             generated: GeneratedModule { diagnostics, ..module },
         }

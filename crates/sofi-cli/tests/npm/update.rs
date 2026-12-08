@@ -244,27 +244,6 @@ mod tests {
         assert!(!stdout.contains("->"), "{stdout}");
     }
 
-    #[test]
-    fn updating_one_name_leaves_the_other_pins_alone() {
-        // given the kit and the icons both pinned one version behind their ranges
-        let registry = MiniRegistry::start(None).unwrap();
-        let added = added(&registry, &["@acme/ui-kit@~1.0.0", "@acme/icons@~1.0.0"]);
-        let dir = added.project.path();
-        loosen_ranges(dir).unwrap();
-
-        // when only the icons are updated
-        let updated = update(dir, &["@acme/icons"]).unwrap();
-
-        // then the icons move to 1.2.0 and the kit stays at 1.0.0
-        assert!(updated.status.success(), "{}", stderr(&updated));
-        let at = |pointer: &str| value(dir, pointer);
-        assert_eq!(at("/pins/@acme~1icons/version").unwrap().as_deref(), Some("1.2.0"));
-        assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.0.0"));
-        let stdout = stdout(&updated);
-        assert!(stdout.contains("~ @acme/icons 1.0.0 -> 1.2.0"), "{stdout}");
-        assert!(!stdout.contains("ui-kit"), "{stdout}");
-    }
-
     #[rstest]
     #[case::one_name_leaves_the_others(
         &["@acme/ui-kit@~1.0.0", "@acme/icons@~1.0.0"],

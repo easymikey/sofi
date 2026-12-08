@@ -141,7 +141,7 @@ mod tests {
         cli::{pending_requests, round_error, round_report, run},
         elements::MarkupFinding,
         event::Verbosity,
-        exchange::{Request, Responses, Wavefront},
+        exchange::{Request, Requests, Responses},
         file::File,
     };
     use alloc::collections::BTreeMap;
@@ -198,14 +198,14 @@ mod tests {
         let first = run(lint(Format::Text), &Responses::default(), Verbosity::Normal);
         assert_eq!(
             pending_requests(first),
-            Some((Wavefront::from([Request::Read("page.html".into())]), 0))
+            Some((Requests::from([Request::Read("page.html".into())]), 0))
         );
 
         let unchecked = Responses { lint: BTreeMap::new(), ..responses(page())? };
         let round = run(lint(Format::Text), &unchecked, Verbosity::Normal);
         assert_eq!(
             pending_requests(round),
-            Some((Wavefront::from([Request::Lint(page_lint_request())]), 0))
+            Some((Requests::from([Request::Lint(page_lint_request())]), 0))
         );
         Ok(())
     }

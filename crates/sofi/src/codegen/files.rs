@@ -719,7 +719,7 @@ mod tests {
 
     use super::{Gating, Link, ModuleLayout, closure, partition_items, split_with};
     use crate::{
-        backend::{ComponentMemberRole, ComponentModulePlan, ComponentSupport},
+        backend::{ComponentMemberRole, ComponentModulePlan, RuntimeHelper},
         codegen::{Bodies, ModuleSource},
         model::{Element, Module, ModuleSpecifier, Style},
     };
@@ -822,12 +822,12 @@ mod tests {
                     }
                 },
                 vec![
-                    BTreeSet::from([ComponentSupport::ParentImport, ComponentSupport::MountedRef]),
-                    BTreeSet::from([ComponentSupport::ParentImport]),
+                    BTreeSet::from([RuntimeHelper::ParentImport, RuntimeHelper::MountedRef]),
+                    BTreeSet::from([RuntimeHelper::ParentImport]),
                 ],
                 vec![
-                    ComponentMemberRole::Support(ComponentSupport::ParentImport),
-                    ComponentMemberRole::Support(ComponentSupport::MountedRef),
+                    ComponentMemberRole::Support(RuntimeHelper::ParentImport),
+                    ComponentMemberRole::Support(RuntimeHelper::MountedRef),
                     ComponentMemberRole::Component(0),
                     ComponentMemberRole::Component(1),
                 ],
@@ -844,11 +844,11 @@ mod tests {
                     }
                 },
                 vec![
-                    BTreeSet::from([ComponentSupport::ParentImport]),
-                    BTreeSet::from([ComponentSupport::ParentImport]),
+                    BTreeSet::from([RuntimeHelper::ParentImport]),
+                    BTreeSet::from([RuntimeHelper::ParentImport]),
                 ],
                 vec![
-                    ComponentMemberRole::Support(ComponentSupport::ParentImport),
+                    ComponentMemberRole::Support(RuntimeHelper::ParentImport),
                     ComponentMemberRole::Component(0),
                     ComponentMemberRole::Component(1),
                 ],

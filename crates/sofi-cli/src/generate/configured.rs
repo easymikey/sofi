@@ -4,12 +4,12 @@ use std::{path::Path, sync::Arc};
 
 use sofi::Cache;
 use sofi_core::{
-    config::together,
     exchange::{CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
+    validated::{NonEmptyVec, collect_validated},
 };
 
 use super::{
-    changes, check_custom_data_outputs, custom_data_files,
+    VerifiedOutputs, changes, check_custom_data_outputs, custom_data_files,
     job::{Job, JobInputs},
     overlaps, read_module_name, report,
 };
@@ -27,13 +27,14 @@ pub(crate) fn plan(
         Err(problems) => Err(error_lines(problems)),
         Ok(named) => match overlaps(&request.config, &named) {
             overlapping if overlapping.is_empty() => {
-                check_custom_data_outputs(
+                let verified = check_custom_data_outputs(
                     named.iter().map(|(name, job)| (name.as_str(), job)),
                     request.custom_data.html.as_deref(),
                     request.custom_data.css.as_deref(),
+                    true,
                 )
-                .map_err(error_lines)?;
-                Ok(plan_outputs(&named, &request.custom_data))
+                .map_err(|problems| error_lines(problems.into_vec()))?;
+                Ok(plan_outputs(&named, &verified))
             }
             overlapping => Err(error_lines(overlapping)),
         },
@@ -41,10 +42,8 @@ pub(crate) fn plan(
 }
 
 /// Plans custom data files once all Rust outputs have been planned.
-pub(crate) fn plan_outputs(
-    named: &[(String, Job)],
-    custom_data: &CustomDataOutputs,
-) -> CodegenResponse {
+pub(crate) fn plan_outputs(named: &[(String, Job)], verified: &VerifiedOutputs) -> CodegenResponse {
+    let custom_data: &CustomDataOutputs = &verified.custom_data;
     let jobs: Vec<Job> = named.iter().map(|(_, job)| job.clone()).collect();
     let planned: Vec<_> = jobs.iter().map(|job| changes::plan(job).map_err(Arc::new)).collect();
     let custom_data_files = if planned.iter().any(Result::is_err) {
@@ -61,18 +60,24 @@ pub(crate) fn jobs(
     request: &CodegenRequest,
     cache: Option<&Cache>,
 ) -> Result<Vec<(String, Job)>, Vec<JobError>> {
-    together(request.jobs.iter().map(|entry| {
+    collect_validated(request.jobs.iter().map(|entry| {
         prepare_job(entry)
             .map(|job| (entry.name.clone(), job.cache(cache.cloned())))
             .map_err(|problems| entry_errors(&request.config, &entry.name, problems))
     }))
+    .map_err(NonEmptyVec::into_vec)
 }
 
 /// Builds a job from the manifest named by the library’s `customElements` field.
-fn prepare_job(entry: &GenerationJob) -> Result<Job, Vec<JobError>> {
-    let manifest = sofi::__private::package_file(&entry.dir, &entry.custom_elements)
-        .ok_or_else(|| JobError::NoCustomElements { path: entry.dir.join("package.json") })
-        .map_err(|problem| vec![problem])?;
+fn prepare_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<JobError>> {
+    let manifest = entry
+        .custom_elements
+        .parse::<sofi::PackagePath>()
+        .ok()
+        .map(|target| target.join_under(&entry.dir))
+        .ok_or_else(|| {
+            NonEmptyVec::from(JobError::NoCustomElements { path: entry.dir.join("package.json") })
+        })?;
     Job::prepare(
         JobInputs {
             manifests: vec![manifest],
@@ -81,19 +86,24 @@ fn prepare_job(entry: &GenerationJob) -> Result<Job, Vec<JobError>> {
         },
         read_module_name,
     )
+    .map_err(|problems| {
+        NonEmptyVec::from_iter_non_empty(problems)
+            .unwrap_or_else(|| NonEmptyVec::from(JobError::MissingOutput))
+    })
 }
 
 /// `problems` of the dependency `name` of the config file `config`, as problems
 /// of the project.
-fn entry_errors(config: &Path, name: &str, problems: Vec<JobError>) -> Vec<JobError> {
-    problems
-        .into_iter()
-        .map(|problem| JobError::Entry {
-            path: config.to_path_buf(),
-            name: name.to_owned(),
-            problem: Nested(Box::new(problem)),
-        })
-        .collect()
+fn entry_errors(
+    config: &Path,
+    name: &str,
+    problems: NonEmptyVec<JobError>,
+) -> NonEmptyVec<JobError> {
+    problems.map(|problem| JobError::Entry {
+        path: config.to_path_buf(),
+        name: name.to_owned(),
+        problem: Nested(Box::new(problem)),
+    })
 }
 
 #[cfg(test)]

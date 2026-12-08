@@ -1,8 +1,14 @@
 //! The side of the dependency commands that touches the world: files, the
 //! environment, the network and the cache directory. It performs the requests
 //! the core's plans make.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shell is the IO adapter for filesystem, cache, and CLI requests"
+)]
 
 use std::{
+    borrow::Cow,
+    collections::BTreeMap,
     io::{self, ErrorKind, Read},
     path::{Component, Path, PathBuf},
     time::Duration,
@@ -18,18 +24,54 @@ use sofi_core::{
     exchange::{InCache, Registry},
     fetch::{self, RegistryError},
     file::{Cause, Error as FileError, File},
+    integrity::{Algorithm, Integrity},
     npmrc::interpolate,
+    package_json::PackageJson,
+    package_name::{PackageId, PackageName},
     registry::Packument,
+    registry_url::TarballUrl,
     report::Expected,
     secret::Text,
 };
 
-use sofi_core::{
-    integrity::{Algorithm, Integrity},
-    package_json::PackageJson,
-    package_name::{PackageId, PackageName},
-    registry_url::TarballUrl,
-};
+/// Packument responses keyed by `(package, registry)` shared across a resolution/fetch run.
+pub(crate) type PackumentCache = BTreeMap<(PackageName, Registry), Result<String, RegistryError>>;
+
+/// Keep-alive HTTP connection pools for verified TLS and per-registry strict-ssl opt-outs.
+pub(crate) struct HttpPool {
+    verified: ureq::Agent,
+    unverified: ureq::Agent,
+}
+
+impl HttpPool {
+    /// Builds keep-alive HTTP agents with verified platform roots and a no-redirect strict-ssl bypass.
+    pub(crate) fn new() -> Self {
+        Self { verified: build_agent(false), unverified: build_agent(true) }
+    }
+
+    fn agent_for(&self, url: &str, registry: &Registry) -> &ureq::Agent {
+        select_agent(self, url, registry)
+    }
+}
+
+fn select_agent<'a>(pool: &'a HttpPool, url: &str, registry: &Registry) -> &'a ureq::Agent {
+    let exempt =
+        url.parse::<ureq::http::Uri>().is_ok_and(|uri| allows_unverified_https(&uri, registry));
+    if exempt { &pool.unverified } else { &pool.verified }
+}
+
+fn build_agent(skip_cert_verification: bool) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .disable_verification(skip_cert_verification)
+        .build();
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .save_redirect_history(true)
+        .tls_config(tls);
+    let config = if skip_cert_verification { config.max_redirects(0) } else { config };
+    ureq::Agent::new_with_config(config.build())
+}
 
 /// The largest tarball taken from the registry, so one response cannot fill memory.
 const MAX_TARBALL: u64 = 256 * 1024 * 1024;
@@ -55,7 +97,7 @@ pub(crate) fn compare_manifests(
     let old = generate_selection(cache, &comparison.before, &comparison.selection)?;
     let new = generate_selection(cache, &comparison.after, &comparison.selection)?;
     let kept = old.as_ref().or(new.as_ref()).map(|_| Kept::Elements).unwrap_or(Kept::Nothing);
-    let changes = sofi::__private::diff(old.as_ref(), new.as_ref());
+    let changes = sofi::diff::diff(old.as_ref(), new.as_ref());
     Ok(ManifestDiff { after: comparison.after.clone(), changes, kept })
 }
 
@@ -83,8 +125,8 @@ fn resolve_manifest<'c>(
     })?;
     let path = serde_json::from_str::<PackageJson>(&text)
         .ok()
-        .and_then(|package| package.custom_elements)
-        .and_then(|field| sofi::__private::package_file(&library, &field))
+        .and_then(|package| package.custom_elements_target())
+        .map(|target| target.join_under(&library))
         .ok_or_else(|| elements::Error::NoElements { manifest: manifest.clone() })?;
     Ok((path, Some(cache)))
 }
@@ -148,7 +190,7 @@ pub(crate) fn lint_markup(request: &LintRequest) -> Result<Vec<FileFinding>, ele
         .fold(elements, sofi::Elements::types)
         .generate()
         .map_err(|errors| manifest_error(&Manifest::File(request.manifest.clone()), errors))?;
-    let linter = sofi::__private::Linter::new(&generated);
+    let linter = sofi::lint::Linter::new(&generated);
     Ok(request
         .sources
         .iter()
@@ -172,12 +214,15 @@ pub(crate) fn in_cache(cache: Option<&Cache>, integrity: &Integrity) -> InCache 
 }
 
 /// `package` in `cache`, unless it is there under its digest; what it is, by
-/// the `customElements` of its package.json.
+/// the `customElements` of its package.json. Reuses already-fetched packuments when present.
 pub(crate) fn fetch(
+    http: &HttpPool,
     cache: Option<&Cache>,
     package: &fetch::Package,
+    packuments: &PackumentCache,
 ) -> Result<fetch::FetchOutcome, fetch::Error> {
-    let (dir, status) = cache_package(cache.ok_or(fetch::Error::NoCache)?, package)?;
+    let (dir, status) =
+        cache_package(http, cache.ok_or(fetch::Error::NoCache)?, package, packuments)?;
     let manifest_path = std::fs::read_to_string(dir.path().join("package.json"))
         .ok()
         .and_then(|json| serde_json::from_str::<PackageJson>(&json).ok())
@@ -208,11 +253,30 @@ fn unpack_error(package: &fetch::Package, path: &Path, error: &io::Error) -> fet
     }
 }
 
-/// Where the tarball of `package` is served: the registry says.
-fn resolve_tarball_url(package: &fetch::Package) -> Result<TarballUrl, fetch::Error> {
+/// Looks up already-downloaded packument text or fetches it over `http`.
+fn cached_or_fetched_packument<'a>(
+    http: &HttpPool,
+    package: &fetch::Package,
+    packuments: &'a PackumentCache,
+) -> Result<Cow<'a, str>, fetch::Error> {
+    let key = (package.id.name.clone(), package.registry.clone());
+    match packuments.get(&key) {
+        Some(Ok(text)) => Ok(Cow::Borrowed(text)),
+        Some(Err(err)) => Err(download_error(package, err.clone())),
+        None => packument_text(http, &package.id.name, &package.registry)
+            .map(Cow::Owned)
+            .map_err(|err| download_error(package, err)),
+    }
+}
+
+/// Where the tarball of `package` is served: the cached packument or the registry says.
+fn resolve_tarball_url(
+    http: &HttpPool,
+    package: &fetch::Package,
+    packuments: &PackumentCache,
+) -> Result<TarballUrl, fetch::Error> {
     let registry = &package.registry.url;
-    let text = packument_text(&package.id.name, &package.registry)
-        .map_err(|e| download_error(package, e))?;
+    let text = cached_or_fetched_packument(http, package, packuments)?;
     let packument: Packument = text.parse().map_err(|_| {
         download_error(
             package,
@@ -236,8 +300,10 @@ fn resolve_tarball_url(package: &fetch::Package) -> Result<TarballUrl, fetch::Er
 /// `package` in `cache` and its directory: left alone when it is there under
 /// its digest, else downloaded, which only a tarball with that digest is.
 fn cache_package(
+    http: &HttpPool,
     cache: &Cache,
     package: &fetch::Package,
+    packuments: &PackumentCache,
 ) -> Result<(PackageDir, fetch::FetchStatus), fetch::Error> {
     let integrity = &package.integrity;
     // The digest is known, so a cached package needs no registry.
@@ -245,12 +311,13 @@ fn cache_package(
     if dir.exists() {
         return Ok((dir, fetch::FetchStatus::Cached));
     }
-    let tarball = resolve_tarball_url(package)?;
-    let bytes = download_tarball(package, &tarball).map_err(|e| download_error(package, e))?;
+    let tarball = resolve_tarball_url(http, package, packuments)?;
+    let bytes =
+        download_tarball(http, package, &tarball).map_err(|e| download_error(package, e))?;
     matches_integrity(&bytes, integrity)
         .then_some(())
         .ok_or_else(|| download_error(package, RegistryError::Mismatch))?;
-    sofi::__private::store_package(&dir, |into| unpack(&bytes, into, MAX_UNPACKED, MAX_ENTRIES))
+    dir.store(|into| unpack(&bytes, into, MAX_UNPACKED, MAX_ENTRIES))
         .map_err(|error| unpack_error(package, dir.path(), &error))?;
     Ok((dir, fetch::FetchStatus::Downloaded))
 }
@@ -264,8 +331,7 @@ fn no_answer(name: &PackageName, registry: &Registry, kind: ErrorKind) -> Regist
     }
 }
 
-/// Add the token and request timeout. A TLS exception applies only within the
-/// configured registry URL, and an unverified request cannot follow redirects.
+/// Add the token, scheme rule, and request timeout while preserving `HttpPool` connection sharing.
 fn registry_request<B>(
     request: ureq::RequestBuilder<B>,
     registry: &Registry,
@@ -273,24 +339,15 @@ fn registry_request<B>(
 ) -> ureq::RequestBuilder<B> {
     let uri = request.uri_ref();
     let https_only = uri.and_then(ureq::http::Uri::scheme_str) == Some("https");
-    let skip_cert_verification = uri.is_some_and(|uri| allows_unverified_https(uri, registry));
     let request = match uri.and_then(|uri| registry.tokens.for_url(&uri.to_string())) {
         Some(token) => request.header("Authorization", token.expose()),
         None => request,
     };
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .disable_verification(skip_cert_verification)
-        .build();
-    let config = request
+    request
         .config()
-        .http_status_as_error(false)
-        .save_redirect_history(true)
         .https_only(https_only)
-        .tls_config(tls)
-        .timeout_global(Some(Duration::from_secs(timeout_seconds)));
-    let config = if skip_cert_verification { config.max_redirects(0) } else { config };
-    config.build()
+        .timeout_global(Some(Duration::from_secs(timeout_seconds)))
+        .build()
 }
 
 /// Checks the concrete request before allowing a registry's TLS exception.
@@ -361,12 +418,14 @@ fn response_body(
 /// is the longest prefix of its URL, so no host without a key sees a token.
 /// A redirect goes without the token: ureq drops `Authorization` when it follows one.
 fn download_tarball(
+    http: &HttpPool,
     package: &fetch::Package,
     tarball: &TarballUrl,
 ) -> Result<Vec<u8>, RegistryError> {
     let (name, registry) = (&package.id.name, &package.registry);
+    let request = http.agent_for(tarball.as_str(), registry).get(tarball.as_str());
     response_body(
-        registry_request(ureq::get(tarball.as_str()), registry, 300).call(),
+        registry_request(request, registry, 300).call(),
         name,
         registry,
         no_answer(name, registry, ErrorKind::NotFound),
@@ -647,11 +706,13 @@ pub(crate) fn npmrc_beside(dir: &Path) -> Result<Text, FileError> {
 
 /// The packument of `name` as the registry sends it.
 pub(crate) fn packument_text(
+    http: &HttpPool,
     name: &PackageName,
     registry: &Registry,
 ) -> Result<String, RegistryError> {
+    let url = registry.url.packument_url(name);
     let request =
-        ureq::get(registry.url.packument_url(name).as_str()).header("Accept", PACKUMENT_ACCEPT);
+        http.agent_for(url.as_str(), registry).get(url.as_str()).header("Accept", PACKUMENT_ACCEPT);
     let missing = RegistryError::NotFound { name: name.clone(), registry: registry.url.clone() };
     response_body(registry_request(request, registry, 60).call(), name, registry, missing)?
         .with_config()
@@ -662,13 +723,15 @@ pub(crate) fn packument_text(
 
 /// Fetches the npm bulk advisories for one release.
 pub(crate) fn advisories(
+    http: &HttpPool,
     id: &PackageId,
     registry: &Registry,
 ) -> Result<Vec<AdvisoryRecord>, RegistryError> {
     let PackageId { name, version } = id;
     let request_body = serde_json::json!({ name.as_str(): [version.to_string()] }).to_string();
     let url = format!("{}/-/npm/v1/security/advisories/bulk", registry.url.as_str());
-    let request = ureq::post(&url).header("Content-Type", "application/json");
+    let request =
+        http.agent_for(&url, registry).post(&url).header("Content-Type", "application/json");
     let sent = registry_request(request, registry, 60).send(request_body.as_str());
     response_body(sent, name, registry, no_answer(name, registry, ErrorKind::NotFound))?
         .with_config()
@@ -779,7 +842,7 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
 }
 
 #[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "the tests check what the shell wrote on disk")]
+#[expect(clippy::disallowed_types, reason = "mock HTTP server tests bind a localhost TcpListener")]
 mod tests {
     use std::{
         io::{BufRead, BufReader},
@@ -1123,8 +1186,7 @@ strict-ssl = false"#,
         let tmp = tempfile::tempdir().unwrap();
         let integrity = TINY_INTEGRITY.parse::<Integrity>().unwrap();
         let tiny = Cache::new(tmp.path()).package(&integrity);
-        sofi::__private::store_package(&tiny, |into| unpack(TINY, into, MAX_UNPACKED, MAX_ENTRIES))
-            .unwrap();
+        tiny.store(|into| unpack(TINY, into, MAX_UNPACKED, MAX_ENTRIES)).unwrap();
         let dir = tiny.path();
         assert_eq!(
             std::fs::read_to_string(dir.join("index.d.ts")).unwrap(),
@@ -1338,13 +1400,35 @@ strict-ssl = false"#,
     }
 
     #[test]
+    fn resolve_tarball_url_reuses_packument_without_network() {
+        let package = tiny("registry=http://127.0.0.1:1/");
+        let expected = TarballUrl::try_from("https://packages.example/tiny-1.0.0.tgz").unwrap();
+        let packument_json = serde_json::json!({
+            "versions": {
+                "1.0.0": {
+                    "dist": {
+                        "tarball": expected.as_str(),
+                        "integrity": TINY_INTEGRITY
+                    }
+                }
+            }
+        })
+        .to_string();
+        let packuments = PackumentCache::from([(
+            (package.id.name.clone(), package.registry.clone()),
+            Ok(packument_json),
+        )]);
+        assert_eq!(resolve_tarball_url(&HttpPool::new(), &package, &packuments), Ok(expected));
+    }
+
+    #[test]
     fn an_advisory_uses_the_token_for_its_request_path() {
         let response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
         let (port, head) = serve_once(response.to_owned()).unwrap();
         let package = tiny(&format!(
             "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/api/:_authToken=metadata\n//127.0.0.1:{port}/api/-/npm/v1/security/:_authToken=audit\n"
         ));
-        advisories(&package.id, &package.registry).unwrap();
+        advisories(&HttpPool::new(), &package.id, &package.registry).unwrap();
         let request = head.recv().unwrap();
         assert!(request.contains("authorization: bearer audit"));
         assert!(!request.contains("bearer metadata"));
@@ -1362,7 +1446,7 @@ strict-ssl = false"#,
                 .unwrap();
 
         // when the tarball is downloaded
-        let bytes = download_tarball(&package, &url).unwrap();
+        let bytes = download_tarball(&HttpPool::new(), &package, &url).unwrap();
 
         // then the server got the project token
         assert_eq!(bytes, b"ok");
@@ -1386,7 +1470,7 @@ strict-ssl = false"#,
         let origin =
             if redirected { format!("http://127.0.0.1:{registry}/tiny.tgz") } else { target };
         let url = TarballUrl::try_from(origin.as_str()).unwrap();
-        let error = download_tarball(&package, &url).unwrap_err();
+        let error = download_tarball(&HttpPool::new(), &package, &url).unwrap_err();
         assert_eq!(error.to_string(), format!("127.0.0.1:{download} returned HTTP 403 for tiny"));
         assert!(matches!(error, RegistryError::Unauthorized { help, .. } if help.contains(advice)));
         assert_eq!(seen.recv().unwrap().contains("authorization: bearer secret"), !redirected);
@@ -1405,7 +1489,7 @@ strict-ssl = false"#,
             TarballUrl::try_from(format!("http://127.0.0.1:{own}/tiny.tgz").as_str()).unwrap();
 
         // when the tarball is downloaded
-        let bytes = download_tarball(&package, &url).unwrap();
+        let bytes = download_tarball(&HttpPool::new(), &package, &url).unwrap();
 
         // then the registry got the token and the other server did not
         assert_eq!(bytes, b"ok");
@@ -1448,7 +1532,7 @@ strict-ssl = false"#,
 
         // when they are unpacked into it
         let unpacks = |into: &Path| unpack(b"not a tarball", into, MAX_UNPACKED, MAX_ENTRIES);
-        let error = sofi::__private::store_package(&dir, unpacks).unwrap_err();
+        let error = dir.store(unpacks).unwrap_err();
 
         // then the failure is the archive's, not the cache's
         assert!(matches!(

@@ -67,9 +67,9 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub use crate::{Codegen, Errors};
 use crate::{
     backend::{
-        Access, Attribute, AttributeFormat, BackendOutput, Bodies, Children, ComponentModuleIr,
-        ComponentOutput, ComponentSupport, Element, ElementCode, Generator, Helper, Interop,
-        ModuleCode, Names, RenderedComponents, Scripts, Setters, can_emit_markup_tag,
+        Access, Attribute, AttributeFormat, BackendOutput, Bodies, Children, ComponentModule,
+        ComponentOutput, Element, ElementCode, Generator, Helper, Interop, ModuleCode, Names,
+        RenderedComponents, RuntimeHelper, Scripts, Setters, can_emit_markup_tag,
         doc_attributes as docs, field_base, field_ident, indent_lines, json_value_expression,
         markup_children, markup_expr, property_type_of, slot_base,
     },
@@ -144,22 +144,23 @@ fn components_module(module: &ModuleCode<'_>) -> BackendOutput {
     let rendered = module.components(|_| true, component);
     let has = |kind| rendered.has_support(kind);
     let prelude = RenderedComponents::prelude_members(Dioxus::COMPONENT_PRELUDE);
-    let parent_import = has(ComponentSupport::ParentImport).then(|| {
-        RenderedComponents::support_member(ComponentSupport::ParentImport, quote! { use super::*; })
+    let parent_import = has(RuntimeHelper::ParentImport).then(|| {
+        RenderedComponents::support_member(RuntimeHelper::ParentImport, quote! { use super::*; })
     });
     let listener_items =
-        has(ComponentSupport::EventListeners).then(listeners).into_iter().flatten().map(|tokens| {
-            RenderedComponents::support_member(ComponentSupport::EventListeners, tokens)
+        has(RuntimeHelper::EventListeners).then(listeners).into_iter().flatten().map(|tokens| {
+            RenderedComponents::support_member(RuntimeHelper::EventListeners, tokens)
         });
     let sync_items =
-        has(ComponentSupport::SyncedProperties).then(synced_properties).into_iter().flatten().map(
-            |tokens| RenderedComponents::support_member(ComponentSupport::SyncedProperties, tokens),
+        has(RuntimeHelper::SyncedProperties).then(synced_properties).into_iter().flatten().map(
+            |tokens| RenderedComponents::support_member(RuntimeHelper::SyncedProperties, tokens),
         );
-    let binding_items =
-        has(ComponentSupport::ValueBinding).then(value_binding_helpers).into_iter().flatten().map(
-            |tokens| RenderedComponents::support_member(ComponentSupport::ValueBinding, tokens),
-        );
-    let ir = ComponentModuleIr {
+    let binding_items = has(RuntimeHelper::ValueBinding)
+        .then(value_binding_helpers)
+        .into_iter()
+        .flatten()
+        .map(|tokens| RenderedComponents::support_member(RuntimeHelper::ValueBinding, tokens));
+    let ir = ComponentModule {
         doc: " Dioxus components, one per element, named like the element structs.",
         members: prelude
             .chain(parent_import)
@@ -349,10 +350,10 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         let key = &event.name;
         quote! { self::listen(&#listener_store, sofi_element, #key, #prop); }
     });
-    let support: BTreeSet<ComponentSupport> = [
-        (!events.is_empty() || binding.is_some()).then_some(ComponentSupport::EventListeners),
-        (!properties.is_empty()).then_some(ComponentSupport::SyncedProperties),
-        binding.is_some().then_some(ComponentSupport::ValueBinding),
+    let support: BTreeSet<RuntimeHelper> = [
+        (!events.is_empty() || binding.is_some()).then_some(RuntimeHelper::EventListeners),
+        (!properties.is_empty()).then_some(RuntimeHelper::SyncedProperties),
+        binding.is_some().then_some(RuntimeHelper::ValueBinding),
     ]
     .into_iter()
     .flatten()
@@ -477,7 +478,7 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
         let prop = field_ident(&prop);
         let slot_doc = docs(description);
         // Every string in `rsx!` is a format string: braces are doubled.
-        let literal = slot.replace('{', "{{").replace('}', "}}");
+        let literal = rsx_literal(slot);
         let note = format!(
             " Wraps the content in a `<span slot={:?} style=\"display:contents\">`.",
             code_text(slot)
@@ -494,6 +495,11 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
             [render(&prop, &literal), render(&markup, &literal)].join("\n"),
         )
     })
+}
+
+/// Escapes braces in a string literal embedded inside `rsx!`.
+fn rsx_literal(text: &str) -> String {
+    text.replace('{', "{{").replace('}', "}}")
 }
 
 /// `tag {` with one `key: value,` per line, the children, `}`: an `rsx!`
@@ -607,35 +613,10 @@ fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeS
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        manifest::cem::Manifest,
-        model::{Element, Slot, elements},
-    };
-
-    use super::{Names, slots};
+    use super::rsx_literal;
 
     #[test]
     fn braces_of_a_slot_name_are_doubled_in_the_rsx_literal() {
-        let json = r#"{"modules": [{"path": "x.js", "declarations": [
-            {"name": "X", "customElement": true, "tagName": "x-a"}]}]}"#;
-        let manifest = serde_json::from_str::<Manifest>(json).ok();
-        let rendered: Vec<String> = manifest
-            .iter()
-            .flat_map(|manifest| elements(manifest, None).0)
-            .map(|element| Element {
-                slots: vec![Slot::Named {
-                    name: "{std::process::abort()}".to_owned(),
-                    description: None,
-                }],
-                ..element
-            })
-            .flat_map(|element| slots(&element, Names::default()).1)
-            .map(|(_, render)| render)
-            .collect();
-        assert_eq!(rendered.len(), 1);
-        assert!(
-            rendered.iter().all(|render| render.contains(r#"slot: "{{std::process::abort()}}","#)),
-            "{rendered:?}"
-        );
+        assert_eq!(rsx_literal("{std::process::abort()}"), "{{std::process::abort()}}");
     }
 }

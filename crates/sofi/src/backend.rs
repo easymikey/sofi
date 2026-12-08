@@ -20,7 +20,7 @@ pub(crate) use crate::{
         docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
         markup_expr, property_type_of, slot_base,
     },
-    model::{Access, AttributeFormat, Nullish, PropertyType, ValueKind},
+    model::{Access, AttributeFormat, JsPropertyType, Nullish, ValueKind},
 };
 
 /// A manifest value field and the events that report edits to it.
@@ -68,18 +68,18 @@ pub(crate) fn changed_binding(binding: &ValueBinding<'_>, current: &TokenStream)
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-fn primitive_binding(ty: &PropertyType) -> (Option<(TokenStream, TokenStream)>, Nullish) {
+fn primitive_binding(ty: &JsPropertyType) -> (Option<(TokenStream, TokenStream)>, Nullish) {
     use quote::quote;
 
     let (kind, nullish) = match ty {
-        PropertyType::Modelled(vt) => (&vt.kind, vt.nullish),
-        PropertyType::OnlyNullish { allowed, fallback: Some(fb) } => {
+        JsPropertyType::Modelled(vt) => (&vt.kind, vt.nullish),
+        JsPropertyType::OnlyNullish { allowed, fallback: Some(fb) } => {
             (&fb.kind, allowed.union(fb.nullish))
         }
-        PropertyType::JsOnly { .. }
-        | PropertyType::OnlyNullish { fallback: None, .. }
-        | PropertyType::Unmodelled { .. }
-        | PropertyType::Untyped => return (None, Nullish::Neither),
+        JsPropertyType::JsOnly { .. }
+        | JsPropertyType::OnlyNullish { fallback: None, .. }
+        | JsPropertyType::Unmodelled { .. }
+        | JsPropertyType::Untyped => return (None, Nullish::Neither),
     };
     let primitive = match kind {
         ValueKind::String => Some((quote! { String }, quote! { value.as_string() })),
@@ -298,18 +298,6 @@ pub(crate) trait Erased: Sync {
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput;
 }
 
-/// Checks that the built-in backend name contains only lowercase ASCII letters.
-///
-/// # Examples
-///
-/// ```
-/// assert!(sofi::__private::obeys_name_law::<sofi::Html>());
-/// ```
-#[must_use]
-pub fn obeys_name_law<B: Backend>() -> bool {
-    !B::NAME.is_empty() && B::NAME.bytes().all(|byte| byte.is_ascii_lowercase())
-}
-
 impl<B: Backend> Erased for B {
     fn name(&self) -> &'static str {
         B::NAME
@@ -485,9 +473,9 @@ pub(crate) enum Helper {
     JsNumber,
 }
 
-/// Module-level support items a component inside `pub mod components` can require.
+/// Module-level runtime helpers a component inside `pub mod components` can require.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum ComponentSupport {
+pub(crate) enum RuntimeHelper {
     /// `use super::*;` importing parent types and root helpers.
     #[cfg_attr(
         all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
@@ -529,12 +517,12 @@ pub(crate) enum ComponentMemberRole {
         expect(dead_code, reason = "only client backends emit a components module")
     )]
     Prelude,
-    /// A support item needed only by components recording that [`ComponentSupport`].
+    /// A support item needed only by components recording that [`RuntimeHelper`].
     #[cfg_attr(
         all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
         expect(dead_code, reason = "only client backends emit a components module")
     )]
-    Support(ComponentSupport),
+    Support(RuntimeHelper),
     /// The component generated for element `usize`.
     #[cfg_attr(
         all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
@@ -553,7 +541,7 @@ pub(crate) struct ComponentMemberIr {
 
 /// Structured IR for `pub mod components` carrying exact per-element support provenance.
 #[derive(Debug, Default)]
-pub(crate) struct ComponentModuleIr {
+pub(crate) struct ComponentModule {
     /// Doc comment for `pub mod components`.
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) doc: &'static str,
@@ -561,18 +549,18 @@ pub(crate) struct ComponentModuleIr {
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) members: Vec<ComponentMemberIr>,
     /// Support provenance recorded per element index.
-    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
+    pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
 }
 
 /// Send+Sync provenance plan retained by [`ModuleSource`](crate::codegen::ModuleSource).
 #[derive(Debug, Default)]
 pub(crate) struct ComponentModulePlan {
-    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
+    pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
     pub(crate) member_roles: Vec<ComponentMemberRole>,
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-impl ComponentModuleIr {
+impl ComponentModule {
     /// Builds `pub mod components` tokens together with its [`ComponentModulePlan`].
     pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentModulePlan) {
         let doc = self.doc;
@@ -589,7 +577,7 @@ impl ComponentModuleIr {
 }
 
 #[cfg(not(any(feature = "leptos", feature = "dioxus")))]
-impl ComponentModuleIr {
+impl ComponentModule {
     pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentModulePlan) {
         (
             TokenStream::new(),
@@ -609,7 +597,7 @@ pub(crate) struct BackendOutput {
     /// Helpers `tokens` and `items` call.
     pub(crate) helpers: BTreeSet<Helper>,
     /// The `components` module IR when the backend builds one.
-    pub(crate) component_module: Option<ComponentModuleIr>,
+    pub(crate) component_module: Option<ComponentModule>,
     /// The `view!` and `rsx!` bodies behind the placeholders in `tokens`.
     pub(crate) bodies: Bodies,
 }
@@ -621,7 +609,7 @@ pub(crate) struct ComponentOutput {
     pub(crate) tokens: TokenStream,
     pub(crate) helpers: BTreeSet<Helper>,
     pub(crate) bodies: Bodies,
-    pub(crate) support: BTreeSet<ComponentSupport>,
+    pub(crate) support: BTreeSet<RuntimeHelper>,
 }
 
 /// All rendered components of a module with accumulated helpers, bodies, and provenance.
@@ -629,10 +617,10 @@ pub(crate) struct ComponentOutput {
 #[derive(Debug, Default)]
 pub(crate) struct RenderedComponents {
     pub(crate) members: Vec<ComponentMemberIr>,
-    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
+    pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
     pub(crate) helpers: BTreeSet<Helper>,
     pub(crate) bodies: Bodies,
-    used_support: BTreeSet<ComponentSupport>,
+    used_support: BTreeSet<RuntimeHelper>,
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -643,7 +631,7 @@ fn prelude_member(stmt: &str) -> Option<ComponentMemberIr> {
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl RenderedComponents {
-    pub(crate) fn has_support(&self, support: ComponentSupport) -> bool {
+    pub(crate) fn has_support(&self, support: RuntimeHelper) -> bool {
         self.used_support.contains(&support)
     }
 
@@ -653,10 +641,7 @@ impl RenderedComponents {
         prelude.iter().filter_map(|stmt| prelude_member(stmt))
     }
 
-    pub(crate) fn support_member(
-        support: ComponentSupport,
-        tokens: TokenStream,
-    ) -> ComponentMemberIr {
+    pub(crate) fn support_member(support: RuntimeHelper, tokens: TokenStream) -> ComponentMemberIr {
         ComponentMemberIr { role: ComponentMemberRole::Support(support), tokens }
     }
 
@@ -768,7 +753,7 @@ fn render_element_component(
         code.fields.iter().filter(|field| accepts(&field.attribute.name)).copied().collect();
     let mut rendered = render(&ElementCode { fields: &fields, ..*code });
     if needs_parent_import(&fields, &rendered.helpers, parent_types) {
-        crate::claim(&mut rendered.support, ComponentSupport::ParentImport);
+        crate::claim(&mut rendered.support, RuntimeHelper::ParentImport);
     }
     rendered
 }
@@ -846,5 +831,20 @@ mod tests {
     #[test]
     fn booleans_call_no_helper() {
         assert!(helpers(&JsonShape::Boolean).is_empty());
+    }
+
+    fn obeys_name_law<B: Backend>() -> bool {
+        !B::NAME.is_empty() && B::NAME.bytes().all(|byte| byte.is_ascii_lowercase())
+    }
+
+    #[test]
+    fn built_in_backends_obey_the_name_law() {
+        assert!(obeys_name_law::<Html>());
+        #[cfg(feature = "maud")]
+        assert!(obeys_name_law::<crate::maud::Maud>());
+        #[cfg(feature = "leptos")]
+        assert!(obeys_name_law::<crate::leptos::Leptos>());
+        #[cfg(feature = "dioxus")]
+        assert!(obeys_name_law::<crate::dioxus::Dioxus>());
     }
 }

@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
 use serde_json::Value;
 
 use sofi_types::{
-    exports::{BROWSER, ShippedTarget, browser_entry, export_target},
+    exports::{BROWSER, PackagePath, browser_entry, export_target},
     package_json::{PackageJson, shipped_browser_plan},
     package_name::PackageName,
     pin::{Pin, Pins},
@@ -259,7 +259,7 @@ fn library_entries<'a>(
     specifiers: impl Iterator<Item = &'a str>,
 ) -> BTreeMap<String, String> {
     let package = base.package(name, version);
-    let url = |target: ShippedTarget| format!("{package}/{target}");
+    let url = |target: PackagePath| format!("{package}/{target}");
     let export = |subpath: &str| {
         safe_url_target(subpath.strip_prefix('/')?)?;
         safe_url_target(&export_file(subpath, package_json)?).map(url)
@@ -275,8 +275,8 @@ fn library_entries<'a>(
         .collect()
 }
 
-fn safe_url_target(raw: &str) -> Option<ShippedTarget> {
-    raw.parse::<ShippedTarget>().ok().filter(ShippedTarget::is_url_verbatim)
+fn safe_url_target(raw: &str) -> Option<PackagePath> {
+    raw.parse::<PackagePath>().ok().filter(PackagePath::is_url_verbatim)
 }
 
 /// The built file `subpath` of the library (not its bare name) maps to.

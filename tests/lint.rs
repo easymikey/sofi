@@ -1,6 +1,6 @@
 use sofi::{
-    __private::{Linter, MarkupFinding, Syntax},
     html::Elements,
+    lint::{Linter, MarkupFinding, Syntax},
 };
 
 const MANIFEST: &str = "fixtures/button.json";

@@ -34,32 +34,7 @@ use crate::{
 #[serde(try_from = "String")]
 pub struct TagGlob(Box<str>);
 
-impl TagGlob {
-    /// The glob as written.
-    ///
-    /// # Examples
-    ///
-    /// Import with `use sofi::{GlobProblem, TagGlob};`.
-    ///
-    /// ```
-    /// # use sofi_types::codegen::{GlobProblem, TagGlob};
-    ///
-    /// # fn main() -> Result<(), GlobProblem> {
-    /// assert_eq!("x-?".parse::<TagGlob>()?.as_str(), "x-?");
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl core::fmt::Display for TagGlob {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+impl_str_newtype!(TagGlob, err = GlobProblem, parse = parse_tag_glob, doc = "The glob as written.");
 
 impl From<&TagGlob> for String {
     fn from(glob: &TagGlob) -> Self {
@@ -67,26 +42,14 @@ impl From<&TagGlob> for String {
     }
 }
 
-impl core::str::FromStr for TagGlob {
-    type Err = GlobProblem;
-
-    fn from_str(text: &str) -> Result<Self, GlobProblem> {
-        let lower = text.to_ascii_lowercase();
-        let is_glob = lower.chars().all(|c| c == '*' || c == '?' || is_tag_char(c));
-        match text.chars().find(|&c| c != '*' && c != '?' && !is_tag_char(c)) {
-            Some(c) if c.is_ascii_uppercase() && is_glob => Err(GlobProblem::UpperCase(lower)),
-            Some(c) => Err(GlobProblem::Character(c)),
-            None if text.is_empty() => Err(GlobProblem::Empty),
-            None => Ok(Self(text.into())),
-        }
-    }
-}
-
-impl TryFrom<String> for TagGlob {
-    type Error = GlobProblem;
-
-    fn try_from(text: String) -> Result<Self, GlobProblem> {
-        text.parse()
+fn parse_tag_glob(text: &str) -> Result<TagGlob, GlobProblem> {
+    let lower = text.to_ascii_lowercase();
+    let is_glob = lower.chars().all(|c| c == '*' || c == '?' || is_tag_char(c));
+    match text.chars().find(|&c| c != '*' && c != '?' && !is_tag_char(c)) {
+        Some(c) if c.is_ascii_uppercase() && is_glob => Err(GlobProblem::UpperCase(lower)),
+        Some(c) => Err(GlobProblem::Character(c)),
+        None if text.is_empty() => Err(GlobProblem::Empty),
+        None => Ok(TagGlob(text.into())),
     }
 }
 

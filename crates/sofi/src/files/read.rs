@@ -1,5 +1,6 @@
 //! Reading the inputs of a run: the manifest, the package.json next to it,
 //! the pins and the declaration files its types come from.
+#![expect(clippy::disallowed_methods, reason = "the files module reads the disk and env")]
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -291,7 +292,6 @@ pub(crate) fn out_dir() -> Result<PathBuf, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packages::store_package;
     use crate::test_support::integrity;
     use sofi_types::integrity::Integrity;
 
@@ -309,7 +309,7 @@ mod tests {
         )?;
         let package_json = r#"{ "main": "index.js" }"#;
         let dir = Cache::new(tmp.path().join("cache")).package(cached_integrity);
-        store_package(&dir, |into| std::fs::write(into.join("package.json"), package_json))?;
+        dir.store(|into| std::fs::write(into.join("package.json"), package_json))?;
         Ok(tmp)
     }
 

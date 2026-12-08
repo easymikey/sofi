@@ -159,81 +159,63 @@ mod tests {
         assert!(dir.join("src/ui_kit.rs").is_file());
     }
 
-    fn remove_unknown_name(args: &[&str]) -> String {
-        // given the kit added
+    #[rstest]
+    #[case::text(false)]
+    #[case::json(true)]
+    fn removing_an_unknown_name_lists_the_dependencies_and_writes_nothing(#[case] json: bool) {
         let registry = MiniRegistry::start(None).unwrap();
         let added = registry.add(&[KIT], None).unwrap();
         let dir = added.project.path();
         let before = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
-
-        // when another name is removed
-        let removed = remove(dir, &[&["@acme/nope"], args].concat()).unwrap();
-
-        // then it fails naming both the unknown name and the kit, and the file is
-        // untouched
+        let args = if json { &["@acme/nope", "--format", "json"][..] } else { &["@acme/nope"][..] };
+        let removed = remove(dir, args).unwrap();
         let text = stderr(&removed);
         assert_eq!(removed.status.code(), Some(2), "{text}");
         assert_eq!(stdout(&removed), "");
-        assert!(text.contains("@acme/nope"), "{text}");
-        assert!(text.contains(KIT), "{text}");
+        assert!(text.contains("@acme/nope") && text.contains(KIT), "{text}");
         assert_eq!(std::fs::read_to_string(dir.join("sofi.toml")).unwrap(), before);
-        text
+        if json {
+            let error: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(error["kind"], "error");
+            assert_eq!(error["help"], "the entries are @acme/ui-kit");
+        }
     }
 
-    #[test]
-    fn removing_an_unknown_name_lists_the_dependencies_and_writes_nothing() {
-        remove_unknown_name(&[]);
-    }
-
-    #[test]
-    fn removing_an_unknown_name_lists_the_dependencies_in_a_json_error_and_writes_nothing() {
-        let text = remove_unknown_name(&["--format", "json"]);
-        let error: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(error["kind"], "error");
-        assert_eq!(error["help"], "the entries are @acme/ui-kit");
-    }
-
-    fn remove_without_registry(args: &[&str]) -> Output {
-        // given the icons and the kit added, then the registry out of reach
+    #[rstest]
+    #[case::text(false)]
+    #[case::json(true)]
+    fn removing_without_the_registry_keeps_the_pins_and_warns(#[case] json: bool) {
         let registry = MiniRegistry::start(None).unwrap();
         let added = registry.add(&[ICONS, KIT], None).unwrap();
         let dir = added.project.path();
         std::fs::write(dir.join(".npmrc"), "registry=http://127.0.0.1:9/\n").unwrap();
-
-        // when the kit is removed
-        let removed = remove(dir, &[&[KIT], args].concat()).unwrap();
-
-        // then its entry is gone and the pins stay
+        let args = if json { &[KIT, "--quiet", "--format", "json"][..] } else { &[KIT][..] };
+        let removed = remove(dir, args).unwrap();
         assert!(added.status.success(), "{}", stderr(&added));
         assert!(removed.status.success(), "{}", stderr(&removed));
         let at = |pointer: &str| value(dir, pointer);
         assert_eq!(at("/dependencies/@acme~1ui-kit/version").unwrap(), None);
         assert_eq!(at("/pins/@acme~1ui-kit/version").unwrap().as_deref(), Some("1.1.0"));
         assert_eq!(at("/pins/lit/version").unwrap().as_deref(), Some("3.3.1"));
-        removed
-    }
-
-    #[test]
-    fn removing_without_the_registry_keeps_the_pins_and_warns_in_text() {
-        let removed = remove_without_registry(&[]);
-        let stdout = stdout(&removed);
-        assert!(stdout.contains("warning: cannot prune the pins"), "{stdout}");
-        assert!(stdout.contains("help: run sofi update"), "{stdout}");
-    }
-
-    #[test]
-    fn removing_without_the_registry_keeps_the_pins_and_warns_in_json() {
-        let removed = remove_without_registry(&["--quiet", "--format", "json"]);
-        assert_eq!(stdout(&removed), "{\"kind\":\"unused_output\",\"path\":\"src/ui_kit.rs\"}\n");
-        let warning: Value = serde_json::from_slice(&removed.stderr).unwrap();
-        assert_eq!(warning["kind"], "warning");
-        assert_eq!(warning["severity"], "warning");
-        assert_eq!(warning["message"], "cannot prune the pins");
-        let causes = warning["causes"].as_array().unwrap();
-        assert_eq!(causes.len(), 1);
-        assert!(causes[0].as_str().unwrap().contains(ICONS), "{warning}");
-        assert_eq!(warning["labels"], serde_json::json!([]));
-        assert_eq!(warning["related"], serde_json::json!([]));
-        assert_eq!(warning["help"], "run sofi update");
+        if json {
+            assert_eq!(
+                stdout(&removed),
+                "{\"kind\":\"unused_output\",\"path\":\"src/ui_kit.rs\"}\n"
+            );
+            let warning: Value = serde_json::from_slice(&removed.stderr).unwrap();
+            assert_eq!(warning["kind"], "warning");
+            assert_eq!(warning["severity"], "warning");
+            assert_eq!(warning["message"], "cannot prune the pins");
+            let causes = warning["causes"].as_array().unwrap();
+            assert_eq!(causes.len(), 1);
+            assert!(causes[0].as_str().unwrap().contains(ICONS), "{warning}");
+            assert_eq!(warning["labels"], serde_json::json!([]));
+            assert_eq!(warning["related"], serde_json::json!([]));
+            assert_eq!(warning["help"], "run sofi update");
+        } else {
+            let out = stdout(&removed);
+            assert!(out.contains("warning: cannot prune the pins"), "{out}");
+            assert!(out.contains("help: run sofi update"), "{out}");
+        }
     }
 }

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     backend::ElementCode,
-    model::{Named, Nullish, Property, PropertyType, ValueKind},
+    model::{JsPropertyType, Named, Nullish, Property, ValueKind},
 };
 
 /// Emits one DOM handle per client component and the invocation helper they share.
@@ -187,26 +187,26 @@ fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Jso
     };
     let base = format!("{handle}{}", pascal(key));
     let ValueDecoder { ty, decoder, body } = match &prop.ty {
-        PropertyType::Modelled(vt) => apply_presence(
+        JsPropertyType::Modelled(vt) => apply_presence(
             vt.nullish,
             false,
             value_decoder(&base, &vt.kind, json, &mismatch),
             &mismatch,
         ),
-        PropertyType::JsOnly { host, nullish, required_value } => apply_presence(
+        JsPropertyType::JsOnly { host, nullish, required_value } => apply_presence(
             *nullish,
             *required_value,
             js_cast(host_property_type(host).0),
             &mismatch,
         ),
-        PropertyType::Unmodelled { nullish, required_value, .. } => apply_presence(
+        JsPropertyType::Unmodelled { nullish, required_value, .. } => apply_presence(
             *nullish,
             *required_value,
             js_cast(quote! { wasm_bindgen::JsValue }),
             &mismatch,
         ),
-        PropertyType::Untyped => js_cast(quote! { wasm_bindgen::JsValue }),
-        PropertyType::OnlyNullish { allowed, fallback } => {
+        JsPropertyType::Untyped => js_cast(quote! { wasm_bindgen::JsValue }),
+        JsPropertyType::OnlyNullish { allowed, fallback } => {
             let ty = fallback
                 .as_ref()
                 .map(|fb| value_decoder(&base, &fb.kind, json, &mismatch).ty)

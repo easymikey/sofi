@@ -37,7 +37,7 @@ use crate::{
     command::Command,
     error,
     event::{Event, Verbosity},
-    exchange::{Responses, Wavefront},
+    exchange::{Requests, Responses},
     plan::Plan,
     registry_url::RegistryUrl,
     report::{Format, Report},
@@ -428,7 +428,7 @@ pub enum Round {
     /// The plan stopped at the independent requests the shell has to bring next.
     Requests {
         /// What to bring.
-        requests: Wavefront,
+        requests: Requests,
         /// What the plan told so far.
         events: Vec<Event>,
     },
@@ -534,7 +534,7 @@ pub(crate) fn sofi_toml_only(
 
 /// What a round that stopped asks for, and how many events it told.
 #[cfg(test)]
-pub(crate) fn pending_requests(round: Round) -> Option<(Wavefront, usize)> {
+pub(crate) fn pending_requests(round: Round) -> Option<(Requests, usize)> {
     match round {
         Round::Requests { requests, events } => Some((requests, events.len())),
         Round::Done { .. } => None,

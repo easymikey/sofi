@@ -2,13 +2,12 @@
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 use alloc::collections::BTreeSet;
-use core::{borrow::Borrow, fmt, ops::Deref, str::FromStr};
 use std::path::{Component, Path, PathBuf};
 
 /// The text is not a valid `exports` subpath (`"."` or `"./..."`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not a package subpath")]
-pub struct InvalidPackageSubpath(String);
+#[error("{0:?} is not an export subpath")]
+pub struct InvalidExportSubpath(String);
 
 /// A validated `exports` subpath (`"."` or `"./<non-empty safe segments>"`),
 /// parsed once.
@@ -16,11 +15,11 @@ pub struct InvalidPackageSubpath(String);
 /// # Examples
 ///
 /// ```
-/// # use sofi_types::exports::{InvalidPackageSubpath, PackageSubpath};
-/// # fn main() -> Result<(), InvalidPackageSubpath> {
-/// let sub: PackageSubpath = "./button".parse()?;
+/// # use sofi_types::exports::{ExportSubpath, InvalidExportSubpath};
+/// # fn main() -> Result<(), InvalidExportSubpath> {
+/// let sub: ExportSubpath = "./button".parse()?;
 /// assert_eq!(sub.as_str(), "./button");
-/// assert!("../x".parse::<PackageSubpath>().is_err());
+/// assert!("../x".parse::<ExportSubpath>().is_err());
 /// # Ok(())
 /// # }
 /// ```
@@ -28,80 +27,25 @@ pub struct InvalidPackageSubpath(String);
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(try_from = "String")]
-pub struct PackageSubpath(Box<str>);
+pub struct ExportSubpath(Box<str>);
 
-impl PackageSubpath {
-    /// The subpath as written.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+impl_str_newtype!(
+    ExportSubpath,
+    err = InvalidExportSubpath,
+    parse = parse_subpath,
+    doc = "The subpath as written."
+);
+
+fn parse_subpath(text: &str) -> Result<ExportSubpath, InvalidExportSubpath> {
+    is_valid_subpath(text)
+        .then(|| ExportSubpath(text.into()))
+        .ok_or_else(|| InvalidExportSubpath(text.to_owned()))
 }
 
-impl TryFrom<String> for PackageSubpath {
-    type Error = InvalidPackageSubpath;
-
-    fn try_from(text: String) -> Result<Self, InvalidPackageSubpath> {
-        parse_subpath(text)
-    }
-}
-
-impl TryFrom<&str> for PackageSubpath {
-    type Error = InvalidPackageSubpath;
-
-    fn try_from(text: &str) -> Result<Self, InvalidPackageSubpath> {
-        is_valid_subpath(text)
-            .then(|| Self(text.into()))
-            .ok_or_else(|| InvalidPackageSubpath(text.to_owned()))
-    }
-}
-
-fn parse_subpath(text: String) -> Result<PackageSubpath, InvalidPackageSubpath> {
-    if is_valid_subpath(&text) {
-        Ok(PackageSubpath(text.into_boxed_str()))
-    } else {
-        Err(InvalidPackageSubpath(text))
-    }
-}
-
-impl FromStr for PackageSubpath {
-    type Err = InvalidPackageSubpath;
-
-    fn from_str(text: &str) -> Result<Self, InvalidPackageSubpath> {
-        Self::try_from(text)
-    }
-}
-
-impl fmt::Display for PackageSubpath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl AsRef<str> for PackageSubpath {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Borrow<str> for PackageSubpath {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Deref for PackageSubpath {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-/// The text is not a safe relative package target.
+/// The text is not a safe relative package path.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not a shipped package target")]
-pub struct InvalidShippedTarget(String);
+#[error("{0:?} is not a valid package path")]
+pub struct InvalidPackagePath(String);
 
 /// A validated relative package path without a leading `./` (e.g.
 /// `"dist/index.js"`), guaranteed to stay inside a package directory.
@@ -110,9 +54,9 @@ pub struct InvalidShippedTarget(String);
 ///
 /// ```
 /// # use std::path::Path;
-/// # use sofi_types::exports::{InvalidShippedTarget, ShippedTarget};
-/// # fn main() -> Result<(), InvalidShippedTarget> {
-/// let target: ShippedTarget = "./dist/index.js".parse()?;
+/// # use sofi_types::exports::{InvalidPackagePath, PackagePath};
+/// # fn main() -> Result<(), InvalidPackagePath> {
+/// let target: PackagePath = "./dist/index.js".parse()?;
 /// assert_eq!(target.as_str(), "dist/index.js");
 /// assert!(target.is_url_verbatim());
 /// assert_eq!(target.join_under(Path::new("/pkg")), Path::new("/pkg/dist/index.js"));
@@ -123,85 +67,38 @@ pub struct InvalidShippedTarget(String);
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(try_from = "String", into = "String")]
-pub struct ShippedTarget(Box<str>);
+pub struct PackagePath(Box<str>);
 
-impl ShippedTarget {
-    /// The canonical package-relative path without a leading `./`.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+impl_str_newtype!(
+    PackagePath,
+    err = InvalidPackagePath,
+    parse = parse_package_path,
+    doc = "The canonical package-relative path without a leading `./`."
+);
 
-    /// Whether this target can be placed verbatim in an import-map URL.
+impl PackagePath {
+    /// Whether this path can be placed verbatim in an import-map URL.
     #[must_use]
     pub fn is_url_verbatim(&self) -> bool {
         safe_url_path(&self.0)
     }
 
-    /// Joins this validated relative target under a package `root` directory.
+    /// Joins this validated relative path under a package `root` directory.
     #[must_use]
     pub fn join_under(&self, root: &Path) -> PathBuf {
         root.join(&*self.0)
     }
 }
 
-impl TryFrom<String> for ShippedTarget {
-    type Error = InvalidShippedTarget;
-
-    fn try_from(text: String) -> Result<Self, InvalidShippedTarget> {
-        normalize_shipped_target(&text)
-            .map(|rel| Self(rel.into()))
-            .ok_or(InvalidShippedTarget(text))
-    }
+fn parse_package_path(text: &str) -> Result<PackagePath, InvalidPackagePath> {
+    normalize_package_path(text)
+        .map(|rel| PackagePath(rel.into()))
+        .ok_or_else(|| InvalidPackagePath(text.to_owned()))
 }
 
-impl TryFrom<&str> for ShippedTarget {
-    type Error = InvalidShippedTarget;
-
-    fn try_from(text: &str) -> Result<Self, InvalidShippedTarget> {
-        normalize_shipped_target(text)
-            .map(|rel| Self(rel.into()))
-            .ok_or_else(|| InvalidShippedTarget(text.to_owned()))
-    }
-}
-
-impl FromStr for ShippedTarget {
-    type Err = InvalidShippedTarget;
-
-    fn from_str(text: &str) -> Result<Self, InvalidShippedTarget> {
-        Self::try_from(text)
-    }
-}
-
-impl From<ShippedTarget> for String {
-    fn from(target: ShippedTarget) -> Self {
+impl From<PackagePath> for String {
+    fn from(target: PackagePath) -> Self {
         target.0.into()
-    }
-}
-
-impl fmt::Display for ShippedTarget {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl AsRef<str> for ShippedTarget {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Borrow<str> for ShippedTarget {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Deref for ShippedTarget {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.0
     }
 }
 
@@ -209,7 +106,7 @@ fn is_valid_subpath(text: &str) -> bool {
     text == "." || text.strip_prefix("./").is_some_and(has_safe_relative_segments)
 }
 
-fn normalize_shipped_target(text: &str) -> Option<&str> {
+fn normalize_package_path(text: &str) -> Option<&str> {
     let rel = text.strip_prefix("./").unwrap_or(text);
     (has_safe_relative_segments(rel)
         && Path::new(rel).components().all(|part| matches!(part, Component::Normal(_))))
@@ -451,23 +348,23 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn valid_package_subpaths_roundtrip(
+    fn valid_export_subpaths_roundtrip(
         #[values(".", "./index.js", "./dist/button.js", "./*", "./a%20b/c.js")] text: &str,
     ) {
-        let sub: PackageSubpath = text.parse().unwrap();
+        let sub: ExportSubpath = text.parse().unwrap();
         assert_eq!(sub.to_string(), text);
         assert_eq!(sub.as_str(), text);
         assert_eq!(sub.as_ref(), text);
         assert_eq!(&*sub, text);
-        assert_eq!(PackageSubpath::try_from(text).unwrap(), sub);
-        assert_eq!(PackageSubpath::try_from(text.to_owned()).unwrap(), sub);
-        assert_eq!(sub.to_string().parse::<PackageSubpath>().unwrap(), sub);
+        assert_eq!(ExportSubpath::try_from(text).unwrap(), sub);
+        assert_eq!(ExportSubpath::try_from(text.to_owned()).unwrap(), sub);
+        assert_eq!(sub.to_string().parse::<ExportSubpath>().unwrap(), sub);
         let json = serde_json::to_string(&sub).unwrap();
-        assert_eq!(serde_json::from_str::<PackageSubpath>(&json).unwrap(), sub);
+        assert_eq!(serde_json::from_str::<ExportSubpath>(&json).unwrap(), sub);
     }
 
     #[rstest::rstest]
-    fn invalid_package_subpaths_are_rejected_by_from_str_and_serde(
+    fn invalid_export_subpaths_are_rejected_by_from_str_and_serde(
         #[values(
             "",
             "index.js",
@@ -489,10 +386,10 @@ mod tests {
         )]
         text: &str,
     ) {
-        assert!(text.parse::<PackageSubpath>().is_err(), "expected {text:?} to fail FromStr");
+        assert!(text.parse::<ExportSubpath>().is_err(), "expected {text:?} to fail FromStr");
         let quoted = serde_json::to_string(text).unwrap();
         assert!(
-            serde_json::from_str::<PackageSubpath>(&quoted).is_err(),
+            serde_json::from_str::<ExportSubpath>(&quoted).is_err(),
             "expected {text:?} to fail serde"
         );
     }
@@ -502,28 +399,28 @@ mod tests {
     #[case("dist/index.js", "dist/index.js", true)]
     #[case("index.js", "index.js", true)]
     #[case("./a%20b/c.js", "a%20b/c.js", false)]
-    fn valid_shipped_targets_normalize_and_roundtrip(
+    fn valid_package_paths_normalize_and_roundtrip(
         #[case] raw: &str,
         #[case] canonical: &str,
         #[case] url_verbatim: bool,
     ) {
-        let target: ShippedTarget = raw.parse().unwrap();
+        let target: PackagePath = raw.parse().unwrap();
         assert_eq!(target.as_str(), canonical);
         assert_eq!(target.to_string(), canonical);
         assert_eq!(target.as_ref(), canonical);
         assert_eq!(&*target, canonical);
         assert_eq!(target.is_url_verbatim(), url_verbatim);
         assert_eq!(target.join_under(Path::new("/pkg")), Path::new("/pkg").join(canonical));
-        assert_eq!(ShippedTarget::try_from(raw).unwrap(), target);
-        assert_eq!(ShippedTarget::try_from(raw.to_owned()).unwrap(), target);
-        assert_eq!(target.to_string().parse::<ShippedTarget>().unwrap(), target);
+        assert_eq!(PackagePath::try_from(raw).unwrap(), target);
+        assert_eq!(PackagePath::try_from(raw.to_owned()).unwrap(), target);
+        assert_eq!(target.to_string().parse::<PackagePath>().unwrap(), target);
         let json = serde_json::to_string(&target).unwrap();
         assert_eq!(json, serde_json::to_string(canonical).unwrap());
-        assert_eq!(serde_json::from_str::<ShippedTarget>(&json).unwrap(), target);
+        assert_eq!(serde_json::from_str::<PackagePath>(&json).unwrap(), target);
     }
 
     #[rstest::rstest]
-    fn invalid_shipped_targets_are_rejected_by_from_str_and_serde(
+    fn invalid_package_paths_are_rejected_by_from_str_and_serde(
         #[values(
             "",
             ".",
@@ -547,10 +444,10 @@ mod tests {
         )]
         text: &str,
     ) {
-        assert!(text.parse::<ShippedTarget>().is_err(), "expected {text:?} to fail FromStr");
+        assert!(text.parse::<PackagePath>().is_err(), "expected {text:?} to fail FromStr");
         let quoted = serde_json::to_string(text).unwrap();
         assert!(
-            serde_json::from_str::<ShippedTarget>(&quoted).is_err(),
+            serde_json::from_str::<PackagePath>(&quoted).is_err(),
             "expected {text:?} to fail serde"
         );
     }

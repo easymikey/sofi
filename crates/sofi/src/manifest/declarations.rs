@@ -15,7 +15,7 @@ use swc_ecma_ast::{
 use crate::{
     manifest::cem::{Declaration, Manifest, Reference},
     model::{
-        self, ExpansionLattice, JsonShape, Nullish, TypeAnalysis, UnionMember, ValueKind, ValueType,
+        self, JsonShape, Nullish, TypeAnalysis, TypeCertainty, UnionMember, ValueKind, ValueType,
     },
 };
 
@@ -165,7 +165,7 @@ pub(crate) enum TypePrecedence {
 pub(crate) struct Argument {
     pub(crate) text: String,
     pub(crate) ty: ValueType,
-    pub(crate) lattice: ExpansionLattice,
+    pub(crate) lattice: TypeCertainty,
     pub(crate) is_fn_type: bool,
     pub(crate) is_never: bool,
     pub(crate) prec: TypePrecedence,
@@ -536,7 +536,7 @@ fn enum_analysis(members: &[UnionMember], link: &Chain<'_>) -> LookupOutcome {
         name,
         analysis: TypeAnalysis {
             ty,
-            lattice: ExpansionLattice::CONCRETE,
+            lattice: TypeCertainty::CONCRETE,
             is_fn_type: false,
             is_never: false,
         },

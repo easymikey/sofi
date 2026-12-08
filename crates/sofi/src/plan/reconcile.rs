@@ -6,7 +6,7 @@ use std::{
 
 use sofi_types::{
     codegen::CodegenOutput,
-    reconcile::{DiskEntry, FeatureTable, ModuleGating, OwnedScope, ReconcileInput},
+    reconcile::{DiskEntry, FeatureTable, ManagedOutput, ModuleGating, ReconcileInput},
 };
 
 use crate::codegen::GENERATED_HEADER;
@@ -85,11 +85,13 @@ pub fn reconcile(want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> Outp
     }
 }
 
-fn scope_for_path(path: &Path) -> OwnedScope {
+fn scope_for_path(path: &Path) -> ManagedOutput {
     let dir = path.parent().filter(|_| path.file_name().is_some_and(|name| name == "mod.rs"));
     match dir {
-        Some(dir) => OwnedScope::ModuleDir { dir: dir.to_path_buf(), gating: ModuleGating::Plain },
-        None => OwnedScope::SingleFile(path.to_path_buf()),
+        Some(dir) => {
+            ManagedOutput::ModuleDir { dir: dir.to_path_buf(), gating: ModuleGating::Plain }
+        }
+        None => ManagedOutput::SingleFile(path.to_path_buf()),
     }
 }
 

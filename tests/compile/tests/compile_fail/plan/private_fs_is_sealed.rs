@@ -1,8 +1,9 @@
-// Private filesystem helpers and banner are sealed inside `sofi`.
+// Private filesystem helpers, banner, and `__private` module are sealed inside `sofi`.
 fn main() {
-    let _ = sofi::__private::GENERATED_HEADER;
-    let _ = sofi::__private::remove_under;
-    let _ = sofi::__private::replace_file;
-    let _ = sofi::__private::target_files;
-    let _ = sofi::__private::write_under;
+    let _ = sofi::__private::link_under;
+    let _ = sofi::GENERATED_HEADER;
+    let _ = sofi::remove_under;
+    let _ = sofi::replace_file;
+    let _ = sofi::target_files;
+    let _ = sofi::write_under;
 }
