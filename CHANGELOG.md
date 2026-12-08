@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+## [0.2.0] - 2026-12-08
+
 ### Breaking
 
 - **codegen:** Project callback arrays and mixed host unions such as `Date | (() => void)` to `wasm_bindgen::JsValue` in Leptos and Dioxus
@@ -32,5 +34,6 @@
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
 <!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/easymikey/sofi/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/easymikey/sofi/releases/tag/v0.1.0
