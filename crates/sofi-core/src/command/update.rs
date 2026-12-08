@@ -20,7 +20,7 @@ use crate::{
         answer::{ComparedManifests, Fetched, Read, Resolved},
     },
     report::{Format, IntoReport, Report, Warning},
-    resolve::{self, Packuments, PreferredVersions, Requirements, tree_of},
+    resolve::{self, Packuments, PreferredVersions, Requirements, tree_of_wave},
 };
 
 /// Moves the pinned versions to the newest the ranges allow.
@@ -122,10 +122,11 @@ fn selected_packages(
 impl UpdateSelection<PathLibraries> {
     /// The config file read: the names must be in it.
     fn from_config(read: Read<Update>) -> Result<Self, error::Error> {
-        let (Update { names, config, accept_tarball_change, .. }, files, registries) =
-            read.into_parts_with_registries();
-        let missing = || file::Error::Missing { path: config.clone() };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Update { names, config, accept_tarball_change, .. }, config_file, _, registries) =
+            read.into_config_parts();
+        let (path, text) = config_file
+            .ok_or_else(|| file::Error::Missing { path: config.clone() })?
+            .into_text()?;
         let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
         let names = selected_packages(names, &doc, &path)?;
         let libraries = PathLibraries::from_config(&doc)?;
@@ -179,9 +180,9 @@ impl Resolvable for UpdateSelection<LibraryRequirements> {
     fn preferred_versions_for_tree(
         &self,
         packuments: &Packuments,
-    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, PackageName> {
+    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
         let pinned_versions = self.stored_pins.versions();
-        let update_tree = tree_of(&self.names, &pinned_versions, packuments);
+        let update_tree = tree_of_wave(&self.names, &pinned_versions, packuments);
         let keep_others = |tree| versions_outside_update(&self.names, pinned_versions, &tree);
         update_tree.map_break(|result| result.map(keep_others))
     }
@@ -327,10 +328,10 @@ mod tests {
     use crate::fetch::FetchStatus;
     use crate::range::Version;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         elements::{Change, InvalidTagName, Magnitude},
         event::Verbosity,
-        exchange::{self, Registry, Responses},
+        exchange::{self, Registry, Requests, Responses},
         fetch::{FetchOutcome, PackageKind},
         file::File,
         integrity::Integrity,
@@ -433,7 +434,17 @@ mod tests {
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(update(&[]), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((exchange::Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    exchange::Request::Read("Cargo.toml".into()),
+                    exchange::Request::Read("sofi.toml".into()),
+                    exchange::Request::Npmrc("".into()),
+                ]),
+                0
+            ))
+        );
     }
 
     #[rstest]
@@ -487,7 +498,7 @@ mod tests {
         let report = round_report(round).ok_or("not done")?;
 
         assert_eq!(report.lines, ["[pins]: 0 fetched, 1 already cached", "everything is current"]);
-        assert!(report.files.is_empty());
+        assert!(report.effects.is_empty());
         Ok(())
     }
 
@@ -512,8 +523,8 @@ mod tests {
                 "minor <x-b> element added"
             ]
         );
-        let (bytes, _) = report.files.get(Path::new("sofi.toml")).ok_or("not written")?;
-        let text = String::from_utf8(bytes.clone())?;
+        let bytes = report.effects.written_bytes(Path::new("sofi.toml")).ok_or("not written")?;
+        let text = String::from_utf8(bytes.to_vec())?;
         assert!(
             text.contains("lit = { version = \"3.1.0\", integrity = \"sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }"),
             "{text}"
@@ -539,7 +550,7 @@ mod tests {
                 why: elements::Error::NoElements { manifest: Manifest::File("m.json".into()) },
             }]
         );
-        assert_eq!(report.files.len(), 1);
+        assert_eq!(report.effects.len(), 1);
         Ok(())
     }
 }

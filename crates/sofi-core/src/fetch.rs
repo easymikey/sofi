@@ -69,14 +69,18 @@ pub enum RegistryError {
         /// The registry asked.
         registry: RegistryUrl,
     },
-    /// The registry wants a token the request had not.
-    #[error("the registry {} refused to send {name} without a token", registry.authority())]
-    #[diagnostic(help("add the line {}:_authToken=${{NPM_TOKEN}} to .npmrc", registry.token_key()))]
+    /// The responding server refused access to the package.
+    #[error("{authority} returned HTTP {status} for {name}")]
     Unauthorized {
         /// The package asked for.
         name: PackageName,
-        /// The registry asked.
-        registry: RegistryUrl,
+        /// The host and optional port of the final response.
+        authority: Box<str>,
+        /// The HTTP response status.
+        status: u16,
+        /// Guidance based on the credentials sent with this request.
+        #[help]
+        help: Box<str>,
     },
     /// The registry sent a packument that is not one.
     #[error("the packument of {name} from {} is not valid", registry.authority())]
@@ -87,6 +91,10 @@ pub enum RegistryError {
         /// The registry asked.
         registry: RegistryUrl,
     },
+    /// The registry supplies only a legacy shasum for the pinned release.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LegacyShasum(#[from] crate::registry::LegacyShasum),
     /// The packument does not list the release.
     #[error("{} lists no version {} of {}", registry.authority(), id.version, id.name)]
     #[diagnostic(help("the release may be unpublished: pin another one with sofi update"))]

@@ -12,7 +12,7 @@
 
 use serde_json::{Value, json};
 
-use super::exports::export_target;
+use sofi_types::exports::export_target;
 
 /// Name, `exports`, subpath, active conditions, the path sofi gives and, for a
 /// deliberate difference from enhanced-resolve, the reason.

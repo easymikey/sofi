@@ -1,0 +1,71 @@
+error[E0451]: fields `value` and `resolution` of struct `sofi_core::plan::answer::Resolved` are private
+  --> tests/compile_fail/forged_answers.rs:10:16
+   |
+10 |     Resolved { value, resolution }
+   |                ^^^^^  ^^^^^^^^^^ private field
+   |                |
+   |                private field
+
+error[E0451]: fields `value` and `advisories` of struct `sofi_core::plan::answer::Audited` are private
+  --> tests/compile_fail/forged_answers.rs:14:15
+   |
+14 |     Audited { value, advisories: Vec::new() }
+   |               ^^^^^  ^^^^^^^^^^ private field
+   |               |
+   |               private field
+
+error[E0451]: fields `value`, `config`, `files` and `registries` of struct `sofi_core::plan::answer::Read` are private
+  --> tests/compile_fail/forged_answers.rs:18:12
+   |
+18 |     Read { value, config: None, files: Vec::new(), registries: Registries::default() }
+   |            ^^^^^  ^^^^^^        ^^^^^              ^^^^^^^^^^ private field
+   |            |      |             |
+   |            |      |             private field
+   |            |      private field
+   |            private field
+
+error[E0451]: fields `value` and `dirs` of struct `sofi_core::plan::answer::Listed` are private
+  --> tests/compile_fail/forged_answers.rs:22:14
+   |
+22 |     Listed { value, dirs: Vec::new() }
+   |              ^^^^^  ^^^^ private field
+   |              |
+   |              private field
+
+error[E0451]: fields `value` and `found` of struct `sofi_core::plan::answer::Cached` are private
+  --> tests/compile_fail/forged_answers.rs:26:14
+   |
+26 |     Cached { value, found: Vec::new() }
+   |              ^^^^^  ^^^^^ private field
+   |              |
+   |              private field
+
+error[E0451]: fields `value` and `outcomes` of struct `sofi_core::plan::answer::Fetched` are private
+  --> tests/compile_fail/forged_answers.rs:30:15
+   |
+30 |     Fetched { value, outcomes: Vec::new() }
+   |               ^^^^^  ^^^^^^^^ private field
+   |               |
+   |               private field
+
+error[E0451]: fields `value` and `diffs` of struct `ComparedManifests` are private
+  --> tests/compile_fail/forged_answers.rs:34:25
+   |
+34 |     ComparedManifests { value, diffs: Vec::new() }
+   |                         ^^^^^  ^^^^^ private field
+   |                         |
+   |                         private field
+
+error[E0451]: fields `value` and `response` of struct `sofi_core::plan::answer::Generated` are private
+  --> tests/compile_fail/forged_answers.rs:38:17
+   |
+38 |     Generated { value, response: Err(Vec::new()) }
+   |                 ^^^^^  ^^^^^^^^ private field
+   |                 |
+   |                 private field
+
+error[E0451]: field `findings` of struct `Linted` is private
+  --> tests/compile_fail/forged_answers.rs:42:14
+   |
+42 |     Linted { findings: Vec::new() }
+   |              ^^^^^^^^ private field

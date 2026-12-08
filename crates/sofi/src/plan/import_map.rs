@@ -1,27 +1,19 @@
 //! The import map a browser needs to load the library's modules and the
 //! packages they import, without a bundler.
 
-use std::{
-    cell::LazyCell,
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    path::{Path, PathBuf},
-    str::FromStr,
-};
+use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
 
 use serde_json::Value;
 
 use sofi_types::{
-    package_json::{is_runtime_file, lacks_runtime_files},
+    exports::{BROWSER, PackagePath, browser_entry, export_target},
+    package_json::{PackageJson, shipped_browser_plan},
     package_name::PackageName,
     pin::{Pin, Pins},
     range::Version,
 };
 
-use crate::{
-    Error,
-    packages::exports::{BROWSER, export_target},
-};
+use crate::Error;
 
 /// Where the packages of the import map are served from: each package at
 /// `{base}/{name}@{version}/`, where `sofi vendor` puts it.
@@ -74,14 +66,14 @@ impl FromStr for ImportBase {
     type Err = ImportBaseProblem;
 
     fn from_str(text: &str) -> Result<Self, ImportBaseProblem> {
-        let host = |rest: &str| rest.split('/').next().is_some_and(|host| !host.is_empty());
         let kept = text.trim_end_matches('/');
         let url = text
             .strip_prefix("https://")
             .or_else(|| text.strip_prefix("http://"))
-            .is_some_and(host);
+            .is_some_and(|rest| !rest.starts_with('/'))
+            && url::Url::parse(text).is_ok();
         let path = text.starts_with('/') && !text.starts_with("//");
-        match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#".contains(*c)) {
+        match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#\\".contains(*c)) {
             _ if text.is_empty() => Err(ImportBaseProblem::Empty),
             Some(c) => Err(ImportBaseProblem::Character(c)),
             None if path && kept.is_empty() => Err(ImportBaseProblem::Root),
@@ -114,10 +106,26 @@ impl ImportBase {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ImportMap(BTreeMap<String, String>);
 
-impl ImportMap {
+/// An import map combining borrowed dependency entries with the library's own entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LibraryImportMap<'a> {
+    dependencies: Option<&'a ImportMap>,
+    library: BTreeMap<String, String>,
+}
+
+impl LibraryImportMap<'_> {
     /// The map as the JSON an `importmap` script holds, safe inside HTML.
     pub(crate) fn json(&self) -> String {
-        serde_json::json!({ "imports": self.0 }).to_string().replace('<', "\\u003c")
+        serde_json::json!({ "imports": self.entries() }).to_string().replace('<', "\\u003c")
+    }
+
+    fn entries(&self) -> BTreeMap<&str, &str> {
+        self.dependencies
+            .into_iter()
+            .flat_map(|deps| deps.0.iter())
+            .chain(self.library.iter())
+            .map(|(specifier, url)| (specifier.as_str(), url.as_str()))
+            .collect()
     }
 }
 
@@ -161,15 +169,30 @@ impl Imports {
         &self,
         package_json: &Value,
         specifiers: impl Iterator<Item = &'a str>,
-    ) -> ImportMap {
-        let named = package_json.get("name").and_then(Value::as_str);
-        let version = package_json.get("version").and_then(Value::as_str);
-        let own = named
+    ) -> LibraryImportMap<'_> {
+        let named = package_json
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(|raw| raw.parse::<PackageName>().ok());
+        let version = package_json
+            .get("version")
+            .and_then(Value::as_str)
+            .and_then(|raw| Version::parse(raw).ok());
+        let library = named
             .zip(version)
-            .map(|package| library_entries(&self.base, package, package_json, specifiers))
+            .map(|pair| own_library_entries(&self.base, pair, package_json, specifiers))
             .unwrap_or_default();
-        ImportMap(self.dependencies.0.clone().into_iter().chain(own).collect())
+        LibraryImportMap { dependencies: Some(&self.dependencies), library }
     }
+}
+
+fn own_library_entries<'a>(
+    base: &ImportBase,
+    (name, version): (PackageName, Version),
+    package_json: &Value,
+    specifiers: impl Iterator<Item = &'a str>,
+) -> BTreeMap<String, String> {
+    library_entries(base, (name.as_str(), &version.to_string()), package_json, specifiers)
 }
 
 /// A package of the cache as the caller read it: where its package.json is,
@@ -192,52 +215,39 @@ fn package_entries(
     version: &Version,
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
     let package_url = base.package(name.as_str(), &version.to_string());
-    let shipped = package.as_ref().map(|package| package.files.as_slice());
-    let entries = match shipped {
-        Some(files) if lacks_runtime_files(files.iter().map(PathBuf::as_path)) => Vec::new(),
-        _ => package
-            .as_ref()
-            .map(|package| entry(&package.json))
-            .filter(|target| listed_in(shipped, target))
-            .map(|target| (name.to_string(), format!("{package_url}/{target}")))
-            .into_iter()
-            .chain(
-                package.iter().flat_map(|package| dependency_exports(name, &package_url, package)),
-            )
-            .chain([(format!("{name}/"), format!("{package_url}/"))])
-            .collect(),
-    };
-    (package.map(|package| package.package_json), entries)
+    let prefix = (format!("{name}/"), format!("{package_url}/"));
+    let Some(package) = package else { return (None, vec![prefix]) };
+    let browser = browser_package_json(package.json);
+    let plan = shipped_browser_plan(&browser, &package.files, &[]);
+    if plan.shipped_files.is_empty() && plan.entry.is_none() {
+        return (Some(package.package_json), Vec::new());
+    }
+    let subpaths = plan
+        .subpath_exports
+        .into_iter()
+        .map(|(subpath, target)| (format!("{name}/{subpath}"), format!("{package_url}/{target}")));
+    let entries = plan
+        .entry
+        .map(|entry| (name.to_string(), format!("{package_url}/{entry}")))
+        .into_iter()
+        .chain(subpaths)
+        .chain([prefix])
+        .collect();
+    (Some(package.package_json), entries)
 }
 
-/// Whether `target` is one of the `shipped` files; a package that was not read
-/// has none listed, and its entry is trusted.
-fn listed_in(shipped: Option<&[PathBuf]>, target: &str) -> bool {
-    shipped.is_none_or(|files| files.iter().any(|file| file == Path::new(target)))
-}
-
-/// The exact dependency subpaths that resolve to files the vendor command serves.
-fn dependency_exports<'a>(
-    name: &'a PackageName,
-    package_url: &'a str,
-    package: &'a CachedPackage,
-) -> impl Iterator<Item = (String, String)> + 'a {
-    let exports = package.json.get("exports");
-    let shipped =
-        LazyCell::new(move || package.files.iter().map(PathBuf::as_path).collect::<BTreeSet<_>>());
-    exports.and_then(Value::as_object).into_iter().flat_map(serde_json::Map::keys).filter_map(
-        move |key| {
-            let subpath = key.strip_prefix("./")?;
-            let exact = !subpath.is_empty() && !subpath.ends_with('/') && !subpath.contains('*');
-            let target = export_target(exports.filter(|_| exact)?, key, BROWSER)?;
-            let file = target.strip_prefix("./").filter(|file| *file != subpath)?;
-            let url_path = file.split('/').all(|segment| !segment.is_empty())
-                && !file.contains(['\\', '?', '#', '%'])
-                && !file.contains(char::is_control);
-            (url_path && is_runtime_file(Path::new(file)) && shipped.contains(Path::new(file)))
-                .then(|| (format!("{name}/{subpath}"), format!("{package_url}/{file}")))
-        },
-    )
+fn browser_package_json(value: Value) -> PackageJson {
+    match value {
+        Value::Object(mut obj) => {
+            let module = obj.get("module").and_then(Value::as_str).map(str::to_owned);
+            let main = obj.get("main").and_then(Value::as_str).map(str::to_owned);
+            let exports = obj.remove("exports");
+            PackageJson { exports, module, main, ..PackageJson::default() }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            PackageJson::default()
+        }
+    }
 }
 
 /// The entries of the library `name` at `version`: each of `specifiers`
@@ -247,47 +257,42 @@ fn library_entries<'a>(
     (name, version): (&str, &str),
     package_json: &Value,
     specifiers: impl Iterator<Item = &'a str>,
-) -> Vec<(String, String)> {
+) -> BTreeMap<String, String> {
     let package = base.package(name, version);
-    let url = |file: &str| format!("{package}/{}", file.trim_start_matches("./"));
-    let file = |subpath: &str| url(&export_file(subpath, package_json));
+    let url = |target: PackagePath| format!("{package}/{target}");
+    let export = |subpath: &str| {
+        safe_url_target(subpath.strip_prefix('/')?)?;
+        safe_url_target(&export_file(subpath, package_json)?).map(url)
+    };
+    let entry =
+        safe_url_target(&browser_entry(package_json)).map(|target| (name.to_owned(), url(target)));
     specifiers
         .filter_map(|s| {
             let subpath = s.strip_prefix(name).filter(|rest| rest.starts_with('/'))?;
-            Some((s.to_owned(), file(subpath)))
+            Some((s.to_owned(), export(subpath)?))
         })
-        .chain([(name.to_owned(), url(&entry(package_json)))])
+        .chain(entry)
         .collect()
 }
 
-/// The built file `subpath` of the library (not its bare name) maps to.
-fn export_file(subpath: &str, package_json: &Value) -> String {
-    let subpath = format!(".{subpath}");
-    let exports = package_json.get("exports");
-    exports.and_then(|exports| export_target(exports, &subpath, BROWSER)).unwrap_or(subpath)
+fn safe_url_target(raw: &str) -> Option<PackagePath> {
+    raw.parse::<PackagePath>().ok().filter(PackagePath::is_url_verbatim)
 }
 
-/// The file of the package that its bare name loads in a browser: `exports`
-/// for `.`, else `module`, `main`, `index.js`.
-fn entry(package_json: &Value) -> String {
-    package_json
-        .get("exports")
-        .and_then(|exports| export_target(exports, ".", BROWSER))
-        .or_else(|| {
-            ["module", "main"]
-                .iter()
-                .find_map(|field| package_json.get(*field)?.as_str())
-                .filter(|file| !file.is_empty())
-                .map(str::to_owned)
-        })
-        .map(|file| file.trim_start_matches("./").to_owned())
-        .unwrap_or_else(|| "index.js".to_owned())
+/// The built file `subpath` of the library (not its bare name) maps to.
+fn export_file(subpath: &str, package_json: &Value) -> Option<String> {
+    let subpath = format!(".{subpath}");
+    match package_json.get("exports") {
+        Some(exports) => export_target(exports, &subpath, BROWSER),
+        None => Some(subpath),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
     use serde_json::json;
+    use std::path::Path;
 
     use super::*;
 
@@ -361,7 +366,12 @@ mod tests {
     }
 
     fn map(imports: &Imports, specifiers: &[&str]) -> BTreeMap<String, String> {
-        imports.with_library(&library(), specifiers.iter().copied()).0
+        imports
+            .with_library(&library(), specifiers.iter().copied())
+            .entries()
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect()
     }
 
     fn pairs(map: &BTreeMap<String, String>) -> Vec<(&str, &str)> {
@@ -436,6 +446,48 @@ mod tests {
     }
 
     #[test]
+    fn wildcard_exports_map_shipped_files_through_the_most_specific_export() {
+        let json = json!({"exports": {
+            ".": "./entry",
+            "./*": {"import": "./dist/*.js"},
+            "./alias/*": "./dist/*.js",
+            "./pair/*": "./paired/*/index-*.js",
+            "./hidden": null,
+            "./alt": "./missing.js"
+        }});
+        let package = cached_package((
+            "kit",
+            json,
+            &[
+                "entry",
+                "dist/button.js",
+                "dist/hidden.js",
+                "dist/alt.js",
+                "paired/card/index-card.js",
+            ],
+        ));
+        let (_, entries) = package_entries(
+            &ImportBase::default(),
+            Some(package),
+            &"kit".parse().unwrap(),
+            &"1.0.0".parse().unwrap(),
+        );
+        let mapped: BTreeMap<_, _> = entries.into_iter().collect();
+        assert_eq!(mapped.get("kit").map(String::as_str), Some("/vendor/kit@1.0.0/entry"));
+        assert_eq!(mapped.get("kit/button"), mapped.get("kit/alias/button"));
+        assert_eq!(
+            mapped.get("kit/button").map(String::as_str),
+            Some("/vendor/kit@1.0.0/dist/button.js")
+        );
+        assert_eq!(
+            mapped.get("kit/pair/card").map(String::as_str),
+            Some("/vendor/kit@1.0.0/paired/card/index-card.js")
+        );
+        assert!(!mapped.contains_key("kit/hidden"));
+        assert!(!mapped.contains_key("kit/alt"));
+    }
+
+    #[test]
     fn a_package_without_javascript_gets_no_entry() {
         let pins = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
         let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
@@ -491,13 +543,82 @@ mod tests {
         let imports = Imports::of_pins(&Pins::default(), nothing, ImportBase::default()).unwrap();
         let library = json!({ "name": "@acme/ui", "version": "1.0.0", "main": "index.js" });
         let specifiers = ["@acme/ui-icons/icon.js", "@acme/ui/button.js"];
+        let mapped = imports.with_library(&library, specifiers.into_iter());
         assert_eq!(
-            pairs(&imports.with_library(&library, specifiers.into_iter()).0),
+            mapped.entries().into_iter().collect::<Vec<_>>(),
             [
                 ("@acme/ui", "/vendor/@acme/ui@1.0.0/index.js"),
                 ("@acme/ui/button.js", "/vendor/@acme/ui@1.0.0/button.js"),
             ]
         );
+    }
+
+    #[test]
+    fn non_ordinary_files_in_docs_test_or_dotfiles_are_not_emitted_in_import_map() {
+        let pins = pins(&[("kit", "1.0.0"), ("docs-only", "1.0.0")]);
+        let kit = cached_package((
+            "kit",
+            json!({
+                "exports": {
+                    ".": "./docs/index.js",
+                    "./button": "./dist/button.js",
+                    "./manual": "./docs/demo.js",
+                    "./spec": "./test/helper.js",
+                    "./secret": "./.notes.json"
+                }
+            }),
+            &["dist/button.js", "docs/index.js", "docs/demo.js", "test/helper.js", ".notes.json"],
+        ));
+        let docs_only = cached_package((
+            "docs-only",
+            json!({ "exports": { ".": "./docs/index.js" } }),
+            &["index.d.ts", "docs/index.js", "test/a.js", ".hidden.js"],
+        ));
+        let cached_packages = BTreeMap::from([("kit", kit), ("docs-only", docs_only)]);
+        let read_non_ordinary =
+            |name: &PackageName, _: &Pin| Ok(cached_packages.get(name.as_str()).cloned());
+        let imports = Imports::of_pins(&pins, read_non_ordinary, ImportBase::default()).unwrap();
+        assert_eq!(
+            pairs(&imports.dependencies.0),
+            [("kit/", "/vendor/kit@1.0.0/"), ("kit/button", "/vendor/kit@1.0.0/dist/button.js")]
+        );
+    }
+
+    #[test]
+    fn library_entries_reject_unsafe_url_paths_and_versions() {
+        let imports = Imports::of_pins(&Pins::default(), nothing, ImportBase::default()).unwrap();
+        let bad_targets = json!({
+            "name": "@acme/ui",
+            "version": "1.0.0",
+            "main": "../outside.js",
+            "exports": {
+                "./ok": "./dist/ok.js",
+                "./frag": "./dist/a#b.js",
+                "./query": "./dist/a?x=1",
+                "./pct": "./%2e%2e/x.js",
+                "./nm": "./node_modules/x.js"
+            }
+        });
+        let specifiers = [
+            "@acme/ui/ok",
+            "@acme/ui/frag",
+            "@acme/ui/query",
+            "@acme/ui/pct",
+            "@acme/ui/nm",
+            "@acme/ui/../escape.js",
+            "@acme/ui/bad#hash.js",
+        ];
+        assert_eq!(
+            imports.with_library(&bad_targets, specifiers.into_iter()).entries(),
+            BTreeMap::from([("@acme/ui/ok", "/vendor/@acme/ui@1.0.0/dist/ok.js")])
+        );
+
+        let bad_version = json!({
+            "name": "ui",
+            "version": "1/../../escaped",
+            "main": "index.js"
+        });
+        assert!(imports.with_library(&bad_version, ["ui/a.js"].into_iter()).entries().is_empty());
     }
 
     #[rstest]
@@ -513,6 +634,9 @@ mod tests {
     #[case::protocol_relative("//cdn/x", Err(ImportBaseProblem::Neither("//cdn/x".to_owned())))]
     #[case::other_scheme("ftp://x", Err(ImportBaseProblem::Neither("ftp://x".to_owned())))]
     #[case::no_host("https://", Err(ImportBaseProblem::Neither("https://".to_owned())))]
+    #[case::invalid_port("https://cdn.example:invalid/vendor", Err(ImportBaseProblem::Neither("https://cdn.example:invalid/vendor".to_owned())))]
+    #[case::invalid_host("https://[broken/vendor", Err(ImportBaseProblem::Neither("https://[broken/vendor".to_owned())))]
+    #[case::backslash("/\\cdn", Err(ImportBaseProblem::Character('\\')))]
     #[case::root("/", Err(ImportBaseProblem::Root))]
     #[case::space("/a b", Err(ImportBaseProblem::Character(' ')))]
     #[case::query("/a?x", Err(ImportBaseProblem::Character('?')))]

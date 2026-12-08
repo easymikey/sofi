@@ -70,7 +70,7 @@ pub type Elements = crate::Elements<Maud>;
 ///
 /// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
-    Codegen::file("elements.rs", Elements::new(manifest)).run()
+    Elements::build(manifest)
 }
 
 /// `maud::Render` for each element, and `script_tags_markup`.

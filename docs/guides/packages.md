@@ -26,7 +26,7 @@ Pass a path starting with `.`, `/`, or `~` (or an existing directory beside `sof
 sofi add ../ui-kit --backend maud --output src/ui.rs
 ```
 
-sofi reads `package.json` (`dependencies` and `peerDependencies`, ignoring `package-lock.json`) and pins transitive packages in `[pins]`. Re-run `sofi gen` and `sofi vendor static/vendor` after rebuilding the library.
+Sofi pins required runtime and peer dependencies from `package.json` in `[pins]`. It skips optional peers for both local and registry packages and ignores the library’s `package-lock.json`. Re-run `sofi gen` and `sofi vendor static/vendor` after rebuilding the library.
 
 ## Configure npm registries
 
@@ -67,7 +67,7 @@ Use the npm endpoint of your registry. These are example URLs for common provide
 
 Use your namespace for GitLab and GitHub Packages. Configure any token required by the endpoint in `.npmrc` as shown below.
 
-Sofi requires `dist.integrity` to resolve a release. Some GitLab npm endpoints return only `dist.shasum`. For those packages, use an npm mirror that provides `dist.integrity`.
+Sofi requires `dist.integrity` to resolve a release. Some GitLab npm endpoints return only `dist.shasum`. If Sofi reports a release with only a legacy shasum, use an npm mirror that provides `dist.integrity`.
 
 In `Cargo.toml`, put the default URL under `[package.metadata.sofi]` and dependency entries under `[package.metadata.sofi.dependencies]`. Use one configuration location per project.
 

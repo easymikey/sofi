@@ -90,4 +90,46 @@ mod client_refs {
         assert_eq!(output.features.get("x-widget"), Some(&Vec::new()));
         assert_eq!(output.features.get("x-widget-ref"), Some(&Vec::new()));
     }
+
+    #[rstest::rstest]
+    #[case::full_manifest(
+        None,
+        "#[cfg(any(feature = \"x-input\", feature = \"x-plain\"))]\n    fn mounted_ref<",
+        Some("#[cfg(any(feature = \"x-input\"))]\n    fn write_value(")
+    )]
+    #[case::non_binding_selection(
+        Some("x-plain"),
+        "#[cfg(any(feature = \"x-plain\"))]\n    fn mounted_ref<",
+        None
+    )]
+    fn component_support_helpers_gate_only_using_features(
+        #[case] only_tag: Option<&'static str>,
+        #[case] expected_mounted_ref: &'static str,
+        #[case] expected_write_value: Option<&'static str>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("custom-elements.json");
+        std::fs::write(
+            &manifest,
+            r#"{"modules":[{"path":"elements.js","declarations":[
+            {"name":"XInput","customElement":true,"tagName":"x-input",
+                "members":[{"kind":"field","name":"value","type":{"text":"string"}}],
+                "events":[{"name":"x-change"}]},
+            {"name":"XPlain","customElement":true,"tagName":"x-plain","attributes":[
+                {"name":"label","type":{"text":"string"}}]}
+        ]}]}"#,
+        )
+        .unwrap();
+        let elements = match only_tag {
+            Some(tag) => Elements::new(&manifest).only([tag.parse().unwrap()]),
+            None => Elements::new(&manifest),
+        };
+        let output = Codegen::features("elements", elements).output().unwrap();
+        let shared = &output.files[Path::new("elements/mod.rs")];
+        assert!(shared.contains(expected_mounted_ref));
+        match expected_write_value {
+            Some(gate) => assert!(shared.contains(gate)),
+            None => assert!(!shared.contains("fn write_value(")),
+        }
+    }
 }

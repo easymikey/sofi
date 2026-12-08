@@ -2,20 +2,29 @@
 //! back ([`Responses`]). The plan only asks the answers; the shell, which
 //! reaches files and sockets, fills them one need at a time and plans again.
 
-use alloc::collections::BTreeMap;
-use std::path::PathBuf;
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
+};
 
 pub use crate::command::generate::{
     RunOptions,
     work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
 };
 use crate::{
+    advisory::AdvisoryRecord,
     elements,
+    event::Event,
     fetch::{self, FetchOutcome, Package, RegistryError, TarballChangePolicy},
     file::{self, Dir, File},
     integrity::Integrity,
     npmrc::Tokens,
     package_name::{PackageId, PackageName},
+    registry::{self, Packument},
     registry_url::{RegistryUrl, TarballUrl},
     secret::{Bearer, Text},
 };
@@ -152,13 +161,10 @@ fn relaxed_https_path(
 
 /// Something outside the process a plan has to know before it can go on.
 /// Each need has its own answer field in [`Responses`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Request {
     /// A file.
     Read(PathBuf),
-    /// Files: all those a plan names that the shell has not read yet; each
-    /// answers like a [`Request::Read`].
-    Reads(Vec<PathBuf>),
     /// Where the dir is, and the files under it, relative to it.
     List(Dir),
     /// The `.npmrc` of this directory over the user's.
@@ -170,7 +176,7 @@ pub enum Request {
         /// Where to ask, and how.
         registry: Registry,
     },
-    /// What the registry of `registry` warns of the release `id`, an advisory per line.
+    /// What the registry of `registry` warns of the release `id`.
     Advisories {
         /// The package release.
         id: PackageId,
@@ -194,6 +200,269 @@ pub enum Request {
     Generate(Box<CodegenRequest>),
 }
 
+/// A deterministic batch of independent [`Request`]s a round stops at together.
+pub type Requests = BTreeSet<Request>;
+
+mod sealed {
+    pub(crate) trait Sealed {}
+}
+
+/// Sealed GADT mapping each query key to its response table, output type,
+/// [`Request`] constructor, and optional progress [`Event`].
+pub(crate) trait Query: sealed::Sealed + Ord + Clone {
+    type Key: Ord;
+    type Output: Clone;
+
+    fn key(&self) -> &Self::Key;
+    fn table(responses: &Responses) -> &BTreeMap<Self::Key, Self::Output>;
+    fn into_request(self) -> Request;
+    fn event(&self) -> Option<Event>;
+}
+
+/// Query key for reading a file path from [`Responses::read`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ReadPath(pub(crate) PathBuf);
+
+/// Query key for reading `.npmrc` routing from [`Responses::npmrc`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NpmrcDir(pub(crate) PathBuf);
+
+macro_rules! impl_queries {
+    ($(
+        $ty:ty => {
+            key: $key:ty,
+            output: $out:ty,
+            table: $table:ident,
+            key_ref: |$self_key:ident| $key_expr:expr,
+            request: $req_expr:expr,
+            event: $ev_expr:expr,
+        }
+    ),* $(,)?) => {
+        $(
+            impl sealed::Sealed for $ty {}
+            impl Query for $ty {
+                type Key = $key;
+                type Output = $out;
+
+                fn key(&self) -> &Self::Key {
+                    let $self_key = self;
+                    $key_expr
+                }
+
+                fn table(responses: &Responses) -> &BTreeMap<Self::Key, Self::Output> {
+                    &responses.$table
+                }
+
+                fn into_request(self) -> Request {
+                    ($req_expr)(self)
+                }
+
+                fn event(&self) -> Option<Event> {
+                    ($ev_expr)(self)
+                }
+            }
+        )*
+    };
+}
+
+impl_queries! {
+    ReadPath => {
+        key: PathBuf,
+        output: Result<File, file::Error>,
+        table: read,
+        key_ref: |q| &q.0,
+        request: |q: Self| Request::Read(q.0),
+        event: |q: &Self| Some(Event::Reading(q.0.clone())),
+    },
+    NpmrcDir => {
+        key: PathBuf,
+        output: Result<Text, file::Error>,
+        table: npmrc,
+        key_ref: |q| &q.0,
+        request: |q: Self| Request::Npmrc(q.0),
+        event: |q: &Self| Some(Event::Npmrc(q.0.clone())),
+    },
+    Dir => {
+        key: Self,
+        output: Result<(PathBuf, Vec<PathBuf>), file::Error>,
+        table: list,
+        key_ref: |q| q,
+        request: Self::into_dir_request,
+        event: |q: &Self| Some(Event::Listing(q.clone())),
+    },
+    (PackageName, Registry) => {
+        key: Self,
+        output: Result<String, RegistryError>,
+        table: packument,
+        key_ref: |q| q,
+        request: |(name, registry)| Request::Packument { name, registry },
+        event: |(name, registry): &Self| Some(Event::LookingUp {
+            name: name.clone(),
+            registry: registry.url.clone(),
+        }),
+    },
+    (PackageId, Registry) => {
+        key: Self,
+        output: Result<Vec<AdvisoryRecord>, RegistryError>,
+        table: advisories,
+        key_ref: |q| q,
+        request: |(id, registry)| Request::Advisories { id, registry },
+        event: |(id, registry): &Self| Some(Event::Auditing {
+            id: id.clone(),
+            registry: registry.url.clone(),
+        }),
+    },
+    (Package, TarballChangePolicy) => {
+        key: Self,
+        output: Result<FetchOutcome, fetch::Error>,
+        table: fetch,
+        key_ref: |q| q,
+        request: |(package, tarball_change_policy)| Request::Fetch {
+            package: Box::new(package),
+            tarball_change_policy,
+        },
+        event: |_| None,
+    },
+    Integrity => {
+        key: Self,
+        output: InCache,
+        table: cached,
+        key_ref: |q| q,
+        request: Request::Cached,
+        event: |_| None,
+    },
+    elements::ManifestComparison => {
+        key: Self,
+        output: Result<elements::ManifestDiff, elements::Error>,
+        table: manifest_diffs,
+        key_ref: |q| q,
+        request: Request::CompareManifests,
+        event: |q: &Self| Some(Event::Describing(q.after.clone())),
+    },
+    elements::LintRequest => {
+        key: Self,
+        output: Result<Vec<elements::FileFinding>, elements::Error>,
+        table: lint,
+        key_ref: |q| q,
+        request: Request::Lint,
+        event: |q: &Self| Some(Event::Describing(elements::Manifest::File(q.manifest.clone()))),
+    },
+    CodegenRequest => {
+        key: Self,
+        output: Result<CodegenResponse, Vec<String>>,
+        table: generate,
+        key_ref: |q| q,
+        request: |q| Request::Generate(Box::new(q)),
+        event: |_| None,
+    },
+}
+
+impl Dir {
+    const fn into_dir_request(self) -> Request {
+        Request::List(self)
+    }
+}
+
+type ParsedPackument = Result<Arc<Packument>, Arc<registry::Error>>;
+
+#[derive(Debug, Clone)]
+struct MemoEntry {
+    raw: String,
+    parsed: ParsedPackument,
+}
+
+/// Shared memo of parsed packuments keyed by `(PackageName, RegistryUrl)` so
+/// each packument JSON is parsed at most once across rounds.
+#[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "memoizes parsed packuments across pure replay rounds without changing &Responses"
+)]
+pub struct PackumentMemo {
+    entries: Arc<Mutex<BTreeMap<(PackageName, RegistryUrl), MemoEntry>>>,
+    #[cfg(test)]
+    parses: Arc<core::sync::atomic::AtomicUsize>,
+}
+
+impl PackumentMemo {
+    /// Returns the memoized [`Arc<Packument>`] when `text` matches what was parsed
+    /// for `(name, registry)`, otherwise parses once and caches the result.
+    pub(crate) fn get_or_parse(
+        &self,
+        name: &PackageName,
+        registry: &RegistryUrl,
+        text: &str,
+    ) -> Result<Arc<Packument>, registry::Error> {
+        memo_get_or_parse(self, name, registry, text)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parse_count(&self) -> usize {
+        self.parses.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_packument(
+        &self,
+        name: &PackageName,
+        registry: &RegistryUrl,
+    ) -> Option<Arc<Packument>> {
+        let cache = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.get(&(name.clone(), registry.clone()))?.parsed.as_ref().ok().map(Arc::clone)
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "memoize parsed packuments across rounds in an internal cache"
+)]
+#[expect(
+    clippy::arc_with_non_send_sync,
+    reason = "Packument holds Rc<Release> in read-only registry.rs; Arc<Packument> shares parsed values across rounds"
+)]
+fn memo_get_or_parse(
+    memo: &PackumentMemo,
+    name: &PackageName,
+    registry: &RegistryUrl,
+    text: &str,
+) -> Result<Arc<Packument>, registry::Error> {
+    let key = (name.clone(), registry.clone());
+    let mut cache = memo.entries.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(cached) = cache.get(&key).filter(|entry| entry.raw == text) {
+        return clone_memo_result(&cached.parsed, name, registry);
+    }
+    #[cfg(test)]
+    let _prev: usize = memo.parses.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let parsed = match text.parse::<Packument>() {
+        Ok(packument) => Ok(Arc::new(packument)),
+        Err(source) => Err(Arc::new(registry::Error::Packument {
+            name: name.clone(),
+            registry: registry.clone(),
+            source,
+        })),
+    };
+    drop(cache.insert(key, MemoEntry { raw: text.to_owned(), parsed: parsed.clone() }));
+    clone_memo_result(&parsed, name, registry)
+}
+
+fn clone_memo_result(
+    parsed: &ParsedPackument,
+    name: &PackageName,
+    registry: &RegistryUrl,
+) -> Result<Arc<Packument>, registry::Error> {
+    match parsed {
+        Ok(packument) => Ok(Arc::clone(packument)),
+        Err(error) => {
+            let registry::Error::Packument { source, .. } = error.as_ref();
+            Err(registry::Error::Packument {
+                name: name.clone(),
+                registry: registry.clone(),
+                source: serde::de::Error::custom(source),
+            })
+        }
+    }
+}
+
 /// Everything the shell has brought so far, one map per kind of [`Request`].
 ///
 /// # Examples
@@ -212,8 +481,8 @@ pub struct Responses {
     pub npmrc: BTreeMap<PathBuf, Result<Text, file::Error>>,
     /// The packuments, as sent.
     pub packument: BTreeMap<(PackageName, Registry), Result<String, RegistryError>>,
-    /// The advisories, an advisory per line.
-    pub advisories: BTreeMap<(PackageId, Registry), Result<String, RegistryError>>,
+    /// Registry warnings in response order, keyed by the requested release and registry.
+    pub advisories: BTreeMap<(PackageId, Registry), Result<Vec<AdvisoryRecord>, RegistryError>>,
     /// The packages put into the cache.
     pub fetch: BTreeMap<(Package, TarballChangePolicy), Result<FetchOutcome, fetch::Error>>,
     /// What the cache holds, by digest.
@@ -225,4 +494,6 @@ pub struct Responses {
     pub lint: BTreeMap<elements::LintRequest, Result<Vec<elements::FileFinding>, elements::Error>>,
     /// What the generator planned, by the jobs asked.
     pub generate: BTreeMap<CodegenRequest, Result<CodegenResponse, Vec<String>>>,
+    /// Parsed packuments memoized across rounds.
+    pub packument_memo: PackumentMemo,
 }

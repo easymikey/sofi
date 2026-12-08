@@ -85,6 +85,29 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.path().join("sofi.toml")).unwrap(), config);
     }
 
+    #[test]
+    fn audit_binds_each_warning_to_its_pin_and_preserves_registry_order() {
+        let registry = MiniRegistry::with_advisories(
+            None,
+            r#"{
+            "lit":[{"url":"a/3","title":"last package"}],
+            "@acme/icons":[{"url":"a/2","title":"first\n warning"},{"url":"a/1","title":"second"}]
+        }"#,
+        )
+        .unwrap();
+        let dir = project(&registry, KIT).unwrap();
+        let output = audit(dir.path(), &[]).unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            lines(&output.stdout).unwrap(),
+            [
+                "@acme/icons 1.2.0: 2 first warning",
+                "@acme/icons 1.2.0: 1 second",
+                "lit 3.3.1: 3 last package",
+            ]
+        );
+    }
+
     #[rstest]
     #[case::invalid_json("{")]
     #[case::top_level_array("[]")]

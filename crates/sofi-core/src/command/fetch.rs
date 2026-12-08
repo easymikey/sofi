@@ -112,10 +112,6 @@ impl ProjectPackages {
 
 /// Only the `.npmrc` beside the config file is read; it routes the packages.
 impl Paths for ProjectPackages {
-    fn paths(&self) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
     fn npmrc(&self) -> Option<PathBuf> {
         Some(self.dir.clone())
     }
@@ -164,10 +160,6 @@ struct LibraryRequirements {
 
 /// The `.npmrc` that routes the library's packages is the one in its folder.
 impl Paths for LibraryRequirements {
-    fn paths(&self) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
     fn npmrc(&self) -> Option<PathBuf> {
         Some(self.dir.clone())
     }
@@ -273,10 +265,6 @@ pub enum Error {
 }
 
 impl Paths for Fetch {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
@@ -285,9 +273,9 @@ impl Paths for Fetch {
 impl Fetch {
     /// The config file read: its path libraries and its pins.
     fn libraries(read: Read<Self>) -> Result<Libraries, error::Error> {
-        let (command, files) = read.into_parts();
-        let missing = || file::Error::Missing { path: command.config.clone() };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (command, config, _, _) = read.into_config_parts();
+        let (path, text) =
+            config.ok_or(file::Error::Missing { path: command.config })?.into_text()?;
         let config::FetchEntries { libraries, assets, bundles, pins, routes } =
             config::fetch_entries(&path, &text)
                 .map_err(|problems| error::Error::Config { problems })?;

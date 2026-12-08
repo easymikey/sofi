@@ -1,6 +1,6 @@
 use sofi::{
-    __private::{Linter, MarkupFinding, Syntax},
     html::Elements,
+    lint::{Linter, MarkupFinding, Syntax},
 };
 
 const MANIFEST: &str = "fixtures/button.json";
@@ -65,5 +65,20 @@ mod tests {
         let findings = Linter::new(&generated)
             .check("<x-button varient></x-button><sl-button></sl-button>", Syntax::Html);
         assert_eq!(findings.len(), 1);
+    }
+
+    #[rstest::rstest]
+    #[case::html_single_quoted_valid(
+        Syntax::Html,
+        "<sl-button variant='primary' disabled></sl-button>",
+        &[],
+    )]
+    #[case::maud_conditional_with_bad_variant(
+        Syntax::Maud,
+        r#"html! { @if true { sl-button.cta variant="huge" {} } }"#,
+        &[r#"1: <sl-button> variant: value "huge" not in "primary" | "danger" | "2x""#],
+    )]
+    fn lint_edge_cases(#[case] syntax: Syntax, #[case] source: &str, #[case] expected: &[&str]) {
+        assert_eq!(lines(source, syntax), expected);
     }
 }

@@ -1,5 +1,6 @@
 //! Reading the inputs of a run: the manifest, the package.json next to it,
 //! the pins and the declaration files its types come from.
+#![expect(clippy::disallowed_methods, reason = "the files module reads the disk and env")]
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -73,8 +74,7 @@ pub(crate) fn read(
     };
     let absolute_manifest_dir = absolute(&manifest_dir)?;
     // One package.json and one set of pins serve both the import map and the types.
-    let library_package_json: Option<(PathBuf, Result<serde_json::Value, serde_json::Error>)> =
-        owning_package_json(manifest).map(|(path, raw)| (path, serde_json::from_str(&raw)));
+    let library_package_json = owning_package_json(manifest);
     // The types sit relative to a package.json next to the manifest only.
     let adjacent = library_package_json
         .as_ref()
@@ -125,6 +125,12 @@ pub(crate) fn read(
         .iter()
         .flat_map(|inputs| inputs.declarations.absent_files().cloned())
         .chain(std::fs::metadata(&adjacent_path).is_err().then_some(adjacent_path))
+        .chain(
+            config
+                .iter()
+                .filter(|(path, _)| path.ends_with("Cargo.toml"))
+                .map(|(path, _)| path.with_file_name("sofi.toml")),
+        )
         .map(|path| Input::Absent { path });
     let tracked = manifest_inputs
         .iter()
@@ -206,24 +212,26 @@ fn relative(dir: &Path, file: &Path) -> Option<PathBuf> {
 
 /// The package.json of the library `manifest` belongs to: the one next to it,
 /// or the nearest above whose `customElements` names the manifest.
-fn owning_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
+fn owning_package_json(
+    manifest: &Path,
+) -> Option<(PathBuf, serde_json::Result<serde_json::Value>)> {
     let next_to = manifest.with_file_name("package.json");
     std::fs::read_to_string(&next_to)
         .ok()
-        .map(|text| (next_to, text))
-        .or_else(|| declaring_package_json(manifest))
+        .map(|text| (next_to, serde_json::from_str(&text)))
+        .or_else(|| declaring_package_json(manifest).map(|(path, value)| (path, Ok(value))))
 }
 
 /// The nearest package.json above the directory of `manifest` whose
 /// `customElements` names it.
-fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, String)> {
+fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, serde_json::Value)> {
     let absolute = std::path::absolute(manifest).ok()?;
     absolute.ancestors().skip(2).find_map(|dir| {
         let path = dir.join("package.json");
         let text = std::fs::read_to_string(&path).ok()?;
         let value: serde_json::Value = serde_json::from_str(&text).ok()?;
         let declared = value.get("customElements")?.as_str()?;
-        (dir.join(declared.trim_start_matches("./")) == absolute).then_some((path, text))
+        (dir.join(declared.trim_start_matches("./")) == absolute).then_some((path, value))
     })
 }
 
@@ -284,7 +292,6 @@ pub(crate) fn out_dir() -> Result<PathBuf, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packages::store_package;
     use crate::test_support::integrity;
     use sofi_types::integrity::Integrity;
 
@@ -302,7 +309,7 @@ mod tests {
         )?;
         let package_json = r#"{ "main": "index.js" }"#;
         let dir = Cache::new(tmp.path().join("cache")).package(cached_integrity);
-        store_package(&dir, |into| std::fs::write(into.join("package.json"), package_json))?;
+        dir.store(|into| std::fs::write(into.join("package.json"), package_json))?;
         Ok(tmp)
     }
 

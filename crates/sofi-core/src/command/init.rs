@@ -1,6 +1,6 @@
 //! `sofi init`: the flags and defaults of what to add and how to use it, then `sofi add`.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::{
     codegen::Backend,
@@ -181,18 +181,8 @@ fn library(dir: &str, file: Option<File>) -> Result<(PackageName, Option<PathBuf
     let (path, text) = file.unwrap_or(missing).into_text()?;
     let package = add::package_json(&path, &text)?;
     let name = add::manifest_library_name(&path, &package)?.clone();
-    let manifest =
-        package.custom_elements.as_deref().and_then(|field| package_file(Path::new(dir), field));
+    let manifest = package.custom_elements_target().map(|target| target.join_under(Path::new(dir)));
     Ok((name, manifest))
-}
-
-// shortcut: the generator's `package_file` also refuses `%2F` and `node_modules` segments;
-// here the run of build.rs refuses them, so share it when the core may name the generator.
-/// `field` of a package.json inside `dir`, or none when it leaves the package.
-fn package_file(dir: &Path, field: &str) -> Option<PathBuf> {
-    let rest = field.strip_prefix("./").unwrap_or(field);
-    let inside = Path::new(rest).components().all(|part| matches!(part, Component::Normal(_)));
-    inside.then(|| dir.join(rest))
 }
 
 /// The library and the backend it generates for.
@@ -469,10 +459,10 @@ mod tests {
         );
 
         let report = round_report(round).ok_or("asked or failed")?;
-        let (new_build_script, _) =
-            report.files.get(Path::new("sofi.toml")).ok_or("no config written")?;
+        let new_build_script =
+            report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no config written")?;
         assert!(
-            String::from_utf8(new_build_script.clone())?
+            String::from_utf8(new_build_script.to_vec())?
                 .contains(r#"lit = { version = "^3", backend = "maud", output = "src/ui.rs" }"#)
         );
         Ok(())
@@ -498,6 +488,33 @@ mod tests {
 
         let error = round_error(round).ok_or("did not fail")?;
         assert_eq!(error.to_string(), "build.rs can only generate from a library folder");
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::percent_encoded_traversal("./a/%2f../custom-elements.json")]
+    #[case::uppercase_encoded_traversal("./a/%2F../custom-elements.json")]
+    #[case::node_modules("./node_modules/evil/custom-elements.json")]
+    #[case::encoded_node_modules("./%6eode_modules/evil/custom-elements.json")]
+    fn a_build_script_rejects_unsafe_custom_elements_targets(
+        #[case] custom_elements: &str,
+    ) -> Fallible {
+        let package_json = format!(r#"{{"name":"acme-ui","customElements":"{custom_elements}"}}"#);
+        let answers = Responses {
+            read: sofi_toml_only([
+                found("kit/package.json", &package_json),
+                ("build.rs".into(), Ok(File::Missing { path: "build.rs".into() })),
+            ]),
+            ..Responses::default()
+        };
+        let flags = Init { build_rs: true, ..init("kit")? };
+
+        let error = round_error(run(flags, &answers, Verbosity::Normal)).ok_or("did not fail")?;
+        assert_eq!(error.to_string(), "cannot add the library");
+        assert_eq!(
+            core::error::Error::source(&error).ok_or("no source")?.to_string(),
+            "kit/package.json has no customElements field inside the package"
+        );
         Ok(())
     }
 }

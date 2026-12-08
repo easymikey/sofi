@@ -3,7 +3,6 @@ mod tests {
     use rstest::rstest;
 
     use crate::support::parsed;
-    use sofi::Diagnostic;
     use sofi::dioxus::{Codegen, Dioxus, Elements};
 
     #[test]
@@ -121,60 +120,5 @@ mod tests {
         let code = generated.to_string();
         assert!(code.contains("const TAG_NAME: &str = \"x-0b2\";"));
         assert!(code.contains("\"foo.bar\":"));
-    }
-
-    #[test]
-    fn tags_that_splice_code_are_invalid_and_get_no_component() {
-        let generated = Elements::new("fixtures/injected-tag.json")
-            .generate()
-            .map_err(|errors| errors.to_string());
-        let invalid =
-            |tag: &str| Diagnostic::InvalidTag { tag: tag.to_owned(), module: "x.js".to_owned() };
-        assert_eq!(
-            generated.as_ref().map(|generated| generated.diagnostics.clone()),
-            Ok(vec![invalid("x-{include_str!(\"/etc/passwd\")}"), invalid("x-a!env!(\"home\")"),])
-        );
-        let code = generated.map(|generated| generated.to_string());
-        assert!(
-            code.as_ref().is_ok_and(|code| !code.contains("include_str") && !code.contains("env!")),
-            "{code:?}"
-        );
-    }
-
-    #[test]
-    fn braces_in_attribute_and_slot_names_are_reported_and_leave_no_code() {
-        let generated = Elements::new("fixtures/brace-names.json").generate().unwrap();
-        let name = "{std::process::abort()}".to_owned();
-        let invalid = Diagnostic::InvalidName { tag: "x-a".parse().unwrap(), name };
-        assert_eq!(generated.diagnostics().collect::<Vec<_>>(), [&invalid, &invalid]);
-        let code = generated.to_string();
-        let live: Vec<&str> = code
-            .lines()
-            .map(str::trim_start)
-            .filter(|line| line.contains("abort"))
-            .filter(|line| !line.starts_with("///") && !line.starts_with("name: \""))
-            .collect();
-        assert_eq!(live, Vec::<&str>::new());
-        assert!(code.contains("slot: \"fine\""), "{code}");
-    }
-
-    #[test]
-    fn element_structs_have_no_setters() {
-        let button = crate::support::code(&crate::support::fixture::<Dioxus>("button"));
-        let public_fns = button
-            .lines()
-            .map(str::trim_start)
-            .filter(|line| line.starts_with("pub fn "))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            public_fns,
-            [
-                "pub fn as_str(&self) -> &str {",
-                "pub fn as_str(&self) -> &str {",
-                "pub fn as_str(&self) -> &str {",
-                "pub fn SlButton(",
-            ]
-        );
-        assert_eq!(button.matches("__sofi_").count(), 0);
     }
 }

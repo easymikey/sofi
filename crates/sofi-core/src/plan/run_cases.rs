@@ -1,39 +1,51 @@
 //! Whole runs of a plan over answers built by hand: the pure core without a
 //! shell, as `run` sees it.
 
-use alloc::collections::BTreeMap;
+use alloc::{collections::BTreeMap, sync::Arc};
 use std::path::{Path, PathBuf};
+
+use rstest::rstest;
 
 use super::{Command, Plan, Project, Resolvable, answer::Read};
 use crate::{
-    cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+    cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+    command::audit::Audit,
     config::Config,
-    event::Verbosity,
-    exchange::{Registry, Request, Responses},
+    event::{Event, Verbosity},
+    exchange::{CacheKeys, Registry, Request, Requests, Responses},
     file::{File, Paths},
     npmrc::Registries,
-    package_name::PackageName,
+    package_name::{PackageId, PackageName},
+    range::Version,
     registry_url::RegistryUrl,
-    report::{Report, Write},
+    report::{FileChanges, Format, Report, Write},
     resolve::{PreferredVersions, Requirements},
     secret::Text,
 };
 
 type TestResult = Result<(), Box<dyn core::error::Error>>;
+type PackumentMap = BTreeMap<(PackageName, Registry), Result<String, crate::fetch::RegistryError>>;
+
+struct ReplayTrace {
+    report: Report,
+    events: Vec<Event>,
+    streamed: Vec<Event>,
+    rounds: usize,
+}
 
 const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
 const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
 /// A report that says `lines` and writes `out.txt`.
 fn output_report(lines: Vec<String>) -> Report {
-    let files = [(PathBuf::from("out.txt"), (vec![1], None))].into_iter().collect();
-    Report { files, lines, ..Report::default() }
+    let effects = FileChanges::new().with_generated_write("out.txt".into(), vec![1], None);
+    Report { effects, lines, ..Report::default() }
 }
 
 /// The report of a round, as its lines and how many files it writes.
 fn report_output(command: impl Command, responses: &Responses) -> Option<(Vec<String>, usize)> {
     round_report(run(command, responses, Verbosity::Normal))
-        .map(|report| (report.lines, report.files.len()))
+        .map(|report| (report.lines, report.effects.len()))
 }
 
 /// The answers of a project whose `path` is `text`.
@@ -137,7 +149,10 @@ impl Command for ListResolvedPins {
 #[test]
 fn a_plan_stops_at_what_the_shell_has_not_brought_and_goes_on_when_it_has() {
     let before = run(CountBytes { dry_run: false }, &Responses::default(), Verbosity::Verbose);
-    assert_eq!(pending_request(before), Some((Request::Reads(vec!["a.txt".into()]), 1)));
+    assert_eq!(
+        pending_requests(before),
+        Some((Requests::from([Request::Read("a.txt".into())]), 1))
+    );
     let responses = file("a.txt", "abc");
     assert_eq!(
         report_output(CountBytes { dry_run: false }, &responses),
@@ -189,10 +204,13 @@ fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestRes
     let routed = file("app/sofi.toml", CONFIG);
     let lit = "lit".parse::<PackageName>()?;
     let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
-    let before = pending_request(run(ListResolvedPins, &routed, Verbosity::Normal));
+    let before = pending_requests(run(ListResolvedPins, &routed, Verbosity::Normal));
     assert_eq!(
-        before.map(|(request, _)| request),
-        Some(Request::Packument { name: lit.clone(), registry: registry.clone() })
+        before.map(|(requests, _)| requests),
+        Some(Requests::from([Request::Packument {
+            name: lit.clone(),
+            registry: registry.clone(),
+        }]))
     );
     let packument: BTreeMap<_, _> = [((lit, registry), Ok(LIT.to_owned()))].into_iter().collect();
     let responses = Responses { packument, ..routed };
@@ -200,5 +218,499 @@ fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestRes
         report_output(ListResolvedPins, &responses),
         Some((vec!["lit 3.0.0".to_owned()], 1))
     );
+    Ok(())
+}
+
+fn packument_json(deps: &[(&str, &str)]) -> String {
+    let deps_map: BTreeMap<_, _> = deps.iter().copied().collect();
+    serde_json::json!({
+        "versions": {
+            "1.0.0": {
+                "dist": {
+                    "tarball": "https://r/p.tgz",
+                    "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                },
+                "dependencies": deps_map
+            }
+        }
+    })
+    .to_string()
+}
+
+fn tree_packuments(registry: &Registry) -> Result<PackumentMap, Box<dyn core::error::Error>> {
+    [
+        ("root", packument_json(&[("dep-a", "^1"), ("dep-b", "^1"), ("dep-c", "^1")])),
+        ("dep-a", packument_json(&[("leaf", "^1")])),
+        ("dep-b", packument_json(&[])),
+        ("dep-c", packument_json(&[])),
+        ("leaf", packument_json(&[])),
+    ]
+    .into_iter()
+    .map(|(name, json)| Ok(((name.parse::<PackageName>()?, registry.clone()), Ok(json))))
+    .collect()
+}
+
+fn tree_responses() -> Result<(Registry, Responses), Box<dyn core::error::Error>> {
+    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    let config = "[dependencies]\nroot = { version = \"^1\", output = \"root.rs\" }\n";
+    let base = file("app/sofi.toml", config);
+    let responses = Responses { packument: tree_packuments(&registry)?, ..base };
+    Ok((registry, responses))
+}
+
+#[test]
+fn root_with_three_dependencies_resolves_all_three_in_one_wavefront_round() -> TestResult {
+    let (registry, full) = tree_responses()?;
+    let routed = file(
+        "app/sofi.toml",
+        "[dependencies]\nroot = { version = \"^1\", output = \"root.rs\" }\n",
+    );
+    let root_name = "root".parse::<PackageName>()?;
+    let root_only = Responses {
+        packument: [(
+            (root_name.clone(), registry.clone()),
+            full.packument.get(&(root_name, registry.clone())).cloned().ok_or("missing root")?,
+        )]
+        .into_iter()
+        .collect(),
+        ..routed
+    };
+
+    let wave = pending_requests(run(ListResolvedPins, &root_only, Verbosity::Normal))
+        .ok_or("expected wavefront")?
+        .0;
+    let expected: Requests = ["dep-a", "dep-b", "dep-c"]
+        .into_iter()
+        .map(|name| Ok(Request::Packument { name: name.parse()?, registry: registry.clone() }))
+        .collect::<Result<_, crate::range::ParseError>>()?;
+    assert_eq!(wave, expected);
+    Ok(())
+}
+
+#[test]
+fn arc_packument_memoization_parses_each_packument_once_across_rounds() -> TestResult {
+    let (registry, full) = tree_responses()?;
+    let pack = |name: &str| -> Result<_, Box<dyn core::error::Error>> {
+        let pkg = name.parse::<PackageName>()?;
+        let val = full.packument.get(&(pkg.clone(), registry.clone())).cloned().ok_or("missing")?;
+        Ok(((pkg, registry.clone()), val))
+    };
+
+    // Round 1: only root present -> parses root once, asks for dep-a, dep-b, dep-c.
+    let r1 = Responses {
+        packument: [pack("root")?].into_iter().collect(),
+        ..file(
+            "app/sofi.toml",
+            "[dependencies]\nroot = { version = \"^1\", output = \"root.rs\" }\n",
+        )
+    };
+    assert!(pending_requests(run(ListResolvedPins, &r1, Verbosity::Normal)).is_some());
+    assert_eq!(r1.packument_memo.parse_count(), 1);
+    let root_ptr = r1
+        .packument_memo
+        .cached_packument(&"root".parse()?, &registry.url)
+        .ok_or("missing cached root")?;
+
+    // Round 2: add dep-a, dep-b, dep-c -> parses only those 3 (total 4), asks for leaf.
+    let wave2: BTreeMap<_, _> =
+        ["root", "dep-a", "dep-b", "dep-c"].into_iter().map(pack).collect::<Result<_, _>>()?;
+    let r2 = Responses { packument: wave2, ..r1 };
+    assert!(pending_requests(run(ListResolvedPins, &r2, Verbosity::Normal)).is_some());
+    assert_eq!(r2.packument_memo.parse_count(), 4);
+    let root_ptr_2 = r2
+        .packument_memo
+        .cached_packument(&"root".parse()?, &registry.url)
+        .ok_or("missing cached root")?;
+    assert!(Arc::ptr_eq(&root_ptr, &root_ptr_2));
+
+    // Round 3: add leaf -> parses only leaf (total 5) and finishes.
+    let r3 = Responses { packument: full.packument, ..r2 };
+    assert_eq!(
+        report_output(ListResolvedPins, &r3),
+        Some((
+            vec![
+                "dep-a 1.0.0".to_owned(),
+                "dep-b 1.0.0".to_owned(),
+                "dep-c 1.0.0".to_owned(),
+                "leaf 1.0.0".to_owned(),
+                "root 1.0.0".to_owned(),
+            ],
+            1
+        ))
+    );
+    assert_eq!(r3.packument_memo.parse_count(), 5);
+
+    // Round 4: replay does zero additional parses.
+    assert!(round_report(run(ListResolvedPins, &r3, Verbosity::Normal)).is_some());
+    assert_eq!(r3.packument_memo.parse_count(), 5);
+    Ok(())
+}
+
+fn fulfil_from_pool(
+    requests: Requests,
+    limit: usize,
+    pool: &Responses,
+    current: Responses,
+) -> Responses {
+    requests.into_iter().take(limit).fold(current, |acc, request| match request {
+        Request::Read(path) => {
+            let entry = pool.read.get(&path).cloned().map(|val| (path, val)).into_iter();
+            Responses { read: acc.read.into_iter().chain(entry).collect(), ..acc }
+        }
+        Request::Npmrc(dir) => {
+            let entry = pool.npmrc.get(&dir).cloned().map(|val| (dir, val)).into_iter();
+            Responses { npmrc: acc.npmrc.into_iter().chain(entry).collect(), ..acc }
+        }
+        Request::Packument { name, registry } => {
+            let key = (name, registry);
+            let entry = pool.packument.get(&key).cloned().map(|val| (key, val)).into_iter();
+            Responses { packument: acc.packument.into_iter().chain(entry).collect(), ..acc }
+        }
+        Request::Advisories { id, registry } => {
+            let key = (id, registry);
+            let entry = pool.advisories.get(&key).cloned().map(|val| (key, val)).into_iter();
+            Responses { advisories: acc.advisories.into_iter().chain(entry).collect(), ..acc }
+        }
+        Request::List(_)
+        | Request::Fetch { .. }
+        | Request::Cached(_)
+        | Request::CompareManifests(_)
+        | Request::Lint(_)
+        | Request::Generate(_) => acc,
+    })
+}
+
+fn report_key(
+    report: Report,
+) -> (FileChanges, Vec<String>, Vec<String>, usize, crate::report::ExitStatus) {
+    (report.effects, report.lines, report.stderr, report.errors.len(), report.status)
+}
+
+fn check_and_append_events(
+    prev: &[Event],
+    curr: &[Event],
+    streamed: Vec<Event>,
+    kind: &str,
+) -> Vec<Event> {
+    assert!(
+        curr.starts_with(prev),
+        "{kind} events are not prefix-monotonic:\nprev: {prev:?}\ncurr: {curr:?}"
+    );
+    streamed.into_iter().chain(curr.iter().skip(prev.len()).cloned()).collect()
+}
+
+struct DriveState {
+    responses: Responses,
+    prev_events: Vec<Event>,
+    streamed: Vec<Event>,
+    rounds: usize,
+}
+
+fn drive_round<C: Command>(
+    make: &impl Fn() -> C,
+    pool: &Responses,
+    batch_size: usize,
+    state: DriveState,
+) -> Result<ReplayTrace, Box<dyn core::error::Error>> {
+    match run(make(), &state.responses, Verbosity::Verbose) {
+        crate::Round::Requests { requests, events } => drive_round(
+            make,
+            pool,
+            batch_size,
+            DriveState {
+                responses: fulfil_from_pool(requests, batch_size, pool, state.responses),
+                streamed: check_and_append_events(
+                    &state.prev_events,
+                    &events,
+                    state.streamed,
+                    "round",
+                ),
+                prev_events: events,
+                rounds: state.rounds + 1,
+            },
+        ),
+        crate::Round::Done { result, events, .. } => Ok(ReplayTrace {
+            streamed: check_and_append_events(&state.prev_events, &events, state.streamed, "final"),
+            report: result?,
+            events,
+            rounds: state.rounds + 1,
+        }),
+    }
+}
+
+fn drive_command<C: Command>(
+    make: impl Fn() -> C,
+    pool: &Responses,
+    batch_size: usize,
+) -> Result<ReplayTrace, Box<dyn core::error::Error>> {
+    let init = DriveState {
+        responses: Responses::default(),
+        prev_events: Vec::new(),
+        streamed: Vec::new(),
+        rounds: 0,
+    };
+    drive_round(&make, pool, batch_size, init)
+}
+
+type AdvisoryEntry = (
+    (PackageId, Registry),
+    Result<Vec<crate::advisory::AdvisoryRecord>, crate::fetch::RegistryError>,
+);
+
+fn advisory_entry(
+    name: &str,
+    v1: &Version,
+    registry: &Registry,
+) -> Result<AdvisoryEntry, crate::range::ParseError> {
+    let id = PackageId { name: name.parse()?, version: v1.clone() };
+    let recs = if name == "dep-b" {
+        vec![crate::advisory::AdvisoryRecord { id: "GHSA-1".into(), title: "test".into() }]
+    } else {
+        Vec::new()
+    };
+    Ok(((id, registry.clone()), Ok(recs)))
+}
+
+fn audit_pool() -> Result<Responses, Box<dyn core::error::Error>> {
+    let (registry, mut pool) = tree_responses()?;
+    let config = "[dependencies]\nroot = \"^1\"\n";
+    pool.read = sofi_toml_only([(
+        "sofi.toml".into(),
+        Ok(File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None }),
+    )]);
+    pool.npmrc = [("".into(), Ok(Text::new(String::new())))].into_iter().collect();
+    let v1 = Version::parse("1.0.0")?;
+    pool.advisories = ["root", "dep-a", "dep-b", "dep-c", "leaf"]
+        .into_iter()
+        .map(|name| advisory_entry(name, &v1, &registry))
+        .collect::<Result<_, crate::range::ParseError>>()?;
+    Ok(pool)
+}
+
+#[rstest]
+#[case::single_item_partial(1)]
+#[case::pair_partial(2)]
+fn replay_invariance_holds_across_partial_vs_full_wavefront_responses(
+    #[case] partial_batch: usize,
+) -> TestResult {
+    let (_, resolve_pool) = tree_responses()?;
+    let full = drive_command(|| ListResolvedPins, &resolve_pool, usize::MAX)?;
+    let part = drive_command(|| ListResolvedPins, &resolve_pool, partial_batch)?;
+    assert_eq!(report_key(part.report), report_key(full.report));
+    assert_eq!(part.events, full.events);
+    assert_eq!(part.streamed, full.events);
+    assert_eq!(full.streamed, full.events);
+    assert!(
+        full.rounds < part.rounds,
+        "expected full ({}) < partial ({})",
+        full.rounds,
+        part.rounds
+    );
+
+    let audit_answers = audit_pool()?;
+    let audit_cmd = || Audit { config: "sofi.toml".into(), format: Format::Text };
+    let audit_full = drive_command(audit_cmd, &audit_answers, usize::MAX)?;
+    let audit_part = drive_command(audit_cmd, &audit_answers, partial_batch)?;
+    assert_eq!(report_key(audit_part.report), report_key(audit_full.report));
+    assert_eq!(audit_part.events, audit_full.events);
+    assert_eq!(audit_part.streamed, audit_full.events);
+    assert_eq!(audit_full.streamed, audit_full.events);
+    assert!(
+        audit_full.rounds < audit_part.rounds,
+        "expected audit full ({}) < partial ({})",
+        audit_full.rounds,
+        audit_part.rounds
+    );
+    Ok(())
+}
+
+struct MultiBatch;
+
+impl Paths for MultiBatch {
+    fn paths(&self) -> Vec<PathBuf> {
+        vec!["extra-b.txt".into(), "extra-a.txt".into(), "extra-b.txt".into()]
+    }
+
+    fn config(&self) -> Option<&Path> {
+        Some(Path::new("app/sofi.toml"))
+    }
+
+    fn npmrc(&self) -> Option<PathBuf> {
+        Some(PathBuf::from("app"))
+    }
+}
+
+impl crate::file::Dirs for MultiBatch {
+    fn dirs(&self) -> Vec<crate::file::Dir> {
+        vec![crate::file::Dir::Folder("dir-b".into()), crate::file::Dir::Folder("dir-a".into())]
+    }
+}
+
+impl CacheKeys for MultiBatch {
+    fn cache_keys(&self) -> Vec<crate::integrity::Integrity> {
+        [
+            "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            "sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        ]
+        .into_iter()
+        .filter_map(|s| s.parse().ok())
+        .collect()
+    }
+}
+
+fn test_package(
+    name: &str,
+    integrity: crate::integrity::Integrity,
+    v1: Option<&Version>,
+    reg: &Registry,
+) -> Option<crate::fetch::Package> {
+    Some(crate::fetch::Package {
+        id: PackageId { name: name.parse().ok()?, version: v1?.clone() },
+        registry: reg.clone(),
+        integrity,
+    })
+}
+
+impl crate::fetch::Packages for MultiBatch {
+    fn packages(&self) -> Vec<crate::fetch::Package> {
+        let reg = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+        let v1 = Version::parse("1.0.0").ok();
+        let keys = self.cache_keys();
+        ["pkg-a", "pkg-b"]
+            .into_iter()
+            .zip(keys)
+            .filter_map(|(name, integrity)| test_package(name, integrity, v1.as_ref(), &reg))
+            .collect()
+    }
+}
+
+impl crate::elements::ManifestComparisons for MultiBatch {
+    fn comparisons(&self) -> Vec<crate::elements::ManifestComparison> {
+        ["one", "two"]
+            .into_iter()
+            .map(|name| crate::elements::ManifestComparison {
+                after: crate::elements::Manifest::File(format!("{name}-new.json").into()),
+                before: Box::new(crate::elements::Manifest::File(
+                    format!("{name}-old.json").into(),
+                )),
+                selection: Box::default(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BatchKind {
+    Read,
+    List,
+    Cached,
+    Fetch,
+    Compare,
+}
+
+struct BatchStep(BatchKind);
+
+fn batch_read_report(read: Read<MultiBatch>) -> Report {
+    let (_, cfg, files, _) = read.into_config_parts();
+    output_report(vec![format!("{}:{}", cfg.is_some(), files.len())])
+}
+
+fn empty_report<T>(_: T) -> Report {
+    Report::default()
+}
+
+fn batch_plan(kind: BatchKind, project: Project<'_>) -> Plan<'_, Report> {
+    let step = project.ready(MultiBatch);
+    match kind {
+        BatchKind::Read => step.read().map(batch_read_report).report(),
+        BatchKind::List => step.list().map(empty_report).report(),
+        BatchKind::Cached => step.cached().map(empty_report).report(),
+        BatchKind::Fetch => step.fetch().map(empty_report).report(),
+        BatchKind::Compare => step.compare_manifests().map(empty_report).report(),
+    }
+}
+
+impl Command for BatchStep {
+    fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
+        batch_plan(self.0, project)
+    }
+}
+
+#[rstest]
+#[case::read(BatchKind::Read, 5, 5)]
+#[case::list(BatchKind::List, 2, 2)]
+#[case::cached(BatchKind::Cached, 2, 0)]
+#[case::fetch(BatchKind::Fetch, 2, 0)]
+#[case::compare(BatchKind::Compare, 2, 2)]
+fn effect_steps_batch_all_missing_queries_into_one_wavefront(
+    #[case] kind: BatchKind,
+    #[case] expected_requests: usize,
+    #[case] expected_events: usize,
+) {
+    let round = run(BatchStep(kind), &Responses::default(), Verbosity::Verbose);
+    let (requests, events) = pending_requests(round).unwrap();
+    assert_eq!((requests.len(), events), (expected_requests, expected_events));
+}
+
+#[test]
+fn read_all_keeps_config_disjoint_from_extra_paths_and_deduplicates_events() {
+    let read = sofi_toml_only([
+        (
+            "app/sofi.toml".into(),
+            Ok(File::Found { path: "app/sofi.toml".into(), bytes: b"".to_vec(), mode: None }),
+        ),
+        (
+            "extra-a.txt".into(),
+            Ok(File::Found { path: "extra-a.txt".into(), bytes: b"a".to_vec(), mode: None }),
+        ),
+        (
+            "extra-b.txt".into(),
+            Ok(File::Found { path: "extra-b.txt".into(), bytes: b"b".to_vec(), mode: None }),
+        ),
+    ]);
+    let responses = Responses { read, ..app_npmrc() };
+    assert_eq!(
+        report_output(BatchStep(BatchKind::Read), &responses),
+        Some((vec!["true:3".to_owned()], 1))
+    );
+    let crate::Round::Done { events, .. } =
+        run(BatchStep(BatchKind::Read), &responses, Verbosity::Verbose)
+    else {
+        panic!("expected done");
+    };
+    let reading_count = events.iter().filter(|e| matches!(e, Event::Reading(_))).count();
+    assert_eq!(reading_count, 4);
+}
+
+#[test]
+fn update_tree_of_wave_batches_multiple_selected_packages() -> TestResult {
+    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    let config = "[dependencies]\ndep-a = \"^1\"\ndep-b = \"^1\"\n\n[pins]\ndep-a = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\ndep-b = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+    let responses = Responses {
+        read: sofi_toml_only([(
+            "sofi.toml".into(),
+            Ok(File::Found {
+                path: "sofi.toml".into(),
+                bytes: config.as_bytes().to_vec(),
+                mode: None,
+            }),
+        )]),
+        npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
+        ..Responses::default()
+    };
+    let cmd = crate::command::update::Update {
+        names: vec!["dep-a".into(), "dep-b".into()],
+        config: "sofi.toml".into(),
+        format: Format::Text,
+        accept_tarball_change: false,
+        cache: None,
+    };
+    let (wave, _) =
+        pending_requests(run(cmd, &responses, Verbosity::Normal)).ok_or("expected wave")?;
+    let expected = Requests::from([
+        Request::Packument { name: "dep-a".parse()?, registry: registry.clone() },
+        Request::Packument { name: "dep-b".parse()?, registry },
+    ]);
+    assert_eq!(wave, expected);
     Ok(())
 }

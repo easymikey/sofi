@@ -91,13 +91,9 @@ pub(super) fn style_builder(
     }
 }
 
-/// `selector(host)` for a part or state name enum; nothing for other kinds.
-pub(super) fn selector(enum_name: &Ident, suffix: &str) -> Option<TokenStream> {
-    let (pattern, doc) = match suffix {
-        "Part" => ("{host}::part({})", " `host::part(name)`."),
-        "State" => ("{host}:state({})", " `host:state(name)`."),
-        _ => return None,
-    };
+/// `selector(host)` for a part or state name enum; nothing when `selector` is `None`.
+fn selector(enum_name: &Ident, selector: Option<(&str, &str)>) -> Option<TokenStream> {
+    let (pattern, doc) = selector?;
     Some(quote! {
         impl #enum_name {
             #[doc = #doc]
@@ -199,6 +195,34 @@ enum StyleNameKind {
     State,
 }
 
+struct StyleNameSpec {
+    suffix: &'static str,
+    what: &'static str,
+    selector: Option<(&'static str, &'static str)>,
+}
+
+impl StyleNameKind {
+    const fn spec(self) -> StyleNameSpec {
+        match self {
+            Self::Part => StyleNameSpec {
+                suffix: "Part",
+                what: "CSS shadow parts",
+                selector: Some(("{host}::part({})", " `host::part(name)`.")),
+            },
+            Self::CssCustomProperty => StyleNameSpec {
+                suffix: "CssProperty",
+                what: "CSS custom properties",
+                selector: None,
+            },
+            Self::State => StyleNameSpec {
+                suffix: "State",
+                what: "Names",
+                selector: Some(("{host}:state({})", " `host:state(name)`.")),
+            },
+        }
+    }
+}
+
 /// The name enum of `names` and its `selector`, if any.
 fn style_enums(
     name: &Ident,
@@ -206,17 +230,13 @@ fn style_enums(
     names: &[(&str, Option<&Deprecated>)],
     taken: &mut TypeNames,
 ) -> Vec<TokenStream> {
-    let (suffix, what) = match kind {
-        StyleNameKind::Part => ("Part", "CSS shadow parts"),
-        StyleNameKind::CssCustomProperty => ("CssProperty", "CSS custom properties"),
-        StyleNameKind::State => ("State", "Names"),
-    };
+    let StyleNameSpec { suffix, what, selector: sel } = kind.spec();
     let enum_name = taken.fresh(&format!("{name}{suffix}"));
     let items: Vec<_> =
         names.iter().map(|(item, deprecated)| (*item, deprecation(*deprecated))).collect();
     let doc = format!(" {what} of [`{name}`].");
     std::iter::once(name_enum(&enum_name, &doc, " The name as CSS spells it.", &items))
-        .chain(selector(&enum_name, suffix))
+        .chain(selector(&enum_name, sel))
         .collect()
 }
 

@@ -4,7 +4,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::codegen::CodegenOutput;
+use sofi_types::{
+    codegen::CodegenOutput,
+    reconcile::{DiskEntry, FeatureTable, ManagedOutput, ModuleGating, ReconcileInput},
+};
 
 use crate::codegen::GENERATED_HEADER;
 
@@ -59,30 +62,36 @@ pub struct OutputFilePlan {
 /// ```
 #[must_use]
 pub fn reconcile(want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> OutputFilePlan {
-    let write = want
+    let scopes = want.files.keys().map(|path| scope_for_path(path)).collect();
+    let files = want
         .files
         .iter()
-        .filter(|(path, text)| disk.get(*path) != Some(*text))
-        .map(|(path, text)| (path.clone(), text.clone()))
-        .collect();
-    let dirs: BTreeSet<&Path> = want
-        .files
-        .keys()
-        .filter(|path| path.file_name().is_some_and(|name| name == "mod.rs"))
-        .filter_map(|path| path.parent())
-        .collect();
-    let (stale, keep): (Vec<_>, Vec<_>) = disk
-        .iter()
-        .filter(|(path, _)| {
-            path.parent().is_some_and(|dir| dirs.contains(dir))
-                && path.extension().is_some_and(|ext| ext == "rs")
-                && !want.files.contains_key(*path)
+        .filter(|(path, new)| {
+            !disk.get(*path).is_some_and(|old| !old.starts_with(GENERATED_HEADER) && old == *new)
         })
-        .partition(|(_, text)| text.starts_with(GENERATED_HEADER));
+        .map(|(path, new)| (path.clone(), new.clone()))
+        .collect();
+    let disk_entries = disk
+        .iter()
+        .filter(|(path, old)| !want.files.contains_key(*path) || old.starts_with(GENERATED_HEADER))
+        .map(|(path, text)| (path.clone(), DiskEntry::from(text.clone())))
+        .collect();
+    let input = ReconcileInput { scopes, files, features: FeatureTable::new() };
+    let plan = sofi_types::reconcile::reconcile(&input, &disk_entries).unwrap_or_default();
     OutputFilePlan {
-        write,
-        remove: stale.into_iter().map(|(path, _)| path.clone()).collect(),
-        keep: keep.into_iter().map(|(path, _)| path.clone()).collect(),
+        write: plan.writes.into_iter().map(|(path, diff)| (path, diff.new)).collect(),
+        remove: plan.removes.into_keys().collect(),
+        keep: plan.kept,
+    }
+}
+
+fn scope_for_path(path: &Path) -> ManagedOutput {
+    let dir = path.parent().filter(|_| path.file_name().is_some_and(|name| name == "mod.rs"));
+    match dir {
+        Some(dir) => {
+            ManagedOutput::ModuleDir { dir: dir.to_path_buf(), gating: ModuleGating::Plain }
+        }
+        None => ManagedOutput::SingleFile(path.to_path_buf()),
     }
 }
 
@@ -129,6 +138,12 @@ mod tests {
         &[],
         &[]
     )]
+    #[case::non_generated_wanted_file_is_updated(
+        &[("ui/mod.rs", "handwritten")],
+        &[("ui/mod.rs", GENERATED)],
+        &[],
+        &[]
+    )]
     fn reconciles(
         #[case] on_disk: &[(&str, &str)],
         #[case] changed: &[(&str, &str)],
@@ -140,6 +155,23 @@ mod tests {
         assert_eq!(
             reconcile(&want, &files(on_disk)),
             OutputFilePlan { write: files(changed), remove: paths(removed), keep: paths(kept) }
+        );
+    }
+
+    #[test]
+    fn unchanged_non_generated_wanted_file_is_not_written_or_kept() {
+        let want = CodegenOutput {
+            files: files(&[("ui/mod.rs", "handwritten")]),
+            ..CodegenOutput::default()
+        };
+        let on_disk = files(&[("ui/mod.rs", "handwritten"), ("ui/gone.rs", GENERATED)]);
+        assert_eq!(
+            reconcile(&want, &on_disk),
+            OutputFilePlan {
+                write: BTreeMap::new(),
+                remove: paths(&["ui/gone.rs"]),
+                keep: BTreeSet::new(),
+            }
         );
     }
 }

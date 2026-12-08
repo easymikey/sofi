@@ -90,6 +90,49 @@ mod tests {
         assert!(compact.contains("map_or(wasm_bindgen::JsValue::UNDEFINED,"));
     }
 
+    #[rstest]
+    #[cfg_attr(feature = "dioxus", case::dioxus(host_source::<sofi::dioxus::Dioxus>, "handlers:Option<wasm_bindgen::JsValue>"))]
+    #[cfg_attr(feature = "leptos", case::leptos(host_source::<sofi::leptos::Leptos>, "handlers:Option<leptos::prelude::Signal<wasm_bindgen::JsValue,leptos::prelude::LocalStorage>"))]
+    fn only_a_callable_host_value_has_a_function_getter(
+        #[case] generate: fn(&std::path::Path) -> String,
+        #[case] handlers_prop: &str,
+    ) {
+        let fixture = tempfile::tempdir().unwrap();
+        let manifest = fixture.path().join("custom-elements.json");
+        std::fs::write(
+            &manifest,
+            r#"{"modules":[{"path":"kit.js","declarations":[
+            {"name":"Field","customElement":true,"tagName":"x-field","members":[
+                {"kind":"field","name":"handler","type":{"text":"null | (() => void)"}},
+                {"kind":"field","name":"handlers","type":{"text":"Array<() => void>"}},
+                {"kind":"field","name":"callbacks","type":{"text":"Callbacks"}},
+                {"kind":"field","name":"local","type":{"text":"Function"}},
+                {"kind":"field","name":"mixed","type":{"text":"Date | (() => void)"}}
+            ]}]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            fixture.path().join("kit.d.ts"),
+            "export type Callbacks = Array<() => void>; export type Function = boolean;",
+        )
+        .unwrap();
+        let source = generate(&manifest).split_whitespace().collect::<String>();
+        assert!(source.contains("fnhandler(&self)->Result<Option<js_sys::Function>"));
+        assert!(source.contains("fnhandlers(&self)->Result<wasm_bindgen::JsValue,"));
+        assert!(source.contains("fnmixed(&self)->Result<wasm_bindgen::JsValue,"));
+        assert!(source.contains("fncallbacks(&self)->Result<wasm_bindgen::JsValue,"));
+        assert!(source.contains("fnlocal(&self)->Result<bool,"));
+        assert!(source.contains(handlers_prop));
+    }
+
+    fn host_source<B: sofi::Backend + Default>(manifest: &std::path::Path) -> String {
+        sofi::Elements::<B>::new(manifest)
+            .types(manifest.parent().unwrap())
+            .generate()
+            .unwrap()
+            .to_string()
+    }
+
     fn binding_source<B: sofi::Backend + Default>(manifest: &std::path::Path) -> String {
         sofi::Elements::<B>::new(manifest).generate().unwrap().to_string()
     }
@@ -117,5 +160,56 @@ mod tests {
         assert_eq!(source.contains("bind_value: Option<"), !readonly && field == "value");
         assert!(source.contains("on_change: Option<"));
         assert!(source.contains(&format!("pub fn {getter}(&self) -> Result<String,")));
+    }
+
+    #[rstest]
+    #[cfg_attr(feature = "leptos", case::leptos(sofi::Elements::<sofi::leptos::Leptos>::new))]
+    #[cfg_attr(feature = "dioxus", case::dioxus(sofi::Elements::<sofi::dioxus::Dioxus>::new))]
+    fn component_backends_sanitize_tags_braces_and_omit_setters<B: sofi::Backend + Default>(
+        #[case] elements: fn(&'static str) -> sofi::Elements<B>,
+    ) {
+        let injected = elements("fixtures/injected-tag.json").generate();
+        let invalid = |tag: &str| sofi::Diagnostic::InvalidTag {
+            tag: tag.to_owned(),
+            module: "x.js".to_owned(),
+        };
+        assert_eq!(
+            injected.as_ref().map(|g| g.diagnostics.clone()).map_err(ToString::to_string),
+            Ok(vec![invalid("x-{include_str!(\"/etc/passwd\")}"), invalid("x-a!env!(\"home\")")])
+        );
+        let code = injected.map(|g| g.to_string());
+        assert!(code.as_ref().is_ok_and(|c| !c.contains("include_str") && !c.contains("env!")));
+
+        let braced = elements("fixtures/brace-names.json").generate().unwrap();
+        let bad = sofi::Diagnostic::InvalidName {
+            tag: "x-a".parse().unwrap(),
+            name: "{std::process::abort()}".to_owned(),
+        };
+        assert_eq!(braced.diagnostics().collect::<Vec<_>>(), [&bad, &bad]);
+        let braced_code = braced.to_string();
+        let live: Vec<_> = braced_code
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| l.contains("abort") && !l.starts_with("///") && !l.starts_with("name: \""))
+            .collect();
+        assert_eq!(live, Vec::<&str>::new());
+        assert!(braced_code.contains("\"fine\""), "{braced_code}");
+
+        let button = elements("fixtures/button.json").generate().unwrap().to_string();
+        let public_fns: Vec<_> = button
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| line.starts_with("pub fn "))
+            .collect();
+        assert_eq!(
+            public_fns,
+            [
+                "pub fn as_str(&self) -> &str {",
+                "pub fn as_str(&self) -> &str {",
+                "pub fn as_str(&self) -> &str {",
+                "pub fn SlButton(",
+            ]
+        );
+        assert_eq!(button.matches("__sofi_").count(), 0);
     }
 }

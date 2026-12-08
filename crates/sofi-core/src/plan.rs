@@ -33,7 +33,7 @@
 //!
 //! A plan reaches nothing: an effect step looks up what the shell has
 //! brought so far ([`Responses`]), and when the answer is not there yet the
-//! plan stops at that [`Request`], and every later step is skipped. The shell
+//! plan stops at that [`crate::Request`], and every later step is skipped. The shell
 //! fetches the answer and plans again from the start; the plan is
 //! deterministic, so the same steps run to the same point and one step
 //! further. What a plan wants written and printed is the `Report` its last
@@ -45,29 +45,27 @@
 pub mod answer;
 pub mod stage;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use core::{marker::PhantomData, ops::ControlFlow};
 use std::path::{Path, PathBuf};
 
 use crate::{
-    advisory::{self, Advisory},
+    advisory::{self, Advisory, AdvisoryRecord},
     cli::{self, Round},
     command::{Command, generate::work::Generations},
     config::{self, Config},
-    elements::{self, FileFinding, LintRequest, ManifestComparisons, ManifestDiff},
+    elements::{LintRequest, ManifestComparisons},
     error,
     event::{Event, Verbosity},
-    exchange::{CacheKeys, CodegenRequest, CodegenResponse, InCache, Registry, Request, Responses},
-    fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError, TarballChangePolicy},
-    file::{self, Dir, Dirs, File, Paths},
-    integrity::Integrity,
+    exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses},
+    fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError},
+    file::{self, Dirs, File, Paths},
     npmrc::Registries,
     package_name::{PackageId, PackageName},
     pin::Pins,
-    registry::{self, Packument},
+    registry::Packument,
     report::{Format, IntoReport, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Resolution},
-    secret::Text,
 };
 use answer::{
     Audited, Cached, ComparedManifests, Fetched, Generated, Linted, Listed, Read, Resolved,
@@ -124,21 +122,38 @@ pub trait Resolvable {
     fn preferred_versions_for_tree(
         &self,
         _packuments: &Packuments,
-    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, PackageName> {
+    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
         ControlFlow::Break(Ok(self.preferred_versions()))
     }
 }
 
-/// Why a plan went no further: the shell has to bring something, or a step failed.
+/// Why a plan went no further: the shell has to bring a wavefront, or a step failed.
 #[derive(Debug)]
 enum Stop {
-    Requests(Request),
+    Requests(Requests),
     Failed(error::Error),
     /// The config file is not there; the registries beside it are, for `or_default`.
     Unconfigured {
         path: PathBuf,
         registries: Registries,
     },
+}
+
+/// Combines two independent fallible results, merging [`Stop::Requests`] wavefronts
+/// via set union so both execute in one shell round.
+fn zip_stop<A, B>(first: Result<A, Stop>, second: Result<B, Stop>) -> Result<(A, B), Stop> {
+    match (first, second) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(Stop::Requests(left)), Err(Stop::Requests(right))) => {
+            Err(Stop::Requests(left.into_iter().chain(right).collect()))
+        }
+        (Err(Stop::Requests(wave)), Ok(_)) | (Ok(_), Err(Stop::Requests(wave))) => {
+            Err(Stop::Requests(wave))
+        }
+        (Err(Stop::Failed(error)), _) | (_, Err(Stop::Failed(error))) => Err(Stop::Failed(error)),
+        (Err(unconfigured @ Stop::Unconfigured { .. }), _)
+        | (_, Err(unconfigured @ Stop::Unconfigured { .. })) => Err(unconfigured),
+    }
 }
 
 impl<E: Into<error::Error>> From<E> for Stop {
@@ -185,108 +200,60 @@ impl Shell<'_> {
         self.events.extend(shown);
     }
 
-    /// The answer `memo` holds for `key`, or the stop that asks for it.
-    fn lookup<K: Ord + Clone, V: Clone>(
-        &self,
-        memo: impl FnOnce(&Responses) -> &BTreeMap<K, V>,
-        key: K,
-        request: impl FnOnce(K) -> Request,
-    ) -> Result<V, Stop> {
-        memo(self.responses).get(&key).cloned().ok_or_else(|| Stop::Requests(request(key)))
+    /// Looks up one typed query, emitting its progress event and stopping if absent.
+    fn query<Q: Query>(&mut self, query: Q) -> Result<Q::Output, Stop> {
+        shell_query(self, query)
+    }
+
+    /// Looks up every query in `queries` in one wavefront, emitting each unique
+    /// query's event in canonical order and returning outputs in input order.
+    fn wave<Q: Query>(
+        &mut self,
+        queries: impl IntoIterator<Item = Q>,
+    ) -> Result<Vec<Q::Output>, Stop> {
+        shell_wave(self, queries)
     }
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
-        self.emit(Event::Reading(path.to_owned()));
-        Ok(self.lookup(|a| &a.read, path.to_owned(), Request::Read)??)
-    }
-
-    /// The files at `paths`; those the shell has not read yet are asked in one request.
-    fn read_each(&mut self, paths: &[PathBuf]) -> Result<Vec<File>, Stop> {
-        paths.iter().cloned().map(Event::Reading).for_each(|event| self.emit(event));
-        let unread: Vec<PathBuf> =
-            paths.iter().filter(|path| !self.responses.read.contains_key(*path)).cloned().collect();
-        match unread.as_slice() {
-            [] => paths.iter().map(|path| self.file_response(path)).collect(),
-            [..] => Err(Stop::Requests(Request::Reads(unread))),
-        }
-    }
-
-    /// The file at `path`, as the shell brought it.
-    fn file_response(&self, path: &Path) -> Result<File, Stop> {
-        Ok(self.lookup(|a| &a.read, path.to_owned(), Request::Read)??)
-    }
-
-    fn list(&mut self, dir: &Dir) -> Result<(PathBuf, Vec<PathBuf>), Stop> {
-        self.emit(Event::Listing(dir.clone()));
-        Ok(self.lookup(|a| &a.list, dir.clone(), Request::List)??)
-    }
-
-    fn npmrc(&self, dir: &Path) -> Result<Text, Stop> {
-        Ok(self.lookup(|a| &a.npmrc, dir.to_owned(), Request::Npmrc)??)
+        Ok(self.query(ReadPath(path.to_owned()))??)
     }
 
     /// The registries and tokens of the `.npmrc` in `dir`.
     fn registries(&mut self, dir: &Path) -> Result<Registries, Stop> {
-        self.emit(Event::Npmrc(dir.to_path_buf()));
-        Ok(Registries::read(&self.npmrc(dir)?)?)
+        let text = self.query(NpmrcDir(dir.to_owned()))??;
+        Ok(Registries::read(&text)?)
     }
+}
 
-    fn packument(
-        &self,
-        package: &PackageName,
-        by: &Registry,
-    ) -> Result<Result<String, RegistryError>, Stop> {
-        let key = (package.clone(), by.clone());
-        self.lookup(|a| &a.packument, key, |(name, registry)| Request::Packument { name, registry })
+fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
+    if let Some(event) = query.event() {
+        shell.emit(event);
     }
+    Q::table(shell.responses)
+        .get(query.key())
+        .cloned()
+        .ok_or_else(|| Stop::Requests(BTreeSet::from([query.into_request()])))
+}
 
-    fn advisories(
-        &self,
-        release: &PackageId,
-        by: &Registry,
-    ) -> Result<Result<String, RegistryError>, Stop> {
-        let key = (release.clone(), by.clone());
-        let request = |(id, registry)| Request::Advisories { id, registry };
-        self.lookup(|a| &a.advisories, key, request)
+fn shell_wave<Q: Query>(
+    shell: &mut Shell<'_>,
+    queries: impl IntoIterator<Item = Q>,
+) -> Result<Vec<Q::Output>, Stop> {
+    let requested: Vec<Q> = queries.into_iter().collect();
+    let unique: BTreeSet<Q> = requested.iter().cloned().collect();
+    let table = Q::table(shell.responses);
+    for event in unique.iter().filter_map(Query::event) {
+        shell.emit(event);
     }
-
-    fn fetch(
-        &self,
-        requested_package: &Package,
-        policy: TarballChangePolicy,
-    ) -> Result<FetchOutcome, Stop> {
-        let request = |(package, tarball_change_policy)| Request::Fetch {
-            package: Box::new(package),
-            tarball_change_policy,
-        };
-        Ok(self.lookup(|a| &a.fetch, (requested_package.clone(), policy), request)??)
+    let missing: Requests = unique
+        .into_iter()
+        .filter(|query| !table.contains_key(query.key()))
+        .map(Query::into_request)
+        .collect();
+    if !missing.is_empty() {
+        return Err(Stop::Requests(missing));
     }
-
-    fn cached(&self, key: &Integrity) -> Result<InCache, Stop> {
-        self.lookup(|a| &a.cached, key.clone(), Request::Cached)
-    }
-
-    fn manifest_diff(
-        &self,
-        comparison: &elements::ManifestComparison,
-    ) -> Result<Result<ManifestDiff, elements::Error>, Stop> {
-        self.lookup(|a| &a.manifest_diffs, comparison.clone(), Request::CompareManifests)
-    }
-
-    fn lint(&self, check: &LintRequest) -> Result<Result<Vec<FileFinding>, elements::Error>, Stop> {
-        self.lookup(|a| &a.lint, check.clone(), Request::Lint)
-    }
-
-    fn generate(
-        &self,
-        request: &CodegenRequest,
-    ) -> Result<Result<CodegenResponse, Vec<String>>, Stop> {
-        self.lookup(
-            |a| &a.generate,
-            request.clone(),
-            |request| Request::Generate(Box::new(request)),
-        )
-    }
+    Ok(requested.iter().filter_map(|query| table.get(query.key()).cloned()).collect())
 }
 
 /// Where every plan starts: a project nothing is known about yet.
@@ -461,7 +428,7 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         S: Settled,
         T: CacheKeys,
     {
-        self.step(|shell, value| lookup_cache_entries(shell, value))
+        self.step(lookup_cache_entries)
     }
 
     /// Effect: downloads and unpacks the packages the value names.
@@ -546,7 +513,7 @@ impl<'w> Plan<'w, Config, stage::Configured> {
 /// How a plan ended, for the shell: what to bring, or what to do and say.
 fn round(outcome: Result<Report, Stop>, events: Vec<Event>, format: Format, write: Write) -> Round {
     match outcome {
-        Err(Stop::Requests(request)) => Round::Requests { request, events },
+        Err(Stop::Requests(requests)) => Round::Requests { requests, events },
         Ok(report) => {
             Round::Done { result: Ok(apply_write_mode(report, write, format)), format, events }
         }
@@ -578,20 +545,20 @@ fn empty_when_missing(stop: Stop) -> Result<Config, Stop> {
 }
 
 /// The file that holds the config looked for at `config`: it, or the
-/// `Cargo.toml` beside it.
+/// `Cargo.toml` beside it, batched in one round.
 fn read_config(shell: &mut Shell<'_>, config: &Path) -> Result<File, Stop> {
-    let sofi_toml = shell.read(config)?;
     let cargo_toml = config.with_file_name("Cargo.toml");
     if cargo_toml == config {
-        return Ok(sofi_toml);
+        return shell.read(config);
     }
-    Ok(config::select_config_file(sofi_toml, shell.read(&cargo_toml)?)?)
+    let (sofi_toml, cargo_file) = zip_stop(shell.read(config), shell.read(&cargo_toml))?;
+    Ok(config::select_config_file(sofi_toml, cargo_file)?)
 }
 
-/// The config file at `path`, and the `.npmrc` beside it.
+/// The config file at `path`, and the `.npmrc` beside it, batched in one round.
 fn load_config(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
-    let file = read_config(shell, path)?;
-    let registries = shell.registries(path.parent().unwrap_or(Path::new("")))?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let (file, registries) = zip_stop(read_config(shell, path), shell.registries(dir))?;
     match file.into_text() {
         Ok((found, text)) => Config::read(&found, &text, registries)
             .map_err(|problems| error::Error::Config { problems }.into()),
@@ -619,128 +586,121 @@ fn try_resolve_packages<R: Resolvable>(
     })
 }
 
-/// What the registries warn of each package of the search.
+/// What the registries warn of each package of the search, fetched in one wavefront.
 fn audit_all<T: Resolvable>(
     shell: &mut Shell<'_>,
     value: Resolved<T>,
 ) -> Result<Audited<Resolved<T>>, Stop> {
-    let advisories = Pins::from(&value.resolution)
+    let queries: Vec<(PackageId, Registry)> = Pins::from(&value.resolution)
         .into_iter()
         .map(|(name, pin)| {
-            audit_release(shell, value.value.registries(), PackageId { name, version: pin.version })
+            let registry = value.value.registries().of(&name);
+            (PackageId { name, version: pin.version }, registry)
         })
+        .collect();
+    let results = shell.wave(queries.iter().cloned())?;
+    let advisories = queries
+        .into_iter()
+        .zip(results)
+        .map(|((id, _), records)| advisories_of(&id, records))
         .collect::<Result<Vec<_>, Stop>>()?
-        .concat();
+        .into_iter()
+        .flatten()
+        .collect();
     Ok(Audited { value, advisories })
 }
 
-/// The files `value` names.
-fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
-    let config = value.config().map(|config| read_config(shell, config)).transpose()?;
-    let paths = value.paths();
-    let others = shell.read_each(paths.get(usize::from(config.is_some())..).unwrap_or_default())?;
-    let files = config.into_iter().chain(others).collect();
-    let registries =
-        value.npmrc().map(|dir| shell.registries(&dir)).transpose()?.unwrap_or_default();
-    Ok(Read { value, files, registries })
+fn advisories_of(
+    id: &PackageId,
+    records: Result<Vec<AdvisoryRecord>, RegistryError>,
+) -> Result<Vec<Advisory>, Stop> {
+    let records = records.map_err(|source| advisory::Error::Lookup { id: id.clone(), source })?;
+    Ok(records
+        .into_iter()
+        .map(|record| Advisory { package: id.clone(), id: record.id, title: record.title })
+        .collect())
 }
 
-/// The directories `value` names.
+/// The files `value` names, batching config, extra files, and `.npmrc` together.
+fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
+    let config = value.config().map(|path| read_config(shell, path)).transpose();
+    let files = shell
+        .wave(value.paths().into_iter().map(ReadPath))
+        .and_then(|results| results.into_iter().collect::<Result<Vec<_>, _>>().map_err(Stop::from));
+    let registries = value.npmrc().map(|dir| shell.registries(&dir)).transpose();
+    let ((config, files), registries) = zip_stop(zip_stop(config, files), registries)?;
+    Ok(Read { value, config, files, registries: registries.unwrap_or_default() })
+}
+
+/// The directories `value` names, listed in one wavefront.
 fn list_all<T: Dirs>(shell: &mut Shell<'_>, value: T) -> Result<Listed<T>, Stop> {
-    let dirs = value
-        .dirs()
+    let dirs = value.dirs();
+    let results = shell.wave(dirs.clone())?;
+    let dirs = dirs
         .into_iter()
-        .map(|dir| {
-            let (root, files) = shell.list(&dir)?;
+        .zip(results)
+        .map(|(dir, listing)| {
+            let (root, files) = listing?;
             Ok((dir, root, files))
         })
         .collect::<Result<_, Stop>>()?;
     Ok(Listed { value, dirs })
 }
 
-/// What the cache holds of the cache keys `value` names.
-fn lookup_cache_entries<T: CacheKeys>(shell: &Shell<'_>, value: T) -> Result<Cached<T>, Stop> {
-    let found = value.cache_keys().iter().map(|key| shell.cached(key)).collect::<Result<_, _>>()?;
+/// What the cache holds of the cache keys `value` names, looked up in one wavefront.
+fn lookup_cache_entries<T: CacheKeys>(shell: &mut Shell<'_>, value: T) -> Result<Cached<T>, Stop> {
+    let found = shell.wave(value.cache_keys())?;
     Ok(Cached { value, found })
 }
 
-/// The packages `value` names, in the cache.
+/// The packages `value` names, in the cache, requested in one wavefront.
 fn fetch_all<T: Packages>(shell: &mut Shell<'_>, value: T) -> Result<Fetched<T>, Stop> {
-    let outcomes = value
-        .packages()
-        .iter()
-        .map(|package| fetch_package(shell, package, value.tarball_change_policy()))
-        .collect::<Result<_, _>>()?;
+    let policy = value.tarball_change_policy();
+    let packages = value.packages();
+    let results = shell.wave(packages.iter().cloned().map(|package| (package, policy)))?;
+    let outcomes = packages
+        .into_iter()
+        .zip(results)
+        .map(|(package, outcome)| record_fetch(shell, package, outcome))
+        .collect::<Result<_, Stop>>()?;
     Ok(Fetched { value, outcomes })
 }
 
-/// Compares the manifest pairs supplied by `value` in order.
+fn record_fetch(
+    shell: &mut Shell<'_>,
+    package: Package,
+    outcome: Result<FetchOutcome, crate::fetch::Error>,
+) -> Result<(PackageName, FetchOutcome), Stop> {
+    let outcome = outcome?;
+    let name = package.id.name.clone();
+    if outcome.status == FetchStatus::Downloaded {
+        shell.emit(Event::Installed(package.id));
+    }
+    Ok((name, outcome))
+}
+
+/// Compares the manifest pairs supplied by `value` in one wavefront.
 fn compare_all<T: ManifestComparisons>(
     shell: &mut Shell<'_>,
     value: T,
 ) -> Result<ComparedManifests<T>, Stop> {
-    let diffs = value
-        .comparisons()
-        .iter()
-        .map(|comparison| compare_manifests(shell, comparison))
-        .collect::<Result<_, _>>()?;
+    let diffs = shell.wave(value.comparisons())?;
     Ok(ComparedManifests { value, diffs })
 }
 
 /// What the generator plans for the jobs `value` names.
 fn generate_all<T: Generations>(shell: &mut Shell<'_>, value: T) -> Result<Generated<T>, Stop> {
-    let response = shell.generate(&value.request())?;
+    let response = shell.query(value.request())?;
     Ok(Generated { value, response })
 }
 
 /// The mistakes of the sources of `check`; a manifest that cannot be
 /// described fails the plan.
 fn check_markup(shell: &mut Shell<'_>, check: &LintRequest) -> Result<Linted, Stop> {
-    shell.emit(Event::Describing(elements::Manifest::File(check.manifest.clone())));
-    Ok(Linted { findings: shell.lint(check)?? })
+    Ok(Linted { findings: shell.query(check.clone())?? })
 }
 
-/// `package` in the cache, and what became of it.
-fn fetch_package(
-    shell: &mut Shell<'_>,
-    package: &Package,
-    tarball_change_policy: TarballChangePolicy,
-) -> Result<(PackageName, FetchOutcome), Stop> {
-    let outcome = shell.fetch(package, tarball_change_policy)?;
-    (outcome.status == FetchStatus::Downloaded)
-        .then(|| package.id.clone())
-        .into_iter()
-        .map(Event::Installed)
-        .for_each(|event| shell.emit(event));
-    Ok((package.id.name.clone(), outcome))
-}
-
-/// The diff or error for one requested comparison.
-fn compare_manifests(
-    shell: &mut Shell<'_>,
-    comparison: &elements::ManifestComparison,
-) -> Result<Result<ManifestDiff, elements::Error>, Stop> {
-    shell.emit(Event::Describing(comparison.after.clone()));
-    shell.manifest_diff(comparison)
-}
-
-/// The advisories of the release `id`, asked of the registry that serves it.
-fn audit_release(
-    shell: &mut Shell<'_>,
-    registries: &Registries,
-    id: PackageId,
-) -> Result<Vec<Advisory>, Stop> {
-    let registry = registries.of(&id.name);
-    shell.emit(Event::Auditing { id: id.clone(), registry: registry.url.clone() });
-    Ok(match shell.advisories(&id, &registry)? {
-        Ok(text) => Advisory::parse(&id, &text),
-        Err(source) => Err(advisory::Error::Lookup { id, source }),
-    }?)
-}
-
-/// The search of `value`, fed packuments until it is done. The outer error
-/// is what the shell has yet to bring; the inner one is the search failing or
-/// a registry that does not answer.
+/// The search of `value`, fetching each missing packument frontier in one wavefront round.
 fn resolve_packages(
     shell: &mut Shell<'_>,
     value: &impl Resolvable,
@@ -749,34 +709,67 @@ fn resolve_packages(
     let step = match value.preferred_versions_for_tree(&packuments) {
         ControlFlow::Break(Err(error)) => ControlFlow::Break(Err(error)),
         ControlFlow::Break(Ok(preferred_versions)) => {
-            resolve::resolve(&value.requirements(), &preferred_versions, &packuments)
+            resolve::resolve_wave(&value.requirements(), &preferred_versions, &packuments)
         }
-        ControlFlow::Continue(name) => ControlFlow::Continue(name),
+        ControlFlow::Continue(missing) => ControlFlow::Continue(missing),
     };
     match step {
         ControlFlow::Break(found) => Ok(found.map_err(ResolutionFailure::from)),
-        ControlFlow::Continue(name) => match lookup_packument(shell, value.registries(), &name)? {
-            Ok(packument) => resolve_packages(shell, value, packuments.with(name, packument)),
-            Err(error) => Ok(Err(error.into())),
-        },
+        ControlFlow::Continue(missing) => {
+            match lookup_packuments(shell, value.registries(), missing)? {
+                Ok(fetched) => resolve_packages(
+                    shell,
+                    value,
+                    fetched.into_iter().fold(packuments, |acc, (n, p)| acc.with(n, p)),
+                ),
+                Err(error) => Ok(Err(error.into())),
+            }
+        }
     }
 }
 
-/// The packument of `name`, asked of the registry that serves it, or why the
-/// registry did not hand it over.
-fn lookup_packument(
+/// Fetches and parses a wavefront of packuments using [`PackumentMemo`] across rounds.
+fn lookup_packuments(
     shell: &mut Shell<'_>,
     registries: &Registries,
-    name: &PackageName,
-) -> Result<Result<Packument, RegistryError>, Stop> {
-    let registry = registries.of(name);
-    shell.emit(Event::LookingUp { name: name.clone(), registry: registry.url.clone() });
-    match shell.packument(name, &registry)? {
-        Ok(text) => text.parse().map(Ok).map_err(|source| {
-            registry::Error::Packument { name: name.clone(), registry: registry.url, source }.into()
-        }),
-        Err(error) => Ok(Err(with_route_hint(error, registries))),
+    names: BTreeSet<PackageName>,
+) -> Result<Result<Vec<(PackageName, Packument)>, RegistryError>, Stop> {
+    let queries: Vec<(PackageName, Registry)> = names
+        .into_iter()
+        .map(|name| {
+            let reg = registries.of(&name);
+            (name, reg)
+        })
+        .collect();
+    let responses = shell.wave(queries.iter().cloned())?;
+    let mut parsed = Vec::with_capacity(queries.len());
+    for ((name, registry), answer) in queries.into_iter().zip(responses) {
+        let packument = match parse_packument_answer(shell, &name, &registry, answer) {
+            Ok(Ok(packument)) => packument,
+            Ok(Err(error)) => return Ok(Err(with_route_hint(error, registries))),
+            Err(stop) => return Err(stop),
+        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "collect parsed wave entries with preallocated capacity"
+        )]
+        parsed.push((name, packument));
     }
+    Ok(Ok(parsed))
+}
+
+fn parse_packument_answer(
+    shell: &Shell<'_>,
+    name: &PackageName,
+    registry: &Registry,
+    answer: Result<String, RegistryError>,
+) -> Result<Result<Packument, RegistryError>, Stop> {
+    let text = match answer {
+        Ok(text) => text,
+        Err(error) => return Ok(Err(error)),
+    };
+    let cached = shell.responses.packument_memo.get_or_parse(name, &registry.url, &text)?;
+    Ok(Ok(Packument::clone(&cached)))
 }
 
 /// `error`, with the hint at a private scope when it is the miss of a scoped
@@ -792,6 +785,7 @@ fn with_route_hint(error: RegistryError, registries: &Registries) -> RegistryErr
         other @ (RegistryError::NotFoundUnrouted { .. }
         | RegistryError::Mismatch
         | RegistryError::NotPackument { .. }
+        | RegistryError::LegacyShasum(_)
         | RegistryError::NoVersion { .. }
         | RegistryError::Archive { .. }
         | RegistryError::NoAnswer { .. }

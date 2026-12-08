@@ -151,45 +151,43 @@ impl PackageDir {
     pub fn exists(&self) -> bool {
         self.0.is_dir()
     }
-}
 
-/// Puts the files `unpack` writes into the directory it is given in
-/// place of `dir`. The files go into a sibling first and are renamed into place,
-/// so the package is there whole or not at all: the caller has matched
-/// the tarball against the digest that names the directory, and a
-/// directory that exists is such a package.
-///
-/// # Errors
-///
-/// When `unpack` fails or the files cannot be put in place, unless
-/// another run placed the package meanwhile.
-///
-/// # Examples
-///
-/// ```
-/// use sofi::{Integrity, __private::store_package};
-///
-/// let tmp = tempfile::tempdir()?;
-/// let tiny = sofi::Cache::new(tmp.path()).package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
-/// store_package(&tiny, |dir| std::fs::write(dir.join("package.json"), "{}"))?;
-/// assert!(tiny.path().join("package.json").is_file());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-pub fn store_package(
-    dir: &PackageDir,
-    unpack: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<()> {
-    let place = || {
-        let parent = dir.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
+    /// Puts the files `unpack` writes into the directory it is given in place of
+    /// `self`. The files go into a sibling first and are renamed into place, so
+    /// the package is there whole or not at all: the caller has matched the
+    /// tarball against the digest that names the directory, and a directory that
+    /// exists is such a package.
+    ///
+    /// # Errors
+    ///
+    /// When `unpack` fails or the files cannot be put in place, unless another run
+    /// placed the package meanwhile.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi::Integrity;
+    ///
+    /// let tmp = tempfile::tempdir()?;
+    /// let tiny = sofi::Cache::new(tmp.path()).package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
+    /// tiny.store(|dir| std::fs::write(dir.join("package.json"), "{}"))?;
+    /// assert!(tiny.path().join("package.json").is_file());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn store(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+        // Another run may have placed it first.
+        self.place(unpack).or_else(|error| self.exists().then_some(()).ok_or(error))
+    }
+
+    fn place(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+        let parent = self.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
         std::fs::create_dir_all(parent)?;
         let staging = tempfile::tempdir_in(parent)?;
         unpack(staging.path())?;
-        std::fs::rename(staging.path(), dir.path())?;
+        std::fs::rename(staging.path(), self.path())?;
         drop(staging.keep());
         Ok(())
-    };
-    // Another run may have placed it first.
-    place().or_else(|error| dir.exists().then_some(()).ok_or(error))
+    }
 }
 
 /// The `[pins]` of a config file alone: the rest of the file is the command
@@ -295,21 +293,42 @@ mod tests {
         assert!(matches!(sofi_toml_pins(tmp.path()), Err(Error::BothConfigs { .. })));
     }
 
-    #[test]
-    fn conflicting_configs_take_precedence_over_invalid_pins_and_standalone_encoding() {
+    #[rstest::rstest]
+    #[case::empty_dir(None, None, None)]
+    #[case::bad_sofi_toml(
+        Some(lit_toml("not an integrity")),
+        None,
+        Some("cannot read the pins of {dir}/sofi.toml")
+    )]
+    #[case::invalid_standalone_utf8(Some("\u{fffd}".to_owned()), None, Some("cannot read {dir}/sofi.toml"))]
+    #[case::cargo_syntax_before_standalone(Some("\u{fffd}".to_owned()), Some("[package"), Some("cannot read the pins of {dir}/Cargo.toml"))]
+    #[case::invalid_cargo_pins(
+        None,
+        Some("[package.metadata.sofi]\npins = 42\n"),
+        Some("cannot read the pins of {dir}/Cargo.toml")
+    )]
+    #[case::conflicting_with_invalid_pins(Some("\u{fffd}".to_owned()), Some("[package.metadata.sofi]\npins = 42\n"), Some("the config is in both {dir}/sofi.toml and {dir}/Cargo.toml"))]
+    fn sofi_toml_pins_handles_precedence_and_errors(
+        #[case] sofi_toml: Option<String>,
+        #[case] cargo_toml: Option<&str>,
+        #[case] expected_err: Option<&str>,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
-        let cargo = tmp.path().join("Cargo.toml");
-        let sofi = tmp.path().join("sofi.toml");
-        std::fs::write(&cargo, "[package.metadata.sofi]\npins = 42\n").unwrap();
-        let invalid = sofi_toml_pins(tmp.path()).unwrap_err();
-        assert_eq!(invalid.to_string(), format!("cannot read the pins of {}", cargo.display()));
-
-        std::fs::write(&sofi, [0xff]).unwrap();
-        let conflict = sofi_toml_pins(tmp.path()).unwrap_err();
-        assert_eq!(
-            conflict.to_string(),
-            Error::BothConfigs { sofi_toml: sofi, cargo_toml: cargo }.to_string()
-        );
+        if let Some(text) = cargo_toml {
+            std::fs::write(tmp.path().join("Cargo.toml"), text).unwrap();
+        }
+        if let Some(text) = sofi_toml {
+            let bytes = if text == "\u{fffd}" { b"\xff".as_slice() } else { text.as_bytes() };
+            std::fs::write(tmp.path().join("sofi.toml"), bytes).unwrap();
+        }
+        let result = sofi_toml_pins(tmp.path());
+        match expected_err {
+            None => assert!(result.unwrap().is_none()),
+            Some(msg) => assert_eq!(
+                result.unwrap_err().to_string(),
+                msg.replace("{dir}", &tmp.path().display().to_string())
+            ),
+        }
     }
 
     #[rstest::rstest]
@@ -330,23 +349,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn invalid_standalone_text_is_reported_after_cargo_syntax() {
-        let tmp = tempfile::tempdir().unwrap();
-        let sofi = tmp.path().join("sofi.toml");
-        let cargo = tmp.path().join("Cargo.toml");
-        std::fs::write(&sofi, [0xff]).unwrap();
-        let invalid_text = sofi_toml_pins(tmp.path()).unwrap_err();
-        assert_eq!(invalid_text.to_string(), format!("cannot read {}", sofi.display()));
-
-        std::fs::write(&cargo, "[package").unwrap();
-        let invalid_toml = sofi_toml_pins(tmp.path()).unwrap_err();
-        assert_eq!(
-            invalid_toml.to_string(),
-            format!("cannot read the pins of {}", cargo.display())
-        );
-    }
-
     fn writes_then_fails(dir: &Path) -> io::Result<()> {
         std::fs::write(dir.join("package.json"), "{}")?;
         Err(io::ErrorKind::Other.into())
@@ -356,7 +358,7 @@ mod tests {
     fn a_failed_store_leaves_no_package_and_no_staging() {
         let tmp = tempfile::tempdir().unwrap();
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
-        let failed = store_package(&tiny, writes_then_fails);
+        let failed = tiny.store(writes_then_fails);
         assert!(failed.is_err());
         assert!(!tiny.path().exists());
         let beside = tiny.path().parent().unwrap();
@@ -365,7 +367,7 @@ mod tests {
 
     fn write_both(outer: &Path, second: &PackageDir) -> io::Result<()> {
         std::fs::write(outer.join("package.json"), "first")?;
-        store_package(second, |dir| std::fs::write(dir.join("package.json"), "second"))
+        second.store(|dir| std::fs::write(dir.join("package.json"), "second"))
     }
 
     #[test]
@@ -374,7 +376,7 @@ mod tests {
         let cache = Cache::new(tmp.path());
         let first = cache.package(&integrity(b"first"));
         let second = cache.package(&integrity(b"second"));
-        store_package(&first, |dir| write_both(dir, &second)).unwrap();
+        first.store(|dir| write_both(dir, &second)).unwrap();
         assert_eq!(std::fs::read_to_string(first.path().join("package.json")).unwrap(), "first");
         assert_eq!(std::fs::read_to_string(second.path().join("package.json")).unwrap(), "second");
     }
@@ -383,8 +385,8 @@ mod tests {
     fn a_package_placed_by_another_run_is_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
-        store_package(&tiny, |dir| std::fs::write(dir.join("package.json"), "{}")).unwrap();
-        store_package(&tiny, |dir| std::fs::write(dir.join("package.json"), "{ }")).unwrap();
+        tiny.store(|dir| std::fs::write(dir.join("package.json"), "{}")).unwrap();
+        tiny.store(|dir| std::fs::write(dir.join("package.json"), "{ }")).unwrap();
         assert_eq!(std::fs::read_to_string(tiny.path().join("package.json")).unwrap(), "{}");
     }
 
@@ -418,18 +420,5 @@ mod tests {
         let pin = pins.get(&lit).unwrap();
         assert_eq!(pin.version.to_string(), "3.3.1");
         assert_eq!(pin.integrity, real);
-    }
-
-    #[test]
-    fn no_sofi_toml_means_no_pins() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(sofi_toml_pins(tmp.path()).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_sofi_toml_that_does_not_parse_is_an_error() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("sofi.toml"), lit_toml("not an integrity")).unwrap();
-        assert!(matches!(sofi_toml_pins(tmp.path()), Err(Error::Pins { .. })));
     }
 }

@@ -9,10 +9,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sofi_types::validated::{NonEmptyVec, collect_validated};
+
 use super::Generate;
 use crate::{
     codegen::{CodegenSettings, Layout},
-    config::{Section, Source, read_file, together},
+    config::{Section, Source, read_file},
     error,
     exchange::{CacheKeys, InCache},
     file::{self, Cause, File, Paths},
@@ -31,7 +33,7 @@ use crate::{
 /// package.json files give it: what the generator is built from.
 ///
 /// The library's `customElements` field is kept as written: whether it stays
-/// inside the library is for the generator (`sofi::__private::package_file`) to say.
+/// inside the library is for the generator (`sofi::PackagePath::join_under`) to say.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GenerationJob {
     /// The key of the entry: the package name.
@@ -164,10 +166,6 @@ impl Error {
 }
 
 impl Paths for Generate {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
@@ -425,12 +423,9 @@ fn dependencies(
     json: &serde_json::Value,
     project: &ProjectConfig,
 ) -> Vec<Result<Release, Problem>> {
-    ["dependencies", "peerDependencies"]
-        .iter()
-        .filter_map(|field| json.get(field)?.as_object())
-        .flatten()
-        .filter(|(_, range)| range.is_string())
-        .map(|(name, _)| pinned(name, project))
+    crate::registry::required_dependencies(json)
+        .into_keys()
+        .map(|name| pinned(name, project))
         .collect()
 }
 
@@ -467,9 +462,9 @@ impl LibraryJobs<LibrarySource> {
     /// The config file read: each entry's library, and the pin of a
     /// registry dependency within its range.
     fn from_config(read: Read<Generate>) -> Result<Self, error::Error> {
-        let (Generate { config, print_features, .. }, files) = read.into_parts();
-        let missing = || file::Error::Missing { path: config.clone() };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Generate { config: asked, print_features, .. }, config, _, _) =
+            read.into_config_parts();
+        let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let (dir, file) = read_file(&path, &text)
             .map_err(|problems| error::Error::from(Error::Config { problems }))?;
         let project = ProjectConfig { path, dir, pins: file.pins };
@@ -478,7 +473,8 @@ impl LibraryJobs<LibrarySource> {
             .into_iter()
             .filter_map(|(name, entry)| Some((name.to_string(), entry.into_generation()?)))
             .map(|(name, library)| library_entry(name, library, &project, print_features));
-        let entries = together(entry_results).map_err(|problems| Error::Entries { problems })?;
+        let entries = collect_validated(entry_results)
+            .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
         Ok(Self { project, entries })
     }
 
@@ -503,14 +499,14 @@ fn library_entry(
     library: crate::config::LibraryGeneration,
     project: &ProjectConfig,
     print_features: bool,
-) -> Result<LibraryEntry<LibrarySource>, Vec<Entry>> {
+) -> Result<LibraryEntry<LibrarySource>, NonEmptyVec<Entry>> {
     let layout = library.settings.layout;
     if print_features && layout != Layout::Features {
-        return Err(vec![Entry {
+        return Err(NonEmptyVec::from(Entry {
             path: project.path.clone(),
             name,
             problem: Problem::PrintFeatures { layout: layout.name() },
-        }]);
+        }));
     }
     let state = match &library.source {
         Source::Path(path) => Ok(LibrarySource::Directory(project.dir.join(path))),
@@ -574,8 +570,8 @@ impl LibraryJobs<LibraryDependencies> {
         let cache_entries: BTreeMap<Integrity, InCache> =
             pending.cache_keys().into_iter().zip(found).collect();
         let LibraryJobs { project, entries } = pending;
-        together(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
-            .map_err(|problems| Error::Entries { problems })
+        collect_validated(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
+            .map_err(|problems| Error::Entries { problems: problems.into_vec() })
     }
 }
 
@@ -585,19 +581,17 @@ impl LibraryEntry<LibraryDependencies> {
         self,
         project: &ProjectConfig,
         cache_entries: &BTreeMap<Integrity, InCache>,
-    ) -> Result<GenerationJob, Vec<Entry>> {
+    ) -> Result<GenerationJob, NonEmptyVec<Entry>> {
         let Self { name, library, state } = self;
         let output = project.dir.join(&library.settings.output);
         let placed = |manifest| match layout_problem(&output, library.settings.layout) {
             Some(layout_problem) => Err(layout_problem),
             None => Ok(manifest),
         };
-        let entry_error =
-            |problem| vec![Entry { path: project.path.clone(), name: name.clone(), problem }];
         let manifest = state
             .and_then(|dependencies| dependencies.checked(cache_entries))
             .and_then(placed)
-            .map_err(entry_error)?;
+            .map_err(|problem| entry_error(&project.path, &name, problem))?;
         Ok(GenerationJob {
             name,
             dir: manifest.library,
@@ -610,6 +604,10 @@ impl LibraryEntry<LibraryDependencies> {
             pins: project.pins.clone(),
         })
     }
+}
+
+fn entry_error(path: &Path, name: &str, problem: Problem) -> NonEmptyVec<Entry> {
+    NonEmptyVec::from(Entry { path: path.to_path_buf(), name: name.to_owned(), problem })
 }
 
 #[cfg(test)]
@@ -637,11 +635,12 @@ fn listed(jobs: Vec<GenerationJob>) -> Report {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         codegen::{Backend, Diagnostic, Loader},
         event::Verbosity,
         exchange::{
-            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Request, Responses,
+            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Request, Requests,
+            Responses,
         },
         package_name::PackageName,
         pin::Pin,
@@ -793,13 +792,25 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(ListJobs(flags(false)), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("app/sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    Request::Read("app/Cargo.toml".into()),
+                    Request::Read("app/sofi.toml".into()),
+                ]),
+                0
+            ))
+        );
     }
 
     #[test]
     fn a_registry_dependency_asks_the_cache_for_its_pin_next() -> Fallible {
         let round = run(ListJobs(flags(false)), &responses(REGISTRY, &[]), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Cached(lit_integrity()?), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((Requests::from([Request::Cached(lit_integrity()?)]), 0))
+        );
         Ok(())
     }
 
@@ -1028,8 +1039,8 @@ b = { path = "b", output = "b", layout = "modules" }"#;
 
         let round = run(flags(false), &answers, Verbosity::Normal);
         assert_eq!(
-            pending_request(round),
-            Some((Request::Generate(Box::new(requested_jobs()?)), 0))
+            pending_requests(round),
+            Some((Requests::from([Request::Generate(Box::new(requested_jobs()?))]), 0))
         );
         Ok(())
     }
@@ -1039,8 +1050,11 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let changes = all([a_write(), a_remove(), a_keep()]);
         let report = generation_report(flags(false), changes)?;
 
-        assert_eq!(report.files.keys().collect::<Vec<_>>(), [&PathBuf::from("app/out/a.rs")]);
-        assert_eq!(report.removed, [PathBuf::from("app/out/b.rs")]);
+        assert_eq!(
+            report.effects.written_files().map(|(path, _)| path).collect::<Vec<_>>(),
+            [Path::new("app/out/a.rs")]
+        );
+        assert_eq!(report.effects.removed_paths().collect::<Vec<_>>(), [Path::new("app/out/b.rs")]);
         assert_eq!(report.stderr, ["  ⚠ app/out/k.rs is not generated by sofi so it is kept"]);
         assert_eq!(report.status, ExitStatus::Success);
         Ok(())
@@ -1096,11 +1110,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let report = generation_report(flags, changes)?;
 
         assert_eq!(
-            (
-                [report.lines, report.stderr].concat(),
-                report.status,
-                report.files.is_empty() && report.removed.is_empty()
-            ),
+            ([report.lines, report.stderr].concat(), report.status, report.effects.is_empty()),
             (expected_lines.iter().map(ToString::to_string).collect(), status, true)
         );
         Ok(())
@@ -1114,7 +1124,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             round_report(run(flags(false), &answers, Verbosity::Normal)).ok_or("not done")?;
 
         assert_eq!(report.stderr, ["the entries a and b both write x"]);
-        assert_eq!((report.files.len(), report.status), (0, ExitStatus::Error));
+        assert_eq!((report.effects.len(), report.status), (0, ExitStatus::Error));
         Ok(())
     }
 
@@ -1129,8 +1139,10 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let flags = Generate { vscode_data: Some("app/html.json".into()), ..flags(false) };
         let report = round_report(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?;
 
-        let written = report.files.get(&PathBuf::from("app/html.json"));
-        assert_eq!(written, Some(&(b"{}\n".to_vec(), None)));
+        assert_eq!(
+            report.effects.written_bytes(Path::new("app/html.json")),
+            Some(b"{}\n".as_slice())
+        );
         Ok(())
     }
 }

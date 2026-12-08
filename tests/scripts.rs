@@ -76,48 +76,62 @@ mod tests {
         );
     }
 
-    #[test]
-    fn webawesome_uses_the_definition_export() {
-        use scripts_webawesome::{Tag, module_imports};
-        assert_eq!(Tag::WaDialog.name(), "wa-dialog");
-        assert_eq!(
-            module_imports(&[Tag::WaDialog]),
-            [
-                "@awesome.me/webawesome/dist/components/dialog/dialog.js",
-                "@awesome.me/webawesome/dist/components/button/button.js",
-                "@awesome.me/webawesome/dist/components/icon/icon.js",
-                "@awesome.me/webawesome/dist/components/spinner/spinner.js",
-            ]
-        );
-    }
-
-    #[test]
-    fn material_web_maps_through_exports() {
-        use scripts_material::{Tag, module_imports};
-        assert_eq!(Tag::MdDialog.name(), "md-dialog");
-        assert_eq!(module_imports(&[Tag::MdDialog]), ["@material/web/dialog/dialog.js"]);
-    }
-
-    #[test]
-    fn filtered_out_dependencies_keep_their_modules() {
-        use scripts_dialog::{Tag, module_imports};
-        assert_eq!(module_imports(&[Tag::SlDialog]), [DIALOG_JS, ICON_BUTTON_JS, ICON_JS]);
-        assert_eq!(module_imports(&[Tag::SlIconButton]), [ICON_BUTTON_JS, ICON_JS]);
-    }
-
-    #[test]
-    fn tag_enum_names_each_script_tag() {
-        use scripts_shoelace::{Tag, module_imports};
-        assert_eq!(Tag::SlIconButton.name(), "sl-icon-button");
-        assert_eq!(Tag::SlIcon.name(), "sl-icon");
-        assert_eq!(module_imports(&[Tag::SlIcon]), [ICON_JS]);
-    }
-
-    #[test]
-    fn tag_enum_includes_filtered_out_dependencies() {
-        use scripts_dialog::{Tag, module_imports};
-        assert_eq!(Tag::SlIcon.name(), "sl-icon");
-        assert_eq!(module_imports(&[Tag::SlIcon]), [ICON_JS]);
+    #[rstest]
+    #[case::webawesome(
+        scripts_webawesome::Tag::WaDialog.name(),
+        "wa-dialog",
+        &scripts_webawesome::module_imports(&[scripts_webawesome::Tag::WaDialog]),
+        &[
+            "@awesome.me/webawesome/dist/components/dialog/dialog.js",
+            "@awesome.me/webawesome/dist/components/button/button.js",
+            "@awesome.me/webawesome/dist/components/icon/icon.js",
+            "@awesome.me/webawesome/dist/components/spinner/spinner.js",
+        ],
+    )]
+    #[case::material_exports(
+        scripts_material::Tag::MdDialog.name(),
+        "md-dialog",
+        &scripts_material::module_imports(&[scripts_material::Tag::MdDialog]),
+        &["@material/web/dialog/dialog.js"],
+    )]
+    #[case::filtered_dialog(
+        scripts_dialog::Tag::SlDialog.name(),
+        "sl-dialog",
+        &scripts_dialog::module_imports(&[scripts_dialog::Tag::SlDialog]),
+        &[DIALOG_JS, ICON_BUTTON_JS, ICON_JS],
+    )]
+    #[case::filtered_icon_button(
+        scripts_dialog::Tag::SlIconButton.name(),
+        "sl-icon-button",
+        &scripts_dialog::module_imports(&[scripts_dialog::Tag::SlIconButton]),
+        &[ICON_BUTTON_JS, ICON_JS],
+    )]
+    #[case::filtered_icon(
+        scripts_dialog::Tag::SlIcon.name(),
+        "sl-icon",
+        &scripts_dialog::module_imports(&[scripts_dialog::Tag::SlIcon]),
+        &[ICON_JS],
+    )]
+    #[case::shoelace_icon_button(
+        scripts_shoelace::Tag::SlIconButton.name(),
+        "sl-icon-button",
+        &scripts_shoelace::module_imports(&[scripts_shoelace::Tag::SlIconButton]),
+        &[ICON_BUTTON_JS, ICON_JS],
+    )]
+    #[case::shoelace_icon(
+        scripts_shoelace::Tag::SlIcon.name(),
+        "sl-icon",
+        &scripts_shoelace::module_imports(&[scripts_shoelace::Tag::SlIcon]),
+        &[ICON_JS],
+    )]
+    fn script_tags_resolve_names_and_module_imports(
+        #[case] tag_name: &str,
+        #[case] expected_tag: &str,
+        #[case] imports: &[&str],
+        #[case] expected_imports: &[&str],
+    ) {
+        assert_eq!(tag_name, expected_tag);
+        assert_eq!(imports, expected_imports);
     }
 
     #[test]

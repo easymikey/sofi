@@ -10,26 +10,22 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error as JobError, Nested};
 use job::{Job, JobInputs, Layout};
-use report::Report;
-use sofi::{__private::CustomDataElements, Cache, Error, Errors};
-use sofi_core::{codegen, paths};
-
+use sofi::{
+    Cache, Errors,
+    custom_data::{CustomDataAttribute, CustomDataElement, CustomDataElements},
+};
 use sofi_core::{
-    exchange::{CodegenChanges, RunOptions},
-    report::ExitStatus,
+    codegen,
+    exchange::{CustomDataOutputs, RunOptions},
+    package_json::PackageJson,
+    paths,
+    report::Report,
 };
 
-use crate::render::GenerationError;
-use sofi_core::package_json::PackageJson;
-
-use sofi_core::cli::Generate;
-
-/// What a run of `sofi gen` produced.
-pub(crate) struct GenerationOutcome {
-    pub(crate) report: Report,
-    /// The worst of its jobs.
-    pub(crate) status: ExitStatus,
-}
+use sofi_core::{
+    cli::Generate,
+    validated::{NonEmptyVec, Validated, collect_validated, zip_validated},
+};
 
 /// Checked generation inputs. Config entries get their layouts when the plan reads them.
 enum Input<'a> {
@@ -71,7 +67,7 @@ fn checked_input(args: &Generate) -> Result<Input<'_>, Vec<JobError>> {
 }
 
 /// Runs explicit generation. Config generation goes through the core's plan.
-pub(crate) fn generate_from_flags(args: &Generate) -> Option<GenerationOutcome> {
+pub(crate) fn generate_from_flags(args: &Generate) -> Option<Report> {
     let result = match checked_input(args) {
         Ok(Input::Config) => return None,
         Ok(Input::Manifests(input)) => flag_job(&input, args).map(|job| {
@@ -80,43 +76,30 @@ pub(crate) fn generate_from_flags(args: &Generate) -> Option<GenerationOutcome> 
                 features: matches!(input.layout, FlagLayout::Features { print: true }),
                 format: args.format,
             };
-            run_explicit(&job, args, options)
+            run_explicit(job, args, options)
         }),
         Err(problems) => Err(problems),
     };
-    Some(result.unwrap_or_else(|problems| GenerationOutcome {
-        report: report::render_errors(problems, args.format),
-        status: ExitStatus::Error,
-    }))
+    Some(result.unwrap_or_else(|problems| report::render_errors(problems, args.format)))
 }
 
-fn run_explicit(job: &Job, args: &Generate, options: RunOptions) -> GenerationOutcome {
-    if let Err(problems) = check_custom_data_outputs(
-        std::iter::once(("--output", job)),
+fn run_explicit(job: Job, args: &Generate, options: RunOptions) -> Report {
+    let verified = match check_custom_data_outputs(
+        std::iter::once(("--output", &job)),
         args.vscode_data.as_deref(),
         args.css_data.as_deref(),
+        !options.check,
     ) {
-        return GenerationOutcome {
-            report: report::render_errors(problems, options.format),
-            status: ExitStatus::Error,
-        };
-    }
-    let outcome = run_job(job, options);
-    if options.check || outcome.status == ExitStatus::Error {
-        return outcome;
-    }
-    match write_custom_data(args, std::slice::from_ref(job)) {
-        Ok(()) => outcome,
-        Err(errors) => GenerationOutcome {
-            report: [
-                outcome.report,
-                report::render_errors(errors.iter().map(GenerationError), options.format),
-            ]
-            .into_iter()
-            .collect(),
-            status: ExitStatus::Error,
-        },
-    }
+        Ok(verified) => verified,
+        Err(problems) => return report::render_errors(problems.into_vec(), options.format),
+    };
+    let response = configured::plan_outputs(&[(String::from("--output"), job)], &verified);
+    options.report_response(response)
+}
+
+#[derive(Debug)]
+pub(crate) struct VerifiedOutputs {
+    pub(crate) custom_data: CustomDataOutputs,
 }
 
 struct OutputPath<'a> {
@@ -161,64 +144,70 @@ fn resolve_component(base: PathBuf, component: Component<'_>) -> Result<PathBuf,
     }
 }
 
-fn check_custom_data_outputs<'a>(
+pub(crate) fn check_custom_data_outputs<'a>(
     jobs: impl Iterator<Item = (&'a str, &'a Job)>,
     html: Option<&Path>,
     css: Option<&Path>,
-) -> Result<(), Vec<JobError>> {
+    write_custom_data: bool,
+) -> Validated<VerifiedOutputs, JobError> {
+    let outputs = CustomDataOutputs {
+        html: html.filter(|_| write_custom_data).map(Path::to_path_buf),
+        css: css.filter(|_| write_custom_data).map(Path::to_path_buf),
+    };
     if html.is_none() && css.is_none() {
-        return Ok(());
+        return Ok(VerifiedOutputs { custom_data: outputs });
     }
-    let custom_data: Vec<_> = [("--vscode-data", html), ("--css-data", css)]
-        .into_iter()
-        .filter_map(|(flag, path)| path.map(|path| OutputPath::new(flag, path.to_owned())))
-        .collect::<Result<_, _>>()
-        .map_err(|error| vec![error])?;
-    let rust: Vec<_> = jobs
-        .flat_map(|(name, job)| job.output_paths().map(move |path| OutputPath::new(name, path)))
-        .collect::<Result<_, _>>()
-        .map_err(|error| vec![error])?;
-    let problems: Vec<_> = custom_data
-        .iter()
-        .enumerate()
-        .flat_map(|(i, output)| {
-            rust.iter()
-                .chain(custom_data.iter().take(i))
-                .filter_map(|other| output.collision(other))
-        })
-        .collect();
-    if problems.is_empty() { Ok(()) } else { Err(problems) }
+    let custom_res = collect_validated(
+        [("--vscode-data", html), ("--css-data", css)].into_iter().filter_map(|(flag, path)| {
+            path.map(|path| OutputPath::new(flag, path.to_owned()).map_err(NonEmptyVec::from))
+        }),
+    );
+    let rust_res = collect_validated(jobs.flat_map(|(name, job)| {
+        job.output_paths().map(move |path| OutputPath::new(name, path).map_err(NonEmptyVec::from))
+    }));
+    let (custom_data, rust) = zip_validated(custom_res, rust_res)?;
+    let collisions = custom_data.iter().enumerate().flat_map(|(i, output)| {
+        rust.iter().chain(custom_data.iter().take(i)).filter_map(|other| output.collision(other))
+    });
+    match NonEmptyVec::from_iter_non_empty(collisions) {
+        None => Ok(VerifiedOutputs { custom_data: outputs }),
+        Some(problems) => Err(problems),
+    }
+}
+
+fn overlapping_jobs(
+    config: &Path,
+    earlier: &OutputPath<'_>,
+    later: &OutputPath<'_>,
+) -> Option<JobError> {
+    if earlier.name == later.name || !paths::overlap(&later.resolved, &earlier.resolved) {
+        return None;
+    }
+    let nested = if paths::inside(&later.resolved, &earlier.resolved) { later } else { earlier };
+    Some(JobError::Overlap {
+        config: config.to_path_buf(),
+        first: earlier.name.to_owned(),
+        second: later.name.to_owned(),
+        output: nested.path.clone(),
+    })
 }
 
 /// Every two entries of `named`, from the config file `config`, where one
 /// writes a path the other writes too or one inside it.
 pub(crate) fn overlaps(config: &Path, named: &[(String, Job)]) -> Vec<JobError> {
-    let outputs: Vec<(&str, PathBuf)> = named
+    let (oks, errs): (Vec<_>, Vec<_>) = named
         .iter()
-        .flat_map(|(name, job)| job.output_paths().map(move |path| (name.as_str(), path)))
-        .collect();
-    outputs
-        .iter()
-        .enumerate()
-        .flat_map(|(at, later)| overlaps_of(config, later, outputs.iter().take(at)))
-        .collect()
-}
-
-/// The overlaps of the output `later` with the `earlier` outputs of other
-/// entries.
-fn overlaps_of<'a>(
-    config: &Path,
-    (second, path): &(&str, PathBuf),
-    earlier: impl Iterator<Item = &'a (&'a str, PathBuf)>,
-) -> Vec<JobError> {
-    earlier
-        .filter(|(first, other)| first != second && paths::overlap(path, other))
-        .map(|(first, other)| JobError::Overlap {
-            config: config.to_path_buf(),
-            first: (*first).to_owned(),
-            second: (*second).to_owned(),
-            output: if paths::inside(path, other) { path.clone() } else { other.clone() },
-        })
+        .flat_map(|(name, job)| job.output_paths().map(move |path| OutputPath::new(name, path)))
+        .partition(Result::is_ok);
+    let outputs: Vec<_> = oks.into_iter().filter_map(Result::ok).collect();
+    let errors = errs.into_iter().filter_map(Result::err);
+    errors
+        .chain(outputs.iter().enumerate().flat_map(|(at, later)| {
+            outputs
+                .iter()
+                .take(at)
+                .filter_map(move |earlier| overlapping_jobs(config, earlier, later))
+        }))
         .collect()
 }
 
@@ -275,49 +264,6 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
     })
 }
 
-/// Writes or checks the plan of `job`.
-fn run_job(job: &Job, options: RunOptions) -> GenerationOutcome {
-    let result = changes::plan(job).and_then(|changes| {
-        apply_unless_checking(&changes, options).map_err(Errors::from).map(|()| changes)
-    });
-    match result {
-        Ok(changes) => {
-            let report = options.report(&changes);
-            GenerationOutcome {
-                report: Report { stdout: report.lines, stderr: report.stderr },
-                status: report.status,
-            }
-        }
-        Err(errors) => GenerationOutcome {
-            report: report::render_errors(errors.iter().map(GenerationError), options.format),
-            status: ExitStatus::Error,
-        },
-    }
-}
-
-/// Writes `changes`, unless the run only checks.
-fn apply_unless_checking(changes: &CodegenChanges, options: RunOptions) -> Result<(), Error> {
-    if options.check { Ok(()) } else { changes::apply(changes) }
-}
-
-/// Creates the directory of `path` and writes `text` to it, all or nothing.
-fn write_file(path: &Path, text: &str) -> Result<(), Error> {
-    path.parent()
-        .map(std::fs::create_dir_all)
-        .unwrap_or(Ok(()))
-        .and_then(|()| sofi::__private::replace_file(path, text.as_bytes()))
-        .map_err(|source| Error::Write { path: path.to_path_buf(), source })
-}
-
-/// Writes the `--vscode-data` and `--css-data` files that were asked for,
-/// each once, from the elements of every manifest of `jobs` under their
-/// renamed tags.
-fn write_custom_data(flags: &Generate, jobs: &[Job]) -> Result<(), Errors> {
-    custom_data_files(flags.vscode_data.as_ref(), flags.css_data.as_ref(), jobs)?
-        .iter()
-        .try_for_each(|(path, text)| write_file(path, text).map_err(Errors::from))
-}
-
 /// The text of the `--vscode-data` and `--css-data` files that were asked for,
 /// from the elements of every manifest of `jobs` under their renamed tags.
 pub(crate) fn custom_data_files(
@@ -328,7 +274,7 @@ pub(crate) fn custom_data_files(
     if html.is_none() && css.is_none() {
         return Ok(Vec::new());
     }
-    let elements: Vec<sofi::__private::CustomDataElement> = jobs
+    let elements: Vec<CustomDataElement> = jobs
         .iter()
         .flat_map(Job::custom_data_elements)
         .map(|elements| elements.generate())
@@ -343,7 +289,7 @@ pub(crate) fn custom_data_files(
 }
 
 /// VS Code `html.customData`: tags with their attributes and literal values.
-fn html_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Value {
+fn html_data(elements: &[CustomDataElement]) -> serde_json::Value {
     let tags: Vec<serde_json::Value> = elements
         .iter()
         .map(|element| {
@@ -360,7 +306,7 @@ fn html_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Val
 }
 
 /// One attribute of `html.customData` with its literal values.
-fn attribute_data(attribute: &sofi::__private::CustomDataAttribute) -> serde_json::Value {
+fn attribute_data(attribute: &CustomDataAttribute) -> serde_json::Value {
     let values: Vec<serde_json::Value> =
         attribute.values.iter().map(|value| serde_json::json!({ "name": value })).collect();
     serde_json::json!({
@@ -371,9 +317,7 @@ fn attribute_data(attribute: &sofi::__private::CustomDataAttribute) -> serde_jso
 }
 
 /// The `::part()` pseudo-elements of `element` for `css.customData`.
-fn part_data(
-    element: &sofi::__private::CustomDataElement,
-) -> impl Iterator<Item = serde_json::Value> + '_ {
+fn part_data(element: &CustomDataElement) -> impl Iterator<Item = serde_json::Value> + '_ {
     element.parts.iter().map(move |item| {
         serde_json::json!({
             "name": format!("::part({})", item.name),
@@ -383,7 +327,7 @@ fn part_data(
 }
 
 /// VS Code `css.customData`: custom properties and `::part()` pseudo-elements.
-fn css_data(elements: &[sofi::__private::CustomDataElement]) -> serde_json::Value {
+fn css_data(elements: &[CustomDataElement]) -> serde_json::Value {
     let properties: Vec<serde_json::Value> = elements
         .iter()
         .flat_map(|element| &element.css_properties)
@@ -442,17 +386,30 @@ mod tests {
     #[test]
     fn refuses_an_output_below_a_dangling_link() {
         let temp = tempfile::tempdir().unwrap();
-        let link = std::fs::canonicalize(temp.path()).unwrap().join("alias");
-        std::os::unix::fs::symlink("missing", &link).unwrap();
+        let link_a = std::fs::canonicalize(temp.path()).unwrap().join("alias-a");
+        let link_b = std::fs::canonicalize(temp.path()).unwrap().join("alias-b");
+        std::os::unix::fs::symlink("missing", &link_a).unwrap();
+        std::os::unix::fs::symlink("missing", &link_b).unwrap();
         let errors = super::check_custom_data_outputs(
             std::iter::empty(),
-            Some(&link.join("editor.json")),
-            None,
+            Some(&link_a.join("editor.json")),
+            Some(&link_b.join("css.json")),
+            true,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into_vec();
         assert_eq!(
             errors,
-            [super::JobError::OutputLink { path: link, cause: sofi_core::file::Cause::NOT_FOUND }]
+            [
+                super::JobError::OutputLink {
+                    path: link_a,
+                    cause: sofi_core::file::Cause::NOT_FOUND
+                },
+                super::JobError::OutputLink {
+                    path: link_b,
+                    cause: sofi_core::file::Cause::NOT_FOUND
+                },
+            ]
         );
     }
 

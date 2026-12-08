@@ -142,6 +142,15 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "run by `failed_write_plan_creates_no_watch_dirs_in_out_dir` with OUT_DIR set"]
+    fn watch_dir_conflict_script() {
+        let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        Codegen::file("a.rs", Elements::new(manifest_dir.join("custom-elements.json")))
+            .run()
+            .unwrap_or_else(|errors| panic!("{errors}"));
+    }
+
+    #[test]
     fn two_libraries_in_one_crate() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();
@@ -311,7 +320,7 @@ mod tests {
     #[rstest]
     #[case::mjs("mjs", "d.mts")]
     #[case::cjs("cjs", "d.cts")]
-    fn fallback_declaration_is_an_input_instead_of_the_absent_preferred_file(
+    fn fallback_and_absent_preferred_declarations_are_both_inputs(
         #[case] extension: &str,
         #[case] preferred_extension: &str,
     ) {
@@ -335,7 +344,7 @@ mod tests {
         let output = Codegen::file("elements.rs", Elements::new(manifest)).output().unwrap();
 
         assert!(output.inputs.contains(&Input::Project { path: declaration }));
-        assert!(!output.inputs.contains(&Input::Absent { path: preferred }));
+        assert!(output.inputs.contains(&Input::Absent { path: preferred }));
     }
 
     #[test]
@@ -496,5 +505,106 @@ mod tests {
             "placement_generation_and_hand_written_causes",
             causes(errors).replace(&root.display().to_string(), "<root>")
         );
+    }
+
+    fn run_watch_script(project: &Path, out: &Path) -> std::process::Output {
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "--nocapture",
+                "build_script::tests::watch_dir_conflict_script",
+            ])
+            .env("OUT_DIR", out)
+            .env("CARGO_MANIFEST_DIR", project)
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn failed_write_plan_creates_no_watch_dirs_in_out_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path();
+        let out = project.join("target");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(
+            project.join("Cargo.toml"),
+            "[package]\nname = \"watch-test\"\nversion = \"0.1.0\"\n\n[package.metadata.sofi]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("custom-elements.json"),
+            r#"{"modules":[{"path":"el.js","declarations":[{"name":"El","customElement":true,"tagName":"x-el"}]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(out.join("a.rs"), "// hand-written\n").unwrap();
+
+        let failed = run_watch_script(project, &out);
+        assert!(!failed.status.success());
+        let stderr = String::from_utf8(failed.stderr).unwrap();
+        assert!(stderr.contains("exists and was not written by sofi"), "{stderr}");
+        let entries: Vec<String> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(entries, ["a.rs"]);
+        assert_eq!(read(&out.join("a.rs")), "// hand-written\n");
+
+        std::fs::remove_file(out.join("a.rs")).unwrap();
+        let succeeded = run_watch_script(project, &out);
+        assert!(succeeded.status.success(), "{}", String::from_utf8(succeeded.stderr).unwrap());
+        let watch_dirs: Vec<String> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_str().unwrap().to_owned())
+            .filter(|name| name.starts_with(".sofi-watch-"))
+            .collect();
+        assert_eq!(watch_dirs.len(), 1, "expected a watch dir when run succeeds: {watch_dirs:?}");
+    }
+
+    #[test]
+    fn non_utf8_files_are_protected_and_kept_across_write_to() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("planned.rs"), [0xff, 0xfe]).unwrap();
+        let err = Codegen::file("planned.rs", Elements::new("fixtures/button.json"))
+            .write_to(root)
+            .expect_err("non-utf8 planned file must not be overwritten");
+        assert!(err.to_string().contains("exists and was not written by sofi"), "{err}");
+        assert_eq!(std::fs::read(root.join("planned.rs")).unwrap(), [0xff, 0xfe]);
+
+        std::fs::create_dir(root.join("shoelace")).unwrap();
+        std::fs::write(root.join("shoelace/binary.rs"), [0xff, 0x00]).unwrap();
+        shoelace().write_to(root).unwrap();
+        assert_eq!(std::fs::read(root.join("shoelace/binary.rs")).unwrap(), [0xff, 0x00]);
+    }
+
+    #[test]
+    fn colliding_feature_placements_fail_write_to_without_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("out");
+        let m1 = tmp.path().join("m1.json");
+        let m2 = tmp.path().join("m2.json");
+        std::fs::write(
+            &m1,
+            r#"{"modules":[{"path":"a.js","declarations":[
+                {"name":"A","customElement":true,"tagName":"sl-button","dependencies":["sl-icon"]},
+                {"name":"B","customElement":true,"tagName":"sl-icon"}
+            ]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &m2,
+            r#"{"modules":[{"path":"a.js","declarations":[
+                {"name":"A","customElement":true,"tagName":"sl-button"}
+            ]}]}"#,
+        )
+        .unwrap();
+        let plan = Codegen::from([
+            Codegen::features("a", Elements::new(&m1)),
+            Codegen::features("b", Elements::new(&m2)),
+        ]);
+        let err = plan.write_to(&root).expect_err("divergent feature keys must fail");
+        assert!(err.to_string().contains("sl-button"), "{err}");
+        assert!(!root.exists());
     }
 }

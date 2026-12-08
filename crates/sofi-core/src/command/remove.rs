@@ -94,10 +94,9 @@ impl Removal {
     /// The file read: the entry must be in it. The entries that are left are
     /// the search's; none when `config_problems` is not empty.
     fn of(read: Read<Remove>) -> Result<(Self, ProjectRoots<(), PathLibraries>), error::Error> {
-        let (Remove { config: asked, name, .. }, files, registries) =
-            read.into_parts_with_registries();
-        let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Remove { config: asked, name, .. }, config_file, _, registries) =
+            read.into_config_parts();
+        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
         require_entry(&name, &path, doc.names())?;
         let output = doc.output_of(&name);
@@ -263,9 +262,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Request, Requests, Responses},
         file::File,
         registry_url::RegistryUrl,
         secret::Text,
@@ -332,10 +331,19 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     use core::str::from_utf8;
 
     fn report_snapshot(report: &Report) -> String {
+        use crate::report::FileOp;
         let files = report
-            .files
+            .effects
+            .ops()
             .iter()
-            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .filter_map(|(path, op)| match op {
+                FileOp::Write { bytes, policy } => Some(format!(
+                    "{path:?} {:?}\n{}",
+                    policy.mode(),
+                    from_utf8(bytes).unwrap_or_default()
+                )),
+                FileOp::Remove { .. } => None,
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
@@ -348,7 +356,17 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(remove("kit"), &Responses::default(), Verbosity::Verbose);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 1)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
+                ]),
+                3
+            ))
+        );
     }
 
     #[rstest]
@@ -405,7 +423,8 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report =
             removal_report(command, &responses(&config, Some(registry))?).ok_or("not done")?;
 
-        let (written, _) = report.files.get(Path::new("sofi.toml")).ok_or("no config edit")?;
+        let written =
+            report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no config edit")?;
         let expected = config.replace("kit = { version = \"^1\", output = \"kit.rs\" }\n", "");
         assert_eq!(from_utf8(written)?, expected);
         assert_eq!(report.lines, [r#"{"kind":"unused_output","path":"kit.rs"}"#]);

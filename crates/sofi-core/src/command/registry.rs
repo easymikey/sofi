@@ -115,30 +115,18 @@ impl Command for RegistryDefault {
 }
 
 impl Paths for RegistrySet {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
 }
 
 impl Paths for RegistryAdd {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
 }
 
 impl Paths for RegistryDefault {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
@@ -174,10 +162,10 @@ fn plan_registry_edit<C: Paths>(
     read: Read<C>,
     edit: impl FnOnce(ConfigDocument, &C) -> Result<ConfigDocument, config::Error>,
 ) -> Result<Report, error::Error> {
-    let (flags, files) = read.into_parts();
+    let (flags, config, _, _) = read.into_config_parts();
     let missing =
         || file::Error::Missing { path: flags.config().map(Path::to_path_buf).unwrap_or_default() };
-    let file = files.into_iter().next().ok_or_else(missing)?;
+    let file = config.ok_or_else(missing)?;
     let (path, original) = match file {
         File::Missing { path } if path.ends_with("Cargo.toml") => {
             return Err(file::Error::Missing { path }.into());

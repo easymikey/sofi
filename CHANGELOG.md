@@ -3,31 +3,22 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
-### Features
-
-- **cli:** Set or move one npm scope with `sofi registry set @scope URL`
-
-### Fixes
-
-- **cli:** Use the validated Rust output path even if a package name changes during generation
-- **cli:** Honor nested registry TLS settings and select npm tokens for the request URL
-- **core:** Reject malformed Cargo metadata before editing pins and preserve the document when pins are unchanged
-
-## [0.2.0] - 2026-12-03
-
 ### Breaking
 
-- **core:** Construct a registry with `Registry::new(url, tokens)` instead of a struct literal
+- **codegen:** Project callback arrays and mixed host unions such as `Date | (() => void)` to `wasm_bindgen::JsValue` in Leptos and Dioxus
+- **core:** Seal `Registry` and `Packument` behind `new(...)`, batch shell requests in `Round::Requests`, and report structured `RegistryError`, `AdvisoryRecord`, and `Report::effects`
 
 ### Features
 
-- **cli:** Configure default and scope-specific npm registries in `sofi.toml` or `Cargo.toml`
-- **cli:** Set the default npm registry with `sofi registry default` and write named scope routes with `sofi registry add`
-- **cli:** Configure certificate verification per named npm registry
+- **cli:** Configure default, named, and scope-specific npm registries with per-registry TLS settings and `sofi registry` commands
+- **cli:** Fetch registry metadata, advisories, and tarballs concurrently over keep-alive connections
+- **sofi:** Expose `custom_data`, `diff`, `lint`, `PackagePath`, and `PackageDir::store`
 
 ### Fixes
 
-- **cli:** Trust operating system certificates when connecting to npm registries
+- **codegen:** Support `[...T]` tuple spreads and `C ? T : F` conditional types, and gate Leptos `mounted_ref` helpers by element feature
+- **cli:** Align generated import maps with vendored package exports, commit file updates atomically, and isolate single-file outputs
+- **cli:** Trust OS certificates, honor nested registry TLS settings, and improve auth, `dist.shasum`, and Cargo metadata diagnostics
 
 ## [0.1.0] - 2026-12-03
 
@@ -41,6 +32,5 @@
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
 <!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/easymikey/sofi/compare/v0.1.0...v0.2.0
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/easymikey/sofi/releases/tag/v0.1.0

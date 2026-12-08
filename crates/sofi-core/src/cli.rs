@@ -37,7 +37,7 @@ use crate::{
     command::Command,
     error,
     event::{Event, Verbosity},
-    exchange::{Request, Responses},
+    exchange::{Requests, Responses},
     plan::Plan,
     registry_url::RegistryUrl,
     report::{Format, Report},
@@ -425,10 +425,10 @@ impl Opening {
 /// How one pass of a plan over the answers so far ended.
 #[derive(Debug)]
 pub enum Round {
-    /// The plan stopped at something the shell has to bring.
+    /// The plan stopped at the independent requests the shell has to bring next.
     Requests {
         /// What to bring.
-        request: Request,
+        requests: Requests,
         /// What the plan told so far.
         events: Vec<Event>,
     },
@@ -455,7 +455,10 @@ pub enum Round {
 /// # fn main() -> Result<(), clap::Error> {
 /// let cli = Cli::try_parse_from(["sofi", "remove", "kit"])?;
 /// let round = execute(cli, &Responses::default());
-/// assert!(matches!(round, Some(Round::Requests { request: Request::Read(_), .. })));
+/// assert!(matches!(
+///     round,
+///     Some(Round::Requests { ref requests, .. }) if requests.contains(&Request::Read("sofi.toml".into()))
+/// ));
 /// # Ok(())
 /// # }
 /// ```
@@ -531,9 +534,9 @@ pub(crate) fn sofi_toml_only(
 
 /// What a round that stopped asks for, and how many events it told.
 #[cfg(test)]
-pub(crate) fn pending_request(round: Round) -> Option<(Request, usize)> {
+pub(crate) fn pending_requests(round: Round) -> Option<(Requests, usize)> {
     match round {
-        Round::Requests { request, events } => Some((request, events.len())),
+        Round::Requests { requests, events } => Some((requests, events.len())),
         Round::Done { .. } => None,
     }
 }
@@ -614,12 +617,12 @@ mod tests {
     fn event_count(flag: &str) -> Result<usize, Box<dyn core::error::Error>> {
         let cli = Cli::try_parse_from(["sofi", flag, "remove", "kit"])?;
         let round = execute(cli, &Responses::default()).ok_or("no plan")?;
-        Ok(pending_request(round).map(|(_, count)| count).unwrap_or(0))
+        Ok(pending_requests(round).map(|(_, count)| count).unwrap_or(0))
     }
 
     #[test]
     fn the_quiet_run_tells_less_than_the_verbose_one() -> Fallible {
-        assert_eq!((event_count("-q")?, event_count("-v")?), (0, 1));
+        assert_eq!((event_count("-q")?, event_count("-v")?), (0, 3));
         Ok(())
     }
 }

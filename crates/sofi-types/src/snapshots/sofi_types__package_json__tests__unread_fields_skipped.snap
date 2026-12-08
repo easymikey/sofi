@@ -15,7 +15,7 @@ PackageJson {
     exports: None,
     module: None,
     main: Some(
-        IgnoredAny,
+        "i.js",
     ),
     dependencies: Dependencies(
         {},
@@ -23,4 +23,6 @@ PackageJson {
     peer_dependencies: Dependencies(
         {},
     ),
+    optional_dependencies: {},
+    peer_dependencies_meta: {},
 }

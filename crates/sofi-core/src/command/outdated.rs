@@ -1,7 +1,6 @@
 //! `sofi outdated`: each registry entry of the config file, its pin, and the
 //! newest version the registry offers.
 
-use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -173,11 +172,7 @@ impl IntoReport for VersionReport {
             Format::Text => status.text(name),
             Format::Json => status.json(name),
         };
-        Report {
-            files: BTreeMap::new(),
-            lines: self.entries.iter().map(line).collect(),
-            ..Report::default()
-        }
+        Report { lines: self.entries.iter().map(line).collect(), ..Report::default() }
     }
 }
 
@@ -186,9 +181,9 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Request, Requests, Responses},
         file::File,
         registry_url::RegistryUrl,
         secret::Text,
@@ -244,7 +239,17 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(outdated(Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
+                ]),
+                0
+            ))
+        );
     }
 
     #[rstest]
@@ -270,7 +275,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let round = run(outdated(format), &responses(config)?, Verbosity::Normal);
         let report = round_report(round).ok_or("not done")?;
         assert_eq!(
-            (report.lines, report.files.is_empty(), report.status),
+            (report.lines, report.effects.is_empty(), report.status),
             (
                 expected.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(),
                 true,

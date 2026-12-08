@@ -58,9 +58,8 @@ impl Prune {
     fn project_roots(
         read: Read<Self>,
     ) -> Result<ProjectRoots<(ConfigDocument, PathBuf), PathLibraries>, error::Error> {
-        let (Self { config: asked, .. }, files, registries) = read.into_parts_with_registries();
-        let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Self { config: asked, .. }, config_file, _, registries) = read.into_config_parts();
+        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
         let config = Config::read(&path, &text, registries)
             .map_err(|problems| error::Error::Config { problems })?;
@@ -157,9 +156,9 @@ impl IntoReport for PruneResult {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Request, Requests, Responses},
         file::File,
         registry_url::RegistryUrl,
         report::ExitStatus,
@@ -218,10 +217,19 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     use core::str::from_utf8;
 
     fn report_snapshot(report: &Report) -> String {
+        use crate::report::FileOp;
         let files = report
-            .files
+            .effects
+            .ops()
             .iter()
-            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .filter_map(|(path, op)| match op {
+                FileOp::Write { bytes, policy } => Some(format!(
+                    "{path:?} {:?}\n{}",
+                    policy.mode(),
+                    from_utf8(bytes).unwrap_or_default()
+                )),
+                FileOp::Remove { .. } => None,
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
@@ -235,7 +243,17 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(prune(Format::Text, false), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
+                ]),
+                0
+            ))
+        );
     }
 
     #[rstest]
@@ -288,7 +306,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report = report(prune(format, dry_run), &needed)?;
 
         assert_eq!(report.lines, [line]);
-        assert!(report.files.is_empty());
+        assert!(report.effects.is_empty());
         assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }

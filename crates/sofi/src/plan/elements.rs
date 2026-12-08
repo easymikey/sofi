@@ -79,7 +79,7 @@ pub mod html {
     ///
     /// Every failure of reading, generating or writing, together.
     pub fn build(manifest: impl Into<std::path::PathBuf>) -> Result<(), crate::Errors> {
-        crate::Codegen::file("elements.rs", Elements::new(manifest)).run()
+        Elements::build(manifest)
     }
 }
 
@@ -193,6 +193,19 @@ impl<B: Backend + Default> Elements<B> {
         Self { pins: Some(pins), ..self }
     }
 
+    /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
+    /// `manifest`, and prints the cargo lines.
+    ///
+    /// # Errors
+    ///
+    /// Every failure of reading, generating or writing, together.
+    pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors>
+    where
+        B: 'static,
+    {
+        crate::Codegen::file("elements.rs", Self::new(manifest)).run()
+    }
+
     /// Reads the manifest, package.json and `.d.ts` files, then generates
     /// the module. The header names the manifest path as given.
     ///
@@ -202,13 +215,19 @@ impl<B: Backend + Default> Elements<B> {
     /// invalid, an unreadable or malformed manifest, a selection that keeps no
     /// element ([`Error::NothingSelected`]).
     pub fn generate(&self) -> Result<GeneratedModule, Errors> {
+        let source = self.generate_source()?;
+        let rendered = codegen::RenderedSource(source.module_source.code());
+        Ok(source.into_module(rendered))
+    }
+
+    /// Generates the parsed module AST and selection outputs without forcing an unparse.
+    pub(crate) fn generate_source(&self) -> Result<GeneratedSource, Errors> {
         self.generate_allow_empty()
             .and_then(|generated| generated.nonempty(&self.manifest.display().to_string()))
     }
 
-    /// As [`generate`](Self::generate), without the check that an element is
-    /// kept.
-    fn generate_allow_empty(&self) -> Result<GeneratedModule, Errors> {
+    /// As [`generate_source`](Self::generate_source), without the check that an element is kept.
+    fn generate_allow_empty(&self) -> Result<GeneratedSource, Errors> {
         let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_ref() };
         let import_base = (self.loader == Loader::ImportMap).then_some(&self.import_base);
         let inputs = read::read(&self.manifest, self.types.as_deref(), import_base, packages)
@@ -224,6 +243,40 @@ impl<B: Backend + Default> Elements<B> {
         };
         generate_core(inputs, &generation)
     }
+}
+
+/// Generated AST and metadata ready to format as one file or split directly into modules.
+pub(crate) struct GeneratedSource {
+    pub(crate) module_source: codegen::ModuleSource,
+    pub(crate) elements: Vec<model::Element>,
+    pub(crate) structs: Vec<String>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) inputs: BTreeSet<crate::Input>,
+    pub(crate) package_json: Option<PathBuf>,
+}
+
+impl GeneratedSource {
+    fn nonempty(self, manifest: &str) -> Result<Self, Errors> {
+        let hint = self.diagnostics.iter().find_map(closest_glob);
+        let selected = !self.elements.is_empty();
+        let nothing = Error::NothingSelected { manifest: PathBuf::from(manifest), hint };
+        selected.then_some(self).ok_or_else(|| nothing.into())
+    }
+
+    pub(crate) fn into_module(self, module_source: codegen::RenderedSource) -> GeneratedModule {
+        GeneratedModule {
+            diagnostics: self.diagnostics,
+            inputs: self.inputs,
+            parts: ModuleParts::new(module_source, self.elements, self.package_json),
+        }
+    }
+}
+
+fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {
+    let Diagnostic::UnusedGlob { closest, .. } = diagnostic else {
+        return None;
+    };
+    closest.as_ref().map(ToString::to_string)
 }
 
 /// Which elements to keep, by tag glob.
@@ -521,7 +574,7 @@ struct Generation<'a> {
 fn generate_core(
     inputs: read::Inputs,
     generation: &Generation<'_>,
-) -> Result<GeneratedModule, Errors> {
+) -> Result<GeneratedSource, Errors> {
     let Generation { source, backend, loader, selection_globs, rename, strip_prefix } = *generation;
     let read::Inputs { manifest, package_json: read_package_json, tracked } = inputs;
     let package_json = read_package_json.as_ref();
@@ -581,15 +634,28 @@ fn generate_core(
         module_options,
     )
     .map_err(|error| crate::error::with_manifest_path(error, Path::new(source)))?;
-    let generated = GeneratedModule {
+    let diagnostics: Vec<Diagnostic> =
+        diagnostics.into_iter().chain(prefix_diagnostics).chain(cache_diagnostics).collect();
+    Ok(GeneratedSource {
+        module_source,
+        elements,
+        structs: structs.iter().map(ToString::to_string).collect(),
         diagnostics,
         inputs: tracked.into_iter().collect(),
-        parts: ModuleParts::new(module_source, elements, &structs),
-    };
-    Ok(generated
-        .with_diagnostics(prefix_diagnostics)
-        .with_diagnostics(cache_diagnostics)
-        .with_package_json(read_package_json.map(|package| package.path)))
+        package_json: read_package_json.map(|package| package.path),
+    })
+}
+
+fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {
+    match ty {
+        model::JsPropertyType::Unmodelled { text, .. } => {
+            (!text.is_empty()).then_some(text.as_str())
+        }
+        model::JsPropertyType::Modelled(_)
+        | model::JsPropertyType::JsOnly { .. }
+        | model::JsPropertyType::OnlyNullish { .. }
+        | model::JsPropertyType::Untyped => None,
+    }
 }
 
 /// [`Diagnostic::Unresolved`] for each attribute and each writable property
@@ -613,7 +679,7 @@ fn unresolved(element: &model::Element, interop: Interop) -> impl Iterator<Item 
         .filter(|property| property.access == model::Access::ReadWrite)
         .filter(move |_| interop == Interop::ClientReaders)
         .filter_map(move |property| {
-            let ty = property.kind.unmodelled()?;
+            let ty = unmodelled_property_type(&property.ty)?;
             Some(diagnostic(Member::Property, &property.name, ty))
         });
     attributes.chain(properties)

@@ -20,7 +20,6 @@ leptos = ["sofi/leptos"]
 dioxus = ["sofi/dioxus"]
 
 [dev-dependencies]
-cargo_metadata = "0.23"
 insta.workspace = true
 maud = "=0.27.0"
 quote.workspace = true

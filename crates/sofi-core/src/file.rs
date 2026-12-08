@@ -61,15 +61,15 @@ pub enum Error {
         #[source]
         cause: Cause,
     },
-    /// The project config changed since the command read it.
+    /// The project file changed since the command read it.
     #[error("{} changed while sofi was preparing the edit", path.display())]
     #[diagnostic(help("rerun the command to apply the edit to the current file"))]
     ConfigChanged {
-        /// The config that was going to be edited.
+        /// The project file that was going to be edited.
         path: PathBuf,
     },
-    /// Another config edit owns the staging file beside the config.
-    #[error("cannot edit the config while {} exists", lock.display())]
+    /// Another project edit owns the staging file beside the target.
+    #[error("cannot edit the file while {} exists", lock.display())]
     #[diagnostic(help(
         "retry after the other sofi command finishes. If it was interrupted, remove the stale lock first"
     ))]
@@ -226,8 +226,10 @@ impl fmt::Display for Dir {
     note = "`.read()` goes on a value with `impl file::Paths`, at a value that holds one"
 )]
 pub trait Paths {
-    /// The files to read.
-    fn paths(&self) -> Vec<PathBuf>;
+    /// The non-config files to read, disjoint from [`Paths::config`].
+    fn paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
 
     /// The directory whose `.npmrc` is read with the files, as the config
     /// file it sits beside is: its registries come with the answer
@@ -237,9 +239,11 @@ pub trait Paths {
         None
     }
 
-    /// The config file, the first of the paths: the read also asks for the
-    /// `Cargo.toml` beside it, and answers with the file that holds the config
-    /// ([`config::select_config_file`](crate::config::select_config_file)). None when no path is one.
+    /// The config file, disjoint from [`Paths::paths`]: the read also asks for
+    /// any `Cargo.toml` beside it, and answers with the selected file
+    /// ([`config::select_config_file`](crate::config::select_config_file)) in
+    /// [`Read::into_config_parts`](crate::plan::answer::Read::into_config_parts).
+    /// None when no config file is read.
     fn config(&self) -> Option<&Path> {
         None
     }

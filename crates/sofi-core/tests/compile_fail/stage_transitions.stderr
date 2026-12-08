@@ -1,0 +1,296 @@
+error[E0277]: already started: `config` and `ready` open a plan, and only one of them does
+  --> tests/compile_fail/stage_transitions.rs:11:54
+   |
+11 |     let _plan = project.config("sofi.toml".as_ref()).config("sofi.toml".as_ref());
+   |                                                      ^^^^^^ this plan is at `Configured`
+   |
+   = help: the trait `Unstarted` is not implemented for `Configured`
+   = note: a second file is a `.read()` of a value with `impl file::Paths`
+help: the trait `Unstarted` is implemented for `sofi_core::plan::stage::Start`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, T, S>::config`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn config(self, path: &Path) -> Plan<'w, Config, stage::Configured>
+   |     where
+   |         S: Unstarted,
+   |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::config`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: too late for `resolve` at `sofi_core::plan::stage::Resolved`: it goes once, before `.fetch()`
+  --> tests/compile_fail/stage_transitions.rs:15:66
+   |
+15 |     let _plan = resolved.map(|resolved| resolved.into_parts().0).resolve();
+   |                                                                  ^^^^^^^ this plan is at `sofi_core::plan::stage::Resolved`
+   |
+   = help: the trait `sofi_core::plan::stage::Unresolved` is not implemented for `sofi_core::plan::stage::Resolved`
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
+help: the following other types implement trait `sofi_core::plan::stage::Unresolved`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+   |                   |
+   |                   `Configured`
+   |                   `Loaded`
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, R, S>::resolve`
+  --> src/plan.rs
+   |
+   | impl<'w, R: Resolvable, S: Stage> Plan<'w, R, S> {
+...
+   |     pub fn resolve(self) -> Plan<'w, Resolved<R>, stage::Resolved>
+   |     where
+   |         S: Unresolved,
+   |            ^^^^^^^^^^ required by this bound in `Plan::<'w, R, S>::resolve`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no method named `audit` found for struct `Plan<'_, R, Loaded>` in the current scope
+  --> tests/compile_fail/stage_transitions.rs:19:38
+   |
+19 |     let _plan = project.ready(value).audit();
+   |                                      ^^^^^ method not found in `Plan<'_, R, Loaded>`
+   |
+   = note: the method was found for `Plan<'w, sofi_core::plan::answer::Resolved<T>, S>`
+
+error[E0599]: the method `resolve` exists for struct `Plan<'_, sofi_core::plan::answer::Read<P>, sofi_core::plan::stage::Read<Loaded>>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/stage_transitions.rs:23:31
+   |
+23 |     let _plan = loaded.read().resolve();
+   |                               ^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: src/plan/answer.rs
+   |
+   | pub struct Read<T> {
+   | ------------------ doesn't satisfy `sofi_core::plan::answer::Read<P>: Resolvable`
+   |
+   = note: the following trait bounds were not satisfied:
+           `sofi_core::plan::answer::Read<P>: Resolvable`
+
+error[E0277]: no `read`, `list`, `then` or `report` at `sofi_core::plan::stage::Read<Loaded>`
+  --> tests/compile_fail/stage_transitions.rs:27:31
+   |
+27 |     let _plan = loaded.read().report();
+   |                               ^^^^^^ this plan is at `sofi_core::plan::stage::Read<Loaded>`
+   |
+   = help: the trait `Settled` is not implemented for `sofi_core::plan::stage::Read<Loaded>`
+   = note: after `read` or `list` a pure step (`map`, `try_map`) uses the answer first; a plan at `Start` is opened by `config` or `ready`; after `report` or `then` it is over
+   = help: the following other types implement trait `Settled`:
+             Configured
+             GeneratorAnswered
+             Loaded
+             sofi_core::plan::stage::Audited
+             sofi_core::plan::stage::Fetched
+             sofi_core::plan::stage::Resolved
+note: required by a bound in `Plan::<'w, T, S>::report`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn report(self) -> Plan<'w, Report>
+   |     where
+   |         S: Settled,
+   |            ^^^^^^^ required by this bound in `Plan::<'w, T, S>::report`
+
+error[E0277]: `report` needs a report: `sofi_core::plan::answer::Read<P>` has none
+  --> tests/compile_fail/stage_transitions.rs:27:31
+   |
+27 |     let _plan = loaded.read().report();
+   |                               ^^^^^^ this says nothing of what to write or print
+   |
+   = help: the trait `IntoReport` is not implemented for `sofi_core::plan::answer::Read<P>`
+   = note: `.report()` goes once, last, on a value with `impl IntoReport`
+help: the following other types implement trait `IntoReport`
+  --> src/report.rs
+   |
+   | impl IntoReport for Report {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::report::Report`
+   |
+  ::: src/command/lint.rs
+   |
+   | impl IntoReport for Linted {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Linted`
+   |
+  ::: src/command/audit.rs
+   |
+   | impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `sofi_core::plan::answer::Audited<sofi_core::plan::answer::Resolved<command::ProjectRoots<()>>>`
+   |
+  ::: src/command/update.rs
+   |
+   | impl IntoReport for ComparedManifests<PinUpdate> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ComparedManifests<command::update::PinUpdate>`
+note: required by a bound in `Plan::<'w, T, S>::report`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn report(self) -> Plan<'w, Report>
+...
+   |         T: IntoReport,
+   |            ^^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::report`
+
+error[E0277]: too late for `fetch`: it goes once, before a generator step
+  --> tests/compile_fail/stage_transitions.rs:31:25
+   |
+31 |     let _plan = project.fetch();
+   |                         ^^^^^ this plan is at `sofi_core::plan::stage::Start`
+   |
+   = help: the trait `Unfetched` is not implemented for `sofi_core::plan::stage::Start`
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
+help: the following other types implement trait `Unfetched`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+   |                   |
+   |                   `Configured`
+   |                   `Loaded`
+   |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Resolved`
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, T, S>::fetch`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn fetch(self) -> Plan<'w, Fetched<T>, stage::Fetched>
+   |     where
+   |         S: Unfetched,
+   |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `fetch` needs pinned packages: `()` names none
+  --> tests/compile_fail/stage_transitions.rs:31:25
+   |
+31 |     let _plan = project.fetch();
+   |                         ^^^^^ nothing here is pinned yet
+   |
+   = help: the trait `Packages` is not implemented for `()`
+   = note: resolve and pin first: `.resolve().map(Resolved::pin).fetch()`
+note: required by a bound in `Plan::<'w, T, S>::fetch`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn fetch(self) -> Plan<'w, Fetched<T>, stage::Fetched>
+...
+   |         T: Packages,
+   |            ^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`
+
+error[E0277]: too late for `resolve` at `sofi_core::plan::stage::Fetched`: it goes once, before `.fetch()`
+  --> tests/compile_fail/stage_transitions.rs:35:68
+   |
+35 |     let _plan = loaded.fetch().map(|fetched| fetched.into_value()).resolve();
+   |                                                                    ^^^^^^^ this plan is at `sofi_core::plan::stage::Fetched`
+   |
+   = help: the trait `sofi_core::plan::stage::Unresolved` is not implemented for `sofi_core::plan::stage::Fetched`
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
+help: the following other types implement trait `sofi_core::plan::stage::Unresolved`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+   |                   |
+   |                   `Configured`
+   |                   `Loaded`
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, R, S>::resolve`
+  --> src/plan.rs
+   |
+   | impl<'w, R: Resolvable, S: Stage> Plan<'w, R, S> {
+...
+   |     pub fn resolve(self) -> Plan<'w, Resolved<R>, stage::Resolved>
+   |     where
+   |         S: Unresolved,
+   |            ^^^^^^^^^^ required by this bound in `Plan::<'w, R, S>::resolve`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: too late for `fetch`: it goes once, before a generator step
+  --> tests/compile_fail/stage_transitions.rs:41:33
+   |
+41 |     let _plan = loaded.cached().fetch();
+   |                                 ^^^^^ this plan is at `sofi_core::plan::stage::Cached<Loaded>`
+   |
+   = help: the trait `Unfetched` is not implemented for `sofi_core::plan::stage::Cached<Loaded>`
+   = note: the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step can also be `.generate()` or `.lint()`
+help: the following other types implement trait `Unfetched`
+  --> src/plan/stage.rs
+   |
+   |                   impl $mark for $d at {}
+   |                   ^^^^^^^^^^^^^^^^^^^^
+   |                   |
+   |                   `Configured`
+   |                   `Loaded`
+   |                   `sofi_core::plan::stage::Audited`
+   |                   `sofi_core::plan::stage::Resolved`
+...
+   | / stages! {
+   | |     $ "the order is `.resolve().audit().fetch().compare_manifests()`, each at most once, pure steps between. The generator step c...
+   | |     [Start Configured Loaded Resolved Audited Fetched GeneratorAnswered Reported]
+   | |     effects {
+...  |
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `Plan::<'w, T, S>::fetch`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn fetch(self) -> Plan<'w, Fetched<T>, stage::Fetched>
+   |     where
+   |         S: Unfetched,
+   |            ^^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`
+   = note: this error originates in the macro `span` which comes from the expansion of the macro `stages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `fetch` needs pinned packages: `sofi_core::plan::answer::Cached<K>` names none
+  --> tests/compile_fail/stage_transitions.rs:41:33
+   |
+41 |     let _plan = loaded.cached().fetch();
+   |                                 ^^^^^ nothing here is pinned yet
+   |
+   = help: the trait `Packages` is not implemented for `sofi_core::plan::answer::Cached<K>`
+   = note: resolve and pin first: `.resolve().map(Resolved::pin).fetch()`
+note: required by a bound in `Plan::<'w, T, S>::fetch`
+  --> src/plan.rs
+   |
+   | impl<'w, T, S: Stage> Plan<'w, T, S> {
+...
+   |     pub fn fetch(self) -> Plan<'w, Fetched<T>, stage::Fetched>
+...
+   |         T: Packages,
+   |            ^^^^^^^^ required by this bound in `Plan::<'w, T, S>::fetch`

@@ -110,6 +110,28 @@ mod tests {
         assert!(!project.path().join("build.rs").exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn init_refuses_an_occupied_build_script_name_before_editing_config() {
+        let project = tempfile::tempdir().unwrap();
+        let dir = project.path();
+        let target = dir.join("absent");
+        let script = dir.join("build.rs");
+        std::os::unix::fs::symlink(&target, &script).unwrap();
+        std::fs::create_dir(dir.join("kit")).unwrap();
+        std::fs::write(
+            dir.join("kit/package.json"),
+            r#"{"name":"kit","customElements":"elements.json"}"#,
+        )
+        .unwrap();
+        let output = sofi(dir, "init", &["./kit", "--build-rs"]).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("build.rs changed"), "{}", stderr(&output));
+        assert_eq!(std::fs::read_link(script).unwrap(), target);
+        assert!(!target.exists());
+        assert!(!dir.join("sofi.toml").exists());
+    }
+
     #[test]
     fn init_adds_a_library_folder_and_writes_the_build_script() {
         // given a project with a sofi.toml and no build.rs, and the ui-kit folder

@@ -26,6 +26,23 @@ pub enum Error {
     },
 }
 
+/// A registry warning returned in [`crate::exchange::Responses::advisories`].
+/// The response key identifies the release; callers supply only the warning.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_core::advisory::AdvisoryRecord;
+/// let warning = AdvisoryRecord { id: "GHSA-1".into(), title: "a bug".into() };
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisoryRecord {
+    /// The advisory's id.
+    pub id: String,
+    /// What it says.
+    pub title: String,
+}
+
 /// One warning of a registry about one release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Advisory {

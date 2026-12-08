@@ -40,10 +40,6 @@ impl Command for Pins {
 }
 
 impl Paths for Pins {
-    fn paths(&self) -> Vec<PathBuf> {
-        vec![self.config.clone()]
-    }
-
     fn config(&self) -> Option<&Path> {
         Some(&self.config)
     }
@@ -59,9 +55,8 @@ struct PinListing {
 impl PinListing {
     /// The config file read: its pins, and nothing else of it.
     fn of(read: Read<Pins>) -> Result<Self, error::Error> {
-        let (Pins { config, .. }, files) = read.into_parts();
-        let missing = || file::Error::Missing { path: config };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Pins { config: asked, .. }, config, _, _) = read.into_config_parts();
+        let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
         let versions = doc.pins().versions();
         Ok(Self { versions })
@@ -89,9 +84,9 @@ mod tests {
     use super::*;
     use crate::report::ExitStatus;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Request, Responses},
+        exchange::{Request, Requests, Responses},
         file::File,
     };
     use rstest::rstest;
@@ -125,7 +120,16 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     #[test]
     fn a_plan_asks_for_the_config_file_and_nothing_else() {
         let round = run(pins(Format::Text), &Responses::default(), Verbosity::Verbose);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 1)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                ]),
+                2
+            ))
+        );
     }
 
     #[rstest]
@@ -147,7 +151,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report = round_report(run(pins(format), &found(config), Verbosity::Normal));
         let report = report.ok_or("not done")?;
         assert_eq!(
-            (report.lines, report.files.is_empty(), report.status),
+            (report.lines, report.effects.is_empty(), report.status),
             (lines.iter().map(ToString::to_string).collect(), true, ExitStatus::Success)
         );
         Ok(())

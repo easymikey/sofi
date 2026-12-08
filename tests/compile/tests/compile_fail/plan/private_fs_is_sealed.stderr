@@ -1,0 +1,35 @@
+error[E0433]: cannot find `__private` in `sofi`
+ --> tests/compile_fail/plan/private_fs_is_sealed.rs:3:19
+  |
+3 |     let _ = sofi::__private::link_under;
+  |                   ^^^^^^^^^ could not find `__private` in `sofi`
+
+error[E0425]: cannot find value `GENERATED_HEADER` in crate `sofi`
+ --> tests/compile_fail/plan/private_fs_is_sealed.rs:4:19
+  |
+4 |     let _ = sofi::GENERATED_HEADER;
+  |                   ^^^^^^^^^^^^^^^^ not found in `sofi`
+
+error[E0425]: cannot find value `remove_under` in crate `sofi`
+ --> tests/compile_fail/plan/private_fs_is_sealed.rs:5:19
+  |
+5 |     let _ = sofi::remove_under;
+  |                   ^^^^^^^^^^^^ not found in `sofi`
+
+error[E0425]: cannot find value `replace_file` in crate `sofi`
+ --> tests/compile_fail/plan/private_fs_is_sealed.rs:6:19
+  |
+6 |     let _ = sofi::replace_file;
+  |                   ^^^^^^^^^^^^ not found in `sofi`
+
+error[E0425]: cannot find value `target_files` in crate `sofi`
+ --> tests/compile_fail/plan/private_fs_is_sealed.rs:7:19
+  |
+7 |     let _ = sofi::target_files;
+  |                   ^^^^^^^^^^^^ not found in `sofi`
+
+error[E0425]: cannot find value `write_under` in crate `sofi`
+ --> tests/compile_fail/plan/private_fs_is_sealed.rs:8:19
+  |
+8 |     let _ = sofi::write_under;
+  |                   ^^^^^^^^^^^ not found in `sofi`

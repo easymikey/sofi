@@ -86,10 +86,9 @@ impl Why {
     fn project_roots(
         read: Read<Self>,
     ) -> Result<ProjectRoots<WhyQuery, PathLibraries>, error::Error> {
-        let (Why { package, config: asked, .. }, files, registries) =
-            read.into_parts_with_registries();
-        let missing = || file::Error::Missing { path: asked };
-        let (path, text) = files.into_iter().next().ok_or_else(missing)?.into_text()?;
+        let (Why { package, config: asked, .. }, config_file, _, registries) =
+            read.into_config_parts();
+        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let doc = ConfigDocument::parse(&path, &text).map_err(super::add::config_file_error)?;
         let libraries = PathLibraries::from_config(&doc)?;
         let config = super::add::config_of(&path, &doc, registries)?;
@@ -109,42 +108,75 @@ impl Entry {
     /// The key of the entry, then the packages down to `package`, each asked
     /// for by the one before; none when the entry does not lead there.
     fn chain(&self, package: &str, resolution: &Resolution) -> Option<Vec<String>> {
-        let visited = BTreeSet::new();
-        let names = |chain: Vec<PackageName>| chain.iter().map(ToString::to_string).collect();
-        match self {
-            Self::Registry(name) => chain(name, package, resolution, &visited).map(names),
-            Self::Library { key, .. } if key == package => Some(vec![key.clone()]),
-            Self::Library { key, dependencies } => dependencies
-                .iter()
-                .find_map(|dependency| chain(dependency, package, resolution, &visited))
-                .map(|rest| core::iter::once(key.clone()).chain(names(rest)).collect()),
+        entry_chain(self, package, resolution)
+    }
+}
+
+fn entry_chain(entry: &Entry, package: &str, resolution: &Resolution) -> Option<Vec<String>> {
+    match entry {
+        Entry::Registry(name) => find_chain(name, package, resolution),
+        Entry::Library { key, .. } if key == package => Some(vec![key.clone()]),
+        Entry::Library { key, dependencies } => {
+            library_chain(key, dependencies, package, resolution)
         }
     }
 }
 
-/// The packages from `from` down to `to`, each asked for by the one before.
-///
-/// `seen` is the packages on the way here, so a cycle ends the way.
-fn chain(
-    from: &PackageName,
-    to: &str,
+fn library_chain(
+    key: &str,
+    dependencies: &[PackageName],
+    package: &str,
     resolution: &Resolution,
-    seen: &BTreeSet<PackageName>,
-) -> Option<Vec<PackageName>> {
-    if from.to_string() == to {
-        return Some(vec![from.clone()]);
+) -> Option<Vec<String>> {
+    let rest =
+        dependencies.iter().find_map(|dependency| find_chain(dependency, package, resolution))?;
+    Some(core::iter::once(key.to_owned()).chain(rest).collect())
+}
+
+fn find_chain(from: &PackageName, to: &str, resolution: &Resolution) -> Option<Vec<String>> {
+    let mut seen = BTreeSet::new();
+    let mut path = trace_chain(from, to, resolution, &mut seen)?;
+    path.reverse();
+    Some(path.into_iter().map(ToString::to_string).collect())
+}
+
+/// The packages from `from` down to `to` in reverse order, each asked for by
+/// the one before.
+///
+/// `seen` is the active trail on the way here, inserted on entry and removed on
+/// unwind so a cycle ends the branch without per-hop set cloning.
+fn trace_chain<'a>(
+    from: &'a PackageName,
+    to: &str,
+    resolution: &'a Resolution,
+    seen: &mut BTreeSet<&'a PackageName>,
+) -> Option<Vec<&'a PackageName>> {
+    if from.as_str() == to {
+        return Some(vec![from]);
     }
-    if seen.contains(from) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "FBIP cycle-guard trail inserts on entry and removes on unwind to avoid per-hop BTreeSet clones"
+    )]
+    if !seen.insert(from) {
         return None;
     }
-    let seen = seen.iter().chain([from]).cloned().collect();
-    resolution
-        .get(from)?
-        .release
-        .dependencies
-        .iter()
-        .find_map(|(next, _)| chain(next, to, resolution, &seen))
-        .map(|rest| core::iter::once(from.clone()).chain(rest).collect())
+    let found = resolution.get(from).and_then(|resolved| {
+        resolved
+            .release
+            .dependencies
+            .iter()
+            .find_map(|(next, _)| trace_chain(next, to, resolution, seen))
+    });
+    seen.remove(from);
+    found.map(|mut reversed| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "FBIP reverse-unwind builder pushes in O(1) per hop and reverses once at the root"
+        )]
+        reversed.push(from);
+        reversed
+    })
 }
 
 /// Every way the package is pulled in, an entry first.
@@ -200,9 +232,9 @@ impl IntoReport for DependencyChains {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Request, Requests, Responses},
         file::File,
         registry_url::RegistryUrl,
         secret::Text,
@@ -262,7 +294,17 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(why("lit", Format::Text), &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
+                ]),
+                0
+            ))
+        );
     }
 
     #[rstest]
@@ -329,5 +371,48 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     fn a_refusal_has_a_help(#[case] error: Error, #[case] help: &str) {
         let help_text = miette::Diagnostic::help(&error).map(|text| text.to_string());
         assert_eq!(help_text.as_deref(), Some(help));
+    }
+
+    fn dep_packument(deps: &[(&str, &str)]) -> String {
+        let integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+        let deps_map: alloc::collections::BTreeMap<_, _> = deps.iter().copied().collect();
+        serde_json::json!({
+            "versions": {
+                "1.0.0": {
+                    "dist": { "tarball": "https://r/p.tgz", "integrity": integrity },
+                    "dependencies": deps_map,
+                }
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn deep_chain_terminates_dead_cycles_and_preserves_order() -> Fallible {
+        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+        let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
+        let packument = [
+            ("root", dep_packument(&[("dead", "^1"), ("mid1", "^1")])),
+            ("dead", dep_packument(&[("cycle", "^1")])),
+            ("cycle", dep_packument(&[("dead", "^1")])),
+            ("mid1", dep_packument(&[("mid2", "^1")])),
+            ("mid2", dep_packument(&[("mid3", "^1")])),
+            ("mid3", dep_packument(&[("target", "^1")])),
+            ("target", dep_packument(&[])),
+        ]
+        .into_iter()
+        .map(|(name, text)| Ok((key(name)?, Ok(text))))
+        .collect::<Result<_, crate::range::ParseError>>()?;
+        let config = "[dependencies]\nroot = \"^1\"\n";
+        let responses = Responses {
+            read: sofi_toml_only([found("sofi.toml", config)]),
+            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
+            packument,
+            ..Responses::default()
+        };
+        let round = run(why("target", Format::Text), &responses, Verbosity::Normal);
+        let report = round_report(round).ok_or("not done")?;
+        assert_eq!(report.lines, ["root > mid1 > mid2 > mid3 > target"]);
+        Ok(())
     }
 }

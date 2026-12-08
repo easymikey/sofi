@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sofi_types::lint::{MarkupFinding, Syntax};
+pub use sofi_types::lint::{MarkupFinding, Syntax};
 
 use crate::{GeneratedModule, model};
 
@@ -11,7 +11,7 @@ use crate::{GeneratedModule, model};
 ///
 /// ```no_run
 /// # fn main() -> Result<(), sofi::Errors> {
-/// use sofi::{__private::{Linter, Syntax}, html::Elements};
+/// use sofi::{lint::{Linter, Syntax}, html::Elements};
 ///
 /// let generated = Elements::new("custom-elements.json").generate()?;
 /// let findings =
@@ -66,7 +66,7 @@ fn element_schema(element: &model::Element) -> (String, ElementSchema) {
     let attributes = element
         .attributes
         .iter()
-        .map(|attribute| (attribute.name.clone(), literals(&attribute.ty.kind)))
+        .map(|attribute| (attribute.name.to_string(), literals(&attribute.ty.kind)))
         .collect();
     let default = element.slots.iter().any(|s| matches!(s, model::Slot::Default));
     let slots = element
@@ -316,17 +316,31 @@ struct Step<'s, T> {
     done: bool,
 }
 
-/// The steps of a scan from `cursor`, each made from the one before until one
-/// is `done`; the first step is `start`.
-fn steps<'s, T>(
-    start: T,
+fn step_flow<T>(done: bool, state: T) -> core::ops::ControlFlow<T, T> {
+    if done {
+        core::ops::ControlFlow::Break(state)
+    } else {
+        core::ops::ControlFlow::Continue(state)
+    }
+}
+
+fn unwrap_flow<T>(flow: core::ops::ControlFlow<T, T>) -> T {
+    match flow {
+        core::ops::ControlFlow::Break(done) | core::ops::ControlFlow::Continue(done) => done,
+    }
+}
+
+/// Threads `acc` and `cursor` across scan steps without allocating a `Vec<Step>`.
+fn fold_steps<'s, T, A>(
     cursor: Cursor<'s>,
+    acc: A,
     next: impl Fn(Cursor<'s>) -> Step<'s, T>,
-) -> Vec<Step<'s, T>> {
-    std::iter::successors(Some(Step { output: start, cursor, done: false }), |step| {
-        (!step.done).then(|| next(step.cursor))
-    })
-    .collect()
+    mut combine: impl FnMut(A, T) -> A,
+) -> (A, Cursor<'s>) {
+    unwrap_flow(core::iter::repeat(()).try_fold((acc, cursor), |(acc, cursor), ()| {
+        let step = next(cursor);
+        step_flow(step.done, (combine(acc, step.output), step.cursor))
+    }))
 }
 
 fn html_tags(source: &str) -> Vec<StartTag> {
@@ -384,13 +398,16 @@ type HtmlAttributeToken = (Option<Attribute>, bool);
 /// The attributes of a start tag from after its name, whether it ends in
 /// `/`, and the cursor at its `>`.
 fn html_attributes(cursor: Cursor<'_>) -> (Vec<Attribute>, bool, Cursor<'_>) {
-    let scanned = steps((None, false), cursor, html_attribute);
-    let (end, self_closing) = scanned
-        .last()
-        .map(|step| (step.cursor.skip_space(), step.output.1))
-        .unwrap_or((cursor, false));
-    let attributes = scanned.into_iter().filter_map(|step| step.output.0).collect();
-    (attributes, self_closing, end)
+    let ((attributes, self_closing), end) =
+        fold_steps(cursor, (Vec::new(), false), html_attribute, |(mut attrs, _), (attr, slash)| {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "accumulate HTML attributes directly during zero-step-alloc fold_steps"
+            )]
+            attrs.extend(attr);
+            (attrs, slash)
+        });
+    (attributes, self_closing, end.skip_space())
 }
 
 /// One step through a start tag: an attribute, or a `/` or stray character
@@ -511,9 +528,19 @@ fn statement_step(cursor: Cursor<'_>) -> (Cursor<'_>, bool) {
 /// Reads maud markup up to the `}` closing the block of `parent`; returns the
 /// tags and the cursor after the `}`.
 fn maud_block<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<StartTag>, Cursor<'s>) {
-    let scanned = steps(vec![], cursor, |cursor| maud_item(cursor, parent));
-    let end = scanned.last().map(|step| step.cursor).unwrap_or(cursor);
-    (scanned.into_iter().flat_map(|step| step.output).collect(), end)
+    fold_steps(
+        cursor,
+        Vec::new(),
+        |cursor| maud_item(cursor, parent),
+        |mut tags, item| {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "accumulate maud tags directly during zero-step-alloc fold_steps"
+            )]
+            tags.extend(item);
+            tags
+        },
+    )
 }
 
 /// One item of a maud block: markup, or something skipped; done at the `}`.
@@ -551,9 +578,14 @@ fn maud_element<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<StartTag>,
 
 /// Reads the attributes and classes after an element name into `element`.
 fn maud_attributes(cursor: Cursor<'_>, element: StartTag) -> (Vec<StartTag>, Cursor<'_>) {
-    let scanned = steps(None, cursor, maud_attribute);
-    let end = scanned.last().map(|step| step.cursor).unwrap_or(cursor);
-    let attributes = scanned.into_iter().filter_map(|step| step.output).collect();
+    let (attributes, end) = fold_steps(cursor, Vec::new(), maud_attribute, |mut attrs, attr| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "accumulate maud attributes directly during zero-step-alloc fold_steps"
+        )]
+        attrs.extend(attr);
+        attrs
+    });
     let element = StartTag { attributes, ..element };
     match end.peek() {
         None => (vec![element], end),
@@ -606,5 +638,49 @@ fn maud_value(cursor: Cursor<'_>) -> (Option<String>, Cursor<'_>) {
         }
         Some('(' | '[' | '{') => (None, skip_group(cursor)),
         _ => (None, cursor.take_while(|next| is_name(next) || next == '.').1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type ExpectedAttr<'a> = (&'a str, Option<&'a str>);
+    type ExpectedTag<'a> = (&'a str, &'a [ExpectedAttr<'a>]);
+    type ActualTag<'a> = (&'a str, Vec<ExpectedAttr<'a>>);
+
+    #[rstest::rstest]
+    #[case::html_single_quote_and_flag(
+        Syntax::Html,
+        "<sl-button variant='primary' disabled slot=\"s\"></sl-button>",
+        &[("sl-button", &[("variant", Some("primary")), ("disabled", None), ("slot", Some("s"))][..])],
+    )]
+    #[case::maud_blocks_escaped_quote_and_shorthands(
+        Syntax::Maud,
+        r#"html! { sl-button.primary#cta[is_active] variant="a\"b" { @let x = 1; sl-icon name="x"; } }"#,
+        &[("sl-button", &[("variant", Some("a\"b"))][..]), ("sl-icon", &[("name", Some("x"))][..])],
+    )]
+    fn zero_alloc_fold_steps_parses_html_and_maud(
+        #[case] syntax: Syntax,
+        #[case] source: &str,
+        #[case] expected: &[ExpectedTag<'_>],
+    ) {
+        let tags = match syntax {
+            Syntax::Html => html_tags(source),
+            Syntax::Maud => maud_tags(source),
+        };
+        let summary: Vec<ActualTag<'_>> = tags
+            .iter()
+            .filter(|tag| tag.name.starts_with("sl-"))
+            .map(|tag| {
+                (
+                    tag.name.as_str(),
+                    tag.attributes.iter().map(|(k, v)| (k.as_str(), v.as_deref())).collect(),
+                )
+            })
+            .collect();
+        let wanted: Vec<ActualTag<'_>> =
+            expected.iter().map(|(n, attrs)| (*n, attrs.to_vec())).collect();
+        assert_eq!(summary, wanted);
     }
 }

@@ -1,0 +1,75 @@
+error[E0574]: expected struct, variant or union type, found enum `Configured`
+  --> tests/compile_fail/forged_stage.rs:10:5
+   |
+10 |     Configured {}
+   |     ^^^^^^^^^^ not a struct, variant or union type
+
+error[E0277]: the trait bound `ForgedStage: stage::sealed::Sealed` is not satisfied
+ --> tests/compile_fail/forged_stage.rs:6:20
+  |
+6 |     type Settled = Self;
+  |                    ^^^^ unsatisfied trait bound
+  |
+help: the trait `stage::sealed::Sealed` is not implemented for `ForgedStage`
+ --> tests/compile_fail/forged_stage.rs:3:1
+  |
+3 | struct ForgedStage;
+  | ^^^^^^^^^^^^^^^^^^
+  = note: `ForgedStage` implements similarly named trait `unicode_width::private::Sealed`, but not `stage::sealed::Sealed`
+  = help: the following other types implement trait `stage::sealed::Sealed`:
+            Configured
+            GeneratorAnswered
+            Loaded
+            Reported
+            sofi_core::plan::stage::Audited
+            sofi_core::plan::stage::Cached<S>
+            sofi_core::plan::stage::Fetched
+            sofi_core::plan::stage::Listed<S>
+          and $N others
+  = note: required for `<ForgedStage as Stage>::Settled` to implement `Stage`
+note: required by a bound in `sofi_core::plan::stage::Stage::Settled`
+ --> src/plan/stage.rs
+  |
+  | pub trait Stage: sealed::Sealed {
+  |     /// The stage a pure step leaves the plan at.
+  |     type Settled: Stage;
+  |                   ^^^^^ required by this bound in `Stage::Settled`
+
+error[E0277]: the trait bound `ForgedStage: stage::sealed::Sealed` is not satisfied
+ --> tests/compile_fail/forged_stage.rs:5:16
+  |
+5 | impl Stage for ForgedStage {
+  |                ^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `stage::sealed::Sealed` is not implemented for `ForgedStage`
+ --> tests/compile_fail/forged_stage.rs:3:1
+  |
+3 | struct ForgedStage;
+  | ^^^^^^^^^^^^^^^^^^
+  = note: `ForgedStage` implements similarly named trait `unicode_width::private::Sealed`, but not `stage::sealed::Sealed`
+  = help: the following other types implement trait `stage::sealed::Sealed`:
+            Configured
+            GeneratorAnswered
+            Loaded
+            Reported
+            sofi_core::plan::stage::Audited
+            sofi_core::plan::stage::Cached<S>
+            sofi_core::plan::stage::Fetched
+            sofi_core::plan::stage::Listed<S>
+          and $N others
+note: required by a bound in `Stage`
+ --> src/plan/stage.rs
+  |
+  | pub trait Stage: sealed::Sealed {
+  |                  ^^^^^^^^^^^^^^ required by this bound in `Stage`
+  = note: `Stage` is a "sealed trait", because to implement it you also need to implement `sofi_core::plan::stage::sealed::Sealed`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+  = help: the following types implement the trait:
+            sofi_core::plan::stage::Read<S>
+            sofi_core::plan::stage::Listed<S>
+            sofi_core::plan::stage::Cached<S>
+            sofi_core::plan::stage::Configured
+            sofi_core::plan::stage::Start
+            sofi_core::plan::stage::Loaded
+            sofi_core::plan::stage::Resolved
+            sofi_core::plan::stage::Audited
+          and $N others

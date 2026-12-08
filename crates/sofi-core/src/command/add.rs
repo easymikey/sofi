@@ -22,7 +22,7 @@ use crate::{
     },
     range::{ParseError, Range},
     registry_url::RegistryUrl,
-    report::{Format, IntoReport, Report},
+    report::{Expected, FileChanges, Format, IntoReport, Report, WritePolicy},
     resolve::{self, PreferredVersions, Requester, Requirement, Requirements},
 };
 
@@ -187,15 +187,6 @@ pub enum Error {
         /// The column where the JSON breaks.
         column: usize,
     },
-    /// The package.json `name` is no npm package name.
-    #[error("{} has a name that is no package name", path.display())]
-    BadName {
-        /// The package.json.
-        path: PathBuf,
-        /// What is wrong with the name.
-        #[source]
-        source: ParseError,
-    },
     /// The package.json has no `name`.
     #[error("{} has no name field", path.display())]
     NoName {
@@ -237,12 +228,12 @@ pub(super) fn config_file_error(error: config::Error) -> error::Error {
     error::Error::Config { problems: vec![Problem::File(error)] }
 }
 
-/// The files `add` wants first: the config file, then the folder that the
-/// spec may name; a bare name is probed as a folder beside the config file.
+/// The files `add` wants first: the config file, and any folder `package.json`
+/// the spec may name; a bare name is probed as a folder beside the config file.
 impl Paths for Add {
     fn paths(&self) -> Vec<PathBuf> {
         let dir = self.config.parent().unwrap_or_else(|| Path::new(""));
-        [self.config.clone()].into_iter().chain(self.spec.package_json(dir)).collect()
+        self.spec.package_json(dir).into_iter().collect()
     }
 
     fn config(&self) -> Option<&Path> {
@@ -338,11 +329,9 @@ fn target(
 fn path_target(dir: String, file: Option<&File>) -> Result<AddTarget, error::Error> {
     let missing = || File::Missing { path: Path::new(&dir).join("package.json") };
     let (path, text) = file.cloned().unwrap_or_else(missing).into_text()?;
-    let package_json = json(&path, &text)?;
-    let name = library_name(&path, &package_json)?
-        .parse::<PackageName>()
-        .map_err(|source| Error::BadName { path: path.clone(), source })?;
-    let roots = roots_of(&dir, &package_json)?;
+    let package = package_json(&path, &text)?;
+    let name = manifest_library_name(&path, &package)?.clone();
+    let roots = roots_of(&dir, &package)?;
     Ok(AddTarget {
         entry: NewDependency::Path { name, dir },
         route: RegistryRoute::Keep,
@@ -395,15 +384,6 @@ pub(super) fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
     })
 }
 
-/// The package.json `text` of `path` as JSON.
-pub(super) fn json(path: &Path, text: &str) -> Result<serde_json::Value, Error> {
-    serde_json::from_str(text).map_err(|error| Error::NotJson {
-        path: path.to_owned(),
-        line: error.line(),
-        column: error.column(),
-    })
-}
-
 /// The package.json `text` of `path` as a library's.
 pub(super) fn package_json(path: &Path, text: &str) -> Result<PackageJson, Error> {
     text.parse().map_err(|NotPackageJson { source }| Error::NotJson {
@@ -413,14 +393,6 @@ pub(super) fn package_json(path: &Path, text: &str) -> Result<PackageJson, Error
     })
 }
 
-/// The `name` of a library, which must have `customElements` too.
-pub(super) fn library_name(path: &Path, package: &serde_json::Value) -> Result<String, Error> {
-    let field = |key| package.get(key).and_then(serde_json::Value::as_str);
-    field("customElements").ok_or_else(|| Error::NoCustomElements { path: path.to_owned() })?;
-    field("name").map(str::to_owned).ok_or_else(|| Error::NoName { path: path.to_owned() })
-}
-
-// shortcut: `path_target` still reads a `Value`; drop `library_name` when it reads a `PackageJson`.
 /// The `name` of a typed library, which must have `customElements` too.
 pub(super) fn manifest_library_name<'a>(
     path: &Path,
@@ -434,22 +406,18 @@ pub(super) fn manifest_library_name<'a>(
 }
 
 /// What the library in `dir` depends on at run time, asked by the library.
-fn roots_of(dir: &str, package: &serde_json::Value) -> Result<Requirements, resolve::Error> {
+fn roots_of(dir: &str, package: &PackageJson) -> Result<Requirements, resolve::Error> {
     let by = Requester::Library { path: PathBuf::from(dir) };
-    ["dependencies", "peerDependencies"]
-        .iter()
-        .filter_map(|field| package.get(field)?.as_object())
-        .flatten()
-        .filter_map(|(name, range)| Some((name.as_str(), range.as_str()?)))
+    package
+        .required_dependencies()
+        .into_iter()
         .map(|(name, range)| {
-            let wrong = |source| resolve::Error::Dependency {
+            let range = range.clone().map_err(|source| resolve::Error::Dependency {
                 by: by.clone(),
-                dependency: name.to_owned(),
+                dependency: name.to_string(),
                 source,
-            };
-            let requirement =
-                Requirement { range: range.parse::<Range>().map_err(wrong)?, by: by.clone() };
-            Ok((name.parse::<PackageName>().map_err(wrong)?, requirement))
+            })?;
+            Ok((name.clone(), Requirement { range, by: by.clone() }))
         })
         .collect()
 }
@@ -457,7 +425,8 @@ fn roots_of(dir: &str, package: &serde_json::Value) -> Result<Requirements, reso
 /// The requirements of the library in `dir`, whose package.json is `file`.
 pub(super) fn library_roots(dir: &str, file: File) -> Result<Requirements, error::Error> {
     let (path, text) = file.into_text()?;
-    Ok(roots_of(dir, &json(&path, &text)?)?)
+    let package = package_json(&path, &text)?;
+    Ok(roots_of(dir, &package)?)
 }
 
 /// The config of `doc`; one with no `[dependencies]` table has no entries.
@@ -500,7 +469,7 @@ struct AddInputs<L = LibraryRequirements> {
 impl AddInputs<PathLibraries> {
     /// The config file and the folder read: what the spec is.
     fn from_config(read: Read<Add>) -> Result<Self, error::Error> {
-        let (add, files, registries) = read.into_parts_with_registries();
+        let (add, config_file, files, registries) = read.into_config_parts();
         let Add {
             spec,
             backend,
@@ -511,14 +480,13 @@ impl AddInputs<PathLibraries> {
             instructions,
             ..
         } = add;
-        let (file, rest) =
-            files.split_first().ok_or_else(|| file::Error::Missing { path: config.clone() })?;
-        let (path, bytes) = file.clone().into_bytes_or_empty();
+        let file = config_file.ok_or_else(|| file::Error::Missing { path: config.clone() })?;
+        let (path, bytes) = file.into_bytes_or_empty();
         let text =
             String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
         let doc = ConfigDocument::parse(&path, &text).map_err(config_file_error)?;
         let AddTarget { entry, route, roots, package_to_update } =
-            target(spec, registry, rest.first(), &doc)?;
+            target(spec, registry, files.first(), &doc)?;
         // The entry that is added is replaced whatever is wrong with it.
         let key = entry.key();
         let remaining_doc = doc
@@ -733,6 +701,17 @@ struct AddReport {
     notes: Vec<String>,
 }
 
+fn with_optional_guarded_write(
+    effects: FileChanges,
+    file: Option<FileWrite>,
+    expected: Expected,
+) -> FileChanges {
+    let Some((path, (bytes, _))) = file else {
+        return effects;
+    };
+    effects.with_write(path, bytes, WritePolicy::guarded_project(expected, 1))
+}
+
 impl IntoReport for AddReport {
     fn report(self, format: Format) -> Report {
         let Self { config: (path, text), npmrc, build_script, progress, changes, notes } = self;
@@ -755,13 +734,11 @@ impl IntoReport for AddReport {
                 progress.into_iter().chain(notes).collect(),
             ),
         };
-        let report = Report::config_edit(path, text);
-        Report {
-            files: report.files.into_iter().chain(npmrc).chain(build_script).collect(),
-            lines,
-            stderr,
-            ..report
-        }
+        let effects =
+            FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
+        let effects = with_optional_guarded_write(effects, npmrc, Expected::OriginalRead);
+        let effects = with_optional_guarded_write(effects, build_script, Expected::Missing);
+        Report { effects, lines, stderr, ..Report::default() }
     }
 }
 
@@ -877,9 +854,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        cli::{pending_request, round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
-        exchange::{Registry, Request, Responses},
+        exchange::{Registry, Request, Requests, Responses},
         range::Version,
         secret::Text,
     };
@@ -889,10 +866,19 @@ mod tests {
     use core::str::from_utf8;
 
     fn report_snapshot(report: &Report) -> String {
+        use crate::report::FileOp;
         let files = report
-            .files
+            .effects
+            .ops()
             .iter()
-            .map(|(path, (b, m))| format!("{path:?} {m:?}\n{}", from_utf8(b).unwrap_or_default()))
+            .filter_map(|(path, op)| match op {
+                FileOp::Write { bytes, policy } => Some(format!(
+                    "{path:?} {:?}\n{}",
+                    policy.mode(),
+                    from_utf8(bytes).unwrap_or_default()
+                )),
+                FileOp::Remove { .. } => None,
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
@@ -940,7 +926,17 @@ mod tests {
     #[test]
     fn a_plan_asks_for_the_config_file_first() -> Fallible {
         let round = run(add("lit@^3", None)?, &Responses::default(), Verbosity::Normal);
-        assert_eq!(pending_request(round), Some((Request::Read("sofi.toml".into()), 0)));
+        assert_eq!(
+            pending_requests(round),
+            Some((
+                Requests::from([
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
+                ]),
+                0
+            ))
+        );
         Ok(())
     }
 

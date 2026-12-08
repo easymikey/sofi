@@ -62,6 +62,8 @@ release lit 2.8.0 '{}'
 release lit 3.0.0 '{}'
 release lit 3.1.0 '{}'
 release lit 3.3.1 '{}'
+# A legacy alias must not hide the usable 3.0.0 release during fetch.
+printf '%s\n' '{"v3.0.0":{"dist":{"tarball":"{registry}/unused","shasum":"0000000000000000000000000000000000000000"}}}' >>"$tmp/lit.versions"
 packument lit 3.3.1
 
 # 2.0.0 is not the latest tag: `>=1` must keep 1.2.0.

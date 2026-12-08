@@ -1,35 +1,70 @@
-//! Parses CEM `type.text` into a small TypeScript type tree through swc.
+//! Parses CEM `type.text` with SWC for single-pass model lowering.
 
 use std::{
-    collections::BTreeMap,
+    borrow::Cow,
+    collections::BTreeSet,
     path::{Path, PathBuf},
 };
 
-use swc_common::{BytePos, FileName, SourceMap, Spanned};
+use swc_common::{FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast::{
-    Decl, EsVersion, Module, ModuleItem, Stmt, TsEntityName, TsFnOrConstructorType,
-    TsKeywordTypeKind, TsLit, TsTupleElement, TsType, TsTypeOperatorOp, TsTypeRef,
+    Decl, EsVersion, Module, ModuleItem, Stmt, TsEntityName, TsFnOrConstructorType, TsFnParam,
+    TsKeywordTypeKind, TsLit, TsType, TsTypeElement, TsTypeOperatorOp, TsTypeParamDecl, TsTypeRef,
     TsUnionOrIntersectionType,
 };
 use swc_ecma_parser::{Parser, StringInput, Syntax, TsSyntax, error::Error, lexer::Lexer};
 
 use super::{
-    Nullish, UnionMember, ValueKind, ValueType,
-    value_type::{is_host, lower},
+    Nullish, TypeCertainty, UnionMember, ValueKind, ValueType, value_type::analyze_ast_value,
 };
-use crate::{manifest::cem, manifest::declarations};
+use crate::{
+    manifest::cem,
+    manifest::declarations::{self, Argument, LookupOutcome, TypePrecedence},
+};
 
-/// Where type names are looked up: a declaration file of the package and the
-/// manifest's `type.references`.
+/// A parsed TypeScript type paired with the exact source string its AST spans index into.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedType {
+    pub(crate) ty: TsType,
+    pub(crate) source: String,
+}
+
+/// Combined single-pass catamorphism result: modelled value type and expansion lattice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TypeAnalysis {
+    pub(crate) ty: ValueType,
+    pub(crate) lattice: TypeCertainty,
+    pub(crate) is_fn_type: bool,
+    pub(crate) is_never: bool,
+}
+
+/// Result of analyzing a manifest `TypeText` (and at most once its fallback).
+pub(super) struct TypedAnalysis {
+    pub(super) declared_ast: Option<ParsedType>,
+    pub(super) effective: ValueType,
+    pub(super) only_nullish: Option<Nullish>,
+    pub(super) required_value: bool,
+}
+
+/// A persistent parent-linked lexical frame binding one type parameter name.
+#[derive(Debug)]
+pub(crate) struct Frame<'p> {
+    pub(crate) name: &'p str,
+    pub(crate) argument: Argument,
+    pub(crate) parent: Option<&'p Frame<'p>>,
+}
+
+/// Where type names are looked up: a declaration file of the package, the
+/// manifest's `type.references`, and lexical type parameter bindings.
 #[derive(Debug)]
 pub(crate) struct TypeLookup<'p> {
     declarations: &'p declarations::Declarations,
-    file: PathBuf,
+    file: Cow<'p, Path>,
     references: &'p [cem::Reference],
-    /// The lookups that led here, when this scope reads an alias's text.
+    /// The lookups that led here, when this scope reads an alias's body.
     chain: Option<&'p declarations::Chain<'p>>,
     range: LookupRange,
-    bindings: BTreeMap<&'p str, declarations::Argument>,
+    frame: Option<&'p Frame<'p>>,
 }
 
 /// How far a name the file does not import is looked up.
@@ -49,11 +84,11 @@ impl<'p> TypeLookup<'p> {
     ) -> Self {
         Self {
             declarations,
-            file: file.to_path_buf(),
+            file: Cow::Owned(file.to_path_buf()),
             references,
             chain: None,
             range: LookupRange::File,
-            bindings: BTreeMap::new(),
+            frame: None,
         }
     }
 
@@ -62,13 +97,20 @@ impl<'p> TypeLookup<'p> {
         Self { range: LookupRange::Package, ..self }
     }
 
-    /// The scope of the text that the lookup `chain` found in `file`.
+    /// The scope of the body that the lookup `chain` found in `file`.
     pub(crate) fn in_lookup(
         declarations: &'p declarations::Declarations,
-        file: &Path,
+        file: &'p Path,
         chain: &'p declarations::Chain<'p>,
     ) -> Self {
-        Self { chain: Some(chain), ..Self::new(declarations, file, &[]) }
+        Self {
+            declarations,
+            file: Cow::Borrowed(file),
+            references: &[],
+            chain: Some(chain),
+            range: LookupRange::File,
+            frame: None,
+        }
     }
 
     /// The file whose public exports a local manifest reference names.
@@ -80,25 +122,36 @@ impl<'p> TypeLookup<'p> {
             .map(|module| self.declarations.entry(module))
     }
 
-    pub(crate) fn with_argument(mut self, name: &'p str, argument: declarations::Argument) -> Self {
-        self.bindings.entry(name).or_insert(argument);
-        self
+    pub(crate) fn frame(&self) -> Option<&'p Frame<'p>> {
+        self.frame
     }
 
-    pub(super) fn bound(&self, reference: &TsTypeRef) -> Option<&declarations::Argument> {
+    pub(crate) fn with_frame<'a>(&'a self, frame: &'a Frame<'a>) -> TypeLookup<'a> {
+        TypeLookup {
+            declarations: self.declarations,
+            file: Cow::Borrowed(&self.file),
+            references: self.references,
+            chain: self.chain,
+            range: self.range,
+            frame: Some(frame),
+        }
+    }
+
+    pub(super) fn bound(&self, reference: &TsTypeRef) -> Option<&Argument> {
         match (&reference.type_name, &reference.type_params) {
-            (TsEntityName::Ident(name), None) => self.bindings.get(&*name.sym),
+            (TsEntityName::Ident(name), None) => self.bound_name(&name.sym),
             _ => None,
         }
     }
 
-    pub(crate) fn argument(&self, text: &str) -> declarations::Argument {
-        declarations::Argument { text: self.spelling(text), ty: parse_in(text, Some(self)) }
+    pub(super) fn bound_name(&self, name: &str) -> Option<&Argument> {
+        core::iter::successors(self.frame, |frame| frame.parent)
+            .find(|frame| frame.name == name)
+            .map(|frame| &frame.argument)
     }
 
-    /// Expands parameter spellings in names and opaque text presented to callers.
-    pub(crate) fn spelling(&self, text: &str) -> String {
-        spelling(text, &self.bindings)
+    pub(crate) fn argument_ast(&self, ty: &TsType, source: &str) -> Argument {
+        build_argument(self, ty, source)
     }
 
     pub(crate) fn definition_scope<'a>(
@@ -108,27 +161,8 @@ impl<'p> TypeLookup<'p> {
         TypeLookup::in_lookup(self.declarations, link.file, link)
     }
 
-    pub(super) fn lookup(
-        &self,
-        name: &str,
-        arguments: &[String],
-    ) -> Option<declarations::ResolvedType> {
-        let referenced = self.referenced_file(name);
-        let file = referenced.as_deref().unwrap_or(&self.file);
-        let link = declarations::Chain {
-            file,
-            name,
-            arguments,
-            parent: self.chain,
-            namespace: declarations::Namespace::Lexical,
-        };
-        match referenced {
-            Some(_) => self.declarations.lookup_exported(&link, self),
-            None => self.declarations.lookup(&link, self).or_else(|| match self.range {
-                LookupRange::File => None,
-                LookupRange::Package => self.declarations.lookup_declared(&link, self),
-            }),
-        }
+    pub(super) fn lookup_analysis(&self, name: &str, arguments: &[Argument]) -> LookupOutcome {
+        lookup_in_scope(self, name, arguments)
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
@@ -137,101 +171,493 @@ impl<'p> TypeLookup<'p> {
             None => self.declarations.declares(&self.file, name, self.chain),
         }
     }
+}
 
-    fn nullish_expansion(&self, name: &str, arguments: &[NullishExpansion]) -> NullishExpansion {
-        let referenced = self.referenced_file(name);
-        let file = referenced.as_deref().unwrap_or(&self.file);
-        let link = declarations::Chain {
-            file,
-            name,
-            arguments: &[],
-            parent: self.chain,
-            namespace: declarations::Namespace::Lexical,
-        };
-        match referenced {
-            Some(_) => self.declarations.nullish_expansion_exported(&link, arguments),
-            None => self.declarations.nullish_expansion(&link, arguments),
+fn build_argument(scope: &TypeLookup<'_>, ty: &TsType, source: &str) -> Argument {
+    if let Some(bound) = unparen_bound(ty, scope) {
+        return bound.clone();
+    }
+    let analysis = analyze_ast(ty, source, Some(scope));
+    let text = render_type(ty, source, Some(scope));
+    let prec = precedence_of(ty, Some(scope));
+    Argument {
+        text,
+        ty: analysis.ty,
+        lattice: analysis.lattice,
+        is_fn_type: analysis.is_fn_type,
+        is_never: analysis.is_never,
+        prec,
+    }
+}
+
+fn lookup_in_scope(scope: &TypeLookup<'_>, name: &str, arguments: &[Argument]) -> LookupOutcome {
+    let referenced = scope.referenced_file(name);
+    let file = referenced.as_deref().unwrap_or(&scope.file);
+    let link = declarations::Chain {
+        file,
+        name,
+        arguments,
+        parent: scope.chain,
+        namespace: declarations::Namespace::Lexical,
+    };
+    if referenced.is_some() {
+        return scope.declarations.lookup_exported_analysis(&link, scope);
+    }
+    match (scope.declarations.lookup_analysis(&link, scope), scope.range) {
+        (LookupOutcome::Unresolved, LookupRange::Package) => {
+            scope.declarations.lookup_declared_analysis(&link, scope)
+        }
+        (outcome, _) => outcome,
+    }
+}
+
+fn unparen_bound<'a>(ty: &TsType, scope: &'a TypeLookup<'_>) -> Option<&'a Argument> {
+    let TsType::TsTypeRef(reference) = unparen(ty) else { return None };
+    scope.bound(reference)
+}
+
+#[derive(Clone, Copy)]
+enum ParentContext {
+    Loose,
+    Union,
+    Intersection,
+    Tight,
+}
+
+struct Shadow<'a> {
+    name: &'a str,
+    parent: Option<&'a Shadow<'a>>,
+}
+
+impl Shadow<'_> {
+    fn contains(shadow: Option<&Self>, name: &str) -> bool {
+        core::iter::successors(shadow, |node| node.parent).any(|node| node.name == name)
+    }
+}
+
+struct RenderCtx<'a, 'p> {
+    scope: &'a TypeLookup<'p>,
+    edits: Vec<(usize, usize, String)>,
+}
+
+fn visit_type(
+    ctx: &mut RenderCtx<'_, '_>,
+    ty: &TsType,
+    parent: ParentContext,
+    shadow: Option<&Shadow<'_>>,
+) {
+    match ty {
+        TsType::TsTypeRef(reference) => visit_ref(ctx, reference, parent, shadow),
+        TsType::TsArrayType(array) => {
+            visit_type(ctx, &array.elem_type, ParentContext::Tight, shadow);
+        }
+        TsType::TsOptionalType(opt) => visit_type(ctx, &opt.type_ann, ParentContext::Tight, shadow),
+        TsType::TsRestType(rest) => visit_type(ctx, &rest.type_ann, ParentContext::Tight, shadow),
+        TsType::TsParenthesizedType(p) => {
+            visit_type(ctx, &p.type_ann, ParentContext::Loose, shadow);
+        }
+        TsType::TsTypeOperator(op) => visit_type(ctx, &op.type_ann, ParentContext::Tight, shadow),
+        TsType::TsUnionOrIntersectionType(ui) => visit_union_or_intersection(ctx, ui, shadow),
+        TsType::TsTupleType(tuple) => visit_tuple(ctx, &tuple.elem_types, shadow),
+        TsType::TsConditionalType(cond) => visit_conditional(ctx, cond, shadow),
+        TsType::TsIndexedAccessType(access) => visit_indexed(ctx, access, shadow),
+        TsType::TsTypeLit(lit) => visit_type_lit(ctx, &lit.members, shadow),
+        TsType::TsFnOrConstructorType(f) => visit_fn_or_ctor(ctx, f, shadow),
+        TsType::TsMappedType(mapped) => visit_mapped(ctx, mapped, shadow),
+        TsType::TsLitType(lit) => visit_lit(ctx, lit, shadow),
+        TsType::TsTypePredicate(pred) => visit_opt_ann(ctx, pred.type_ann.as_deref(), shadow),
+        TsType::TsTypeQuery(query) => visit_type_args(ctx, query.type_args.as_deref(), shadow),
+        TsType::TsImportType(imp) => visit_type_args(ctx, imp.type_args.as_deref(), shadow),
+        TsType::TsKeywordType(_) | TsType::TsThisType(_) | TsType::TsInferType(_) => {}
+    }
+}
+
+fn visit_ref(
+    ctx: &mut RenderCtx<'_, '_>,
+    reference: &TsTypeRef,
+    parent: ParentContext,
+    shadow: Option<&Shadow<'_>>,
+) {
+    if let Some(arg) = bound_unshadowed(ctx.scope, reference, shadow) {
+        let text = wrap_if_needed(&arg.text, arg.prec, parent);
+        push_edit(ctx, reference.span(), text);
+        return;
+    }
+    visit_type_args(ctx, reference.type_params.as_deref(), shadow);
+}
+
+fn bound_unshadowed<'a>(
+    scope: &'a TypeLookup<'_>,
+    reference: &TsTypeRef,
+    shadow: Option<&Shadow<'_>>,
+) -> Option<&'a Argument> {
+    let (TsEntityName::Ident(id), None) = (&reference.type_name, &reference.type_params) else {
+        return None;
+    };
+    (!Shadow::contains(shadow, &id.sym)).then(|| scope.bound_name(&id.sym)).flatten()
+}
+
+fn visit_tuple(
+    ctx: &mut RenderCtx<'_, '_>,
+    elements: &[swc_ecma_ast::TsTupleElement],
+    shadow: Option<&Shadow<'_>>,
+) {
+    for elem in elements {
+        visit_type(ctx, &elem.ty, ParentContext::Loose, shadow);
+    }
+}
+
+fn visit_indexed(
+    ctx: &mut RenderCtx<'_, '_>,
+    access: &swc_ecma_ast::TsIndexedAccessType,
+    shadow: Option<&Shadow<'_>>,
+) {
+    visit_type(ctx, &access.obj_type, ParentContext::Tight, shadow);
+    visit_type(ctx, &access.index_type, ParentContext::Loose, shadow);
+}
+
+fn visit_lit(
+    ctx: &mut RenderCtx<'_, '_>,
+    lit: &swc_ecma_ast::TsLitType,
+    shadow: Option<&Shadow<'_>>,
+) {
+    if let TsLit::Tpl(tpl) = &lit.lit {
+        tpl.types.iter().for_each(|part| visit_type(ctx, part, ParentContext::Loose, shadow));
+    }
+}
+
+fn visit_opt_ann(
+    ctx: &mut RenderCtx<'_, '_>,
+    ann: Option<&swc_ecma_ast::TsTypeAnn>,
+    shadow: Option<&Shadow<'_>>,
+) {
+    if let Some(ann) = ann {
+        visit_type(ctx, &ann.type_ann, ParentContext::Loose, shadow);
+    }
+}
+
+fn visit_opt_ty(ctx: &mut RenderCtx<'_, '_>, ty: Option<&TsType>, shadow: Option<&Shadow<'_>>) {
+    if let Some(ty) = ty {
+        visit_type(ctx, ty, ParentContext::Loose, shadow);
+    }
+}
+
+fn visit_union_or_intersection(
+    ctx: &mut RenderCtx<'_, '_>,
+    ui: &TsUnionOrIntersectionType,
+    shadow: Option<&Shadow<'_>>,
+) {
+    let (types, parent) = match ui {
+        TsUnionOrIntersectionType::TsUnionType(u) => (&u.types, ParentContext::Union),
+        TsUnionOrIntersectionType::TsIntersectionType(i) => (&i.types, ParentContext::Intersection),
+    };
+    for member in types {
+        visit_type(ctx, member, parent, shadow);
+    }
+}
+
+fn visit_conditional(
+    ctx: &mut RenderCtx<'_, '_>,
+    cond: &swc_ecma_ast::TsConditionalType,
+    shadow: Option<&Shadow<'_>>,
+) {
+    visit_type(ctx, &cond.check_type, ParentContext::Tight, shadow);
+    visit_type(ctx, &cond.extends_type, ParentContext::Tight, shadow);
+    visit_type(ctx, &cond.true_type, ParentContext::Loose, shadow);
+    visit_type(ctx, &cond.false_type, ParentContext::Loose, shadow);
+}
+
+fn visit_type_args(
+    ctx: &mut RenderCtx<'_, '_>,
+    args: Option<&swc_ecma_ast::TsTypeParamInstantiation>,
+    shadow: Option<&Shadow<'_>>,
+) {
+    args.into_iter()
+        .flat_map(|a| &a.params)
+        .for_each(|arg| visit_type(ctx, arg, ParentContext::Loose, shadow));
+}
+
+fn visit_type_lit(
+    ctx: &mut RenderCtx<'_, '_>,
+    members: &[TsTypeElement],
+    shadow: Option<&Shadow<'_>>,
+) {
+    for member in members {
+        visit_type_element(ctx, member, shadow);
+    }
+}
+
+fn visit_type_element(
+    ctx: &mut RenderCtx<'_, '_>,
+    member: &TsTypeElement,
+    shadow: Option<&Shadow<'_>>,
+) {
+    match member {
+        TsTypeElement::TsPropertySignature(p) => visit_opt_ann(ctx, p.type_ann.as_deref(), shadow),
+        TsTypeElement::TsMethodSignature(m) => {
+            visit_with_params(
+                ctx,
+                m.type_params.as_deref(),
+                (&m.params, m.type_ann.as_deref()),
+                shadow,
+            );
+        }
+        TsTypeElement::TsGetterSignature(g) => visit_opt_ann(ctx, g.type_ann.as_deref(), shadow),
+        TsTypeElement::TsSetterSignature(s) => visit_fn_param(ctx, &s.param, shadow),
+        TsTypeElement::TsIndexSignature(ix) => visit_index_sig(ctx, ix, shadow),
+        TsTypeElement::TsCallSignatureDecl(c) => {
+            visit_with_params(
+                ctx,
+                c.type_params.as_deref(),
+                (&c.params, c.type_ann.as_deref()),
+                shadow,
+            );
+        }
+        TsTypeElement::TsConstructSignatureDecl(c) => {
+            visit_with_params(
+                ctx,
+                c.type_params.as_deref(),
+                (&c.params, c.type_ann.as_deref()),
+                shadow,
+            );
         }
     }
 }
 
-fn spelling(text: &str, bindings: &BTreeMap<&str, declarations::Argument>) -> String {
-    if bindings.is_empty() {
-        return text.to_owned();
+fn visit_index_sig(
+    ctx: &mut RenderCtx<'_, '_>,
+    ix: &swc_ecma_ast::TsIndexSignature,
+    shadow: Option<&Shadow<'_>>,
+) {
+    ix.params.iter().for_each(|p| visit_fn_param(ctx, p, shadow));
+    visit_opt_ann(ctx, ix.type_ann.as_deref(), shadow);
+}
+
+fn visit_fn_or_ctor(
+    ctx: &mut RenderCtx<'_, '_>,
+    fn_or_ctor: &TsFnOrConstructorType,
+    shadow: Option<&Shadow<'_>>,
+) {
+    match fn_or_ctor {
+        TsFnOrConstructorType::TsFnType(f) => {
+            visit_with_params(
+                ctx,
+                f.type_params.as_deref(),
+                (&f.params, Some(&f.type_ann)),
+                shadow,
+            );
+        }
+        TsFnOrConstructorType::TsConstructorType(c) => {
+            visit_with_params(
+                ctx,
+                c.type_params.as_deref(),
+                (&c.params, Some(&c.type_ann)),
+                shadow,
+            );
+        }
     }
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let parts = std::iter::successors(Some(text), |rest| {
-        let n = token_len(rest, word);
-        rest.get(n..).filter(|rest| !rest.is_empty())
+}
+
+fn visit_with_params(
+    ctx: &mut RenderCtx<'_, '_>,
+    type_params: Option<&TsTypeParamDecl>,
+    (params, return_type): (&[TsFnParam], Option<&swc_ecma_ast::TsTypeAnn>),
+    shadow: Option<&Shadow<'_>>,
+) {
+    with_shadow_params(type_params, 0, shadow, &mut |inner| {
+        visit_fn_params(ctx, params, inner);
+        visit_opt_ann(ctx, return_type, inner);
     });
-    parts
-        .map(|rest| {
-            let n = token_len(rest, word);
-            let token = rest.get(..n).unwrap_or_default();
-            let after = rest.get(n..).unwrap_or_default().trim_start();
-            let before = text.get(..text.len() - rest.len()).unwrap_or_default().trim_end();
-            let member = after.starts_with(':') || after.starts_with("?:") || before.ends_with('.');
-            bindings
-                .get(token)
-                .filter(|_| !member)
-                .map(|arg| format!("({})", arg.text))
-                .unwrap_or_else(|| token.to_owned())
-        })
-        .collect()
 }
 
-fn token_len(text: &str, word: impl Fn(char) -> bool) -> usize {
-    let Some(first) = text.chars().next() else { return 0 };
-    if matches!(first, '\'' | '"' | '`') {
-        return quoted_len(text, first);
+fn visit_fn_params(ctx: &mut RenderCtx<'_, '_>, params: &[TsFnParam], shadow: Option<&Shadow<'_>>) {
+    for p in params {
+        visit_fn_param(ctx, p, shadow);
     }
-    if word(first) {
-        return text.find(|c| !word(c)).unwrap_or(text.len());
-    }
-    first.len_utf8()
 }
 
-fn quoted_len(text: &str, first: char) -> usize {
-    text.char_indices()
-        .skip(1)
-        .scan(false, |escaped, (i, c)| {
-            let closes = !*escaped && c == first;
-            *escaped = !*escaped && c == '\\';
-            Some(closes.then_some(i + c.len_utf8()))
-        })
+fn visit_mapped(
+    ctx: &mut RenderCtx<'_, '_>,
+    mapped: &swc_ecma_ast::TsMappedType,
+    shadow: Option<&Shadow<'_>>,
+) {
+    visit_opt_ty(ctx, mapped.type_param.constraint.as_deref(), shadow);
+    let next = Shadow { name: &mapped.type_param.name.sym, parent: shadow };
+    visit_opt_ty(ctx, mapped.name_type.as_deref(), Some(&next));
+    visit_opt_ty(ctx, mapped.type_ann.as_deref(), Some(&next));
+}
+
+fn visit_fn_param(ctx: &mut RenderCtx<'_, '_>, param: &TsFnParam, shadow: Option<&Shadow<'_>>) {
+    let ann = match param {
+        TsFnParam::Ident(id) => id.type_ann.as_deref(),
+        TsFnParam::Array(arr) => arr.type_ann.as_deref(),
+        TsFnParam::Rest(rest) => rest.type_ann.as_deref(),
+        TsFnParam::Object(obj) => obj.type_ann.as_deref(),
+    };
+    visit_opt_ann(ctx, ann, shadow);
+}
+
+fn push_edit(ctx: &mut RenderCtx<'_, '_>, span: Span, text: String) {
+    let Some((lo, hi)) = span_offsets(span) else { return };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "collect AST span substitutions in source order before splicing"
+    )]
+    ctx.edits.push((lo, hi, text));
+}
+
+fn with_shadow_params(
+    type_params: Option<&TsTypeParamDecl>,
+    index: usize,
+    shadow: Option<&Shadow<'_>>,
+    f: &mut impl FnMut(Option<&Shadow<'_>>),
+) {
+    let Some(param) = type_params.and_then(|tp| tp.params.get(index)) else {
+        f(shadow);
+        return;
+    };
+    let next = Shadow { name: &param.name.sym, parent: shadow };
+    with_shadow_params(type_params, index + 1, Some(&next), f);
+}
+
+fn wrap_if_needed(text: &str, prec: TypePrecedence, parent: ParentContext) -> String {
+    let needs = match parent {
+        ParentContext::Loose => false,
+        ParentContext::Union => prec == TypePrecedence::Low,
+        ParentContext::Intersection => matches!(prec, TypePrecedence::Union | TypePrecedence::Low),
+        ParentContext::Tight => prec != TypePrecedence::Atomic,
+    };
+    if needs { format!("({text})") } else { text.to_owned() }
+}
+
+fn precedence_of(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> TypePrecedence {
+    match ty {
+        TsType::TsTypeRef(reference) => scope
+            .and_then(|s| s.bound(reference))
+            .map(|arg| arg.prec)
+            .unwrap_or(TypePrecedence::Atomic),
+        TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(_)) => {
+            TypePrecedence::Union
+        }
+        TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsIntersectionType(_)) => {
+            TypePrecedence::Intersection
+        }
+        TsType::TsFnOrConstructorType(_)
+        | TsType::TsConditionalType(_)
+        | TsType::TsTypeOperator(_) => TypePrecedence::Low,
+        TsType::TsParenthesizedType(_)
+        | TsType::TsKeywordType(_)
+        | TsType::TsLitType(_)
+        | TsType::TsArrayType(_)
+        | TsType::TsTupleType(_)
+        | TsType::TsTypeLit(_)
+        | TsType::TsThisType(_)
+        | TsType::TsTypeQuery(_)
+        | TsType::TsOptionalType(_)
+        | TsType::TsRestType(_)
+        | TsType::TsInferType(_)
+        | TsType::TsIndexedAccessType(_)
+        | TsType::TsMappedType(_)
+        | TsType::TsTypePredicate(_)
+        | TsType::TsImportType(_) => TypePrecedence::Atomic,
+    }
+}
+
+/// Renders `ty` with lexical type parameter substitutions applied only to actual `TsTypeRef` nodes.
+pub(super) fn render_type(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> String {
+    let Some(scope) = scope.filter(|s| s.frame.is_some()) else {
+        return text_of(ty, source).to_owned();
+    };
+    let mut ctx = RenderCtx { scope, edits: Vec::new() };
+    visit_type(&mut ctx, ty, ParentContext::Loose, None);
+    splice_edits(source, ty.span(), ctx.edits)
+}
+
+fn splice_edits(source: &str, span: Span, mut edits: Vec<(usize, usize, String)>) -> String {
+    let Some((start, end)) = span_offsets(span) else {
+        return String::new();
+    };
+    if edits.is_empty() {
+        return source.get(start..end).unwrap_or_default().to_owned();
+    }
+    edits.sort_by_key(|(lo, ..)| *lo);
+    let mut cursor = start;
+    let body: String = edits
+        .into_iter()
+        .filter_map(|edit| take_edit(source, &mut cursor, end, edit))
         .flatten()
-        .next()
-        .unwrap_or(text.len())
+        .collect();
+    format!("{body}{}", source.get(cursor..end).unwrap_or_default())
 }
 
-/// TypeScript type tree, as far as sofi walks it.
+fn take_edit<'s>(
+    source: &'s str,
+    cursor: &mut usize,
+    end: usize,
+    (lo, hi, replacement): (usize, usize, String),
+) -> Option<[Cow<'s, str>; 2]> {
+    (lo >= *cursor && hi <= end && lo <= hi).then(|| {
+        let prefix = source.get(*cursor..lo).unwrap_or_default();
+        *cursor = hi;
+        [Cow::Borrowed(prefix), Cow::Owned(replacement)]
+    })
+}
+
+fn span_offsets(span: Span) -> Option<(usize, usize)> {
+    let lo = usize::try_from(span.lo.0.checked_sub(1)?).ok()?;
+    let hi = usize::try_from(span.hi.0.checked_sub(1)?).ok()?;
+    Some((lo, hi))
+}
+
+/// Facts a lowering step needs about one union arm. Structured shapes use the SWC node.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Type {
+pub(super) enum Arm<'s> {
     String,
     Number,
     Boolean,
     Null,
     Undefined,
-    StringLiteral(String),
+    StringLiteral(&'s swc_ecma_ast::Str),
     NumberLiteral(f64),
-    BooleanLiteral(bool),
-    Union(Vec<Type>),
-    /// `T[]` and `Array<T>`.
-    Array(Box<Type>),
-    Tuple(Vec<Type>),
-    /// Object type literal; holds its source text.
-    Object(String),
-    Reference {
-        name: String,
-        arguments: Vec<Type>,
-    },
-    /// Function type; holds its source text.
-    Function(String),
-    /// Any other type; holds its source text.
-    Other(String),
+    Reference(&'s str),
+    Other,
 }
 
 pub(super) const PREFIX: &str = "type __T = ";
+
+/// Parses TypeScript type text into an AST + source pair once.
+pub(crate) fn parse_type_ast(text: &str) -> Option<ParsedType> {
+    let source = format!("{PREFIX}{text};");
+    let ty = parse_alias(&source).or_else(|| parse_alias(&function_as_name(&source)))?;
+    Some(ParsedType { ty: *ty, source })
+}
+
+/// Analyzes TypeScript type text in a single pass, returning both modelled type and lattice.
+pub(crate) fn analyze_type(text: &str, scope: Option<&TypeLookup<'_>>) -> TypeAnalysis {
+    parse_type_ast(text)
+        .map(|ast| analyze_ast(&ast.ty, &ast.source, scope))
+        .unwrap_or_else(|| unparsed_analysis(text))
+}
+
+pub(crate) fn analyze_ast(
+    ty: &TsType,
+    source: &str,
+    scope: Option<&TypeLookup<'_>>,
+) -> TypeAnalysis {
+    analyze_ast_value(ty, source, scope)
+}
+
+fn unparsed_analysis(text: &str) -> TypeAnalysis {
+    let trimmed = text.trim();
+    let lattice =
+        if trimmed.is_empty() { TypeCertainty::UNRESOLVED } else { TypeCertainty::OPAQUE_OR_ANY };
+    TypeAnalysis {
+        ty: ValueType { kind: ValueKind::Unknown(trimmed.to_owned()), nullish: Nullish::Neither },
+        lattice,
+        is_fn_type: false,
+        is_never: false,
+    }
+}
 
 /// Parses TypeScript type text such as `'a' | 'b' | undefined`.
 #[cfg(test)]
@@ -240,139 +666,67 @@ pub(crate) fn parse_type(text: &str) -> ValueType {
 }
 
 /// Parses type text, resolving names through `scope`.
+#[cfg(test)]
 pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> ValueType {
-    with_type(text, |ty, source| lower(ty, source, scope)).unwrap_or_else(|| ValueType {
-        kind: ValueKind::Unknown(text.trim().to_owned()),
-        nullish: Nullish::Neither,
-    })
+    analyze_type(text, scope).ty
 }
 
-/// Resolves the manifest type and records when it permits only nullish values.
-pub(super) fn parse_typed(
+/// Single-pass analysis of a manifest `TypeText` (and at most once its fallback).
+pub(super) fn parse_typed_analysis(
     ty: &cem::TypeText,
     scope: Option<&TypeLookup<'_>>,
-) -> (ValueType, Option<Nullish>) {
-    let parsed = parse_in(&ty.text, scope);
-    let declared = || nullish_expansion(&ty.text, scope, &BTreeMap::new());
-    let declared_only = only_nullish(&parsed).filter(|_| declared() == NullishExpansion::Nullish);
-    let Some(fallback) = ty.fallback.as_deref().filter(|_| parsed.kind.is_unknown()) else {
-        return (parsed, declared_only);
-    };
-    let resolved = parse_in(fallback, scope);
-    let nullish = parsed.nullish.union(resolved.nullish);
-    let permits_fallback =
-        || matches!(declared(), NullishExpansion::Nullish | NullishExpansion::Unresolved);
-    let allowed = declared_only
-        .or_else(|| only_nullish(&resolved).filter(|_| permits_fallback()).map(|_| nullish));
-    let kind = if resolved.kind.is_unknown() { parsed.kind } else { resolved.kind };
-    (ValueType { kind, nullish }, allowed)
-}
-
-fn only_nullish(ty: &ValueType) -> Option<Nullish> {
-    (ty.nullish != Nullish::Neither && ty.kind.unmodelled() == Some("")).then_some(ty.nullish)
-}
-
-/// How much the declaration supports an exclusively nullish getter.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NullishExpansion {
-    Nullish,
-    /// A single unbound reference can take its type from the manifest expansion.
-    Unresolved,
-    /// Every non-nullish member is known to require a value.
-    Concrete,
-    Other,
-}
-
-pub(crate) fn nullish_expansion(
-    text: &str,
-    scope: Option<&TypeLookup<'_>>,
-    bindings: &BTreeMap<&str, NullishExpansion>,
-) -> NullishExpansion {
-    if text.trim().is_empty() {
-        return NullishExpansion::Unresolved;
-    }
-    with_type(text, |ty, source| classify(ty, source, scope, bindings))
-        .unwrap_or(NullishExpansion::Other)
-}
-
-fn classify(
-    ty: &TsType,
-    source: &str,
-    scope: Option<&TypeLookup<'_>>,
-    bindings: &BTreeMap<&str, NullishExpansion>,
-) -> NullishExpansion {
-    flatten_union(ty).into_iter().fold(NullishExpansion::Nullish, |union, member| {
-        let arm = member_expansion(member, source, scope, bindings);
-        match (union, arm) {
-            (NullishExpansion::Nullish, value) | (value, NullishExpansion::Nullish) => value,
-            (NullishExpansion::Concrete, NullishExpansion::Concrete) => NullishExpansion::Concrete,
-            _ => NullishExpansion::Other,
-        }
-    })
-}
-
-fn member_expansion(
-    ty: &TsType,
-    source: &str,
-    scope: Option<&TypeLookup<'_>>,
-    bindings: &BTreeMap<&str, NullishExpansion>,
-) -> NullishExpansion {
-    let TsType::TsTypeRef(reference) = ty else { return unnamed_expansion(ty) };
-    let name = text_of(&reference.type_name, source);
-    if let Some(value) = bindings.get(name) {
-        return *value;
-    }
-    let builtin =
-        name == "Record" || !matches!(reference_tree(reference, source), Type::Reference { .. });
-    if is_host(ty, scope) || (builtin && !scope.is_some_and(|scope| scope.declares(name))) {
-        return NullishExpansion::Concrete;
-    }
-    let Some(scope) = scope else { return NullishExpansion::Unresolved };
-    let arguments: Vec<_> = type_arguments(reference)
-        .into_iter()
-        .map(|arg| classify(arg, source, Some(scope), bindings))
-        .collect();
-    scope.nullish_expansion(name, &arguments)
-}
-
-fn unnamed_expansion(ty: &TsType) -> NullishExpansion {
-    use TsKeywordTypeKind as Keyword;
-
-    let ty = unparen(ty);
-    if let TsType::TsKeywordType(keyword) = ty {
-        return match keyword.kind {
-            Keyword::TsNullKeyword | Keyword::TsUndefinedKeyword => NullishExpansion::Nullish,
-            Keyword::TsAnyKeyword
-            | Keyword::TsUnknownKeyword
-            | Keyword::TsVoidKeyword
-            | Keyword::TsIntrinsicKeyword => NullishExpansion::Other,
-            Keyword::TsStringKeyword
-            | Keyword::TsBooleanKeyword
-            | Keyword::TsNumberKeyword
-            | Keyword::TsNeverKeyword
-            | Keyword::TsObjectKeyword
-            | Keyword::TsBigIntKeyword
-            | Keyword::TsSymbolKeyword => NullishExpansion::Concrete,
+) -> TypedAnalysis {
+    let declared_ast = parse_type_ast(&ty.text);
+    let parsed = declared_ast
+        .as_ref()
+        .map(|ast| analyze_ast(&ast.ty, &ast.source, scope))
+        .unwrap_or_else(|| unparsed_analysis(&ty.text));
+    let declared_only = (parsed.lattice.is_only_nullish() && parsed.ty.nullish != Nullish::Neither)
+        .then_some(parsed.ty.nullish);
+    let fallback = ty
+        .fallback
+        .as_deref()
+        .filter(|_| parsed.ty.kind.is_unknown())
+        .map(|fb| analyze_type(fb, scope));
+    let Some(resolved) = fallback else {
+        let required_value = is_required_value(&parsed.ty, parsed.lattice, None);
+        return TypedAnalysis {
+            declared_ast,
+            effective: parsed.ty,
+            only_nullish: declared_only,
+            required_value,
         };
+    };
+    let nullish = parsed.ty.nullish.union(resolved.ty.nullish);
+    let fallback_only = (resolved.lattice.is_only_nullish()
+        && resolved.ty.nullish != Nullish::Neither
+        && parsed.lattice.permits_fallback())
+    .then_some(nullish);
+    let kind = if resolved.ty.kind.is_unknown() { parsed.ty.kind } else { resolved.ty.kind };
+    let effective = ValueType { kind, nullish };
+    let required_value = is_required_value(&effective, parsed.lattice, Some(resolved.lattice));
+    TypedAnalysis {
+        declared_ast,
+        effective,
+        only_nullish: declared_only.or(fallback_only),
+        required_value,
     }
-    matches!(
-        ty,
-        TsType::TsLitType(_)
-            | TsType::TsArrayType(_)
-            | TsType::TsTupleType(_)
-            | TsType::TsTypeLit(_)
-            | TsType::TsFnOrConstructorType(_)
-    )
-    .then_some(NullishExpansion::Concrete)
-    .unwrap_or(NullishExpansion::Other)
 }
 
-/// Runs `f` on the parsed type text and the source it was parsed from;
-/// `None` when the text does not parse.
-pub(super) fn with_type<R>(text: &str, f: impl FnOnce(&TsType, &str) -> R) -> Option<R> {
-    let source = format!("{PREFIX}{text};");
-    let ty = parse_alias(&source).or_else(|| parse_alias(&function_as_name(&source)))?;
-    Some(f(&ty, &source))
+fn is_required_value(
+    effective: &ValueType,
+    declared: TypeCertainty,
+    fallback: Option<TypeCertainty>,
+) -> bool {
+    if effective.nullish != Nullish::Neither
+        || !matches!(effective.kind, ValueKind::Unknown(_) | ValueKind::JsOnly(_))
+    {
+        return false;
+    }
+    declared.is_strictly_concrete()
+        || (declared.permits_fallback()
+            && declared.has_unresolved
+            && fallback.is_some_and(TypeCertainty::is_strictly_concrete))
 }
 
 /// The aliased type when `source` is exactly one `type` alias that parses
@@ -405,39 +759,56 @@ pub(crate) fn parse_module(source: &str, dts: bool) -> Option<(Module, Vec<Error
     Some((module, parser.take_errors()))
 }
 
-/// `source` with every word `function` outside string literals, which
-/// JSDoc-style texts use as a type and swc rejects as a keyword, replaced by a
-/// name of the same length that no rule matches, so spans and texts stay those
-/// of `source`.
+/// `source` with every word `function` outside `'`, `"`, or `` ` `` string
+/// literals replaced by `__func__` of equal byte length so spans stay exact.
 pub(super) fn function_as_name(source: &str) -> String {
-    // shortcut: a quote inside the other kind of quote toggles too; no fixture
-    // has one
-    // Every piece but the last ends at a quote, so odd pieces are inside one.
-    source
-        .split_inclusive(['\'', '"'])
-        .enumerate()
-        .map(|(index, piece)| match index % 2 {
-            0 => function_words_renamed(piece),
-            _ => piece.to_owned(),
+    let mut pos = 0usize;
+    core::iter::from_fn(move || next_function_segment(source, &mut pos)).collect()
+}
+
+fn next_function_segment<'s>(source: &'s str, pos: &mut usize) -> Option<Cow<'s, str>> {
+    let rest = source.get(*pos..).filter(|s| !s.is_empty())?;
+    let Some(delim) = rest.chars().next().filter(|c| matches!(c, '\'' | '"' | '`')) else {
+        let end = rest.find(['\'', '"', '`']).unwrap_or(rest.len());
+        *pos += end;
+        return Some(Cow::Owned(function_words_renamed(rest.get(..end).unwrap_or_default())));
+    };
+    let head = delim.len_utf8();
+    let end = head + closing_quote(rest.get(head..).unwrap_or_default(), delim);
+    *pos += end;
+    Some(Cow::Borrowed(rest.get(..end).unwrap_or_default()))
+}
+
+fn closing_quote(rest: &str, delim: char) -> usize {
+    rest.char_indices()
+        .try_fold(false, |escaped, (i, c)| match (escaped, c) {
+            (false, '\\') => core::ops::ControlFlow::Continue(true),
+            (false, c) if c == delim => core::ops::ControlFlow::Break(i + c.len_utf8()),
+            _ => core::ops::ControlFlow::Continue(false),
         })
-        .collect()
+        .break_value()
+        .unwrap_or(rest.len())
 }
 
 /// `text` with each whole word `function` replaced by `__func__`.
 pub(super) fn function_words_renamed(text: &str) -> String {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let end = |at: usize| at + "function".len();
-    let (out, last) = text
+    let mut last = 0usize;
+    let prefix: String = text
         .match_indices("function")
         .map(|(at, _)| at)
         .filter(|&at| {
             !text.get(..at).unwrap_or_default().ends_with(word)
                 && !text.get(end(at)..).unwrap_or_default().starts_with(word)
         })
-        .fold((String::new(), 0), |(out, last), at| {
-            (format!("{out}{}__func__", text.get(last..at).unwrap_or_default()), end(at))
-        });
-    format!("{out}{}", text.get(last..).unwrap_or_default())
+        .flat_map(|at| {
+            let slice = text.get(last..at).unwrap_or_default();
+            last = end(at);
+            [slice, "__func__"]
+        })
+        .collect();
+    format!("{prefix}{}", text.get(last..).unwrap_or_default())
 }
 
 /// The members of union `ty`, or `ty` itself when it is not a union.
@@ -460,20 +831,30 @@ pub(super) fn type_arguments(reference: &TsTypeRef) -> Vec<&TsType> {
 }
 
 /// Union members, with resolved names spliced in; `None` when any member is
-/// not modelled.
+/// not modelled. Deduplicates in O(N log N) via `BTreeSet` while preserving order.
 pub(super) fn union(
-    trees: &[Type],
+    arms: &[Arm<'_>],
     resolved: &[Option<declarations::ResolvedType>],
 ) -> Option<Vec<UnionMember>> {
-    let out = trees.iter().zip(resolved).try_fold(Vec::new(), |out, (member, found)| {
-        Some(member_values(member, found.as_ref())?.into_iter().fold(out, with_new_member))
-    })?;
+    let expanded: Vec<Vec<UnionMember>> = arms
+        .iter()
+        .zip(resolved)
+        .map(|(member, found)| member_values(member, found.as_ref()))
+        .collect::<Option<Vec<_>>>()?;
+    let out: Vec<UnionMember> = expanded
+        .into_iter()
+        .flatten()
+        .scan(BTreeSet::new(), |seen, value| {
+            Some(crate::claim(seen, value.clone()).then_some(value))
+        })
+        .flatten()
+        .collect();
     (!out.is_empty()).then_some(out)
 }
 
 /// The union members one `member` stands for; `None` when it is not modelled.
 fn member_values(
-    member: &Type,
+    member: &Arm<'_>,
     found: Option<&declarations::ResolvedType>,
 ) -> Option<Vec<UnionMember>> {
     Some(match (member, found) {
@@ -486,34 +867,20 @@ fn member_values(
                 return None;
             }
         },
-        (Type::StringLiteral(value), None) => {
-            vec![UnionMember::StringLiteral { value: value.clone(), label: None }]
+        (Arm::StringLiteral(value), None) => {
+            vec![UnionMember::StringLiteral {
+                value: value.value.to_string_lossy().into_owned(),
+                label: None,
+            }]
         }
-        (Type::NumberLiteral(value), None) => {
+        (Arm::NumberLiteral(value), None) => {
             vec![UnionMember::NumberLiteral { text: format!("{value}"), label: None }]
         }
-        (Type::String, None) => vec![UnionMember::String],
-        (Type::Number, None) => vec![UnionMember::Number],
-        (Type::Boolean, None) => vec![UnionMember::Boolean],
-        (
-            Type::Null
-            | Type::Undefined
-            | Type::BooleanLiteral(_)
-            | Type::Union(_)
-            | Type::Array(_)
-            | Type::Tuple(_)
-            | Type::Object(_)
-            | Type::Reference { .. }
-            | Type::Function(_)
-            | Type::Other(_),
-            None,
-        ) => return None,
+        (Arm::String, None) => vec![UnionMember::String],
+        (Arm::Number, None) => vec![UnionMember::Number],
+        (Arm::Boolean, None) => vec![UnionMember::Boolean],
+        (Arm::Null | Arm::Undefined | Arm::Reference(_) | Arm::Other, None) => return None,
     })
-}
-
-/// `out` with `value` appended unless it is already there.
-fn with_new_member(out: Vec<UnionMember>, value: UnionMember) -> Vec<UnionMember> {
-    if out.contains(&value) { out } else { out.into_iter().chain([value]).collect() }
 }
 
 pub(super) fn unparen(ty: &TsType) -> &TsType {
@@ -541,19 +908,17 @@ pub(super) fn flatten_union(ty: &TsType) -> Vec<&TsType> {
 /// The source text of `node`, parsed from `source` in a fresh `SourceMap`,
 /// where the first file starts at position 1.
 pub(crate) fn text_of<'s>(node: &impl Spanned, source: &'s str) -> &'s str {
-    let span = node.span();
-    let offset = |pos: BytePos| usize::try_from(pos.0.saturating_sub(1)).ok();
-    offset(span.lo).zip(offset(span.hi)).and_then(|(lo, hi)| source.get(lo..hi)).unwrap_or_default()
+    span_offsets(node.span()).and_then(|(lo, hi)| source.get(lo..hi)).unwrap_or_default()
 }
 
-pub(super) fn tree(ty: &TsType, source: &str) -> Type {
-    match ty {
-        TsType::TsKeywordType(keyword) => match keyword.kind {
-            TsKeywordTypeKind::TsStringKeyword => Type::String,
-            TsKeywordTypeKind::TsNumberKeyword => Type::Number,
-            TsKeywordTypeKind::TsBooleanKeyword => Type::Boolean,
-            TsKeywordTypeKind::TsNullKeyword => Type::Null,
-            TsKeywordTypeKind::TsUndefinedKeyword => Type::Undefined,
+pub(super) fn arm<'s>(ty: &'s TsType, source: &'s str) -> Arm<'s> {
+    match unparen(ty) {
+        TsType::TsKeywordType(k) => match k.kind {
+            TsKeywordTypeKind::TsStringKeyword => Arm::String,
+            TsKeywordTypeKind::TsNumberKeyword => Arm::Number,
+            TsKeywordTypeKind::TsBooleanKeyword => Arm::Boolean,
+            TsKeywordTypeKind::TsNullKeyword => Arm::Null,
+            TsKeywordTypeKind::TsUndefinedKeyword => Arm::Undefined,
             TsKeywordTypeKind::TsAnyKeyword
             | TsKeywordTypeKind::TsUnknownKeyword
             | TsKeywordTypeKind::TsObjectKeyword
@@ -561,32 +926,18 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
             | TsKeywordTypeKind::TsSymbolKeyword
             | TsKeywordTypeKind::TsVoidKeyword
             | TsKeywordTypeKind::TsNeverKeyword
-            | TsKeywordTypeKind::TsIntrinsicKeyword => Type::Other(text_of(ty, source).to_owned()),
+            | TsKeywordTypeKind::TsIntrinsicKeyword => Arm::Other,
         },
-        TsType::TsLitType(literal) => match &literal.lit {
-            TsLit::Str(value) => Type::StringLiteral(value.value.to_string_lossy().into_owned()),
-            TsLit::Number(value) => Type::NumberLiteral(value.value),
-            TsLit::Bool(value) => Type::BooleanLiteral(value.value),
-            TsLit::BigInt(_) | TsLit::Tpl(_) => Type::Other(text_of(ty, source).to_owned()),
+        TsType::TsLitType(lit) => match &lit.lit {
+            TsLit::Str(s) => Arm::StringLiteral(s),
+            TsLit::Number(n) => Arm::NumberLiteral(n.value),
+            TsLit::Bool(_) | TsLit::BigInt(_) | TsLit::Tpl(_) => Arm::Other,
         },
-        TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(union)) => {
-            Type::Union(union.types.iter().map(|member| tree(member, source)).collect())
-        }
-        TsType::TsParenthesizedType(_) | TsType::TsTypeOperator(_)
-            if !std::ptr::eq(unparen(ty), ty) =>
-        {
-            tree(unparen(ty), source)
-        }
-        TsType::TsArrayType(array) => Type::Array(Box::new(tree(&array.elem_type, source))),
-        TsType::TsTupleType(tuple) => Type::Tuple(
-            tuple.elem_types.iter().map(|element| tuple_element(element, source)).collect(),
-        ),
-        TsType::TsTypeLit(_) => Type::Object(text_of(ty, source).to_owned()),
-        TsType::TsFnOrConstructorType(TsFnOrConstructorType::TsFnType(_)) => {
-            Type::Function(text_of(ty, source).to_owned())
-        }
-        TsType::TsTypeRef(reference) => reference_tree(reference, source),
-        TsType::TsThisType(_)
+        TsType::TsTypeRef(reference) => reference_arm(reference, source),
+        TsType::TsArrayType(_)
+        | TsType::TsTupleType(_)
+        | TsType::TsTypeLit(_)
+        | TsType::TsThisType(_)
         | TsType::TsTypeQuery(_)
         | TsType::TsOptionalType(_)
         | TsType::TsRestType(_)
@@ -599,93 +950,124 @@ pub(super) fn tree(ty: &TsType, source: &str) -> Type {
         | TsType::TsParenthesizedType(_)
         | TsType::TsTypeOperator(_)
         | TsType::TsFnOrConstructorType(_)
-        | TsType::TsUnionOrIntersectionType(_) => Type::Other(text_of(ty, source).to_owned()),
+        | TsType::TsUnionOrIntersectionType(_) => Arm::Other,
     }
 }
 
-/// A tuple element; labelled, optional and rest elements stay text.
-fn tuple_element(element: &TsTupleElement, source: &str) -> Type {
-    if element.label.is_some()
-        || matches!(&*element.ty, TsType::TsOptionalType(_) | TsType::TsRestType(_))
-    {
-        Type::Other(text_of(element, source).to_owned())
-    } else {
-        tree(&element.ty, source)
-    }
-}
-
-/// A type reference: arrays and boxed primitives, or a named reference.
-fn reference_tree(reference: &TsTypeRef, source: &str) -> Type {
-    let arguments: Vec<Type> =
-        type_arguments(reference).into_iter().map(|argument| tree(argument, source)).collect();
-    match (&reference.type_name, arguments.as_slice()) {
-        (TsEntityName::Ident(name), [_]) if name.sym == "Array" || name.sym == "ReadonlyArray" => {
-            Type::Array(Box::new(arguments.into_iter().next().unwrap_or(Type::Undefined)))
+pub(super) fn reference_arm<'s>(reference: &TsTypeRef, source: &'s str) -> Arm<'s> {
+    let arity = reference.type_params.as_ref().map(|params| params.params.len()).unwrap_or(0);
+    match (&reference.type_name, arity) {
+        (TsEntityName::Ident(name), 1) if name.sym == "Array" || name.sym == "ReadonlyArray" => {
+            Arm::Other
         }
-        (TsEntityName::Ident(name), []) if name.sym == "String" => Type::String,
-        (TsEntityName::Ident(name), []) if name.sym == "Number" => Type::Number,
-        (TsEntityName::Ident(name), []) if name.sym == "Boolean" => Type::Boolean,
-        (name, _) => Type::Reference { name: text_of(name, source).to_owned(), arguments },
+        (TsEntityName::Ident(name), 0) if name.sym == "String" => Arm::String,
+        (TsEntityName::Ident(name), 0) if name.sym == "Number" => Arm::Number,
+        (TsEntityName::Ident(name), 0) if name.sym == "Boolean" => Arm::Boolean,
+        (name, _) => Arm::Reference(text_of(name, source)),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Type, tree, with_type};
+    use std::path::Path;
 
-    fn tree_of(text: &str) -> Type {
-        with_type(text, tree).unwrap_or_else(|| Type::Other(String::new()))
+    use crate::{
+        manifest::{
+            cem,
+            declarations::{self, Declarations},
+        },
+        model::{Nullish, TypeLookup},
+    };
+
+    use super::{Frame, function_as_name, parse_type_ast, parse_typed_analysis, render_type};
+
+    #[rstest::rstest]
+    #[case::double_containing_single(r#""a'b" | function"#, r#""a'b" | __func__"#)]
+    #[case::single_containing_double(r#"'a"b' | function"#, r#"'a"b' | __func__"#)]
+    #[case::escaped_single_quote(r"'a\'b' | function", r"'a\'b' | __func__")]
+    #[case::template_containing_single("`a'b` | function", "`a'b` | __func__")]
+    #[case::word_boundaries(
+        r#""function" | function | myfunction"#,
+        r#""function" | __func__ | myfunction"#
+    )]
+    fn function_as_name_tracks_quote_delimiters_and_escapes(
+        #[case] input: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(function_as_name(input), expected);
     }
 
-    #[test]
-    fn builds_type_tree() {
-        let string = || Type::StringLiteral("a".to_owned());
-        let cases = [
-            ("string", Type::String),
-            ("number", Type::Number),
-            ("boolean", Type::Boolean),
-            ("null", Type::Null),
-            ("undefined", Type::Undefined),
-            ("'a'", string()),
-            ("1.5", Type::NumberLiteral(1.5)),
-            ("true", Type::BooleanLiteral(true)),
-            ("-2", Type::NumberLiteral(-2.0)),
-            (
-                "function | null",
-                Type::Union(vec![
-                    Type::Reference { name: "function".to_owned(), arguments: Vec::new() },
-                    Type::Null,
-                ]),
-            ),
-            (
-                "function | 'function'",
-                Type::Union(vec![
-                    Type::Reference { name: "function".to_owned(), arguments: Vec::new() },
-                    Type::StringLiteral("function".to_owned()),
-                ]),
-            ),
-            ("\n | 'a'\n | 'b'", Type::Union(vec![string(), Type::StringLiteral("b".to_owned())])),
-            ("('a')", string()),
-            ("string[]", Type::Array(Box::new(Type::String))),
-            ("Array<string>", Type::Array(Box::new(Type::String))),
-            (
-                "string[] | undefined",
-                Type::Union(vec![Type::Array(Box::new(Type::String)), Type::Undefined]),
-            ),
-            ("[string, number]", Type::Tuple(vec![Type::String, Type::Number])),
-            ("{ a: string }", Type::Object("{ a: string }".to_owned())),
-            (
-                "Map<string, number>",
-                Type::Reference {
-                    name: "Map".to_owned(),
-                    arguments: vec![Type::String, Type::Number],
-                },
-            ),
-            ("(value: number) => string", Type::Function("(value: number) => string".to_owned())),
-            ("keyof T", Type::Other("keyof T".to_owned())),
-        ];
-        let actual = cases.iter().map(|(text, _)| tree_of(text)).collect::<Vec<_>>();
-        let expected = cases.into_iter().map(|(_, tree)| tree).collect::<Vec<_>>();
-        assert_eq!(actual, expected);
+    #[rstest::rstest]
+    #[case::string_union_with_missing_blocks_null_fallback(
+        "string | Missing",
+        Some("null"),
+        None,
+        false
+    )]
+    #[case::generic_choice_with_missing_blocks_null_fallback(
+        "Choice<Missing>",
+        Some("null"),
+        None,
+        false
+    )]
+    #[case::only_undefined("undefined", None, Some(Nullish::Undefined), false)]
+    #[case::host_is_required("HTMLElement", None, None, true)]
+    #[case::concrete_with_unresolved_is_not_required("HTMLElement | Missing", None, None, false)]
+    fn parse_typed_analysis_lattice_certainty(
+        #[case] text: &str,
+        #[case] fallback: Option<&str>,
+        #[case] expected_only_nullish: Option<Nullish>,
+        #[case] expected_required: bool,
+    ) {
+        let defs = declarations::parse("type Choice<T> = string | T;", |_| {
+            declarations::Resolution::Nowhere(None)
+        });
+        let package =
+            Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
+        let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
+        let ty = cem::TypeText {
+            text: text.to_owned(),
+            fallback: fallback.map(str::to_owned),
+            references: Vec::new(),
+        };
+        let analyzed = parse_typed_analysis(&ty, Some(&scope));
+        assert_eq!(analyzed.only_nullish, expected_only_nullish);
+        assert_eq!(analyzed.required_value, expected_required);
+    }
+
+    #[rstest::rstest]
+    #[case::property_key_untouched(
+        "number",
+        "{ T: T; readonly [key: string]: T }",
+        "{ T: number; readonly [key: string]: number }"
+    )]
+    #[case::string_lit_untouched("string", "T | 'T'", "string | 'T'")]
+    #[case::shadowed_fn_param_untouched("number", "<T>(x: T) => T", "<T>(x: T) => T")]
+    #[case::readonly_array_parenthesizes_union(
+        "'a' | 'b'",
+        "readonly T[]",
+        "readonly ('a' | 'b')[]"
+    )]
+    #[case::rest_tuple_spread("string[]", "[...T]", "[...string[]]")]
+    #[case::conditional_precedence(
+        "string | number",
+        "T extends null ? T : T[]",
+        "(string | number) extends null ? string | number : (string | number)[]"
+    )]
+    #[case::qualified_namespace_ref_untouched("number", "T.Inner", "T.Inner")]
+    fn ast_render_substitutes_only_unshadowed_type_refs(
+        #[case] arg_text: &str,
+        #[case] body_text: &str,
+        #[case] expected: &str,
+    ) {
+        let package =
+            Declarations::new(Path::new("").into(), std::collections::BTreeMap::new(), None, None);
+        let root_scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
+        let arg_ast = parse_type_ast(arg_text).unwrap();
+        let argument = root_scope.argument_ast(&arg_ast.ty, &arg_ast.source);
+        let frame = Frame { name: "T", argument, parent: None };
+        let scope = root_scope.with_frame(&frame);
+        let body_ast = parse_type_ast(body_text).unwrap();
+        assert_eq!(render_type(&body_ast.ty, &body_ast.source, Some(&scope)), expected);
     }
 }

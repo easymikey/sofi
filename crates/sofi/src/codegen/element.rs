@@ -1,14 +1,20 @@
 //! Element codes, the element struct, its properties, events and setters.
 
 use super::{
-    Access, Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event,
-    FieldCode, Globals, Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS, Setters,
-    Slot, SlotTypes, TokenStream, TypeNames, Types, ValueKind, code_text, deprecation, docs,
+    Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event, FieldCode,
+    Globals, Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS, Setters, Slot,
+    SlotTypes, TokenStream, TypeNames, Types, ValueKind, code_text, deprecation, docs,
     element_docs, field_base, field_ident, format_ident, from_event, globals, pascal, prose_text,
     quote, slot_base, typed, union_enum, write,
 };
-use super::{css::name_enum, json::detail_name_taken};
-use crate::{Diagnostic, model::AttributeFormat};
+use super::{
+    css::name_enum,
+    json::{MethodKind, detail_name_taken},
+};
+use crate::{
+    Diagnostic,
+    model::{Access, AttributeFormat},
+};
 use std::collections::BTreeMap;
 
 /// The attribute names and Rust types each backend reads from its elements.
@@ -159,7 +165,7 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
         short.as_deref().unwrap_or(&base),
     );
     if json.interop == Interop::ClientReaders
-        && crate::claim(&mut json.emitted_methods, format!("{ty} from_event"))
+        && json.claim_method(ty.to_string(), MethodKind::FromEvent)
     {
         json.add(from_event(&ty, &read, shape, &base));
     }
@@ -512,7 +518,7 @@ pub(super) fn field(
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let unknown = match &attribute.ty.kind {
-        ValueKind::JsOnly(text) | ValueKind::Unknown(text) => {
+        ValueKind::JsOnly(crate::model::HostValue { text, .. }) | ValueKind::Unknown(text) => {
             let note = format!(" Manifest type: `{}`.", code_text(text));
             Some(quote! { #[doc = #note] })
         }
@@ -590,17 +596,8 @@ pub(super) fn struct_names(
     if elements.iter().flat_map(|el| &el.slots).any(|slot| matches!(slot, Slot::Named { .. })) {
         taken.fresh("Sized");
     }
-    let dioxus = backend.name() == "dioxus";
-    if dioxus && elements.iter().any(|el| !el.events.is_empty()) {
-        taken.fresh("Listeners");
-    }
-    if dioxus
-        && elements
-            .iter()
-            .flat_map(|el| &el.properties)
-            .any(|prop| prop.access == Access::ReadWrite)
-    {
-        taken.fresh("SentProperties");
+    for reserved in backend.reserved_component_types(elements) {
+        taken.fresh(reserved);
     }
     elements
         .iter()
@@ -664,9 +661,9 @@ fn allocate(
         return (full, Some(diagnostic));
     }
     let ident = scope.taken.fresh(&short);
-    scope.taken.0 = std::mem::take(&mut scope.taken.0)
-        .thread(helpers.iter().map(String::as_str), Names::fresh)
-        .0;
+    for helper in helpers {
+        scope.taken.0.reserve(helper);
+    }
     (ident, None)
 }
 
@@ -680,5 +677,5 @@ fn short_name(suffix: &str) -> String {
 
 fn reserved_short(name: &str, backend: &dyn Erased) -> bool {
     matches!(name, "" | "Self" | "From" | "Into" | "FromIterator" | "IntoIterator" | "ToString")
-        || backend.name() == "dioxus" && matches!(name, "Element" | "EventHandler" | "Signal")
+        || backend.reserved_prelude_types().contains(&name)
 }

@@ -110,15 +110,6 @@ impl JobOutput {
         }
     }
 
-    /// The module path of the placement that writes `file`, which is a path
-    /// under [`root`](Self::root): the module directory, or the file itself.
-    pub(crate) fn placement_of(&self, file: &Path) -> PathBuf {
-        match self {
-            Self::ModuleDir { dir, .. } => dir.clone(),
-            Self::File { .. } | Self::FilePerManifest { .. } => file.to_path_buf(),
-        }
-    }
-
     /// The path of one placement relative to this output's root.
     fn relative_path(&self, manifest: &Path, module_name: &impl Fn(&Path) -> String) -> PathBuf {
         match self {
