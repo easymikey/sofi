@@ -48,6 +48,7 @@ disallowed-methods = [
 disallowed-types = [
     { path = "std::cell::RefCell", reason = "interior mutability hides state changes; pass values" },
     { path = "std::cell::Cell", reason = "interior mutability hides state changes; pass values" },
+    { path = "std::sync::RwLock", reason = "interior mutability hides state changes; pass values" },
     { path = "std::collections::HashMap", reason = "use BTreeMap: iteration order is stable, so output and snapshots are too" },
     { path = "std::collections::HashSet", reason = "use BTreeSet: iteration order is stable, so output and snapshots are too" },
 ]

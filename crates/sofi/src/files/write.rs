@@ -143,44 +143,6 @@ pub(crate) fn target_disk_entries(
         .collect()
 }
 
-/// Reads existing planned files and Rust sources in module directories, keyed by path under `root`.
-///
-/// Non-UTF-8 files are represented as empty strings (which never carry the generated header) so
-/// callers treat them as foreign files rather than overwriting or removing them.
-///
-/// # Errors
-///
-/// Returns an error if a path crosses a symbolic link below `root`, a directory cannot be
-/// listed, or an existing file cannot be read.
-///
-/// # Examples
-///
-/// ```
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let dir = tempfile::tempdir()?;
-/// std::fs::write(dir.path().join("a.rs"), "text")?;
-/// let files = sofi::__private::target_files(dir.path(), [], ["a.rs".into()])?;
-/// assert_eq!(files.get(std::path::Path::new("a.rs")).map(String::as_str), Some("text"));
-/// # Ok(())
-/// # }
-/// ```
-pub fn target_files(
-    root: &Path,
-    dirs: impl IntoIterator<Item = PathBuf>,
-    planned: impl IntoIterator<Item = PathBuf>,
-) -> Result<BTreeMap<PathBuf, String>, Error> {
-    Ok(target_disk_entries(root, dirs, planned)?
-        .into_iter()
-        .map(|(path, entry)| {
-            let text = match entry {
-                DiskEntry::Utf8(text) => text,
-                DiskEntry::NonUtf8 => String::new(),
-            };
-            (path, text)
-        })
-        .collect())
-}
-
 fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
     match link_under(root, path).map_err(|source| Error::Read { path: path.to_owned(), source })? {
         Some(link) => Err(Error::Symlink { link }),
@@ -228,69 +190,9 @@ pub(crate) fn apply(
 /// # Errors
 ///
 /// Returns an error if the path crosses a symbolic link below `root` or the file cannot be removed.
-///
-/// # Examples
-///
-/// ```
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let dir = tempfile::tempdir()?;
-/// let path = dir.path().join("old.rs");
-/// std::fs::write(&path, "old")?;
-/// sofi::__private::remove_under(dir.path(), &path)?;
-/// assert!(!path.exists());
-/// # Ok(())
-/// # }
-/// ```
-pub fn remove_under(root: &Path, path: &Path) -> Result<(), Error> {
+pub(crate) fn remove_under(root: &Path, path: &Path) -> Result<(), Error> {
     check_write(root, path)?;
     std::fs::remove_file(path).map_err(|source| Error::Write { path: path.to_owned(), source })
-}
-
-/// Writes `bytes` to `path` through a temporary file beside it and a rename,
-/// so an interrupted write leaves the old file whole; its permissions stay.
-///
-/// # Examples
-///
-/// ```
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let dir = tempfile::tempdir()?;
-/// let path = dir.path().join("a.txt");
-/// sofi::__private::replace_file(&path, b"text")?;
-/// assert_eq!(std::fs::read_to_string(&path)?, "text");
-/// # Ok(())
-/// # }
-/// ```
-///
-/// # Errors
-///
-/// The file is as it was when the temporary file cannot be written or moved,
-/// or when `path` is a directory.
-pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    StagedFile::new(path, bytes)?.commit()
-}
-
-/// Writes `bytes` to `path`, a file below the generated directory `root`,
-/// creating the directories, as [`replace_file`] does; a symbolic link at
-/// `path` or at a directory between `root` and `path` is refused, so nothing
-/// outside `root` is touched. `root` itself may be a link.
-///
-/// # Examples
-///
-/// ```
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let dir = tempfile::tempdir()?;
-/// let path = dir.path().join("out/a.rs");
-/// sofi::__private::write_under(dir.path(), &path, b"text")?;
-/// assert_eq!(std::fs::read_to_string(&path)?, "text");
-/// # Ok(())
-/// # }
-/// ```
-///
-/// # Errors
-///
-/// [`Error::Symlink`] names the link; [`Error::Write`] is any other failure.
-pub fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    stage_file_under(root, path, bytes)?.place()
 }
 
 /// `bytes` written beside `path`, after the links between `root` and `path`
@@ -429,6 +331,10 @@ fn read_disk_entry(path: &Path) -> Result<Option<DiskEntry>, Error> {
 mod tests {
     use super::*;
 
+    fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+        stage_file_under(root, path, bytes)?.place()
+    }
+
     fn names(dir: &Path) -> Vec<PathBuf> {
         let entries = std::fs::read_dir(dir).unwrap();
         let names = entries.map(|entry| PathBuf::from(entry.unwrap().file_name()));
@@ -462,7 +368,7 @@ mod tests {
         let taken = format!(".a.rs.{}.0.tmp", std::process::id());
         std::fs::write(dir.path().join("a.rs.tmp"), "mine").unwrap();
         std::fs::write(dir.path().join(&taken), "taken").unwrap();
-        replace_file(&dir.path().join("a.rs"), b"new").unwrap();
+        StagedFile::new(&dir.path().join("a.rs"), b"new").unwrap().commit().unwrap();
         assert_eq!(
             (
                 std::fs::read_to_string(dir.path().join("a.rs.tmp")).unwrap(),
@@ -482,7 +388,7 @@ mod tests {
         let path = dir.path().join("run.sh");
         std::fs::write(&path, "old").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
-        replace_file(&path, b"new").unwrap();
+        StagedFile::new(&path, b"new").unwrap().commit().unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o750);
     }
 
@@ -493,7 +399,7 @@ mod tests {
         let root = dir.path();
         std::fs::create_dir(root.join("sources")).unwrap();
         std::os::unix::fs::symlink(root.join("sources"), root.join("modules")).unwrap();
-        let list = target_files(root, ["modules".into()], []);
+        let list = target_disk_entries(root, ["modules".into()], []);
         let remove = apply(root, &BTreeMap::new(), &BTreeSet::from(["modules/old.rs".into()]));
         assert!(matches!(list, Err(Error::Symlink { .. })));
         assert!(matches!(remove, Err(Error::Symlink { .. })));
@@ -505,8 +411,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::os::unix::fs::symlink(root.join("absent"), root.join("old.rs")).unwrap();
-        let listed = target_files(root, [PathBuf::new()], []);
-        let planned = target_files(root, [], ["old.rs".into()]);
+        let listed = target_disk_entries(root, [PathBuf::new()], []);
+        let planned = target_disk_entries(root, [], ["old.rs".into()]);
         assert!(matches!(listed, Err(Error::Symlink { .. })));
         assert!(matches!(planned, Err(Error::Symlink { .. })));
     }
@@ -571,24 +477,32 @@ mod tests {
         std::fs::create_dir(root.join("ui")).unwrap();
         std::fs::write(root.join("ui/binary.rs"), [0xff, 0xfe]).unwrap();
         std::fs::write(root.join("planned.rs"), [0xff]).unwrap();
+        std::fs::write(root.join("ok.rs"), "text").unwrap();
 
-        let entries = target_disk_entries(root, ["ui".into()], ["planned.rs".into()]).unwrap();
+        let entries =
+            target_disk_entries(root, ["ui".into()], ["planned.rs".into(), "ok.rs".into()])
+                .unwrap();
         assert_eq!(
             entries,
             BTreeMap::from([
+                (PathBuf::from("ok.rs"), DiskEntry::Utf8("text".to_owned())),
                 (PathBuf::from("planned.rs"), DiskEntry::NonUtf8),
                 (PathBuf::from("ui/binary.rs"), DiskEntry::NonUtf8),
             ])
         );
+    }
 
-        let files = target_files(root, ["ui".into()], ["planned.rs".into()]).unwrap();
-        assert_eq!(
-            files,
-            BTreeMap::from([
-                (PathBuf::from("planned.rs"), String::new()),
-                (PathBuf::from("ui/binary.rs"), String::new()),
-            ])
-        );
+    #[test]
+    fn apply_writes_new_paths_and_removes_stale_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let stale = root.join("old.rs");
+        std::fs::write(&stale, "old").unwrap();
+        let write = BTreeMap::from([(PathBuf::from("out/a.rs"), "text".to_owned())]);
+        let remove = BTreeSet::from([PathBuf::from("old.rs")]);
+        apply(root, &write, &remove).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("out/a.rs")).unwrap(), "text");
+        assert_eq!(std::fs::symlink_metadata(&stale).unwrap_err().kind(), ErrorKind::NotFound);
     }
 
     #[cfg(unix)]
@@ -603,11 +517,9 @@ mod tests {
         std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
 
         let entries_err = target_disk_entries(root, ["ui".into()], []);
-        let files_err = target_files(root, ["ui".into()], []);
         std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
 
         assert!(matches!(entries_err, Err(Error::Read { .. })));
-        assert!(matches!(files_err, Err(Error::Read { .. })));
     }
 
     fn spawn_watches<'scope>(
