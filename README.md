@@ -1,8 +1,8 @@
 <h1 align="center">sofi</h1>
 
-<p align="center"><img src="assets/sofi-lighthouse.svg" alt="A pixel crab peeks into a retro browser beside a lighthouse drawing" width="560"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/easymikey/sofi/main/assets/sofi-lighthouse.svg" alt="A pixel crab peeks into a retro browser beside a lighthouse drawing" width="560"></p>
 
-<p align="center"><a href="docs/getting-started.md">Get started</a> · <a href="docs/index.md">Docs</a> · <a href="examples">Examples</a></p>
+<p align="center"><a href="https://github.com/easymikey/sofi/blob/main/docs/getting-started.md">Get started</a> · <a href="https://github.com/easymikey/sofi/blob/main/docs/index.md">Docs</a> · <a href="https://github.com/easymikey/sofi/tree/main/examples">Examples</a></p>
 
 <div align="center">
 
