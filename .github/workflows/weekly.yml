@@ -26,7 +26,7 @@ jobs:
           tool: cargo-deny@0.20.2,cargo-hack@0.6.46,cargo-nextest@0.9.151
       - run: cargo deny --config .config/deny.toml check advisories
       - run: cargo hack check --rust-version --workspace --all-features --locked
-      - run: cargo hack check --each-feature --no-dev-deps --locked
+      - run: cargo hack check --each-feature --locked
       - name: check edition 2024 consumer
         run: |
           sed -i 's/^edition = "2021"$/edition = "2024"/' tests/compile/Cargo.toml

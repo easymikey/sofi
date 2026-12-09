@@ -3,6 +3,23 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+## [0.3.0] - 2026-12-09
+
+### Breaking
+
+- **build:** Upgrade to Rust 1.96 or later; enable the `tooling` feature for `sofi::lint` and `sofi::diff`
+- **codegen:** Pass `--meta` to keep reflection metadata in generated server bindings
+
+### Features
+
+- **cli:** Run `sofi sync` to fetch, vendor and generate together; use `--used` to keep only used components or `--check` to detect drift
+- **cli:** Bundle and minify reachable JavaScript with Oxc using `--bundle`, without installing Node.js
+- **codegen:** Generate Askama bindings and pass optional values directly to server-side attribute setters
+
+### Fixes
+
+- **codegen:** Resolve declarations re-exported from package-root barrels and avoid duplicated `dist/` prefixes in script paths
+
 ## [0.2.0] - 2026-12-08
 
 ### Breaking
@@ -34,6 +51,7 @@
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
 <!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/easymikey/sofi/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/easymikey/sofi/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/easymikey/sofi/releases/tag/v0.1.0

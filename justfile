@@ -55,6 +55,10 @@ cli-docs:
 deps:
     cargo bin cargo-machete
     cargo bin cargo-deny --config .config/deny.toml check licenses sources
+    just _production-bans
+
+# architecture policy applies to published production graphs, not test consumers
+_production-bans:
     cargo bin cargo-deny --exclude-dev --exclude-unpublished --config .config/deny.toml check bans
     cargo bin cargo-deny --manifest-path crates/sofi-core/Cargo.toml --exclude-dev --config .config/deny-core.toml check bans
 
@@ -62,8 +66,9 @@ deps:
 [private]
 release-check: doc
     cargo bin cargo-hack check --rust-version --workspace --all-features --locked
-    cargo bin cargo-hack check --each-feature --no-dev-deps --locked
-    cargo bin cargo-deny --config .config/deny.toml check
+    cargo bin cargo-hack check --each-feature --locked
+    cargo bin cargo-deny --config .config/deny.toml check advisories licenses sources
+    just _production-bans
 
 # bump, commit and tag locally; asks [y/N]
 [private]
