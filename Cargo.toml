@@ -209,6 +209,7 @@ publish = false
 [workspace.metadata.bin]
 prek = { version = "0.5.10", locked = true }
 cargo-nextest = { version = "0.9.151", locked = true }
+cargo-insta = { version = "1.49.0", locked = true }
 cargo-deny = { version = "0.20.2", locked = true }
 typos-cli = { version = "1.52.0", locked = true, bins = ["typos"] }
 cargo-machete = { version = "0.9.2", locked = true }

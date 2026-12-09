@@ -38,7 +38,7 @@ test *filter:
 
 # run the full test suite including doctests, generated consumer tests, and trybuild
 test-all:
-    cargo bin cargo-nextest run --workspace --exclude sofi-compile-tests --all-features --locked --no-tests=warn
+    CARGO_ALIAS_NEXTEST="bin cargo-nextest" cargo bin cargo-insta test --workspace --exclude sofi-compile-tests --all-features --test-runner nextest --dnd --unreferenced=reject --check
     cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --lib --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --features maud --test compile_fail --locked
