@@ -268,15 +268,14 @@ impl Job {
             elements.only(settings.only.iter().cloned()).except(settings.except.iter().cloned()),
             Elements::types,
         );
-        let elements = self.cache.iter().cloned().fold(elements, Elements::cache);
         let elements = settings.strip_prefix.iter().fold(elements, Elements::strip_prefix);
         let elements = settings.tokens.iter().fold(elements, Elements::tokens_from);
-        let elements = settings.import_base.iter().cloned().fold(elements, Elements::import_base);
-        let elements =
-            self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
-        let elements = self.used_mentions.iter().cloned().fold(elements, Elements::used_in);
-        let elements = self.bundle_url.iter().fold(elements, Elements::bundle_url);
         elements
+            .cache(self.cache.clone())
+            .import_base(settings.import_base.clone())
+            .pins(self.pins.clone())
+            .used_in(self.used_mentions.clone())
+            .bundle_url(self.bundle_url.clone())
             .meta(settings.meta)
             .serde(settings.serde)
             .rename(settings.rename.iter().cloned())

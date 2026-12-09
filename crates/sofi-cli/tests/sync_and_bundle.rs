@@ -209,6 +209,13 @@ mod tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/app.rs"), "use ui::XButton;\n").unwrap();
 
+        // An earlier unbundled run leaves modules the bundle run must clear.
+        let unbundled =
+            sofi_in(dir, &["sync", "--used", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert!(unbundled.status.success(), "{}", stderr(&unbundled));
+        let old_module = dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js");
+        assert!(old_module.is_file());
+
         let sync =
             sofi_in(dir, &["sync", "--used", "--bundle", "--cache", cache.to_str().unwrap()])
                 .unwrap();
@@ -221,11 +228,13 @@ mod tests {
         assert!(bundle_js.contains("x-spinner"), "{bundle_js}");
         assert!(!bundle_js.contains("NEVER_REACHED"), "{bundle_js}");
         assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/theme.css").is_file());
+        assert!(!old_module.exists(), "unbundled module should be removed");
 
         let ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
         let expected_url = format!("/assets/vendor/{bundle_name}");
         assert!(ui.contains(&expected_url), "expected bundle URL in IMPORT_MAP: {ui}");
         assert!(ui.contains("preload_tags"), "{ui}");
+        assert!(!ui.contains("lit/"), "dependency specifiers stay out of the import map: {ui}");
 
         // Clean check exits 0.
         let clean = sofi_in(

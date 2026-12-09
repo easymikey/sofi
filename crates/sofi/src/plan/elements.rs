@@ -216,22 +216,25 @@ impl<B: Backend + Default> Elements<B> {
 
     /// Where the generated import map serves the library and its
     /// dependencies from; default: self-hosted at `/vendor`.
-    pub fn import_base(self, base: ImportBase) -> Self {
-        Self { import_base: base, ..self }
+    pub fn import_base(self, base: impl Into<Option<ImportBase>>) -> Self {
+        Self { import_base: base.into().unwrap_or(self.import_base), ..self }
     }
 
     /// Overrides the generated import map so every component specifier maps to
     /// `url` (used by `sofi vendor --bundle` and `sofi sync --bundle`).
     #[cfg(feature = "tooling")]
-    pub fn bundle_url(self, url: impl Into<String>) -> Self {
-        Self { bundle_url: Some(url.into()), ..self }
+    pub fn bundle_url(self, url: Option<String>) -> Self {
+        Self { bundle_url: url.or(self.bundle_url), ..self }
     }
 
     /// Prunes generated elements to tags/idents referenced in `mentions` plus
     /// transitive manifest `dependency_tags`.
     #[cfg(feature = "tooling")]
-    pub fn used_in(self, mentions: Arc<crate::used::UsedMentions>) -> Self {
-        Self { used: Some(mentions), allow_empty: true, ..self }
+    pub fn used_in(self, mentions: Option<Arc<crate::used::UsedMentions>>) -> Self {
+        match mentions {
+            Some(used) => Self { used: Some(used), allow_empty: true, ..self },
+            None => self,
+        }
     }
 
     /// Permits zero selected elements without returning [`Error::NothingSelected`].
@@ -260,16 +263,16 @@ impl<B: Backend + Default> Elements<B> {
     /// The cache `sofi fetch` filled, which dependency types are read from;
     /// default: [`Cache::user`].
     #[cfg(feature = "packages")]
-    pub fn cache(self, cache: Cache) -> Self {
-        Self { cache: Some(cache), ..self }
+    pub fn cache(self, cache: impl Into<Option<Cache>>) -> Self {
+        Self { cache: cache.into().or(self.cache), ..self }
     }
 
     /// Every package of the library's tree, used when looking for the `.d.ts`
     /// files and import map entries of its dependencies. Default: the
     /// `[pins]` of the `sofi.toml` in `$CARGO_MANIFEST_DIR` (a build script
     /// runs there); without `CARGO_MANIFEST_DIR`, or without a file, no pins.
-    pub fn pins(self, pins: Pins) -> Self {
-        Self { pins: Some(pins), ..self }
+    pub fn pins(self, pins: impl Into<Option<Pins>>) -> Self {
+        Self { pins: pins.into().or(self.pins), ..self }
     }
 
     /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
@@ -825,16 +828,17 @@ fn resolved_import_map<'a>(
         return None;
     }
     let specifiers = || elements.iter().chain(dependencies).map(|element| element.module.as_str());
-    let map = package_json
-        .and_then(|found| {
-            let value = found.value.as_ref().ok()?;
-            Some(found.imports.with_library(value, specifiers()))
-        })
-        .unwrap_or_default();
-    Some(match bundle_url {
-        Some(url) => map.into_bundle(url, specifiers()),
-        None => map,
-    })
+    if let Some(url) = bundle_url {
+        return Some(super::import_map::LibraryImportMap::bundle(url, specifiers()));
+    }
+    Some(
+        package_json
+            .and_then(|found| {
+                let value = found.value.as_ref().ok()?;
+                Some(found.imports.with_library(value, specifiers()))
+            })
+            .unwrap_or_default(),
+    )
 }
 
 fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {

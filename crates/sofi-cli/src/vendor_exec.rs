@@ -62,12 +62,11 @@ fn collect_entry_specifiers(
         .used
         .then(|| Arc::new(UsedMentions::scan_project(project_root, Some(&request.dir))));
     if let Some(manifest) = &request.manifest {
-        let elements = cache
-            .cloned()
-            .into_iter()
-            .fold(sofi::html::Elements::new(manifest), sofi::Elements::cache);
-        let elements = mentions.into_iter().fold(elements, sofi::Elements::used_in);
-        return elements.selected_module_specifiers().map_err(|err| vec![err.to_string()]);
+        return sofi::html::Elements::new(manifest)
+            .cache(cache.cloned())
+            .used_in(mentions)
+            .selected_module_specifiers()
+            .map_err(|err| vec![err.to_string()]);
     }
     let jobs =
         if request.jobs.is_empty() { jobs_from_config(request)? } else { request.jobs.clone() };
@@ -268,8 +267,13 @@ fn plan_bundled(
     let dest = request.dir.join(&file_name);
     let url_prefix = request.url_prefix.trim_end_matches('/');
     let bundle_url = format!("{url_prefix}/{file_name}");
-    let removals: Vec<PathBuf> = stale.into_iter().filter(|path| *path != dest).collect();
     let asset_pairs = collect_asset_pairs(request, targets)?;
+    let kept: BTreeSet<&Path> = asset_pairs.iter().map(|pair| pair.to.as_path()).collect();
+    let removals: Vec<PathBuf> = stale
+        .into_iter()
+        .chain(unbundled_files(request, targets))
+        .filter(|path| *path != dest && !kept.contains(path.as_path()))
+        .collect();
 
     let bundle_matches =
         std::fs::read(&dest).is_ok_and(|existing| existing == bundled.code.as_bytes());
@@ -485,6 +489,28 @@ fn changed_copy_pairs(pairs: &[CopyPair]) -> Result<Vec<&CopyPair>, Vec<String>>
             Ok(CopyStatus::Unchanged) => None,
             Ok(CopyStatus::Copy { .. }) => Some(Ok(pair)),
             Err(err) => Some(Err(vec![err.to_string()])),
+        })
+        .collect()
+}
+
+/// The files an earlier unbundled run left under each package's folder.
+fn unbundled_files<'a>(
+    request: &'a VendorRequest,
+    targets: &'a [PackageTarget],
+) -> impl Iterator<Item = PathBuf> + 'a {
+    targets.iter().flat_map(|target| files_below(&request.dir.join(&target.dest_subdir)))
+}
+
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .flat_map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files_below(&entry.path()),
+            Ok(kind) if kind.is_file() => vec![entry.path()],
+            Ok(_) | Err(_) => Vec::new(),
         })
         .collect()
 }

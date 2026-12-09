@@ -43,23 +43,15 @@ impl LibraryImportMap<'_> {
             .or_else(|| resolve_prefix(&entries, specifier))
     }
 
-    /// Remaps all exact entries and `module_specifiers` to `bundle_url`,
-    /// dropping package-prefix entries.
-    pub(crate) fn into_bundle<'a>(
-        self,
+    /// Maps only `module_specifiers` to `bundle_url`: the bundle already
+    /// holds every dependency, so the browser resolves just the entries.
+    pub(crate) fn bundle<'a>(
         bundle_url: &str,
         module_specifiers: impl Iterator<Item = &'a str>,
     ) -> Self {
-        let library = self
-            .entries()
-            .into_iter()
-            .filter(|(key, _)| !key.ends_with('/'))
-            .map(|(key, _)| (key.to_owned(), bundle_url.to_owned()))
-            .chain(
-                module_specifiers
-                    .filter(|spec| !spec.is_empty())
-                    .map(|spec| (spec.to_owned(), bundle_url.to_owned())),
-            )
+        let library = module_specifiers
+            .filter(|spec| !spec.is_empty())
+            .map(|spec| (spec.to_owned(), bundle_url.to_owned()))
             .collect();
         Self { dependencies: None, library }
     }
