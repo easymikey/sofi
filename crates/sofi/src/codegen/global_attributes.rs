@@ -1,6 +1,8 @@
 //! The global attributes table and the `Globals` helper code.
 
-use super::{Element, Helper, Ident, Names, TokenStream, field_ident, quote, touches_deprecated};
+use super::{
+    Element, Helper, Ident, Names, Setters, TokenStream, field_ident, quote, touches_deprecated,
+};
 
 /// HTML global attributes, in output order after the element's own ones.
 pub(super) const GLOBALS: [(&str, Global); 11] = [
@@ -25,9 +27,10 @@ pub(super) enum Global {
     Pairs(&'static str),
 }
 
-/// Names an inherent setter would shadow as a trait method (`new` is the
-/// constructor); no field takes them, so no setter does.
-pub(super) const RESERVED_METHODS: [&str; 5] = ["new", "default", "clone", "into", "to_string"];
+/// Names an inherent setter would shadow as a trait method or builder helper;
+/// no field takes them, so no setter does.
+pub(super) const RESERVED_METHODS: [&str; 8] =
+    ["new", "default", "clone", "into", "to_string", "add_class", "when", "when_some"];
 
 /// What [`globals`] gives an element struct.
 pub(super) struct Globals {
@@ -52,14 +55,28 @@ fn global_doc(kind: Global, name: &str) -> String {
     }
 }
 
+/// Inputs to [`globals`].
+pub(super) struct GlobalsInput<'a> {
+    pub(super) element: &'a Element,
+    pub(super) owner: &'a Ident,
+    pub(super) taken: Names,
+    pub(super) setters: Setters,
+    pub(super) own_class: Option<Ident>,
+}
+
+fn global_field_doc(setters: Setters, kind: Global, name: &str) -> Option<TokenStream> {
+    (setters == Setters::Omitted).then(|| {
+        let text = global_doc(kind, name);
+        quote! { #[doc = #text] }
+    })
+}
+
 /// Fields (of visibility `vis`), `Display` writes and setters for the global
 /// attributes `element` does not already have as its own; `owner` is its struct.
 pub(super) fn globals(
-    element: &Element,
-    owner: &Ident,
-    taken: Names,
-    vis: &TokenStream,
+    GlobalsInput { element, owner, taken, setters, own_class }: GlobalsInput<'_>,
 ) -> Globals {
+    let vis = setters.field_visibility();
     let picked: Vec<(Ident, Global, &str)> = GLOBALS
         .iter()
         .filter(|(name, _)| element.attributes.iter().all(|own| own.name != *name))
@@ -68,13 +85,16 @@ pub(super) fn globals(
     let fields: Vec<TokenStream> = picked
         .iter()
         .map(|(field, kind, name)| {
-            let doc = global_doc(*kind, name);
-            let ty = match kind {
-                Global::Text => quote! { Option<String> },
-                Global::Flag => quote! { bool },
-                Global::Pairs(_) => quote! { Vec<(String, String)> },
+            let doc = global_field_doc(setters, *kind, name);
+            let (allow, ty) = match kind {
+                Global::Text => (None, quote! { Option<String> }),
+                Global::Flag => (None, quote! { bool }),
+                Global::Pairs(_) => (
+                    Some(quote! { #[allow(clippy::box_collection)] }),
+                    quote! { Option<Box<Vec<(String, String)>>> },
+                ),
             };
-            quote! { #[doc = #doc] #vis #field: #ty, }
+            quote! { #doc #allow #vis #field: #ty, }
         })
         .collect();
     let texts: Vec<TokenStream> = picked
@@ -95,7 +115,11 @@ pub(super) fn globals(
         .filter_map(|(field, kind, _)| match kind {
             Global::Pairs(prefix) => {
                 let start = format!(" {prefix}");
-                Some(quote! { write_pairs(f, #start, &self.#field)?; })
+                Some(quote! {
+                    if let Some(pairs) = &self.#field {
+                        write_pairs(f, #start, pairs)?;
+                    }
+                })
             }
             Global::Text | Global::Flag => None,
         })
@@ -116,13 +140,18 @@ pub(super) fn globals(
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
     let slot =
         picked.iter().find(|(_, _, name)| *name == "slot").map(|(field, _, _)| field.clone());
+    let class_field = picked
+        .iter()
+        .find(|(_, _, name)| *name == "class")
+        .map(|(field, _, _)| field.clone())
+        .or(own_class);
     Globals {
         helpers,
         slot,
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },
         setters: quote! {
-            __sofi_globals!(#allow #owner; text: #(#text),*; flag: #(#flag),*; pairs: #(#pair),*);
+            __sofi_globals!(#allow #owner; class: #class_field; text: #(#text),*; flag: #(#flag),*; pairs: #(#pair),*);
         },
     }
 }
@@ -140,10 +169,44 @@ pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
     };
     quote! {
         /// Setters for the HTML global attributes an element struct has.
+        #[allow(unused_macros)]
         macro_rules! __sofi_globals {
-            (#lead $ty:ident; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
+            (#lead $ty:ident; class: $($class:ident)?; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
+                #[allow(dead_code)]
                 #attrs
                 impl $ty {
+                    $(
+                        #[doc = "Appends a CSS class to the `class` attribute, separated by a space when one is already set; ignores empty input."]
+                        pub fn add_class(mut self, class: impl AsRef<str>) -> Self {
+                            let class = class.as_ref().trim();
+                            if class.is_empty() {
+                                return self;
+                            }
+                            match &mut self.$class {
+                                Some(existing) if !existing.trim().is_empty() => {
+                                    let _ = core::fmt::Write::write_char(existing, ' ');
+                                    let _ = core::fmt::Write::write_str(existing, class);
+                                }
+                                slot => *slot = Some(class.to_owned()),
+                            }
+                            self
+                        }
+                    )?
+                    #[doc = "Applies `f` to `self` when `condition` is `true`."]
+                    pub fn when(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self {
+                        if condition { f(self) } else { self }
+                    }
+                    #[doc = "Applies `f` to `self` and the inner value when `value` is `Some`."]
+                    pub fn when_some<T>(
+                        self,
+                        value: Option<T>,
+                        f: impl FnOnce(Self, T) -> Self,
+                    ) -> Self {
+                        match value {
+                            Some(value) => f(self, value),
+                            None => self,
+                        }
+                    }
                     $(
                         #[doc = concat!("Sets the global `", stringify!($text), "` attribute.")]
                         pub fn $text(self, value: impl Into<String>) -> Self {
@@ -158,11 +221,15 @@ pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
                     )*
                     $(
                         #[doc = concat!("Adds one `", stringify!($pairs), "` attribute.")]
-                        pub fn $pairs(self, name: impl Into<String>, value: impl Into<String>) -> Self {
-                            Self {
-                                $pairs: self.$pairs.into_iter().chain(core::iter::once((name.into(), value.into()))).collect(),
-                                ..self
-                            }
+                        pub fn $pairs(
+                            mut self,
+                            name: impl Into<String>,
+                            value: impl Into<String>,
+                        ) -> Self {
+                            self.$pairs
+                                .get_or_insert_with(Box::default)
+                                .push((name.into(), value.into()));
+                            self
                         }
                     )*
                 }

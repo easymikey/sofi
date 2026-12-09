@@ -60,11 +60,13 @@ pub(crate) struct Frame<'p> {
 pub(crate) struct TypeLookup<'p> {
     declarations: &'p declarations::Declarations,
     file: Cow<'p, Path>,
+    declaration_file: Option<PathBuf>,
     references: &'p [cem::Reference],
     /// The lookups that led here, when this scope reads an alias's body.
     chain: Option<&'p declarations::Chain<'p>>,
     range: LookupRange,
     frame: Option<&'p Frame<'p>>,
+    class_bindings: Vec<(String, Argument)>,
 }
 
 /// How far a name the file does not import is looked up.
@@ -85,11 +87,26 @@ impl<'p> TypeLookup<'p> {
         Self {
             declarations,
             file: Cow::Owned(file.to_path_buf()),
+            declaration_file: None,
             references,
             chain: None,
             range: LookupRange::File,
             frame: None,
+            class_bindings: Vec::new(),
         }
+    }
+
+    /// Also resolves type names in the declaration file defining `name`, when
+    /// `self.file` re-exports `name` from a chunk that keeps field types private.
+    pub(super) fn for_declaration(self, name: &str) -> Self {
+        let declaration_file = self.declarations.declaration_file(&self.file, name);
+        Self { declaration_file, ..self }
+    }
+
+    /// Binds class generic parameters (`<Value = unknown>`) from `class`'s
+    /// declaration for lowering its attributes, fields, and events.
+    pub(super) fn with_class_params(self, class: &str) -> Self {
+        bind_class_scope(self, class)
     }
 
     /// This scope, also finding names declared anywhere in the package.
@@ -106,11 +123,31 @@ impl<'p> TypeLookup<'p> {
         Self {
             declarations,
             file: Cow::Borrowed(file),
+            declaration_file: None,
             references: &[],
             chain: Some(chain),
             range: LookupRange::File,
             frame: None,
+            class_bindings: Vec::new(),
         }
+    }
+
+    /// Minimal lexical scope anchored at `file` for AST evaluation without a lookup chain.
+    pub(super) fn at_file(declarations: &'p declarations::Declarations, file: &'p Path) -> Self {
+        Self {
+            declarations,
+            file: Cow::Borrowed(file),
+            declaration_file: None,
+            references: &[],
+            chain: None,
+            range: LookupRange::File,
+            frame: None,
+            class_bindings: Vec::new(),
+        }
+    }
+
+    pub(super) fn file(&self) -> &Path {
+        &self.file
     }
 
     /// The file whose public exports a local manifest reference names.
@@ -130,11 +167,21 @@ impl<'p> TypeLookup<'p> {
         TypeLookup {
             declarations: self.declarations,
             file: Cow::Borrowed(&self.file),
+            declaration_file: self.declaration_file.clone(),
             references: self.references,
             chain: self.chain,
             range: self.range,
             frame: Some(frame),
+            class_bindings: self.class_bindings.clone(),
         }
+    }
+
+    pub(super) fn declarations(&self) -> &'p declarations::Declarations {
+        self.declarations
+    }
+
+    pub(super) fn has_class_bindings(&self) -> bool {
+        !self.class_bindings.is_empty()
     }
 
     pub(super) fn bound(&self, reference: &TsTypeRef) -> Option<&Argument> {
@@ -148,6 +195,7 @@ impl<'p> TypeLookup<'p> {
         core::iter::successors(self.frame, |frame| frame.parent)
             .find(|frame| frame.name == name)
             .map(|frame| &frame.argument)
+            .or_else(|| self.class_bindings.iter().rfind(|(n, _)| n == name).map(|(_, arg)| arg))
     }
 
     pub(crate) fn argument_ast(&self, ty: &TsType, source: &str) -> Argument {
@@ -165,11 +213,226 @@ impl<'p> TypeLookup<'p> {
         lookup_in_scope(self, name, arguments)
     }
 
+    pub(super) fn resolve_type_ast_with_packages(
+        &self,
+        name: &str,
+        packages: &[&Path],
+    ) -> Option<declarations::ResolvedAstTarget<'p>> {
+        resolve_ast_for(
+            self,
+            name,
+            (declarations::Namespace::Lexical, declarations::Namespace::Exported),
+            packages,
+        )
+    }
+
+    pub(super) fn resolve_value_ast_with_packages(
+        &self,
+        name: &str,
+        packages: &[&Path],
+    ) -> Option<declarations::ResolvedAstTarget<'p>> {
+        resolve_ast_for(
+            self,
+            name,
+            (declarations::Namespace::ValueLexical, declarations::Namespace::ValueExported),
+            packages,
+        )
+    }
+
+    pub(super) fn chain_packages(&self) -> Vec<&'p Path> {
+        chain_packages_of(self.declarations, &self.file, self.chain)
+    }
+
     pub(super) fn declares(&self, name: &str) -> bool {
-        match self.referenced_file(name) {
-            Some(file) => self.declarations.declares_exported(&file, name, self.chain),
-            None => self.declarations.declares(&self.file, name, self.chain),
-        }
+        self.referenced_file(name)
+            .map(|file| self.declarations.declares_exported(&file, name, self.chain))
+            .unwrap_or_else(|| self.declares_local(name))
+    }
+
+    fn declares_local(&self, name: &str) -> bool {
+        self.declarations.declares(&self.file, name, self.chain)
+            || self
+                .declaration_file
+                .as_deref()
+                .is_some_and(|file| self.declarations.declares(file, name, self.chain))
+            || self
+                .declarations
+                .is_package_own(&self.file)
+                .then(|| self.declarations.package_entry())
+                .flatten()
+                .filter(|entry| *entry != &*self.file)
+                .is_some_and(|entry| self.declarations.declares_exported(entry, name, self.chain))
+    }
+}
+
+fn bind_class_scope<'p>(scope: TypeLookup<'p>, class: &str) -> TypeLookup<'p> {
+    let found = find_class_scope(&scope, class);
+    let Some((decl_file, params, decl_source)) = found else {
+        return scope;
+    };
+    let decl_scope = TypeLookup::new(scope.declarations, decl_file, scope.references);
+    let class_bindings = bind_class_defaults(&decl_scope, params, decl_source);
+    TypeLookup { class_bindings, ..scope }
+}
+
+fn find_class_scope<'a>(
+    scope: &'a TypeLookup<'a>,
+    class: &str,
+) -> Option<(&'a Path, &'a [declarations::Param], &'a str)> {
+    let decl = scope.declarations;
+    decl.class_type_scope(&scope.file, class)
+        .or_else(|| class_scope_in(decl, scope.declaration_file.as_deref(), class))
+        .or_else(|| class_scope_in(decl, decl.package_entry(), class))
+}
+
+fn class_scope_in<'a>(
+    declarations: &'a declarations::Declarations,
+    file: Option<&'a Path>,
+    class: &str,
+) -> Option<(&'a Path, &'a [declarations::Param], &'a str)> {
+    declarations.class_type_scope(file?, class)
+}
+
+fn chain_packages_of<'p>(
+    declarations: &'p declarations::Declarations,
+    file: &Path,
+    chain: Option<&declarations::Chain<'_>>,
+) -> Vec<&'p Path> {
+    let from_chain = core::iter::successors(chain, |node| node.parent)
+        .filter_map(|step| declarations.dependency_package(step.file));
+    let from_file = declarations.dependency_package(file);
+    let set: BTreeSet<&'p Path> = from_chain.chain(from_file).collect();
+    set.into_iter().collect()
+}
+
+fn resolve_ast_for<'p>(
+    scope: &TypeLookup<'p>,
+    name: &str,
+    (lexical, exported): (declarations::Namespace, declarations::Namespace),
+    packages: &[&Path],
+) -> Option<declarations::ResolvedAstTarget<'p>> {
+    resolve_referenced_ast(scope, name, exported, packages)
+        .or_else(|| resolve_ast_in_files(scope, name, (lexical, exported), packages))
+}
+
+fn resolve_referenced_ast<'p>(
+    scope: &TypeLookup<'p>,
+    name: &str,
+    exported: declarations::Namespace,
+    packages: &[&Path],
+) -> Option<declarations::ResolvedAstTarget<'p>> {
+    let file = scope.referenced_file(name)?;
+    let link = declarations::Chain {
+        file: &file,
+        name,
+        arguments: &[],
+        parent: scope.chain,
+        namespace: exported,
+    };
+    scope.declarations.resolve_ast_with_packages(&link, packages)
+}
+
+fn resolve_ast_in_files<'p>(
+    scope: &TypeLookup<'p>,
+    name: &str,
+    (lexical, exported): (declarations::Namespace, declarations::Namespace),
+    packages: &[&Path],
+) -> Option<declarations::ResolvedAstTarget<'p>> {
+    let local = declarations::Chain {
+        file: &scope.file,
+        name,
+        arguments: &[],
+        parent: scope.chain,
+        namespace: lexical,
+    };
+    let in_entry = scope
+        .declarations
+        .package_entry()
+        .filter(|entry| *entry != &*scope.file && scope.declarations.is_package_own(&scope.file));
+    resolve_chain_in(
+        scope.declarations,
+        (&local, packages),
+        (scope.declaration_file.as_deref(), in_entry, exported),
+    )
+    .or_else(|| resolve_package_declared_ast(scope, name, lexical, packages))
+}
+
+fn resolve_chain_in<'p>(
+    declarations: &'p declarations::Declarations,
+    (local, packages): (&declarations::Chain<'_>, &[&Path]),
+    (chunk, entry, exported): (Option<&Path>, Option<&Path>, declarations::Namespace),
+) -> Option<declarations::ResolvedAstTarget<'p>> {
+    declarations
+        .resolve_ast_with_packages(local, packages)
+        .or_else(|| {
+            declarations.resolve_ast_with_packages(
+                &declarations::Chain { file: chunk?, ..*local },
+                packages,
+            )
+        })
+        .or_else(|| {
+            declarations.resolve_ast_with_packages(
+                &declarations::Chain { file: entry?, namespace: exported, ..*local },
+                packages,
+            )
+        })
+}
+
+fn resolve_package_declared_ast<'p>(
+    scope: &TypeLookup<'p>,
+    name: &str,
+    lexical: declarations::Namespace,
+    packages: &[&Path],
+) -> Option<declarations::ResolvedAstTarget<'p>> {
+    match scope.range {
+        LookupRange::Package => scope.declarations.resolve_declared_ast_with_packages(
+            name,
+            (lexical, scope.chain),
+            packages,
+        ),
+        LookupRange::File => None,
+    }
+}
+
+fn bind_class_defaults(
+    base_scope: &TypeLookup<'_>,
+    params: &[declarations::Param],
+    decl_source: &str,
+) -> Vec<(String, Argument)> {
+    params.iter().fold(Vec::new(), |mut bound, param| {
+        let mut current = TypeLookup {
+            declarations: base_scope.declarations,
+            file: Cow::Borrowed(&base_scope.file),
+            declaration_file: base_scope.declaration_file.clone(),
+            references: base_scope.references,
+            chain: base_scope.chain,
+            range: base_scope.range,
+            frame: base_scope.frame,
+            class_bindings: bound.clone(),
+        };
+        let arg = param
+            .default
+            .as_deref()
+            .map(|default| current.argument_ast(default, decl_source))
+            .unwrap_or_else(unknown_argument);
+        current.class_bindings.clear();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "collect sequential class generic defaults one by one while scoping earlier defaults"
+        )]
+        bound.push((param.name.clone(), arg));
+        bound
+    })
+}
+
+fn unknown_argument() -> Argument {
+    Argument {
+        text: "unknown".to_owned(),
+        ty: ValueType { kind: ValueKind::Unknown("unknown".to_owned()), nullish: Nullish::Neither },
+        lattice: TypeCertainty::OPAQUE_OR_ANY,
+        is_fn_type: false,
+        is_never: false,
+        prec: TypePrecedence::Atomic,
     }
 }
 
@@ -203,12 +466,58 @@ fn lookup_in_scope(scope: &TypeLookup<'_>, name: &str, arguments: &[Argument]) -
     if referenced.is_some() {
         return scope.declarations.lookup_exported_analysis(&link, scope);
     }
-    match (scope.declarations.lookup_analysis(&link, scope), scope.range) {
+    let outcome = match scope.declarations.lookup_analysis(&link, scope) {
+        LookupOutcome::Unresolved => lookup_in_declaration_file(scope, &link),
+        outcome @ (LookupOutcome::Resolved { .. } | LookupOutcome::OpaqueOrCutoff) => outcome,
+    };
+    let outcome = match outcome {
+        LookupOutcome::Unresolved => lookup_in_package_entry(scope, &link),
+        other @ (LookupOutcome::Resolved { .. } | LookupOutcome::OpaqueOrCutoff) => other,
+    };
+    match (outcome, scope.range) {
         (LookupOutcome::Unresolved, LookupRange::Package) => {
             scope.declarations.lookup_declared_analysis(&link, scope)
         }
         (outcome, _) => outcome,
     }
+}
+
+fn lookup_in_package_entry(
+    scope: &TypeLookup<'_>,
+    link: &declarations::Chain<'_>,
+) -> LookupOutcome {
+    let Some(entry) = scope
+        .declarations
+        .package_entry()
+        .filter(|entry| *entry != &*scope.file && scope.declarations.is_package_own(&scope.file))
+    else {
+        return LookupOutcome::Unresolved;
+    };
+    let next = declarations::Chain {
+        file: entry,
+        name: link.name,
+        arguments: link.arguments,
+        parent: link.parent,
+        namespace: declarations::Namespace::Exported,
+    };
+    scope.declarations.lookup_analysis(&next, scope)
+}
+
+fn lookup_in_declaration_file(
+    scope: &TypeLookup<'_>,
+    link: &declarations::Chain<'_>,
+) -> LookupOutcome {
+    let Some(file) = scope.declaration_file.as_deref() else {
+        return LookupOutcome::Unresolved;
+    };
+    let next = declarations::Chain {
+        file,
+        name: link.name,
+        arguments: link.arguments,
+        parent: link.parent,
+        namespace: link.namespace,
+    };
+    scope.declarations.lookup_analysis(&next, scope)
 }
 
 fn unparen_bound<'a>(ty: &TsType, scope: &'a TypeLookup<'_>) -> Option<&'a Argument> {
@@ -565,7 +874,7 @@ fn precedence_of(ty: &TsType, scope: Option<&TypeLookup<'_>>) -> TypePrecedence 
 
 /// Renders `ty` with lexical type parameter substitutions applied only to actual `TsTypeRef` nodes.
 pub(super) fn render_type(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> String {
-    let Some(scope) = scope.filter(|s| s.frame.is_some()) else {
+    let Some(scope) = scope.filter(|s| s.frame.is_some() || s.has_class_bindings()) else {
         return text_of(ty, source).to_owned();
     };
     let mut ctx = RenderCtx { scope, edits: Vec::new() };

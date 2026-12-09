@@ -255,9 +255,10 @@ pub(crate) fn split_with(
             let tag = element.tag.as_str();
             let cfg = gate_by.map(|_| quote::quote!(#[cfg(feature = #tag)]));
             let declaration = link.module(module);
-            let decl = parse_quote!(#cfg #declaration);
+            let decl = parse_quote!(#cfg #[allow(dead_code)] #declaration);
             let module_ident = field_ident(module);
-            let export = parse_quote!(#cfg pub use #module_ident::{#(#exported),*};);
+            let export =
+                parse_quote!(#cfg #[allow(unused_imports)] pub use #module_ident::{#(#exported),*};);
             // `needed` is a set: already sorted.
             let imports = needed
                 .iter()

@@ -20,7 +20,7 @@ use crate::{
     elements,
     event::Event,
     fetch::{self, FetchOutcome, Package, RegistryError, TarballChangePolicy},
-    file::{self, Dir, File},
+    file::{self, CopyPair, CopyStatus, Dir, File},
     integrity::Integrity,
     npmrc::Tokens,
     package_name::{PackageId, PackageName},
@@ -165,6 +165,8 @@ fn relaxed_https_path(
 pub enum Request {
     /// A file.
     Read(PathBuf),
+    /// Compare a source file with its destination without buffering contents.
+    CopyCheck(CopyPair),
     /// Where the dir is, and the files under it, relative to it.
     List(Dir),
     /// The `.npmrc` of this directory over the user's.
@@ -273,6 +275,14 @@ impl_queries! {
         key_ref: |q| &q.0,
         request: |q: Self| Request::Read(q.0),
         event: |q: &Self| Some(Event::Reading(q.0.clone())),
+    },
+    CopyPair => {
+        key: Self,
+        output: Result<CopyStatus, file::Error>,
+        table: copy_check,
+        key_ref: |q| q,
+        request: Request::CopyCheck,
+        event: |_| None,
     },
     NpmrcDir => {
         key: PathBuf,
@@ -475,6 +485,8 @@ fn clone_memo_result(
 pub struct Responses {
     /// The files read.
     pub read: BTreeMap<PathBuf, Result<File, file::Error>>,
+    /// Source-to-destination file comparisons without buffered bytes.
+    pub copy_check: BTreeMap<CopyPair, Result<CopyStatus, file::Error>>,
     /// The directories listed: where each is, and its files relative to it.
     pub list: BTreeMap<Dir, Result<(PathBuf, Vec<PathBuf>), file::Error>>,
     /// The `.npmrc` texts, by directory.

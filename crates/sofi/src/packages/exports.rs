@@ -8,8 +8,11 @@ use std::{
 };
 
 #[cfg(test)]
-use sofi_types::exports::{BROWSER, is_package_target, reverse_export};
-use sofi_types::{exports::export_target, pin::Pins};
+use sofi_types::exports::is_package_target;
+use sofi_types::{
+    exports::{BROWSER, export_target, reverse_export},
+    pin::Pins,
+};
 
 use super::Cache;
 use crate::{
@@ -148,20 +151,19 @@ pub(crate) fn declarations_with_fs<F: PackageFs>(
 ) -> (Declarations, Vec<Diagnostic>) {
     let cache = scope.cache;
     let boundary = Boundary::new(roots, cache, fs);
+    let mut loader = Loader { scope, boundary: &boundary, fs };
     let entries: BTreeSet<_> = entries.into_iter().collect();
     let entry_fallbacks: BTreeMap<_, _> = entries
         .iter()
-        .filter(|file| {
-            matches!(file.extension().and_then(|ext| ext.to_str()), Some("mts" | "cts"))
-                && !fs.is_file(file)
-        })
-        .map(|file| (file.clone(), file.with_extension("ts")))
+        .filter(|file| !loader.fs.is_file(file))
+        .filter_map(|file| Some((file.clone(), fallback_entry(file, roots.types, &loader)?)))
         .collect();
+    let package_entry = package_entry_file(scope.library.as_ref(), &boundary, loader.fs);
     let frontier = entries
         .into_iter()
         .map(|file| entry_fallbacks.get(&file).cloned().unwrap_or(file))
+        .chain(package_entry.clone())
         .collect();
-    let mut loader = Loader { scope, boundary: &boundary, fs };
     let files = collect_imports(&mut loader, BTreeMap::new(), frontier);
     let uncached_packages: BTreeSet<UncachedPackage> =
         files.values().flatten().flat_map(DeclarationFile::missing).cloned().collect();
@@ -171,6 +173,7 @@ pub(crate) fn declarations_with_fs<F: PackageFs>(
         cache.and_then(|cache| fs.canonicalize(&cache.npm())),
         fs.canonicalize(roots.types),
     )
+    .with_package_entry(package_entry)
     .with_entry_fallbacks(entry_fallbacks);
     let cache_diagnostics = uncached_packages
         .into_iter()
@@ -184,6 +187,114 @@ pub(crate) fn declarations_with_fs<F: PackageFs>(
 
 /// Modules by file; `None` for a file that could not be read.
 type DeclarationFiles = BTreeMap<PathBuf, Option<DeclarationFile>>;
+
+fn ts_fallback(file: &Path) -> Option<PathBuf> {
+    matches!(file.extension().and_then(|ext| ext.to_str()), Some("mts" | "cts"))
+        .then(|| file.with_extension("ts"))
+}
+
+fn with_ts_fallback(file: PathBuf) -> [Option<PathBuf>; 2] {
+    let ts = ts_fallback(&file);
+    [Some(file), ts]
+}
+
+fn relative_types_prefix<F: PackageFs>(
+    types_dir: &Path,
+    library_root: &Path,
+    fs: &F,
+) -> Option<PathBuf> {
+    types_dir
+        .strip_prefix(library_root)
+        .ok()
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            let real_types = fs.canonicalize(types_dir)?;
+            let real_root = fs.canonicalize(library_root)?;
+            real_types.strip_prefix(&real_root).ok().map(Path::to_path_buf)
+        })
+        .filter(|prefix| !prefix.as_os_str().is_empty())
+}
+
+fn types_dir_suffixes(types_dir: &Path) -> Vec<PathBuf> {
+    let parts: Vec<_> = types_dir
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part),
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::CurDir
+            | std::path::Component::ParentDir => None,
+        })
+        .collect();
+    (0..parts.len())
+        .map(|start| parts.get(start..).unwrap_or_default().iter().collect::<PathBuf>())
+        .filter(|suffix| !suffix.as_os_str().is_empty())
+        .collect()
+}
+
+fn stripped_entry_candidates<F: PackageFs>(
+    rel: &Path,
+    types_dir: &Path,
+    library: Option<&Library<'_>>,
+    fs: &F,
+) -> Vec<PathBuf> {
+    let library_prefix = library.and_then(|lib| relative_types_prefix(types_dir, lib.root, fs));
+    library_prefix
+        .into_iter()
+        .chain(types_dir_suffixes(types_dir))
+        .filter_map(|prefix| Some(types_dir.join(rel.strip_prefix(prefix).ok()?)))
+        .flat_map(with_ts_fallback)
+        .flatten()
+        .collect()
+}
+
+fn js_equivalent(path: &str) -> Option<String> {
+    [(".d.ts", ".js"), (".d.mts", ".mjs"), (".d.cts", ".cjs")]
+        .into_iter()
+        .find_map(|(from, to)| Some(format!("{}{to}", path.strip_suffix(from)?)))
+}
+
+fn exports_entry_candidates<F: PackageFs>(
+    rel: &Path,
+    types_dir: &Path,
+    library: Option<&Library<'_>>,
+    fs: &F,
+) -> Vec<PathBuf> {
+    let Some(lib) = library else { return Vec::new() };
+    let Some(exports) = lib.package_json.get("exports") else { return Vec::new() };
+    let prefix = relative_types_prefix(types_dir, lib.root, fs);
+    let prefixed = prefix.map(|dir| dir.join(rel));
+    [Some(rel), prefixed.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.to_str())
+        .filter_map(js_equivalent)
+        .filter_map(|js| reverse_export(exports, &format!("./{js}"), BROWSER))
+        .filter_map(|subpath| export_target(exports, &subpath, TYPES))
+        .flat_map(|target| file_candidates(&lib.root.join(target.trim_start_matches("./"))))
+        .collect()
+}
+
+fn fallback_entry<F: PackageFs>(
+    file: &Path,
+    types_dir: &Path,
+    loader: &Loader<'_, '_, F>,
+) -> Option<PathBuf> {
+    let rel = file.strip_prefix(types_dir).ok();
+    let stripped = rel
+        .map(|rel| {
+            stripped_entry_candidates(rel, types_dir, loader.scope.library.as_ref(), loader.fs)
+        })
+        .unwrap_or_default();
+    let mapped = rel
+        .map(|rel| {
+            exports_entry_candidates(rel, types_dir, loader.scope.library.as_ref(), loader.fs)
+        })
+        .unwrap_or_default();
+    ts_fallback(file).into_iter().chain(stripped).chain(mapped).find(|candidate| {
+        loader.fs.is_file(candidate) && loader.fs.real_file(loader.boundary, candidate).is_some()
+    })
+}
 
 struct Loader<'a, 's, F> {
     scope: &'a DeclarationSources<'s>,
@@ -402,11 +513,16 @@ fn bare_candidates(specifier: &str, library: &Library<'_>) -> Vec<PathBuf> {
     if package_json.get("name").and_then(serde_json::Value::as_str) != Some(name) {
         return Vec::new();
     }
+    subpath_candidates(&subpath, library)
+}
+
+fn subpath_candidates(subpath: &str, library: &Library<'_>) -> Vec<PathBuf> {
+    let package_json = library.package_json;
     let exported = package_json
         .get("exports")
-        .map(|exports| export_target(exports, &subpath, TYPES))
+        .map(|exports| export_target(exports, subpath, TYPES))
         // Without `exports`, a subpath is a file of the package.
-        .unwrap_or_else(|| (subpath != ".").then(|| subpath.clone()));
+        .unwrap_or_else(|| (subpath != ".").then(|| subpath.to_owned()));
     let fields = ["types", "typings"]
         .into_iter()
         .filter_map(|key| package_json.get(key)?.as_str())
@@ -417,6 +533,17 @@ fn bare_candidates(specifier: &str, library: &Library<'_>) -> Vec<PathBuf> {
         .chain(fields)
         .flat_map(|target| file_candidates(&library.root.join(target.trim_start_matches("./"))))
         .collect()
+}
+
+fn package_entry_file<F: PackageFs>(
+    library: Option<&Library<'_>>,
+    boundary: &Boundary,
+    fs: &F,
+) -> Option<PathBuf> {
+    let lib = library?;
+    subpath_candidates(".", lib)
+        .into_iter()
+        .find(|candidate| fs.is_file(candidate) && fs.real_file(boundary, candidate).is_some())
 }
 
 /// The `exports` conditions that lead to declarations.
@@ -770,5 +897,83 @@ mod tests {
             namespace: Namespace::Lexical,
         };
         decls.lookup(&chain, &crate::model::TypeLookup::new(decls, entry, &[]))
+    }
+
+    #[test]
+    fn tsdown_dist_root_entries_and_hashed_chunk_reexports_resolve_without_dist_dist() {
+        let mut fs = VirtualPackageFs::new([
+            (
+                "/pkg/package.json",
+                r#"{
+                    "name": "@acme/wc",
+                    "customElements": "./dist/custom-elements.json",
+                    "exports": {
+                        "./components/button": "./dist/components/button.js",
+                        "./components/button/define": "./dist/components/button/define.js",
+                        "./components/badge": {
+                            "types": "./dist/types/badge.d.ts",
+                            "import": "./dist/components/badge.js"
+                        }
+                    }
+                }"#,
+            ),
+            (
+                "/pkg/dist/components/button/define.d.ts",
+                "import { t as TuiButton } from \"../../button.component-BO0WCQeq.js\";\n\
+                 declare global { interface HTMLElementTagNameMap { 'tui-button': TuiButton; } }\n",
+            ),
+            (
+                "/pkg/dist/components/button.d.ts",
+                "import { a as ButtonType, i as ButtonSize, n as ButtonAppearance, r as ButtonColor, t as TuiButton } from \"../button.component-BO0WCQeq.js\";\n\
+                 export { type ButtonAppearance, type ButtonColor, type ButtonSize, type ButtonType, TuiButton };\n",
+            ),
+            (
+                "/pkg/dist/button.component-BO0WCQeq.d.ts",
+                "type ButtonColor = 'brand' | 'dark';\n\
+                 type ButtonAppearance = 'default' | 'outlined';\n\
+                 type ButtonSize = 'l' | 'm';\n\
+                 type ButtonType = 'button' | 'submit';\n\
+                 declare class TuiButton {}\n\
+                 export { ButtonType as a, ButtonSize as i, ButtonAppearance as n, ButtonColor as r, TuiButton as t };\n",
+            ),
+            ("/pkg/dist/types/badge.d.ts", "export type BadgeTone = 'neutral' | 'accent';\n"),
+        ]);
+        let pkg_json = fs.package_json(Path::new("/pkg")).unwrap();
+        let scope = DeclarationSources {
+            library: Some(Library { root: Path::new("/pkg"), package_json: &pkg_json }),
+            pins: None,
+            cache: None,
+        };
+        let manifest: crate::manifest::cem::Manifest = serde_json::from_value(serde_json::json!({
+            "modules": [
+                {"path": "dist/components/button.js"},
+                {"path": "dist/components/button/define.js"},
+                {"path": "dist/components/badge.js"}
+            ]
+        }))
+        .unwrap();
+        let types_dir = Path::new("/pkg/dist");
+        let (decls, diagnostics) = declarations_with_fs(
+            PackageRoots { types: types_dir, manifest: types_dir },
+            declarations::entries(types_dir, &manifest),
+            &scope,
+            &mut fs,
+        );
+        assert_eq!(diagnostics, []);
+        let button_entry = decls.entry("dist/components/button.js");
+        let define_entry = decls.entry("dist/components/button/define.js");
+        let badge_entry = decls.entry("dist/components/badge.js");
+        assert_eq!(button_entry, Path::new("/pkg/dist/components/button.d.ts"));
+        assert_eq!(define_entry, Path::new("/pkg/dist/components/button/define.d.ts"));
+        assert_eq!(badge_entry, Path::new("/pkg/dist/types/badge.d.ts"));
+        assert_eq!(
+            decls.declaration_file(&define_entry, "TuiButton").as_deref(),
+            Some(Path::new("/pkg/dist/button.component-BO0WCQeq.d.ts"))
+        );
+        assert!(lookup_in_entry(&decls, &button_entry, "ButtonColor").is_some());
+        assert!(lookup_in_entry(&decls, &button_entry, "ButtonAppearance").is_some());
+        assert!(lookup_in_entry(&decls, &button_entry, "ButtonSize").is_some());
+        assert!(lookup_in_entry(&decls, &button_entry, "ButtonType").is_some());
+        assert!(lookup_in_entry(&decls, &badge_entry, "BadgeTone").is_some());
     }
 }

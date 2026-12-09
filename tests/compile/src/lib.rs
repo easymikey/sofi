@@ -41,6 +41,16 @@ pub mod for_maud {
 
         include!(concat!(env!("OUT_DIR"), "/readme/maud.rs"));
     }
+
+    /// Generated files must work with `include!()` even when another item
+    /// precedes them, and private generated items must not emit `dead_code`.
+    #[deny(dead_code)]
+    pub mod include_after_item {
+        /// A preceding item to prove `include!()` needs no inner crate/module attributes.
+        pub type PrecedingItem = super::button::SlButton;
+
+        include!(concat!(env!("OUT_DIR"), "/for_maud/shoelace.rs"));
+    }
 }
 
 /// The leptos port.

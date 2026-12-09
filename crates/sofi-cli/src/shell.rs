@@ -23,7 +23,7 @@ use sofi_core::{
     },
     exchange::{InCache, Registry},
     fetch::{self, RegistryError},
-    file::{Cause, Error as FileError, File},
+    file::{Cause, CopyPair, CopyStatus, Error as FileError, File},
     integrity::{Algorithm, Integrity},
     npmrc::interpolate,
     package_json::PackageJson,
@@ -522,17 +522,132 @@ pub(crate) fn read_file(path: &Path) -> Result<File, FileError> {
     }
 }
 
-/// The Unix permission bits of `path`; none on a system without them.
+/// Compares `pair.from` against `pair.to` without loading file bytes into memory.
+pub(crate) fn check_copy(pair: &CopyPair) -> Result<CopyStatus, FileError> {
+    let (from_file, from_meta) = open_regular(&pair.from)?;
+    let source_mode = mode_of_meta(&from_meta);
+    let dest = match open_regular(&pair.to) {
+        Ok(dest) => dest,
+        Err(FileError::Missing { .. }) => return Ok(CopyStatus::Copy { source_mode }),
+        Err(err) => return Err(err),
+    };
+    let (to_file, to_meta) = dest;
+    let expected_mode = source_mode.map(|mode| mode & 0o755);
+    let actual_mode = mode_of_meta(&to_meta);
+    let same_meta = expected_mode.is_none_or(|mode| Some(mode) == actual_mode)
+        && from_meta.len() == to_meta.len();
+    if same_meta && files_equal((from_file, &pair.from), (to_file, &pair.to))? {
+        Ok(CopyStatus::Unchanged)
+    } else {
+        Ok(CopyStatus::Copy { source_mode })
+    }
+}
+
+fn open_regular(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), FileError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => return Err(FileError::Symlink { link: path.to_owned() }),
+        Ok(meta) if meta.is_dir() => {
+            return Err(FileError::Read {
+                path: path.to_owned(),
+                cause: ErrorKind::IsADirectory.into(),
+            });
+        }
+        Ok(meta) if !meta.is_file() => {
+            return Err(FileError::Read {
+                path: path.to_owned(),
+                cause: ErrorKind::InvalidData.into(),
+            });
+        }
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Err(FileError::Missing { path: path.to_owned() });
+        }
+        Err(err) => {
+            return Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&err) });
+        }
+    };
+    let file = std::fs::File::open(path)
+        .map_err(|err| FileError::Read { path: path.to_owned(), cause: Cause::from(&err) })?;
+    Ok((file, meta))
+}
+
+fn files_equal(
+    (mut from_file, from_path): (std::fs::File, &Path),
+    (mut to_file, to_path): (std::fs::File, &Path),
+) -> Result<bool, FileError> {
+    const CHUNK: usize = 16 * 1024;
+    let mut from_buf = [0_u8; CHUNK];
+    let mut to_buf = [0_u8; CHUNK];
+    std::iter::repeat_with(|| {
+        compare_next_chunk(
+            (&mut from_file, from_path),
+            (&mut to_file, to_path),
+            (&mut from_buf, &mut to_buf),
+        )
+    })
+    .find_map(Result::transpose)
+    .transpose()
+    .map(|outcome| outcome.unwrap_or(true))
+}
+
+fn compare_next_chunk(
+    (from_file, from_path): (&mut std::fs::File, &Path),
+    (to_file, to_path): (&mut std::fs::File, &Path),
+    (from_buf, to_buf): (&mut [u8], &mut [u8]),
+) -> Result<Option<bool>, FileError> {
+    let read_len = from_file
+        .read(from_buf)
+        .map_err(|err| FileError::Read { path: from_path.to_owned(), cause: Cause::from(&err) })?;
+    let Some(from_slice) = from_buf.get(..read_len) else {
+        return Ok(Some(false));
+    };
+    compare_chunk(to_file, to_path, from_slice, to_buf)
+}
+
+fn compare_chunk(
+    to_file: &mut std::fs::File,
+    to_path: &Path,
+    from_slice: &[u8],
+    to_buf: &mut [u8],
+) -> Result<Option<bool>, FileError> {
+    if from_slice.is_empty() {
+        let at_eof = to_file.read(to_buf).map(|n| n == 0).map_err(|err| FileError::Read {
+            path: to_path.to_owned(),
+            cause: Cause::from(&err),
+        })?;
+        return Ok(Some(at_eof));
+    }
+    let Some(to_slice) = to_buf.get_mut(..from_slice.len()) else {
+        return Ok(Some(false));
+    };
+    match to_file.read_exact(to_slice) {
+        Ok(()) if from_slice == to_slice => Ok(None),
+        Ok(()) => Ok(Some(false)),
+        Err(err) if err.kind() == ErrorKind::UnexpectedEof => Ok(Some(false)),
+        Err(err) => Err(FileError::Read { path: to_path.to_owned(), cause: Cause::from(&err) }),
+    }
+}
+
+/// The Unix permission bits of `meta`; none on a system without them.
 #[cfg(unix)]
-fn mode_of(path: &Path) -> Option<u32> {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "matches Option<u32> return type shared with non-Unix platforms"
+)]
+fn mode_of_meta(meta: &std::fs::Metadata) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path).ok().map(|meta| meta.permissions().mode() & 0o7777)
+    Some(meta.permissions().mode() & 0o7777)
+}
+
+/// The Unix permission bits of `meta`; none on a system without them.
+#[cfg(not(unix))]
+const fn mode_of_meta(_: &std::fs::Metadata) -> Option<u32> {
+    None
 }
 
 /// The Unix permission bits of `path`; none on a system without them.
-#[cfg(not(unix))]
-const fn mode_of(_: &Path) -> Option<u32> {
-    None
+fn mode_of(path: &Path) -> Option<u32> {
+    std::fs::metadata(path).ok().and_then(|meta| mode_of_meta(&meta))
 }
 
 /// Gives `path` the permission bits `mode`, where the system has them.
@@ -1539,5 +1654,44 @@ strict-ssl = false"#,
             unpack_error(&package, dir.path(), &error),
             fetch::Error::Download { source: RegistryError::Archive { .. }, .. }
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_copy_distinguishes_unchanged_modified_mode_changes_and_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("src.js");
+        let to = dir.path().join("dst.js");
+        let large: Vec<u8> = (0..40_000_usize).map(|i| u8::try_from(i % 251).unwrap()).collect();
+
+        std::fs::write(&from, &large).unwrap();
+        chmod(&from, 0o777).unwrap();
+        let pair = CopyPair { from: from.clone(), to: to.clone() };
+
+        assert_eq!(check_copy(&pair), Ok(CopyStatus::Copy { source_mode: Some(0o777) }));
+
+        std::fs::write(&to, &large).unwrap();
+        chmod(&to, 0o755).unwrap();
+        assert_eq!(check_copy(&pair), Ok(CopyStatus::Unchanged));
+
+        let mut modified = large.clone();
+        *modified.last_mut().unwrap() ^= 0xff;
+        std::fs::write(&to, &modified).unwrap();
+        assert_eq!(check_copy(&pair), Ok(CopyStatus::Copy { source_mode: Some(0o777) }));
+
+        std::fs::write(&to, &large).unwrap();
+        chmod(&to, 0o644).unwrap();
+        assert_eq!(check_copy(&pair), Ok(CopyStatus::Copy { source_mode: Some(0o777) }));
+
+        std::fs::remove_file(&to).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("outside.js"), &to).unwrap();
+        assert_eq!(check_copy(&pair), Err(FileError::Symlink { link: to.clone() }));
+
+        let symlink_src = dir.path().join("link-src.js");
+        std::os::unix::fs::symlink(&from, &symlink_src).unwrap();
+        assert_eq!(
+            check_copy(&CopyPair { from: symlink_src.clone(), to }),
+            Err(FileError::Symlink { link: symlink_src })
+        );
     }
 }

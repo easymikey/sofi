@@ -109,6 +109,7 @@ fn generate_only(requests: &Requests) -> Option<&sofi_core::exchange::CodegenReq
     match requests.first()? {
         Request::Generate(request) => Some(request),
         Request::Read(_)
+        | Request::CopyCheck(_)
         | Request::List(_)
         | Request::Npmrc(_)
         | Request::Packument { .. }
@@ -413,6 +414,7 @@ fn into_net_request(request: Request) -> Result<NetRequest, Request> {
             Ok(NetRequest::Fetch { package, tarball_change_policy })
         }
         other @ (Request::Read(_)
+        | Request::CopyCheck(_)
         | Request::List(_)
         | Request::Npmrc(_)
         | Request::Cached(_)
@@ -496,6 +498,10 @@ fn fulfil_local(request: Request, env: ShellEnv<'_>, responses: Responses) -> Re
         Request::Read(path) => {
             let file = shell::read_file(&path);
             Responses { read: with(responses.read, path, file), ..responses }
+        }
+        Request::CopyCheck(pair) => {
+            let status = shell::check_copy(&pair);
+            Responses { copy_check: with(responses.copy_check, pair, status), ..responses }
         }
         Request::Npmrc(dir) => {
             let text = shell::npmrc_beside(&dir);
@@ -598,9 +604,14 @@ struct ProjectEdit<'r> {
     order: u8,
 }
 
+enum GeneratedSource {
+    Bytes(Vec<u8>),
+    Copy(PathBuf),
+}
+
 struct GeneratedWrite {
     path: PathBuf,
-    bytes: Vec<u8>,
+    source: GeneratedSource,
     guard_root: Option<PathBuf>,
     mode: Option<u32>,
     role: FileRole,
@@ -675,9 +686,23 @@ fn classify_op(
                 .map(|edit| Some(ClassifiedOp::Project(edit)))
         }
         FileOp::Write { bytes, policy: WritePolicy::Generated { guard_root, mode, role } } => {
-            validate_generated_write(GeneratedWrite { path, bytes, guard_root, mode, role })
-                .map(|opt| opt.map(ClassifiedOp::Write))
+            validate_generated_write(GeneratedWrite {
+                path,
+                source: GeneratedSource::Bytes(bytes),
+                guard_root,
+                mode,
+                role,
+            })
+            .map(|opt| opt.map(ClassifiedOp::Write))
         }
+        FileOp::Copy { from, guard_root, mode } => validate_generated_write(GeneratedWrite {
+            path,
+            source: GeneratedSource::Copy(from),
+            guard_root,
+            mode,
+            role: FileRole::Ordinary,
+        })
+        .map(|opt| opt.map(ClassifiedOp::Write)),
         FileOp::Remove { guard_root } => {
             check_link(&guard_root, &path)?;
             Ok(Some(ClassifiedOp::Remove(GeneratedRemove { path, guard_root })))
@@ -720,10 +745,20 @@ fn validate_generated_write(write: GeneratedWrite) -> Result<Option<GeneratedWri
     if std::fs::metadata(&write.path).is_ok_and(|meta| meta.is_dir()) {
         return Err(write_error(write.path, Cause::from(std::io::ErrorKind::IsADirectory)));
     }
-    // Vendor has already compared both the contents and the requested permissions.
-    let unchanged =
-        write.mode.is_none() && std::fs::read(&write.path).is_ok_and(|held| held == write.bytes);
+    let unchanged = match &write.source {
+        GeneratedSource::Bytes(bytes) => {
+            write.mode.is_none() && std::fs::read(&write.path).is_ok_and(|held| held == *bytes)
+        }
+        GeneratedSource::Copy(from) => check_copy_source(from)?,
+    };
     Ok((!unchanged).then_some(write))
+}
+
+fn check_copy_source(from: &Path) -> Result<bool, file::Error> {
+    if std::fs::symlink_metadata(from).is_ok_and(|meta| meta.is_symlink()) {
+        return Err(file::Error::Symlink { link: from.to_owned() });
+    }
+    Ok(false)
 }
 
 fn stage_generated(write: GeneratedWrite) -> Result<StagedWrite, file::Error> {
@@ -740,20 +775,76 @@ fn stage_generated(write: GeneratedWrite) -> Result<StagedWrite, file::Error> {
         .then(|| std::fs::metadata(&write.path).ok())
         .flatten()
         .map(|meta| meta.permissions());
+    let temp = match write.source {
+        GeneratedSource::Bytes(bytes) => {
+            stage_bytes(parent, &bytes, write.mode, existing_permissions).map_err(failed)?
+        }
+        GeneratedSource::Copy(from) => {
+            stage_copy(parent, &from, write.mode, existing_permissions).map_err(failed)?
+        }
+    };
+    Ok(StagedWrite { temp, path: write.path, role: write.role })
+}
+
+fn stage_bytes(
+    parent: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+    existing: Option<std::fs::Permissions>,
+) -> std::io::Result<tempfile::TempPath> {
+    let temp = tempfile::Builder::new().prefix(".sofi-tmp-").make_in(parent, create_new_file)?;
+    apply_staged_permissions(temp.as_file(), mode, existing)?;
+    temp.as_file().write_all(bytes)?;
+    Ok(temp.into_temp_path())
+}
+
+fn stage_copy(
+    parent: &Path,
+    from: &Path,
+    mode: Option<u32>,
+    existing: Option<std::fs::Permissions>,
+) -> std::io::Result<tempfile::TempPath> {
     let temp = tempfile::Builder::new()
         .prefix(".sofi-tmp-")
-        .make_in(parent, create_new_file)
-        .map_err(failed)?;
-    apply_staged_permissions(temp.as_file(), write.mode, existing_permissions).map_err(failed)?;
-    temp.as_file()
-        .write_all(&write.bytes)
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(failed)?;
-    Ok(StagedWrite { temp: temp.into_temp_path(), path: write.path, role: write.role })
+        .make_in(parent, |tmp_path| std::fs::copy(from, tmp_path).map(drop))?;
+    apply_copied_permissions(temp.path(), mode, existing)?;
+    Ok(temp.into_temp_path())
 }
 
 fn create_new_file(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create_new(path)
+}
+
+#[cfg(unix)]
+fn apply_copied_permissions(
+    path: &Path,
+    mode: Option<u32>,
+    existing: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if let Some(bits) = mode {
+        let current = std::fs::metadata(path)?.permissions().mode() & 0o7777;
+        return (current != bits)
+            .then(|| std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)))
+            .transpose()
+            .map(drop);
+    }
+    if let Some(perms) = existing {
+        return std::fs::set_permissions(path, perms);
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn apply_copied_permissions(
+    path: &Path,
+    _: Option<u32>,
+    existing: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    if let Some(perms) = existing {
+        return std::fs::set_permissions(path, perms);
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -1030,6 +1121,71 @@ mod tests {
                 std::fs::symlink_metadata(&link).unwrap().is_symlink()
             ),
             ("new".to_owned(), true)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copied_vendor_file_is_isolated_clamps_permissions_and_rejects_symlinks() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vendor = dir.path().join("vendor");
+        let src = dir.path().join("cache/kit@1.0.0/run.js");
+        let dst = vendor.join("kit@1.0.0/run.js");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, "export const v = 1;\n").unwrap();
+        shell::chmod(&src, 0o777).unwrap();
+
+        let report = Report {
+            effects: FileChanges::new().with_copy(
+                file::CopyPair { from: src.clone(), to: dst.clone() },
+                Some(vendor.clone()),
+                Some(0o755),
+            ),
+            ..Report::default()
+        };
+        let cli = Cli::try_parse_from(["sofi", "vendor", "vendor"]).unwrap();
+        assert_eq!(
+            carry_out(report, &cli, Format::Text, &Responses::default()),
+            Ok(ExitStatus::Success)
+        );
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "export const v = 1;\n");
+        assert_eq!(std::fs::metadata(&dst).unwrap().permissions().mode() & 0o7777, 0o755);
+
+        // Destination must remain independent from source even under CoW clones.
+        std::fs::write(&dst, "export const v = 2;\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "export const v = 1;\n");
+
+        // Staging a copy through a destination or source symlink is rejected.
+        let link = dir.path().join("link.js");
+        std::os::unix::fs::symlink(&src, &link).unwrap();
+        let symlink_src_report = Report {
+            effects: FileChanges::new().with_copy(
+                file::CopyPair { from: link.clone(), to: dst.clone() },
+                Some(vendor.clone()),
+                Some(0o644),
+            ),
+            ..Report::default()
+        };
+        assert_eq!(
+            carry_out(symlink_src_report, &cli, Format::Text, &Responses::default()),
+            Err(file::Error::Symlink { link })
+        );
+
+        std::fs::remove_file(&dst).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("outside.js"), &dst).unwrap();
+        let symlink_dst_report = Report {
+            effects: FileChanges::new().with_copy(
+                file::CopyPair { from: src, to: dst.clone() },
+                Some(vendor),
+                Some(0o644),
+            ),
+            ..Report::default()
+        };
+        assert_eq!(
+            carry_out(symlink_dst_report, &cli, Format::Text, &Responses::default()),
+            Err(file::Error::Symlink { link: dst })
         );
     }
 }

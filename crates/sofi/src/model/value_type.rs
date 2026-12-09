@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 
 use swc_ecma_ast::{
     Expr, Lit, TsConditionalType, TsEntityName, TsFnOrConstructorType, TsFnParam, TsIndexSignature,
-    TsKeywordTypeKind, TsRestType, TsTupleElement, TsType, TsTypeElement, TsTypeRef,
+    TsKeywordTypeKind, TsLit, TsRestType, TsTupleElement, TsType, TsTypeElement, TsTypeRef,
     TsUnionOrIntersectionType,
 };
 
 use super::{
     Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
-    UnionMember, ValueKind, ValueType,
+    UnionMember, ValueKind, ValueType, eval,
     typescript::{
         Arm, Frame, TypeLookup, arm, flatten_union, reference_arm, render_type, text_of,
         type_arguments, union, union_members, unparen,
@@ -175,10 +175,11 @@ fn lower_present(
         present.iter().map(|item| item.resolved.clone()).collect();
     let arms: Vec<Arm<'_>> = present.iter().map(|item| arm_from_analyzed(item)).collect();
     match (arms.as_slice(), resolved.as_slice()) {
-        (_, [Some((_, resolved_type))])
-            if rest.first().is_some_and(|m| {
-                bound(m, scope).is_some() || matches!(unparen(m), TsType::TsConditionalType(_))
-            }) =>
+        (_, [Some((name, resolved_type))])
+            if name.is_empty()
+                || rest.first().is_some_and(|m| {
+                    bound(m, scope).is_some() || matches!(unparen(m), TsType::TsConditionalType(_))
+                }) =>
         {
             resolved_type.kind.clone()
         }
@@ -229,6 +230,46 @@ fn lower_composite(
         .unwrap_or_else(|| json_or_unknown(rest, source, scope))
 }
 
+fn is_eval_arm(ty: &TsType) -> bool {
+    matches!(
+        ty,
+        TsType::TsTypeQuery(_)
+            | TsType::TsIndexedAccessType(_)
+            | TsType::TsTypeOperator(_)
+            | TsType::TsMappedType(_)
+            | TsType::TsImportType(_)
+            | TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsIntersectionType(_))
+    ) || matches!(ty, TsType::TsLitType(lit) if matches!(lit.lit, TsLit::Tpl(_)))
+}
+
+fn eval_improves(analysis: &TypeAnalysis) -> bool {
+    !analysis.ty.kind.is_unknown()
+        || analysis.is_never
+        || (analysis.lattice.is_only_nullish() && analysis.ty.nullish != Nullish::Neither)
+}
+
+fn analyzed_from_analysis<'a>(
+    member: &'a TsType,
+    arm: Arm<'a>,
+    name: Option<String>,
+    analysis: &TypeAnalysis,
+) -> AnalyzedArm<'a> {
+    let only_empty = analysis.lattice.is_only_nullish() && analysis.ty.nullish != Nullish::Neither;
+    let resolved = (!only_empty
+        && (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither))
+        .then(|| (name.unwrap_or_default(), analysis.ty.clone()));
+    AnalyzedArm {
+        member,
+        arm,
+        resolved,
+        nullish: analysis.ty.nullish,
+        only_empty,
+        is_never: analysis.is_never,
+        is_fn_type: analysis.is_fn_type,
+        lattice: analysis.lattice,
+    }
+}
+
 fn analyze_arm<'a>(
     member: &'a TsType,
     source: &'a str,
@@ -240,6 +281,12 @@ fn analyze_arm<'a>(
     }
     if let TsType::TsTypeRef(reference) = unwrapped {
         return analyze_reference_arm(member, reference, source, scope);
+    }
+    if is_eval_arm(unwrapped)
+        && let Some(evaluated) = eval::evaluate_to_analysis(member, source, scope)
+        && eval_improves(&evaluated)
+    {
+        return analyzed_from_analysis(member, Arm::Other, None, &evaluated);
     }
     let lattice = unnamed_lattice(unwrapped);
     let arm_kind = arm(member, source);
@@ -278,20 +325,15 @@ fn analyzed_from_conditional<'a>(
     scope: Option<&TypeLookup<'_>>,
 ) -> AnalyzedArm<'a> {
     let analysis = analyze_conditional(cond, source, scope);
-    let only_empty = analysis.lattice.is_only_nullish() && analysis.ty.nullish != Nullish::Neither;
-    let resolved = (!only_empty
-        && (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither))
-        .then(|| (String::new(), analysis.ty.clone()));
-    AnalyzedArm {
-        member,
-        arm: Arm::Other,
-        resolved,
-        nullish: analysis.ty.nullish,
-        only_empty,
-        is_never: analysis.is_never,
-        is_fn_type: analysis.is_fn_type,
-        lattice: analysis.lattice,
+    if eval_improves(&analysis) {
+        return analyzed_from_analysis(member, Arm::Other, None, &analysis);
     }
+    if let Some(evaluated) = eval::evaluate_to_analysis(member, source, scope)
+        && eval_improves(&evaluated)
+    {
+        return analyzed_from_analysis(member, Arm::Other, None, &evaluated);
+    }
+    analyzed_from_analysis(member, Arm::Other, None, &analysis)
 }
 
 fn analyze_reference_arm<'a>(
@@ -317,69 +359,144 @@ fn analyze_reference_arm<'a>(
     let name = text_of(&reference.type_name, source);
     let builtin_record = name == "Record" && !scope.is_some_and(|s| s.declares(name));
     if is_host(member, scope) || builtin_record || !matches!(ref_arm, Arm::Reference(_)) {
-        return AnalyzedArm {
-            member,
-            arm: ref_arm,
-            resolved: None,
-            nullish: Nullish::Neither,
-            only_empty: false,
-            is_never: false,
-            is_fn_type: false,
-            lattice: TypeCertainty::CONCRETE,
-        };
+        return concrete_arm(member, ref_arm);
     }
     let Some(scope) = scope else {
-        return AnalyzedArm {
-            member,
-            arm: ref_arm,
-            resolved: None,
-            nullish: Nullish::Neither,
-            only_empty: false,
-            is_never: false,
-            is_fn_type: false,
-            lattice: TypeCertainty::UNRESOLVED,
-        };
+        return analyze_unscoped_ref((member, reference), ref_arm, name, source);
     };
     let arguments: Vec<_> =
         type_arguments(reference).into_iter().map(|arg| scope.argument_ast(arg, source)).collect();
-    match scope.lookup_analysis(name, &arguments) {
-        LookupOutcome::Resolved { name: resolved_name, analysis } => {
-            let only_empty =
-                analysis.lattice.is_only_nullish() && analysis.ty.nullish != Nullish::Neither;
-            let resolved =
-                (!only_empty).then(|| resolved_name.map(|n| (n, analysis.ty.clone()))).flatten();
-            AnalyzedArm {
-                member,
-                arm: ref_arm,
-                resolved,
-                nullish: analysis.ty.nullish,
-                only_empty,
-                is_never: analysis.is_never,
-                is_fn_type: analysis.is_fn_type,
-                lattice: analysis.lattice,
-            }
-        }
-        LookupOutcome::OpaqueOrCutoff => AnalyzedArm {
-            member,
-            arm: ref_arm,
-            resolved: None,
-            nullish: Nullish::Neither,
-            only_empty: false,
-            is_never: false,
-            is_fn_type: false,
-            lattice: TypeCertainty::OPAQUE_OR_ANY,
-        },
-        LookupOutcome::Unresolved => AnalyzedArm {
-            member,
-            arm: ref_arm,
-            resolved: None,
-            nullish: Nullish::Neither,
-            only_empty: false,
-            is_never: false,
-            is_fn_type: false,
-            lattice: TypeCertainty::UNRESOLVED,
-        },
+    analyze_scoped_ref((member, reference, scope), (ref_arm, name), source, &arguments)
+}
+
+fn concrete_arm<'a>(member: &'a TsType, arm: Arm<'a>) -> AnalyzedArm<'a> {
+    AnalyzedArm {
+        member,
+        arm,
+        resolved: None,
+        nullish: Nullish::Neither,
+        only_empty: false,
+        is_never: false,
+        is_fn_type: false,
+        lattice: TypeCertainty::CONCRETE,
     }
+}
+
+fn unresolved_arm<'a>(member: &'a TsType, arm: Arm<'a>) -> AnalyzedArm<'a> {
+    AnalyzedArm {
+        member,
+        arm,
+        resolved: None,
+        nullish: Nullish::Neither,
+        only_empty: false,
+        is_never: false,
+        is_fn_type: false,
+        lattice: TypeCertainty::UNRESOLVED,
+    }
+}
+
+fn analyze_unscoped_ref<'a>(
+    (member, reference): (&'a TsType, &TsTypeRef),
+    ref_arm: Arm<'a>,
+    name: &str,
+    source: &str,
+) -> AnalyzedArm<'a> {
+    if name == "ReferrerPolicy" && type_arguments(reference).is_empty() {
+        return analyzed_from_analysis(
+            member,
+            ref_arm,
+            Some("ReferrerPolicy".to_owned()),
+            &eval::referrer_policy_analysis(),
+        );
+    }
+    if let Some(evaluated) = eval::evaluate_to_analysis(member, source, None)
+        && eval_improves(&evaluated)
+    {
+        return analyzed_from_analysis(member, Arm::Other, None, &evaluated);
+    }
+    unresolved_arm(member, ref_arm)
+}
+
+fn analyze_scoped_ref<'a>(
+    (member, reference, scope): (&'a TsType, &TsTypeRef, &TypeLookup<'_>),
+    (ref_arm, name): (Arm<'a>, &str),
+    source: &str,
+    arguments: &[declarations::Argument],
+) -> AnalyzedArm<'a> {
+    match scope.lookup_analysis(name, arguments) {
+        LookupOutcome::Resolved { name: resolved_name, analysis } => analyze_resolved_ref(
+            (member, reference, scope),
+            (ref_arm, resolved_name, analysis),
+            source,
+        ),
+        LookupOutcome::OpaqueOrCutoff => opaque_or_evaluated_arm(member, ref_arm, source, scope),
+        LookupOutcome::Unresolved => unresolved_or_evaluated_arm(
+            (member, ref_arm, name),
+            source,
+            scope,
+            arguments.is_empty(),
+        ),
+    }
+}
+
+fn opaque_or_evaluated_arm<'a>(
+    member: &'a TsType,
+    ref_arm: Arm<'a>,
+    source: &str,
+    scope: &TypeLookup<'_>,
+) -> AnalyzedArm<'a> {
+    if let Some(evaluated) = eval::evaluate_to_analysis(member, source, Some(scope))
+        && eval_improves(&evaluated)
+    {
+        return analyzed_from_analysis(member, Arm::Other, None, &evaluated);
+    }
+    AnalyzedArm {
+        member,
+        arm: ref_arm,
+        resolved: None,
+        nullish: Nullish::Neither,
+        only_empty: false,
+        is_never: false,
+        is_fn_type: false,
+        lattice: TypeCertainty::OPAQUE_OR_ANY,
+    }
+}
+
+fn unresolved_or_evaluated_arm<'a>(
+    (member, ref_arm, name): (&'a TsType, Arm<'a>, &str),
+    source: &str,
+    scope: &TypeLookup<'_>,
+    no_args: bool,
+) -> AnalyzedArm<'a> {
+    if name == "ReferrerPolicy" && no_args {
+        return analyzed_from_analysis(
+            member,
+            ref_arm,
+            Some("ReferrerPolicy".to_owned()),
+            &eval::referrer_policy_analysis(),
+        );
+    }
+    if let Some(evaluated) = eval::evaluate_to_analysis(member, source, Some(scope))
+        && eval_improves(&evaluated)
+    {
+        return analyzed_from_analysis(member, Arm::Other, None, &evaluated);
+    }
+    unresolved_arm(member, ref_arm)
+}
+
+fn analyze_resolved_ref<'a>(
+    (member, reference, scope): (&'a TsType, &TsTypeRef, &TypeLookup<'_>),
+    (ref_arm, resolved_name, analysis): (Arm<'a>, Option<String>, TypeAnalysis),
+    source: &str,
+) -> AnalyzedArm<'a> {
+    if !eval_improves(&analysis)
+        && reference.type_params.is_some()
+        && let Some(evaluated) = eval::evaluate_to_analysis(member, source, Some(scope))
+        && eval_improves(&evaluated)
+    {
+        return analyzed_from_analysis(member, Arm::Other, resolved_name, &evaluated);
+    }
+    analyzed_from_analysis(member, ref_arm, resolved_name, &analysis)
 }
 
 fn unnamed_lattice(ty: &TsType) -> TypeCertainty {
@@ -667,7 +784,7 @@ fn merge_unknown_branches(
 ) -> TypeAnalysis {
     let true_branch = analyze_ast_value(&cond.true_type, source, scope);
     let false_branch = analyze_ast_value(&cond.false_type, source, scope);
-    let lattice = true_branch.lattice.join(false_branch.lattice);
+    let lattice = join_branch_lattices(&true_branch, &false_branch);
     if true_branch.ty == false_branch.ty {
         return TypeAnalysis {
             ty: true_branch.ty,
@@ -684,6 +801,16 @@ fn merge_unknown_branches(
         lattice,
         is_fn_type: false,
         is_never: false,
+    }
+}
+
+fn join_branch_lattices(left: &TypeAnalysis, right: &TypeAnalysis) -> TypeCertainty {
+    if right.is_never {
+        left.lattice
+    } else if left.is_never {
+        right.lattice
+    } else {
+        left.lattice.join(right.lattice)
     }
 }
 
@@ -851,15 +978,21 @@ pub(super) fn resolve(
     if let Some(arg) = bound(ty, scope) {
         return Some((arg.text.clone(), arg.ty.clone()));
     }
-    let scope = scope?;
     let TsType::TsTypeRef(reference) = unparen(ty) else { return None };
     let Arm::Reference(name) = reference_arm(reference, source) else { return None };
+    let Some(scope) = scope else {
+        return (name == "ReferrerPolicy" && type_arguments(reference).is_empty())
+            .then(|| ("ReferrerPolicy".to_owned(), eval::referrer_policy_analysis().ty));
+    };
     let arguments: Vec<_> =
         type_arguments(reference).into_iter().map(|arg| scope.argument_ast(arg, source)).collect();
     match scope.lookup_analysis(name, &arguments) {
         LookupOutcome::Resolved { name: Some(resolved_name), analysis } => {
             (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither)
                 .then_some((resolved_name, analysis.ty))
+        }
+        LookupOutcome::Unresolved if name == "ReferrerPolicy" && arguments.is_empty() => {
+            Some(("ReferrerPolicy".to_owned(), eval::referrer_policy_analysis().ty))
         }
         LookupOutcome::Resolved { name: None, .. }
         | LookupOutcome::OpaqueOrCutoff
@@ -947,14 +1080,22 @@ pub(super) fn single_shape(
             | TsKeywordTypeKind::TsNeverKeyword
             | TsKeywordTypeKind::TsIntrinsicKeyword => None,
         },
-        TsType::TsLitType(_) => literal_union(&[ty], source, scope),
+        TsType::TsLitType(lit) => match &lit.lit {
+            TsLit::Tpl(_) => eval::evaluate_to_shape(ty, source, scope),
+            TsLit::Str(_) | TsLit::Number(_) | TsLit::Bool(_) | TsLit::BigInt(_) => {
+                literal_union(&[ty], source, scope)
+            }
+        },
         TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsUnionType(_)) => {
             let union = analyze_ast_value(ty, source, scope).ty;
             (union.nullish == Nullish::Neither).then(|| union.kind.into_shape(None)).flatten()
         }
         TsType::TsConditionalType(cond) => {
             let resolved = analyze_conditional(cond, source, scope).ty;
-            (resolved.nullish == Nullish::Neither).then(|| resolved.kind.into_shape(None)).flatten()
+            (resolved.nullish == Nullish::Neither)
+                .then(|| resolved.kind.into_shape(None))
+                .flatten()
+                .or_else(|| eval::evaluate_to_shape(ty, source, scope))
         }
         TsType::TsArrayType(array) => {
             Some(JsonShape::Array(Box::new(single_shape(&array.elem_type, source, scope)?)))
@@ -962,18 +1103,18 @@ pub(super) fn single_shape(
         TsType::TsTupleType(tuple) => tuple_shape(&tuple.elem_types, source, scope),
         TsType::TsTypeLit(literal) => object(&literal.members, source, scope),
         TsType::TsTypeRef(reference) => reference_shape(ty, reference, source, scope),
-        TsType::TsThisType(_)
-        | TsType::TsTypeQuery(_)
-        | TsType::TsOptionalType(_)
-        | TsType::TsRestType(_)
+        TsType::TsTypeQuery(_)
         | TsType::TsUnionOrIntersectionType(_)
-        | TsType::TsInferType(_)
-        | TsType::TsParenthesizedType(_)
         | TsType::TsTypeOperator(_)
         | TsType::TsIndexedAccessType(_)
         | TsType::TsMappedType(_)
+        | TsType::TsImportType(_) => eval::evaluate_to_shape(ty, source, scope),
+        TsType::TsThisType(_)
+        | TsType::TsOptionalType(_)
+        | TsType::TsRestType(_)
+        | TsType::TsInferType(_)
+        | TsType::TsParenthesizedType(_)
         | TsType::TsTypePredicate(_)
-        | TsType::TsImportType(_)
         | TsType::TsFnOrConstructorType(_) => None,
     }
 }
@@ -1006,11 +1147,12 @@ fn reference_shape(
 
 /// The shape of the alias `ty` resolves to; `None` when it is optional.
 fn alias_shape(ty: &TsType, source: &str, scope: Option<&TypeLookup<'_>>) -> Option<JsonShape> {
-    let (alias, resolved_type) = resolve(ty, source, scope)?;
-    if resolved_type.nullish != Nullish::Neither {
-        return None;
-    }
-    resolved_type.kind.into_shape(Some(alias))
+    let Some((alias, resolved_type)) = resolve(ty, source, scope) else {
+        return eval::evaluate_to_shape(ty, source, scope);
+    };
+    (resolved_type.nullish == Nullish::Neither)
+        .then(|| resolved_type.kind.into_shape(Some(alias)))
+        .flatten()
 }
 
 /// The shape of tuple `elements`, expanding `[...T]` spreads over tuples and trailing arrays.
@@ -1199,7 +1341,10 @@ fn field(member: &TsTypeElement, source: &str, scope: Option<&TypeLookup<'_>>) -
     let ty = &property.type_ann.as_ref()?.type_ann;
     let (types, presence) = present(ty, source);
     let needs_eval = types.iter().any(|arm| {
-        bound(arm, scope).is_some() || matches!(unparen(arm), TsType::TsConditionalType(_))
+        let unwrapped = unparen(arm);
+        bound(arm, scope).is_some()
+            || matches!(unwrapped, TsType::TsConditionalType(_))
+            || is_eval_arm(unwrapped)
     });
     let (shape, nullable_argument) = if needs_eval {
         let field_type = analyze_ast_value(ty, source, scope).ty;
@@ -1564,5 +1709,425 @@ mod tests {
             Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
         let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
         assert_eq!(parse_in(expr, Some(&scope)), expected);
+    }
+
+    fn parse_dts(file: &str, dts: &str, expr: &str) -> ValueType {
+        use std::path::Path;
+
+        use super::super::typescript::{TypeLookup, parse_in};
+        use crate::manifest::declarations::{self, Declarations};
+
+        let defs = declarations::parse(dts, |_| declarations::Resolution::Nowhere(None));
+        let package =
+            Declarations::new(Path::new("").into(), [(file.into(), defs)].into(), None, None);
+        let scope = TypeLookup::new(&package, Path::new(file), &[]);
+        parse_in(expr, Some(&scope))
+    }
+
+    fn str_lit(value: &str) -> UnionMember {
+        UnionMember::StringLiteral { value: value.to_owned(), label: None }
+    }
+
+    fn num_lit(text: &str) -> UnionMember {
+        UnionMember::NumberLiteral { text: text.to_owned(), label: None }
+    }
+
+    fn alias_ty(name: &str, members: Vec<UnionMember>) -> ValueType {
+        ValueType {
+            kind: ValueKind::Alias { name: name.to_owned(), members },
+            nullish: Nullish::Neither,
+        }
+    }
+
+    #[test]
+    fn lowers_typeof_const_arrays_and_keyof_lookups() {
+        let dts = r#"
+            declare const SPINNER_SIZES: readonly ["xl", "l", "m", "s", "xs", "2xs"];
+            type SpinnerSize = (typeof SPINNER_SIZES)[number];
+            const SIZES = ["sm", "md"] as const;
+            type ConstSize = (typeof SIZES)[number];
+
+            type Tokens = {
+                typography: {
+                    fontSize: { xs: string; m: string; l: string };
+                    fontWeight: { 400: number; 500: number; 600: number };
+                };
+            };
+            type FontSizes = keyof Tokens["typography"]["fontSize"];
+            type FontWeights = keyof Tokens["typography"]["fontWeight"];
+        "#;
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "SpinnerSize"),
+            alias_ty(
+                "SpinnerSize",
+                ["xl", "l", "m", "s", "xs", "2xs"].into_iter().map(str_lit).collect()
+            ),
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "ConstSize"),
+            alias_ty("ConstSize", vec![str_lit("sm"), str_lit("md")]),
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "FontSizes"),
+            alias_ty("FontSizes", vec![str_lit("xs"), str_lit("m"), str_lit("l")]),
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "FontWeights"),
+            alias_ty("FontWeights", vec![num_lit("400"), num_lit("500"), num_lit("600")]),
+        );
+    }
+
+    #[test]
+    fn lowers_template_literals_and_open_string_unions() {
+        let dts = r#"
+            type Gap = "s" | "m" | (string & {});
+            type CssVariable = `var(--${string})`;
+            type TagCombo = `${"xs" | "sm"}-${"red" | "blue"}`;
+        "#;
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "Gap"),
+            alias_ty("Gap", vec![str_lit("s"), str_lit("m"), UnionMember::String]),
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "CssVariable"),
+            ValueType { kind: ValueKind::String, nullish: Nullish::Neither },
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "TagCombo"),
+            alias_ty(
+                "TagCombo",
+                vec![str_lit("xs-red"), str_lit("xs-blue"), str_lit("sm-red"), str_lit("sm-blue")],
+            ),
+        );
+    }
+
+    #[test]
+    fn lowers_object_and_string_utility_types() {
+        let dts = r#"
+            interface Base { a: "one"; extra: number }
+            interface Derived extends Base { b: "two" }
+            type Picked = Pick<Derived, "a" | "b">;
+            type Omitted = Omit<Derived, "extra">;
+            type PartialObj = Partial<{ req: string }>;
+            type RequiredObj = Required<{ opt?: boolean }>;
+            type OnlyB = Extract<"a" | "b" | number, string>;
+            type Upper = Uppercase<"left" | "right">;
+        "#;
+        let expected_obj = |name: &str| ValueType {
+            kind: ValueKind::Json(JsonShape::Object {
+                name: Some(name.to_owned()),
+                fields: vec![
+                    Field {
+                        name: "a".to_owned(),
+                        shape: JsonShape::Union { name: None, members: vec![str_lit("one")] },
+                        presence: Presence::Required,
+                    },
+                    Field {
+                        name: "b".to_owned(),
+                        shape: JsonShape::Union { name: None, members: vec![str_lit("two")] },
+                        presence: Presence::Required,
+                    },
+                ],
+                dropped: Vec::new(),
+            }),
+            nullish: Nullish::Neither,
+        };
+        assert_eq!(parse_dts("a.d.ts", dts, "Picked"), expected_obj("Picked"));
+        assert_eq!(parse_dts("a.d.ts", dts, "Omitted"), expected_obj("Omitted"));
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "PartialObj"),
+            ValueType {
+                kind: ValueKind::Json(JsonShape::Object {
+                    name: Some("PartialObj".to_owned()),
+                    fields: vec![Field {
+                        name: "req".to_owned(),
+                        shape: JsonShape::String,
+                        presence: Presence::Optional,
+                    }],
+                    dropped: Vec::new(),
+                }),
+                nullish: Nullish::Neither,
+            },
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "RequiredObj"),
+            ValueType {
+                kind: ValueKind::Json(JsonShape::Object {
+                    name: Some("RequiredObj".to_owned()),
+                    fields: vec![Field {
+                        name: "opt".to_owned(),
+                        shape: JsonShape::Boolean,
+                        presence: Presence::Required,
+                    }],
+                    dropped: Vec::new(),
+                }),
+                nullish: Nullish::Neither,
+            },
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "OnlyB"),
+            alias_ty("OnlyB", vec![str_lit("a"), str_lit("b")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "Upper"),
+            alias_ty("Upper", vec![str_lit("LEFT"), str_lit("RIGHT")])
+        );
+    }
+
+    #[test]
+    fn lowers_intrinsic_and_shadowed_referrer_policy() {
+        let ref_members = match super::eval::referrer_policy_analysis().ty.kind {
+            ValueKind::Union(members) => Some(members),
+            ValueKind::String
+            | ValueKind::Number
+            | ValueKind::Boolean
+            | ValueKind::Alias { .. }
+            | ValueKind::Json(_)
+            | ValueKind::JsOnly(_)
+            | ValueKind::Unknown(_) => None,
+        }
+        .unwrap();
+        assert_eq!(
+            parse_dts("a.d.ts", "", "ReferrerPolicy"),
+            alias_ty("ReferrerPolicy", ref_members)
+        );
+        assert_eq!(
+            parse_dts("b.d.ts", "type ReferrerPolicy = 'strict';", "ReferrerPolicy"),
+            alias_ty("ReferrerPolicy", vec![str_lit("strict")]),
+        );
+    }
+
+    const TOCHKA_TOKENS_DTS: &str = r#"
+        type Primitive = string | boolean | number | null | undefined;
+        type CssVariable = `var(--${string})`;
+        type MapLeafNodes<Obj, LeafType> = {
+            [Prop in keyof Obj]: Obj[Prop] extends Primitive
+                ? LeafType
+                : Obj[Prop] extends Record<string | number, any>
+                    ? MapLeafNodes<Obj[Prop], LeafType>
+                    : never;
+        };
+        declare const themeContract: {
+            primitive: {
+                brand: { 100: null; 200: null };
+                neutral: { 50: null };
+            };
+            marketing: { hero: null };
+            border: { subtle: null };
+        };
+        type ThemeTokens<Value = CssVariable> = MapLeafNodes<typeof themeContract, Value>;
+        type Leaves<T> = T extends object
+            ? {
+                [K in keyof T]: `${Exclude<K, symbol>}${Leaves<T[K]> extends never ? "" : `.${Leaves<T[K]>}`}`;
+            }[keyof T]
+            : never;
+        type Paths<T> = T extends object
+            ? { [K in keyof T]: `${Exclude<K, symbol>}${"" | `.${Paths<T[K]>}`}` }[keyof T]
+            : never;
+        type DeepPickPath<T, P extends string> = P extends `${infer Head}.${infer Tail}`
+            ? Head extends keyof T
+                ? { [K in Head]: DeepPickPath<T[K], Tail> }
+                : never
+            : P extends keyof T
+                ? { [K in P]: T[K] }
+                : never;
+        type DeepPickMapped<T, K> = {
+            [P in keyof T as P extends K ? P : K extends `${Exclude<P, symbol>}.${string}` ? P : never]:
+                P extends K
+                    ? T[P]
+                    : DeepPickMapped<T[P], K extends `${Exclude<P, symbol>}.${infer Rest}` ? Rest : never>
+        };
+        type Colors = Leaves<ThemeTokens>;
+        type PickColorsPath<T extends Paths<ThemeTokens>> = Leaves<DeepPickPath<ThemeTokens, T>>;
+        type PickColorsMapped<T extends Paths<ThemeTokens>> = Leaves<DeepPickMapped<ThemeTokens, T>>;
+        type TopPaths = Paths<ThemeTokens>;
+    "#;
+
+    #[test]
+    fn lowers_tochka_token_leaves_and_top_paths() {
+        assert_eq!(
+            parse_dts("tokens.d.ts", TOCHKA_TOKENS_DTS, "Colors"),
+            alias_ty(
+                "Colors",
+                vec![
+                    str_lit("primitive.brand.100"),
+                    str_lit("primitive.brand.200"),
+                    str_lit("primitive.neutral.50"),
+                    str_lit("marketing.hero"),
+                    str_lit("border.subtle"),
+                ],
+            ),
+        );
+        assert_eq!(
+            parse_dts("tokens.d.ts", TOCHKA_TOKENS_DTS, "TopPaths"),
+            alias_ty(
+                "TopPaths",
+                vec![
+                    str_lit("primitive"),
+                    str_lit("primitive.brand"),
+                    str_lit("primitive.brand.100"),
+                    str_lit("primitive.brand.200"),
+                    str_lit("primitive.neutral"),
+                    str_lit("primitive.neutral.50"),
+                    str_lit("marketing"),
+                    str_lit("marketing.hero"),
+                    str_lit("border"),
+                    str_lit("border.subtle"),
+                ],
+            ),
+        );
+    }
+
+    #[test]
+    fn lowers_tochka_deep_pick_variants() {
+        assert_eq!(
+            parse_dts(
+                "tokens.d.ts",
+                TOCHKA_TOKENS_DTS,
+                "PickColorsPath<'primitive.brand' | 'marketing'>"
+            ),
+            alias_ty(
+                "PickColorsPathPrimitiveBrandMarketing",
+                vec![
+                    str_lit("primitive.brand.100"),
+                    str_lit("primitive.brand.200"),
+                    str_lit("marketing.hero")
+                ],
+            ),
+        );
+        assert_eq!(
+            parse_dts(
+                "tokens.d.ts",
+                TOCHKA_TOKENS_DTS,
+                "PickColorsMapped<'primitive' | 'marketing'>"
+            ),
+            alias_ty(
+                "PickColorsMappedPrimitiveMarketing",
+                vec![
+                    str_lit("primitive.brand.100"),
+                    str_lit("primitive.brand.200"),
+                    str_lit("primitive.neutral.50"),
+                    str_lit("marketing.hero"),
+                ],
+            ),
+        );
+        assert_eq!(
+            parse_dts(
+                "tokens.d.ts",
+                TOCHKA_TOKENS_DTS,
+                "PickColorsMapped<'primitive.neutral' | 'marketing'>"
+            ),
+            alias_ty(
+                "PickColorsMappedPrimitiveNeutralMarketing",
+                vec![str_lit("primitive.neutral.50"), str_lit("marketing.hero")],
+            ),
+        );
+    }
+
+    #[test]
+    fn eval_keys_distinguish_generic_object_instantiations_and_long_unions() {
+        let dts = r#"
+            type Boxed<T> = { value: T };
+            type Both = Boxed<"a"> | Boxed<"b">;
+            type BothValues = Both["value"];
+            type ReadVal<B> = B extends { value: string } ? B["value"] : never;
+            type ReadBoth = ReadVal<Boxed<"a">> | ReadVal<Boxed<"b">>;
+            type LookupSig<R> = R[string];
+            type Sigs = LookupSig<Record<string, "x">> | LookupSig<Record<string, "y">>;
+            type Twenty =
+                | "v01" | "v02" | "v03" | "v04" | "v05" | "v06" | "v07" | "v08"
+                | "v09" | "v10" | "v11" | "v12" | "v13" | "v14" | "v15" | "v16"
+                | "v17" | "v18" | "v19" | "v20";
+            type TailMember<U> = Extract<U, "v17" | "v20">;
+            type TailA = TailMember<Twenty | "extra-a">;
+            type TailB = TailMember<Twenty | "extra-b">;
+            type Has<U, K> = K extends U ? "yes" : "no";
+            type CheckExtraB = Has<Twenty | "extra-a", "extra-b">;
+        "#;
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "BothValues"),
+            alias_ty("BothValues", vec![str_lit("a"), str_lit("b")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "ReadBoth"),
+            alias_ty("ReadBoth", vec![str_lit("a"), str_lit("b")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "Sigs"),
+            alias_ty("Sigs", vec![str_lit("x"), str_lit("y")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "TailA"),
+            alias_ty("TailA", vec![str_lit("v17"), str_lit("v20")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "TailB"),
+            alias_ty("TailB", vec![str_lit("v17"), str_lit("v20")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "CheckExtraB"),
+            alias_ty("CheckExtraB", vec![str_lit("no")])
+        );
+    }
+
+    #[test]
+    fn handles_index_signatures_mixed_literals_and_open_mapped_records() {
+        let dts = r#"
+            type Mixed = { a: "one"; [key: string]: string | number };
+            type MixedProp = Mixed["a"];
+            type MixedKeys = keyof Mixed;
+            type NumIndexedWithNamed = { a: "only"; [key: number]: boolean };
+            type NamedFromNumIndexed = NumIndexedWithNamed["a"];
+            type RecLookup = Record<string, number>[string];
+            type NumRecLookup = Record<number, boolean>[number];
+            type MappedFromRec = { [K in keyof Record<string, number>]: boolean };
+            type KeyofPartialRec = keyof Partial<Record<string, number>>;
+            type KeyofOmitRec = keyof Omit<Record<string, number>, "a">;
+        "#;
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "MixedProp"),
+            alias_ty("MixedProp", vec![str_lit("one")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "Mixed"),
+            ValueType { kind: ValueKind::Unknown("Mixed".to_owned()), nullish: Nullish::Neither }
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "MixedKeys"),
+            alias_ty("MixedKeys", vec![UnionMember::String, UnionMember::Number])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "NamedFromNumIndexed"),
+            alias_ty("NamedFromNumIndexed", vec![str_lit("only")])
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "RecLookup"),
+            ValueType { kind: ValueKind::Number, nullish: Nullish::Neither }
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "NumRecLookup"),
+            ValueType { kind: ValueKind::Boolean, nullish: Nullish::Neither }
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "MappedFromRec"),
+            ValueType {
+                kind: ValueKind::Json(JsonShape::Map(Box::new(JsonShape::Boolean))),
+                nullish: Nullish::Neither,
+            }
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "KeyofPartialRec"),
+            ValueType {
+                kind: ValueKind::Unknown("KeyofPartialRec".to_owned()),
+                nullish: Nullish::Neither
+            }
+        );
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "KeyofOmitRec"),
+            ValueType {
+                kind: ValueKind::Unknown("KeyofOmitRec".to_owned()),
+                nullish: Nullish::Neither
+            }
+        );
     }
 }

@@ -7,25 +7,30 @@ expression: "crate::support::code(&crate::support::fixture::<Leptos>(name))"
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Html {
     Text(String),
     Raw(String),
 }
+#[allow(dead_code)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
+#[allow(dead_code)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
+#[allow(dead_code)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
+#[allow(dead_code)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -36,8 +41,11 @@ impl core::fmt::Display for Html {
 }
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
+#[allow(dead_code)]
 pub trait Renders: core::fmt::Display {}
+#[allow(dead_code)]
 impl Renders for XDetails {}
+#[allow(dead_code)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
@@ -45,15 +53,25 @@ impl<T: Renders> From<T> for Html {
 }
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
+#[allow(dead_code)]
 impl<T: Into<Html>> FromIterator<T> for Html {
     fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
-        parts
-            .into_iter()
-            .map(Into::<Self>::into)
-            .reduce(|head, part| Self::Raw(format!("{head}{part}")))
-            .unwrap_or_default()
+        let mut iter = parts.into_iter().map(Into::<Self>::into);
+        let Some(first) = iter.next() else {
+            return Self::default();
+        };
+        let Some(second) = iter.next() else {
+            return first;
+        };
+        let mut out = String::new();
+        let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{first}{second}"));
+        for part in iter {
+            let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{part}"));
+        }
+        Self::Raw(out)
     }
 }
+#[allow(dead_code)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
@@ -61,6 +79,7 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
 }
 /// An event the element fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct Event {
     pub name: &'static str,
     /// The TS type text from the manifest, empty when absent.
@@ -69,10 +88,12 @@ pub struct Event {
     pub description: &'static str,
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub struct XDetailsNestedDetailItem {
     pub id: String,
     pub size: Option<f64>,
 }
+#[allow(dead_code)]
 impl XDetailsNestedDetailItem {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -105,11 +126,13 @@ impl XDetailsNestedDetailItem {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub struct XDetailsNestedDetail {
     pub item: XDetailsNestedDetailItem,
     pub tags: Vec<String>,
     pub done: Option<bool>,
 }
+#[allow(dead_code)]
 impl XDetailsNestedDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -155,6 +178,7 @@ impl XDetailsNestedDetail {
         })
     }
 }
+#[allow(dead_code)]
 impl XDetailsNestedDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -166,12 +190,14 @@ impl XDetailsNestedDetail {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(dead_code)]
 pub enum XDetailsModeDetailMode {
     On,
     Off,
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(dead_code)]
 impl XDetailsModeDetailMode {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -183,6 +209,26 @@ impl XDetailsModeDetailMode {
         }
     }
 }
+#[allow(dead_code)]
+impl core::fmt::Display for XDetailsModeDetailMode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+#[allow(dead_code)]
+impl core::str::FromStr for XDetailsModeDetailMode {
+    type Err = core::convert::Infallible;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(
+            match value {
+                "on" => Self::On,
+                "off" => Self::Off,
+                other => Self::Other(other.to_owned()),
+            },
+        )
+    }
+}
+#[allow(dead_code)]
 impl XDetailsModeDetailMode {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -201,12 +247,14 @@ impl XDetailsModeDetailMode {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(dead_code)]
 pub enum XDetailsModeDetailLevel {
     V1,
     V2_5,
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(dead_code)]
 impl XDetailsModeDetailLevel {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -218,6 +266,26 @@ impl XDetailsModeDetailLevel {
         }
     }
 }
+#[allow(dead_code)]
+impl core::fmt::Display for XDetailsModeDetailLevel {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+#[allow(dead_code)]
+impl core::str::FromStr for XDetailsModeDetailLevel {
+    type Err = core::convert::Infallible;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(
+            match value {
+                "1" => Self::V1,
+                "2.5" => Self::V2_5,
+                other => Self::Other(other.to_owned()),
+            },
+        )
+    }
+}
+#[allow(dead_code)]
 impl XDetailsModeDetailLevel {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -235,10 +303,12 @@ impl XDetailsModeDetailLevel {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub struct XDetailsModeDetail {
     pub mode: XDetailsModeDetailMode,
     pub level: XDetailsModeDetailLevel,
 }
+#[allow(dead_code)]
 impl XDetailsModeDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -266,6 +336,7 @@ impl XDetailsModeDetail {
         })
     }
 }
+#[allow(dead_code)]
 impl XDetailsModeDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -276,9 +347,11 @@ impl XDetailsModeDetail {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub struct XDetailsRecordDetail {
     pub counts: std::collections::BTreeMap<String, f64>,
 }
+#[allow(dead_code)]
 impl XDetailsRecordDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -309,6 +382,7 @@ impl XDetailsRecordDetail {
         })
     }
 }
+#[allow(dead_code)]
 impl XDetailsRecordDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -322,6 +396,7 @@ impl XDetailsRecordDetail {
 ///
 /// `let detail = x_details_x_text_detail_from_event(&event);`
 #[must_use]
+#[allow(dead_code)]
 pub fn x_details_x_text_detail_from_event(
     event: &web_sys::CustomEvent,
 ) -> Option<String> {
@@ -332,6 +407,7 @@ pub fn x_details_x_text_detail_from_event(
 ///
 /// `let detail = x_details_x_number_detail_from_event(&event);`
 #[must_use]
+#[allow(dead_code)]
 pub fn x_details_x_number_detail_from_event(
     event: &web_sys::CustomEvent,
 ) -> Option<f64> {
@@ -339,9 +415,11 @@ pub fn x_details_x_number_detail_from_event(
     value.as_f64()
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub struct XDetailsListDetail {
     pub id: String,
 }
+#[allow(dead_code)]
 impl XDetailsListDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -365,6 +443,7 @@ impl XDetailsListDetail {
 ///
 /// `let detail = x_details_x_list_detail_from_event(&event);`
 #[must_use]
+#[allow(dead_code)]
 pub fn x_details_x_list_detail_from_event(
     event: &web_sys::CustomEvent,
 ) -> Option<Vec<XDetailsListDetail>> {
@@ -381,6 +460,7 @@ pub fn x_details_x_list_detail_from_event(
 ///
 /// `let detail = x_details_x_pair_detail_from_event(&event);`
 #[must_use]
+#[allow(dead_code)]
 pub fn x_details_x_pair_detail_from_event(
     event: &web_sys::CustomEvent,
 ) -> Option<(String, Option<f64>)> {
@@ -406,6 +486,7 @@ pub fn x_details_x_pair_detail_from_event(
         )
     })
 }
+#[allow(dead_code)]
 impl XDetailsPickDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -427,10 +508,12 @@ impl XDetailsPickDetail {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub enum XDetailsPickDetail {
     One(String),
     Many(Vec<String>),
 }
+#[allow(dead_code)]
 impl XDetailsPickDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -441,21 +524,24 @@ impl XDetailsPickDetail {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub enum XDetailsChoiceDetail {
     A,
     B,
     Number(f64),
 }
 /// Writes the raw attribute value; HTML output escapes it.
+#[allow(dead_code)]
 impl core::fmt::Display for XDetailsChoiceDetail {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::A => f.write_str("a"),
             Self::B => f.write_str("b"),
-            Self::Number(value) => f.write_str(&js_number(*value)),
+            Self::Number(value) => write_js_number(f, *value),
         }
     }
 }
+#[allow(dead_code)]
 impl XDetailsChoiceDetail {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -472,6 +558,7 @@ impl XDetailsChoiceDetail {
         None
     }
 }
+#[allow(dead_code)]
 impl XDetailsChoiceDetail {
     /// Reads the `detail` of `event`; `None` when it has another shape.
     ///
@@ -482,9 +569,11 @@ impl XDetailsChoiceDetail {
     }
 }
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub struct XDetailsMapDetailValue {
     pub on: bool,
 }
+#[allow(dead_code)]
 impl XDetailsMapDetailValue {
     /// Reads a JS value; `None` when it has another shape.
     #[must_use]
@@ -508,6 +597,7 @@ impl XDetailsMapDetailValue {
 ///
 /// `let detail = x_details_x_map_detail_from_event(&event);`
 #[must_use]
+#[allow(dead_code)]
 pub fn x_details_x_map_detail_from_event(
     event: &web_sys::CustomEvent,
 ) -> Option<std::collections::BTreeMap<String, XDetailsMapDetailValue>> {
@@ -534,6 +624,7 @@ pub fn x_details_x_map_detail_from_event(
 /// - `x-choice`
 /// - `x-map`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[allow(dead_code)]
 pub struct XDetails {
     pub label: Option<String>,
     pub children: Html,
@@ -554,12 +645,16 @@ pub struct XDetails {
     /// The global `inert` attribute.
     pub inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub aria: Option<Box<Vec<(String, String)>>>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub data: Option<Box<Vec<(String, String)>>>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub extra: Option<Box<Vec<(String, String)>>>,
 }
+#[allow(dead_code)]
 impl core::fmt::Display for XDetails {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-details")?;
@@ -585,9 +680,15 @@ impl core::fmt::Display for XDetails {
         if self.inert {
             f.write_str(" inert")?;
         }
-        write_pairs(f, " aria-", &self.aria)?;
-        write_pairs(f, " data-", &self.data)?;
-        write_pairs(f, " ", &self.extra)?;
+        if let Some(pairs) = &self.aria {
+            write_pairs(f, " aria-", pairs)?;
+        }
+        if let Some(pairs) = &self.data {
+            write_pairs(f, " data-", pairs)?;
+        }
+        if let Some(pairs) = &self.extra {
+            write_pairs(f, " ", pairs)?;
+        }
         f.write_str(">")?;
         {
             let value = &self.children;
@@ -596,6 +697,7 @@ impl core::fmt::Display for XDetails {
         f.write_str("</x-details>")
     }
 }
+#[allow(dead_code)]
 impl XDetails {
     /// Events the element fires, own and inherited.
     pub const EVENTS: &[Event] = &[
@@ -653,6 +755,7 @@ impl XDetails {
 }
 /// Events of [`XDetails`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum XDetailsEvent {
     /// Detail: [`XDetailsNestedDetail`].
     XNested,
@@ -675,6 +778,7 @@ pub enum XDetailsEvent {
     /// Detail: [`std::collections::BTreeMap<String,XDetailsMapDetailValue>`].
     XMap,
 }
+#[allow(dead_code)]
 impl XDetailsEvent {
     /// The event name as dispatched.
     #[must_use]
@@ -693,18 +797,27 @@ impl XDetailsEvent {
         }
     }
 }
+#[allow(dead_code)]
+impl ::core::fmt::Display for XDetailsEvent {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 ///A handle to a mounted `<x-details>` element.
 ///
 /// # Examples
 ///
 ///`let handle = XDetailsRef::from(element);`
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct XDetailsRef(web_sys::Element);
+#[allow(dead_code)]
 impl ::std::convert::From<web_sys::Element> for XDetailsRef {
     fn from(element: web_sys::Element) -> Self {
         Self(element)
     }
 }
+#[allow(dead_code)]
 impl ::std::convert::AsRef<web_sys::Element> for XDetailsRef {
     fn as_ref(&self) -> &web_sys::Element {
         &self.0
@@ -712,8 +825,13 @@ impl ::std::convert::AsRef<web_sys::Element> for XDetailsRef {
 }
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
+#[allow(dead_code)]
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+/// The `<script type="importmap">` tag of [`IMPORT_MAP`].
+#[allow(dead_code)]
+pub const IMPORT_MAP_TAG: &str = "<script type=\"importmap\">{\"imports\":{}}</script>";
 /// Leptos components wrapping the elements, for client-side rendering.
+#[allow(dead_code)]
 pub mod components {
     fn mounted_ref<R: From<web_sys::Element> + 'static>(
         callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
@@ -870,6 +988,7 @@ pub mod components {
     }
 }
 /// Writes ` name="value"` for each set value, the value escaped.
+#[allow(dead_code)]
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
     attributes: &[(&str, Option<&str>)],
@@ -887,6 +1006,7 @@ fn write_texts(
 }
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
+#[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
         && !name
@@ -895,6 +1015,7 @@ fn is_name(name: &str) -> bool {
 }
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
+#[allow(dead_code)]
 fn write_pairs(
     f: &mut core::fmt::Formatter<'_>,
     start: &str,
@@ -909,31 +1030,64 @@ fn write_pairs(
     }
     Ok(())
 }
-fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
-    for c in value.chars() {
-        match c {
-            '&' => f.write_str("&amp;")?,
-            '"' => f.write_str("&quot;")?,
-            '<' => f.write_str("&lt;")?,
-            '>' => f.write_str("&gt;")?,
-            '\'' => f.write_str("&#39;")?,
-            c => core::fmt::Write::write_char(f, c)?,
+#[allow(dead_code)]
+fn write_escaped<W: core::fmt::Write + ?Sized>(
+    f: &mut W,
+    value: &str,
+) -> core::fmt::Result {
+    let mut last = 0;
+    for (idx, byte) in value.bytes().enumerate() {
+        let escaped = match byte {
+            b'&' => "&amp;",
+            b'"' => "&quot;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'\'' => "&#39;",
+            _ => continue,
+        };
+        f.write_str(value.get(last..idx).unwrap_or_default())?;
+        f.write_str(escaped)?;
+        last = idx + 1;
+    }
+    f.write_str(value.get(last..).unwrap_or_default())
+}
+#[allow(dead_code)]
+fn write_escaped_display(
+    f: &mut core::fmt::Formatter<'_>,
+    value: &dyn core::fmt::Display,
+) -> core::fmt::Result {
+    struct EscapeWriter<'a, 'b>(&'a mut core::fmt::Formatter<'b>);
+    impl core::fmt::Write for EscapeWriter<'_, '_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            write_escaped(self.0, s)
         }
     }
-    Ok(())
+    core::fmt::Write::write_fmt(&mut EscapeWriter(f), format_args!("{value}"))
 }
+#[allow(dead_code)]
 fn js_number(value: f64) -> String {
+    let mut out = String::new();
+    let _ = write_js_number(&mut out, value);
+    out
+}
+#[allow(dead_code)]
+fn write_js_number(f: &mut impl core::fmt::Write, value: f64) -> core::fmt::Result {
     let magnitude = value.abs();
     if value.is_nan() {
-        "NaN".to_owned()
+        f.write_str("NaN")
     } else if value.is_infinite() {
-        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+        f.write_str(if value > 0.0 { "Infinity" } else { "-Infinity" })
     } else if magnitude <= 0.0 {
-        "0".to_owned()
+        f.write_str("0")
     } else if !(1e-6..1e21).contains(&magnitude) {
         let text = format!("{value:e}");
-        if text.contains("e-") { text } else { text.replacen('e', "e+", 1) }
+        match text.split_once('e') {
+            Some((mantissa, exp)) if !exp.starts_with('-') => {
+                write!(f, "{mantissa}e+{exp}")
+            }
+            Some(_) | None => f.write_str(&text),
+        }
     } else {
-        value.to_string()
+        write!(f, "{value}")
     }
 }

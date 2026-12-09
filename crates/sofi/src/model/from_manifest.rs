@@ -171,7 +171,7 @@ fn candidate_element(
         members
             .attributes
             .into_iter()
-            .map(|declared| attribute(tag, index.declarations, declared.at, &declared)),
+            .map(|declared| attribute(tag, index.declarations, &declared)),
     );
     let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependency_tags, bad_dependencies) = parsed_dependencies(tag, declaration);
@@ -179,11 +179,11 @@ fn candidate_element(
         members
             .properties
             .iter()
-            .filter(|(_, member)| match exposure {
+            .filter(|(_, _, member)| match exposure {
                 AttributeReflection::PropertyOnly => member.attribute.is_none(),
                 AttributeReflection::ReflectedAttribute => member.attribute.is_some(),
             })
-            .map(|(at, member)| property(index.declarations, at, member, exposure))
+            .map(|(at, class, member)| property(index.declarations, (at, class), member, exposure))
             .collect()
     };
     let element = Element {
@@ -209,7 +209,7 @@ fn candidate_element(
 /// inheritance walk; the first of each name wins.
 pub(super) struct Members<'m> {
     attributes: Vec<DeclaredAttribute<'m>>,
-    properties: Vec<(&'m str, &'m cem::Member)>,
+    properties: Vec<(&'m str, &'m str, &'m cem::Member)>,
     events: Vec<Event>,
     methods: Vec<Named>,
     slots: Vec<&'m cem::Slot>,
@@ -319,18 +319,19 @@ fn pop_fresh<'m>(
     Some((at, current))
 }
 
-/// The instance fields `node` declares, each with the module path `at`.
+/// The instance fields `node` declares, each with the module path `at` and class name.
 fn instance_fields<'m>(
     at: &'m str,
     node: &'m cem::Declaration,
-) -> impl Iterator<Item = (&'m str, &'m cem::Member)> {
+) -> impl Iterator<Item = (&'m str, &'m str, &'m cem::Member)> {
+    let class = node.name.as_str();
     node.members
         .iter()
         .filter(|member| match member.kind {
             cem::MemberKind::Field => !member.is_static,
             cem::MemberKind::Method | cem::MemberKind::Other(_) => false,
         })
-        .map(move |member| (at, member))
+        .map(move |member| (at, class, member))
 }
 
 /// The attributes `node` declares: its own, then the ones its public
@@ -339,8 +340,10 @@ fn declared_attributes<'m>(
     at: &'m str,
     node: &'m cem::Declaration,
 ) -> impl Iterator<Item = DeclaredAttribute<'m>> {
+    let class = node.name.as_str();
     let own = node.attributes.iter().map(move |own| DeclaredAttribute {
         at,
+        class,
         name: &own.name,
         description: own.description.as_ref(),
         ty: own.ty.as_ref(),
@@ -348,15 +351,20 @@ fn declared_attributes<'m>(
         deprecated: own.deprecated.as_ref(),
     });
     let reflected = instance_fields(at, node)
-        .filter(|(_, member)| is_public(member.privacy))
-        .filter_map(move |(_, member)| reflected_attribute(at, member));
+        .filter(|(_, _, member)| is_public(member.privacy))
+        .filter_map(move |(_, _, member)| reflected_attribute(at, class, member));
     own.chain(reflected)
 }
 
 /// The attribute a field reflects, when it reflects one.
-fn reflected_attribute<'m>(at: &'m str, member: &'m cem::Member) -> Option<DeclaredAttribute<'m>> {
+fn reflected_attribute<'m>(
+    at: &'m str,
+    class: &'m str,
+    member: &'m cem::Member,
+) -> Option<DeclaredAttribute<'m>> {
     Some(DeclaredAttribute {
         at,
+        class,
         name: member.attribute.as_deref()?,
         description: member.description.as_ref(),
         ty: member.ty.as_ref(),
@@ -391,21 +399,24 @@ fn members<'m>(
         lineage
             .iter()
             .flat_map(|&(at, node)| instance_fields(at, node))
-            .filter(|(_, member)| is_public(member.privacy) && !member.name.starts_with('#')),
-        |&(_, member)| member.name.as_str(),
+            .filter(|(_, _, member)| is_public(member.privacy) && !member.name.starts_with('#')),
+        |&(_, _, member)| member.name.as_str(),
     );
     let events = lineage
         .iter()
-        .flat_map(|&(at, node)| node.events.iter().map(move |event| (at, event)))
-        .filter(|(_, event)| !event.name.is_empty());
+        .flat_map(|&(at, node)| {
+            let class = node.name.as_str();
+            node.events.iter().map(move |event| (at, class, event))
+        })
+        .filter(|(_, _, event)| !event.name.is_empty());
     let slots =
         first_by(lineage.iter().flat_map(|(_, node)| &node.slots), |item| cem_slot_key(item));
     Members {
         attributes: first_by(attributes, |declared| declared.name),
         properties,
-        events: first_by(events, |&(_, event)| event.name.as_str())
+        events: first_by(events, |&(_, _, event)| event.name.as_str())
             .into_iter()
-            .map(|(at, declared)| event(index.declarations, at, declared))
+            .map(|(at, class, declared)| event(index.declarations, (at, class), declared))
             .collect(),
         methods: first_by(methods, |member| member.name.as_str())
             .into_iter()
@@ -420,20 +431,22 @@ fn members<'m>(
     }
 }
 
-/// The scope that resolves names in `ty`, declared in manifest module `path`.
+/// The scope that resolves names in `ty`, declared on `class` in manifest module `path`.
 fn type_scope<'p>(
     declarations: Option<&'p declarations::Declarations>,
-    path: &str,
+    (path, class): (&str, &str),
     ty: &'p cem::TypeText,
 ) -> Option<TypeLookup<'p>> {
     declarations.map(|declarations| {
         TypeLookup::new(declarations, &declarations.entry(path), &ty.references)
+            .for_declaration(class)
+            .with_class_params(class)
     })
 }
 
 fn event(
     declarations: Option<&declarations::Declarations>,
-    path: &str,
+    site: (&str, &str),
     event: &cem::Event,
 ) -> Event {
     let text = event.ty.as_ref().map(|ty| ty.text.trim()).unwrap_or_default();
@@ -441,7 +454,7 @@ fn event(
         None => Detail::None,
         Some(_) if text.is_empty() => Detail::None,
         Some(ty) => {
-            detail_shape(declarations, path, ty, text).map(Detail::Mapped).unwrap_or(Detail::JsOnly)
+            detail_shape(declarations, site, ty, text).map(Detail::Mapped).unwrap_or(Detail::JsOnly)
         }
     };
     Event {
@@ -455,11 +468,11 @@ fn event(
 /// The JSON shape of event type `ty`, parsed once without re-parsing `CustomEvent<A>` arguments.
 fn detail_shape(
     declarations: Option<&declarations::Declarations>,
-    path: &str,
+    site: (&str, &str),
     ty: &cem::TypeText,
     text: &str,
 ) -> Option<JsonShape> {
-    let scope = type_scope(declarations, path, ty).map(TypeLookup::in_package);
+    let scope = type_scope(declarations, site, ty).map(TypeLookup::in_package);
     let ast = parse_type_ast(text)?;
     let custom_args: Option<Vec<&TsType>> =
         union_members(&ast.ty).iter().map(|member| custom_event_argument(member)).collect();
@@ -474,7 +487,7 @@ fn detail_shape(
 
 fn property(
     declarations: Option<&declarations::Declarations>,
-    path: &str,
+    site: (&str, &str),
     member: &cem::Member,
     exposure: AttributeReflection,
 ) -> Property {
@@ -483,7 +496,7 @@ fn property(
     let ty = member
         .ty
         .as_ref()
-        .map(|ty| property_type(declarations, path, ty))
+        .map(|ty| property_type(declarations, site, ty))
         .unwrap_or(JsPropertyType::Untyped);
     Property::new(member.name.clone(), text.trim().to_owned(), (exposure, access), ty)
 }
@@ -491,10 +504,10 @@ fn property(
 /// Preserves presence and treats an unmodelled type with a host part as JS-only.
 fn property_type(
     declarations: Option<&declarations::Declarations>,
-    path: &str,
+    site: (&str, &str),
     ty: &cem::TypeText,
 ) -> JsPropertyType {
-    let scope = type_scope(declarations, path, ty);
+    let scope = type_scope(declarations, site, ty);
     let typed = parse_typed_analysis(ty, scope.as_ref());
     if let Some(allowed) = typed.only_nullish {
         let fallback = (!typed.effective.kind.is_unknown()).then(|| Box::new(typed.effective));
@@ -545,6 +558,7 @@ fn unmodelled_property_type(
 /// An attribute as the manifest declares it, on its own or through a field.
 struct DeclaredAttribute<'m> {
     at: &'m str,
+    class: &'m str,
     name: &'m str,
     description: Option<&'m String>,
     ty: Option<&'m cem::TypeText>,
@@ -552,24 +566,24 @@ struct DeclaredAttribute<'m> {
     deprecated: Option<&'m Deprecated>,
 }
 
-/// `path` is the manifest module declaring the attribute; named types are
+/// `declared.at` is the manifest module declaring the attribute; named types are
 /// looked up from its declaration file.
 fn attribute(
     tag: &TagName,
     declarations: Option<&declarations::Declarations>,
-    path: &str,
     declared: &DeclaredAttribute<'_>,
 ) -> Result<Attribute, crate::Diagnostic> {
-    let &DeclaredAttribute { name, description, ty, default, deprecated, .. } = declared;
+    let &DeclaredAttribute { at, class, name, description, ty, default, deprecated } = declared;
     let name = parse_markup_name(tag, name)?;
     let default = default
         .map(str::trim)
         .filter(|text| !matches!(*text, "" | "undefined" | "null"))
         .map(str::to_owned);
     // Untyped: any string, server render needs it.
-    let (ty, dropped) = ty.map(|ty| typed_attribute(declarations, path, ty)).unwrap_or_else(|| {
-        (ValueType { kind: ValueKind::String, nullish: Nullish::Neither }, None)
-    });
+    let (ty, dropped) =
+        ty.map(|ty| typed_attribute(declarations, (at, class), ty)).unwrap_or_else(|| {
+            (ValueType { kind: ValueKind::String, nullish: Nullish::Neither }, None)
+        });
     Ok(Attribute {
         name,
         description: description.cloned(),
@@ -584,10 +598,10 @@ fn attribute(
 /// render drops, computed directly over parsed union arms without string re-parsing.
 fn typed_attribute(
     declarations: Option<&declarations::Declarations>,
-    path: &str,
+    site: (&str, &str),
     ty: &cem::TypeText,
 ) -> (ValueType, Option<String>) {
-    let scope = type_scope(declarations, path, ty);
+    let scope = type_scope(declarations, site, ty);
     let typed = parse_typed_analysis(ty, scope.as_ref());
     let first = typed.effective;
     let rescued = first

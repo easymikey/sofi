@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 pub use sofi_types::reconcile;
 
-use crate::{codegen::Errors, elements, package_name::PackageName};
+use crate::{codegen::Errors, elements, file::CopyPair, package_name::PackageName};
 
 /// Something a run says to the person that is not a failure; the shell draws
 /// it.
@@ -148,6 +148,15 @@ pub enum FileOp {
         /// Validation and publication policy.
         policy: WritePolicy,
     },
+    /// Copy the file at `from` to the path guarded below `guard_root`.
+    Copy {
+        /// Source file path to copy from.
+        from: PathBuf,
+        /// Boundary directory under which symlink components are rejected.
+        guard_root: Option<PathBuf>,
+        /// Unix permission bits applied when staging the file, if specified.
+        mode: Option<u32>,
+    },
     /// Remove a stale generated file below `guard_root`.
     Remove {
         /// Boundary directory under which symlink components are rejected before removal.
@@ -217,7 +226,29 @@ impl FileChanges {
     pub fn written_bytes(&self, path: &Path) -> Option<&[u8]> {
         match self.0.get(path)? {
             FileOp::Write { bytes, .. } => Some(bytes.as_slice()),
-            FileOp::Remove { .. } => None,
+            FileOp::Copy { .. } | FileOp::Remove { .. } => None,
+        }
+    }
+
+    /// The source path to be copied to `path`, if `path` has a [`FileOp::Copy`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::path::Path;
+    /// # use sofi_core::report::FileChanges;
+    /// let changes = FileChanges::new().with_copy(
+    ///     sofi_core::file::CopyPair { from: "cache/a.js".into(), to: "out/a.js".into() },
+    ///     Some("out".into()),
+    ///     Some(0o644),
+    /// );
+    /// assert_eq!(changes.copied_from(Path::new("out/a.js")), Some(Path::new("cache/a.js")));
+    /// ```
+    #[must_use]
+    pub fn copied_from(&self, path: &Path) -> Option<&Path> {
+        match self.0.get(path)? {
+            FileOp::Copy { from, .. } => Some(from.as_path()),
+            FileOp::Write { .. } | FileOp::Remove { .. } => None,
         }
     }
 
@@ -225,7 +256,15 @@ impl FileChanges {
     pub fn written_files(&self) -> impl Iterator<Item = (&Path, &[u8])> {
         self.0.iter().filter_map(|(path, op)| match op {
             FileOp::Write { bytes, .. } => Some((path.as_path(), bytes.as_slice())),
-            FileOp::Remove { .. } => None,
+            FileOp::Copy { .. } | FileOp::Remove { .. } => None,
+        })
+    }
+
+    /// Every planned copy `(destination, source)` in destination path order.
+    pub fn copied_files(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        self.0.iter().filter_map(|(path, op)| match op {
+            FileOp::Copy { from, .. } => Some((path.as_path(), from.as_path())),
+            FileOp::Write { .. } | FileOp::Remove { .. } => None,
         })
     }
 
@@ -233,7 +272,7 @@ impl FileChanges {
     pub fn removed_paths(&self) -> impl Iterator<Item = &Path> {
         self.0.iter().filter_map(|(path, op)| match op {
             FileOp::Remove { .. } => Some(path.as_path()),
-            FileOp::Write { .. } => None,
+            FileOp::Write { .. } | FileOp::Copy { .. } => None,
         })
     }
 
@@ -250,6 +289,23 @@ impl FileChanges {
     #[must_use]
     pub fn with_write(self, path: PathBuf, bytes: Vec<u8>, policy: WritePolicy) -> Self {
         self.with_entry(path, FileOp::Write { bytes, policy })
+    }
+
+    /// Schedules a file copy described by `pair` guarded under `guard_root`
+    /// with optional Unix permission `mode`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::path::Path;
+    /// # use sofi_core::{file::CopyPair, report::FileChanges};
+    /// let pair = CopyPair { from: "cache/a.js".into(), to: "out/a.js".into() };
+    /// let changes = FileChanges::new().with_copy(pair, Some("out".into()), Some(0o644));
+    /// assert_eq!(changes.copied_from(Path::new("out/a.js")), Some(Path::new("cache/a.js")));
+    /// ```
+    #[must_use]
+    pub fn with_copy(self, pair: CopyPair, guard_root: Option<PathBuf>, mode: Option<u32>) -> Self {
+        self.with_entry(pair.to, FileOp::Copy { from: pair.from, guard_root, mode })
     }
 
     /// Schedules a generated write at `path` guarded under `guard_root`.
@@ -389,6 +445,7 @@ impl Report {
 fn preview_line(path: &Path, op: &FileOp, format: Format) -> String {
     let (verb, kind) = match op {
         FileOp::Write { .. } => ("write", "would-write"),
+        FileOp::Copy { .. } => ("copy", "would-copy"),
         FileOp::Remove { .. } => ("remove", "would-remove"),
     };
     match format {
@@ -461,12 +518,13 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case::text(Format::Text, &["would write out/a.rs", "would remove out/b.rs", "done"])]
+    #[case::text(Format::Text, &["would write out/a.rs", "would remove out/b.rs", "would copy out/c.js", "done"])]
     #[case::json(
         Format::Json,
         &[
             r#"{"kind":"would-write","path":"out/a.rs"}"#,
             r#"{"kind":"would-remove","path":"out/b.rs"}"#,
+            r#"{"kind":"would-copy","path":"out/c.js"}"#,
             "done",
         ]
     )]
@@ -476,6 +534,11 @@ mod tests {
     ) {
         let effects = FileChanges::new()
             .with_generated_write("out/a.rs".into(), b"new".to_vec(), Some("out".into()))
+            .with_copy(
+                CopyPair { from: "cache/c.js".into(), to: "out/c.js".into() },
+                Some("out".into()),
+                Some(0o644),
+            )
             .with_generated_remove("out/b.rs".into(), "out".into());
         let report = Report { effects, lines: vec!["done".to_owned()], ..Report::default() };
 
@@ -507,6 +570,15 @@ mod tests {
         FileChanges::new().with_generated_write("out/a.rs".into(), b"a".to_vec(), Some("out".into())),
         FileChanges::new().with_generated_remove("out/a.rs".into(), "out".into()),
         Err(vec![EffectConflict { path: "out/a.rs".into() }])
+    )]
+    #[case::copy_versus_write_conflicts(
+        FileChanges::new().with_copy(
+            CopyPair { from: "cache/a.js".into(), to: "out/a.js".into() },
+            Some("out".into()),
+            Some(0o644),
+        ),
+        FileChanges::new().with_generated_write("out/a.js".into(), b"a".to_vec(), Some("out".into())),
+        Err(vec![EffectConflict { path: "out/a.js".into() }])
     )]
     fn try_merge_checks_conflicts_and_preserves_policies(
         #[case] left: FileChanges,

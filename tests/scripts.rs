@@ -49,14 +49,20 @@ mod tests {
         assert!(source.contains(renderer));
         let helpers = [
             "pub const IMPORT_MAP",
+            "pub const IMPORT_MAP_TAG",
             "pub const MODULE",
             "pub const DEPENDENCIES",
             "pub enum Tag {",
             "fn module_imports(",
             "fn import_map(",
             "fn script_tags(",
+            "fn fouc_css_for(",
+            "fn head_tags(",
+            "fn render_page<",
             "fn import_map_markup(",
             "fn script_tags_markup(",
+            "fn head_markup(",
+            "fn render_page_markup<",
         ];
         assert!(helpers.iter().all(|helper| !source.contains(helper)));
     }
@@ -161,9 +167,97 @@ mod tests {
             dependency: "Not A Tag".to_owned()
         }
     )]
+    #[test]
     fn a_bad_dependency_is_a_diagnostic(#[case] manifest: &str, #[case] expected: Diagnostic) {
         let diagnostics: Vec<Diagnostic> =
             Elements::new(manifest).generate().unwrap().diagnostics().cloned().collect();
         assert_eq!(diagnostics, [expected]);
+    }
+
+    #[test]
+    fn import_map_tag_fouc_css_for_and_head_tags_compose_head_assets() {
+        use scripts_shoelace::{
+            IMPORT_MAP_TAG, Tag, fouc_css_for, head_tags, import_map, script_tags,
+        };
+        assert_eq!(IMPORT_MAP_TAG, import_map());
+        assert_eq!(fouc_css_for(&[]), "");
+        assert_eq!(head_tags(&[]), IMPORT_MAP_TAG);
+
+        let tags = [Tag::SlIcon, Tag::SlDialog, Tag::SlIcon];
+        let expected_css = format!("{}{}", Tag::SlIcon.fouc_css(), Tag::SlDialog.fouc_css());
+        assert_eq!(fouc_css_for(&tags), expected_css);
+        assert_eq!(
+            head_tags(&tags),
+            format!("{IMPORT_MAP_TAG}<style>{expected_css}</style>{}", script_tags(&tags)),
+        );
+    }
+
+    fn render_nested_page() -> (String, (String, String)) {
+        use scripts_shoelace::{SlButton, SlDialog, SlIcon, render_page};
+        let first = SlButton::new().to_string();
+        let inner = render_page(|| SlIcon::new().to_string());
+        let dialog = SlDialog::new().children(SlButton::new()).to_string();
+        (format!("{first}{dialog}"), inner)
+    }
+
+    #[test]
+    fn render_page_collects_rendered_tags_and_isolates_nested_calls() {
+        use scripts_shoelace::{IMPORT_MAP_TAG, Tag, head_tags, render_page};
+        let (empty_out, empty_head) = render_page(|| "plain");
+        assert_eq!(empty_out, "plain");
+        assert_eq!(empty_head, IMPORT_MAP_TAG);
+
+        let ((outer_out, (inner_out, inner_head)), outer_head) = render_page(render_nested_page);
+        assert!(outer_out.contains("<sl-button></sl-button>"));
+        assert!(outer_out.contains("<sl-dialog><sl-button></sl-button></sl-dialog>"));
+        assert_eq!(inner_out, "<sl-icon></sl-icon>");
+        assert_eq!(inner_head, head_tags(&[Tag::SlIcon]));
+        assert_eq!(outer_head, head_tags(&[Tag::SlButton, Tag::SlDialog, Tag::SlIcon]));
+    }
+
+    #[test]
+    fn render_page_tracks_tags_across_multiple_bitset_words() {
+        use scripts_webawesome::{Tag, WaButton, WaZoomableFrame, head_tags, render_page};
+        let (out, head) = render_page(|| format!("{}{}", WaButton::new(), WaZoomableFrame::new()));
+        assert_eq!(out, "<wa-button></wa-button><wa-zoomable-frame></wa-zoomable-frame>");
+        assert_eq!(head, head_tags(&[Tag::WaButton, Tag::WaZoomableFrame]));
+    }
+
+    fn panic_inner_render() -> String {
+        drop(scripts_shoelace::SlDialog::new().to_string());
+        panic!("simulated template panic");
+    }
+
+    fn catch_inner_render() {
+        drop(scripts_shoelace::render_page(panic_inner_render));
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "verify render_page Drop guard restores outer bitset on panic"
+    )]
+    fn render_outer_with_panicking_inner() -> (String, bool) {
+        let first = scripts_shoelace::SlButton::new().to_string();
+        let result = std::panic::catch_unwind(catch_inner_render);
+        (first, result.is_err())
+    }
+
+    #[test]
+    fn render_page_restores_outer_tags_if_inner_render_panics() {
+        use scripts_shoelace::{Tag, head_tags, render_page};
+        let ((outer_out, inner_panicked), outer_head) =
+            render_page(render_outer_with_panicking_inner);
+        assert!(inner_panicked);
+        assert_eq!(outer_out, "<sl-button></sl-button>");
+        assert_eq!(outer_head, head_tags(&[Tag::SlButton, Tag::SlDialog]));
+    }
+
+    #[test]
+    fn features_layout_emits_ungated_tag_helpers_with_allow_dead_code_on_record() {
+        let output = sofi::Codegen::features("elements", Elements::new(SHOELACE)).output().unwrap();
+        let mod_rs = &output.files[std::path::Path::new("elements/mod.rs")];
+        assert!(mod_rs.contains("pub enum Tag"));
+        assert!(mod_rs.contains("pub fn render_page<"));
+        assert!(mod_rs.contains("#[allow(dead_code)]\n    fn record(self)"));
     }
 }

@@ -18,13 +18,13 @@ help: the trait `stage::sealed::Sealed` is not implemented for `ForgedStage`
   = note: `ForgedStage` implements similarly named trait `unicode_width::private::Sealed`, but not `stage::sealed::Sealed`
   = help: the following other types implement trait `stage::sealed::Sealed`:
             Configured
+            CopyChecked<S>
             GeneratorAnswered
             Loaded
             Reported
             sofi_core::plan::stage::Audited
             sofi_core::plan::stage::Cached<S>
             sofi_core::plan::stage::Fetched
-            sofi_core::plan::stage::Listed<S>
           and $N others
   = note: required for `<ForgedStage as Stage>::Settled` to implement `Stage`
 note: required by a bound in `sofi_core::plan::stage::Stage::Settled`
@@ -49,13 +49,13 @@ help: the trait `stage::sealed::Sealed` is not implemented for `ForgedStage`
   = note: `ForgedStage` implements similarly named trait `unicode_width::private::Sealed`, but not `stage::sealed::Sealed`
   = help: the following other types implement trait `stage::sealed::Sealed`:
             Configured
+            CopyChecked<S>
             GeneratorAnswered
             Loaded
             Reported
             sofi_core::plan::stage::Audited
             sofi_core::plan::stage::Cached<S>
             sofi_core::plan::stage::Fetched
-            sofi_core::plan::stage::Listed<S>
           and $N others
 note: required by a bound in `Stage`
  --> src/plan/stage.rs
@@ -66,10 +66,10 @@ note: required by a bound in `Stage`
   = help: the following types implement the trait:
             sofi_core::plan::stage::Read<S>
             sofi_core::plan::stage::Listed<S>
+            sofi_core::plan::stage::CopyChecked<S>
             sofi_core::plan::stage::Cached<S>
             sofi_core::plan::stage::Configured
             sofi_core::plan::stage::Start
             sofi_core::plan::stage::Loaded
             sofi_core::plan::stage::Resolved
-            sofi_core::plan::stage::Audited
           and $N others

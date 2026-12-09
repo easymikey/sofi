@@ -111,7 +111,7 @@ Usage: sofi add [OPTIONS] <SPEC>
   - `maud`: `maud::Render` impls
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
-- `--output <PATH>`: A `.rs` file, or a directory [default: the entry's, else src/\<package name>.rs]
+- `-o, --output <PATH>`: A `.rs` file, or a directory [default: the entry's, else src/\<package name>.rs]
 - `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
 - `--config <PATH>`: The config file to write; created when missing Default: `sofi.toml`.
 - `--format <FORMAT>`: How changed pins are printed: `text`, or `json` for one object per line Default: `text`.

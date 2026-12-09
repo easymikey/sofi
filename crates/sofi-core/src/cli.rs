@@ -625,4 +625,24 @@ mod tests {
         assert_eq!((event_count("-q")?, event_count("-v")?), (0, 3));
         Ok(())
     }
+
+    #[test]
+    fn add_accepts_short_output_flag() -> Fallible {
+        let cli = Cli::try_parse_from([
+            "sofi",
+            "add",
+            "@acme/ui",
+            "--backend",
+            "maud",
+            "-o",
+            "src/ui.rs",
+        ])?;
+        assert!(matches!(
+            cli.command,
+            Subcommand::Add(ref add)
+                if add.backend == Some(crate::codegen::Backend::Maud)
+                    && add.output == Some(std::path::PathBuf::from("src/ui.rs"))
+        ));
+        Ok(())
+    }
 }

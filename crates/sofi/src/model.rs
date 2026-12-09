@@ -82,6 +82,7 @@ impl quote::ToTokens for MarkupName {
         self.0.to_tokens(tokens);
     }
 }
+mod eval;
 mod from_manifest;
 mod specifier;
 mod typescript;

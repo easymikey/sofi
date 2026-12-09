@@ -7,6 +7,7 @@ expression: code(name)
 /// A public JS property without an attribute; server render does
 /// not set it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct Property {
     pub name: &'static str,
     /// The TS type text from the manifest, empty when absent.
@@ -16,25 +17,30 @@ pub struct Property {
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Html {
     Text(String),
     Raw(String),
 }
+#[allow(dead_code)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
+#[allow(dead_code)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
+#[allow(dead_code)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
+#[allow(dead_code)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -45,8 +51,11 @@ impl core::fmt::Display for Html {
 }
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
+#[allow(dead_code)]
 pub trait Renders: core::fmt::Display {}
+#[allow(dead_code)]
 impl Renders for XS {}
+#[allow(dead_code)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
@@ -54,15 +63,25 @@ impl<T: Renders> From<T> for Html {
 }
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
+#[allow(dead_code)]
 impl<T: Into<Html>> FromIterator<T> for Html {
     fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
-        parts
-            .into_iter()
-            .map(Into::<Self>::into)
-            .reduce(|head, part| Self::Raw(format!("{head}{part}")))
-            .unwrap_or_default()
+        let mut iter = parts.into_iter().map(Into::<Self>::into);
+        let Some(first) = iter.next() else {
+            return Self::default();
+        };
+        let Some(second) = iter.next() else {
+            return first;
+        };
+        let mut out = String::new();
+        let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{first}{second}"));
+        for part in iter {
+            let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{part}"));
+        }
+        Self::Raw(out)
     }
 }
+#[allow(dead_code)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
@@ -71,6 +90,7 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
 /// What a named slot holds: a generated element, written with `slot`
 /// on its root tag, or free content inside a `<span>`.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub enum Slotted<C> {
     /// The element's markup, `slot` already on its root tag.
     Element(String),
@@ -79,6 +99,7 @@ pub enum Slotted<C> {
 }
 /// Implemented by the element structs of this file, which a named slot
 /// takes as itself.
+#[allow(dead_code)]
 pub trait Slottable: core::fmt::Display {
     /// Length of the start tag up to the end of its name, `<` included.
     const OPEN: usize;
@@ -106,16 +127,19 @@ pub trait Slottable: core::fmt::Display {
 }
 /// What a named slot setter takes: one generated element, or an array
 /// or a `Vec` of them. Each element carries the slot itself.
+#[allow(dead_code)]
 pub trait IntoSlotted {
     /// The elements in the slot `slot`, in order; `None` when there are
     /// none, which leaves the slot unset.
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>>;
 }
+#[allow(dead_code)]
 impl<E: Slottable> IntoSlotted for E {
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
         Some(self.in_slot(slot))
     }
 }
+#[allow(dead_code)]
 impl<E: Slottable, const N: usize> IntoSlotted for [E; N] {
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
         (N > 0)
@@ -126,6 +150,7 @@ impl<E: Slottable, const N: usize> IntoSlotted for [E; N] {
             })
     }
 }
+#[allow(dead_code)]
 impl<E: Slottable> IntoSlotted for Vec<E> {
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
         (!self.is_empty())
@@ -138,6 +163,7 @@ impl<E: Slottable> IntoSlotted for Vec<E> {
 }
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct Slot {
     pub name: &'static str,
     /// The first line of the description, empty when absent.
@@ -147,6 +173,7 @@ pub struct Slot {
 ///
 /// - `trigger`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[allow(dead_code)]
 pub struct XS {
     /// Holds generated elements, written with `slot="trigger"` on its root tag, or free content inside `<span slot="trigger" style="display:contents">`.
     pub trigger: Option<Slotted<Html>>,
@@ -167,18 +194,23 @@ pub struct XS {
     /// The global `inert` attribute.
     pub inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub aria: Option<Box<Vec<(String, String)>>>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub data: Option<Box<Vec<(String, String)>>>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub extra: Option<Box<Vec<(String, String)>>>,
 }
+#[allow(dead_code)]
 impl Slottable for XS {
     const OPEN: usize = 4usize;
     fn clear_slot(&mut self) {
         self.slot = None;
     }
 }
+#[allow(dead_code)]
 impl core::fmt::Display for XS {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<x-s")?;
@@ -199,9 +231,15 @@ impl core::fmt::Display for XS {
         if self.inert {
             f.write_str(" inert")?;
         }
-        write_pairs(f, " aria-", &self.aria)?;
-        write_pairs(f, " data-", &self.data)?;
-        write_pairs(f, " ", &self.extra)?;
+        if let Some(pairs) = &self.aria {
+            write_pairs(f, " aria-", pairs)?;
+        }
+        if let Some(pairs) = &self.data {
+            write_pairs(f, " data-", pairs)?;
+        }
+        if let Some(pairs) = &self.extra {
+            write_pairs(f, " ", pairs)?;
+        }
         f.write_str(">")?;
         match &self.trigger {
             Some(Slotted::Element(html)) => f.write_str(html)?,
@@ -215,6 +253,7 @@ impl core::fmt::Display for XS {
         f.write_str("</x-s>")
     }
 }
+#[allow(dead_code)]
 impl XS {
     /// JS properties without an attribute.
     pub const PROPERTIES: &[Property] = &[
@@ -225,6 +264,7 @@ impl XS {
         },
     ];
 }
+#[allow(dead_code)]
 impl XS {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -240,17 +280,21 @@ impl XS {
 ///
 ///`let handle = XSRef::from(element);`
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct XSRef(web_sys::Element);
+#[allow(dead_code)]
 impl ::std::convert::From<web_sys::Element> for XSRef {
     fn from(element: web_sys::Element) -> Self {
         Self(element)
     }
 }
+#[allow(dead_code)]
 impl ::std::convert::AsRef<web_sys::Element> for XSRef {
     fn as_ref(&self) -> &web_sys::Element {
         &self.0
     }
 }
+#[allow(dead_code)]
 impl XSRef {
     ///Reads the `trigger` property of the mounted element.
     ///
@@ -278,8 +322,13 @@ impl XSRef {
 }
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
+#[allow(dead_code)]
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+/// The `<script type="importmap">` tag of [`IMPORT_MAP`].
+#[allow(dead_code)]
+pub const IMPORT_MAP_TAG: &str = "<script type=\"importmap\">{\"imports\":{}}</script>";
 /// Dioxus components, one per element, named like the element structs.
+#[allow(dead_code)]
 pub mod components {
     use dioxus::prelude::*;
     /// The element a component mounted and the property values last
@@ -373,6 +422,7 @@ pub mod components {
     }
 }
 /// Writes ` name="value"` for each set value, the value escaped.
+#[allow(dead_code)]
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
     attributes: &[(&str, Option<&str>)],
@@ -390,6 +440,7 @@ fn write_texts(
 }
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
+#[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
         && !name
@@ -398,6 +449,7 @@ fn is_name(name: &str) -> bool {
 }
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
+#[allow(dead_code)]
 fn write_pairs(
     f: &mut core::fmt::Formatter<'_>,
     start: &str,
@@ -412,16 +464,37 @@ fn write_pairs(
     }
     Ok(())
 }
-fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
-    for c in value.chars() {
-        match c {
-            '&' => f.write_str("&amp;")?,
-            '"' => f.write_str("&quot;")?,
-            '<' => f.write_str("&lt;")?,
-            '>' => f.write_str("&gt;")?,
-            '\'' => f.write_str("&#39;")?,
-            c => core::fmt::Write::write_char(f, c)?,
+#[allow(dead_code)]
+fn write_escaped<W: core::fmt::Write + ?Sized>(
+    f: &mut W,
+    value: &str,
+) -> core::fmt::Result {
+    let mut last = 0;
+    for (idx, byte) in value.bytes().enumerate() {
+        let escaped = match byte {
+            b'&' => "&amp;",
+            b'"' => "&quot;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'\'' => "&#39;",
+            _ => continue,
+        };
+        f.write_str(value.get(last..idx).unwrap_or_default())?;
+        f.write_str(escaped)?;
+        last = idx + 1;
+    }
+    f.write_str(value.get(last..).unwrap_or_default())
+}
+#[allow(dead_code)]
+fn write_escaped_display(
+    f: &mut core::fmt::Formatter<'_>,
+    value: &dyn core::fmt::Display,
+) -> core::fmt::Result {
+    struct EscapeWriter<'a, 'b>(&'a mut core::fmt::Formatter<'b>);
+    impl core::fmt::Write for EscapeWriter<'_, '_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            write_escaped(self.0, s)
         }
     }
-    Ok(())
+    core::fmt::Write::write_fmt(&mut EscapeWriter(f), format_args!("{value}"))
 }

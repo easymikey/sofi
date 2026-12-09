@@ -449,6 +449,79 @@ mod tests {
     }
 
     #[test]
+    fn partial_use_in_binary_compiles_without_dead_code_warnings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path();
+
+        let single_file =
+            Elements::new("fixtures/shoelace-2.20.1.json").generate().unwrap().to_string();
+        std::fs::write(out.join("single.rs"), &single_file).unwrap();
+
+        let modules_dir = out.join("split");
+        Codegen::modules("split", Elements::new("fixtures/shoelace-2.20.1.json"))
+            .write_to(out)
+            .unwrap();
+        assert!(modules_dir.join("mod.rs").is_file());
+
+        let features_dir = out.join("features");
+        Codegen::features("features", Elements::new("fixtures/shoelace-2.20.1.json"))
+            .write_to(out)
+            .unwrap();
+        assert!(features_dir.join("mod.rs").is_file());
+
+        let main = out.join("main.rs");
+        std::fs::write(
+            &main,
+            r#"
+            #![deny(dead_code)]
+            mod single {
+                pub const PRECEDING: usize = 1;
+                include!(concat!(env!("OUT_DIR"), "/single.rs"));
+            }
+            mod split;
+            mod features;
+            fn main() {
+                let _ = (
+                    single::PRECEDING,
+                    single::SlButton::new(),
+                    split::SlButton::new(),
+                    features::SlButton::new(),
+                );
+            }
+            "#,
+        )
+        .unwrap();
+
+        let compiled = Command::new("rustc")
+            .args([
+                "--edition",
+                "2024",
+                "--crate-type",
+                "bin",
+                "--cfg",
+                "feature=\"sl-button\"",
+                "--cfg",
+                "feature=\"sl-alert\"",
+                "-D",
+                "dead_code",
+                "-D",
+                "warnings",
+            ])
+            .arg("-o")
+            .arg(out.join("bin"))
+            .arg(&main)
+            .env("OUT_DIR", out)
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8(compiled.stderr)
+                .unwrap_or_else(|error| format!("<not UTF-8: {error}>"))
+        );
+    }
+
+    #[test]
     fn write_to_links_the_modules_with_mod_items() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

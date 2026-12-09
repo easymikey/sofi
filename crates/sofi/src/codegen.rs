@@ -26,7 +26,9 @@ use content::{
     write_escaped,
 };
 use css::{StyleTypes, style};
-use docs::{allow_deprecated, deprecation, element_docs, prose_text, touches_deprecated};
+use docs::{
+    allow_dead_code, allow_deprecated, deprecation, element_docs, prose_text, touches_deprecated,
+};
 pub(crate) use docs::{code_text, docs};
 use element::{
     ElementFields, NamedElement, element, element_codes, event_struct, events, properties,
@@ -244,22 +246,19 @@ pub(crate) fn generate_module(
     let slotted = slot_types(elements, &mut json.taken, backend.setters());
     let (enums, alias_items) = attribute_enums(elements, &structs, json);
     let alias_items: Vec<TokenStream> = alias_items.into_iter().flatten().flatten().collect();
-    let (items, element_fields): (Vec<TokenStream>, Vec<ElementFields>) = elements
-        .iter()
-        .zip(&structs)
-        .zip(&enums)
-        .map(|((item, name), enums)| {
-            let properties = property.as_ref().map(|property| properties(item, name, property));
-            let style = style(item, name, &style_types, &mut json.taken);
-            let (code, element_fields) = element(
-                NamedElement { element: item, name, enums, slotted: slotted.as_ref() },
-                backend,
-                &content,
-                json,
-            );
-            (quote! { #code #properties #style }, element_fields)
-        })
-        .unzip();
+    let tag_variants = tag.as_ref().map(|_| scripts::element_variants(elements));
+    let element_ctx = ElementGenContext {
+        structs: &structs,
+        enums: &enums,
+        property: property.as_ref(),
+        style_types: &style_types,
+        slotted: slotted.as_ref(),
+        tag: tag.as_ref(),
+        tag_variants: tag_variants.as_deref(),
+        backend,
+        content: &content,
+    };
+    let (items, element_fields) = generate_elements(elements, &element_ctx, json);
     let events = all_events(elements, &structs, event.as_ref(), json);
     let property = property.as_ref().map(property_struct);
     let html = html
@@ -301,7 +300,7 @@ pub(crate) fn generate_module(
         #(#helpers)*
     };
     json.bodies.verify(&tokens)?;
-    let file = allow_deprecated(syn::parse2(tokens).map_err(crate::error::emit)?);
+    let file = allow_dead_code(allow_deprecated(syn::parse2(tokens).map_err(crate::error::emit)?));
     Ok((
         ModuleSource {
             file,
@@ -314,6 +313,41 @@ pub(crate) fn generate_module(
         structs,
         diagnostics,
     ))
+}
+
+struct ElementGenContext<'a> {
+    structs: &'a [Ident],
+    enums: &'a [Vec<Option<Ident>>],
+    property: Option<&'a Ident>,
+    style_types: &'a StyleTypes,
+    slotted: Option<&'a SlotTypes>,
+    tag: Option<&'a Ident>,
+    tag_variants: Option<&'a [Ident]>,
+    backend: &'a dyn Erased,
+    content: &'a ElementContent,
+}
+
+fn generate_elements(
+    elements: &[Element],
+    ctx: &ElementGenContext<'_>,
+    json: &mut Json,
+) -> (Vec<TokenStream>, Vec<ElementFields>) {
+    elements
+        .iter()
+        .zip(ctx.structs)
+        .zip(ctx.enums)
+        .enumerate()
+        .map(|(index, ((item, name), enums))| {
+            let element_tag =
+                ctx.tag.zip(ctx.tag_variants.and_then(|variants| variants.get(index)));
+            let named =
+                NamedElement { element: item, name, enums, slotted: ctx.slotted, tag: element_tag };
+            let (code, element_fields) = element(named, ctx.backend, ctx.content, json);
+            let props = ctx.property.map(|p| properties(item, name, p));
+            let style = style(item, name, ctx.style_types, &mut json.taken);
+            (quote! { #code #props #style }, element_fields)
+        })
+        .unzip()
 }
 
 /// Emits backend items and keeps the component module provenance for a feature-gated split.

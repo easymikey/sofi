@@ -38,18 +38,30 @@ mod tests {
     }
 
     #[test]
-    fn re_exports_carry_no_attribute() {
+    fn re_exports_and_modules_silence_unused_warnings() {
         let output = shoelace_output(sofi::maud::Codegen::modules).unwrap();
         let mod_rs = planned_file(&output, "elements/mod.rs").ok_or("no mod.rs").unwrap();
-        assert!(mod_rs.contains("\npub use sl_button::"), "{mod_rs}");
-        assert!(!mod_rs.contains("#[allow("), "{mod_rs}");
+        assert!(mod_rs.contains("#[allow(unused_imports)]\npub use sl_button::"), "{mod_rs}");
+        assert!(mod_rs.contains("#[allow(dead_code)]\npub mod sl_button;"), "{mod_rs}");
+        assert!(!mod_rs.contains("#![allow("), "{mod_rs}");
     }
 
     #[test]
     fn features_gate_modules_and_follow_dependencies() {
         let output = shoelace_output(sofi::maud::Codegen::features).unwrap();
         let mod_rs = planned_file(&output, "elements/mod.rs").ok_or("no mod.rs").unwrap();
-        assert!(mod_rs.contains("#[cfg(feature = \"sl-button\")]\npub mod sl_button;"), "{mod_rs}");
+        assert!(
+            mod_rs.contains(
+                "#[cfg(feature = \"sl-button\")]\n#[allow(dead_code)]\npub mod sl_button;"
+            ),
+            "{mod_rs}"
+        );
+        assert!(
+            mod_rs.contains(
+                "#[cfg(feature = \"sl-button\")]\n#[allow(unused_imports)]\npub use sl_button::"
+            ),
+            "{mod_rs}"
+        );
         assert!(mod_rs.contains("pub enum Tag"), "{mod_rs}");
         assert_eq!(
             output.features.get("sl-dialog").map(Vec::as_slice),

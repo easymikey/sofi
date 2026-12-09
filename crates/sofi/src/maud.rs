@@ -85,7 +85,9 @@ impl backend::Generator for Maud {
         // `maud::Markup` is already escaped.
         Content::Foreign {
             ty: quote! { maud::Markup },
+            param: quote! { impl maud::Render },
             write: quote! { f.write_str(&value.0)?; },
+            convert: |arg| quote! { maud::Render::render(&#arg) },
             equality: Equality::NotComparable,
         }
     }
@@ -97,7 +99,7 @@ impl backend::Generator for Maud {
             tokens: quote! {
                 impl maud::Render for #name {
                     fn render_to(&self, buf: &mut String) {
-                        buf.push_str(&self.to_string());
+                        let _ = core::fmt::Write::write_fmt(buf, format_args!("{self}"));
                     }
                 }
             },
@@ -126,6 +128,19 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
         #[must_use]
         pub fn import_map_markup() -> maud::Markup {
             maud::PreEscaped(import_map())
+        }
+
+        /// [`head_tags`] as maud markup.
+        #[must_use]
+        pub fn head_markup(tags: &[#tag]) -> maud::Markup {
+            maud::PreEscaped(head_tags(tags))
+        }
+
+        /// [`render_page`] with its head tags wrapped as maud markup.
+        #[must_use]
+        pub fn render_page_markup<R>(render: impl FnOnce() -> R) -> (R, maud::Markup) {
+            let (out, head) = render_page(render);
+            (out, maud::PreEscaped(head))
         }
     }
 }
