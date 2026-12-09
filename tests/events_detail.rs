@@ -13,6 +13,7 @@ mod tests {
         let path = dir.path().join("custom-elements.json");
         std::fs::write(&path, manifest).unwrap();
         Elements::new(&path)
+            .meta(true)
             .generate()
             .unwrap()
             .to_string()

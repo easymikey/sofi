@@ -8,7 +8,8 @@ mod tests {
 
     #[test]
     fn generated_code_snapshot() {
-        let fresh = crate::support::fixture_code::<sofi::Html>("properties");
+        let fresh =
+            crate::support::code(&sofi::html::Elements::new("fixtures/properties.json").meta(true));
         insta::assert_snapshot!("properties", fresh);
     }
 
@@ -67,7 +68,8 @@ mod tests {
         }]}]});
         let manifest_path = dir.path().join("custom-elements.json");
         std::fs::write(&manifest_path, manifest.to_string()).unwrap();
-        let generated = sofi::html::Elements::new(&manifest_path).generate().unwrap().to_string();
+        let generated =
+            sofi::html::Elements::new(&manifest_path).meta(true).generate().unwrap().to_string();
         assert!(
             must_contain.iter().all(|needle| generated.contains(needle)),
             "missing fragment from {must_contain:?} in:\n{generated}"

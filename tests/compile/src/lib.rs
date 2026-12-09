@@ -19,7 +19,7 @@ macro_rules! generated {
 /// The dependency-free HTML port.
 pub mod for_html {
     generated!("for_html", files: [
-        bare, button, css, deprecated, escaping, events, json, lion, material_web, names,
+        bare, button, button_serde, css, deprecated, escaping, events, json, lion, material_web, names,
         properties, reserved, scripts_acme, scripts_dialog, scripts_material,
         scripts_shoelace, scripts_webawesome, shoelace, stripped_helpers, webawesome
     ], modules: [
@@ -51,6 +51,12 @@ pub mod for_maud {
 
         include!(concat!(env!("OUT_DIR"), "/for_maud/shoelace.rs"));
     }
+}
+
+/// The askama port.
+#[cfg(feature = "askama")]
+pub mod for_askama {
+    generated!("for_askama", files: [button, shoelace], modules: []);
 }
 
 /// The leptos port.

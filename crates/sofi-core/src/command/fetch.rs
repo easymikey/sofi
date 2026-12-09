@@ -74,6 +74,7 @@ pub(super) struct ProjectPackages {
     libraries: Vec<PathBuf>,
     assets: config::Assets,
     bundles: config::Bundles,
+    vendor: Option<config::VendorConfig>,
     pins: Pins,
     routes: Routes,
 }
@@ -85,9 +86,20 @@ impl ProjectPackages {
             libraries,
             assets: config::Assets::new(),
             bundles: config::Bundles::default(),
+            vendor: None,
             pins,
             routes: Routes::default(),
         }
+    }
+
+    /// The directory of the config file (or manifest).
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Optional `[vendor]` config from `sofi.toml`.
+    pub(super) const fn vendor(&self) -> Option<&config::VendorConfig> {
+        self.vendor.as_ref()
     }
 
     /// The paths the entries list to copy as they are.
@@ -276,10 +288,10 @@ impl Fetch {
         let (command, config, _, _) = read.into_config_parts();
         let (path, text) =
             config.ok_or(file::Error::Missing { path: command.config })?.into_text()?;
-        let config::FetchEntries { libraries, assets, bundles, pins, routes } =
+        let config::FetchEntries { libraries, assets, bundles, vendor, pins, routes } =
             config::fetch_entries(&path, &text)
                 .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Libraries { config: path, entries: libraries, assets, bundles, pins, routes })
+        Ok(Libraries { config: path, entries: libraries, assets, bundles, vendor, pins, routes })
     }
 }
 
@@ -290,6 +302,7 @@ struct Libraries {
     entries: Vec<(PackageName, PathBuf)>,
     assets: config::Assets,
     bundles: config::Bundles,
+    vendor: Option<config::VendorConfig>,
     pins: Pins,
     routes: Routes,
 }
@@ -310,7 +323,8 @@ impl Entry {
 
 /// The package.json of every library read: each names the entry it is under.
 fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
-    let (Libraries { config, entries, assets, bundles, pins, routes }, files) = read.into_parts();
+    let (Libraries { config, entries, assets, bundles, vendor, pins, routes }, files) =
+        read.into_parts();
     let problems: Vec<Entry> = entries
         .iter()
         .zip(files)
@@ -322,7 +336,7 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
     let libraries = entries.into_iter().map(|(_, library)| library).collect();
     problems
         .is_empty()
-        .then_some(ProjectPackages { dir, libraries, assets, bundles, pins, routes })
+        .then_some(ProjectPackages { dir, libraries, assets, bundles, vendor, pins, routes })
         .ok_or(Error::Libraries { problems })
 }
 
@@ -347,14 +361,14 @@ fn check_library(name: &str, bundle: bool, file: File) -> Result<(), Problem> {
 /// The packages to put into the cache, and the package.json they were asked by, if any.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct FetchList {
+pub(super) struct FetchList {
     package_json_path: Option<PathBuf>,
     packages: Vec<Package>,
 }
 
 impl FetchList {
     /// The `.npmrc` read: each package with the registry that serves it.
-    fn from_config(read: Read<ProjectPackages>) -> Self {
+    pub(super) fn from_config(read: Read<ProjectPackages>) -> Self {
         let (pinned, _, registries) = read.into_parts_with_registries();
         let packages = add::packages(pinned.pins(), &registries.with_routes(&pinned.routes));
         Self { package_json_path: None, packages }

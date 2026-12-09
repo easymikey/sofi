@@ -1043,7 +1043,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("kit.rs");
         let default = generated_with(tmp.path(), "--only", &["sl-button"]);
-        assert!(default.contains("pub struct SlButton {"));
+        assert!(default.contains("pub struct SlButton("));
         let shortened = bin()
             .args(["gen", "--manifest"])
             .arg(fixture("shoelace-2.20.1.json"))
@@ -1061,9 +1061,9 @@ mod tests {
             stderr(&shortened)
         );
         let code = std::fs::read_to_string(file).unwrap();
-        assert!(code.contains("pub struct Button {"));
-        assert!(code.contains("pub struct SlOption {"));
-        assert!(code.contains(r#"f.write_str("<sl-button")"#));
+        assert!(code.contains("pub struct Button("));
+        assert!(code.contains("pub struct SlOption("));
+        assert!(code.contains(r#"self.0.write_to(f, "<sl-button", "</sl-button>")"#));
     }
 
     #[test]
@@ -1123,7 +1123,7 @@ mod tests {
         assert!(dir.join("out/mod.rs").is_file());
         let button = std::fs::read_to_string(dir.join("out/button.rs")).unwrap();
         assert!(
-            button.contains("pub struct Button {") && button.contains("acme-button"),
+            button.contains("pub struct Button(") && button.contains("acme-button"),
             "{button}"
         );
         assert!(!dir.join("out/icon.rs").exists());
@@ -1414,11 +1414,11 @@ mod tests {
     )]
     #[case::backend_core(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "core"],
-        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n"
     )]
     #[case::backend_react(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "react"],
-        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n"
     )]
     #[case::print_features_without_the_layout(
         &["gen", "--manifest", "missing.json", "-o", "x.rs", "--print-features"],
@@ -1443,11 +1443,11 @@ mod tests {
     )]
     #[case::unknown_key(
         "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `registry`, `assets`, `bundle`, `output`, `types`, `backend`, `layout`, `loader`, `only`, `except`, `rename`, `strip-prefix`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `registry`, `assets`, `bundle`, `output`, `types`, `backend`, `layout`, `loader`, `only`, `except`, `rename`, `strip-prefix`, `meta`, `serde`, `tokens`, `used`, `import-base`\n\n"
     )]
     #[case::backend_core(
         "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 46\n        |\n      2 | x = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n        |                                              ^^^^^^\n      unknown variant `core`, expected one of `html`, `maud`, `dioxus`, `leptos`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 46\n        |\n      2 | x = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n        |                                              ^^^^^^\n      unknown variant `core`, expected one of `html`, `maud`, `askama`, `dioxus`, `leptos`\n\n"
     )]
     fn a_bad_config_says_what_is_wrong(#[case] text: &str, #[case] expected: &str) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1570,6 +1570,7 @@ mod tests {
 
     #[rstest::rstest]
     #[case::maud_renders("maud", "impl maud::Render for SlButton")]
+    #[case::askama_safe("askama", "impl ::askama::filters::HtmlSafe for SlButton")]
     #[case::dioxus_module("dioxus", "pub mod components")]
     #[case::dioxus_component("dioxus", "pub fn SlButton(")]
     #[case::leptos_module("leptos", "pub mod components")]
@@ -1581,6 +1582,7 @@ mod tests {
 
     #[rstest::rstest]
     #[case::maud("maud")]
+    #[case::askama("askama")]
     #[case::components("pub mod components")]
     fn the_html_backend_adds_nothing_else(#[case] absent: &str) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1677,5 +1679,29 @@ mod tests {
                 path = config.display()
             )
         );
+    }
+
+    #[test]
+    fn meta_serde_and_tokens_flags_generate_expected_items() {
+        let tmp = tempfile::tempdir().unwrap();
+        let css = tmp.path().join("tokens.css");
+        std::fs::write(&css, ":root { --sl-accent: #123456; }\n").unwrap();
+        let out = tmp.path().join("out.rs");
+        let output = bin()
+            .args(["gen", "--manifest"])
+            .arg(fixture("shoelace-2.20.1.json"))
+            .args(["--only", "sl-button", "--meta", "--serde", "--tokens"])
+            .arg(&css)
+            .arg("-o")
+            .arg(&out)
+            .arg("--cache")
+            .arg(fixture("cache"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let code = std::fs::read_to_string(&out).unwrap();
+        assert!(code.contains("pub const PROPERTIES:"), "{code}");
+        assert!(code.contains("impl ::serde::Serialize for SlButtonVariant"), "{code}");
+        assert!(code.contains("pub const SL_ACCENT: &str = \"var(--sl-accent)\";"), "{code}");
     }
 }

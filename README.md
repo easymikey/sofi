@@ -8,7 +8,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/sofi.svg)](https://crates.io/crates/sofi)
 [![docs.rs](https://docs.rs/sofi/badge.svg)](https://docs.rs/sofi)
-[![MSRV 1.88+](https://img.shields.io/badge/MSRV-1.88%2B-blue)](Cargo.toml)
+[![MSRV 1.96+](https://img.shields.io/badge/MSRV-1.96%2B-blue)](Cargo.toml)
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 </div>
@@ -24,7 +24,7 @@ sofi generates typed Rust bindings from a Custom Elements Manifest (`custom-elem
 
 ## Quick start
 
-Install the CLI with Rust 1.100 or later and generate Maud bindings from a manifest:
+Install the CLI with Rust 1.96 or later and generate Maud bindings from a manifest:
 
 ```sh
 cargo install sofi-cli

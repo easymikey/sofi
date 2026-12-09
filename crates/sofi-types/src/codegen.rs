@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use crate::{
     element::{TagName, is_tag_char},
+    import_base::ImportBase,
     package_name::PackageId,
 };
 
@@ -277,6 +278,8 @@ pub enum Backend {
     Html,
     /// `maud::Render` impls.
     Maud,
+    /// `askama::FastWritable` and `askama::filters::HtmlSafe` impls.
+    Askama,
     /// A component per element.
     Dioxus,
     /// A module of leptos components.
@@ -290,6 +293,7 @@ impl Backend {
         match self {
             Self::Html => "html",
             Self::Maud => "maud",
+            Self::Askama => "askama",
             Self::Dioxus => "dioxus",
             Self::Leptos => "leptos",
         }
@@ -631,6 +635,11 @@ fn capitalised(name: &str) -> String {
 ///     except: Vec::new(),
 ///     rename: Vec::new(),
 ///     strip_prefix: None,
+///     meta: false,
+///     serde: false,
+///     tokens: Vec::new(),
+///     used: false,
+///     import_base: None,
 /// };
 /// assert_eq!(settings.backend, Backend::default());
 /// ```
@@ -654,6 +663,16 @@ pub struct CodegenSettings {
     pub rename: Vec<RenameRule>,
     /// Literal tag prefix to omit from generated Rust names.
     pub strip_prefix: Option<String>,
+    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`).
+    pub meta: bool,
+    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
+    pub serde: bool,
+    /// CSS files whose `--*` custom properties become `pub mod tokens` constants.
+    pub tokens: Vec<PathBuf>,
+    /// Filter generated elements to components used in project sources.
+    pub used: bool,
+    /// URL prefix for self-hosted/CDN import map entries.
+    pub import_base: Option<ImportBase>,
 }
 
 pub use crate::error::{Error, Errors, PlacementProblem, Source};

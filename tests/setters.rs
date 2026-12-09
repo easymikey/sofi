@@ -19,7 +19,7 @@ mod tests {
             .children("Save");
         assert_eq!(
             format!("<form>{save}</form>"),
-            r#"<form><sl-button disabled variant="primary" id="save">Save</sl-button></form>"#
+            r#"<form><sl-button variant="primary" disabled id="save">Save</sl-button></form>"#
         );
     }
 
@@ -50,7 +50,7 @@ mod tests {
             .prefix_markup("icon");
         assert_eq!(
             button.to_string(),
-            r#"<sl-button hidden aria-label="Save" aria-busy="true" data-id="7"><span slot="prefix" style="display:contents">icon</span></sl-button>"#
+            r#"<sl-button aria-label="Save" aria-busy="true" data-id="7" hidden><span slot="prefix" style="display:contents">icon</span></sl-button>"#
         );
     }
 
@@ -160,43 +160,49 @@ mod tests {
             r#"{"modules":[{"path":"el.js","declarations":[
             {"name":"XWidget","customElement":true,"tagName":"x-widget","attributes":[
                 {"name":"class","type":{"text":"string"}},
-                {"name":"when","type":{"text":"string"}},
-                {"name":"when-some","type":{"text":"boolean"}},
+                {"name":"map-if","type":{"text":"string"}},
                 {"name":"add-class","type":{"text":"string"}}
             ]}]}]}"#,
         )
         .unwrap();
         let generated = sofi::html::Elements::new(&manifest).generate().unwrap().to_string();
         let normalized = generated.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(normalized.contains("pub fn class(self, class: impl Into<String>) -> Self"));
-        assert!(normalized.contains("pub fn when_2(self, when_2: impl Into<String>) -> Self"));
-        assert!(normalized.contains("pub fn when_some_2(self, when_some_2: bool) -> Self"));
-        assert!(
-            normalized.contains("pub fn add_class_2(self, add_class_2: impl Into<String>) -> Self")
-        );
-        assert!(normalized.contains("__sofi_globals!( XWidget; class : class; text :"));
-        assert!(
-            normalized.contains("pub fn add_class(mut self, class : impl AsRef < str >) -> Self")
-        );
-        assert!(normalized.contains("pub fn when(self, condition : bool"));
-        assert!(normalized.contains("pub fn when_some < T > ("));
+        assert!(normalized.contains("pub fn class(self, class: impl OptStr) -> Self"));
+        assert!(normalized.contains("pub fn map_if_2(self, map_if_2: impl OptStr) -> Self"));
+        assert!(normalized.contains("pub fn add_class_2(self, add_class_2: impl OptStr) -> Self"));
+        assert!(normalized.contains("__sofi_globals!( XWidget; opt_str : OptStr; text :"));
+        assert!(normalized.contains("pub fn add_class(mut self, class : impl $opt_str) -> Self"));
+        assert!(normalized.contains("pub fn map_if(self, condition : bool"));
+        assert!(!normalized.contains("pub fn when("));
+        assert!(!normalized.contains("pub fn when_some"));
     }
 
     #[test]
-    fn when_and_when_some_apply_closures_conditionally() {
+    fn map_if_and_option_setters_apply_conditionally() {
         let base = SlButton::new().id("go");
         let disabled = true;
-        let label = Some("Save");
-        let none: Option<&str> = None;
+        let active = true;
+        let inactive = false;
         let built = base
             .clone()
-            .when(disabled, |b| b.disabled(true))
-            .when(false, |b| b.hidden(true))
-            .when_some(label, SlButton::label)
-            .when_some(none, SlButton::title);
-        assert_eq!(built.to_string(), r#"<sl-button label="Save" disabled id="go"></sl-button>"#);
-        assert_eq!(base.clone().when(false, |b| b.disabled(true)), base);
-        assert_eq!(base.clone().when_some(none, SlButton::label), base);
+            .map_if(disabled, |b| b.disabled(true))
+            .map_if(false, |b| b.hidden(true))
+            .title(Some("Tooltip"))
+            .title(None::<&str>)
+            .variant(Some(SlButtonVariant::Primary))
+            .variant(None)
+            .disabled(None)
+            .tab_index(Some(5))
+            .tab_index(None::<f64>)
+            .tabindex(Some(0))
+            .tabindex(None)
+            .add_class(active.then_some("active"))
+            .add_class(inactive.then_some("skipped"));
+        assert_eq!(
+            built.to_string(),
+            r#"<sl-button id="go" disabled title="Tooltip" variant="primary" tab-index="5" tabindex="0" class="active"></sl-button>"#
+        );
+        assert_eq!(base.clone().map_if(false, |b| b.disabled(true)), base);
     }
 
     #[test]
@@ -212,5 +218,43 @@ mod tests {
             SlButton::new().children(combined).to_string(),
             "<sl-button>café &amp; &lt;tea&gt; &#39;&quot;ok&quot;&#39; <sl-button disabled></sl-button> финал</sl-button>",
         );
+    }
+
+    #[test]
+    fn ssr_slots_and_cased_attributes_exclude_colliding_global_setters() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("custom-elements.json");
+        std::fs::write(
+            &manifest,
+            r#"{"modules":[{"path":"el.js","declarations":[{
+                "name":"XSlot",
+                "customElement":true,
+                "tagName":"x-slot",
+                "attributes":[
+                    {"name":"Title","type":{"text":"string"}},
+                    {"name":"Tabindex","type":{"text":"number"}}
+                ],
+                "slots":[
+                    {"name":"id"},
+                    {"name":"hidden"}
+                ]
+            }]}]}"#,
+        )
+        .unwrap();
+        let generated = sofi::html::Elements::new(&manifest).generate().unwrap().to_string();
+        assert!(syn::parse_str::<syn::File>(&generated).is_ok(), "{generated}");
+        let (_, call) =
+            generated.rsplit_once("__sofi_globals!(").expect("XSlot __sofi_globals! invocation");
+        let (invocation, _) = call.split_once(");").expect("closing __sofi_globals!");
+        let tokens: Vec<&str> = invocation
+            .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+            .filter(|token| !token.is_empty())
+            .collect();
+        assert_eq!(tokens.first().copied(), Some("XSlot"), "{invocation}");
+        assert!(tokens.contains(&"style"), "{invocation}");
+        assert!(!tokens.contains(&"title"), "{invocation}");
+        assert!(!tokens.contains(&"id"), "{invocation}");
+        assert!(!tokens.contains(&"tabindex"), "{invocation}");
+        assert!(!tokens.contains(&"hidden"), "{invocation}");
     }
 }

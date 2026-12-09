@@ -45,6 +45,9 @@ pub struct Init {
     /// Let build.rs regenerate the code.
     #[arg(long, help = "Let build.rs regenerate the code [default: commit the generated file]")]
     pub build_rs: bool,
+    /// Configure `[vendor]` directory in `sofi.toml`
+    #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
+    pub vendor: Option<PathBuf>,
     /// The config file to write; created when missing
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
@@ -77,6 +80,8 @@ enum Use {
 /// What `sofi init` says last: the command that follows.
 const VENDOR: &str =
     "Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.";
+const SYNC_HINT: &str =
+    "Run `sofi sync` to generate code and copy the scripts where the server serves them.";
 
 impl Init {
     /// The use the flags ask for: the committed file unless `--build-rs`.
@@ -211,6 +216,7 @@ impl GenerationSetup {
             format: Format::Text,
             accept_tarball_change: false,
             cache: init.cache,
+            vendor: init.vendor,
             instructions,
         }
     }
@@ -224,17 +230,11 @@ impl GenerationSetup {
             .output
             .clone()
             .unwrap_or_else(|| default_output(&self.origin.name));
-        let library = vec![
-            format!("Run `sofi gen` to write {}.", output.display()),
-            import_map_instruction(self.backend),
-            VENDOR.to_owned(),
-        ];
-        let instructions = InitInstructions {
-            library,
-            script: vec![VENDOR.to_owned()],
-            build_script: None,
-            generation: GenerationMode::CommittedModule,
-        };
+        let instructions = committed_module_instructions(
+            &output,
+            self.backend,
+            self.origin.request.init.vendor.is_some(),
+        );
         self.add(instructions)
     }
 
@@ -291,6 +291,30 @@ impl Paths for GenerationSetup {
     }
 }
 
+/// Instructions for `sofi add` / `sofi init` when generating a committed module.
+fn committed_module_instructions(
+    output: &Path,
+    backend: Backend,
+    has_vendor: bool,
+) -> InitInstructions {
+    let tail = if has_vendor { SYNC_HINT } else { VENDOR };
+    let library = if has_vendor {
+        vec![import_map_instruction(backend), tail.to_owned()]
+    } else {
+        vec![
+            format!("Run `sofi gen` to write {}.", output.display()),
+            import_map_instruction(backend),
+            tail.to_owned(),
+        ]
+    };
+    InitInstructions {
+        library,
+        script: vec![tail.to_owned()],
+        build_script: None,
+        generation: GenerationMode::CommittedModule,
+    }
+}
+
 /// `path` as the lines of `sofi init` show it.
 fn display_path(path: &Path) -> String {
     path.display().to_string().trim_start_matches("./").to_owned()
@@ -300,7 +324,7 @@ fn display_path(path: &Path) -> String {
 fn features(backend: Backend) -> String {
     match backend {
         Backend::Html => String::new(),
-        Backend::Maud | Backend::Dioxus | Backend::Leptos => {
+        Backend::Maud | Backend::Askama | Backend::Dioxus | Backend::Leptos => {
             format!(", features = [\"{}\"]", backend.name())
         }
     }
@@ -321,7 +345,7 @@ fn build_script_instructions(path: &Path, snippet: &str) -> Vec<String> {
 /// The line about the import map of the backend.
 fn import_map_instruction(backend: Backend) -> String {
     let call = match backend {
-        Backend::Maud => "import_map_markup()",
+        Backend::Maud | Backend::Askama => "import_map_markup()",
         Backend::Html | Backend::Dioxus | Backend::Leptos => "import_map()",
     };
     format!("Put `{call}` in the page head, before the module scripts.")
@@ -372,6 +396,7 @@ mod tests {
             output: None,
             registry: None,
             build_rs: false,
+            vendor: None,
             config: "sofi.toml".into(),
             cache: None,
         })

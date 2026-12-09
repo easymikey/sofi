@@ -1,9 +1,12 @@
 //! What `sofi gen` is asked to do: command-line flags and `sofi.toml` entries
 //! become [`Job`]s, and a job becomes a [`Codegen`]. Pure: reading files,
 //! writing and printing are `generate.rs`.
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use sofi::{Backend, Codegen, Elements};
+use sofi::{Backend, Codegen, Elements, used::UsedMentions};
 
 use crate::error::Error;
 
@@ -141,6 +144,8 @@ pub(crate) struct Job {
     settings: CodegenSettings,
     cache: Option<sofi::Cache>,
     pins: Option<sofi::Pins>,
+    used_mentions: Option<Arc<UsedMentions>>,
+    bundle_url: Option<String>,
     output: JobOutput,
 }
 
@@ -189,12 +194,30 @@ impl Job {
                 manifest,
             })
             .collect();
-        Ok(Self { placements, settings: inputs.settings, cache: None, pins: inputs.pins, output })
+        Ok(Self {
+            placements,
+            settings: inputs.settings,
+            cache: None,
+            pins: inputs.pins,
+            used_mentions: None,
+            bundle_url: None,
+            output,
+        })
     }
 
     /// This job reading dependency types from `cache` instead of the default.
     pub(crate) fn cache(self, cache: Option<sofi::Cache>) -> Self {
         Self { cache, ..self }
+    }
+
+    /// Restricts generated elements to components mentioned in `mentions`.
+    pub(crate) fn used_in(self, mentions: Arc<UsedMentions>) -> Self {
+        Self { used_mentions: Some(mentions), ..self }
+    }
+
+    /// Overrides the generated import map so every component specifier maps to `url`.
+    pub(crate) fn bundle_url(self, url: String) -> Self {
+        Self { bundle_url: Some(url), ..self }
     }
 
     /// Where the modules go.
@@ -223,6 +246,7 @@ impl Job {
         match self.settings.backend {
             codegen::Backend::Html => self.place::<sofi::Html>(path, manifest),
             codegen::Backend::Maud => self.place::<sofi::maud::Maud>(path, manifest),
+            codegen::Backend::Askama => self.place::<sofi::askama::Askama>(path, manifest),
             codegen::Backend::Dioxus => self.place::<sofi::dioxus::Dioxus>(path, manifest),
             codegen::Backend::Leptos => self.place::<sofi::leptos::Leptos>(path, manifest),
         }
@@ -246,9 +270,17 @@ impl Job {
         );
         let elements = self.cache.iter().cloned().fold(elements, Elements::cache);
         let elements = settings.strip_prefix.iter().fold(elements, Elements::strip_prefix);
+        let elements = settings.tokens.iter().fold(elements, Elements::tokens_from);
+        let elements = settings.import_base.iter().cloned().fold(elements, Elements::import_base);
         let elements =
             self.pins.iter().fold(elements, |elements, pins| elements.pins(pins.clone()));
-        elements.rename(settings.rename.iter().cloned()).loader(settings.loader)
+        let elements = self.used_mentions.iter().cloned().fold(elements, Elements::used_in);
+        let elements = self.bundle_url.iter().fold(elements, Elements::bundle_url);
+        elements
+            .meta(settings.meta)
+            .serde(settings.serde)
+            .rename(settings.rename.iter().cloned())
+            .loader(settings.loader)
     }
 
     fn place<B: Backend + Default + 'static>(&self, path: PathBuf, manifest: &Path) -> Codegen {
@@ -288,6 +320,11 @@ mod tests {
                 except: Vec::new(),
                 rename: Vec::new(),
                 strip_prefix: None,
+                meta: false,
+                serde: false,
+                tokens: Vec::new(),
+                used: false,
+                import_base: None,
             },
             pins: None,
         }
@@ -306,7 +343,7 @@ mod tests {
             .map(|value| value.get_name().to_owned())
             .collect();
         let names: Vec<&str> = choices.iter().map(|choice| choice.name()).collect();
-        assert_eq!(cli, ["html", "maud", "dioxus", "leptos"]);
+        assert_eq!(cli, ["html", "maud", "askama", "dioxus", "leptos"]);
         assert_eq!(names, cli);
     }
 
@@ -330,7 +367,7 @@ mod tests {
             .map(planned_module)
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(modules.len(), 4, "one distinct module per port");
+        assert_eq!(modules.len(), 5, "one distinct module per port");
         assert!(modules.iter().all(|module| module.contains("SlButton")));
     }
 

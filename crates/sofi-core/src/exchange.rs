@@ -15,6 +15,9 @@ pub use crate::command::generate::{
     RunOptions,
     work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
 };
+pub use crate::command::vendor::{
+    VendorOutcome, VendorPlans, VendorRequest, VendorWrite, VendorWriteSource,
+};
 use crate::{
     advisory::AdvisoryRecord,
     elements,
@@ -200,6 +203,8 @@ pub enum Request {
     Lint(elements::LintRequest),
     /// The code of the jobs of a config file, planned by the generator.
     Generate(Box<CodegenRequest>),
+    /// Vendor or bundle packages via Oxc in the shell.
+    Vendor(Box<VendorRequest>),
 }
 
 /// A deterministic batch of independent [`Request`]s a round stops at together.
@@ -365,6 +370,14 @@ impl_queries! {
         request: |q| Request::Generate(Box::new(q)),
         event: |_| None,
     },
+    VendorRequest => {
+        key: Self,
+        output: Result<VendorOutcome, Vec<String>>,
+        table: vendor,
+        key_ref: |q| q,
+        request: |q| Request::Vendor(Box::new(q)),
+        event: |_| None,
+    },
 }
 
 impl Dir {
@@ -506,6 +519,8 @@ pub struct Responses {
     pub lint: BTreeMap<elements::LintRequest, Result<Vec<elements::FileFinding>, elements::Error>>,
     /// What the generator planned, by the jobs asked.
     pub generate: BTreeMap<CodegenRequest, Result<CodegenResponse, Vec<String>>>,
+    /// What `--used` / `--bundle` vendoring planned.
+    pub vendor: BTreeMap<VendorRequest, Result<VendorOutcome, Vec<String>>>,
     /// Parsed packuments memoized across rounds.
     pub packument_memo: PackumentMemo,
 }

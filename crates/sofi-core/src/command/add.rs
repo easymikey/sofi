@@ -100,6 +100,9 @@ pub struct Add {
     /// The cache to fill; for tests.
     #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
+    /// Optional `[vendor]` directory to write into `sofi.toml` (set by `sofi init --vendor`).
+    #[arg(skip)]
+    pub(crate) vendor: Option<PathBuf>,
     /// What the command that runs this one says and writes once it is done.
     #[arg(skip)]
     pub(crate) instructions: InitInstructions,
@@ -464,6 +467,7 @@ struct AddInputs<L = LibraryRequirements> {
     backend: Option<Backend>,
     output: Option<PathBuf>,
     tarball_change_policy: TarballChangePolicy,
+    vendor: Option<PathBuf>,
     instructions: InitInstructions,
 }
 
@@ -478,6 +482,7 @@ impl AddInputs<PathLibraries> {
             registry,
             config,
             accept_tarball_change,
+            vendor,
             instructions,
             ..
         } = add;
@@ -522,6 +527,7 @@ impl AddInputs<PathLibraries> {
             backend,
             output,
             tarball_change_policy: TarballChangePolicy::from(accept_tarball_change),
+            vendor,
             instructions,
         })
     }
@@ -541,6 +547,7 @@ impl AddInputs<PathLibraries> {
             backend: inputs.backend,
             output: inputs.output,
             tarball_change_policy: inputs.tarball_change_policy,
+            vendor: inputs.vendor,
             instructions: inputs.instructions,
         })
     }
@@ -647,8 +654,18 @@ impl PendingRegistryEdit {
         let (kind, package) = package_kind(&fetched.value().inputs.entry, fetched.outcomes());
         let ResolvedAddition { inputs, pins, source, changes, path_dependency_line, .. } =
             fetched.into_value();
-        let AddInputs { path, doc, config, entry, route, backend, output, instructions, .. } =
-            inputs;
+        let AddInputs {
+            path,
+            doc,
+            config,
+            entry,
+            route,
+            backend,
+            output,
+            vendor,
+            instructions,
+            ..
+        } = inputs;
         let name = entry.key();
         let requested = match instructions.generation {
             GenerationMode::CommittedModule => DependencyKind::Library { backend, output },
@@ -658,11 +675,15 @@ impl PendingRegistryEdit {
             entry_kind(kind, package.as_ref(), doc.output_of(name.as_str()).is_some(), requested)?;
         let script = matches!(kind, DependencyKind::Script).then(|| format!("{name} has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it"));
         let (hints, build_script) = instructions.for_kind(&kind);
-        let text = doc
+        let doc = doc
             .with_dependency(&DependencyEdit { name, source, kind })
             .map_err(config_file_error)?
-            .with_pins(&pins)
-            .text();
+            .with_pins(&pins);
+        let doc = match vendor {
+            Some(dir) => doc.with_vendor_dir(&dir).map_err(config_file_error)?,
+            None => doc,
+        };
+        let text = doc.text();
         Ok(Self {
             route,
             npmrc: config.dir().join(".npmrc"),
@@ -897,6 +918,7 @@ mod tests {
             format: Format::Text,
             accept_tarball_change: false,
             cache: None,
+            vendor: None,
             instructions: InitInstructions::default(),
         })
     }

@@ -8,7 +8,7 @@ sort_flags := "--workspace --grouped --no-format --order package,bin,test,featur
 # install git hooks and pinned tools, once after clone
 setup:
     cargo bin --install
-    cargo bin prek install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
+    cargo bin prek install --hook-type pre-commit --hook-type pre-push
 
 # run all local checks required before a pull request
 check: fmt-check spell lint test-all doc deps

@@ -201,13 +201,13 @@ pub(crate) fn closest<'a, T: AsRef<str> + ?Sized + 'a>(
 
 /// An element start in markup.
 #[derive(Debug)]
-struct StartTag {
-    name: String,
-    line: usize,
+pub(crate) struct StartTag {
+    pub(crate) name: String,
+    pub(crate) line: usize,
     /// The tag of the enclosing element.
-    parent: Option<String>,
+    pub(crate) parent: Option<String>,
     /// Name and literal value; `None` for a bare or computed value.
-    attributes: Vec<Attribute>,
+    pub(crate) attributes: Vec<Attribute>,
 }
 
 /// HTML elements that have no end tag.
@@ -343,7 +343,7 @@ fn fold_steps<'s, T, A>(
     }))
 }
 
-fn html_tags(source: &str) -> Vec<StartTag> {
+pub(crate) fn html_tags(source: &str) -> Vec<StartTag> {
     std::iter::successors(Some((None, Cursor::new(source), Vec::new())), |(_, cursor, open)| {
         html_tag(*cursor, open)
     })
@@ -452,7 +452,7 @@ fn html_value(cursor: Cursor<'_>) -> (String, Cursor<'_>) {
     }
 }
 
-fn maud_tags(source: &str) -> Vec<StartTag> {
+pub(crate) fn maud_tags(source: &str) -> Vec<StartTag> {
     std::iter::successors(Some((Vec::new(), Cursor::new(source))), |(_, cursor)| maud_html(*cursor))
         .flat_map(|(tags, _)| tags)
         .collect()

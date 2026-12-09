@@ -103,7 +103,7 @@ pub enum Error {
         path: PathBuf,
         /// What the TOML reader says.
         #[source]
-        source: Box<toml::de::Error>,
+        source: Box<toml_edit::de::Error>,
     },
     /// The config is in a `sofi.toml` and in a `Cargo.toml`.
     #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]

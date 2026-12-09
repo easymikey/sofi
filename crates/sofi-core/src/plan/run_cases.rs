@@ -377,7 +377,8 @@ fn fulfil_from_pool(
         | Request::Cached(_)
         | Request::CompareManifests(_)
         | Request::Lint(_)
-        | Request::Generate(_) => acc,
+        | Request::Generate(_)
+        | Request::Vendor(_) => acc,
     })
 }
 

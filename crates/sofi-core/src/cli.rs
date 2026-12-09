@@ -19,6 +19,7 @@ pub use crate::command::{
     prune::Prune,
     registry::{RegistryAdd, RegistryCommand, RegistryDefault, RegistrySet},
     remove::Remove,
+    sync::Sync,
     update::Update,
     vendor::Vendor,
     why::Why,
@@ -339,6 +340,20 @@ Exit status: 0 no advisory, 1 advisory, 2 error."
 Exit status: 0 done, also when every pin is needed; 2 error."
     )]
     Prune(Prune),
+    /// `sofi sync`.
+    #[command(
+        display_order = 10,
+        about = "Fetch packages, scan used components, vendor or bundle JS, and generate Rust bindings",
+        long_about = "Fetch packages, scan used components, vendor or bundle JS, and generate Rust bindings\n\n\
+            Runs the full project workflow configured in sofi.toml: fetches pinned packages into the cache, scans project sources when --used or [vendor] used = true is set, copies or bundles reachable ESM files into [vendor].dir when [vendor] is configured, and generates Rust bindings (rewriting IMPORT_MAP to the bundle URL when bundled). With --check, writes nothing and exits 1 if any vendored output or generated Rust file differs.",
+        after_help = "Examples:
+  $ sofi sync
+  $ sofi sync --used --bundle
+  $ sofi sync --check
+
+Exit status: 0 clean, 1 drift under --check, 2 error."
+    )]
+    Sync(Sync),
     /// `sofi completions`.
     #[command(
         display_order = 14,
@@ -487,6 +502,7 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
             generate.uses_config_jobs().then(|| run(*generate, responses, verbosity))
         }
         Subcommand::Vendor(vendor) => Some(run(vendor, responses, verbosity)),
+        Subcommand::Sync(sync) => Some(run(sync, responses, verbosity)),
         Subcommand::Completions(_) | Subcommand::Man(_) => None,
     }
 }

@@ -57,7 +57,7 @@ use crate::{
     elements::{LintRequest, ManifestComparisons},
     error,
     event::{Event, Verbosity},
-    exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses},
+    exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses, VendorPlans},
     fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError},
     file::{self, CopyPairs, Dirs, File, Paths},
     npmrc::Registries,
@@ -69,7 +69,7 @@ use crate::{
 };
 use answer::{
     Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed, Read,
-    Resolved,
+    Resolved, Vendored,
 };
 
 use stage::{BeforeGenerator, Settled, Stage, Unaudited, Unfetched, Unresolved, Unstarted};
@@ -460,6 +460,15 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(compare_all)
     }
 
+    /// Effect: asks the shell to vendor or bundle packages when configured.
+    pub fn vendor(self) -> Plan<'w, Vendored<T>, S>
+    where
+        S: Settled,
+        T: VendorPlans,
+    {
+        self.step(vendor_all)
+    }
+
     /// Effect: asks the generator what the jobs the value names would write.
     /// This uses the plan's generator step.
     pub fn generate(self) -> Plan<'w, Generated<T>, stage::GeneratorAnswered>
@@ -713,6 +722,12 @@ fn compare_all<T: ManifestComparisons>(
 fn generate_all<T: Generations>(shell: &mut Shell<'_>, value: T) -> Result<Generated<T>, Stop> {
     let response = shell.query(value.request())?;
     Ok(Generated { value, response })
+}
+
+/// Runs an optional vendor/bundle request in the shell without changing the stage.
+fn vendor_all<T: VendorPlans>(shell: &mut Shell<'_>, value: T) -> Result<Vendored<T>, Stop> {
+    let response = value.vendor_request().map(|req| shell.query(req)).transpose()?;
+    Ok(Vendored { value, response })
 }
 
 /// The mistakes of the sources of `check`; a manifest that cannot be

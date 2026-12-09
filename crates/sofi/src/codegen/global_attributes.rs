@@ -4,7 +4,7 @@ use super::{
     Element, Helper, Ident, Names, Setters, TokenStream, field_ident, quote, touches_deprecated,
 };
 
-/// HTML global attributes, in output order after the element's own ones.
+/// HTML global attributes for client backends, in output order after the element's own ones.
 pub(super) const GLOBALS: [(&str, Global); 11] = [
     ("id", Global::Text),
     ("class", Global::Text),
@@ -19,9 +19,36 @@ pub(super) const GLOBALS: [(&str, Global); 11] = [
     ("extra", Global::Pairs("")),
 ];
 
+/// HTML global attributes for SSR `ElementBuf` backends.
+const SSR_GLOBALS: [(&str, Global); 22] = [
+    ("id", Global::Text),
+    ("class", Global::Text),
+    ("style", Global::Text),
+    ("slot", Global::Text),
+    ("role", Global::Text),
+    ("title", Global::Text),
+    ("lang", Global::Text),
+    ("dir", Global::Text),
+    ("tabindex", Global::Int),
+    ("draggable", Global::Text),
+    ("contenteditable", Global::Text),
+    ("spellcheck", Global::Text),
+    ("translate", Global::Text),
+    ("popover", Global::Text),
+    ("part", Global::Text),
+    ("exportparts", Global::Text),
+    ("hidden", Global::Flag),
+    ("inert", Global::Flag),
+    ("autofocus", Global::Flag),
+    ("aria", Global::Pairs("aria-")),
+    ("data", Global::Pairs("data-")),
+    ("extra", Global::Pairs("")),
+];
+
 #[derive(Clone, Copy)]
 pub(super) enum Global {
     Text,
+    Int,
     Flag,
     /// Name and value pairs; the name gets this prefix.
     Pairs(&'static str),
@@ -29,8 +56,12 @@ pub(super) enum Global {
 
 /// Names an inherent setter would shadow as a trait method or builder helper;
 /// no field takes them, so no setter does.
-pub(super) const RESERVED_METHODS: [&str; 8] =
-    ["new", "default", "clone", "into", "to_string", "add_class", "when", "when_some"];
+pub(super) const RESERVED_METHODS: [&str; 7] =
+    ["new", "default", "clone", "into", "to_string", "add_class", "map_if"];
+
+/// Names reserved on SSR element structs for streaming and global attributes.
+pub(super) const SSR_RESERVED_METHODS: [&str; 8] =
+    ["new", "default", "clone", "into", "to_string", "add_class", "map_if", "attr"];
 
 /// What [`globals`] gives an element struct.
 pub(super) struct Globals {
@@ -51,7 +82,7 @@ fn global_doc(kind: Global, name: &str) -> String {
     match kind {
         Global::Pairs("") => " Other attributes, written as given after all the rest.".to_owned(),
         Global::Pairs(prefix) => format!(" `{prefix}*` attributes: names without the prefix."),
-        Global::Text | Global::Flag => format!(" The global `{name}` attribute."),
+        Global::Text | Global::Int | Global::Flag => format!(" The global `{name}` attribute."),
     }
 }
 
@@ -87,7 +118,7 @@ pub(super) fn globals(
         .map(|(field, kind, name)| {
             let doc = global_field_doc(setters, *kind, name);
             let (allow, ty) = match kind {
-                Global::Text => (None, quote! { Option<String> }),
+                Global::Text | Global::Int => (None, quote! { Option<String> }),
                 Global::Flag => (None, quote! { bool }),
                 Global::Pairs(_) => (
                     Some(quote! { #[allow(clippy::box_collection)] }),
@@ -121,7 +152,7 @@ pub(super) fn globals(
                     }
                 })
             }
-            Global::Text | Global::Flag => None,
+            Global::Text | Global::Int | Global::Flag => None,
         })
         .collect();
     let texts = (!texts.is_empty()).then(|| quote! { write_texts(f, &[#(#texts),*])?; });
@@ -156,9 +187,50 @@ pub(super) fn globals(
     }
 }
 
-/// `__sofi_globals!`, which the element structs call for the setters of their
-/// global attributes: one `macro_rules!` instead of a copy of each setter per
-/// element.
+/// `__sofi_globals!` invocation for SSR `ElementBuf` elements.
+pub(super) fn ssr_globals_call(
+    element: &Element,
+    owner: &Ident,
+    opt_str: &Ident,
+    taken: &Names,
+) -> TokenStream {
+    let picked: Vec<(Ident, Global, &str)> = SSR_GLOBALS
+        .iter()
+        .filter(|(name, _)| {
+            !taken.contains(name) && element.attributes.iter().all(|own| own.name != *name)
+        })
+        .map(|&(name, kind)| (field_ident(name), kind, name))
+        .collect();
+    let text: Vec<&Ident> = picked
+        .iter()
+        .filter(|(_, kind, _)| matches!(kind, Global::Text))
+        .map(|(field, _, _)| field)
+        .collect();
+    let int: Vec<&Ident> = picked
+        .iter()
+        .filter(|(_, kind, _)| matches!(kind, Global::Int))
+        .map(|(field, _, _)| field)
+        .collect();
+    let flag: Vec<&Ident> = picked
+        .iter()
+        .filter(|(_, kind, _)| matches!(kind, Global::Flag))
+        .map(|(field, _, _)| field)
+        .collect();
+    let pair: Vec<TokenStream> = picked
+        .iter()
+        .filter_map(|(field, kind, _)| match kind {
+            Global::Pairs(prefix) => Some(quote! { #field => #prefix }),
+            Global::Text | Global::Int | Global::Flag => None,
+        })
+        .collect();
+    let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
+    quote! {
+        __sofi_globals!(#allow #owner; opt_str: #opt_str; text: #(#text),*; int: #(#int),*; flag: #(#flag),*; pairs: #(#pair),*);
+    }
+}
+
+/// `__sofi_globals!`, which the SSR element structs call for the setters of their
+/// global attributes, delegating to `self.0` (`ElementBuf`).
 ///
 /// With `deprecated`, a call may lead with attributes for its `impl`.
 pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
@@ -171,52 +243,55 @@ pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
         /// Setters for the HTML global attributes an element struct has.
         #[allow(unused_macros)]
         macro_rules! __sofi_globals {
-            (#lead $ty:ident; class: $($class:ident)?; text: $($text:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident),*) => {
+            (#lead $ty:ident; opt_str: $opt_str:ident; text: $($text:ident),*; int: $($int:ident),*; flag: $($flag:ident),*; pairs: $($pairs:ident => $prefix:literal),*) => {
                 #[allow(dead_code)]
                 #attrs
                 impl $ty {
-                    $(
-                        #[doc = "Appends a CSS class to the `class` attribute, separated by a space when one is already set; ignores empty input."]
-                        pub fn add_class(mut self, class: impl AsRef<str>) -> Self {
-                            let class = class.as_ref().trim();
-                            if class.is_empty() {
-                                return self;
-                            }
-                            match &mut self.$class {
-                                Some(existing) if !existing.trim().is_empty() => {
-                                    let _ = core::fmt::Write::write_char(existing, ' ');
-                                    let _ = core::fmt::Write::write_str(existing, class);
-                                }
-                                slot => *slot = Some(class.to_owned()),
-                            }
-                            self
+                    #[doc = "Appends a CSS class to the `class` attribute, separated by a space when one is already set; ignores empty input."]
+                    pub fn add_class(mut self, class: impl $opt_str) -> Self {
+                        if let Some(class) = class.as_opt_cow() {
+                            self.0.add_class(&class);
                         }
-                    )?
-                    #[doc = "Applies `f` to `self` when `condition` is `true`."]
-                    pub fn when(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self {
-                        if condition { f(self) } else { self }
+                        self
                     }
-                    #[doc = "Applies `f` to `self` and the inner value when `value` is `Some`."]
-                    pub fn when_some<T>(
-                        self,
-                        value: Option<T>,
-                        f: impl FnOnce(Self, T) -> Self,
+                    #[doc = "Applies `apply` when `condition` is `true`, otherwise returns `self` unchanged."]
+                    pub fn map_if(self, condition: bool, apply: impl FnOnce(Self) -> Self) -> Self {
+                        if condition { apply(self) } else { self }
+                    }
+                    #[doc = "Sets any HTML attribute by name, overwriting any previous value."]
+                    pub fn attr(
+                        mut self,
+                        name: impl Into<String>,
+                        value: impl core::fmt::Display,
                     ) -> Self {
-                        match value {
-                            Some(value) => f(self, value),
-                            None => self,
-                        }
+                        self.0.set_pair("", &name.into(), &value);
+                        self
                     }
                     $(
                         #[doc = concat!("Sets the global `", stringify!($text), "` attribute.")]
-                        pub fn $text(self, value: impl Into<String>) -> Self {
-                            Self { $text: Some(value.into()), ..self }
+                        pub fn $text(mut self, value: impl $opt_str) -> Self {
+                            if let Some(value) = value.as_opt_cow() {
+                                self.0.set_text(stringify!($text), value.into_owned());
+                            }
+                            self
+                        }
+                    )*
+                    $(
+                        #[doc = concat!("Sets the global `", stringify!($int), "` attribute.")]
+                        pub fn $int(mut self, value: impl Into<Option<i32>>) -> Self {
+                            if let Some(value) = value.into() {
+                                self.0.set_text(stringify!($int), value.to_string());
+                            }
+                            self
                         }
                     )*
                     $(
                         #[doc = concat!("Sets the global `", stringify!($flag), "` attribute.")]
-                        pub fn $flag(self, value: bool) -> Self {
-                            Self { $flag: value, ..self }
+                        pub fn $flag(mut self, value: impl Into<Option<bool>>) -> Self {
+                            if let Some(value) = value.into() {
+                                self.0.set_flag(stringify!($flag), value);
+                            }
+                            self
                         }
                     )*
                     $(
@@ -226,14 +301,260 @@ pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
                             name: impl Into<String>,
                             value: impl Into<String>,
                         ) -> Self {
-                            self.$pairs
-                                .get_or_insert_with(Box::default)
-                                .push((name.into(), value.into()));
+                            self.0.set_pair($prefix, &name.into(), &value.into());
                             self
                         }
                     )*
                 }
             };
+        }
+    }
+}
+
+/// Optional-friendly string and numeric adapter traits emitted once per SSR module.
+pub(super) fn opt_traits(opt_str: &Ident, opt_num: Option<&Ident>) -> TokenStream {
+    let num = opt_num.map(opt_num_tokens);
+    quote! {
+        #[doc(hidden)]
+        pub trait #opt_str {
+            fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>>;
+        }
+        impl #opt_str for str {
+            fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+                Some(std::borrow::Cow::Borrowed(self))
+            }
+        }
+        impl<T: #opt_str + ?Sized> #opt_str for &T {
+            fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+                (**self).as_opt_cow()
+            }
+        }
+        impl #opt_str for String {
+            fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+                Some(std::borrow::Cow::Borrowed(self.as_str()))
+            }
+        }
+        impl #opt_str for std::borrow::Cow<'_, str> {
+            fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+                Some(std::borrow::Cow::Borrowed(self.as_ref()))
+            }
+        }
+        impl #opt_str for Box<str> {
+            fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+                Some(std::borrow::Cow::Borrowed(self.as_ref()))
+            }
+        }
+        impl<T: #opt_str> #opt_str for Option<T> {
+            fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+                self.as_ref().and_then(#opt_str::as_opt_cow)
+            }
+        }
+        #num
+    }
+}
+
+fn opt_num_tokens(opt_num: &Ident) -> TokenStream {
+    let from_impls = [
+        quote! { f64 },
+        quote! { f32 },
+        quote! { i8 },
+        quote! { i16 },
+        quote! { i32 },
+        quote! { u8 },
+        quote! { u16 },
+        quote! { u32 },
+    ]
+    .into_iter()
+    .map(|ty| num_from_impl(opt_num, &ty));
+    let cast_impls = [quote! { i64 }, quote! { isize }, quote! { u64 }, quote! { usize }]
+        .into_iter()
+        .map(|ty| num_cast_impl(opt_num, &ty));
+    quote! {
+        #[doc(hidden)]
+        pub trait #opt_num: Copy {
+            fn into_opt_f64(self) -> Option<f64>;
+        }
+        #(#from_impls)*
+        #(#cast_impls)*
+        impl<T: #opt_num> #opt_num for Option<T> {
+            fn into_opt_f64(self) -> Option<f64> {
+                self.and_then(#opt_num::into_opt_f64)
+            }
+        }
+    }
+}
+
+fn num_from_impl(opt_num: &Ident, ty: &TokenStream) -> TokenStream {
+    quote! {
+        impl #opt_num for #ty {
+            fn into_opt_f64(self) -> Option<f64> {
+                Some(f64::from(self))
+            }
+        }
+    }
+}
+
+fn num_cast_impl(opt_num: &Ident, ty: &TokenStream) -> TokenStream {
+    quote! {
+        impl #opt_num for #ty {
+            #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+            fn into_opt_f64(self) -> Option<f64> {
+                Some(self as f64)
+            }
+        }
+    }
+}
+
+/// Standalone `ElementBuf` helper emitted once per generated SSR module.
+pub(super) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream {
+    let set_num = has_js_number.then(|| {
+        quote! {
+            fn set_num(&mut self, name: &'static str, val: f64) {
+                let mut out = String::new();
+                let _ = write_js_number(&mut out, val);
+                self.set_entry(std::borrow::Cow::Borrowed(name), Some(out));
+            }
+        }
+    });
+    let slots_and_write = element_buf_slots_and_write();
+    quote! {
+        /// Whether `name` can sit in markup as an attribute name: not empty, no
+        /// whitespace or control character, none of `"'<>/=`.
+        fn is_name(name: &str) -> bool {
+            !name.is_empty()
+                && !name.chars().any(|c| {
+                    c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)
+                })
+        }
+
+        #[derive(Debug, Clone, Default, PartialEq, Eq)]
+        struct #buf_name {
+            attrs: Vec<(std::borrow::Cow<'static, str>, Option<String>)>,
+            children: String,
+            slots: Vec<(&'static str, String)>,
+        }
+
+        impl #buf_name {
+            #[allow(clippy::disallowed_methods)]
+            fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
+                if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+                    entry.1 = val;
+                } else {
+                    self.attrs.push((name, val));
+                }
+            }
+
+            fn set_text(&mut self, name: &'static str, val: String) {
+                self.set_entry(std::borrow::Cow::Borrowed(name), Some(val));
+            }
+
+            fn set_flag(&mut self, name: &'static str, on: bool) {
+                if on {
+                    self.set_entry(std::borrow::Cow::Borrowed(name), None);
+                } else {
+                    self.remove(name);
+                }
+            }
+
+            fn remove(&mut self, name: &str) {
+                self.attrs.retain(|(k, _)| k != name);
+            }
+
+            #set_num
+
+            fn set_display(&mut self, name: &'static str, val: &dyn core::fmt::Display) {
+                self.set_entry(std::borrow::Cow::Borrowed(name), Some(val.to_string()));
+            }
+
+            fn add_class(&mut self, class: &str) {
+                let class = class.trim();
+                if class.is_empty() {
+                    return;
+                }
+                match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+                    Some((_, Some(existing))) if !existing.trim().is_empty() => {
+                        let _ = core::fmt::Write::write_char(existing, ' ');
+                        let _ = core::fmt::Write::write_str(existing, class);
+                    }
+                    Some((_, slot)) => *slot = Some(class.to_owned()),
+                    None => self.set_text("class", class.to_owned()),
+                }
+            }
+
+            fn set_pair(&mut self, prefix: &str, name: &str, value: &dyn core::fmt::Display) {
+                if !is_name(name) {
+                    return;
+                }
+                let key = if prefix.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{prefix}{name}")
+                };
+                self.set_entry(std::borrow::Cow::Owned(key), Some(value.to_string()));
+            }
+
+            #slots_and_write
+        }
+
+        fn write_attr<W: core::fmt::Write + ?Sized>(
+            f: &mut W,
+            name: &str,
+            val: Option<&str>,
+        ) -> core::fmt::Result {
+            f.write_str(" ")?;
+            f.write_str(name)?;
+            if let Some(val) = val {
+                f.write_str("=\"")?;
+                write_escaped(f, val)?;
+                f.write_str("\"")?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn element_buf_slots_and_write() -> TokenStream {
+    quote! {
+        fn set_children(&mut self, html: String) {
+            self.children = html;
+        }
+
+        #[allow(clippy::disallowed_methods)]
+        fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
+            let Some(val) = html else {
+                self.slots.retain(|(k, _)| *k != slot);
+                return;
+            };
+            if let Some(entry) = self.slots.iter_mut().find(|(k, _)| *k == slot) {
+                entry.1 = val;
+            } else {
+                self.slots.push((slot, val));
+            }
+        }
+
+        fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
+            self.set_slot(
+                slot,
+                Some(format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>")),
+            );
+        }
+
+        fn write_to<W: core::fmt::Write + ?Sized>(
+            &self,
+            f: &mut W,
+            open: &str,
+            close: &str,
+        ) -> core::fmt::Result {
+            f.write_str(open)?;
+            for (name, val) in &self.attrs {
+                write_attr(f, name, val.as_deref())?;
+            }
+            f.write_str(">")?;
+            f.write_str(&self.children)?;
+            for (_, slot_html) in &self.slots {
+                f.write_str(slot_html)?;
+            }
+            f.write_str(close)
         }
     }
 }

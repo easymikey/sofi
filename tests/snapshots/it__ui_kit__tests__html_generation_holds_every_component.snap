@@ -8,42 +8,290 @@ expression: generated_text(&manifest).unwrap()
 #[allow(unused_macros)]
 macro_rules! __sofi_globals {
     (
-        $ty:ident; class : $($class:ident)?; text : $($text:ident),*; flag :
-        $($flag:ident),*; pairs : $($pairs:ident),*
+        $ty:ident; opt_str : $opt_str:ident; text : $($text:ident),*; int :
+        $($int:ident),*; flag : $($flag:ident),*; pairs : $($pairs:ident =>
+        $prefix:literal),*
     ) => {
-        #[allow(dead_code)] impl $ty { $(#[doc =
+        #[allow(dead_code)] impl $ty { #[doc =
         "Appends a CSS class to the `class` attribute, separated by a space when one is already set; ignores empty input."]
-        pub fn add_class(mut self, class : impl AsRef < str >) -> Self { let class =
-        class.as_ref().trim(); if class.is_empty() { return self; } match & mut self.
-        $class { Some(existing) if ! existing.trim().is_empty() => { let _ =
-        core::fmt::Write::write_char(existing, ' '); let _ =
-        core::fmt::Write::write_str(existing, class); } slot => * slot = Some(class
-        .to_owned()), } self })? #[doc =
-        "Applies `f` to `self` when `condition` is `true`."] pub fn when(self, condition
-        : bool, f : impl FnOnce(Self) -> Self) -> Self { if condition { f(self) } else {
-        self } } #[doc =
-        "Applies `f` to `self` and the inner value when `value` is `Some`."] pub fn
-        when_some < T > (self, value : Option < T >, f : impl FnOnce(Self, T) -> Self,)
-        -> Self { match value { Some(value) => f(self, value), None => self, } } $(#[doc
-        = concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
-        (self, value : impl Into < String >) -> Self { Self { $text : Some(value.into()),
-        ..self } })* $(#[doc = concat!("Sets the global `", stringify!($flag),
-        "` attribute.")] pub fn $flag (self, value : bool) -> Self { Self { $flag :
-        value, ..self } })* $(#[doc = concat!("Adds one `", stringify!($pairs),
-        "` attribute.")] pub fn $pairs (mut self, name : impl Into < String >, value :
-        impl Into < String >,) -> Self { self. $pairs .get_or_insert_with(Box::default)
-        .push((name.into(), value.into())); self })* }
+        pub fn add_class(mut self, class : impl $opt_str) -> Self { if let Some(class) =
+        class.as_opt_cow() { self.0.add_class(& class); } self } #[doc =
+        "Applies `apply` when `condition` is `true`, otherwise returns `self` unchanged."]
+        pub fn map_if(self, condition : bool, apply : impl FnOnce(Self) -> Self) -> Self
+        { if condition { apply(self) } else { self } } #[doc =
+        "Sets any HTML attribute by name, overwriting any previous value."] pub fn
+        attr(mut self, name : impl Into < String >, value : impl core::fmt::Display,) ->
+        Self { self.0.set_pair("", & name.into(), & value); self } $(#[doc =
+        concat!("Sets the global `", stringify!($text), "` attribute.")] pub fn $text
+        (mut self, value : impl $opt_str) -> Self { if let Some(value) = value
+        .as_opt_cow() { self.0.set_text(stringify!($text), value.into_owned()); } self
+        })* $(#[doc = concat!("Sets the global `", stringify!($int), "` attribute.")] pub
+        fn $int (mut self, value : impl Into < Option < i32 >>) -> Self { if let
+        Some(value) = value.into() { self.0.set_text(stringify!($int), value
+        .to_string()); } self })* $(#[doc = concat!("Sets the global `",
+        stringify!($flag), "` attribute.")] pub fn $flag (mut self, value : impl Into <
+        Option < bool >>) -> Self { if let Some(value) = value.into() { self.0
+        .set_flag(stringify!($flag), value); } self })* $(#[doc = concat!("Adds one `",
+        stringify!($pairs), "` attribute.")] pub fn $pairs (mut self, name : impl Into <
+        String >, value : impl Into < String >,) -> Self { self.0.set_pair($prefix, &
+        name.into(), & value.into()); self })* }
     };
 }
-/// A public JS property without an attribute; server render does
-/// not set it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether `name` can sit in markup as an attribute name: not empty, no
+/// whitespace or control character, none of `"'<>/=`.
 #[allow(dead_code)]
-pub struct Property {
-    pub name: &'static str,
-    /// The TS type text from the manifest, empty when absent.
-    pub ty: &'static str,
-    pub readonly: bool,
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(dead_code)]
+struct ElementBuf {
+    attrs: Vec<(std::borrow::Cow<'static, str>, Option<String>)>,
+    children: String,
+    slots: Vec<(&'static str, String)>,
+}
+#[allow(dead_code)]
+impl ElementBuf {
+    #[allow(clippy::disallowed_methods)]
+    fn set_entry(&mut self, name: std::borrow::Cow<'static, str>, val: Option<String>) {
+        if let Some(entry) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
+            entry.1 = val;
+        } else {
+            self.attrs.push((name, val));
+        }
+    }
+    fn set_text(&mut self, name: &'static str, val: String) {
+        self.set_entry(std::borrow::Cow::Borrowed(name), Some(val));
+    }
+    fn set_flag(&mut self, name: &'static str, on: bool) {
+        if on {
+            self.set_entry(std::borrow::Cow::Borrowed(name), None);
+        } else {
+            self.remove(name);
+        }
+    }
+    fn remove(&mut self, name: &str) {
+        self.attrs.retain(|(k, _)| k != name);
+    }
+    fn set_num(&mut self, name: &'static str, val: f64) {
+        let mut out = String::new();
+        let _ = write_js_number(&mut out, val);
+        self.set_entry(std::borrow::Cow::Borrowed(name), Some(out));
+    }
+    fn set_display(&mut self, name: &'static str, val: &dyn core::fmt::Display) {
+        self.set_entry(std::borrow::Cow::Borrowed(name), Some(val.to_string()));
+    }
+    fn add_class(&mut self, class: &str) {
+        let class = class.trim();
+        if class.is_empty() {
+            return;
+        }
+        match self.attrs.iter_mut().find(|(k, _)| k == "class") {
+            Some((_, Some(existing))) if !existing.trim().is_empty() => {
+                let _ = core::fmt::Write::write_char(existing, ' ');
+                let _ = core::fmt::Write::write_str(existing, class);
+            }
+            Some((_, slot)) => *slot = Some(class.to_owned()),
+            None => self.set_text("class", class.to_owned()),
+        }
+    }
+    fn set_pair(&mut self, prefix: &str, name: &str, value: &dyn core::fmt::Display) {
+        if !is_name(name) {
+            return;
+        }
+        let key = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}{name}")
+        };
+        self.set_entry(std::borrow::Cow::Owned(key), Some(value.to_string()));
+    }
+    fn set_children(&mut self, html: String) {
+        self.children = html;
+    }
+    #[allow(clippy::disallowed_methods)]
+    fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
+        let Some(val) = html else {
+            self.slots.retain(|(k, _)| *k != slot);
+            return;
+        };
+        if let Some(entry) = self.slots.iter_mut().find(|(k, _)| *k == slot) {
+            entry.1 = val;
+        } else {
+            self.slots.push((slot, val));
+        }
+    }
+    fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
+        self.set_slot(
+            slot,
+            Some(
+                format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>"),
+            ),
+        );
+    }
+    fn write_to<W: core::fmt::Write + ?Sized>(
+        &self,
+        f: &mut W,
+        open: &str,
+        close: &str,
+    ) -> core::fmt::Result {
+        f.write_str(open)?;
+        for (name, val) in &self.attrs {
+            write_attr(f, name, val.as_deref())?;
+        }
+        f.write_str(">")?;
+        f.write_str(&self.children)?;
+        for (_, slot_html) in &self.slots {
+            f.write_str(slot_html)?;
+        }
+        f.write_str(close)
+    }
+}
+#[allow(dead_code)]
+fn write_attr<W: core::fmt::Write + ?Sized>(
+    f: &mut W,
+    name: &str,
+    val: Option<&str>,
+) -> core::fmt::Result {
+    f.write_str(" ")?;
+    f.write_str(name)?;
+    if let Some(val) = val {
+        f.write_str("=\"")?;
+        write_escaped(f, val)?;
+        f.write_str("\"")?;
+    }
+    Ok(())
+}
+#[doc(hidden)]
+#[allow(dead_code)]
+pub trait OptStr {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>>;
+}
+#[allow(dead_code)]
+impl OptStr for str {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Borrowed(self))
+    }
+}
+#[allow(dead_code)]
+impl<T: OptStr + ?Sized> OptStr for &T {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        (**self).as_opt_cow()
+    }
+}
+#[allow(dead_code)]
+impl OptStr for String {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Borrowed(self.as_str()))
+    }
+}
+#[allow(dead_code)]
+impl OptStr for std::borrow::Cow<'_, str> {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Borrowed(self.as_ref()))
+    }
+}
+#[allow(dead_code)]
+impl OptStr for Box<str> {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Borrowed(self.as_ref()))
+    }
+}
+#[allow(dead_code)]
+impl<T: OptStr> OptStr for Option<T> {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.as_ref().and_then(OptStr::as_opt_cow)
+    }
+}
+#[doc(hidden)]
+#[allow(dead_code)]
+pub trait OptNum: Copy {
+    fn into_opt_f64(self) -> Option<f64>;
+}
+#[allow(dead_code)]
+impl OptNum for f64 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for f32 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for i8 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for i16 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for i32 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for u8 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for u16 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for u32 {
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(f64::from(self))
+    }
+}
+#[allow(dead_code)]
+impl OptNum for i64 {
+    #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(self as f64)
+    }
+}
+#[allow(dead_code)]
+impl OptNum for isize {
+    #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(self as f64)
+    }
+}
+#[allow(dead_code)]
+impl OptNum for u64 {
+    #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(self as f64)
+    }
+}
+#[allow(dead_code)]
+impl OptNum for usize {
+    #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+    fn into_opt_f64(self) -> Option<f64> {
+        Some(self as f64)
+    }
+}
+#[allow(dead_code)]
+impl<T: OptNum> OptNum for Option<T> {
+    fn into_opt_f64(self) -> Option<f64> {
+        self.and_then(OptNum::into_opt_f64)
+    }
 }
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
@@ -202,42 +450,6 @@ impl<E: Slottable> IntoSlotted for Vec<E> {
             })
     }
 }
-/// An event the element fires.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub struct Event {
-    pub name: &'static str,
-    /// The TS type text from the manifest, empty when absent.
-    pub ty: &'static str,
-    /// The first line of the description, empty when absent.
-    pub description: &'static str,
-}
-/// A slot; `""` is the default one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub struct Slot {
-    pub name: &'static str,
-    /// The first line of the description, empty when absent.
-    pub description: &'static str,
-}
-/// A CSS shadow part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub struct Part {
-    pub name: &'static str,
-    /// The first line of the description, empty when absent.
-    pub description: &'static str,
-}
-/// A CSS custom property the element reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub struct CssProperty {
-    pub name: &'static str,
-    /// The first line of the description, empty when absent.
-    pub description: &'static str,
-    pub syntax: Option<&'static str>,
-    pub default: Option<&'static str>,
-}
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 #[allow(dead_code)]
@@ -383,187 +595,60 @@ pub struct UiListSelectDetail {
 /// # CSS parts
 ///
 /// - `label`: The text wrapper.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[must_use]
 #[allow(dead_code)]
-pub struct UiBadge {
-    size: Option<Size>,
-    busy: bool,
-    children: Html,
-    id: Option<String>,
-    class: Option<String>,
-    style: Option<String>,
-    slot: Option<String>,
-    role: Option<String>,
-    title: Option<String>,
-    hidden: bool,
-    inert: bool,
-    #[allow(clippy::box_collection)]
-    aria: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    data: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    extra: Option<Box<Vec<(String, String)>>>,
-}
+pub struct UiBadge(ElementBuf);
 #[allow(dead_code)]
 impl UiBadge {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
     }
+    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+        Tag::UiBadge.record();
+        self.0.write_to(f, "<ui-badge", "</ui-badge>")
+    }
     /// The size of the badge.
-    pub fn size(self, size: impl Into<Size>) -> Self {
-        Self {
-            size: Some(size.into()),
-            ..self
+    pub fn size(self, size: impl Into<Option<Size>>) -> Self {
+        let mut this = self;
+        if let Some(value) = size.into() {
+            this.0.set_text("size", value.as_str().to_owned());
         }
+        this
     }
     /// Whether the element waits for something.
-    pub fn busy(self, busy: bool) -> Self {
-        Self { busy, ..self }
+    pub fn busy(self, busy: impl Into<Option<bool>>) -> Self {
+        let mut this = self;
+        if let Some(value) = busy.into() {
+            this.0.set_flag("busy", value);
+        }
+        this
     }
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
-        Self {
-            children: children.into(),
-            ..self
-        }
+        let mut this = self;
+        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this
     }
 }
 __sofi_globals!(
-    UiBadge; class : class; text : id, class, style, slot, role, title; flag : hidden,
-    inert; pairs : aria, data, extra
+    UiBadge; opt_str : OptStr; text : id, class, style, slot, role, title, lang, dir,
+    draggable, contenteditable, spellcheck, translate, popover, part, exportparts; int :
+    tabindex; flag : hidden, inert, autofocus; pairs : aria => "aria-", data => "data-",
+    extra => ""
 );
 #[allow(dead_code)]
 impl Slottable for UiBadge {
     const OPEN: usize = 9usize;
     fn clear_slot(&mut self) {
-        self.slot = None;
+        self.0.remove("slot");
     }
 }
 #[allow(dead_code)]
 impl core::fmt::Display for UiBadge {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        Tag::UiBadge.record();
-        f.write_str("<ui-badge")?;
-        if let Some(value) = &self.size {
-            f.write_str(" size=\"")?;
-            write_escaped(f, value.as_str())?;
-            f.write_str("\"")?;
-        }
-        if self.busy {
-            f.write_str(" busy")?;
-        }
-        write_texts(
-            f,
-            &[
-                ("id", self.id.as_deref()),
-                ("class", self.class.as_deref()),
-                ("style", self.style.as_deref()),
-                ("slot", self.slot.as_deref()),
-                ("role", self.role.as_deref()),
-                ("title", self.title.as_deref()),
-            ],
-        )?;
-        if self.hidden {
-            f.write_str(" hidden")?;
-        }
-        if self.inert {
-            f.write_str(" inert")?;
-        }
-        if let Some(pairs) = &self.aria {
-            write_pairs(f, " aria-", pairs)?;
-        }
-        if let Some(pairs) = &self.data {
-            write_pairs(f, " data-", pairs)?;
-        }
-        if let Some(pairs) = &self.extra {
-            write_pairs(f, " ", pairs)?;
-        }
-        f.write_str(">")?;
-        {
-            let value = &self.children;
-            core::fmt::Display::fmt(value, f)?;
-        }
-        f.write_str("</ui-badge>")
-    }
-}
-#[allow(dead_code)]
-impl UiBadge {
-    /// Slots, own and inherited.
-    pub const SLOTS: &[Slot] = &[
-        Slot {
-            name: "",
-            description: "The text of the badge.",
-        },
-    ];
-    /// CSS shadow parts, own and inherited.
-    pub const PARTS: &[Part] = &[
-        Part {
-            name: "label",
-            description: "The text wrapper.",
-        },
-    ];
-    /// CSS custom properties, own and inherited.
-    pub const CSS_PROPERTIES: &[CssProperty] = &[
-        CssProperty {
-            name: "--ui-badge-background",
-            description: "The background color.",
-            syntax: None,
-            default: None,
-        },
-    ];
-}
-/// CSS shadow parts of [`UiBadge`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum UiBadgePart {
-    Label,
-}
-#[allow(dead_code)]
-impl UiBadgePart {
-    /// The name as CSS spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Label => "label",
-        }
-    }
-}
-#[allow(dead_code)]
-impl ::core::fmt::Display for UiBadgePart {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-#[allow(dead_code)]
-impl UiBadgePart {
-    /// `host::part(name)`.
-    #[must_use]
-    pub fn selector(self, host: &str) -> String {
-        format!("{host}::part({})", self.as_str())
-    }
-}
-/// CSS custom properties of [`UiBadge`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum UiBadgeCssProperty {
-    UiBadgeBackground,
-}
-#[allow(dead_code)]
-impl UiBadgeCssProperty {
-    /// The name as CSS spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::UiBadgeBackground => "--ui-badge-background",
-        }
-    }
-}
-#[allow(dead_code)]
-impl ::core::fmt::Display for UiBadgeCssProperty {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.write_str(self.as_str())
+        self.write_html(f)
     }
 }
 /// CSS custom properties of [`UiBadge`] for its `style` attribute, in call order.
@@ -615,6 +700,12 @@ impl ::core::fmt::Display for UiBadgeStyle {
 impl ::core::convert::From<UiBadgeStyle> for String {
     fn from(style: UiBadgeStyle) -> Self {
         style.to_string()
+    }
+}
+#[allow(dead_code)]
+impl OptStr for UiBadgeStyle {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Owned(self.to_string()))
     }
 }
 /// The look of the button.
@@ -676,264 +767,129 @@ impl core::str::FromStr for UiButtonTone {
 /// # CSS parts
 ///
 /// - `base`: The native button.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[must_use]
 #[allow(dead_code)]
-pub struct UiButton {
-    label: Option<String>,
-    count: Option<f64>,
-    disabled: bool,
-    tone: Option<UiButtonTone>,
-    variant: Option<Variant>,
-    busy: bool,
-    children: Html,
-    icon: Option<Slotted<Html>>,
-    id: Option<String>,
-    class: Option<String>,
-    style: Option<String>,
-    slot: Option<String>,
-    role: Option<String>,
-    title: Option<String>,
-    hidden: bool,
-    inert: bool,
-    #[allow(clippy::box_collection)]
-    aria: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    data: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    extra: Option<Box<Vec<(String, String)>>>,
-}
+pub struct UiButton(ElementBuf);
 #[allow(dead_code)]
 impl UiButton {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
     }
+    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+        Tag::UiButton.record();
+        self.0.write_to(f, "<ui-button", "</ui-button>")
+    }
     /// The text for assistive technology.
-    pub fn label(self, label: impl Into<String>) -> Self {
-        Self {
-            label: Some(label.into()),
-            ..self
+    pub fn label(self, label: impl OptStr) -> Self {
+        let mut this = self;
+        if let Some(value) = label.as_opt_cow() {
+            this.0.set_text("label", value.into_owned());
         }
+        this
     }
     /// How often the button was pressed.
-    pub fn count(self, count: impl Into<f64>) -> Self {
-        Self {
-            count: Some(count.into()),
-            ..self
+    pub fn count(self, count: impl OptNum) -> Self {
+        let mut this = self;
+        if let Some(value) = count.into_opt_f64() {
+            this.0.set_num("count", value);
         }
+        this
     }
     /// Whether the button ignores presses.
-    pub fn disabled(self, disabled: bool) -> Self {
-        Self { disabled, ..self }
+    pub fn disabled(self, disabled: impl Into<Option<bool>>) -> Self {
+        let mut this = self;
+        if let Some(value) = disabled.into() {
+            this.0.set_flag("disabled", value);
+        }
+        this
     }
     /// The look of the button.
-    pub fn tone(self, tone: impl Into<UiButtonTone>) -> Self {
-        Self {
-            tone: Some(tone.into()),
-            ..self
+    pub fn tone(self, tone: impl Into<Option<UiButtonTone>>) -> Self {
+        let mut this = self;
+        if let Some(value) = tone.into() {
+            this.0.set_text("tone", value.as_str().to_owned());
         }
+        this
     }
     /// The role of the button.
-    pub fn variant(self, variant: impl Into<Variant>) -> Self {
-        Self {
-            variant: Some(variant.into()),
-            ..self
+    pub fn variant(self, variant: impl Into<Option<Variant>>) -> Self {
+        let mut this = self;
+        if let Some(value) = variant.into() {
+            this.0.set_text("variant", value.as_str().to_owned());
         }
+        this
     }
     /// Whether the element waits for something.
-    pub fn busy(self, busy: bool) -> Self {
-        Self { busy, ..self }
+    pub fn busy(self, busy: impl Into<Option<bool>>) -> Self {
+        let mut this = self;
+        if let Some(value) = busy.into() {
+            this.0.set_flag("busy", value);
+        }
+        this
+    }
+    /// Sets `hx-trigger` to `event`.
+    pub fn hx_trigger(self, event: UiButtonEvent) -> Self {
+        let mut this = self;
+        this.0.set_text("hx-trigger", event.as_str().to_owned());
+        this
+    }
+    /// Sets `hx-trigger` to `event` with HTMX modifiers (e.g. `"changed delay:300ms"`).
+    pub fn hx_trigger_with(self, event: UiButtonEvent, modifiers: &str) -> Self {
+        let mut this = self;
+        let modifiers = modifiers.trim();
+        let value = if modifiers.is_empty() {
+            event.as_str().to_owned()
+        } else {
+            format!("{} {modifiers}", event.as_str())
+        };
+        this.0.set_text("hx-trigger", value);
+        this
     }
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
-        Self {
-            children: children.into(),
-            ..self
-        }
+        let mut this = self;
+        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this
     }
     /// An icon before the label.
     /// Takes a generated element, or an array or a `Vec` of them, each written with `slot="icon"` on its root tag and no wrapper. An empty array or `Vec` leaves the slot unset. Free content goes through `icon_markup`.
     pub fn icon(self, icon: impl IntoSlotted) -> Self {
-        Self {
-            icon: icon.into_slotted("icon"),
-            ..self
-        }
+        let mut this = self;
+        let html = match icon.into_slotted::<()>("icon") {
+            Some(Slotted::Element(html)) => Some(html),
+            Some(Slotted::Markup(())) | None => None,
+        };
+        this.0.set_slot("icon", html);
+        this
     }
     /// An icon before the label.
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
-        Self {
-            icon: Some(Slotted::Markup(icon_markup.into())),
-            ..self
-        }
+        let mut this = self;
+        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
+        this.0.set_slot_markup("icon", &html);
+        this
     }
 }
 __sofi_globals!(
-    UiButton; class : class; text : id, class, style, slot, role, title; flag : hidden,
-    inert; pairs : aria, data, extra
+    UiButton; opt_str : OptStr; text : id, class, style, slot, role, title, lang, dir,
+    draggable, contenteditable, spellcheck, translate, popover, part, exportparts; int :
+    tabindex; flag : hidden, inert, autofocus; pairs : aria => "aria-", data => "data-",
+    extra => ""
 );
 #[allow(dead_code)]
 impl Slottable for UiButton {
     const OPEN: usize = 10usize;
     fn clear_slot(&mut self) {
-        self.slot = None;
+        self.0.remove("slot");
     }
 }
 #[allow(dead_code)]
 impl core::fmt::Display for UiButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        Tag::UiButton.record();
-        f.write_str("<ui-button")?;
-        if let Some(value) = &self.label {
-            f.write_str(" label=\"")?;
-            write_escaped(f, value)?;
-            f.write_str("\"")?;
-        }
-        if let Some(value) = &self.count {
-            f.write_str(" count=\"")?;
-            write_js_number(f, *value)?;
-            f.write_str("\"")?;
-        }
-        if self.disabled {
-            f.write_str(" disabled")?;
-        }
-        if let Some(value) = &self.tone {
-            f.write_str(" tone=\"")?;
-            write_escaped(f, value.as_str())?;
-            f.write_str("\"")?;
-        }
-        if let Some(value) = &self.variant {
-            f.write_str(" variant=\"")?;
-            write_escaped(f, value.as_str())?;
-            f.write_str("\"")?;
-        }
-        if self.busy {
-            f.write_str(" busy")?;
-        }
-        write_texts(
-            f,
-            &[
-                ("id", self.id.as_deref()),
-                ("class", self.class.as_deref()),
-                ("style", self.style.as_deref()),
-                ("slot", self.slot.as_deref()),
-                ("role", self.role.as_deref()),
-                ("title", self.title.as_deref()),
-            ],
-        )?;
-        if self.hidden {
-            f.write_str(" hidden")?;
-        }
-        if self.inert {
-            f.write_str(" inert")?;
-        }
-        if let Some(pairs) = &self.aria {
-            write_pairs(f, " aria-", pairs)?;
-        }
-        if let Some(pairs) = &self.data {
-            write_pairs(f, " data-", pairs)?;
-        }
-        if let Some(pairs) = &self.extra {
-            write_pairs(f, " ", pairs)?;
-        }
-        f.write_str(">")?;
-        {
-            let value = &self.children;
-            core::fmt::Display::fmt(value, f)?;
-        }
-        match &self.icon {
-            Some(Slotted::Element(html)) => f.write_str(html)?,
-            Some(Slotted::Markup(value)) => {
-                f.write_str("<span slot=\"icon\" style=\"display:contents\">")?;
-                core::fmt::Display::fmt(value, f)?;
-                f.write_str("</span>")?;
-            }
-            None => {}
-        }
-        f.write_str("</ui-button>")
-    }
-}
-#[allow(dead_code)]
-impl UiButton {
-    /// Slots, own and inherited.
-    pub const SLOTS: &[Slot] = &[
-        Slot {
-            name: "",
-            description: "The label.",
-        },
-        Slot {
-            name: "icon",
-            description: "An icon before the label.",
-        },
-    ];
-    /// CSS shadow parts, own and inherited.
-    pub const PARTS: &[Part] = &[
-        Part {
-            name: "base",
-            description: "The native button.",
-        },
-    ];
-    /// CSS custom properties, own and inherited.
-    pub const CSS_PROPERTIES: &[CssProperty] = &[
-        CssProperty {
-            name: "--ui-button-color",
-            description: "The text color.",
-            syntax: None,
-            default: None,
-        },
-    ];
-}
-/// CSS shadow parts of [`UiButton`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum UiButtonPart {
-    Base,
-}
-#[allow(dead_code)]
-impl UiButtonPart {
-    /// The name as CSS spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Base => "base",
-        }
-    }
-}
-#[allow(dead_code)]
-impl ::core::fmt::Display for UiButtonPart {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-#[allow(dead_code)]
-impl UiButtonPart {
-    /// `host::part(name)`.
-    #[must_use]
-    pub fn selector(self, host: &str) -> String {
-        format!("{host}::part({})", self.as_str())
-    }
-}
-/// CSS custom properties of [`UiButton`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum UiButtonCssProperty {
-    UiButtonColor,
-}
-#[allow(dead_code)]
-impl UiButtonCssProperty {
-    /// The name as CSS spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::UiButtonColor => "--ui-button-color",
-        }
-    }
-}
-#[allow(dead_code)]
-impl ::core::fmt::Display for UiButtonCssProperty {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.write_str(self.as_str())
+        self.write_html(f)
     }
 }
 /// CSS custom properties of [`UiButton`] for its `style` attribute, in call order.
@@ -987,6 +943,12 @@ impl ::core::convert::From<UiButtonStyle> for String {
         style.to_string()
     }
 }
+#[allow(dead_code)]
+impl OptStr for UiButtonStyle {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Owned(self.to_string()))
+    }
+}
 /// A card.
 ///
 /// # Slots
@@ -1002,234 +964,79 @@ impl ::core::convert::From<UiButtonStyle> for String {
 ///
 /// - `body`: The body wrapper.
 /// - `footer`: The footer wrapper.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[must_use]
 #[allow(dead_code)]
-pub struct UiCard {
-    heading: Option<String>,
-    busy: bool,
-    children: Html,
-    footer: Option<Slotted<Html>>,
-    id: Option<String>,
-    class: Option<String>,
-    style: Option<String>,
-    slot: Option<String>,
-    role: Option<String>,
-    title: Option<String>,
-    hidden: bool,
-    inert: bool,
-    #[allow(clippy::box_collection)]
-    aria: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    data: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    extra: Option<Box<Vec<(String, String)>>>,
-}
+pub struct UiCard(ElementBuf);
 #[allow(dead_code)]
 impl UiCard {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
     }
+    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+        Tag::UiCard.record();
+        self.0.write_to(f, "<ui-card", "</ui-card>")
+    }
     /// The title of the card.
-    pub fn heading(self, heading: impl Into<String>) -> Self {
-        Self {
-            heading: Some(heading.into()),
-            ..self
+    pub fn heading(self, heading: impl OptStr) -> Self {
+        let mut this = self;
+        if let Some(value) = heading.as_opt_cow() {
+            this.0.set_text("heading", value.into_owned());
         }
+        this
     }
     /// Whether the element waits for something.
-    pub fn busy(self, busy: bool) -> Self {
-        Self { busy, ..self }
+    pub fn busy(self, busy: impl Into<Option<bool>>) -> Self {
+        let mut this = self;
+        if let Some(value) = busy.into() {
+            this.0.set_flag("busy", value);
+        }
+        this
     }
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
-        Self {
-            children: children.into(),
-            ..self
-        }
+        let mut this = self;
+        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this
     }
     /// Content below the body.
     /// Takes a generated element, or an array or a `Vec` of them, each written with `slot="footer"` on its root tag and no wrapper. An empty array or `Vec` leaves the slot unset. Free content goes through `footer_markup`.
     pub fn footer(self, footer: impl IntoSlotted) -> Self {
-        Self {
-            footer: footer.into_slotted("footer"),
-            ..self
-        }
+        let mut this = self;
+        let html = match footer.into_slotted::<()>("footer") {
+            Some(Slotted::Element(html)) => Some(html),
+            Some(Slotted::Markup(())) | None => None,
+        };
+        this.0.set_slot("footer", html);
+        this
     }
     /// Content below the body.
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
-        Self {
-            footer: Some(Slotted::Markup(footer_markup.into())),
-            ..self
-        }
+        let mut this = self;
+        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
+        this.0.set_slot_markup("footer", &html);
+        this
     }
 }
 __sofi_globals!(
-    UiCard; class : class; text : id, class, style, slot, role, title; flag : hidden,
-    inert; pairs : aria, data, extra
+    UiCard; opt_str : OptStr; text : id, class, style, slot, role, title, lang, dir,
+    draggable, contenteditable, spellcheck, translate, popover, part, exportparts; int :
+    tabindex; flag : hidden, inert, autofocus; pairs : aria => "aria-", data => "data-",
+    extra => ""
 );
 #[allow(dead_code)]
 impl Slottable for UiCard {
     const OPEN: usize = 8usize;
     fn clear_slot(&mut self) {
-        self.slot = None;
+        self.0.remove("slot");
     }
 }
 #[allow(dead_code)]
 impl core::fmt::Display for UiCard {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        Tag::UiCard.record();
-        f.write_str("<ui-card")?;
-        if let Some(value) = &self.heading {
-            f.write_str(" heading=\"")?;
-            write_escaped(f, value)?;
-            f.write_str("\"")?;
-        }
-        if self.busy {
-            f.write_str(" busy")?;
-        }
-        write_texts(
-            f,
-            &[
-                ("id", self.id.as_deref()),
-                ("class", self.class.as_deref()),
-                ("style", self.style.as_deref()),
-                ("slot", self.slot.as_deref()),
-                ("role", self.role.as_deref()),
-                ("title", self.title.as_deref()),
-            ],
-        )?;
-        if self.hidden {
-            f.write_str(" hidden")?;
-        }
-        if self.inert {
-            f.write_str(" inert")?;
-        }
-        if let Some(pairs) = &self.aria {
-            write_pairs(f, " aria-", pairs)?;
-        }
-        if let Some(pairs) = &self.data {
-            write_pairs(f, " data-", pairs)?;
-        }
-        if let Some(pairs) = &self.extra {
-            write_pairs(f, " ", pairs)?;
-        }
-        f.write_str(">")?;
-        {
-            let value = &self.children;
-            core::fmt::Display::fmt(value, f)?;
-        }
-        match &self.footer {
-            Some(Slotted::Element(html)) => f.write_str(html)?,
-            Some(Slotted::Markup(value)) => {
-                f.write_str("<span slot=\"footer\" style=\"display:contents\">")?;
-                core::fmt::Display::fmt(value, f)?;
-                f.write_str("</span>")?;
-            }
-            None => {}
-        }
-        f.write_str("</ui-card>")
-    }
-}
-#[allow(dead_code)]
-impl UiCard {
-    /// JS properties without an attribute.
-    pub const PROPERTIES: &[Property] = &[
-        Property {
-            name: "header",
-            ty: "TemplateResult | undefined",
-            readonly: false,
-        },
-    ];
-}
-#[allow(dead_code)]
-impl UiCard {
-    /// Slots, own and inherited.
-    pub const SLOTS: &[Slot] = &[
-        Slot {
-            name: "",
-            description: "The body.",
-        },
-        Slot {
-            name: "footer",
-            description: "Content below the body.",
-        },
-    ];
-    /// CSS shadow parts, own and inherited.
-    pub const PARTS: &[Part] = &[
-        Part {
-            name: "body",
-            description: "The body wrapper.",
-        },
-        Part {
-            name: "footer",
-            description: "The footer wrapper.",
-        },
-    ];
-    /// CSS custom properties, own and inherited.
-    pub const CSS_PROPERTIES: &[CssProperty] = &[
-        CssProperty {
-            name: "--ui-card-padding",
-            description: "The inner spacing.",
-            syntax: None,
-            default: Some("1rem"),
-        },
-    ];
-}
-/// CSS shadow parts of [`UiCard`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum UiCardPart {
-    Body,
-    Footer,
-}
-#[allow(dead_code)]
-impl UiCardPart {
-    /// The name as CSS spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Body => "body",
-            Self::Footer => "footer",
-        }
-    }
-}
-#[allow(dead_code)]
-impl ::core::fmt::Display for UiCardPart {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-#[allow(dead_code)]
-impl UiCardPart {
-    /// `host::part(name)`.
-    #[must_use]
-    pub fn selector(self, host: &str) -> String {
-        format!("{host}::part({})", self.as_str())
-    }
-}
-/// CSS custom properties of [`UiCard`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum UiCardCssProperty {
-    UiCardPadding,
-}
-#[allow(dead_code)]
-impl UiCardCssProperty {
-    /// The name as CSS spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::UiCardPadding => "--ui-card-padding",
-        }
-    }
-}
-#[allow(dead_code)]
-impl ::core::fmt::Display for UiCardCssProperty {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.write_str(self.as_str())
+        self.write_html(f)
     }
 }
 /// CSS custom properties of [`UiCard`] for its `style` attribute, in call order.
@@ -1285,6 +1092,12 @@ impl ::core::convert::From<UiCardStyle> for String {
         style.to_string()
     }
 }
+#[allow(dead_code)]
+impl OptStr for UiCardStyle {
+    fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(std::borrow::Cow::Owned(self.to_string()))
+    }
+}
 /// A list of items.
 ///
 /// # Slots
@@ -1298,203 +1111,106 @@ impl ::core::convert::From<UiCardStyle> for String {
 /// # CSS parts
 ///
 /// - `item`: One item.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[must_use]
 #[allow(dead_code)]
-pub struct UiList {
-    items: Option<Vec<String>>,
-    config: Option<ListConfig>,
-    busy: bool,
-    children: Html,
-    id: Option<String>,
-    class: Option<String>,
-    style: Option<String>,
-    slot: Option<String>,
-    role: Option<String>,
-    title: Option<String>,
-    hidden: bool,
-    inert: bool,
-    #[allow(clippy::box_collection)]
-    aria: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    data: Option<Box<Vec<(String, String)>>>,
-    #[allow(clippy::box_collection)]
-    extra: Option<Box<Vec<(String, String)>>>,
-}
+pub struct UiList(ElementBuf);
 #[allow(dead_code)]
 impl UiList {
     /// An element with no attribute set; equals `Default`.
     pub fn new() -> Self {
         Self::default()
     }
+    fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+        Tag::UiList.record();
+        self.0.write_to(f, "<ui-list", "</ui-list>")
+    }
     /// The items to show.
-    pub fn items(self, items: impl Into<Vec<String>>) -> Self {
-        Self {
-            items: Some(items.into()),
-            ..self
+    pub fn items(self, items: impl Into<Option<Vec<String>>>) -> Self {
+        let mut this = self;
+        if let Some(raw) = items.into() {
+            let value = &raw;
+            let mut buf = String::new();
+            {
+                let out = &mut buf;
+                out.push('[');
+                for (index, value_item) in value.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    self::write_json_str(out, value_item);
+                }
+                out.push(']');
+            }
+            this.0.set_text("items", buf);
         }
+        this
     }
     /// How the list lays itself out.
-    pub fn config(self, config: impl Into<ListConfig>) -> Self {
-        Self {
-            config: Some(config.into()),
-            ..self
+    pub fn config(self, config: impl Into<Option<ListConfig>>) -> Self {
+        let mut this = self;
+        if let Some(raw) = config.into() {
+            let value = &raw;
+            let mut buf = String::new();
+            {
+                let out = &mut buf;
+                value.write_json(out);
+            }
+            this.0.set_text("config", buf);
         }
+        this
     }
     /// Whether the element waits for something.
-    pub fn busy(self, busy: bool) -> Self {
-        Self { busy, ..self }
+    pub fn busy(self, busy: impl Into<Option<bool>>) -> Self {
+        let mut this = self;
+        if let Some(value) = busy.into() {
+            this.0.set_flag("busy", value);
+        }
+        this
+    }
+    /// Sets `hx-trigger` to `event`.
+    pub fn hx_trigger(self, event: UiListEvent) -> Self {
+        let mut this = self;
+        this.0.set_text("hx-trigger", event.as_str().to_owned());
+        this
+    }
+    /// Sets `hx-trigger` to `event` with HTMX modifiers (e.g. `"changed delay:300ms"`).
+    pub fn hx_trigger_with(self, event: UiListEvent, modifiers: &str) -> Self {
+        let mut this = self;
+        let modifiers = modifiers.trim();
+        let value = if modifiers.is_empty() {
+            event.as_str().to_owned()
+        } else {
+            format!("{} {modifiers}", event.as_str())
+        };
+        this.0.set_text("hx-trigger", value);
+        this
     }
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
-        Self {
-            children: children.into(),
-            ..self
-        }
+        let mut this = self;
+        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this
     }
 }
 __sofi_globals!(
-    UiList; class : class; text : id, class, style, slot, role, title; flag : hidden,
-    inert; pairs : aria, data, extra
+    UiList; opt_str : OptStr; text : id, class, style, slot, role, title, lang, dir,
+    draggable, contenteditable, spellcheck, translate, popover, part, exportparts; int :
+    tabindex; flag : hidden, inert, autofocus; pairs : aria => "aria-", data => "data-",
+    extra => ""
 );
 #[allow(dead_code)]
 impl Slottable for UiList {
     const OPEN: usize = 8usize;
     fn clear_slot(&mut self) {
-        self.slot = None;
+        self.0.remove("slot");
     }
 }
 #[allow(dead_code)]
 impl core::fmt::Display for UiList {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        Tag::UiList.record();
-        f.write_str("<ui-list")?;
-        if let Some(value) = &self.items {
-            f.write_str(" items=\"")?;
-            let out = &mut String::new();
-            out.push('[');
-            for (index, value_item) in value.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                self::write_json_str(out, value_item);
-            }
-            out.push(']');
-            write_escaped(f, out)?;
-            f.write_str("\"")?;
-        }
-        if let Some(value) = &self.config {
-            f.write_str(" config=\"")?;
-            let out = &mut String::new();
-            value.write_json(out);
-            write_escaped(f, out)?;
-            f.write_str("\"")?;
-        }
-        if self.busy {
-            f.write_str(" busy")?;
-        }
-        write_texts(
-            f,
-            &[
-                ("id", self.id.as_deref()),
-                ("class", self.class.as_deref()),
-                ("style", self.style.as_deref()),
-                ("slot", self.slot.as_deref()),
-                ("role", self.role.as_deref()),
-                ("title", self.title.as_deref()),
-            ],
-        )?;
-        if self.hidden {
-            f.write_str(" hidden")?;
-        }
-        if self.inert {
-            f.write_str(" inert")?;
-        }
-        if let Some(pairs) = &self.aria {
-            write_pairs(f, " aria-", pairs)?;
-        }
-        if let Some(pairs) = &self.data {
-            write_pairs(f, " data-", pairs)?;
-        }
-        if let Some(pairs) = &self.extra {
-            write_pairs(f, " ", pairs)?;
-        }
-        f.write_str(">")?;
-        {
-            let value = &self.children;
-            core::fmt::Display::fmt(value, f)?;
-        }
-        f.write_str("</ui-list>")
+        self.write_html(f)
     }
-}
-#[allow(dead_code)]
-impl UiList {
-    /// JS properties without an attribute.
-    pub const PROPERTIES: &[Property] = &[
-        Property {
-            name: "selected",
-            ty: "number",
-            readonly: false,
-        },
-    ];
-}
-#[allow(dead_code)]
-impl UiList {
-    /// Slots, own and inherited.
-    pub const SLOTS: &[Slot] = &[
-        Slot {
-            name: "",
-            description: "Extra content after the items.",
-        },
-    ];
-    /// CSS shadow parts, own and inherited.
-    pub const PARTS: &[Part] = &[
-        Part {
-            name: "item",
-            description: "One item.",
-        },
-    ];
-}
-/// CSS shadow parts of [`UiList`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum UiListPart {
-    Item,
-}
-#[allow(dead_code)]
-impl UiListPart {
-    /// The name as CSS spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Item => "item",
-        }
-    }
-}
-#[allow(dead_code)]
-impl ::core::fmt::Display for UiListPart {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-#[allow(dead_code)]
-impl UiListPart {
-    /// `host::part(name)`.
-    #[must_use]
-    pub fn selector(self, host: &str) -> String {
-        format!("{host}::part({})", self.as_str())
-    }
-}
-#[allow(dead_code)]
-impl UiButton {
-    /// Events the element fires, own and inherited.
-    pub const EVENTS: &[Event] = &[
-        Event {
-            name: "ui-press",
-            ty: "CustomEvent<PressDetail>",
-            description: "Fired when the button is pressed.",
-        },
-    ];
 }
 /// Events of [`UiButton`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1518,17 +1234,6 @@ impl ::core::fmt::Display for UiButtonEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(self.as_str())
     }
-}
-#[allow(dead_code)]
-impl UiList {
-    /// Events the element fires, own and inherited.
-    pub const EVENTS: &[Event] = &[
-        Event {
-            name: "ui-select",
-            ty: "CustomEvent<{ index: number }>",
-            description: "Fired when an item is chosen.",
-        },
-    ];
 }
 /// Events of [`UiList`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1608,9 +1313,11 @@ pub enum Tag {
 impl Tag {
     const COUNT: usize = 4usize;
     const MODULES: usize = 4usize;
+    const URLS: usize = 4usize;
     const WORDS: usize = 1usize;
     const ALL: &[Self] = &[Self::UiBadge, Self::UiButton, Self::UiCard, Self::UiList];
     const MODULE_INDICES: &[usize] = &[0usize, 1usize, 2usize, 3usize];
+    const URL_INDICES: &[usize] = &[0usize, 1usize, 2usize, 3usize];
     /// The tag as a page writes it.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -1645,21 +1352,56 @@ impl Tag {
     fn module_index(self) -> usize {
         Self::MODULE_INDICES.get(self.index()).copied().unwrap_or(0)
     }
+    fn url_index(self) -> usize {
+        Self::URL_INDICES.get(self.index()).copied().unwrap_or(0)
+    }
     /// The import specifier of the module that defines the tag.
     const fn module(self) -> &'static str {
         self.row().1
     }
-    /// The tags the element renders internally.
-    const fn dependencies(self) -> &'static [Self] {
+    /// The resolved import map URL of the module that defines the tag.
+    const fn url(self) -> &'static str {
         self.row().2
     }
-    /// The tag, its module and its dependencies.
-    const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
+    /// The tags the element renders internally.
+    const fn dependencies(self) -> &'static [Self] {
+        self.row().3
+    }
+    /// The tag, its module, its resolved URL and its dependencies.
+    const fn row(self) -> (&'static str, &'static str, &'static str, &'static [Self]) {
         match self {
-            Self::UiBadge => ("ui-badge", "@sofi-fixtures/ui-kit/ui-badge.js", &[]),
-            Self::UiButton => ("ui-button", "@sofi-fixtures/ui-kit/ui-button.js", &[]),
-            Self::UiCard => ("ui-card", "@sofi-fixtures/ui-kit/ui-card.js", &[]),
-            Self::UiList => ("ui-list", "@sofi-fixtures/ui-kit/ui-list.js", &[]),
+            Self::UiBadge => {
+                (
+                    "ui-badge",
+                    "@sofi-fixtures/ui-kit/ui-badge.js",
+                    "/vendor/@sofi-fixtures/ui-kit@0.0.0/dist/src/ui-badge.js",
+                    &[],
+                )
+            }
+            Self::UiButton => {
+                (
+                    "ui-button",
+                    "@sofi-fixtures/ui-kit/ui-button.js",
+                    "/vendor/@sofi-fixtures/ui-kit@0.0.0/dist/src/ui-button.js",
+                    &[],
+                )
+            }
+            Self::UiCard => {
+                (
+                    "ui-card",
+                    "@sofi-fixtures/ui-kit/ui-card.js",
+                    "/vendor/@sofi-fixtures/ui-kit@0.0.0/dist/src/ui-card.js",
+                    &[],
+                )
+            }
+            Self::UiList => {
+                (
+                    "ui-list",
+                    "@sofi-fixtures/ui-kit/ui-list.js",
+                    "/vendor/@sofi-fixtures/ui-kit@0.0.0/dist/src/ui-list.js",
+                    &[],
+                )
+            }
         }
     }
     #[allow(clippy::disallowed_types)]
@@ -1720,6 +1462,40 @@ pub fn module_imports(tags: &[Tag]) -> Vec<&'static str> {
 #[allow(dead_code)]
 pub fn import_map() -> String {
     IMPORT_MAP_TAG.to_owned()
+}
+/// `<link rel="modulepreload" href="...">` tags for the resolved module
+/// URLs of `tags` and the tags they render, deduplicated in first-use order.
+#[must_use]
+#[allow(dead_code)]
+pub fn preload_tags(tags: &[Tag]) -> String {
+    let mut queue = std::collections::VecDeque::from(tags.to_vec());
+    let mut seen_tags = [false; Tag::COUNT];
+    let mut seen_urls = [false; Tag::URLS];
+    let mut out = String::new();
+    while let Some(tag) = queue.pop_front() {
+        let Some(seen) = seen_tags.get_mut(tag.index()) else {
+            continue;
+        };
+        if *seen {
+            continue;
+        }
+        *seen = true;
+        queue.extend(tag.dependencies().iter().copied());
+        let url = tag.url();
+        if url.is_empty() {
+            continue;
+        }
+        if let Some(url_seen @ false) = seen_urls.get_mut(tag.url_index()) {
+            *url_seen = true;
+            let _ = core::fmt::Write::write_str(
+                &mut out,
+                "<link rel=\"modulepreload\" href=\"",
+            );
+            let _ = write_escaped(&mut out, url);
+            let _ = core::fmt::Write::write_str(&mut out, "\">");
+        }
+    }
+    out
 }
 /// One `<script type="module">import "{module}";</script>` per module
 /// of [`module_imports`]; the page's [`import_map`] resolves the
@@ -1805,17 +1581,18 @@ pub fn fouc_css_for(tags: &[Tag]) -> String {
     }
     out
 }
-/// [`IMPORT_MAP_TAG`], an optional `<style>` block of [`fouc_css_for`],
-/// and [`script_tags`] for `tags`.
+/// [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of
+/// [`fouc_css_for`], and [`script_tags`] for `tags`.
 #[must_use]
 #[allow(dead_code)]
 pub fn head_tags(tags: &[Tag]) -> String {
+    let preloads = preload_tags(tags);
     let css = fouc_css_for(tags);
     let scripts = script_tags(tags);
     if css.is_empty() {
-        format!("{IMPORT_MAP_TAG}{scripts}")
+        format!("{IMPORT_MAP_TAG}{preloads}{scripts}")
     } else {
-        format!("{IMPORT_MAP_TAG}<style>{css}</style>{scripts}")
+        format!("{IMPORT_MAP_TAG}{preloads}<style>{css}</style>{scripts}")
     }
 }
 /// Runs `render`, records every element tag formatted during it, and
@@ -1874,49 +1651,6 @@ fn write_json_str(out: &mut String, value: &str) {
         }
     }
     out.push('"');
-}
-/// Writes ` name="value"` for each set value, the value escaped.
-#[allow(dead_code)]
-fn write_texts(
-    f: &mut core::fmt::Formatter<'_>,
-    attributes: &[(&str, Option<&str>)],
-) -> core::fmt::Result {
-    for (name, value) in attributes {
-        if let Some(value) = value {
-            f.write_str(" ")?;
-            f.write_str(name)?;
-            f.write_str("=\"")?;
-            write_escaped(f, value)?;
-            f.write_str("\"")?;
-        }
-    }
-    Ok(())
-}
-/// Whether `name` can sit in markup as an attribute name: not empty, no
-/// whitespace or control character, none of `"'<>/=`.
-#[allow(dead_code)]
-fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name
-            .chars()
-            .any(|c| { c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c) })
-}
-/// Writes `{start}name="value"` for each pair with a valid name, both
-/// escaped.
-#[allow(dead_code)]
-fn write_pairs(
-    f: &mut core::fmt::Formatter<'_>,
-    start: &str,
-    pairs: &[(String, String)],
-) -> core::fmt::Result {
-    for (name, value) in pairs.iter().filter(|(name, _)| is_name(name)) {
-        f.write_str(start)?;
-        write_escaped(f, name)?;
-        f.write_str("=\"")?;
-        write_escaped(f, value)?;
-        f.write_str("\"")?;
-    }
-    Ok(())
 }
 #[allow(dead_code)]
 fn write_escaped<W: core::fmt::Write + ?Sized>(

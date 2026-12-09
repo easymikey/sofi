@@ -12,6 +12,7 @@ pub(crate) mod pins;
 pub(crate) mod prune;
 pub(crate) mod registry;
 pub(crate) mod remove;
+pub(crate) mod sync;
 pub(crate) mod update;
 pub(crate) mod vendor;
 pub(crate) mod why;
@@ -79,6 +80,10 @@ pub enum Error {
         #[diagnostic_source]
         remove::Error,
     ),
+    /// `sofi sync`: its errors keep the words of the command's own.
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Sync(#[from] sync::Error),
     /// `sofi update`: its errors keep the words of the command's own.
     #[error(transparent)]
     #[diagnostic(transparent)]

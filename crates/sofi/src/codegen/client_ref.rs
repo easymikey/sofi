@@ -296,8 +296,15 @@ mod tests {
         let files = [("widget.d.ts".into(), caller), ("identity.d.ts".into(), definition)];
         let package = Declarations::new("".into(), files.into(), None, None);
         let (elements, _) = elements(&manifest, Some(&package));
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let module_options = ModuleOptions {
+            source: "widget.json",
+            imports: Some(""),
+            import_map: None,
+            strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens_css: &[],
+        };
         let (module_source, _, _) =
             generate_module(&elements, &[], &Leptos, module_options).unwrap();
         let code = module_source.code();
@@ -337,8 +344,15 @@ mod tests {
         let package =
             Declarations::new("".into(), [("widget.d.ts".into(), aliases)].into(), None, None);
         let (elements, _) = elements(&manifest, Some(&package));
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let module_options = ModuleOptions {
+            source: "widget.json",
+            imports: Some(""),
+            import_map: None,
+            strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens_css: &[],
+        };
         let (module_source, _, _) =
             generate_module(&elements, &[], &Leptos, module_options).unwrap();
         let code = module_source.code();
@@ -424,8 +438,15 @@ mod tests {
         let files = [("widget.d.ts".into(), aliases), ("identity.d.ts".into(), identity)];
         let package = Declarations::new("".into(), files.into(), None, None);
         let (elements, _) = elements(&manifest, Some(&package));
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let module_options = ModuleOptions {
+            source: "widget.json",
+            imports: Some(""),
+            import_map: None,
+            strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens_css: &[],
+        };
         let (module_source, _, _) =
             generate_module(&elements, &[], &Leptos, module_options).unwrap();
         let code = module_source.code();
@@ -468,8 +489,15 @@ mod tests {
             ]}]
         })).unwrap();
         let (elements, _) = elements(&manifest, None);
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let module_options = ModuleOptions {
+            source: "widget.json",
+            imports: Some(""),
+            import_map: None,
+            strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens_css: &[],
+        };
         let (module_source, _, _) =
             generate_module(&elements, &[], &Leptos, module_options).unwrap();
         let text = module_source.code();

@@ -10,12 +10,18 @@ mod tests {
     }
 
     fn type_name(item: &syn::Item) -> Option<String> {
-        let tokens = item.to_token_stream();
-        syn::parse2::<syn::ItemStruct>(tokens.clone())
-            .map(|parsed| parsed.ident)
-            .or_else(|_| syn::parse2::<syn::ItemEnum>(tokens).map(|parsed| parsed.ident))
+        syn::parse2::<syn::ItemStruct>(item.to_token_stream())
             .ok()
-            .map(|ident| ident.to_string())
+            .filter(|parsed| matches!(parsed.vis, syn::Visibility::Public(_)))
+            .map(|parsed| parsed.ident.to_string())
+            .or_else(|| enum_name(item))
+    }
+
+    fn enum_name(item: &syn::Item) -> Option<String> {
+        syn::parse2::<syn::ItemEnum>(item.to_token_stream())
+            .ok()
+            .filter(|parsed| matches!(parsed.vis, syn::Visibility::Public(_)))
+            .map(|parsed| parsed.ident.to_string())
     }
 
     /// The names of the `pub fn`s in the inherent `impl` blocks of `ty` in `code`.
@@ -42,6 +48,7 @@ mod tests {
     fn method_name(item: &syn::ImplItem) -> Option<String> {
         syn::parse2::<syn::ImplItemFn>(item.to_token_stream())
             .ok()
+            .filter(|item| matches!(item.vis, syn::Visibility::Public(_)))
             .map(|item| item.sig.ident.to_string())
     }
 

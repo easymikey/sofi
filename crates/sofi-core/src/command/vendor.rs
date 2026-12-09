@@ -25,17 +25,103 @@ use crate::{
     report::{FileChanges, Report},
 };
 
+/// Source of a file written during `--used` or `--bundle` vendoring.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VendorWriteSource {
+    /// Copy an existing file from the package cache or a local library folder.
+    Copy(PathBuf),
+    /// Write synthesized bytes (for example a minified JS bundle).
+    Bytes(Vec<u8>),
+}
+
+/// One destination file write planned by the Oxc vendor/bundle step.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VendorWrite {
+    /// Target file path under `[vendor].dir`.
+    pub destination: PathBuf,
+    /// File contents or source path to copy.
+    pub source: VendorWriteSource,
+}
+
+/// What the shell plans for `--used` or `--bundle` vendoring and sync.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VendorRequest {
+    /// Project config path (`sofi.toml`) used to locate source roots.
+    pub config: PathBuf,
+    /// Optional explicit manifest path (`sofi vendor --manifest`).
+    pub manifest: Option<PathBuf>,
+    /// Resolved vendor output directory.
+    pub dir: PathBuf,
+    /// URL prefix for serving vendored files and bundles (e.g. `"/vendor"`).
+    pub url_prefix: String,
+    /// Tree-shake vendored JS to the ESM import graph of used components.
+    pub used: bool,
+    /// Bundle and minify the reachable ESM graph into `bundle.<hash>.js`.
+    pub bundle: bool,
+    /// Compute drift without modifying files on disk (`sofi sync --check`).
+    pub check: bool,
+    /// Configured generation jobs so `--used`/`--bundle` know component filters.
+    pub jobs: Vec<crate::exchange::GenerationJob>,
+    /// Local path library roots from `[dependencies]`.
+    pub libraries: Vec<PathBuf>,
+    /// Cached registry packages `(PackageId, cache_dir)`.
+    pub packages: Vec<(PackageId, PathBuf)>,
+    /// Configured static package assets to keep alongside vendored JS.
+    pub assets: Assets,
+    /// Configured pre-built package bundles.
+    pub(crate) bundles: Bundles,
+}
+
+impl VendorRequest {
+    /// Returns the configured standalone bundle path for `name`, if any.
+    #[must_use]
+    pub fn bundle_file(&self, name: &PackageName) -> Option<&Path> {
+        self.bundles.files.get(name).map(crate::config::AssetPath::as_path)
+    }
+}
+
+/// Result of planning `--used` / `--bundle` vendoring in the shell.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VendorOutcome {
+    /// Destination writes/copies to apply cleanly.
+    pub writes: Vec<VendorWrite>,
+    /// Stale `bundle.*.js` files to remove from `[vendor].dir`.
+    pub removals: Vec<PathBuf>,
+    /// Existing files or stale bundles that drifted under `--check`.
+    pub drift: Vec<PathBuf>,
+    /// Public bundle URL (`"<url-prefix>/bundle.<hash>.js"`) when bundled.
+    pub bundle_url: Option<String>,
+    /// Summary lines for stdout reporting.
+    pub lines: Vec<String>,
+}
+
+/// A value that can supply an optional [`VendorRequest`] to [`Plan::vendor`](crate::Plan::vendor).
+#[diagnostic::on_unimplemented(
+    message = "`vendor` needs a request: `{Self}` supplies none",
+    label = "this value does not implement `VendorPlans`"
+)]
+pub trait VendorPlans {
+    /// Returns the vendor request to run in the shell, or `None` when `[vendor]` is absent.
+    fn vendor_request(&self) -> Option<VendorRequest>;
+}
+
 /// Copies the JavaScript of the libraries into a directory a server serves.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Vendor {
-    /// The directory to write `<name>@<version>/...` into, for example `static/vendor`
-    pub dir: PathBuf,
+    /// The directory to write `<name>@<version>/...` into, for example `static/vendor` [default: `[vendor].dir` in `sofi.toml`]
+    pub dir: Option<PathBuf>,
     /// The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the path libraries and the `[pins]` of the config file]
     #[arg(long, value_name = "PATH")]
     pub manifest: Option<PathBuf>,
     /// The config file read when there is no `--manifest`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
     pub config: PathBuf,
+    /// Tree-shake vendored JS files to the ESM import graph of components used in project sources
+    #[arg(long)]
+    pub used: bool,
+    /// Bundle and minify reachable ESM modules into a single content-hashed file
+    #[arg(long)]
+    pub bundle: bool,
     /// The cache to read packages from; for tests.
     #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
@@ -44,6 +130,10 @@ pub struct Vendor {
 /// Why the files cannot be vendored.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
+    /// Neither `<DIR>` nor `[vendor] dir` was provided.
+    #[error("no vendor directory given")]
+    #[diagnostic(help("pass <DIR> or set [vendor] dir = \"...\" in sofi.toml"))]
+    MissingDir,
     /// A file to copy is gone, or cannot be used.
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -150,35 +240,241 @@ enum GroupKey {
 
 impl Command for Vendor {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        let Self { dir, manifest, config, .. } = self;
-        match manifest {
-            Some(path) => vendor_manifest(project, dir, path),
-            None => vendor_config(project, dir, config),
+        let flags = (self.used, self.bundle);
+        match self.manifest {
+            Some(path) => vendor_manifest(project, self.dir, path, flags),
+            None => vendor_config(project, self.dir, self.config, flags),
         }
     }
 }
 
 /// The folder's dependencies are searched, as `sofi add` searches a path library's.
-fn vendor_manifest(project: Project<'_>, out: PathBuf, manifest: PathBuf) -> Plan<'_, Report> {
+fn vendor_manifest(
+    project: Project<'_>,
+    out: Option<PathBuf>,
+    manifest: PathBuf,
+    (used, bundle): (bool, bool),
+) -> Plan<'_, Report> {
     let project_packages = fetch::resolve_manifest_dependencies(project, &manifest)
         .map(fetch::packages_from_resolution);
-    plan_vendor(project_packages, out, VendorMode::SingleManifest(manifest))
+    dispatch_vendor(
+        project_packages,
+        (out, Some(manifest.clone()), PathBuf::from("sofi.toml")),
+        (used, bundle),
+        VendorMode::SingleManifest(manifest),
+    )
 }
 
 /// The config file has its pins already.
-fn vendor_config(project: Project<'_>, out: PathBuf, config: PathBuf) -> Plan<'_, Report> {
-    let flags = Fetch { manifest: None, config, cache: None };
-    plan_vendor(fetch::config_packages(project, flags), out, VendorMode::PerPackage)
+fn vendor_config(
+    project: Project<'_>,
+    out: Option<PathBuf>,
+    config: PathBuf,
+    (used, bundle): (bool, bool),
+) -> Plan<'_, Report> {
+    let flags = Fetch { manifest: None, config: config.clone(), cache: None };
+    let project_packages = fetch::config_packages(project, flags);
+    dispatch_vendor(project_packages, (out, None, config), (used, bundle), VendorMode::PerPackage)
+}
+
+fn dispatch_vendor<S: Stage<Settled = S> + Settled>(
+    project_packages: Plan<'_, fetch::ProjectPackages, S>,
+    paths: (Option<PathBuf>, Option<PathBuf>, PathBuf),
+    flags: (bool, bool),
+    mode: VendorMode,
+) -> Plan<'_, Report> {
+    project_packages
+        .and_then(move |packages, rest| dispatch_vendor_inner(packages, rest, paths, (flags, mode)))
+}
+
+fn dispatch_vendor_inner<S: Stage<Settled = S> + Settled>(
+    packages: fetch::ProjectPackages,
+    rest: Plan<'_, (), S>,
+    paths: (Option<PathBuf>, Option<PathBuf>, PathBuf),
+    ((used, bundle), mode): ((bool, bool), VendorMode),
+) -> Plan<'_, Report> {
+    let cfg_used = packages.vendor().is_some_and(|v| v.used);
+    let cfg_bundle = packages.vendor().is_some_and(|v| v.bundle);
+    let ready = rest.map(move |()| packages);
+    if used || bundle || cfg_used || cfg_bundle {
+        plan_vendor_oxc(ready, paths, (used, bundle))
+    } else {
+        plan_vendor(ready, paths.0, mode)
+    }
+}
+
+struct PendingOxcVendor {
+    project_packages: fetch::ProjectPackages,
+    out: PathBuf,
+    manifest: Option<PathBuf>,
+    config: PathBuf,
+    used: bool,
+    bundle: bool,
+}
+
+impl CacheKeys for PendingOxcVendor {
+    fn cache_keys(&self) -> Vec<Integrity> {
+        self.project_packages.pins().iter().map(|pin| pin.1.integrity.clone()).collect()
+    }
+}
+
+struct ReadyOxcVendor(Option<VendorRequest>);
+
+impl VendorPlans for ReadyOxcVendor {
+    fn vendor_request(&self) -> Option<VendorRequest> {
+        self.0.clone()
+    }
+}
+
+fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
+    project_packages: Plan<'_, fetch::ProjectPackages, S>,
+    (out, manifest, config): (Option<PathBuf>, Option<PathBuf>, PathBuf),
+    (used, bundle): (bool, bool),
+) -> Plan<'_, Report> {
+    project_packages
+        .try_map(move |project_packages| {
+            resolve_vendor_dir(out, &project_packages).map(|out| PendingOxcVendor {
+                project_packages,
+                out,
+                manifest,
+                config,
+                used,
+                bundle,
+            })
+        })
+        .cached()
+        .try_map(|cached| -> Result<ReadyOxcVendor, Error> {
+            let (pending, found) = cached.into_parts();
+            let packages = collect_cached_packages(pending.project_packages.pins(), found)?;
+            let url_prefix = pending
+                .project_packages
+                .vendor()
+                .and_then(|v| v.url_prefix.as_ref())
+                .map(|b| b.as_str().to_owned())
+                .unwrap_or_else(|| "/vendor".to_owned());
+            let effective_used =
+                pending.used || pending.project_packages.vendor().is_some_and(|v| v.used);
+            let effective_bundle =
+                pending.bundle || pending.project_packages.vendor().is_some_and(|v| v.bundle);
+            Ok(ReadyOxcVendor(Some(VendorRequest {
+                config: pending.config,
+                manifest: pending.manifest,
+                dir: pending.out,
+                url_prefix,
+                used: effective_used,
+                bundle: effective_bundle,
+                check: false,
+                jobs: Vec::new(),
+                libraries: pending.project_packages.libraries().to_vec(),
+                packages,
+                assets: pending.project_packages.assets().clone(),
+                bundles: pending.project_packages.bundles().clone(),
+            })))
+        })
+        .vendor()
+        .map(|vendored| {
+            let (req, response) = vendored.into_parts();
+            let dir = req.0.map(|r| r.dir);
+            outcome_report(dir.as_deref(), response)
+        })
+        .report()
+}
+
+pub(crate) fn collect_cached_packages(
+    pins: &crate::pin::Pins,
+    found: Vec<InCache>,
+) -> Result<Vec<(PackageId, PathBuf)>, Error> {
+    pins.iter()
+        .zip(found)
+        .map(|(pin, cache_entry)| {
+            let id = PackageId::from(pin);
+            match cache_entry {
+                InCache::Dir(path) => Ok((id, path)),
+                InCache::Absent => Err(file::Error::Uncached(id).into()),
+                InCache::NoCache => Err(Error::NoCache),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn outcome_report(
+    vendor_dir: Option<&Path>,
+    response: Option<Result<VendorOutcome, Vec<String>>>,
+) -> Report {
+    let Some(result) = response else {
+        return Report::default();
+    };
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(lines) => {
+            return Report {
+                stderr: lines,
+                status: crate::report::ExitStatus::Error,
+                ..Report::default()
+            };
+        }
+    };
+    if !outcome.drift.is_empty() {
+        let lines =
+            outcome.drift.iter().map(|path| format!("drift in {}", path.display())).collect();
+        return Report {
+            lines: outcome.lines,
+            stderr: lines,
+            status: crate::report::ExitStatus::Failure,
+            ..Report::default()
+        };
+    }
+    let guard_root = vendor_dir.map(Path::to_path_buf);
+    let mut effects = FileChanges::new();
+    for write in outcome.writes {
+        effects = apply_vendor_write(effects, write, guard_root.clone());
+    }
+    if let Some(root) = &guard_root {
+        effects = apply_vendor_removals(effects, outcome.removals, root);
+    }
+    Report { effects, lines: outcome.lines, ..Report::default() }
+}
+
+fn apply_vendor_write(
+    effects: FileChanges,
+    write: VendorWrite,
+    guard_root: Option<PathBuf>,
+) -> FileChanges {
+    match write.source {
+        VendorWriteSource::Copy(from) => {
+            effects.with_copy(CopyPair { from, to: write.destination }, guard_root, Some(0o644))
+        }
+        VendorWriteSource::Bytes(bytes) => {
+            effects.with_generated_write(write.destination, bytes, guard_root)
+        }
+    }
+}
+
+fn apply_vendor_removals(
+    mut effects: FileChanges,
+    removals: Vec<PathBuf>,
+    root: &Path,
+) -> FileChanges {
+    for remove in removals {
+        effects = effects.with_generated_remove(remove, root.to_path_buf());
+    }
+    effects
 }
 
 /// Plans file copies under `out` from the config entries or manifest dependencies.
 fn plan_vendor<S: Stage<Settled = S> + Settled>(
     project_packages: Plan<'_, fetch::ProjectPackages, S>,
-    out: PathBuf,
+    out: Option<PathBuf>,
     mode: VendorMode,
 ) -> Plan<'_, Report> {
     project_packages
-        .map(|project_packages| VendorSources { project_packages, out, mode }) // pure:   what is to be vendored
+        .try_map(move |project_packages| {
+            resolve_vendor_dir(out, &project_packages).map(|out| VendorSources {
+                project_packages,
+                out,
+                mode,
+            })
+        }) //                                                                     pure:   what is to be vendored
         .cached() //                                                              effect: where the cache keeps each package
         .map(VendorSources::package_directories)
         .read()
@@ -188,6 +484,19 @@ fn plan_vendor<S: Stage<Settled = S> + Settled>(
         .check_copies()
         .map(CopyPlan::report_changes)
         .report()
+}
+
+fn resolve_vendor_dir(
+    out: Option<PathBuf>,
+    project_packages: &fetch::ProjectPackages,
+) -> Result<PathBuf, Error> {
+    match out {
+        Some(dir) => Ok(dir),
+        None => project_packages
+            .vendor()
+            .map(|vendor| project_packages.dir().join(&vendor.dir))
+            .ok_or(Error::MissingDir),
+    }
 }
 
 /// The packages and libraries to vendor, and where to.
@@ -824,7 +1133,14 @@ mod tests {
     const CACHED: &str = "cache/kit@1.0.0";
 
     fn vendor() -> Vendor {
-        Vendor { dir: "static".into(), manifest: None, config: "sofi.toml".into(), cache: None }
+        Vendor {
+            dir: Some("static".into()),
+            manifest: None,
+            config: "sofi.toml".into(),
+            used: false,
+            bundle: false,
+            cache: None,
+        }
     }
 
     fn found(path: &str, text: &str, mode: Option<u32>) -> (PathBuf, Result<File, file::Error>) {

@@ -7,4 +7,4 @@ error[E0308]: mismatched types
   |            expected due to this
   |
   = note: expected fn pointer `fn(sofi_compile_tests::for_maud::button::SlButton) -> SlButton`
-                found fn item `fn(sofi_compile_tests::for_maud::button::SlButton, bool) -> SlButton {sofi_compile_tests::for_maud::button::SlButton::disabled}`
+                found fn item `fn(sofi_compile_tests::for_maud::button::SlButton, _) -> SlButton {sofi_compile_tests::for_maud::button::SlButton::disabled::<_>}`

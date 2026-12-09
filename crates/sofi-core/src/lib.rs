@@ -26,5 +26,6 @@ pub use command::Command;
 pub use exchange::{Request, Requests, Responses};
 pub use plan::{Plan, Project};
 pub use sofi_types::{
-    codegen, integrity, package_json, package_name, paths, pin, range, registry_url, validated,
+    codegen, exports, integrity, package_json, package_name, paths, pin, range, registry_url,
+    validated,
 };

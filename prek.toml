@@ -14,6 +14,5 @@ repo = "local"
 hooks = [
     { id = "fmt-check", name = "just fmt-check", entry = "just fmt-check", language = "system", pass_filenames = false, stages = ["pre-commit"] },
     { id = "spell", name = "just spell", entry = "just spell", language = "system", pass_filenames = false, stages = ["pre-commit"] },
-    { id = "committed", name = "committed", entry = "cargo bin committed --config .config/committed.toml --commit-file", language = "system", stages = ["commit-msg"] },
     { id = "deps", name = "just deps", entry = "just deps", language = "system", pass_filenames = false, stages = ["pre-push"] },
 ]

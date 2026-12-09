@@ -77,6 +77,8 @@ struct Case {
     /// A rename rule such as `sl-*=acme-*`.
     rename: Option<&'static str>,
     strip_prefix: &'static str,
+    meta: bool,
+    serde: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +99,8 @@ impl Case {
             only: None,
             rename: None,
             strip_prefix: "",
+            meta: false,
+            serde: false,
         }
     }
 
@@ -124,9 +128,19 @@ impl Case {
         Self { strip_prefix: prefix, ..self }
     }
 
+    const fn meta(self) -> Self {
+        Self { meta: true, ..self }
+    }
+
+    const fn serde(self) -> Self {
+        Self { serde: true, ..self }
+    }
+
     fn codegen<B: Backend + Default + 'static>(&self, dir: &str) -> Result<Codegen, BuildError> {
         let elements = Elements::<B>::new(format!("{TESTS}/{}", self.manifest))
             .strip_prefix(self.strip_prefix)
+            .meta(self.meta)
+            .serde(self.serde)
             .cache(Cache::new(format!("{TESTS}/fixtures/cache")));
         let elements = self
             .types
@@ -155,21 +169,22 @@ fn plan<B: Backend + Default + 'static>(dir: &str, cases: &[Case]) -> Result<Cod
 const HTML: &[Case] = &[
     Case::new("bare", "fixtures/bare.json"),
     Case::new("button", "fixtures/button.json"),
+    Case::new("button_serde", "fixtures/button.json").serde(),
     Case::new("details_features", "fixtures/details.json").features(),
     Case::new("details_split", "fixtures/details.json").modules(),
     Case::new("colliding_features", "fixtures/colliding-tags.json").features(),
     Case::new("colliding_modules", "fixtures/colliding-tags.json").modules(),
-    Case::new("css", "fixtures/css.json"),
+    Case::new("css", "fixtures/css.json").meta(),
     Case::new("deprecated", "fixtures/deprecated.json"),
     Case::new("escaping", "fixtures/escaping.json"),
-    Case::new("events", "fixtures/events.json").types("fixtures/events"),
+    Case::new("events", "fixtures/events.json").types("fixtures/events").meta(),
     Case::new("json", "fixtures/json.json"),
     Case::new("keyword_features", "fixtures/keyword-tags.json").features(),
     Case::new("keyword_modules", "fixtures/keyword-tags.json").modules(),
     Case::new("lion", "fixtures/lion-0.26.0.json").types("fixtures/lion/dist-types"),
     Case::new("material_web", "fixtures/material-web-2.5.0.json"),
     Case::new("names", "fixtures/names.json").types("fixtures/names"),
-    Case::new("properties", "fixtures/properties.json"),
+    Case::new("properties", "fixtures/properties.json").meta(),
     Case::new("reserved", "fixtures/reserved.json"),
     Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
     Case::new("scripts_acme", "fixtures/scripts/shoelace/custom-elements.json")
@@ -178,7 +193,7 @@ const HTML: &[Case] = &[
     Case::new("scripts_material", "fixtures/scripts/material/custom-elements.json"),
     Case::new("scripts_shoelace", "fixtures/scripts/shoelace/custom-elements.json"),
     Case::new("scripts_webawesome", "fixtures/scripts/webawesome/custom-elements.json"),
-    Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
+    Case::new("shoelace", "fixtures/shoelace-2.20.1.json").meta(),
     Case::new("webawesome", "fixtures/webawesome-3.14.0.json").types("fixtures/webawesome"),
 ];
 
@@ -189,6 +204,12 @@ const MAUD: &[Case] = &[
     Case::new("deprecated", "fixtures/deprecated.json"),
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
+];
+
+#[cfg(feature = "askama")]
+const ASKAMA: &[Case] = &[
+    Case::new("button", "fixtures/button.json"),
+    Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
 ];
 
 #[cfg(feature = "leptos")]
@@ -239,6 +260,8 @@ fn main() -> Result<(), BuildError> {
         plan::<Html>("for_html", HTML)?,
         #[cfg(feature = "maud")]
         plan::<sofi::maud::Maud>("for_maud", MAUD)?,
+        #[cfg(feature = "askama")]
+        plan::<sofi::askama::Askama>("for_askama", ASKAMA)?,
         #[cfg(feature = "leptos")]
         plan::<sofi::leptos::Leptos>("for_leptos", LEPTOS)?,
         #[cfg(feature = "dioxus")]

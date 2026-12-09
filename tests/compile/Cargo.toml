@@ -3,8 +3,8 @@ name = "sofi-compile-tests"
 version = "0.0.0"
 # Compile generated code as an Edition 2021 consumer.
 edition = "2021"
-# never published; leptos pulls uuid, which needs 1.89 (D54: non-library packages use 1.100)
-rust-version = "1.100"
+# never published; leptos pulls uuid, which needs 1.89
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -13,7 +13,7 @@ publish = false
 
 # The generated code, in `OUT_DIR`, names these crates; machete scans only `src/`.
 [package.metadata.cargo-machete]
-ignored = ["maud", "js-sys", "wasm-bindgen", "leptos", "dioxus", "web-sys"]
+ignored = ["askama", "maud", "js-sys", "serde", "wasm-bindgen", "leptos", "dioxus", "web-sys"]
 
 # One feature per backend: `maud`, `leptos` and `dioxus` each generate and compile
 # their cases; the dependency-free HTML cases are always compiled.
@@ -25,24 +25,27 @@ a-b-c = []
 abc- = []
 type- = []
 mod- = []
+askama = ["dep:askama", "sofi/askama"]
 maud = ["dep:maud", "sofi/maud"]
 leptos = ["dep:leptos", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/leptos"]
 dioxus = ["dep:dioxus", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/dioxus"]
 
 [dependencies]
+askama = { workspace = true, optional = true }
 dioxus = { version = "=0.7.10", default-features = false, features = ["web", "macro", "html", "signals", "hooks"], optional = true }
 js-sys = { version = "=0.3.107", optional = true }
 leptos = { version = "=0.8.23", features = ["csr"], optional = true }
 maud = { version = "=0.27.0", optional = true }
+serde = { workspace = true }
 wasm-bindgen = { version = "=0.2.130", optional = true }
 web-sys = { version = "=0.3.107", features = ["CustomEvent", "Element", "Event", "EventTarget"], optional = true }
 
 [dev-dependencies]
-sofi.workspace = true
+sofi = { workspace = true, features = ["pretty", "packages"] }
 trybuild.workspace = true
 
 [build-dependencies]
-sofi.workspace = true
+sofi = { workspace = true, features = ["pretty", "packages"] }
 thiserror.workspace = true
 
 # The workspace lint levels, minus what sofi's generated code legitimately trips: it

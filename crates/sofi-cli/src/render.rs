@@ -1,12 +1,12 @@
 //! Renders CLI diagnostics. In JSON mode, each record includes a `kind` and
-//! the nearest available help. In text mode, `miette` enables colour on
-//! terminal stderr unless `NO_COLOR` is set.
+//! the nearest available help. In text mode, terminal stderr gets ANSI
+//! colour unless `NO_COLOR` is set.
 
 use core::error::Error;
 use core::fmt;
 use core::iter::successors;
 
-use miette::{Diagnostic, MietteHandlerOpts, ReportHandler as _, Severity, SourceCode};
+use miette::{Diagnostic, Severity, SourceCode};
 use serde_json::{Value, json};
 
 pub(crate) use sofi_core::report::Format;
@@ -22,17 +22,171 @@ struct TextDiagnostic<'a>(&'a dyn Diagnostic);
 
 impl fmt::Display for TextDiagnostic<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        handler().debug(self.0, f)
+        write_diagnostic(f, self.0, true, use_color())
     }
 }
 
-/// `miette`'s own handler; it decides colour and unicode from the terminal
-/// (the tests pin them). Lines are never wrapped: a path or URL stays whole.
-fn handler() -> miette::MietteHandler {
-    let opts = MietteHandlerOpts::new().wrap_lines(false);
+struct DiagnosticDisplay<'a>(&'a dyn Diagnostic, bool);
+
+impl fmt::Display for DiagnosticDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_diagnostic(f, self.0, false, self.1)
+    }
+}
+
+fn use_color() -> bool {
     #[cfg(test)]
-    let opts = opts.color(false).unicode(true);
-    opts.build()
+    {
+        false
+    }
+    #[cfg(not(test))]
+    {
+        use std::io::IsTerminal as _;
+        std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+    }
+}
+
+enum Cause<'a> {
+    Diagnostic(&'a dyn Diagnostic),
+    Standard(&'a (dyn Error + 'static)),
+}
+
+fn diagnostic_causes(error: &dyn Diagnostic) -> impl Iterator<Item = Cause<'_>> {
+    successors(Some(Cause::Diagnostic(error)), |cause| match *cause {
+        Cause::Diagnostic(diagnostic) => diagnostic
+            .diagnostic_source()
+            .map(Cause::Diagnostic)
+            .or_else(|| diagnostic.source().map(Cause::Standard)),
+        Cause::Standard(source) => source.source().map(Cause::Standard),
+    })
+    .skip(1)
+}
+
+#[derive(Clone, Copy)]
+struct Style {
+    ansi: &'static str,
+    color: bool,
+}
+
+fn severity_style(severity: Option<Severity>, color: bool) -> (char, Style) {
+    let (icon, ansi) = match severity {
+        None | Some(Severity::Error) => ('×', "\x1b[31m"),
+        Some(Severity::Warning) => ('⚠', "\x1b[33m"),
+        Some(Severity::Advice) => ('☞', "\x1b[36m"),
+    };
+    (icon, Style { ansi, color })
+}
+
+fn write_styled(f: &mut fmt::Formatter<'_>, style: Style, text: impl fmt::Display) -> fmt::Result {
+    if style.color { write!(f, "{}{text}\x1b[0m", style.ansi) } else { write!(f, "{text}") }
+}
+
+fn write_diagnostic(
+    f: &mut fmt::Formatter<'_>,
+    diag: &dyn Diagnostic,
+    with_causes: bool,
+    color: bool,
+) -> fmt::Result {
+    let (icon, style) = severity_style(diag.severity(), color);
+    let message = diag.to_string();
+    let mut lines = message.split('\n');
+    if let Some(first) = lines.next() {
+        write!(f, "  ")?;
+        write_styled(f, style, icon)?;
+        writeln!(f, " {first}")?;
+    }
+    for line in lines {
+        write!(f, "  ")?;
+        write_styled(f, style, '│')?;
+        writeln!(f, " {line}")?;
+    }
+    if with_causes {
+        write_causes(f, diag, style)?;
+    }
+    if let Some(help) = diag.help() {
+        write_help(f, &help.to_string(), color)?;
+    }
+    if with_causes {
+        write_related(f, diag, color)?;
+    }
+    Ok(())
+}
+
+fn write_causes(f: &mut fmt::Formatter<'_>, diag: &dyn Diagnostic, style: Style) -> fmt::Result {
+    let mut iter = diagnostic_causes(diag).peekable();
+    while let Some(cause) = iter.next() {
+        let is_last = iter.peek().is_none();
+        let body = match cause {
+            Cause::Diagnostic(inner) => DiagnosticDisplay(inner, style.color).to_string(),
+            Cause::Standard(err) => err.to_string(),
+        };
+        write_cause_body(f, is_last, style, &body)?;
+    }
+    Ok(())
+}
+
+fn write_cause_body(
+    f: &mut fmt::Formatter<'_>,
+    is_last: bool,
+    style: Style,
+    body: &str,
+) -> fmt::Result {
+    let branch = if is_last { "╰─▶" } else { "├─▶" };
+    let bar = if is_last { ' ' } else { '│' };
+    let mut lines = body.split('\n');
+    if let Some(first) = lines.next() {
+        write!(f, "  ")?;
+        write_styled(f, style, branch)?;
+        writeln!(f, " {first}")?;
+    }
+    for line in lines {
+        write_cause_line(f, bar, style, line)?;
+    }
+    Ok(())
+}
+
+fn write_cause_line(
+    f: &mut fmt::Formatter<'_>,
+    bar: char,
+    style: Style,
+    line: &str,
+) -> fmt::Result {
+    if line.is_empty() {
+        return writeln!(f);
+    }
+    write!(f, "  ")?;
+    write_styled(f, style, bar)?;
+    writeln!(f, "   {line}")
+}
+
+fn write_help(f: &mut fmt::Formatter<'_>, help: &str, color: bool) -> fmt::Result {
+    let style = Style { ansi: "\x1b[36m", color };
+    let mut lines = help.split('\n');
+    if let Some(first) = lines.next() {
+        write!(f, "  ")?;
+        write_styled(f, style, "help:")?;
+        writeln!(f, " {first}")?;
+    }
+    for line in lines {
+        writeln!(f, "        {line}")?;
+    }
+    Ok(())
+}
+
+fn write_related(f: &mut fmt::Formatter<'_>, diag: &dyn Diagnostic, color: bool) -> fmt::Result {
+    let Some(related) = diag.related() else {
+        return Ok(());
+    };
+    for rel in related {
+        let label = match rel.severity() {
+            None | Some(Severity::Error) => "Error:",
+            Some(Severity::Warning) => "Warning:",
+            Some(Severity::Advice) => "Advice:",
+        };
+        writeln!(f, "\n{label}\n")?;
+        write_diagnostic(f, rel, true, color)?;
+    }
+    Ok(())
 }
 
 /// Renders a graphical report in text mode or one compact record in JSON mode.
@@ -93,20 +247,7 @@ fn json_report(
 }
 
 fn cause_messages(error: &dyn Diagnostic) -> impl Iterator<Item = Value> + '_ {
-    enum Cause<'a> {
-        Diagnostic(&'a dyn Diagnostic),
-        Standard(&'a (dyn Error + 'static)),
-    }
-
-    successors(Some(Cause::Diagnostic(error)), |cause| match *cause {
-        Cause::Diagnostic(diagnostic) => diagnostic
-            .diagnostic_source()
-            .map(Cause::Diagnostic)
-            .or_else(|| diagnostic.source().map(Cause::Standard)),
-        Cause::Standard(source) => source.source().map(Cause::Standard),
-    })
-    .skip(1)
-    .map(|cause| match cause {
+    diagnostic_causes(error).map(|cause| match cause {
         Cause::Diagnostic(diagnostic) => diagnostic.to_string().into(),
         Cause::Standard(source) => source.to_string().into(),
     })

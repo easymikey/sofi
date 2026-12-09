@@ -99,7 +99,7 @@ impl backend::Generator for Maud {
             tokens: quote! {
                 impl maud::Render for #name {
                     fn render_to(&self, buf: &mut String) {
-                        let _ = core::fmt::Write::write_fmt(buf, format_args!("{self}"));
+                        let _ = self.write_html(buf);
                     }
                 }
             },
@@ -128,6 +128,12 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
         #[must_use]
         pub fn import_map_markup() -> maud::Markup {
             maud::PreEscaped(import_map())
+        }
+
+        /// [`preload_tags`] as maud markup.
+        #[must_use]
+        pub fn preload_tags_markup(tags: &[#tag]) -> maud::Markup {
+            maud::PreEscaped(preload_tags(tags))
         }
 
         /// [`head_tags`] as maud markup.

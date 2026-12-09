@@ -2,6 +2,7 @@
 
 use core::{fmt, str::FromStr};
 
+#[cfg(feature = "cli")]
 use crate::registry_url::RedactedUrl;
 
 // Already parsed and `Ord`; a wrapper would only forward.
@@ -48,6 +49,7 @@ pub enum ParseError {
         algorithm: crate::integrity::Algorithm,
     },
     /// The text is not a URL.
+    #[cfg(feature = "cli")]
     #[error("{url} is not a URL")]
     Url {
         /// The refused text, without the credential.
@@ -57,6 +59,7 @@ pub enum ParseError {
         reason: url::ParseError,
     },
     /// The URL is neither https nor local http.
+    #[cfg(feature = "cli")]
     #[error("{url} is not an https URL")]
     #[cfg_attr(
         feature = "cli",
@@ -67,6 +70,7 @@ pub enum ParseError {
         url: RedactedUrl,
     },
     /// The URL is http to a remote host.
+    #[cfg(feature = "cli")]
     #[error("{url} would send the token unencrypted")]
     #[cfg_attr(
         feature = "cli",
@@ -77,12 +81,14 @@ pub enum ParseError {
         url: RedactedUrl,
     },
     /// The registry base URL contains a query or fragment.
+    #[cfg(feature = "cli")]
     #[error("registry URL {url} contains a query or fragment")]
     RegistryQueryOrFragment {
         /// The registry address with sensitive parts removed.
         url: RedactedUrl,
     },
     /// The URL carries a user name or password.
+    #[cfg(feature = "cli")]
     #[error("the URL {url} carries a user name or password")]
     #[cfg_attr(
         feature = "cli",

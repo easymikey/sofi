@@ -94,7 +94,7 @@ strict-ssl = false
         assert!(text.contains(app), "{text}");
         assert!(text.contains(pins), "{text}");
         assert!(text.contains("# keep this"), "{text}");
-        let manifest: toml::Table = text.parse().unwrap();
+        let manifest: toml_edit::DocumentMut = text.parse().unwrap();
         let entry = &manifest["package"]["metadata"]["sofi"]["dependencies"]["@acme/ui"];
         assert_eq!(entry["version"].as_str(), Some("^1"));
         assert_eq!(entry["output"].as_str(), Some("src/ui.rs"));

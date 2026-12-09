@@ -6,7 +6,10 @@ pub(crate) mod configured;
 pub(crate) mod job;
 pub(crate) mod report;
 
-use std::path::{Component, Path, PathBuf};
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::error::{Error as JobError, Nested};
 use job::{Job, JobInputs, Layout};
@@ -83,7 +86,11 @@ pub(crate) fn generate_from_flags(args: &Generate) -> Option<Report> {
     Some(result.unwrap_or_else(|problems| report::render_errors(problems, args.format)))
 }
 
-fn run_explicit(job: Job, args: &Generate, options: RunOptions) -> Report {
+fn run_explicit(mut job: Job, args: &Generate, options: RunOptions) -> Report {
+    if args.used {
+        let mentions = Arc::new(sofi::used::UsedMentions::scan_project(Path::new("."), None));
+        job = job.used_in(mentions);
+    }
     let verified = match check_custom_data_outputs(
         std::iter::once(("--output", &job)),
         args.vscode_data.as_deref(),
@@ -224,6 +231,9 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
         ("--layout", args.layout.is_some()),
         ("--backend", args.backend.is_some()),
         ("--loader", args.loader.is_some()),
+        ("--meta", args.meta),
+        ("--serde", args.serde),
+        ("--tokens", !args.tokens.is_empty()),
     ]
     .into_iter()
     .filter(|(_, given)| *given)
@@ -250,6 +260,11 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
                 except: args.except.clone(),
                 rename: args.rename.clone(),
                 strip_prefix: args.strip_prefix.clone(),
+                meta: args.meta,
+                serde: args.serde,
+                tokens: args.tokens.clone(),
+                used: args.used,
+                import_base: None,
             },
             pins: None,
         },

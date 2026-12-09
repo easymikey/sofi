@@ -14,7 +14,7 @@ include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:miette"]
+cli = ["dep:clap", "dep:miette", "dep:url"]
 
 [dependencies]
 base64.workspace = true
@@ -24,7 +24,7 @@ nodejs-semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-url.workspace = true
+url = { workspace = true, optional = true }
 
 [dev-dependencies]
 insta.workspace = true

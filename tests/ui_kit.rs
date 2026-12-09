@@ -66,12 +66,12 @@ mod tests {
     }
 
     #[rstest]
-    #[case::badge("pub struct UiBadge ")]
-    #[case::button("pub struct UiButton ")]
-    #[case::card("pub struct UiCard ")]
-    #[case::list("pub struct UiList ")]
+    #[case::badge("pub struct UiBadge(")]
+    #[case::button("pub struct UiButton(")]
+    #[case::card("pub struct UiCard(")]
+    #[case::list("pub struct UiList(")]
     #[case::own_package_type_enum("pub enum Size {")]
-    #[case::own_package_type_use("    size: Option<Size>,")]
+    #[case::own_package_type_use("pub fn size(self, size: impl Into<Option<Size>>) -> Self")]
     #[case::library_interface_struct("pub struct PressDetail {")]
     #[case::library_interface_detail("/// Detail: [`PressDetail`].")]
     fn the_generated_html_holds(#[case] needle: &str) {

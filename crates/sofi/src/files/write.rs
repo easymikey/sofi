@@ -63,11 +63,11 @@ pub fn absent_watch_path(path: &Path, out: &Path) -> std::io::Result<PathBuf> {
     if watch_dir_matches(&dir, &target) {
         return Ok(dir);
     }
-    let staging = tempfile::tempdir_in(out)?;
+    let staging = StagedDir::in_dir(out)?;
     prepare_watch(staging.path(), &target)?;
     match fs::rename(staging.path(), &dir) {
         Ok(()) => {
-            drop(staging.keep());
+            staging.keep();
             Ok(dir)
         }
         Err(err)
@@ -77,6 +77,36 @@ pub fn absent_watch_path(path: &Path, out: &Path) -> std::io::Result<PathBuf> {
             Ok(dir)
         }
         Err(err) => Err(err),
+    }
+}
+
+struct StagedDir {
+    path: PathBuf,
+    cleanup: bool,
+}
+
+impl StagedDir {
+    fn in_dir(parent: &Path) -> std::io::Result<Self> {
+        (0..=u32::MAX)
+            .map(|attempt| parent.join(format!(".sofi-watch.{}.{attempt}.tmp", std::process::id())))
+            .map(|candidate| std::fs::create_dir(&candidate).map(|()| candidate))
+            .find(|res| !matches!(res, Err(err) if err.kind() == ErrorKind::AlreadyExists))
+            .unwrap_or_else(|| Err(std::io::Error::other("no free name for a staging directory")))
+            .map(|path| Self { path, cleanup: true })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn keep(mut self) {
+        self.cleanup = false;
+    }
+}
+
+impl Drop for StagedDir {
+    fn drop(&mut self) {
+        self.cleanup.then(|| std::fs::remove_dir_all(&self.path));
     }
 }
 

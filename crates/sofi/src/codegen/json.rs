@@ -74,7 +74,7 @@ pub(crate) fn json_write_statements(
     shape: &JsonShape,
     value: &Ident,
 ) -> (TokenStream, std::collections::BTreeSet<Helper>) {
-    let json = &mut Json::new(Interop::ServerOnly);
+    let json = &mut Json::new(Interop::ServerOnly, false);
     (write(json, shape, value), std::mem::take(&mut json.helpers))
 }
 
@@ -139,12 +139,14 @@ pub(super) struct Json {
     /// With client readers, types get `from_js` and event details
     /// `from_event`.
     pub(super) interop: Interop,
+    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
+    pub(super) serde: bool,
     /// `view!` and `rsx!` bodies, spliced in after printing.
     pub(super) bodies: Bodies,
 }
 
 impl Json {
-    pub(super) fn new(interop: Interop) -> Self {
+    pub(super) fn new(interop: Interop, serde: bool) -> Self {
         let taken = Names::taking([
             "String",
             "Option",
@@ -170,6 +172,7 @@ impl Json {
             emitted_methods: std::collections::BTreeSet::new(),
             helpers: std::collections::BTreeSet::new(),
             interop,
+            serde,
             bodies: Bodies::default(),
         }
     }
@@ -748,7 +751,7 @@ fn write_tuple(json: &mut Json, items: &[(JsonShape, Presence)], value: &Ident) 
         .map(|(index, (item, presence))| {
             let part = format_ident!("{value}_{index}");
             let write = write(json, item, &part);
-            let position = syn::Index::from(index);
+            let position = proc_macro2::Literal::usize_unsuffixed(index);
             let comma = (index > 0).then(|| quote! { out.push(','); });
             match presence {
                 Presence::Required => quote! {
@@ -913,16 +916,18 @@ pub(super) fn json_string(value: &str) -> String {
 }
 
 #[cfg(test)]
+#[cfg(feature = "pretty")]
 mod tests {
     use super::{Interop, Json, JsonWriter, Types, UnionMember, named_union};
 
+    #[cfg(feature = "pretty")]
     #[test]
     fn client_union_reads_a_literal_before_its_open_type_despite_name_collision() {
         let members = [
             UnionMember::String,
             UnionMember::StringLiteral { value: "exact".into(), label: Some("String".into()) },
         ];
-        let mut json = Json::new(Interop::ClientReaders);
+        let mut json = Json::new(Interop::ClientReaders, false);
         let mut types = Types { json: &mut json, writer: JsonWriter::Included };
         drop(named_union(&mut types, "Choice", &members));
         let source = prettyplease::unparse(&syn::parse2(json.items.into_iter().collect()).unwrap());

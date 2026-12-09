@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use crate::{
     advisory::Advisory,
     elements::{Error, FileFinding, ManifestDiff},
-    exchange::{CodegenResponse, InCache},
+    exchange::{CodegenResponse, InCache, VendorOutcome},
     fetch::FetchOutcome,
     file::{CopyStatus, Dir, File},
     npmrc::Registries,
@@ -194,6 +194,21 @@ pub struct Generated<T> {
 impl<T> Generated<T> {
     /// The value and the response, each owned.
     pub fn into_parts(self) -> (T, Result<CodegenResponse, Vec<String>>) {
+        (self.value, self.response)
+    }
+}
+
+/// A value and what `--used` / `--bundle` vendoring produced in the shell.
+#[derive(Debug, Clone)]
+#[must_use = "the vendor response does nothing until a pure step reads it"]
+pub struct Vendored<T> {
+    pub(super) value: T,
+    pub(super) response: Option<Result<VendorOutcome, Vec<String>>>,
+}
+
+impl<T> Vendored<T> {
+    /// The value and the optional vendor response, each owned.
+    pub fn into_parts(self) -> (T, Option<Result<VendorOutcome, Vec<String>>>) {
         (self.value, self.response)
     }
 }

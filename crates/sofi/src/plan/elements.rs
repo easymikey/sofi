@@ -1,6 +1,8 @@
 //! [`Elements`]: a description of one generation run, interpreted by
 //! [`Elements::generate`].
 
+#[cfg(feature = "tooling")]
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, BTreeSet},
     iter::once,
@@ -10,8 +12,10 @@ use std::{
 use sofi_types::codegen::{Loader, RenameRule, TagGlob};
 use wildmatch::WildMatch;
 
+#[cfg(feature = "packages")]
+use crate::Cache;
 use crate::{
-    Backend, Cache, Diagnostic, Error, Errors, GeneratedModule, ImportBase, Interop, Member, Pins,
+    Backend, Diagnostic, Error, Errors, GeneratedModule, ImportBase, Interop, Member, Pins,
     Scripts, TagName,
     backend::Erased,
     codegen,
@@ -49,7 +53,9 @@ pub struct Elements<B> {
     pub(crate) manifest: PathBuf,
     types: Option<PathBuf>,
     import_base: ImportBase,
+    bundle_url: Option<String>,
     loader: Loader,
+    #[cfg(feature = "packages")]
     cache: Option<Cache>,
     /// The packages pinned for the library, given instead of the `sofi.toml`
     /// ones.
@@ -57,6 +63,13 @@ pub struct Elements<B> {
     selection_globs: SelectionGlobs,
     rename: Rename,
     strip_prefix: Option<String>,
+    meta: bool,
+    serde: bool,
+    tokens: Vec<PathBuf>,
+    #[cfg(feature = "tooling")]
+    used: Option<Arc<crate::used::UsedMentions>>,
+    #[cfg(feature = "tooling")]
+    allow_empty: bool,
     backend: B,
 }
 
@@ -91,12 +104,21 @@ impl<B: Backend + Default> Elements<B> {
             manifest: manifest.into(),
             types: None,
             import_base: ImportBase::default(),
+            bundle_url: None,
             loader: Loader::default(),
+            #[cfg(feature = "packages")]
             cache: None,
             pins: None,
             selection_globs: SelectionGlobs::default(),
             rename: Rename::default(),
             strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens: Vec::new(),
+            #[cfg(feature = "tooling")]
+            used: None,
+            #[cfg(feature = "tooling")]
+            allow_empty: false,
             backend: B::default(),
         }
     }
@@ -148,6 +170,25 @@ impl<B: Backend + Default> Elements<B> {
         Self { strip_prefix: Some(prefix.into()), ..self }
     }
 
+    /// Emits reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`,
+    /// `STATES`, `CSS_PROPERTIES`) on server backends (default `false`).
+    pub fn meta(self, meta: bool) -> Self {
+        Self { meta, ..self }
+    }
+
+    /// Emits manual `serde::Serialize` and `serde::Deserialize` impls on
+    /// generated literal-union attribute enums (default `false`).
+    pub fn serde(self, serde: bool) -> Self {
+        Self { serde, ..self }
+    }
+
+    /// Scans `--*` CSS custom property declarations from `path` and emits
+    /// `pub mod tokens` constants (default none).
+    pub fn tokens_from(self, path: impl Into<PathBuf>) -> Self {
+        let tokens = self.tokens.into_iter().chain([path.into()]).collect();
+        Self { tokens, ..self }
+    }
+
     /// The directory searched for `.d.ts` files; default: the directory of
     /// package.json `types` next to the manifest, else the manifest's
     /// directory.
@@ -179,8 +220,46 @@ impl<B: Backend + Default> Elements<B> {
         Self { import_base: base, ..self }
     }
 
+    /// Overrides the generated import map so every component specifier maps to
+    /// `url` (used by `sofi vendor --bundle` and `sofi sync --bundle`).
+    #[cfg(feature = "tooling")]
+    pub fn bundle_url(self, url: impl Into<String>) -> Self {
+        Self { bundle_url: Some(url.into()), ..self }
+    }
+
+    /// Prunes generated elements to tags/idents referenced in `mentions` plus
+    /// transitive manifest `dependency_tags`.
+    #[cfg(feature = "tooling")]
+    pub fn used_in(self, mentions: Arc<crate::used::UsedMentions>) -> Self {
+        Self { used: Some(mentions), allow_empty: true, ..self }
+    }
+
+    /// Permits zero selected elements without returning [`Error::NothingSelected`].
+    #[cfg(feature = "tooling")]
+    pub fn allow_empty(self, allow_empty: bool) -> Self {
+        Self { allow_empty, ..self }
+    }
+
+    /// Returns the component module specifiers selected by this plan (after
+    /// `only`/`except`/`used_in` filtering and transitive dependencies).
+    ///
+    /// # Errors
+    ///
+    /// Returns any errors from reading or validating the manifest.
+    #[cfg(feature = "tooling")]
+    pub fn selected_module_specifiers(&self) -> Result<Vec<String>, Errors> {
+        let generated = self.generate_source()?;
+        Ok(generated
+            .elements
+            .into_iter()
+            .chain(generated.dependencies)
+            .map(|element| element.module.as_str().to_owned())
+            .collect())
+    }
+
     /// The cache `sofi fetch` filled, which dependency types are read from;
     /// default: [`Cache::user`].
+    #[cfg(feature = "packages")]
     pub fn cache(self, cache: Cache) -> Self {
         Self { cache: Some(cache), ..self }
     }
@@ -222,24 +301,51 @@ impl<B: Backend + Default> Elements<B> {
 
     /// Generates the parsed module AST and selection outputs without forcing an unparse.
     pub(crate) fn generate_source(&self) -> Result<GeneratedSource, Errors> {
-        self.generate_allow_empty()
-            .and_then(|generated| generated.nonempty(&self.manifest.display().to_string()))
+        finish_generated_source(self.generate_allow_empty()?, &self.manifest, self.permits_empty())
+    }
+
+    #[cfg(feature = "tooling")]
+    fn permits_empty(&self) -> bool {
+        self.allow_empty || self.used.is_some()
+    }
+
+    #[cfg(not(feature = "tooling"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "tooling feature inspects self.allow_empty and self.used"
+    )]
+    const fn permits_empty(&self) -> bool {
+        false
     }
 
     /// As [`generate_source`](Self::generate_source), without the check that an element is kept.
     fn generate_allow_empty(&self) -> Result<GeneratedSource, Errors> {
-        let packages = Packages { cache: self.cache.as_ref(), pins: self.pins.as_ref() };
+        let packages = Packages {
+            #[cfg(feature = "packages")]
+            cache: self.cache.as_ref(),
+            pins: self.pins.as_ref(),
+        };
         let import_base = (self.loader == Loader::ImportMap).then_some(&self.import_base);
-        let inputs = read::read(&self.manifest, self.types.as_deref(), import_base, packages)
-            .map_err(Errors::from)?;
+        let inputs = read::read(
+            &self.manifest,
+            (self.types.as_deref(), &self.tokens),
+            import_base,
+            packages,
+        )
+        .map_err(Errors::from)?;
         let source = self.manifest.display().to_string();
         let generation = Generation {
             source: &source,
             backend: &self.backend,
             loader: self.loader,
+            bundle_url: self.bundle_url.as_deref(),
             selection_globs: &self.selection_globs,
             rename: &self.rename,
             strip_prefix: self.strip_prefix.as_deref(),
+            meta: self.meta,
+            serde: self.serde,
+            #[cfg(feature = "tooling")]
+            used: self.used.as_deref(),
         };
         generate_core(inputs, &generation)
     }
@@ -249,6 +355,9 @@ impl<B: Backend + Default> Elements<B> {
 pub(crate) struct GeneratedSource {
     pub(crate) module_source: codegen::ModuleSource,
     pub(crate) elements: Vec<model::Element>,
+    #[cfg(feature = "tooling")]
+    pub(crate) dependencies: Vec<model::Element>,
+    #[cfg(feature = "pretty")]
     pub(crate) structs: Vec<String>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) inputs: BTreeSet<crate::Input>,
@@ -267,7 +376,12 @@ impl GeneratedSource {
         GeneratedModule {
             diagnostics: self.diagnostics,
             inputs: self.inputs,
-            parts: ModuleParts::new(module_source, self.elements, self.package_json),
+            parts: ModuleParts::new(
+                module_source,
+                #[cfg(feature = "tooling")]
+                self.elements,
+                self.package_json,
+            ),
         }
     }
 }
@@ -345,9 +459,16 @@ struct Glob {
 impl Glob {
     /// The tag of `tags` within edit distance 2 of the glob text without its
     /// `*`s, the nearest first.
+    #[cfg(feature = "tooling")]
     fn closest<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Option<TagName> {
         let text = self.glob.as_str().replace('*', "");
         crate::lint::closest(&text, tags).and_then(|tag| tag.parse().ok())
+    }
+
+    #[cfg(not(feature = "tooling"))]
+    #[expect(clippy::unused_self, reason = "matches tooling signature")]
+    fn closest<'tag>(&self, _tags: impl Iterator<Item = &'tag str>) -> Option<TagName> {
+        None
     }
 
     fn new(glob: TagGlob) -> Self {
@@ -557,15 +678,28 @@ fn rename_element(element: model::Element, rules: &Rules) -> Result<model::Eleme
     Ok(model::Element { tag, dependency_tags, ..element })
 }
 
+fn finish_generated_source(
+    generated: GeneratedSource,
+    manifest: &Path,
+    allow_empty: bool,
+) -> Result<GeneratedSource, Errors> {
+    if allow_empty { Ok(generated) } else { generated.nonempty(&manifest.display().to_string()) }
+}
+
 /// The settings of one generation besides its inputs: the manifest path as
 /// given (`source`), the backend, the tag filter and the rename.
 struct Generation<'a> {
     source: &'a str,
     backend: &'a dyn Erased,
     loader: Loader,
+    bundle_url: Option<&'a str>,
     selection_globs: &'a SelectionGlobs,
     rename: &'a Rename,
     strip_prefix: Option<&'a str>,
+    meta: bool,
+    serde: bool,
+    #[cfg(feature = "tooling")]
+    used: Option<&'a crate::used::UsedMentions>,
 }
 
 /// The generation [`Elements::generate`] runs on what was read. A bad glob,
@@ -575,8 +709,20 @@ fn generate_core(
     inputs: read::Inputs,
     generation: &Generation<'_>,
 ) -> Result<GeneratedSource, Errors> {
-    let Generation { source, backend, loader, selection_globs, rename, strip_prefix } = *generation;
-    let read::Inputs { manifest, package_json: read_package_json, tracked } = inputs;
+    let Generation {
+        source,
+        backend,
+        loader,
+        bundle_url,
+        selection_globs,
+        rename,
+        strip_prefix,
+        meta,
+        serde,
+        #[cfg(feature = "tooling")]
+        used,
+    } = *generation;
+    let read::Inputs { manifest, package_json: read_package_json, tokens_css, tracked } = inputs;
     let package_json = read_package_json.as_ref();
     let (manifest_elements, manifest_diagnostics, cache_diagnostics) = match manifest {
         Ok(read::ManifestInputs { manifest, declarations, cache_diagnostics }) => {
@@ -595,12 +741,73 @@ fn generate_core(
         Loader::ImportMap => backend.scripts(),
         Loader::Bundle => Scripts::Omitted,
     };
-    let (elements, dependencies, selection_diagnostics) =
-        select_elements(manifest_elements, &selection, &rules, scripts)?;
+    let (elements, dependencies, selection_diagnostics) = select_elements(
+        manifest_elements,
+        (&selection, &rules),
+        scripts,
+        #[cfg(feature = "tooling")]
+        used.map(|mentions| UsedFilter {
+            mentions,
+            backend,
+            imports: loader == Loader::ImportMap,
+            strip_prefix,
+            meta,
+        }),
+    )?;
     let interop = backend.interop();
     let unresolved: Vec<Diagnostic> =
         elements.iter().flat_map(|element| unresolved(element, interop)).collect();
-    let (elements, dependencies, invalid_package_json) = match package_json {
+    let (elements, dependencies, invalid_package_json) =
+        apply_package_json(package_json, elements, dependencies);
+    let diagnostics: Vec<Diagnostic> = manifest_diagnostics
+        .into_iter()
+        .chain(selection_diagnostics)
+        .chain(invalid_package_json)
+        .chain(unresolved)
+        .chain(backend.diagnostics(&elements))
+        .collect();
+    let resolved_map =
+        resolved_import_map(loader, bundle_url, package_json, (&elements, &dependencies));
+    let imports = resolved_map.as_ref().map(super::import_map::LibraryImportMap::json);
+    let module_options = codegen::ModuleOptions {
+        source,
+        imports: imports.as_deref(),
+        import_map: resolved_map.as_ref(),
+        strip_prefix,
+        meta,
+        serde,
+        tokens_css: &tokens_css,
+    };
+    let (module_source, structs, prefix_diagnostics) = codegen::generate_module(
+        &elements,
+        &dependencies.iter().collect::<Vec<_>>(),
+        backend,
+        module_options,
+    )
+    .map_err(|error| crate::error::with_manifest_path(error, Path::new(source)))?;
+    #[cfg(not(feature = "pretty"))]
+    let _ = structs;
+    let diagnostics: Vec<Diagnostic> =
+        diagnostics.into_iter().chain(prefix_diagnostics).chain(cache_diagnostics).collect();
+    Ok(GeneratedSource {
+        module_source,
+        elements,
+        #[cfg(feature = "tooling")]
+        dependencies,
+        #[cfg(feature = "pretty")]
+        structs: structs.iter().map(ToString::to_string).collect(),
+        diagnostics,
+        inputs: tracked.into_iter().collect(),
+        package_json: read_package_json.map(|package| package.path),
+    })
+}
+
+fn apply_package_json(
+    package_json: Option<&read::PackageJson>,
+    elements: Vec<model::Element>,
+    dependencies: Vec<model::Element>,
+) -> (Vec<model::Element>, Vec<model::Element>, Option<Diagnostic>) {
+    match package_json {
         Some(read::PackageJson { value: Ok(value), .. }) => (
             model::with_specifiers(elements, value),
             model::with_specifiers(dependencies, value),
@@ -615,34 +822,25 @@ fn generate_core(
             }),
         ),
         None => (elements, dependencies, None),
-    };
-    let diagnostics: Vec<Diagnostic> = manifest_diagnostics
-        .into_iter()
-        .chain(selection_diagnostics)
-        .chain(invalid_package_json)
-        .chain(unresolved)
-        .chain(backend.diagnostics(&elements))
-        .collect();
-    let imports =
-        (loader == Loader::ImportMap).then(|| import_map(package_json, &elements, &dependencies));
-    let module_options =
-        codegen::ModuleOptions { source, imports: imports.as_deref(), strip_prefix };
-    let (module_source, structs, prefix_diagnostics) = codegen::generate_module(
-        &elements,
-        &dependencies.iter().collect::<Vec<_>>(),
-        backend,
-        module_options,
-    )
-    .map_err(|error| crate::error::with_manifest_path(error, Path::new(source)))?;
-    let diagnostics: Vec<Diagnostic> =
-        diagnostics.into_iter().chain(prefix_diagnostics).chain(cache_diagnostics).collect();
-    Ok(GeneratedSource {
-        module_source,
-        elements,
-        structs: structs.iter().map(ToString::to_string).collect(),
-        diagnostics,
-        inputs: tracked.into_iter().collect(),
-        package_json: read_package_json.map(|package| package.path),
+    }
+}
+
+fn resolved_import_map<'a>(
+    loader: Loader,
+    bundle_url: Option<&str>,
+    package_json: Option<&'a read::PackageJson>,
+    (elements, dependencies): (&[model::Element], &[model::Element]),
+) -> Option<super::import_map::LibraryImportMap<'a>> {
+    if loader != Loader::ImportMap {
+        return None;
+    }
+    let map = import_map(package_json, elements, dependencies);
+    Some(match bundle_url {
+        Some(url) => map.into_bundle(
+            url,
+            elements.iter().chain(dependencies).map(|element| element.module.as_str()),
+        ),
+        None => map,
     })
 }
 
@@ -685,13 +883,13 @@ fn unresolved(element: &model::Element, interop: Interop) -> impl Iterator<Item 
     attributes.chain(properties)
 }
 
-/// The JSON import map of the library whose package.json is `package_json`:
+/// The import map of the library whose package.json is `package_json`:
 /// its dependencies, its name and the modules of `elements` and `dependencies`.
-fn import_map(
-    package_json: Option<&read::PackageJson>,
+fn import_map<'a>(
+    package_json: Option<&'a read::PackageJson>,
     elements: &[model::Element],
     dependencies: &[model::Element],
-) -> String {
+) -> super::import_map::LibraryImportMap<'a> {
     package_json
         .and_then(|found| {
             let value = found.value.as_ref().ok()?;
@@ -701,11 +899,19 @@ fn import_map(
             ))
         })
         .unwrap_or_default()
-        .json()
 }
 
 /// The elements, their dependencies and the selection diagnostics of [`select_elements`].
 type SelectedElements = (Vec<model::Element>, Vec<model::Element>, Vec<Diagnostic>);
+
+#[cfg(feature = "tooling")]
+struct UsedFilter<'a> {
+    mentions: &'a crate::used::UsedMentions,
+    backend: &'a dyn Erased,
+    imports: bool,
+    strip_prefix: Option<&'a str>,
+    meta: bool,
+}
 
 /// What the module emits of the `all` elements: those `selection` keeps and,
 /// with `scripts` included, the dependencies reached from them, all renamed
@@ -715,14 +921,22 @@ type SelectedElements = (Vec<model::Element>, Vec<model::Element>, Vec<Diagnosti
 /// when the module emits it.
 fn select_elements(
     all: Vec<model::Element>,
-    selection: &Selection,
-    rules: &Rules,
+    (selection, rules): (&Selection, &Rules),
     scripts: Scripts,
+    #[cfg(feature = "tooling")] used: Option<UsedFilter<'_>>,
 ) -> Result<SelectedElements, Errors> {
     let unused_globs: Vec<_> =
         selection.unused(all.iter().map(|element| element.tag.as_str())).collect();
     let (kept, others): (Vec<_>, Vec<_>) =
         all.into_iter().partition(|element| selection.keeps(element.tag.as_str()));
+    #[cfg(feature = "tooling")]
+    let pre_pruned_renames =
+        used.is_some().then(|| rules.unused(kept.iter().map(|element| element.tag.as_str())));
+    #[cfg(feature = "tooling")]
+    let (kept, others) = match used {
+        Some(filter) => prune_unused(kept, others, rules, &filter),
+        None => (kept, others),
+    };
     let (reached, unknown) = match scripts {
         Scripts::Included => dependency_elements(kept.iter(), &others),
         Scripts::Omitted => (Vec::new(), Vec::new()),
@@ -730,9 +944,16 @@ fn select_elements(
     let selected_and_dependencies = || kept.iter().chain(reached.iter().copied());
     invalid_tags(selected_and_dependencies(), scripts, rules)?;
     collisions(selected_and_dependencies(), rules)?;
+    #[cfg(feature = "tooling")]
+    let unused_renames = pre_pruned_renames.unwrap_or_else(|| {
+        rules.unused(selected_and_dependencies().map(|element| element.tag.as_str()))
+    });
+    #[cfg(not(feature = "tooling"))]
+    let unused_renames =
+        rules.unused(selected_and_dependencies().map(|element| element.tag.as_str()));
     let diagnostics: Vec<Diagnostic> = unused_globs
         .into_iter()
-        .chain(rules.unused(selected_and_dependencies().map(|element| element.tag.as_str())))
+        .chain(unused_renames)
         .chain(unknown.into_iter().map(|(tag, dependency)| Diagnostic::UnknownDependency {
             tag: rules.rename_or_keep(&tag),
             dependency: rules.rename_or_keep(&dependency),
@@ -746,6 +967,31 @@ fn select_elements(
     .map(|dependencies| first_by_tag(dependencies, |element| &element.tag))?;
     let elements = rename_all(kept, rules)?;
     Ok((elements, dependencies, diagnostics))
+}
+
+#[cfg(feature = "tooling")]
+fn prune_unused(
+    kept: Vec<model::Element>,
+    others: Vec<model::Element>,
+    rules: &Rules,
+    filter: &UsedFilter<'_>,
+) -> (Vec<model::Element>, Vec<model::Element>) {
+    let names = codegen::element_struct_names(
+        &kept,
+        filter.backend,
+        (filter.imports, filter.strip_prefix, filter.meta),
+    );
+    let renamed_tags: Vec<_> =
+        kept.iter().map(|element| rules.rename_or_keep(&element.tag)).collect();
+    let reachable = crate::used::reachable_tags(
+        &kept,
+        renamed_tags.iter().map(TagName::as_str),
+        &names,
+        filter.mentions,
+    );
+    let (used_kept, pruned): (Vec<_>, Vec<_>) =
+        kept.into_iter().partition(|element| reachable.contains(element.tag.as_str()));
+    (used_kept, others.into_iter().chain(pruned).collect())
 }
 
 /// Checks each emitted tag against the first element with its final name.
@@ -882,6 +1128,7 @@ mod tests {
         assert_eq!(kept, [2, 1]);
     }
 
+    #[cfg(feature = "tooling")]
     #[test]
     fn nothing_selected_by_a_typo_hints_the_closest_tag() {
         let text = crate::html::Elements::new("../../tests/fixtures/button.json")

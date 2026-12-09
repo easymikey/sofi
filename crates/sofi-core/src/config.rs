@@ -15,6 +15,7 @@ pub use vendor::{AssetPath, AssetPathError, Assets};
 
 use sofi_types::{
     cargo_toml::CargoToml,
+    import_base::{ImportBase, ImportBaseProblem},
     validated::{NonEmptyVec, Validated, collect_validated, zip_validated},
 };
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
@@ -65,12 +66,26 @@ pub fn default_output(name: &PackageName) -> PathBuf {
 
 const DEPENDENCIES: &str = "dependencies";
 const PINS: &str = "pins";
+const VENDOR: &str = "vendor";
 const VERSION: &str = "version";
 const PATH: &str = "path";
 const REGISTRY: &str = "registry";
 const OUTPUT: &str = "output";
 const BACKEND: &str = "backend";
 const INTEGRITY: &str = "integrity";
+
+/// The `[vendor]` table of `sofi.toml` or `[package.metadata.sofi.vendor]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VendorConfig {
+    /// Directory where vendored files and bundles are written.
+    pub dir: PathBuf,
+    /// URL prefix for serving vendored files (default `/vendor`).
+    pub url_prefix: Option<ImportBase>,
+    /// Tree-shake generated Rust and vendored JS to components used in project sources.
+    pub used: bool,
+    /// Bundle and minify reachable ESM modules into a content-hashed file.
+    pub bundle: bool,
+}
 
 /// One `[dependencies]` entry of the config file as written.
 #[derive(Debug, PartialEq, Eq)]
@@ -133,6 +148,12 @@ struct RawDependency {
     rename: Vec<RenameRule>,
     #[serde(rename = "strip-prefix")]
     strip_prefix: Option<String>,
+    meta: Option<bool>,
+    serde: Option<bool>,
+    tokens: Vec<PathBuf>,
+    used: Option<bool>,
+    #[serde(rename = "import-base")]
+    import_base: Option<String>,
 }
 
 impl RawDependency {
@@ -147,6 +168,11 @@ impl RawDependency {
             ("except", !self.except.is_empty()),
             ("rename", !self.rename.is_empty()),
             ("strip-prefix", self.strip_prefix.is_some()),
+            ("meta", self.meta.is_some()),
+            ("serde", self.serde.is_some()),
+            ("tokens", !self.tokens.is_empty()),
+            ("used", self.used.is_some()),
+            ("import-base", self.import_base.is_some()),
         ]
         .into_iter()
         .find_map(|(key, given)| given.then_some(key))
@@ -161,6 +187,12 @@ impl RawDependency {
         let registry =
             parse_entry_registry(name.as_ref().ok(), has_version, self.registry.as_deref());
         let delivery = parse_delivery(self.bundle, self.loader, self.assets);
+        let import_base = self
+            .import_base
+            .as_deref()
+            .map(str::parse::<ImportBase>)
+            .transpose()
+            .map_err(|cause| NonEmptyVec::from(Error::from(cause)));
         let settings = match self.output {
             Some(output) => Ok(Some(CodegenSettings {
                 output,
@@ -172,15 +204,26 @@ impl RawDependency {
                 except: self.except,
                 rename: self.rename,
                 strip_prefix: self.strip_prefix,
+                meta: self.meta.unwrap_or(false),
+                serde: self.serde.unwrap_or(false),
+                tokens: self.tokens,
+                used: self.used.unwrap_or(false),
+                import_base: None,
             })),
             None => missing_output_settings(output_only_key),
         };
-        let ((((name, source), settings), delivery), registry) = zip_validated(
-            zip_validated(zip_validated(zip_validated(name, source), settings), delivery),
-            registry,
+        let (((((name, source), settings), delivery), registry), import_base) = zip_validated(
+            zip_validated(
+                zip_validated(zip_validated(zip_validated(name, source), settings), delivery),
+                registry,
+            ),
+            import_base,
         )?;
         let dependency = match settings {
-            Some(settings) => Dependency::WithOutput(LibraryGeneration { source, settings }),
+            Some(settings) => Dependency::WithOutput(LibraryGeneration {
+                source,
+                settings: CodegenSettings { import_base, ..settings },
+            }),
             None => Dependency::WithoutOutput(source),
         };
         Ok(CheckedEntry { name, dependency, delivery, registry })
@@ -234,7 +277,7 @@ pub enum Error {
         path: PathBuf,
         /// What the TOML reader says.
         #[source]
-        source: Box<toml::de::Error>,
+        source: Box<toml_edit::de::Error>,
     },
     /// The config file is not TOML that can be edited.
     #[error("cannot edit {}", path.display())]
@@ -279,6 +322,25 @@ pub enum Error {
         /// The output.
         path: PathBuf,
     },
+    /// The `[vendor]` directory is empty.
+    #[error("[vendor] dir is empty")]
+    #[diagnostic(help("set dir to a directory such as \"public/vendor\""))]
+    EmptyVendorDir,
+    /// The `[vendor]` directory to write is not UTF-8, so TOML cannot hold it.
+    #[error("the vendor directory {} is not UTF-8", path.display())]
+    VendorDirNotUtf8 {
+        /// The directory.
+        path: PathBuf,
+    },
+    /// `[vendor]` is a value, so keys cannot be written into it.
+    #[error("[vendor] of {} is not a table", path.display())]
+    VendorNotATable {
+        /// The config file.
+        path: PathBuf,
+    },
+    /// An `import-base` or `[vendor] url-prefix` is invalid.
+    #[error(transparent)]
+    ImportBase(#[from] ImportBaseProblem),
     /// A dependency has neither `path` nor `version`.
     #[error("it has neither path nor version")]
     #[diagnostic(help("set path to a library folder or version to an npm range"))]
@@ -372,10 +434,22 @@ struct RawConfig {
     registry: Option<String>,
     #[serde(default)]
     registries: BTreeMap<String, RawRegistry>,
+    vendor: Option<RawVendor>,
     // Absent is told apart from empty, for a clearer error.
     dependencies: Option<BTreeMap<String, DependencyEntry>>,
     #[serde(default)]
     pins: Pins,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawVendor {
+    dir: PathBuf,
+    url_prefix: Option<String>,
+    #[serde(default)]
+    used: bool,
+    #[serde(default)]
+    bundle: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -461,11 +535,11 @@ impl Section {
 fn table<T: serde::de::DeserializeOwned>(
     path: &Path,
     text: &str,
-) -> Result<Option<T>, toml::de::Error> {
+) -> Result<Option<T>, toml_edit::de::Error> {
     match ConfigLocation::of(path) {
-        ConfigLocation::SofiToml => toml::from_str(text).map(Some),
+        ConfigLocation::SofiToml => toml_edit::de::from_str(text).map(Some),
         ConfigLocation::CargoToml => {
-            toml::from_str::<CargoToml<T>>(text).map(CargoToml::into_table)
+            toml_edit::de::from_str::<CargoToml<T>>(text).map(CargoToml::into_table)
         }
     }
 }
@@ -512,8 +586,10 @@ pub fn select_config_file(sofi_toml: File, cargo_toml: File) -> Result<File, fil
 /// The config file, every entry checked.
 #[derive(Debug)]
 pub struct ConfigEntries {
-    bundles: Bundles,
+    pub(crate) bundles: Bundles,
     routes: Routes,
+    /// Optional `[vendor]` settings.
+    pub vendor: Option<VendorConfig>,
     /// The entries by key.
     pub dependencies: BTreeMap<PackageName, Dependency>,
     /// The `assets` of the entries that list some.
@@ -554,10 +630,16 @@ fn read_file_validated(path: &Path, text: &str) -> Validated<(PathBuf, ConfigEnt
             source: Box::new(source),
         }))
     })?;
-    let RawConfig { registry, registries, dependencies: raw_deps, pins } =
+    let RawConfig { registry, registries, vendor, dependencies: raw_deps, pins } =
         raw_config.unwrap_or_default();
+    let vendor = parse_vendor(vendor);
     let raw_deps = raw_deps
-        .or_else(|| (registry.is_some() || !registries.is_empty()).then(BTreeMap::new))
+        .or_else(|| {
+            (registry.is_some()
+                || !registries.is_empty()
+                || vendor.as_ref().is_ok_and(Option::is_some))
+            .then(BTreeMap::new)
+        })
         .ok_or_else(|| {
             NonEmptyVec::from(Problem::File(Error::NoDependencies { path: path.to_path_buf() }))
         })?;
@@ -580,14 +662,33 @@ fn read_file_validated(path: &Path, text: &str) -> Validated<(PathBuf, ConfigEnt
                 .map(|scopes| (checked_entries, scopes, strict_ssl))
         },
     );
-    let (default, (checked_entries, scopes, strict_ssl)) =
-        zip_validated(default, entries_and_routes)?;
+    let ((default, vendor), (checked_entries, scopes, strict_ssl)) =
+        zip_validated(zip_validated(default, vendor), entries_and_routes)?;
     let routes = Routes { default, scopes, strict_ssl };
     let (dependencies, assets, bundles) = checked_entries
         .into_iter()
         .fold((BTreeMap::new(), Assets::new(), Bundles::default()), collect_checked_entry);
-    let file = ConfigEntries { bundles, routes, dependencies, assets, pins };
+    let file = ConfigEntries { bundles, routes, vendor, dependencies, assets, pins };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
+}
+
+fn parse_vendor(raw: Option<RawVendor>) -> Validated<Option<VendorConfig>, Problem> {
+    let Some(RawVendor { dir, url_prefix, used, bundle }) = raw else {
+        return Ok(None);
+    };
+    let dir_ok = dir
+        .to_str()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| !dir.as_os_str().is_empty())
+        .then_some(dir)
+        .ok_or_else(|| NonEmptyVec::from(Problem::File(Error::EmptyVendorDir)));
+    let prefix_ok = url_prefix
+        .as_deref()
+        .map(str::parse::<ImportBase>)
+        .transpose()
+        .map_err(|err| NonEmptyVec::from(Problem::File(Error::from(err))));
+    let (validated_dir, validated_prefix) = zip_validated(dir_ok, prefix_ok)?;
+    Ok(Some(VendorConfig { dir: validated_dir, url_prefix: validated_prefix, used, bundle }))
 }
 
 #[expect(
@@ -842,6 +943,7 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
         assets: file.assets,
         pins: file.pins,
         routes: file.routes,
+        vendor: file.vendor,
     })
 }
 
@@ -859,6 +961,8 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
 pub struct FetchEntries {
     pub(crate) bundles: Bundles,
     pub(crate) routes: Routes,
+    /// Optional `[vendor]` settings.
+    pub vendor: Option<VendorConfig>,
     /// Each path dependency: its key and library directory.
     pub libraries: Vec<(PackageName, PathBuf)>,
     /// The paths each entry lists to copy as they are.
@@ -1176,6 +1280,15 @@ impl ConfigDocument {
         self.edit_settings(|settings| set_dependency(settings, edit))
     }
 
+    /// The doc with `[vendor] dir = "<dir>"` set, created when missing.
+    ///
+    /// # Errors
+    ///
+    /// `[vendor]` is not a table, or `dir` is not UTF-8.
+    pub fn with_vendor_dir(self, dir: &Path) -> Result<Self, Error> {
+        self.edit_settings(|settings| set_vendor_dir(settings, dir))
+    }
+
     /// Set one npm scope while preserving endpoint policies and other routes.
     pub(crate) fn with_scope_registry(
         self,
@@ -1323,6 +1436,20 @@ fn remove_dependency(
     Ok(())
 }
 
+fn set_vendor_dir(
+    SettingsTable { table: settings, path }: SettingsTable<'_>,
+    dir: &Path,
+) -> Result<(), Error> {
+    let text = dir.to_str().ok_or_else(|| Error::VendorDirNotUtf8 { path: dir.to_owned() })?;
+    let vendor_table = settings
+        .entry(VENDOR)
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or_else(|| Error::VendorNotATable { path: path.to_owned() })?;
+    set(vendor_table, "dir", text);
+    Ok(())
+}
+
 /// Writes `edit` into the selected `[dependencies]` table.
 fn set_dependency(
     SettingsTable { table: settings, path }: SettingsTable<'_>,
@@ -1450,7 +1577,7 @@ fn parse_pins(doc: &DocumentMut, location: ConfigLocation, path: &Path) -> Resul
     };
     let toml_err = |msg: String| Error::Toml {
         path: path.to_path_buf(),
-        source: Box::new(<toml::de::Error as serde::de::Error>::custom(msg)),
+        source: Box::new(<toml_edit::de::Error as serde::de::Error>::custom(msg)),
     };
     let pins_table =
         pins_item.as_table_like().ok_or_else(|| toml_err(format!("{PINS} must be a table")))?;
@@ -2254,5 +2381,61 @@ lit = { version = "not-a-version", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAA
 "#;
         let err = ConfigDocument::parse(Path::new("sofi.toml"), text).unwrap_err();
         assert!(matches!(err, ConfigError::Toml { .. }), "expected Error::Toml, got {err:?}");
+    }
+
+    #[test]
+    fn parses_vendor_table_in_sofi_toml_and_cargo_metadata() -> Outcome {
+        let toml_text = r#"
+[vendor]
+dir = "public/vendor"
+url-prefix = "/assets/vendor/"
+used = true
+bundle = true
+
+[dependencies]
+lit = "^3"
+"#;
+        let (_, file) = read_file(Path::new("sofi.toml"), toml_text).map_err(debug)?;
+        let vendor = file.vendor.ok_or("missing vendor")?;
+        assert_eq!(vendor.dir, PathBuf::from("public/vendor"));
+        assert_eq!(vendor.url_prefix.as_ref().map(ImportBase::as_str), Some("/assets/vendor"));
+        assert!(vendor.used);
+        assert!(vendor.bundle);
+
+        let cargo_text = r#"
+[package]
+name = "demo"
+version = "0.1.0"
+
+[package.metadata.sofi.vendor]
+dir = "static/vendor"
+url-prefix = "https://cdn.example.com/vendor"
+used = true
+
+[package.metadata.sofi.dependencies]
+lit = "^3"
+"#;
+        let (_, cargo_file) = read_file(Path::new("Cargo.toml"), cargo_text).map_err(debug)?;
+        let cargo_vendor = cargo_file.vendor.ok_or("missing cargo vendor")?;
+        assert_eq!(cargo_vendor.dir, PathBuf::from("static/vendor"));
+        assert_eq!(
+            cargo_vendor.url_prefix.as_ref().map(ImportBase::as_str),
+            Some("https://cdn.example.com/vendor")
+        );
+        assert!(cargo_vendor.used);
+        assert!(!cargo_vendor.bundle);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_empty_vendor_dir_and_invalid_url_prefix() {
+        let empty = "[vendor]\ndir = \"  \"\n[dependencies]\nlit = \"^3\"\n";
+        let empty_err = read_file(Path::new("sofi.toml"), empty).unwrap_err();
+        assert_eq!(empty_err.len(), 1);
+
+        let bad_prefix =
+            "[vendor]\ndir = \"vendor\"\nurl-prefix = \"relative\"\n[dependencies]\nlit = \"^3\"\n";
+        let prefix_err = read_file(Path::new("sofi.toml"), bad_prefix).unwrap_err();
+        assert_eq!(prefix_err.len(), 1);
     }
 }

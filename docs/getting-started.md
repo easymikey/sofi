@@ -1,6 +1,6 @@
 # Getting started
 
-Use Rust 1.100 or later to install the CLI with `cargo install sofi-cli`. Then create a Rust binary crate with `maud`.
+Use Rust 1.96 or later to install the CLI with `cargo install sofi-cli`. Then create a Rust binary crate with `maud`.
 
 ```sh
 cargo new demo && cd demo && cargo add maud@0.27

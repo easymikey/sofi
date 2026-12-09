@@ -61,4 +61,28 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn serde_serializes_and_deserializes_generated_enums() {
+        use sofi_compile_tests::for_html::button_serde::{
+            SlButtonSize, SlButtonType, SlButtonVariant,
+        };
+
+        let variant_json = serde_json::to_string(&SlButtonVariant::Danger).unwrap();
+        assert_eq!(variant_json, r#""danger""#);
+        let parsed_variant: SlButtonVariant = serde_json::from_str(&variant_json).unwrap();
+        assert_eq!(parsed_variant, SlButtonVariant::Danger);
+
+        let unknown_variant: SlButtonVariant = serde_json::from_str(r#""custom""#).unwrap();
+        assert_eq!(unknown_variant, SlButtonVariant::Other("custom".to_owned()));
+        assert_eq!(serde_json::to_string(&unknown_variant).unwrap(), r#""custom""#);
+
+        let type_json = serde_json::to_string(&SlButtonType::Submit).unwrap();
+        assert_eq!(type_json, r#""submit""#);
+        assert_eq!(serde_json::from_str::<SlButtonType>(&type_json).unwrap(), SlButtonType::Submit);
+
+        let size_json = serde_json::to_string(&SlButtonSize::V2_5).unwrap();
+        assert_eq!(size_json, r#""2.5""#);
+        assert_eq!(serde_json::from_str::<SlButtonSize>(&size_json).unwrap(), SlButtonSize::V2_5);
+    }
 }

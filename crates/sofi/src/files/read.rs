@@ -6,21 +6,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sofi_types::pin::Pins;
+#[cfg(feature = "packages")]
 use sofi_types::{
     package_name::{PackageId, PackageName},
-    pin::{Pin, Pins},
+    pin::Pin,
 };
 
+#[cfg(feature = "packages")]
+use crate::packages::{Cache, env_path, sofi_toml_pins};
+#[cfg(feature = "packages")]
+use crate::plan::import_map::CachedPackage;
 use crate::{
     Diagnostic, Error, ImportBase, Input,
     manifest::cem::Manifest,
     manifest::declarations::{self, Declarations},
-    packages::{
-        Cache, env_path,
-        exports::{self, DeclarationSources, Library, Packages, dir_or_here},
-        sofi_toml_pins,
-    },
-    plan::import_map::{CachedPackage, Imports},
+    packages::exports::{self, DeclarationSources, Library, Packages, dir_or_here},
+    plan::import_map::Imports,
 };
 
 /// What [`Elements::generate`](crate::Elements::generate) reads.
@@ -30,6 +32,8 @@ pub(crate) struct Inputs {
     pub(crate) manifest: Result<ManifestInputs, Error>,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PackageJson>,
+    /// CSS source files read for `pub mod tokens`.
+    pub(crate) tokens_css: Vec<String>,
     /// Inputs to track besides the manifest and its package.json, including absent paths.
     pub(crate) tracked: Vec<Input>,
 }
@@ -58,10 +62,11 @@ pub(crate) struct PackageJson {
 /// directory of `.d.ts` files.
 pub(crate) fn read(
     manifest: &Path,
-    types: Option<&Path>,
+    (types, tokens): (Option<&Path>, &[PathBuf]),
     import_base: Option<&ImportBase>,
     packages: Packages<'_>,
 ) -> Result<Inputs, Error> {
+    #[cfg(feature = "packages")]
     let cache = packages.cache.cloned().or_else(Cache::user);
     let text = std::fs::read_to_string(manifest)
         .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
@@ -85,21 +90,32 @@ pub(crate) fn read(
     // The pins are the ones given, else the `[pins]` of the sofi.toml of the
     // package a build script runs for, as cargo reads the Cargo.lock there;
     // outside a build script there is no such package.
+    #[cfg(feature = "packages")]
     let config = match packages.pins {
         Some(_) => None,
         None => {
             env_path("CARGO_MANIFEST_DIR").map(|root| sofi_toml_pins(&root)).transpose()?.flatten()
         }
     };
+    #[cfg(not(feature = "packages"))]
+    let config: Option<(PathBuf, Pins)> = None;
     let pins = packages.pins.or_else(|| config.as_ref().map(|(_, pins)| pins));
+    #[cfg(feature = "packages")]
     let paths = InputPaths::new(&manifest_dir, cache.as_ref(), pins);
+    #[cfg(not(feature = "packages"))]
+    let paths = InputPaths::new(&manifest_dir);
     let library_root =
         library_package_json.as_ref().and_then(|(path, _)| absolute(path.parent()?).ok());
     let library = library_package_json
         .as_ref()
         .zip(library_root.as_deref())
         .and_then(|((_, value), root)| Some(Library { root, package_json: value.as_ref().ok()? }));
-    let scope = DeclarationSources { library, pins, cache: cache.as_ref() };
+    let scope = DeclarationSources {
+        library,
+        pins,
+        #[cfg(feature = "packages")]
+        cache: cache.as_ref(),
+    };
     let manifest_inputs = serde_json::from_str(&text)
         .map(|cem: Manifest| {
             let (declarations, cache_diagnostics) = exports::declarations(
@@ -113,10 +129,10 @@ pub(crate) fn read(
         .map_err(|source| Error::Json { path: manifest.to_path_buf(), source });
     let package_json = library_package_json
         .map(|(path, value)| {
-            let imports = import_base
-                .map(|base| pins_imports(pins, base, cache.as_ref()))
-                .transpose()?
-                .unwrap_or_default();
+            #[cfg(feature = "packages")]
+            let imports = read_imports(import_base, pins, cache.as_ref())?;
+            #[cfg(not(feature = "packages"))]
+            let imports = read_imports(import_base, pins)?;
             Ok::<_, Error>(PackageJson { path: paths.project_path(&path), value, imports })
         })
         .transpose()?;
@@ -132,17 +148,25 @@ pub(crate) fn read(
                 .map(|(path, _)| path.with_file_name("sofi.toml")),
         )
         .map(|path| Input::Absent { path });
+    let tokens_css = tokens
+        .iter()
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .map_err(|source| Error::Read { path: path.clone(), source })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let tracked = manifest_inputs
         .iter()
         .flat_map(|inputs| inputs.declarations.read_files())
         .chain(config.iter().map(|(path, _)| path.clone()))
         .chain(package_json.iter().flat_map(|package| package.imports.read_files.iter().cloned()))
         .map(|file| paths.input(&file))
+        .chain(tokens.iter().map(|path| Input::Project { path: path.clone() }))
         .chain(absent)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    Ok(Inputs { manifest: manifest_inputs, package_json, tracked })
+    Ok(Inputs { manifest: manifest_inputs, package_json, tokens_css, tracked })
 }
 
 /// How a run names the files it read, so its report holds no path of the
@@ -159,6 +183,7 @@ struct InputPaths {
 }
 
 impl InputPaths {
+    #[cfg(feature = "packages")]
     fn new(manifest_dir: &Path, cache: Option<&Cache>, pins: Option<&Pins>) -> Self {
         let packages = cache
             .zip(pins)
@@ -169,6 +194,15 @@ impl InputPaths {
             manifest_dir: manifest_dir.to_path_buf(),
             canonical_manifest_dir: std::fs::canonicalize(dir_or_here(manifest_dir)).ok(),
             packages,
+        }
+    }
+
+    #[cfg(not(feature = "packages"))]
+    fn new(manifest_dir: &Path) -> Self {
+        Self {
+            manifest_dir: manifest_dir.to_path_buf(),
+            canonical_manifest_dir: std::fs::canonicalize(dir_or_here(manifest_dir)).ok(),
+            packages: Vec::new(),
         }
     }
 
@@ -196,6 +230,7 @@ impl InputPaths {
 
 /// The canonical directory the `cache` holds `pin` in, with the package, when
 /// it is there.
+#[cfg(feature = "packages")]
 fn cached_input(cache: &Cache, (name, pin): (&PackageName, &Pin)) -> Option<(PathBuf, Input)> {
     let dir = std::fs::canonicalize(cache.package(&pin.integrity).path()).ok()?;
     Some((dir, Input::Cached { id: PackageId::from((name, pin)) }))
@@ -237,6 +272,24 @@ fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, serde_json::Value
 
 /// The import map entries of the packages `pins` names, with the package.json
 /// files of the `cache` that hold the integrity the pins name.
+#[cfg(feature = "packages")]
+fn read_imports(
+    import_base: Option<&ImportBase>,
+    pins: Option<&Pins>,
+    cache: Option<&Cache>,
+) -> Result<Imports, Error> {
+    import_base
+        .map(|base| pins_imports(pins, base, cache))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+#[cfg(not(feature = "packages"))]
+fn read_imports(import_base: Option<&ImportBase>, pins: Option<&Pins>) -> Result<Imports, Error> {
+    import_base.map(|base| pins_imports(pins, base)).transpose().map(Option::unwrap_or_default)
+}
+
+#[cfg(feature = "packages")]
 fn pins_imports(
     pins: Option<&Pins>,
     base: &ImportBase,
@@ -248,6 +301,12 @@ fn pins_imports(
         .unwrap_or_else(|| Ok(Imports { base: base.clone(), ..Imports::default() }))
 }
 
+#[cfg(not(feature = "packages"))]
+fn pins_imports(pins: Option<&Pins>, base: &ImportBase) -> Result<Imports, Error> {
+    pins.map(|pins| Imports::of_pins(pins, |_, _| Ok(None), base.clone()))
+        .unwrap_or_else(|| Ok(Imports { base: base.clone(), ..Imports::default() }))
+}
+
 /// The JSON document at `path`, when it reads and parses.
 pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
@@ -256,6 +315,7 @@ pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
 /// The package.json of `pin` in the `cache` and the files beside it, when the
 /// cache holds the package under the integrity the pin names; its directory
 /// that cannot be listed is an error.
+#[cfg(feature = "packages")]
 fn cached(cache: &Cache, pin: &Pin) -> Result<Option<CachedPackage>, Error> {
     let dir = cache.package(&pin.integrity);
     let package_json = dir.path().join("package.json");
@@ -289,7 +349,103 @@ pub(crate) fn out_dir() -> Result<PathBuf, Error> {
     std::env::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
 }
 
+/// Collects `src/**/*.rs`, `templates/**/*`, and `**/*.html` source files under `root`,
+/// skipping `target/`, `.git/`, `node_modules/`, `.unlazy/`, `skip_vendor_dir`, and files
+/// starting with `// Generated by sofi`.
+#[cfg(feature = "tooling")]
+pub(crate) fn project_sources(
+    root: &Path,
+    skip_vendor_dir: Option<&Path>,
+) -> Vec<crate::used::SourceFile> {
+    use crate::used::{SourceFile, SourceKind};
+    let canonical_skip = skip_vendor_dir.and_then(|dir| std::fs::canonicalize(dir).ok());
+    let raw_skip = skip_vendor_dir
+        .map(|dir| if dir.is_absolute() { dir.to_path_buf() } else { root.join(dir) });
+    let mut collected = std::collections::BTreeMap::<PathBuf, SourceKind>::new();
+    collect_source_dir(
+        root,
+        root,
+        (raw_skip.as_deref(), canonical_skip.as_deref()),
+        &mut collected,
+    );
+    collected
+        .into_iter()
+        .filter_map(|(path, kind)| {
+            let text = std::fs::read_to_string(&path).ok()?;
+            Some(SourceFile { kind, text })
+        })
+        .collect()
+}
+
+#[cfg(feature = "tooling")]
+fn collect_source_dir(
+    root: &Path,
+    dir: &Path,
+    skip: (Option<&Path>, Option<&Path>),
+    out: &mut std::collections::BTreeMap<PathBuf, crate::used::SourceKind>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        visit_source_entry(root, &entry, skip, out);
+    }
+}
+
+#[cfg(feature = "tooling")]
+fn visit_source_entry(
+    root: &Path,
+    entry: &std::fs::DirEntry,
+    skip: (Option<&Path>, Option<&Path>),
+    out: &mut std::collections::BTreeMap<PathBuf, crate::used::SourceKind>,
+) {
+    let path = entry.path();
+    let Ok(file_type) = entry.file_type() else {
+        return;
+    };
+    if file_type.is_dir() && !should_skip_source_dir(&path, skip) {
+        collect_source_dir(root, &path, skip, out);
+        return;
+    }
+    if file_type.is_dir() || !file_type.is_file() {
+        return;
+    }
+    if let Some(kind) = source_kind(root, &path) {
+        out.insert(path, kind);
+    }
+}
+
+#[cfg(feature = "tooling")]
+fn source_kind(root: &Path, path: &Path) -> Option<crate::used::SourceKind> {
+    use crate::used::SourceKind;
+    let rel = path.strip_prefix(root).ok()?;
+    let ext = path.extension().and_then(|e| e.to_str());
+    if rel.starts_with("templates") || ext == Some("html") {
+        Some(SourceKind::Html)
+    } else if rel.starts_with("src") && ext == Some("rs") {
+        Some(SourceKind::Rust)
+    } else {
+        None
+    }
+}
+
+#[cfg(feature = "tooling")]
+fn should_skip_source_dir(
+    dir: &Path,
+    (raw_skip, canonical_skip): (Option<&Path>, Option<&Path>),
+) -> bool {
+    let skipped_name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| matches!(name, "target" | ".git" | "node_modules" | ".unlazy"));
+    if skipped_name || raw_skip.is_some_and(|skip| dir == skip) {
+        return true;
+    }
+    canonical_skip.is_some_and(|skip| std::fs::canonicalize(dir).is_ok_and(|real| real == skip))
+}
+
 #[cfg(test)]
+#[cfg(feature = "packages")]
 mod tests {
     use super::*;
     use crate::test_support::integrity;
@@ -370,7 +526,7 @@ mod tests {
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
         let cache = Cache::new(tmp.path().join("cache"));
         let packages = Packages { cache: Some(&cache), pins: Some(&pins) };
-        let inputs = read(&manifest, None, Some(&ImportBase::default()), packages).unwrap();
+        let inputs = read(&manifest, (None, &[]), Some(&ImportBase::default()), packages).unwrap();
         let absent = inputs
             .tracked
             .into_iter()

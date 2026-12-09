@@ -55,11 +55,13 @@ mod tests {
             "pub enum Tag {",
             "fn module_imports(",
             "fn import_map(",
+            "fn preload_tags(",
             "fn script_tags(",
             "fn fouc_css_for(",
             "fn head_tags(",
             "fn render_page<",
             "fn import_map_markup(",
+            "fn preload_tags_markup(",
             "fn script_tags_markup(",
             "fn head_markup(",
             "fn render_page_markup<",
@@ -188,7 +190,56 @@ mod tests {
         assert_eq!(fouc_css_for(&tags), expected_css);
         assert_eq!(
             head_tags(&tags),
-            format!("{IMPORT_MAP_TAG}<style>{expected_css}</style>{}", script_tags(&tags)),
+            format!(
+                "{IMPORT_MAP_TAG}{}<style>{expected_css}</style>{}",
+                scripts_shoelace::preload_tags(&tags),
+                script_tags(&tags)
+            ),
+        );
+    }
+
+    #[test]
+    fn preload_tags_emit_deduplicated_modulepreload_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("package.json");
+        std::fs::write(
+            &pkg,
+            r#"{
+                "name": "@ui/kit",
+                "version": "1.2.3",
+                "exports": { "./dist/*.js": "./dist/*.js" }
+            }"#,
+        )
+        .unwrap();
+        let manifest = dir.path().join("custom-elements.json");
+        std::fs::write(
+            &manifest,
+            r#"{"modules":[
+                {"path":"dist/button.js","declarations":[{"name":"UiButton","customElement":true,"tagName":"ui-button"}]},
+                {"path":"dist/card.js","declarations":[{"name":"UiCard","customElement":true,"tagName":"ui-card","dependencies":["ui-button"]}]}
+            ]}"#,
+        )
+        .unwrap();
+
+        let code = Elements::new(&manifest).generate().unwrap().to_string();
+        assert!(
+            code.contains(r#"<link rel="modulepreload" href=""#)
+                || code.contains("pub fn preload_tags")
+        );
+        assert!(code.contains("/vendor/@ui/kit@1.2.3/dist/card.js"));
+        assert!(code.contains("/vendor/@ui/kit@1.2.3/dist/button.js"));
+
+        let bundled_code = Elements::new(&manifest)
+            .bundle_url("/vendor/bundle.a1b2c3d4e5f6.js")
+            .generate()
+            .unwrap()
+            .to_string();
+        assert!(
+            bundled_code
+                .contains(r#"\"@ui/kit/dist/button.js\":\"/vendor/bundle.a1b2c3d4e5f6.js\""#)
+        );
+        assert!(
+            bundled_code.contains(r#"\"@ui/kit/dist/card.js\":\"/vendor/bundle.a1b2c3d4e5f6.js\""#)
         );
     }
 

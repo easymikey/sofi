@@ -88,11 +88,13 @@ mod specifier;
 mod typescript;
 mod value_type;
 
+#[cfg(test)]
+pub(crate) use eval::{lookup_analysis_in, lookup_resolved};
 pub(crate) use from_manifest::elements;
 pub(crate) use specifier::with_specifiers;
+pub(crate) use typescript::TypeAnalysis;
 #[cfg(test)]
-pub(crate) use typescript::parse_in;
-pub(crate) use typescript::{Frame, TypeAnalysis, TypeLookup, analyze_ast, parse_module};
+pub(crate) use typescript::{TypeLookup, parse_in};
 
 /// One custom element, with the names it exposes to markup and CSS.
 #[derive(Debug)]
@@ -165,6 +167,7 @@ impl TypeCertainty {
     pub(crate) const OPAQUE_OR_ANY: Self =
         Self { has_concrete: false, has_unresolved: false, has_opaque_or_any: true };
 
+    #[cfg(test)]
     #[must_use]
     pub(crate) const fn join(self, other: Self) -> Self {
         Self {
@@ -328,6 +331,10 @@ pub(crate) struct Property {
     /// Orthogonal semantic type of this property.
     pub(crate) ty: JsPropertyType,
     /// Whether the field is JS-only or also reflects an HTML attribute.
+    #[cfg_attr(
+        not(any(test, feature = "tooling")),
+        expect(dead_code, reason = "read by effective_access for diff")
+    )]
     pub(crate) exposure: AttributeReflection,
     /// Whether the field can be written.
     pub(crate) access: Access,
@@ -346,11 +353,13 @@ impl Property {
     }
 
     /// The effective optionality of this property in Rust.
+    #[cfg(any(test, feature = "tooling"))]
     pub(crate) fn is_optional(&self) -> bool {
         ty_is_optional(&self.ty)
     }
 
     /// The effective write access of this JS field (reflected attributes are read-only in props API).
+    #[cfg(any(test, feature = "tooling"))]
     pub(crate) fn effective_access(&self) -> Access {
         match self.exposure {
             AttributeReflection::PropertyOnly => self.access,
@@ -359,6 +368,7 @@ impl Property {
     }
 }
 
+#[cfg(any(test, feature = "tooling"))]
 fn ty_is_optional(ty: &JsPropertyType) -> bool {
     match ty {
         JsPropertyType::Modelled(vt) => vt.nullish != Nullish::Neither,
@@ -543,6 +553,7 @@ impl ValueKind {
     }
 
     /// The members of a union, declared or not; `None` for any other type.
+    #[cfg(feature = "tooling")]
     pub(crate) fn union_members(&self) -> Option<&[UnionMember]> {
         match self {
             Self::Union(members) | Self::Alias { members, .. } => Some(members),
@@ -680,6 +691,7 @@ pub(crate) enum Slot {
 
 impl Slot {
     /// The canonical identity key of this slot.
+    #[cfg(any(test, feature = "tooling"))]
     pub(crate) fn key(&self) -> SlotKey<'_> {
         match self {
             Self::Default => SlotKey::Default,

@@ -1,7 +1,5 @@
-error[E0451]: fields `label`, `tab_index`, `disabled`, `variant`, `href`, `form`, `type`, `target`, `size`, `step`, `children`, `prefix`, `id`, `class`, `style`, `slot`, `role`, `title`, `hidden`, `inert`, `aria`, `data` and `extra` of struct `sofi_compile_tests::for_html::button::SlButton` are private
- --> tests/compile_fail/generated/fields_are_private.rs:5:24
+error[E0616]: field `0` of struct `sofi_compile_tests::for_html::button::SlButton` is private
+ --> tests/compile_fail/generated/fields_are_private.rs:5:29
   |
-5 |     let _ = SlButton { disabled: true, ..Default::default() };
-  |                        ^^^^^^^^^^^^^^    ^^^^^^^^^^^^^^^^^^ fields `label`, `tab_index`, `variant`, `href`, `form`, `type`, `target`, `size`, `step`, `children`, `prefix`, `id`, `class`, `style`, `slot`, `role`, `title`, `hidden`, `inert`, `aria`, `data` and `extra` are private
-  |                        |
-  |                        private field
+5 |     let _ = SlButton::new().0;
+  |                             ^ private field

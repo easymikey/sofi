@@ -1,12 +1,13 @@
 //! The import map a browser needs to load the library's modules and the
 //! packages they import, without a bundler.
 
-use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde_json::Value;
 
 use sofi_types::{
     exports::{BROWSER, PackagePath, browser_entry, export_target},
+    import_base::ImportBase,
     package_json::{PackageJson, shipped_browser_plan},
     package_name::PackageName,
     pin::{Pin, Pins},
@@ -14,93 +15,6 @@ use sofi_types::{
 };
 
 use crate::Error;
-
-/// Where the packages of the import map are served from: each package at
-/// `{base}/{name}@{version}/`, where `sofi vendor` puts it.
-///
-/// A base is a path from the site root (`/vendor`) or an absolute http(s) URL
-/// (`https://cdn.example.com/lib`); trailing slashes are dropped, so
-/// `/vendor/` and `/vendor` are one base.
-///
-/// # Examples
-///
-/// ```
-/// use sofi::{ImportBase, ImportBaseProblem};
-///
-/// # fn main() -> Result<(), ImportBaseProblem> {
-/// assert_eq!("/vendor/".parse::<ImportBase>()?, ImportBase::default());
-/// assert!("vendor".parse::<ImportBase>().is_err());
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportBase(String);
-
-/// What is wrong with an import base.
-///
-/// # Examples
-///
-/// ```
-/// use sofi::{ImportBase, ImportBaseProblem};
-///
-/// assert_eq!("".parse::<ImportBase>(), Err(ImportBaseProblem::Empty));
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum ImportBaseProblem {
-    /// The base is empty.
-    #[error("the import base is empty")]
-    Empty,
-    /// The base is neither a path from the root nor an absolute http(s) URL.
-    #[error("{0:?} is neither a path from the root (/vendor) nor an absolute http(s) URL")]
-    Neither(String),
-    /// The base is the root itself, so a package would sit beside the pages.
-    #[error("the import base is the root itself, give a directory such as /vendor")]
-    Root,
-    /// The base has a character that cannot be in the prefix of a URL.
-    #[error("the import base has {0:?}, which a URL prefix cannot have")]
-    Character(char),
-}
-
-impl FromStr for ImportBase {
-    type Err = ImportBaseProblem;
-
-    fn from_str(text: &str) -> Result<Self, ImportBaseProblem> {
-        let kept = text.trim_end_matches('/');
-        let url = text
-            .strip_prefix("https://")
-            .or_else(|| text.strip_prefix("http://"))
-            .is_some_and(|rest| !rest.starts_with('/'))
-            && url::Url::parse(text).is_ok();
-        let path = text.starts_with('/') && !text.starts_with("//");
-        match text.chars().find(|c| c.is_whitespace() || c.is_control() || "?#\\".contains(*c)) {
-            _ if text.is_empty() => Err(ImportBaseProblem::Empty),
-            Some(c) => Err(ImportBaseProblem::Character(c)),
-            None if path && kept.is_empty() => Err(ImportBaseProblem::Root),
-            None if path || url => Ok(Self(kept.to_owned())),
-            None => Err(ImportBaseProblem::Neither(text.to_owned())),
-        }
-    }
-}
-
-impl fmt::Display for ImportBase {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl Default for ImportBase {
-    fn default() -> Self {
-        Self("/vendor".to_owned())
-    }
-}
-
-impl ImportBase {
-    /// The URL of the package directory.
-    fn package(&self, name: &str, version: &str) -> String {
-        format!("{}/{name}@{version}", self.0)
-    }
-}
 
 /// An import map: bare specifier (or prefix ending in `/`) to URL.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -119,6 +33,37 @@ impl LibraryImportMap<'_> {
         serde_json::json!({ "imports": self.entries() }).to_string().replace('<', "\\u003c")
     }
 
+    /// Resolves `specifier` using import map rules (exact match first,
+    /// then longest trailing-`/` prefix match).
+    pub(crate) fn resolve_url(&self, specifier: &str) -> Option<String> {
+        let entries = self.entries();
+        entries
+            .get(specifier)
+            .map(|exact| (*exact).to_owned())
+            .or_else(|| resolve_prefix(&entries, specifier))
+    }
+
+    /// Remaps all exact entries and `module_specifiers` to `bundle_url`,
+    /// dropping package-prefix entries.
+    pub(crate) fn into_bundle<'a>(
+        self,
+        bundle_url: &str,
+        module_specifiers: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let library = self
+            .entries()
+            .into_iter()
+            .filter(|(key, _)| !key.ends_with('/'))
+            .map(|(key, _)| (key.to_owned(), bundle_url.to_owned()))
+            .chain(
+                module_specifiers
+                    .filter(|spec| !spec.is_empty())
+                    .map(|spec| (spec.to_owned(), bundle_url.to_owned())),
+            )
+            .collect();
+        Self { dependencies: None, library }
+    }
+
     fn entries(&self) -> BTreeMap<&str, &str> {
         self.dependencies
             .into_iter()
@@ -127,6 +72,17 @@ impl LibraryImportMap<'_> {
             .map(|(specifier, url)| (specifier.as_str(), url.as_str()))
             .collect()
     }
+}
+
+fn resolve_prefix(entries: &BTreeMap<&str, &str>, specifier: &str) -> Option<String> {
+    entries
+        .iter()
+        .filter(|(key, _)| key.ends_with('/'))
+        .filter_map(|(prefix, base)| {
+            specifier.strip_prefix(*prefix).map(|rest| (prefix.len(), format!("{base}{rest}")))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, url)| url)
 }
 
 /// The import map of a library's non-dev dependencies, and the base the map
@@ -292,6 +248,7 @@ fn export_file(subpath: &str, package_json: &Value) -> Option<String> {
 mod tests {
     use rstest::rstest;
     use serde_json::json;
+    use sofi_types::import_base::ImportBaseProblem;
     use std::path::Path;
 
     use super::*;

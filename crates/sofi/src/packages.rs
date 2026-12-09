@@ -3,16 +3,20 @@
 //! `files`, the only modules that touch the disk or the environment.
 #![expect(clippy::disallowed_methods, reason = "the packages module is where the disk is read")]
 
+#[cfg(feature = "packages")]
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "packages")]
 use serde::{Deserialize, de::IgnoredAny};
-#[cfg(test)]
+#[cfg(all(test, feature = "packages"))]
 use sofi_types::package_name::PackageName;
+#[cfg(feature = "packages")]
 use sofi_types::{cargo_toml::CargoToml, integrity::Integrity, pin::Pins};
 
+#[cfg(feature = "packages")]
 use crate::Error;
 
 pub(crate) mod exports;
@@ -34,11 +38,13 @@ mod exports_cases;
 /// assert!(lit.path().ends_with("npm/sha512/01020300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"));
 /// # Ok::<(), sofi::ParseError>(())
 /// ```
+#[cfg(feature = "packages")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cache {
     root: PathBuf,
 }
 
+#[cfg(feature = "packages")]
 impl Cache {
     /// The cache in the directory `root`.
     ///
@@ -92,11 +98,13 @@ impl Cache {
 }
 
 /// The non-empty environment variable `name`, as a path.
+#[cfg(feature = "packages")]
 pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 /// The root of the user's cache with the environment given as a function.
+#[cfg(feature = "packages")]
 fn user_root(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     var("XDG_CACHE_HOME")
         .map(|dir| dir.join("sofi"))
@@ -115,9 +123,11 @@ fn user_root(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
 /// assert!(!lit.exists());
 /// # Ok::<(), sofi::ParseError>(())
 /// ```
+#[cfg(feature = "packages")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageDir(PathBuf);
 
+#[cfg(feature = "packages")]
 impl PackageDir {
     /// The directory.
     ///
@@ -192,6 +202,7 @@ impl PackageDir {
 
 /// The `[pins]` of a config file alone: the rest of the file is the command
 /// line's business.
+#[cfg(feature = "packages")]
 #[derive(serde::Deserialize)]
 struct PinsOnly {
     #[serde(default)]
@@ -199,6 +210,7 @@ struct PinsOnly {
 }
 
 /// The bytes of the file `path`; none when there is no such file.
+#[cfg(feature = "packages")]
 fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
     match std::fs::read(path) {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -207,6 +219,7 @@ fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
     }
 }
 
+#[cfg(feature = "packages")]
 fn config_text<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, Error> {
     // The config check defers decoding but reports the same cause as fs::read_to_string.
     std::str::from_utf8(bytes).map_err(|_| Error::Read {
@@ -223,6 +236,7 @@ fn config_text<'a>(path: &Path, bytes: &'a [u8]) -> Result<&'a str, Error> {
 ///
 /// A file cannot be read, or is not TOML with valid pins, or the config is
 /// in both.
+#[cfg(feature = "packages")]
 pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Error> {
     let (sofi_toml, cargo_toml) = (dir.join("sofi.toml"), dir.join("Cargo.toml"));
     let pins_error = |path: &Path| {
@@ -233,7 +247,7 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
     let cargo = cargo_bytes
         .as_deref()
         .map(|bytes| {
-            toml::Deserializer::parse(config_text(&cargo_toml, bytes)?)
+            toml_edit::de::Deserializer::parse(config_text(&cargo_toml, bytes)?)
                 .map_err(pins_error(&cargo_toml))
         })
         .transpose()?;
@@ -254,11 +268,12 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
         return Err(Error::BothConfigs { sofi_toml, cargo_toml });
     }
     let text = config_text(&sofi_toml, &standalone)?;
-    let PinsOnly { pins } = toml::from_str(text).map_err(pins_error(&sofi_toml))?;
+    let PinsOnly { pins } = toml_edit::de::from_str(text).map_err(pins_error(&sofi_toml))?;
     Ok(Some((sofi_toml, pins)))
 }
 
 #[cfg(test)]
+#[cfg(feature = "packages")]
 mod tests {
     use super::*;
     use crate::test_support::integrity;
