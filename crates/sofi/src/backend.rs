@@ -392,8 +392,12 @@ pub(crate) enum Content {
     Foreign {
         /// The type, as written in the struct.
         ty: TokenStream,
+        /// The parameter type in `children` and `<slot>_markup` setters.
+        param: TokenStream,
         /// Statements writing the reference `value` to the formatter `f`.
         write: TokenStream,
+        /// Converts a setter parameter identifier into `ty`.
+        convert: fn(&Ident) -> TokenStream,
         /// Whether the type has `PartialEq`.
         equality: Equality,
     },
@@ -436,10 +440,6 @@ pub(crate) enum Setters {
     /// `new()`, one setter per field and the `__sofi_globals!` macro.
     Included,
     /// None of them; the fields are `pub`.
-    #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends omit these helpers")
-    )]
     Omitted,
 }
 

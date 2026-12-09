@@ -6,10 +6,14 @@ use std::{
     sync::Arc,
 };
 
+use swc_common::Spanned as _;
 use swc_ecma_ast::{
-    Decl, ExportSpecifier, Expr, ImportDecl, ImportSpecifier, Lit, ModuleDecl, ModuleItem,
-    NamedExport, Stmt, TsEntityName, TsEnumDecl, TsEnumMember, TsEnumMemberId, TsImportType,
-    TsInterfaceDecl, TsType, TsTypeAliasDecl, TsTypeLit, TsTypeParamDecl,
+    Decl, ExportSpecifier, Expr, Ident, ImportDecl, ImportSpecifier, Lit, MemberProp, ModuleDecl,
+    ModuleItem, NamedExport, Number, Pat, Prop, PropName, PropOrSpread, Stmt, TsEntityName,
+    TsEnumDecl, TsEnumMember, TsEnumMemberId, TsExprWithTypeArgs, TsImportType, TsInterfaceDecl,
+    TsIntersectionType, TsKeywordType, TsKeywordTypeKind, TsLit, TsLitType, TsPropertySignature,
+    TsQualifiedName, TsTupleElement, TsTupleType, TsType, TsTypeAliasDecl, TsTypeAnn,
+    TsTypeElement, TsTypeLit, TsTypeParamDecl, TsTypeRef, TsUnionOrIntersectionType, UnaryOp,
 };
 
 use crate::{
@@ -25,6 +29,8 @@ use crate::{
 pub(crate) struct Declarations {
     /// The directory the manifest's module paths are relative to.
     types_dir: PathBuf,
+    /// Package root entry (`exports["."]` / `types` / `typings`) for renamed barrel re-exports.
+    package_entry: Option<PathBuf>,
     /// Missing format-specific entries and the generic paths tried in their place.
     entry_fallbacks: BTreeMap<PathBuf, PathBuf>,
     /// Every file that could be read.
@@ -40,10 +46,14 @@ pub(crate) struct Declarations {
 /// The namespace a lookup reads; both share the cumulative package history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Namespace {
-    /// Local declarations and imported bindings used by type bodies.
+    /// Local type declarations and imported bindings used by type bodies.
     Lexical,
-    /// Public names reached through imports or explicit manifest references.
+    /// Public type names reached through imports or explicit manifest references.
     Exported,
+    /// Local value bindings (`declare const X`, enums) used by `typeof X`.
+    ValueLexical,
+    /// Exported value bindings reached through imports or re-exports.
+    ValueExported,
 }
 
 /// One step of a lookup chain: the `(file, name, namespace)` being resolved, the
@@ -64,18 +74,42 @@ impl Chain<'_> {
         std::iter::successors(chain, |step| step.parent)
     }
 
-    fn contains(chain: Option<&Chain<'_>>, file: &Path, name: &str, namespace: Namespace) -> bool {
-        Self::steps(chain)
-            .any(|step| step.file == file && step.name == name && step.namespace == namespace)
+    fn contains(
+        chain: Option<&Chain<'_>>,
+        target: (&Path, &str, Namespace),
+        arguments: &[Argument],
+    ) -> bool {
+        chain_contains(chain, target, arguments)
     }
+}
+
+fn chain_contains(
+    chain: Option<&Chain<'_>>,
+    (file, name, namespace): (&Path, &str, Namespace),
+    arguments: &[Argument],
+) -> bool {
+    let exact = Chain::steps(chain)
+        .filter(|step| step.file == file && step.name == name && step.namespace == namespace)
+        .any(|step| args_equal(step.arguments, arguments));
+    let capped = Chain::steps(chain)
+        .filter(|step| step.file == file && step.name == name && step.namespace == namespace)
+        .nth(MAX_SELF_RECURSION)
+        .is_some();
+    exact || capped
 }
 
 /// The names one file declares or brings in.
 #[derive(Debug, Default)]
 pub(crate) struct DeclarationFile {
-    /// Lexical bindings, kept separate from exported spellings.
+    /// Lexical type bindings, kept separate from exported spellings.
     names: BTreeMap<String, Definition>,
+    /// Value bindings (`declare const X: ...`) used by `typeof X`.
+    values: BTreeMap<String, Definition>,
     exports: BTreeMap<String, Definition>,
+    /// Class generic type parameters keyed by class name.
+    class_params: BTreeMap<String, Vec<Param>>,
+    /// Shared file source for class parameter default evaluation.
+    source: Option<Arc<str>>,
     /// Every type, interface, enum and class name the file declares, modelled
     /// or not.
     declared: BTreeSet<String>,
@@ -146,9 +180,33 @@ enum Definition {
 
 /// A type parameter and its default AST node, if any.
 #[derive(Debug)]
-struct Param {
-    name: String,
-    default: Option<Arc<TsType>>,
+pub(crate) struct Param {
+    pub(crate) name: String,
+    pub(crate) default: Option<Arc<TsType>>,
+}
+
+/// AST target reached after following imports and re-exports in [`Declarations`].
+#[derive(Clone)]
+pub(crate) enum ResolvedAstTarget<'a> {
+    /// Alias, interface, or value type AST node in its declaring file.
+    Alias {
+        /// File declaring the alias or constant.
+        file: &'a Path,
+        /// Type parameters on the alias (empty for values).
+        params: &'a [Param],
+        /// Type AST body.
+        body: &'a TsType,
+        /// Source text that spans inside `body` index into.
+        source: &'a str,
+        /// Dependency package roots visited along the import chain to `file`.
+        packages: Vec<&'a Path>,
+    },
+    /// Enum literal union.
+    Enum(&'a [UnionMember]),
+    /// Opaque class/declared binding (unknown shape, not a depth/cycle cutoff).
+    Opaque,
+    /// Chain cutoff from recursion or package-depth limits.
+    Cutoff,
 }
 
 /// Precedence of a rendered type argument for minimal parenthesization during AST span substitution.
@@ -204,7 +262,7 @@ enum Target<'a> {
 
 /// The preferred declaration file for a manifest module path such as `a/b.js`.
 fn preferred_entry(types_dir: &Path, module: &str) -> PathBuf {
-    let path = types_dir.join(module);
+    let path = types_dir.join(module.trim_start_matches("./"));
     let extension = match path.extension().and_then(|ext| ext.to_str()) {
         Some("mjs") => "d.mts",
         Some("cjs") => "d.cts",
@@ -249,11 +307,20 @@ impl Declarations {
     ) -> Self {
         Self {
             types_dir,
+            package_entry: None,
             entry_fallbacks: BTreeMap::new(),
             modules,
             cache_dir,
             canonical_types_dir,
         }
+    }
+
+    pub(crate) fn with_package_entry(self, package_entry: Option<PathBuf>) -> Self {
+        Self { package_entry, ..self }
+    }
+
+    pub(crate) fn package_entry(&self) -> Option<&Path> {
+        self.package_entry.as_deref()
     }
 
     pub(crate) fn with_entry_fallbacks(self, entry_fallbacks: BTreeMap<PathBuf, PathBuf>) -> Self {
@@ -265,6 +332,65 @@ impl Declarations {
         self.entry_fallbacks.get(&preferred).cloned().unwrap_or(preferred)
     }
 
+    /// Resolves `specifier` imported inside `file` to its declaration path, if known.
+    pub(crate) fn resolve_import(&self, file: &Path, specifier: &str) -> Option<&Path> {
+        self.modules.get(file)?.resolved.get(specifier).map(PathBuf::as_path)
+    }
+
+    /// Whether `file` belongs to the target package rather than a dependency in the cache.
+    pub(crate) fn is_package_own(&self, file: &Path) -> bool {
+        self.dependency_root(file).is_none()
+    }
+
+    /// Dependency package root for `file` when it lives under the package cache,
+    /// anchored to the lifetime of [`Declarations`].
+    pub(crate) fn dependency_package<'a>(&'a self, file: &Path) -> Option<&'a Path> {
+        let key = self.modules.get_key_value(file).map(|(p, _)| p.as_path())?;
+        self.dependency_root(key)
+    }
+
+    /// Whether entering `file` exceeds `MAX_PACKAGE_DEPTH` given already-visited `packages`.
+    pub(crate) fn exceeds_package_depth(&self, file: &Path, packages: &[&Path]) -> bool {
+        self.dependency_root(file).is_some_and(|package| package_over_limit(package, packages))
+    }
+
+    /// The declaration file where `name` is declared when `file` imports or
+    /// re-exports it from another module, or `None` when `name` is declared in
+    /// `file` itself or not found.
+    pub(crate) fn declaration_file(&self, file: &Path, name: &str) -> Option<PathBuf> {
+        declaration_file_of(self, file, name)
+    }
+
+    /// The class generic parameters declared on `class` reachable from `file`,
+    /// returning `(declaring_file, params, declaring_source)`.
+    pub(crate) fn class_type_scope<'a>(
+        &'a self,
+        file: &'a Path,
+        class: &str,
+    ) -> Option<(&'a Path, &'a [Param], &'a str)> {
+        class_type_scope_of(self, file, class)
+    }
+
+    /// Follows imports/re-exports for `link` and returns the AST target without lowering.
+    pub(crate) fn resolve_ast_with_packages<'a>(
+        &'a self,
+        link: &Chain<'_>,
+        packages: &[&Path],
+    ) -> Option<ResolvedAstTarget<'a>> {
+        resolve_ast_of(self, link, packages)
+    }
+
+    /// Looks `name` up in the package's own files when the file that names it does
+    /// not import it, returning its AST target without eagerly lowering.
+    pub(crate) fn resolve_declared_ast_with_packages<'a>(
+        &'a self,
+        name: &str,
+        context: (Namespace, Option<&Chain<'_>>),
+        packages: &[&Path],
+    ) -> Option<ResolvedAstTarget<'a>> {
+        resolve_declared_ast_of(self, name, context, packages)
+    }
+
     /// Looks the name of `link` instantiated with its arguments up in its file,
     /// returning both lowered value type and expansion lattice in a single pass.
     pub(crate) fn lookup_analysis(
@@ -272,7 +398,7 @@ impl Declarations {
         link: &Chain<'_>,
         caller: &model::TypeLookup<'_>,
     ) -> LookupOutcome {
-        lookup_with(self, link, &|instance, at| read_target(instance, at, caller))
+        lookup_with(self, link, &[], &|_, instance, at| read_target(instance, at, caller))
             .unwrap_or(LookupOutcome::Unresolved)
     }
 
@@ -307,7 +433,7 @@ impl Declarations {
         let owners: Vec<_> = self
             .modules
             .iter()
-            .filter(|(file, module)| self.owns_type(file, module, link.name))
+            .filter(|(file, module)| self.owns_type_in(file, module, link.name))
             .take(2)
             .collect();
         match owners.as_slice() {
@@ -318,12 +444,8 @@ impl Declarations {
 
     /// Whether `module`, read from `file`, is the package's own and declares
     /// the type `name`.
-    fn owns_type(&self, file: &Path, module: &DeclarationFile, name: &str) -> bool {
-        self.dependency_root(file).is_none()
-            && matches!(
-                module.names.get(name),
-                Some(Definition::Alias { .. } | Definition::Enum(_))
-            )
+    fn owns_type_in(&self, file: &Path, module: &DeclarationFile, name: &str) -> bool {
+        self.dependency_root(file).is_none() && owns_type(module, name)
     }
 
     /// Whether `name` is declared in `file` or what it imports and re-exports.
@@ -347,18 +469,25 @@ impl Declarations {
 
     /// Whether looking into `file` would exceed [`MAX_CHAIN_DEPTH`] hops or
     /// enter a dependency package beyond [`MAX_PACKAGE_DEPTH`] packages.
-    fn too_deep(&self, file: &Path, chain: Option<&Chain<'_>>) -> bool {
+    fn too_deep_with(&self, file: &Path, chain: Option<&Chain<'_>>, extra: &[&Path]) -> bool {
         Chain::steps(chain).take(MAX_CHAIN_DEPTH).count() >= MAX_CHAIN_DEPTH
             || self
                 .dependency_root(file)
-                .is_some_and(|package| self.one_package_too_many(package, chain))
+                .is_some_and(|package| self.one_package_too_many(package, chain, extra))
     }
 
-    /// Whether entering `package` would make the packages on `chain` more
+    /// Whether entering `package` would make the packages on `chain` (plus `extra`) more
     /// than [`MAX_PACKAGE_DEPTH`].
-    fn one_package_too_many(&self, package: &Path, chain: Option<&Chain<'_>>) -> bool {
-        let packages: BTreeSet<&Path> =
-            Chain::steps(chain).filter_map(|step| self.dependency_root(step.file)).collect();
+    fn one_package_too_many(
+        &self,
+        package: &Path,
+        chain: Option<&Chain<'_>>,
+        extra: &[&Path],
+    ) -> bool {
+        let packages: BTreeSet<&Path> = Chain::steps(chain)
+            .filter_map(|step| self.dependency_root(step.file))
+            .chain(extra.iter().copied())
+            .collect();
         !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
     }
 
@@ -386,62 +515,290 @@ impl Declarations {
     }
 }
 
-fn lookup_with<T>(
-    declarations: &Declarations,
+fn package_over_limit(package: &Path, packages: &[&Path]) -> bool {
+    let distinct: BTreeSet<&Path> = packages.iter().copied().collect();
+    !distinct.contains(package) && distinct.len() >= MAX_PACKAGE_DEPTH
+}
+
+fn declaration_file_of(declarations: &Declarations, file: &Path, name: &str) -> Option<PathBuf> {
+    let link = Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical };
+    let found = lookup_with(declarations, &link, &[], &|resolved_file, target, _| {
+        resolved_file.filter(|_| matches!(target, Target::Opaque)).map(Path::to_path_buf)
+    })?;
+    found.filter(|resolved| resolved != file)
+}
+
+fn class_type_scope_of<'a>(
+    declarations: &'a Declarations,
+    file: &'a Path,
+    class: &str,
+) -> Option<(&'a Path, &'a [Param], &'a str)> {
+    let link =
+        Chain { file, name: class, arguments: &[], parent: None, namespace: Namespace::Lexical };
+    let found = lookup_with(declarations, &link, &[], &|resolved_file, target, at| {
+        matches!(target, Target::Opaque)
+            .then(|| class_params_in(declarations, resolved_file?, at.name))
+    })?;
+    found.flatten()
+}
+
+fn resolve_ast_of<'a>(
+    declarations: &'a Declarations,
     link: &Chain<'_>,
-    read: &impl Fn(Target<'_>, &Chain<'_>) -> T,
-) -> Option<T> {
-    if declarations.too_deep(link.file, link.parent)
-        || Chain::contains(link.parent, link.file, link.name, link.namespace)
-    {
-        return Some(read(Target::CutOff, link));
+    extra: &[&Path],
+) -> Option<ResolvedAstTarget<'a>> {
+    lookup_with(declarations, link, extra, &|resolved_file, target, at| {
+        ast_target_from(declarations, resolved_file, target, at)
+    })
+}
+
+fn ast_target_from<'a>(
+    declarations: &'a Declarations,
+    resolved_file: Option<&'a Path>,
+    target: Target<'a>,
+    at: &Chain<'_>,
+) -> ResolvedAstTarget<'a> {
+    match (resolved_file, target) {
+        (Some(file), Target::Alias { params, body, source }) => ResolvedAstTarget::Alias {
+            file,
+            params,
+            body,
+            source,
+            packages: chain_dependency_packages(declarations, Some(at)),
+        },
+        (_, Target::Alias { .. } | Target::CutOff) => ResolvedAstTarget::Cutoff,
+        (_, Target::Enum(members)) => ResolvedAstTarget::Enum(members),
+        (_, Target::Opaque) => ResolvedAstTarget::Opaque,
     }
-    let module = declarations.modules.get(link.file)?;
-    let targets = &module.resolved;
-    let follow = |target: &Path, name: &str, namespace| {
-        lookup_with(
-            declarations,
-            &Chain { file: target, name, arguments: link.arguments, parent: Some(link), namespace },
-            read,
-        )
+}
+
+fn chain_dependency_packages<'a>(
+    declarations: &'a Declarations,
+    chain: Option<&Chain<'_>>,
+) -> Vec<&'a Path> {
+    let set: BTreeSet<&'a Path> = Chain::steps(chain)
+        .filter_map(|step| declarations.modules.get_key_value(step.file).map(|(p, _)| p.as_path()))
+        .filter_map(|path| declarations.dependency_root(path))
+        .collect();
+    set.into_iter().collect()
+}
+
+fn resolve_declared_ast_of<'a>(
+    declarations: &'a Declarations,
+    name: &str,
+    (namespace, chain): (Namespace, Option<&Chain<'_>>),
+    extra: &[&Path],
+) -> Option<ResolvedAstTarget<'a>> {
+    let is_value = matches!(namespace, Namespace::ValueLexical | Namespace::ValueExported);
+    let owns = |file: &PathBuf, module: &DeclarationFile| {
+        declarations.dependency_root(file).is_none() && owns_binding(module, name, is_value)
     };
+    let owners: Vec<_> =
+        declarations.modules.iter().filter(|(file, module)| owns(file, module)).take(2).collect();
+    match owners.as_slice() {
+        [(file, _)] => declarations.resolve_ast_with_packages(
+            &Chain { file, name, arguments: &[], parent: chain, namespace },
+            extra,
+        ),
+        _ => None,
+    }
+}
+
+fn owns_binding(module: &DeclarationFile, name: &str, is_value: bool) -> bool {
+    if is_value { owns_value(module, name) } else { owns_type(module, name) }
+}
+
+fn class_params_in<'a>(
+    declarations: &'a Declarations,
+    file: &'a Path,
+    name: &str,
+) -> Option<(&'a Path, &'a [Param], &'a str)> {
+    let module = declarations.modules.get(file)?;
+    let params = module.class_params.get(name)?.as_slice();
+    let source = module.source.as_deref()?;
+    Some((file, params, source))
+}
+
+fn owns_type(module: &DeclarationFile, name: &str) -> bool {
+    matches!(module.names.get(name), Some(Definition::Alias { .. } | Definition::Enum(_)))
+}
+
+fn owns_value(module: &DeclarationFile, name: &str) -> bool {
+    matches!(module.values.get(name), Some(Definition::Alias { .. }))
+        || matches!(module.names.get(name), Some(Definition::Enum(_)))
+}
+
+fn args_equal(left: &[Argument], right: &[Argument]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(a, b)| a.text == b.text && a.ty == b.ty)
+}
+
+fn lookup_with<'a, T>(
+    declarations: &'a Declarations,
+    link: &Chain<'_>,
+    extra: &[&Path],
+    read: &impl Fn(Option<&'a Path>, Target<'a>, &Chain<'_>) -> T,
+) -> Option<T> {
+    if declarations.too_deep_with(link.file, link.parent, extra)
+        || Chain::contains(link.parent, (link.file, link.name, link.namespace), link.arguments)
+    {
+        return Some(read(None, Target::CutOff, link));
+    }
+    let (file, module) = declarations.modules.get_key_value(link.file)?;
+    match link.namespace {
+        Namespace::Lexical | Namespace::Exported => {
+            lookup_type_entry(declarations, (file, module), (link, extra), read)
+        }
+        Namespace::ValueLexical | Namespace::ValueExported => {
+            lookup_value_entry(declarations, (file, module), (link, extra), read)
+        }
+    }
+}
+
+fn follow_lookup<'a, T>(
+    declarations: &'a Declarations,
+    (target, name, namespace): (&Path, &str, Namespace),
+    (parent, extra, read): (
+        &Chain<'_>,
+        &[&Path],
+        &impl Fn(Option<&'a Path>, Target<'a>, &Chain<'_>) -> T,
+    ),
+) -> Option<T> {
+    let next =
+        Chain { file: target, name, arguments: parent.arguments, parent: Some(parent), namespace };
+    lookup_with(declarations, &next, extra, read)
+}
+
+fn follow_definition<'a, T>(
+    declarations: &'a Declarations,
+    (file, module): (&'a Path, &'a DeclarationFile),
+    def: &'a Definition,
+    (link, extra, read): (
+        &Chain<'_>,
+        &[&Path],
+        &impl Fn(Option<&'a Path>, Target<'a>, &Chain<'_>) -> T,
+    ),
+) -> Option<T> {
+    match def {
+        Definition::Alias { params, body, source } => {
+            Some(read(Some(file), Target::Alias { params, body, source }, link))
+        }
+        Definition::Enum(members) => Some(read(Some(file), Target::Enum(members), link)),
+        Definition::Import { from: Some(from), name } => {
+            let ns = exported_for(link.namespace);
+            follow_lookup(declarations, (module.resolved.get(from)?, name, ns), (link, extra, read))
+        }
+        Definition::Import { from: None, name } => {
+            let ns = lexical_for(link.namespace);
+            follow_lookup(declarations, (file, name, ns), (link, extra, read))
+        }
+    }
+}
+
+const fn exported_for(ns: Namespace) -> Namespace {
+    match ns {
+        Namespace::Lexical | Namespace::Exported => Namespace::Exported,
+        Namespace::ValueLexical | Namespace::ValueExported => Namespace::ValueExported,
+    }
+}
+
+const fn lexical_for(ns: Namespace) -> Namespace {
+    match ns {
+        Namespace::Lexical | Namespace::Exported => Namespace::Lexical,
+        Namespace::ValueLexical | Namespace::ValueExported => Namespace::ValueLexical,
+    }
+}
+
+fn follow_stars<'a, T>(
+    declarations: &'a Declarations,
+    module: &'a DeclarationFile,
+    (link, extra): (&Chain<'_>, &[&Path]),
+    read: &impl Fn(Option<&'a Path>, Target<'a>, &Chain<'_>) -> T,
+) -> Option<T> {
+    let ns = exported_for(link.namespace);
+    module.stars.iter().filter_map(|from| module.resolved.get(from)).find_map(|target| {
+        follow_lookup(declarations, (target, link.name, ns), (link, extra, read))
+    })
+}
+
+fn lookup_type_entry<'a, T>(
+    declarations: &'a Declarations,
+    (file, module): (&'a Path, &'a DeclarationFile),
+    (link, extra): (&Chain<'_>, &[&Path]),
+    read: &impl Fn(Option<&'a Path>, Target<'a>, &Chain<'_>) -> T,
+) -> Option<T> {
     let names = match link.namespace {
         Namespace::Lexical => &module.names,
         Namespace::Exported => &module.exports,
+        Namespace::ValueLexical | Namespace::ValueExported => return None,
     };
     match names.get(link.name) {
-        Some(Definition::Alias { params, body, source }) => {
-            Some(read(Target::Alias { params, body, source }, link))
-        }
-        Some(Definition::Enum(members)) => Some(read(Target::Enum(members), link)),
-        Some(Definition::Import { from: Some(from), name }) => {
-            follow(targets.get(from)?, name, Namespace::Exported)
-        }
-        Some(Definition::Import { from: None, name }) => {
-            follow(link.file, name, Namespace::Lexical)
-        }
+        Some(def) => follow_definition(declarations, (file, module), def, (link, extra, read)),
         None if link.namespace == Namespace::Exported
             && (module.names.contains_key(link.name) || module.declared.contains(link.name)) =>
         {
-            follow(link.file, link.name, Namespace::Lexical)
+            follow_lookup(declarations, (file, link.name, Namespace::Lexical), (link, extra, read))
         }
         None if link.namespace == Namespace::Lexical && module.declared.contains(link.name) => {
-            Some(read(Target::Opaque, link))
+            Some(read(Some(file), Target::Opaque, link))
         }
         None if link.namespace == Namespace::Lexical && link.parent.is_none() => {
-            follow(link.file, link.name, Namespace::Exported)
+            follow_lookup(declarations, (file, link.name, Namespace::Exported), (link, extra, read))
         }
-        None => module
-            .stars
-            .iter()
-            .filter_map(|from| module.resolved.get(from))
-            .find_map(|target| follow(target, link.name, Namespace::Exported)),
+        None => follow_stars(declarations, module, (link, extra), read),
+    }
+}
+
+fn lookup_value_exported<'a, T>(
+    declarations: &'a Declarations,
+    (file, module): (&'a Path, &'a DeclarationFile),
+    (link, extra): (&Chain<'_>, &[&Path]),
+    read: &impl Fn(Option<&'a Path>, Target<'a>, &Chain<'_>) -> T,
+) -> Option<T> {
+    if let Some(def) = module.exports.get(link.name) {
+        return follow_definition(declarations, (file, module), def, (link, extra, read));
+    }
+    if owns_value(module, link.name)
+        || matches!(module.names.get(link.name), Some(Definition::Import { .. }))
+    {
+        return follow_lookup(
+            declarations,
+            (file, link.name, Namespace::ValueLexical),
+            (link, extra, read),
+        );
+    }
+    follow_stars(declarations, module, (link, extra), read)
+}
+
+fn lookup_value_entry<'a, T>(
+    declarations: &'a Declarations,
+    (file, module): (&'a Path, &'a DeclarationFile),
+    (link, extra): (&Chain<'_>, &[&Path]),
+    read: &impl Fn(Option<&'a Path>, Target<'a>, &Chain<'_>) -> T,
+) -> Option<T> {
+    if link.namespace == Namespace::ValueExported {
+        return lookup_value_exported(declarations, (file, module), (link, extra), read);
+    }
+    if let Some(def) = module.values.get(link.name) {
+        return follow_definition(declarations, (file, module), def, (link, extra, read));
+    }
+    match module.names.get(link.name) {
+        Some(def @ (Definition::Import { .. } | Definition::Enum(_))) => {
+            follow_definition(declarations, (file, module), def, (link, extra, read))
+        }
+        _ if link.parent.is_none() => follow_lookup(
+            declarations,
+            (file, link.name, Namespace::ValueExported),
+            (link, extra, read),
+        ),
+        _ => follow_stars(declarations, module, (link, extra), read),
     }
 }
 
 /// Declaration existence with the same namespace and package guards as lookup.
 fn declaration_exists(declarations: &Declarations, link: &Chain<'_>) -> bool {
-    lookup_with(declarations, link, &|target, _| !matches!(target, Target::CutOff)).unwrap_or(false)
+    lookup_with(declarations, link, &[], &|_, target, _| !matches!(target, Target::CutOff))
+        .unwrap_or(false)
 }
 
 /// Whether `dir` is a package directory of `cache`: `<algorithm>/<hex>` in it.
@@ -470,6 +827,24 @@ fn outcome_to_resolved(outcome: LookupOutcome) -> Option<ResolvedType> {
     };
     (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither)
         .then_some((name, analysis.ty))
+}
+
+fn unparen_ts(mut ty: &TsType) -> &TsType {
+    while let TsType::TsParenthesizedType(paren) = ty {
+        ty = &paren.type_ann;
+    }
+    ty
+}
+
+fn unwrap_computed_alias_kind(body: &TsType, kind: ValueKind) -> ValueKind {
+    match (unparen_ts(body), kind) {
+        (TsType::TsTypeRef(reference), ValueKind::Alias { members, .. })
+            if reference.type_params.is_some() =>
+        {
+            ValueKind::Union(members)
+        }
+        (_, other) => other,
+    }
 }
 
 fn with_object_name(kind: ValueKind, name: &str) -> ValueKind {
@@ -501,7 +876,8 @@ fn alias_analysis(
     let ctx = BindCtx { params: alias.params, arguments: link.arguments, source: alias.source };
     bind_params(&ctx, 0, &scope, &|bound_scope| {
         let analysis = model::analyze_ast(alias.body, alias.source, Some(bound_scope));
-        let kind = with_object_name(analysis.ty.kind, &name);
+        let unwrapped = unwrap_computed_alias_kind(alias.body, analysis.ty.kind);
+        let kind = with_object_name(unwrapped, &name);
         let ty = ValueType { kind, ..analysis.ty };
         let resolved_name =
             (!ty.kind.is_unknown() || ty.nullish != Nullish::Neither).then(|| name.clone());
@@ -549,6 +925,9 @@ const MAX_PACKAGE_DEPTH: usize = 8;
 /// How many lookup hops one chain may follow, so deep intra-package re-export chains cannot overflow the stack.
 const MAX_CHAIN_DEPTH: usize = 64;
 
+/// How many distinct instantiations of the same `(file, name, namespace)` may nest before cutting off growth cycles.
+const MAX_SELF_RECURSION: usize = 8;
+
 /// The names `source` declares; `resolve` says where each specifier it
 /// imports leads.
 pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -> DeclarationFile {
@@ -559,6 +938,14 @@ pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -
     let shared_source: Arc<str> = Arc::from(source);
     let entries: Vec<(String, Definition)> =
         parsed.body.iter().flat_map(|item| item_definitions(item, &shared_source)).collect();
+    let values: BTreeMap<String, Definition> = parsed
+        .body
+        .iter()
+        .filter_map(item_decl)
+        .flat_map(|decl| var_definitions(decl, &shared_source))
+        .collect();
+    let class_params: BTreeMap<String, Vec<Param>> =
+        parsed.body.iter().filter_map(item_decl).filter_map(class_type_params).collect();
     let declared = parsed.body.iter().filter_map(item_decl).filter_map(declared_name);
     let stars: Vec<String> = parsed
         .body
@@ -573,6 +960,7 @@ pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -
     let exports: BTreeMap<String, Definition> = parsed.body.iter().flat_map(item_exports).collect();
     let resolutions: Vec<(String, Resolution)> = names
         .values()
+        .chain(values.values())
         .chain(exports.values())
         .filter_map(|definition| match definition {
             Definition::Import { from, .. } => from.as_ref(),
@@ -605,7 +993,10 @@ pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -
         .collect();
     DeclarationFile {
         names,
+        values,
         exports,
+        class_params,
+        source: Some(shared_source),
         declared: declared.collect(),
         stars,
         resolved,
@@ -678,6 +1069,134 @@ fn import_definition(
     ))
 }
 
+/// Value bindings defined by `declare const X: T` or `const X = ... as const`.
+fn var_definitions(declaration: &Decl, source: &Arc<str>) -> Vec<(String, Definition)> {
+    let Decl::Var(var) = declaration else {
+        return Vec::new();
+    };
+    var.decls.iter().filter_map(|decl| declarator_value(decl, source)).collect()
+}
+
+fn declarator_value(
+    decl: &swc_ecma_ast::VarDeclarator,
+    source: &Arc<str>,
+) -> Option<(String, Definition)> {
+    let Pat::Ident(binding) = &decl.name else {
+        return None;
+    };
+    let body = binding
+        .type_ann
+        .as_ref()
+        .map(|ann| Arc::new((*ann.type_ann).clone()))
+        .or_else(|| decl.init.as_deref().and_then(const_expr_to_type).map(Arc::new))?;
+    Some((
+        binding.id.sym.to_string(),
+        Definition::Alias { params: Vec::new(), body, source: Arc::clone(source) },
+    ))
+}
+
+fn class_type_params(declaration: &Decl) -> Option<(String, Vec<Param>)> {
+    let Decl::Class(class) = declaration else {
+        return None;
+    };
+    let type_params = params(class.class.type_params.as_deref());
+    (!type_params.is_empty()).then(|| (class.ident.sym.to_string(), type_params))
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "only constant expressions are synthesized into TypeScript AST types"
+)]
+fn const_expr_to_type(expr: &Expr) -> Option<TsType> {
+    match expr {
+        Expr::TsConstAssertion(c) => const_expr_to_type(&c.expr),
+        Expr::Paren(p) => const_expr_to_type(&p.expr),
+        Expr::TsSatisfies(s) => const_expr_to_type(&s.expr),
+        Expr::TsAs(a) => Some((*a.type_ann).clone()),
+        Expr::Lit(Lit::Str(s)) => {
+            Some(TsType::TsLitType(TsLitType { span: s.span, lit: TsLit::Str(s.clone()) }))
+        }
+        Expr::Lit(Lit::Num(n)) => {
+            Some(TsType::TsLitType(TsLitType { span: n.span, lit: TsLit::Number(n.clone()) }))
+        }
+        Expr::Lit(Lit::Bool(b)) => {
+            Some(TsType::TsLitType(TsLitType { span: b.span, lit: TsLit::Bool(*b) }))
+        }
+        Expr::Lit(Lit::Null(n)) => Some(TsType::TsKeywordType(TsKeywordType {
+            span: n.span,
+            kind: TsKeywordTypeKind::TsNullKeyword,
+        })),
+        Expr::Unary(u) if u.op == UnaryOp::Minus => negative_number_lit(u.span, &u.arg),
+        Expr::Array(arr) => const_array_to_tuple(arr),
+        Expr::Object(obj) => const_object_to_lit(obj),
+        _ => None,
+    }
+}
+
+fn negative_number_lit(span: swc_common::Span, arg: &Expr) -> Option<TsType> {
+    let Expr::Lit(Lit::Num(n)) = arg else {
+        return None;
+    };
+    Some(TsType::TsLitType(TsLitType {
+        span,
+        lit: TsLit::Number(Number { span, value: -n.value, raw: None }),
+    }))
+}
+
+fn const_array_to_tuple(arr: &swc_ecma_ast::ArrayLit) -> Option<TsType> {
+    let elem_types =
+        arr.elems.iter().map(|elem| const_array_elem(elem.as_ref())).collect::<Option<Vec<_>>>()?;
+    Some(TsType::TsTupleType(TsTupleType { span: arr.span, elem_types }))
+}
+
+fn const_array_elem(elem: Option<&swc_ecma_ast::ExprOrSpread>) -> Option<TsTupleElement> {
+    let elem = elem?;
+    if elem.spread.is_some() {
+        return None;
+    }
+    Some(TsTupleElement {
+        span: elem.expr.span(),
+        label: None,
+        ty: Box::new(const_expr_to_type(&elem.expr)?),
+    })
+}
+
+fn const_object_to_lit(obj: &swc_ecma_ast::ObjectLit) -> Option<TsType> {
+    let members = obj.props.iter().map(const_prop_to_element).collect::<Option<Vec<_>>>()?;
+    Some(TsType::TsTypeLit(TsTypeLit { span: obj.span, members }))
+}
+
+fn const_prop_to_element(prop: &PropOrSpread) -> Option<TsTypeElement> {
+    let PropOrSpread::Prop(prop) = prop else {
+        return None;
+    };
+    let Prop::KeyValue(kv) = &**prop else {
+        return None;
+    };
+    let key = prop_name_expr(&kv.key)?;
+    let type_ann = Box::new(TsTypeAnn {
+        span: kv.value.span(),
+        type_ann: Box::new(const_expr_to_type(&kv.value)?),
+    });
+    Some(TsTypeElement::TsPropertySignature(TsPropertySignature {
+        span: kv.span(),
+        readonly: true,
+        key: Box::new(key),
+        computed: false,
+        optional: false,
+        type_ann: Some(type_ann),
+    }))
+}
+
+fn prop_name_expr(key: &PropName) -> Option<Expr> {
+    match key {
+        PropName::Ident(id) => Some(Expr::Ident(Ident::from(id.clone()))),
+        PropName::Str(s) => Some(Expr::Lit(Lit::Str(s.clone()))),
+        PropName::Num(n) => Some(Expr::Lit(Lit::Num(n.clone()))),
+        PropName::Computed(_) | PropName::BigInt(_) => None,
+    }
+}
+
 /// The alias, interface or enum `declaration` defines, if it is one sofi
 /// models.
 fn decl_definition(declaration: &Decl, source: &Arc<str>) -> Option<(String, Definition)> {
@@ -735,25 +1254,76 @@ fn import_alias(import: &TsImportType, params: &[Param]) -> Option<Definition> {
     })
 }
 
-/// An interface without `extends`, stored directly as its `TsTypeLit` AST body.
+/// An interface, stored as its `TsTypeLit` AST body or intersection with `extends`.
 fn interface_definition(
     declaration: &TsInterfaceDecl,
     source: &Arc<str>,
 ) -> Option<(String, Definition)> {
-    declaration.extends.is_empty().then(|| {
-        let body = TsType::TsTypeLit(TsTypeLit {
-            span: declaration.body.span,
-            members: declaration.body.body.clone(),
-        });
-        (
-            declaration.id.sym.to_string(),
-            Definition::Alias {
-                params: params(declaration.type_params.as_deref()),
-                body: Arc::new(body),
-                source: Arc::clone(source),
-            },
-        )
-    })
+    let body_lit = TsType::TsTypeLit(TsTypeLit {
+        span: declaration.body.span,
+        members: declaration.body.body.clone(),
+    });
+    let body = if declaration.extends.is_empty() {
+        body_lit
+    } else {
+        extended_interface_body(declaration, body_lit)?
+    };
+    Some((
+        declaration.id.sym.to_string(),
+        Definition::Alias {
+            params: params(declaration.type_params.as_deref()),
+            body: Arc::new(body),
+            source: Arc::clone(source),
+        },
+    ))
+}
+
+fn extended_interface_body(declaration: &TsInterfaceDecl, own_lit: TsType) -> Option<TsType> {
+    let bases: Vec<TsType> =
+        declaration.extends.iter().map(interface_base_type).collect::<Option<Vec<_>>>()?;
+    let types: Vec<Box<TsType>> = bases
+        .into_iter()
+        .chain((!declaration.body.body.is_empty()).then_some(own_lit))
+        .map(Box::new)
+        .collect();
+    if let [single] = types.as_slice() {
+        return Some((**single).clone());
+    }
+    Some(TsType::TsUnionOrIntersectionType(TsUnionOrIntersectionType::TsIntersectionType(
+        TsIntersectionType { span: declaration.span, types },
+    )))
+}
+
+fn interface_base_type(ext: &TsExprWithTypeArgs) -> Option<TsType> {
+    let type_name = expr_to_entity_name(&ext.expr)?;
+    Some(TsType::TsTypeRef(TsTypeRef {
+        span: ext.span,
+        type_name,
+        type_params: ext.type_args.clone(),
+    }))
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "only identifier and qualified member expressions can name extended interfaces"
+)]
+fn expr_to_entity_name(expr: &Expr) -> Option<TsEntityName> {
+    match expr {
+        Expr::Ident(id) => Some(TsEntityName::Ident(id.clone())),
+        Expr::Member(member) => member_to_entity_name(member),
+        _ => None,
+    }
+}
+
+fn member_to_entity_name(member: &swc_ecma_ast::MemberExpr) -> Option<TsEntityName> {
+    let MemberProp::Ident(prop) = &member.prop else {
+        return None;
+    };
+    Some(TsEntityName::TsQualifiedName(Box::new(TsQualifiedName {
+        span: member.span,
+        left: expr_to_entity_name(&member.obj)?,
+        right: prop.clone(),
+    })))
 }
 
 fn params(declaration: Option<&TsTypeParamDecl>) -> Vec<Param> {

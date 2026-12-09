@@ -67,6 +67,6 @@ fn main() -> Result<(), sofi::Errors> {
 }
 ```
 
-## Silence unused-binding warnings
+## Unused and deprecated bindings
 
-Generated modules emit no lint attributes, so unused elements trigger `dead_code` (and deprecated items trigger `deprecated`). Either allow the lint on the module (`#[allow(dead_code)] mod ui;`) or split each element behind a Cargo feature with `layout = "features"` and `sofi gen --print-features`.
+Generated items emit `#[allow(dead_code)]`, so unused elements do not warn when you use only part of a library. You can also split each element behind a Cargo feature with `layout = "features"` and `sofi gen --print-features` to skip compiling unused elements. Deprecated manifest items still emit `#[deprecated]` on user-facing items.

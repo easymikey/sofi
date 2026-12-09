@@ -16,7 +16,7 @@ clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 clap_mangen = "0.3"
 deunicode = "1"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 heck = "0.5"
 insta = "1.49"
 miette = { version = "7", default-features = false, features = ["derive"] }

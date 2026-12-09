@@ -7,19 +7,29 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_types::element::TagName;
 
-/// The `IMPORT_MAP` constant holding `imports`.
+/// The `IMPORT_MAP` and `IMPORT_MAP_TAG` constants holding `imports`.
 pub(crate) fn import_map(imports: &str) -> TokenStream {
+    let tag_html = format!("<script type=\"importmap\">{imports}</script>");
     quote! {
         /// The import map that loads the library's modules and the packages
         /// they import, as JSON; `sofi vendor` vendors the files it names.
         pub const IMPORT_MAP: &str = #imports;
+
+        /// The `<script type="importmap">` tag of [`IMPORT_MAP`].
+        pub const IMPORT_MAP_TAG: &str = #tag_html;
     }
 }
 
+/// The variant names for `elements` in [`#tag`](items) order.
+pub(crate) fn element_variants(elements: &[Element]) -> Vec<Ident> {
+    let rows: Vec<&Element> = elements.iter().collect();
+    variants(&rows)
+}
+
 /// `MODULE` and `DEPENDENCIES` per element, the `tag` enum with one variant
-/// per tag the file knows or depends on, and the `module_imports` and
-/// `script_tags` functions over it; the client backends have no `tag` and
-/// skip these.
+/// per tag the file knows or depends on, and the `module_imports`,
+/// `script_tags`, `fouc_css_for`, `head_tags` and `render_page` functions over
+/// it; the client backends have no `tag` and skip these.
 pub(crate) fn items(
     elements: &[Element],
     structs: &[Ident],
@@ -41,13 +51,71 @@ pub(crate) fn items(
     });
     let rows: Vec<&Element> = elements.iter().chain(outside.iter().copied()).collect();
     let variants = variants(&rows);
+    let row_count = rows.len();
+    let words = row_count.div_ceil(64);
+    let indices: Vec<usize> = (0..row_count).collect();
+    let mut module_ids = std::collections::BTreeMap::<&str, usize>::new();
+    let module_indices: Vec<usize> = rows
+        .iter()
+        .map(|row| {
+            let next = module_ids.len();
+            *module_ids.entry(row.module.as_str()).or_insert(next)
+        })
+        .collect();
+    let module_count = module_ids.len();
     let names: Vec<&str> = rows.iter().map(|row| row.tag.as_str()).collect();
     let modules: Vec<&str> = rows.iter().map(|row| row.module.as_str()).collect();
     let dependencies: Vec<TokenStream> =
         rows.iter().map(|row| dependencies(row, &rows, &variants)).collect();
+    let base_items = tag_enum_impl(
+        tag,
+        &TagRows {
+            variants: &variants,
+            names: &names,
+            modules: &modules,
+            dependencies: &dependencies,
+            indices: &indices,
+            module_indices: &module_indices,
+            row_count,
+            module_count,
+            words,
+        },
+    );
+    let free_fns = tag_free_fns(tag);
+    let page = page_helpers(tag);
     quote! {
         #(#consts)*
+        #base_items
+        #free_fns
+        #page
+    }
+}
 
+struct TagRows<'a> {
+    variants: &'a [Ident],
+    names: &'a [&'a str],
+    modules: &'a [&'a str],
+    dependencies: &'a [TokenStream],
+    indices: &'a [usize],
+    module_indices: &'a [usize],
+    row_count: usize,
+    module_count: usize,
+    words: usize,
+}
+
+fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
+    let TagRows {
+        variants,
+        names,
+        modules,
+        dependencies,
+        indices,
+        module_indices,
+        row_count,
+        module_count,
+        words,
+    } = rows;
+    quote! {
         /// A tag of the file, then each tag they render that the file leaves
         /// out: the tags whose modules [`script_tags`] can load.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +124,12 @@ pub(crate) fn items(
         }
 
         impl #tag {
+            const COUNT: usize = #row_count;
+            const MODULES: usize = #module_count;
+            const WORDS: usize = #words;
+            const ALL: &[Self] = &[#(Self::#variants,)*];
+            const MODULE_INDICES: &[usize] = &[#(#module_indices,)*];
+
             /// The tag as a page writes it.
             #[must_use]
             pub const fn name(self) -> &'static str {
@@ -81,6 +155,14 @@ pub(crate) fn items(
                 format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
             }
 
+            const fn index(self) -> usize {
+                match self { #(Self::#variants => #indices,)* }
+            }
+
+            fn module_index(self) -> usize {
+                Self::MODULE_INDICES.get(self.index()).copied().unwrap_or(0)
+            }
+
             /// The import specifier of the module that defines the tag.
             const fn module(self) -> &'static str {
                 self.row().1
@@ -95,33 +177,69 @@ pub(crate) fn items(
             const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
                 match self { #(Self::#variants => (#names, #modules, #dependencies),)* }
             }
-        }
 
+            #[allow(clippy::disallowed_types)]
+            fn with_rendered<R>(
+                f: impl FnOnce(&core::cell::Cell<[u64; Self::WORDS]>) -> R,
+            ) -> R {
+                std::thread_local! {
+                    static RENDERED: core::cell::Cell<[u64; #tag::WORDS]> =
+                        const { core::cell::Cell::new([0; #tag::WORDS]) };
+                }
+                RENDERED.with(f)
+            }
+
+            #[allow(dead_code)]
+            fn record(self) {
+                let idx = self.index();
+                let word = idx / 64;
+                let bit = 1_u64 << (idx % 64);
+                Self::with_rendered(|cell| {
+                    let mut bits = cell.get();
+                    if let Some(slot) = bits.get_mut(word) {
+                        *slot |= bit;
+                        cell.set(bits);
+                    }
+                });
+            }
+        }
+    }
+}
+
+fn tag_free_fns(tag: &Ident) -> TokenStream {
+    quote! {
         /// The modules that define `tags` and the tags they render,
         /// deduplicated, in first-use order.
         #[must_use]
         pub fn module_imports(tags: &[#tag]) -> Vec<&'static str> {
             let mut queue = std::collections::VecDeque::from(tags.to_vec());
-            let mut seen = std::collections::BTreeSet::new();
-            let mut modules = std::collections::BTreeSet::new();
+            let mut seen_tags = [false; #tag::COUNT];
+            let mut seen_modules = [false; #tag::MODULES];
             core::iter::from_fn(|| {
                 while let Some(tag) = queue.pop_front() {
-                    if seen.insert(tag.name()) {
-                        queue.extend(tag.dependencies().iter().copied());
-                        if modules.insert(tag.module()) {
-                            return Some(tag.module());
-                        }
+                    let Some(seen) = seen_tags.get_mut(tag.index()) else {
+                        continue;
+                    };
+                    if *seen {
+                        continue;
+                    }
+                    *seen = true;
+                    queue.extend(tag.dependencies().iter().copied());
+                    if let Some(mod_seen @ false) = seen_modules.get_mut(tag.module_index()) {
+                        *mod_seen = true;
+                        return Some(tag.module());
                     }
                 }
                 None
-            }).collect()
+            })
+            .collect()
         }
 
         /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
         /// any module script.
         #[must_use]
         pub fn import_map() -> String {
-            ["<script type=\"importmap\">", IMPORT_MAP, "</script>"].concat()
+            IMPORT_MAP_TAG.to_owned()
         }
 
         /// One `<script type="module">import "{module}";</script>` per module
@@ -129,27 +247,127 @@ pub(crate) fn items(
         /// specifier to the built file.
         #[must_use]
         pub fn script_tags(tags: &[#tag]) -> String {
-            module_imports(tags)
-                .into_iter()
-                .flat_map(|module| {
-                    let quoted: String = module
-                        .chars()
-                        .map(|c| match c {
-                            '"' | '\\' => format!("\\{c}"),
-                            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
-                                format!("\\u{:04x}", u32::from(c))
-                            }
-                            c if c.is_control() => format!("\\u{:04x}", u32::from(c)),
-                            c => c.to_string(),
-                        })
-                        .collect();
-                    [
-                        "<script type=\"module\">import \"".to_owned(),
-                        quoted,
-                        "\";</script>".to_owned(),
-                    ]
+            let imports = module_imports(tags);
+            let mut out = String::with_capacity(imports.len() * 48);
+            for module in imports {
+                let _ = core::fmt::Write::write_str(&mut out, "<script type=\"module\">import \"");
+                let mut last = 0;
+                for (idx, c) in module.char_indices() {
+                    let escape = matches!(
+                        c,
+                        '"' | '\\' | '<' | '>' | '&' | '\u{2028}' | '\u{2029}'
+                    ) || c.is_control();
+                    if !escape {
+                        continue;
+                    }
+                    let _ = core::fmt::Write::write_str(
+                        &mut out,
+                        module.get(last..idx).unwrap_or_default(),
+                    );
+                    match c {
+                        '"' | '\\' => {
+                            let _ = core::fmt::Write::write_fmt(&mut out, format_args!("\\{c}"));
+                        }
+                        c => {
+                            let _ = core::fmt::Write::write_fmt(
+                                &mut out,
+                                format_args!("\\u{:04x}", u32::from(c)),
+                            );
+                        }
+                    }
+                    last = idx + c.len_utf8();
+                }
+                let _ = core::fmt::Write::write_str(&mut out, module.get(last..).unwrap_or_default());
+                let _ = core::fmt::Write::write_str(&mut out, "\";</script>");
+            }
+            out
+        }
+    }
+}
+
+fn page_helpers(tag: &Ident) -> TokenStream {
+    quote! {
+        /// FOUC-prevention CSS rules for `tags`, deduplicated in first-use order;
+        /// empty when `tags` is empty.
+        #[must_use]
+        pub fn fouc_css_for(tags: &[#tag]) -> String {
+            let mut seen = [false; #tag::COUNT];
+            let mut out = String::new();
+            for &tag in tags {
+                let Some(slot) = seen.get_mut(tag.index()) else {
+                    continue;
+                };
+                if *slot {
+                    continue;
+                }
+                *slot = true;
+                let name = tag.name();
+                let mut last = 0;
+                for (idx, byte) in name.bytes().enumerate() {
+                    if byte == b'.' {
+                        let _ = core::fmt::Write::write_str(
+                            &mut out,
+                            name.get(last..idx).unwrap_or_default(),
+                        );
+                        let _ = core::fmt::Write::write_str(&mut out, "\\.");
+                        last = idx + 1;
+                    }
+                }
+                let _ = core::fmt::Write::write_str(&mut out, name.get(last..).unwrap_or_default());
+                let _ = core::fmt::Write::write_str(
+                    &mut out,
+                    ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
+                );
+            }
+            out
+        }
+
+        /// [`IMPORT_MAP_TAG`], an optional `<style>` block of [`fouc_css_for`],
+        /// and [`script_tags`] for `tags`.
+        #[must_use]
+        pub fn head_tags(tags: &[#tag]) -> String {
+            let css = fouc_css_for(tags);
+            let scripts = script_tags(tags);
+            if css.is_empty() {
+                format!("{IMPORT_MAP_TAG}{scripts}")
+            } else {
+                format!("{IMPORT_MAP_TAG}<style>{css}</style>{scripts}")
+            }
+        }
+
+        /// Runs `render`, records every element tag formatted during it, and
+        /// returns `(output, head_tags(&used))`.
+        #[must_use]
+        pub fn render_page<R>(render: impl FnOnce() -> R) -> (R, String) {
+            struct Reset([u64; #tag::WORDS]);
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    #tag::with_rendered(|cell| {
+                        let inner = cell.get();
+                        let mut merged = self.0;
+                        for (dst, src) in merged.iter_mut().zip(inner) {
+                            *dst |= src;
+                        }
+                        cell.set(merged);
+                    });
+                }
+            }
+            let outer = #tag::with_rendered(|cell| cell.replace([0; #tag::WORDS]));
+            let _guard = Reset(outer);
+            let result = render();
+            let inner = #tag::with_rendered(core::cell::Cell::get);
+            let used: Vec<#tag> = #tag::ALL
+                .iter()
+                .copied()
+                .enumerate()
+                .filter_map(|(idx, tag)| {
+                    let set = inner
+                        .get(idx / 64)
+                        .is_some_and(|word| (word & (1_u64 << (idx % 64))) != 0);
+                    set.then_some(tag)
                 })
-                .collect()
+                .collect();
+            (result, head_tags(&used))
         }
     }
 }

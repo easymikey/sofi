@@ -7,25 +7,30 @@ expression: "crate::support::code(&crate::support::fixture::<Dioxus>(name))"
 /// Element or slot content: `Text` is escaped on output, `Raw` is
 /// written as is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Html {
     Text(String),
     Raw(String),
 }
+#[allow(dead_code)]
 impl Default for Html {
     fn default() -> Self {
         Self::Text(String::new())
     }
 }
+#[allow(dead_code)]
 impl From<&str> for Html {
     fn from(text: &str) -> Self {
         Self::Text(text.to_owned())
     }
 }
+#[allow(dead_code)]
 impl From<String> for Html {
     fn from(text: String) -> Self {
         Self::Text(text)
     }
 }
+#[allow(dead_code)]
 impl core::fmt::Display for Html {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -36,8 +41,11 @@ impl core::fmt::Display for Html {
 }
 /// Marks the element structs of this file; they convert into raw
 /// content, already escaped by their own `Display`.
+#[allow(dead_code)]
 pub trait Renders: core::fmt::Display {}
+#[allow(dead_code)]
 impl Renders for SlButton {}
+#[allow(dead_code)]
 impl<T: Renders> From<T> for Html {
     fn from(element: T) -> Self {
         Self::Raw(element.to_string())
@@ -45,15 +53,25 @@ impl<T: Renders> From<T> for Html {
 }
 /// Concatenates the parts in order, text escaped and elements raw;
 /// no parts is the default.
+#[allow(dead_code)]
 impl<T: Into<Html>> FromIterator<T> for Html {
     fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
-        parts
-            .into_iter()
-            .map(Into::<Self>::into)
-            .reduce(|head, part| Self::Raw(format!("{head}{part}")))
-            .unwrap_or_default()
+        let mut iter = parts.into_iter().map(Into::<Self>::into);
+        let Some(first) = iter.next() else {
+            return Self::default();
+        };
+        let Some(second) = iter.next() else {
+            return first;
+        };
+        let mut out = String::new();
+        let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{first}{second}"));
+        for part in iter {
+            let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{part}"));
+        }
+        Self::Raw(out)
     }
 }
+#[allow(dead_code)]
 impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
     fn from(parts: [T; N]) -> Self {
         parts.into_iter().collect()
@@ -62,6 +80,7 @@ impl<T: Into<Html>, const N: usize> From<[T; N]> for Html {
 /// What a named slot holds: a generated element, written with `slot`
 /// on its root tag, or free content inside a `<span>`.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub enum Slotted<C> {
     /// The element's markup, `slot` already on its root tag.
     Element(String),
@@ -70,6 +89,7 @@ pub enum Slotted<C> {
 }
 /// Implemented by the element structs of this file, which a named slot
 /// takes as itself.
+#[allow(dead_code)]
 pub trait Slottable: core::fmt::Display {
     /// Length of the start tag up to the end of its name, `<` included.
     const OPEN: usize;
@@ -97,16 +117,19 @@ pub trait Slottable: core::fmt::Display {
 }
 /// What a named slot setter takes: one generated element, or an array
 /// or a `Vec` of them. Each element carries the slot itself.
+#[allow(dead_code)]
 pub trait IntoSlotted {
     /// The elements in the slot `slot`, in order; `None` when there are
     /// none, which leaves the slot unset.
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>>;
 }
+#[allow(dead_code)]
 impl<E: Slottable> IntoSlotted for E {
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
         Some(self.in_slot(slot))
     }
 }
+#[allow(dead_code)]
 impl<E: Slottable, const N: usize> IntoSlotted for [E; N] {
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
         (N > 0)
@@ -117,6 +140,7 @@ impl<E: Slottable, const N: usize> IntoSlotted for [E; N] {
             })
     }
 }
+#[allow(dead_code)]
 impl<E: Slottable> IntoSlotted for Vec<E> {
     fn into_slotted<C>(self, slot: &str) -> Option<Slotted<C>> {
         (!self.is_empty())
@@ -129,6 +153,7 @@ impl<E: Slottable> IntoSlotted for Vec<E> {
 }
 /// A slot; `""` is the default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct Slot {
     pub name: &'static str,
     /// The first line of the description, empty when absent.
@@ -137,6 +162,7 @@ pub struct Slot {
 /// Visual style.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(dead_code)]
 pub enum SlButtonVariant {
     Primary,
     Danger,
@@ -144,6 +170,7 @@ pub enum SlButtonVariant {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(dead_code)]
 impl SlButtonVariant {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -156,14 +183,36 @@ impl SlButtonVariant {
         }
     }
 }
+#[allow(dead_code)]
+impl core::fmt::Display for SlButtonVariant {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+#[allow(dead_code)]
+impl core::str::FromStr for SlButtonVariant {
+    type Err = core::convert::Infallible;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(
+            match value {
+                "primary" => Self::Primary,
+                "danger" => Self::Danger,
+                "2x" => Self::V2x,
+                other => Self::Other(other.to_owned()),
+            },
+        )
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(dead_code)]
 pub enum SlButtonType {
     Button,
     Submit,
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(dead_code)]
 impl SlButtonType {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -175,13 +224,34 @@ impl SlButtonType {
         }
     }
 }
+#[allow(dead_code)]
+impl core::fmt::Display for SlButtonType {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+#[allow(dead_code)]
+impl core::str::FromStr for SlButtonType {
+    type Err = core::convert::Infallible;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(
+            match value {
+                "button" => Self::Button,
+                "submit" => Self::Submit,
+                other => Self::Other(other.to_owned()),
+            },
+        )
+    }
+}
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub enum SlButtonTarget {
     SelfValue,
     Top,
     String(String),
 }
 /// Writes the raw attribute value; HTML output escapes it.
+#[allow(dead_code)]
 impl core::fmt::Display for SlButtonTarget {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -193,6 +263,7 @@ impl core::fmt::Display for SlButtonTarget {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(dead_code)]
 pub enum SlButtonSize {
     V1,
     V2_5,
@@ -200,6 +271,7 @@ pub enum SlButtonSize {
     /// A value this version does not know, kept verbatim.
     Other(String),
 }
+#[allow(dead_code)]
 impl SlButtonSize {
     /// The raw attribute value; HTML output escapes it.
     #[must_use]
@@ -212,16 +284,38 @@ impl SlButtonSize {
         }
     }
 }
+#[allow(dead_code)]
+impl core::fmt::Display for SlButtonSize {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+#[allow(dead_code)]
+impl core::str::FromStr for SlButtonSize {
+    type Err = core::convert::Infallible;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(
+            match value {
+                "1" => Self::V1,
+                "2.5" => Self::V2_5,
+                "-3" => Self::VNeg3,
+                other => Self::Other(other.to_owned()),
+            },
+        )
+    }
+}
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub enum SlButtonStep {
     Number(f64),
     Any,
 }
 /// Writes the raw attribute value; HTML output escapes it.
+#[allow(dead_code)]
 impl core::fmt::Display for SlButtonStep {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Number(value) => f.write_str(&js_number(*value)),
+            Self::Number(value) => write_js_number(f, *value),
             Self::Any => f.write_str("any"),
         }
     }
@@ -233,6 +327,7 @@ impl core::fmt::Display for SlButtonStep {
 /// - default: Button content.
 /// - `prefix`: Icon before the label.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[allow(dead_code)]
 pub struct SlButton {
     /// Accessible label.
     pub label: Option<String>,
@@ -269,18 +364,23 @@ pub struct SlButton {
     /// The global `inert` attribute.
     pub inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    pub aria: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub aria: Option<Box<Vec<(String, String)>>>,
     /// `data-*` attributes: names without the prefix.
-    pub data: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub data: Option<Box<Vec<(String, String)>>>,
     /// Other attributes, written as given after all the rest.
-    pub extra: Vec<(String, String)>,
+    #[allow(clippy::box_collection)]
+    pub extra: Option<Box<Vec<(String, String)>>>,
 }
+#[allow(dead_code)]
 impl Slottable for SlButton {
     const OPEN: usize = 10usize;
     fn clear_slot(&mut self) {
         self.slot = None;
     }
 }
+#[allow(dead_code)]
 impl core::fmt::Display for SlButton {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("<sl-button")?;
@@ -291,7 +391,7 @@ impl core::fmt::Display for SlButton {
         }
         if let Some(value) = &self.tab_index {
             f.write_str(" tab-index=\"")?;
-            f.write_str(&js_number(*value))?;
+            write_js_number(f, *value)?;
             f.write_str("\"")?;
         }
         if self.disabled {
@@ -319,7 +419,7 @@ impl core::fmt::Display for SlButton {
         }
         if let Some(value) = &self.target {
             f.write_str(" target=\"")?;
-            write_escaped(f, &value.to_string())?;
+            write_escaped_display(f, value)?;
             f.write_str("\"")?;
         }
         if let Some(value) = &self.size {
@@ -329,7 +429,7 @@ impl core::fmt::Display for SlButton {
         }
         if let Some(value) = &self.step {
             f.write_str(" step=\"")?;
-            write_escaped(f, &value.to_string())?;
+            write_escaped_display(f, value)?;
             f.write_str("\"")?;
         }
         write_texts(
@@ -349,9 +449,15 @@ impl core::fmt::Display for SlButton {
         if self.inert {
             f.write_str(" inert")?;
         }
-        write_pairs(f, " aria-", &self.aria)?;
-        write_pairs(f, " data-", &self.data)?;
-        write_pairs(f, " ", &self.extra)?;
+        if let Some(pairs) = &self.aria {
+            write_pairs(f, " aria-", pairs)?;
+        }
+        if let Some(pairs) = &self.data {
+            write_pairs(f, " data-", pairs)?;
+        }
+        if let Some(pairs) = &self.extra {
+            write_pairs(f, " ", pairs)?;
+        }
         f.write_str(">")?;
         {
             let value = &self.children;
@@ -369,6 +475,7 @@ impl core::fmt::Display for SlButton {
         f.write_str("</sl-button>")
     }
 }
+#[allow(dead_code)]
 impl SlButton {
     /// Slots, own and inherited.
     pub const SLOTS: &[Slot] = &[
@@ -388,12 +495,15 @@ impl SlButton {
 ///
 ///`let handle = SlButtonRef::from(element);`
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct SlButtonRef(web_sys::Element);
+#[allow(dead_code)]
 impl ::std::convert::From<web_sys::Element> for SlButtonRef {
     fn from(element: web_sys::Element) -> Self {
         Self(element)
     }
 }
+#[allow(dead_code)]
 impl ::std::convert::AsRef<web_sys::Element> for SlButtonRef {
     fn as_ref(&self) -> &web_sys::Element {
         &self.0
@@ -401,8 +511,13 @@ impl ::std::convert::AsRef<web_sys::Element> for SlButtonRef {
 }
 /// The import map that loads the library's modules and the packages
 /// they import, as JSON; `sofi vendor` vendors the files it names.
+#[allow(dead_code)]
 pub const IMPORT_MAP: &str = "{\"imports\":{}}";
+/// The `<script type="importmap">` tag of [`IMPORT_MAP`].
+#[allow(dead_code)]
+pub const IMPORT_MAP_TAG: &str = "<script type=\"importmap\">{\"imports\":{}}</script>";
 /// Dioxus components, one per element, named like the element structs.
+#[allow(dead_code)]
 pub mod components {
     use dioxus::prelude::*;
     use super::*;
@@ -473,6 +588,7 @@ pub mod components {
     }
 }
 /// Writes ` name="value"` for each set value, the value escaped.
+#[allow(dead_code)]
 fn write_texts(
     f: &mut core::fmt::Formatter<'_>,
     attributes: &[(&str, Option<&str>)],
@@ -490,6 +606,7 @@ fn write_texts(
 }
 /// Whether `name` can sit in markup as an attribute name: not empty, no
 /// whitespace or control character, none of `"'<>/=`.
+#[allow(dead_code)]
 fn is_name(name: &str) -> bool {
     !name.is_empty()
         && !name
@@ -498,6 +615,7 @@ fn is_name(name: &str) -> bool {
 }
 /// Writes `{start}name="value"` for each pair with a valid name, both
 /// escaped.
+#[allow(dead_code)]
 fn write_pairs(
     f: &mut core::fmt::Formatter<'_>,
     start: &str,
@@ -512,31 +630,64 @@ fn write_pairs(
     }
     Ok(())
 }
-fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
-    for c in value.chars() {
-        match c {
-            '&' => f.write_str("&amp;")?,
-            '"' => f.write_str("&quot;")?,
-            '<' => f.write_str("&lt;")?,
-            '>' => f.write_str("&gt;")?,
-            '\'' => f.write_str("&#39;")?,
-            c => core::fmt::Write::write_char(f, c)?,
+#[allow(dead_code)]
+fn write_escaped<W: core::fmt::Write + ?Sized>(
+    f: &mut W,
+    value: &str,
+) -> core::fmt::Result {
+    let mut last = 0;
+    for (idx, byte) in value.bytes().enumerate() {
+        let escaped = match byte {
+            b'&' => "&amp;",
+            b'"' => "&quot;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'\'' => "&#39;",
+            _ => continue,
+        };
+        f.write_str(value.get(last..idx).unwrap_or_default())?;
+        f.write_str(escaped)?;
+        last = idx + 1;
+    }
+    f.write_str(value.get(last..).unwrap_or_default())
+}
+#[allow(dead_code)]
+fn write_escaped_display(
+    f: &mut core::fmt::Formatter<'_>,
+    value: &dyn core::fmt::Display,
+) -> core::fmt::Result {
+    struct EscapeWriter<'a, 'b>(&'a mut core::fmt::Formatter<'b>);
+    impl core::fmt::Write for EscapeWriter<'_, '_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            write_escaped(self.0, s)
         }
     }
-    Ok(())
+    core::fmt::Write::write_fmt(&mut EscapeWriter(f), format_args!("{value}"))
 }
+#[allow(dead_code)]
 fn js_number(value: f64) -> String {
+    let mut out = String::new();
+    let _ = write_js_number(&mut out, value);
+    out
+}
+#[allow(dead_code)]
+fn write_js_number(f: &mut impl core::fmt::Write, value: f64) -> core::fmt::Result {
     let magnitude = value.abs();
     if value.is_nan() {
-        "NaN".to_owned()
+        f.write_str("NaN")
     } else if value.is_infinite() {
-        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+        f.write_str(if value > 0.0 { "Infinity" } else { "-Infinity" })
     } else if magnitude <= 0.0 {
-        "0".to_owned()
+        f.write_str("0")
     } else if !(1e-6..1e21).contains(&magnitude) {
         let text = format!("{value:e}");
-        if text.contains("e-") { text } else { text.replacen('e', "e+", 1) }
+        match text.split_once('e') {
+            Some((mantissa, exp)) if !exp.starts_with('-') => {
+                write!(f, "{mantissa}e+{exp}")
+            }
+            Some(_) | None => f.write_str(&text),
+        }
     } else {
-        value.to_string()
+        write!(f, "{value}")
     }
 }

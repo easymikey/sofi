@@ -30,6 +30,12 @@ pub(super) fn named_union_enum(
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();
     if let Some(literals) = literals {
         let other = other_variant(variants);
+        let mut seen = std::collections::BTreeSet::new();
+        let parse_arms = literals
+            .iter()
+            .zip(variants)
+            .filter(|&(lit, _)| crate::claim(&mut seen, *lit))
+            .map(|(lit, variant)| quote! { #lit => Self::#variant, });
         return quote! {
             #[derive(Debug, Clone, PartialEq, Eq)]
             #[non_exhaustive]
@@ -49,6 +55,23 @@ pub(super) fn named_union_enum(
                     }
                 }
             }
+
+            impl core::fmt::Display for #name {
+                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                    f.write_str(self.as_str())
+                }
+            }
+
+            impl core::str::FromStr for #name {
+                type Err = core::convert::Infallible;
+
+                fn from_str(value: &str) -> Result<Self, Self::Err> {
+                    Ok(match value {
+                        #(#parse_arms)*
+                        other => Self::#other(other.to_owned()),
+                    })
+                }
+            }
         };
     }
     let defs = members.iter().zip(variants).map(|(member, v)| match member {
@@ -66,7 +89,7 @@ pub(super) fn named_union_enum(
         }
         UnionMember::String => quote! { Self::#v(value) => f.write_str(value), },
         UnionMember::Number => {
-            quote! { Self::#v(value) => f.write_str(&js_number(*value)), }
+            quote! { Self::#v(value) => write_js_number(f, *value), }
         }
         UnionMember::Boolean => quote! { Self::#v(value) => write!(f, "{value}"), },
     });

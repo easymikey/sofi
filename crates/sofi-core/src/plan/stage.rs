@@ -45,18 +45,25 @@ pub struct Read<S>(PhantomData<S>);
 /// Directories were listed at `S`, and no pure step has used them yet.
 #[derive(Debug)]
 pub struct Listed<S>(PhantomData<S>);
+/// Source and destination pairs were compared at `S`, and no pure step has used the result yet.
+#[derive(Debug)]
+pub struct CopyChecked<S>(PhantomData<S>);
 /// The cache was looked up at `S`, and no pure step has used the answer yet.
 #[derive(Debug)]
 pub struct Cached<S>(PhantomData<S>);
 
 impl<S: Stage> sealed::Sealed for Read<S> {}
 impl<S: Stage> sealed::Sealed for Listed<S> {}
+impl<S: Stage> sealed::Sealed for CopyChecked<S> {}
 impl<S: Stage> sealed::Sealed for Cached<S> {}
 
 impl<S: Stage> Stage for Read<S> {
     type Settled = S::Settled;
 }
 impl<S: Stage> Stage for Listed<S> {
+    type Settled = S::Settled;
+}
+impl<S: Stage> Stage for CopyChecked<S> {
     type Settled = S::Settled;
 }
 impl<S: Stage> Stage for Cached<S> {

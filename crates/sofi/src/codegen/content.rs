@@ -6,9 +6,17 @@ use super::{Content, Element, Equality, Ident, Setters, Slot, TokenStream, TypeN
 /// content enum's name resolve it.
 pub(super) struct ElementContent {
     pub(super) ty: TokenStream,
+    /// Parameter type accepted by `children` and `<slot>_markup` setters.
+    pub(super) param: TokenStream,
     /// Statements writing the reference `value` to the formatter `f`.
     pub(super) write: TokenStream,
+    /// Converts the setter argument identifier into `ty`.
+    pub(super) convert: fn(&Ident) -> TokenStream,
     pub(super) comparable: bool,
+}
+
+fn convert_into(arg: &Ident) -> TokenStream {
+    quote! { #arg.into() }
 }
 
 /// `content` for the elements of a file whose content enum is named `html`
@@ -17,12 +25,18 @@ pub(super) fn element_content(content: Content, html: Option<&Ident>) -> Element
     match content {
         Content::Html => ElementContent {
             ty: quote! { #html },
+            param: quote! { impl Into<#html> },
             write: quote! { core::fmt::Display::fmt(value, f)?; },
+            convert: convert_into,
             comparable: true,
         },
-        Content::Foreign { ty, write, equality } => {
-            ElementContent { ty, write, comparable: equality == Equality::Comparable }
-        }
+        Content::Foreign { ty, param, write, convert, equality } => ElementContent {
+            ty,
+            param,
+            write,
+            convert,
+            comparable: equality == Equality::Comparable,
+        },
     }
 }
 
@@ -100,11 +114,19 @@ pub(super) fn html_enum(
         /// no parts is the default.
         impl<T: Into<#name>> FromIterator<T> for #name {
             fn from_iter<I: IntoIterator<Item = T>>(parts: I) -> Self {
-                parts
-                    .into_iter()
-                    .map(Into::<Self>::into)
-                    .reduce(|head, part| Self::Raw(format!("{head}{part}")))
-                    .unwrap_or_default()
+                let mut iter = parts.into_iter().map(Into::<Self>::into);
+                let Some(first) = iter.next() else {
+                    return Self::default();
+                };
+                let Some(second) = iter.next() else {
+                    return first;
+                };
+                let mut out = String::new();
+                let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{first}{second}"));
+                for part in iter {
+                    let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{part}"));
+                }
+                Self::Raw(out)
             }
         }
 
@@ -226,18 +248,38 @@ pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTyp
 /// The HTML escaper attributes and text content share.
 pub(super) fn write_escaped() -> TokenStream {
     quote! {
-        fn write_escaped(f: &mut core::fmt::Formatter<'_>, value: &str) -> core::fmt::Result {
-            for c in value.chars() {
-                match c {
-                    '&' => f.write_str("&amp;")?,
-                    '"' => f.write_str("&quot;")?,
-                    '<' => f.write_str("&lt;")?,
-                    '>' => f.write_str("&gt;")?,
-                    '\'' => f.write_str("&#39;")?,
-                    c => core::fmt::Write::write_char(f, c)?,
+        fn write_escaped<W: core::fmt::Write + ?Sized>(
+            f: &mut W,
+            value: &str,
+        ) -> core::fmt::Result {
+            let mut last = 0;
+            for (idx, byte) in value.bytes().enumerate() {
+                let escaped = match byte {
+                    b'&' => "&amp;",
+                    b'"' => "&quot;",
+                    b'<' => "&lt;",
+                    b'>' => "&gt;",
+                    b'\'' => "&#39;",
+                    _ => continue,
+                };
+                f.write_str(value.get(last..idx).unwrap_or_default())?;
+                f.write_str(escaped)?;
+                last = idx + 1;
+            }
+            f.write_str(value.get(last..).unwrap_or_default())
+        }
+
+        fn write_escaped_display(
+            f: &mut core::fmt::Formatter<'_>,
+            value: &dyn core::fmt::Display,
+        ) -> core::fmt::Result {
+            struct EscapeWriter<'a, 'b>(&'a mut core::fmt::Formatter<'b>);
+            impl core::fmt::Write for EscapeWriter<'_, '_> {
+                fn write_str(&mut self, s: &str) -> core::fmt::Result {
+                    write_escaped(self.0, s)
                 }
             }
-            Ok(())
+            core::fmt::Write::write_fmt(&mut EscapeWriter(f), format_args!("{value}"))
         }
     }
 }

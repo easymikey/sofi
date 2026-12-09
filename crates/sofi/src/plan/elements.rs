@@ -648,9 +648,9 @@ fn generate_core(
 
 fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {
     match ty {
-        model::JsPropertyType::Unmodelled { text, .. } => {
-            (!text.is_empty()).then_some(text.as_str())
-        }
+        model::JsPropertyType::Unmodelled { text, .. } => (!text.is_empty()
+            && !matches!(text.as_str(), "unknown" | "any"))
+        .then_some(text.as_str()),
         model::JsPropertyType::Modelled(_)
         | model::JsPropertyType::JsOnly { .. }
         | model::JsPropertyType::OnlyNullish { .. }

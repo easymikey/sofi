@@ -81,6 +81,37 @@ mod tests {
     }
 
     #[test]
+    fn renders_renderable_children_and_named_slot_markup() {
+        let rich = maud::html! { span { "rich" } };
+        let nested = SlButton::new().label("inner");
+        let card =
+            shoelace::SlCard::new().children("plain & <escaped>").footer_markup("slot & <text>");
+        assert_eq!(
+            maud::html! { (card) }.into_string(),
+            r#"<sl-card>plain &amp; &lt;escaped&gt;<span slot="footer" style="display:contents">slot &amp; &lt;text&gt;</span></sl-card>"#
+        );
+        assert_eq!(
+            maud::html! {
+                (SlButton::new().children(String::from("owned & <text>")))
+                (SlButton::new().children(rich))
+                (SlButton::new().children(nested))
+                (SlButton::new().children(maud::PreEscaped("<b>Go</b>")))
+                (SlButton::new().children(42))
+                (shoelace::SlCard::new().footer_markup(maud::html! { em { "ok" } }))
+            }
+            .into_string(),
+            concat!(
+                "<sl-button>owned &amp; &lt;text&gt;</sl-button>",
+                "<sl-button><span>rich</span></sl-button>",
+                "<sl-button><sl-button label=\"inner\"></sl-button></sl-button>",
+                "<sl-button><b>Go</b></sl-button>",
+                "<sl-button>42</sl-button>",
+                "<sl-card><span slot=\"footer\" style=\"display:contents\"><em>ok</em></span></sl-card>",
+            )
+        );
+    }
+
+    #[test]
     fn named_slot_markup_keeps_its_span() {
         let card = shoelace::SlCard::new().footer_markup(maud::html! { "Total" });
         assert_eq!(
@@ -128,5 +159,18 @@ mod tests {
             maud::html! { (card) }.into_string(),
             r#"<sl-card><sl-button slot="footer" id="a"></sl-button></sl-card>"#
         );
+    }
+
+    #[test]
+    fn head_markup_and_render_page_markup_wrap_rendered_page_head() {
+        use shoelace::{Tag, head_markup, head_tags, render_page_markup};
+        assert_eq!(head_markup(&[Tag::SlButton]).into_string(), head_tags(&[Tag::SlButton]),);
+        let render_card = || maud::html! { (shoelace::SlCard::new().footer(button("go"))) };
+        let (body, head) = render_page_markup(render_card);
+        assert_eq!(
+            body.into_string(),
+            r#"<sl-card><sl-button slot="footer" id="go"></sl-button></sl-card>"#,
+        );
+        assert_eq!(head.into_string(), head_tags(&[Tag::SlButton, Tag::SlCard]));
     }
 }

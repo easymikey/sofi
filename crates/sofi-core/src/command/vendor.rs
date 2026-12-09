@@ -11,18 +11,18 @@ use crate::{
     },
     config::{Assets, Bundles},
     exchange::{CacheKeys, InCache},
-    file::{self, Dir, Dirs, File, Paths},
+    file::{self, CopyPair, CopyPairs, CopyStatus, Dir, Dirs, File, Paths},
     integrity::Integrity,
     package_json::{CaseFoldedPath, PackageJson, ordinary_package_file, shipped_browser_plan},
     package_name::{PackageId, PackageName},
     paths,
     plan::{
         Plan, Project,
-        answer::{Cached, Listed, Read},
+        answer::{Cached, CheckedCopies, Listed, Read},
         stage::{Settled, Stage},
     },
     range::{ParseError, Version},
-    report::{FileChanges, FileRole, Report, WritePolicy},
+    report::{FileChanges, Report},
 };
 
 /// Copies the JavaScript of the libraries into a directory a server serves.
@@ -185,8 +185,8 @@ fn plan_vendor<S: Stage<Settled = S> + Settled>(
         .try_map(select_packages)
         .list()
         .try_map(planned_copies)
-        .read()
-        .try_map(CopyPlan::report_changes)
+        .check_copies()
+        .map(CopyPlan::report_changes)
         .report()
 }
 
@@ -734,80 +734,40 @@ fn planned_copies(listed: Listed<VendorSelection>) -> Result<CopyPlan, Error> {
     Ok(CopyPlan { group_entries, pairs, skipped, out })
 }
 
-/// Each file, then its target: read in pairs.
-impl Paths for CopyPlan {
-    fn paths(&self) -> Vec<PathBuf> {
-        self.pairs.values().flat_map(|pair| [pair.from.clone(), pair.to.clone()]).collect()
+/// Each `(source, destination)` pair compared without loading contents into memory.
+impl CopyPairs for CopyPlan {
+    fn pairs(&self) -> Vec<CopyPair> {
+        self.pairs
+            .values()
+            .map(|pair| CopyPair { from: pair.from.clone(), to: pair.to.clone() })
+            .collect()
     }
 }
 
-/// A file to write, as the report has it: its bytes and its mode.
-type Copy = (PathBuf, (Vec<u8>, Option<u32>));
+/// A file to copy into `to` from `from` with optional sanitized Unix `mode`.
+struct PlannedCopy {
+    group: GroupKey,
+    from: PathBuf,
+    to: PathBuf,
+    mode: Option<u32>,
+}
 
-/// The file to write for `pair` when its target differs from it; `from` and
-/// `target` are moved by value so `bytes` are transferred without cloning.
-fn changed_file(
-    pair: CopyPaths,
-    from: File,
-    target: File,
-) -> Option<Result<(GroupKey, Copy), Error>> {
-    match (from, target) {
-        (File::Missing { path }, _) => Some(Err(file::Error::Missing { path }.into())),
-        (File::Found { bytes, mode, .. }, File::Found { bytes: there, mode: actual, .. })
-            if there == bytes && mode.is_none_or(|mode| Some(mode & 0o755) == actual) =>
-        {
-            None
-        }
-        (File::Found { bytes, mode, .. }, _) => {
+fn planned_copy(pair: CopyPaths, status: CopyStatus) -> Option<PlannedCopy> {
+    match status {
+        CopyStatus::Unchanged => None,
+        CopyStatus::Copy { source_mode } => {
             // Never the write bits of group and others, nor setuid, setgid or sticky.
-            let mode = mode.map(|mode| mode & 0o755);
-            Some(Ok((pair.group, (pair.to, (bytes, mode)))))
+            let mode = source_mode.map(|mode| mode & 0o755);
+            Some(PlannedCopy { group: pair.group, from: pair.from, to: pair.to, mode })
         }
     }
 }
 
-fn source_read_counts(pairs: &BTreeMap<DestinationKey, CopyPaths>) -> BTreeMap<PathBuf, usize> {
-    pairs.values().fold(BTreeMap::new(), |mut counts, pair| {
-        *counts.entry(pair.from.clone()).or_insert(0) += 1;
+fn count_by_group(file_copies: &[PlannedCopy]) -> BTreeMap<&GroupKey, usize> {
+    file_copies.iter().fold(BTreeMap::new(), |mut counts, copy| {
+        *counts.entry(&copy.group).or_insert(0) += 1;
         counts
     })
-}
-
-fn take_source_file(
-    path: &Path,
-    files: &mut BTreeMap<PathBuf, File>,
-    remaining: &mut BTreeMap<PathBuf, usize>,
-) -> File {
-    let left = remaining.get_mut(path).map(|count| {
-        *count = count.saturating_sub(1);
-        *count
-    });
-    match left {
-        Some(0) | None => {
-            files.remove(path).unwrap_or_else(|| File::Missing { path: path.to_path_buf() })
-        }
-        Some(_) => {
-            files.get(path).cloned().unwrap_or_else(|| File::Missing { path: path.to_path_buf() })
-        }
-    }
-}
-
-fn count_by_group(file_writes: &[(GroupKey, Copy)]) -> BTreeMap<&GroupKey, usize> {
-    file_writes.iter().fold(BTreeMap::new(), |mut counts, (group, _)| {
-        *counts.entry(group).or_insert(0) += 1;
-        counts
-    })
-}
-
-fn take_changed_file(
-    pair: CopyPaths,
-    files_by_path: &mut BTreeMap<PathBuf, File>,
-    remaining_sources: &mut BTreeMap<PathBuf, usize>,
-) -> Option<Result<(GroupKey, Copy), Error>> {
-    let from = take_source_file(&pair.from, files_by_path, remaining_sources);
-    let target =
-        files_by_path.remove(&pair.to).unwrap_or_else(|| File::Missing { path: pair.to.clone() });
-    changed_file(pair, from, target)
 }
 
 fn group_summary(
@@ -820,39 +780,32 @@ fn group_summary(
     format!("{label}: {count} files written to {}", out.display())
 }
 
-fn add_copy_effect(effects: FileChanges, out: &Path, (path, (bytes, mode)): Copy) -> FileChanges {
-    effects.with_write(
-        path,
-        bytes,
-        WritePolicy::generated(Some(out.to_path_buf()), mode, FileRole::Ordinary),
-    )
+fn add_copy_effect(effects: FileChanges, out: &Path, copy: PlannedCopy) -> FileChanges {
+    effects.with_copy(CopyPair { from: copy.from, to: copy.to }, Some(out.to_path_buf()), copy.mode)
 }
 
 impl CopyPlan {
-    /// Each file whose target differs, with its bytes and its mode, and a line
-    /// for each group: how many files it wrote.
-    fn report_changes(read: Read<Self>) -> Result<Report, Error> {
-        let (plan, found) = read.into_parts();
-        let requested_paths = plan.paths();
+    /// Each file whose destination differs, planned as a copy with its sanitized mode,
+    /// and a summary line per group.
+    fn report_changes(checked: CheckedCopies<Self>) -> Report {
+        let (plan, statuses) = checked.into_parts();
         let Self { group_entries, pairs, skipped, out } = plan;
-        let mut files_by_path: BTreeMap<PathBuf, File> =
-            requested_paths.into_iter().zip(found).collect();
-        let mut remaining_sources = source_read_counts(&pairs);
-        let file_writes = pairs
+        let file_copies: Vec<PlannedCopy> = pairs
             .into_values()
-            .filter_map(|pair| take_changed_file(pair, &mut files_by_path, &mut remaining_sources))
-            .collect::<Result<Vec<_>, _>>()?;
-        let counts = count_by_group(&file_writes);
+            .zip(statuses)
+            .filter_map(|(pair, status)| planned_copy(pair, status))
+            .collect();
+        let counts = count_by_group(&file_copies);
         let group_summaries =
             group_entries.iter().map(|(key, label)| group_summary(key, label, &counts, &out));
         let plural = "s".repeat(usize::from(skipped != 1));
         let skipped_summary =
             (skipped > 0).then(|| format!("skipped {skipped} type-only package{plural}"));
         let lines = group_summaries.chain(skipped_summary).collect();
-        let effects = file_writes
+        let effects = file_copies
             .into_iter()
-            .fold(FileChanges::new(), |effects, (_, copy)| add_copy_effect(effects, &out, copy));
-        Ok(Report { effects, lines, ..Report::default() })
+            .fold(FileChanges::new(), |effects, copy| add_copy_effect(effects, &out, copy));
+        Report { effects, lines, ..Report::default() }
     }
 }
 
@@ -882,19 +835,28 @@ mod tests {
         "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse().unwrap()
     }
 
+    fn copy_pair(
+        from: &str,
+        to: &str,
+        status: CopyStatus,
+    ) -> (CopyPair, Result<CopyStatus, file::Error>) {
+        (CopyPair { from: from.into(), to: to.into() }, Ok(status))
+    }
+
     /// The answers of a run whose pinned `kit` is in the cache with these files.
-    fn responses(package_json: &str, files: &[&str], read: &[(&str, &str)]) -> Responses {
+    fn responses(
+        package_json: &str,
+        files: &[&str],
+        copy_checks: &[(&str, &str, CopyStatus)],
+    ) -> Responses {
         let listed = (CACHED.into(), files.iter().map(PathBuf::from).collect());
-        let texts = read.iter().map(|(path, text)| found(path, text, Some(0o755)));
+        let checks = copy_checks.iter().map(|&(from, to, status)| copy_pair(from, to, status));
         Responses {
-            read: sofi_toml_only(
-                [
-                    found("sofi.toml", CONFIG, None),
-                    found("cache/kit@1.0.0/package.json", package_json, None),
-                ]
-                .into_iter()
-                .chain(texts),
-            ),
+            read: sofi_toml_only([
+                found("sofi.toml", CONFIG, None),
+                found("cache/kit@1.0.0/package.json", package_json, None),
+            ]),
+            copy_check: checks.collect(),
             cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
             list: [(Dir::Folder(CACHED.into()), Ok(listed))].into_iter().collect(),
             ..Responses::default()
@@ -921,22 +883,18 @@ mod tests {
         let config = CONFIG.replace("[dependencies]", "[dependencies]\nkit = { version = \"^1\", loader = \"bundle\", bundle = \"dist/kit.min.js\" }");
         let relative = PathBuf::from("dist/kit.min.js");
         let present = existing.iter().find(|file| **file == relative);
-        let path = package.join(&relative);
         let expected = error.is_none().then_some(usize::from(present.is_none()));
-        let prior = present
-            .map(|_| found("static/kit@1.0.0/dist/kit.min.js", "min", Some(0o755)))
-            .unwrap_or_else(|| (path.clone(), Ok(File::Missing { path })));
+        let status = match present {
+            Some(_) => CopyStatus::Unchanged,
+            None => CopyStatus::Copy { source_mode: Some(0o755) },
+        };
         let answers = responses(
             "{}",
             &["dist/kit.min.js", "kit.js", "dist/kit.min.js.map"],
-            &[("cache/kit@1.0.0/dist/kit.min.js", "min")],
+            &[("cache/kit@1.0.0/dist/kit.min.js", "static/kit@1.0.0/dist/kit.min.js", status)],
         );
         let answers = Responses {
-            read: answers
-                .read
-                .into_iter()
-                .chain([found("sofi.toml", &config, None), prior])
-                .collect(),
+            read: answers.read.into_iter().chain([found("sofi.toml", &config, None)]).collect(),
             list: answers
                 .list
                 .into_iter()
@@ -979,12 +937,9 @@ mod tests {
             r#"{"main": "a.js"}"#,
             &["a.js", "dist/assets/icons/x.svg", "dist/assets/b.js", "other/y.svg"][..],
             &[
-                ("cache/kit@1.0.0/a.js", "a"),
-                ("static/kit@1.0.0/a.js", ""),
-                ("cache/kit@1.0.0/dist/assets/icons/x.svg", "<svg/>"),
-                ("static/kit@1.0.0/dist/assets/icons/x.svg", ""),
-                ("cache/kit@1.0.0/dist/assets/b.js", "b"),
-                ("static/kit@1.0.0/dist/assets/b.js", ""),
+                ("cache/kit@1.0.0/a.js", "static/kit@1.0.0/a.js"),
+                ("cache/kit@1.0.0/dist/assets/icons/x.svg", "static/kit@1.0.0/dist/assets/icons/x.svg"),
+                ("cache/kit@1.0.0/dist/assets/b.js", "static/kit@1.0.0/dist/assets/b.js"),
             ][..],
         ),
         (
@@ -1005,10 +960,10 @@ mod tests {
             false,
             r#"{"name": "kit", "version": "1.0.0"}"#,
             &["button/filled-button.js", "button/filled-button.d.ts"][..],
-            &[
-                ("cache/kit@1.0.0/button/filled-button.js", "export {}"),
-                ("static/kit@1.0.0/button/filled-button.js", ""),
-            ][..],
+            &[(
+                "cache/kit@1.0.0/button/filled-button.js",
+                "static/kit@1.0.0/button/filled-button.js",
+            )][..],
         ),
         (&["static/kit@1.0.0/button/filled-button.js"][..], &["kit@1.0.0: 1 files written to static"][..]),
     )]
@@ -1016,13 +971,17 @@ mod tests {
         #[case] input: (bool, &str, &[&str], &[(&str, &str)]),
         #[case] expected: (&[&str], &[&str]),
     ) {
-        let (use_assets, package_json, files, read) = input;
+        let (use_assets, package_json, files, pairs) = input;
         let (expected_copied, expected_lines) = expected;
-        let base = responses(package_json, files, read);
+        let checks: Vec<_> = pairs
+            .iter()
+            .map(|&(from, to)| (from, to, CopyStatus::Copy { source_mode: Some(0o755) }))
+            .collect();
+        let base = responses(package_json, files, &checks);
         let answers = if use_assets { with_assets(base) } else { base };
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
         let copied: Vec<_> =
-            report.effects.written_files().map(|(path, _)| path.display().to_string()).collect();
+            report.effects.copied_files().map(|(path, _)| path.display().to_string()).collect();
         assert_eq!(copied, expected_copied);
         assert_eq!(report.lines, expected_lines);
     }
@@ -1067,10 +1026,12 @@ mod tests {
             r#"{"main": "a.js"}"#,
             &["a.js", "b.js", "a.d.ts", "README.md"],
             &[
-                ("cache/kit@1.0.0/a.js", "new"),
-                ("static/kit@1.0.0/a.js", "old"),
-                ("cache/kit@1.0.0/b.js", "same"),
-                ("static/kit@1.0.0/b.js", "same"),
+                (
+                    "cache/kit@1.0.0/a.js",
+                    "static/kit@1.0.0/a.js",
+                    CopyStatus::Copy { source_mode: Some(0o755) },
+                ),
+                ("cache/kit@1.0.0/b.js", "static/kit@1.0.0/b.js", CopyStatus::Unchanged),
             ],
         );
 
@@ -1078,13 +1039,10 @@ mod tests {
 
         let copied = (
             PathBuf::from("static/kit@1.0.0/a.js"),
-            FileOp::Write {
-                bytes: b"new".to_vec(),
-                policy: WritePolicy::generated(
-                    Some("static".into()),
-                    Some(0o755),
-                    FileRole::Ordinary,
-                ),
+            FileOp::Copy {
+                from: "cache/kit@1.0.0/a.js".into(),
+                guard_root: Some("static".into()),
+                mode: Some(0o755),
             },
         );
         assert_eq!(report.effects.ops(), &BTreeMap::from([copied]));
@@ -1099,28 +1057,34 @@ mod tests {
         #[case] cached: u32,
         #[case] copied: u32,
     ) {
-        let answers = responses(r#"{"main": "a.js"}"#, &["a.js"], &[]);
-        let files = [
-            found("cache/kit@1.0.0/a.js", "new", Some(cached)),
-            found("static/kit@1.0.0/a.js", "old", None),
-        ];
-        let answers =
-            Responses { read: answers.read.into_iter().chain(files).collect(), ..answers };
+        let answers = responses(
+            r#"{"main": "a.js"}"#,
+            &["a.js"],
+            &[(
+                "cache/kit@1.0.0/a.js",
+                "static/kit@1.0.0/a.js",
+                CopyStatus::Copy { source_mode: Some(cached) },
+            )],
+        );
 
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         let expected = (
             PathBuf::from("static/kit@1.0.0/a.js"),
-            FileOp::Write {
-                bytes: b"new".to_vec(),
-                policy: WritePolicy::generated(
-                    Some("static".into()),
-                    Some(copied),
-                    FileRole::Ordinary,
-                ),
+            FileOp::Copy {
+                from: "cache/kit@1.0.0/a.js".into(),
+                guard_root: Some("static".into()),
+                mode: Some(copied),
             },
         );
         assert_eq!(report.effects.ops(), &BTreeMap::from([expected]));
+    }
+
+    fn kit_copy_request(name: &str) -> Request {
+        Request::CopyCheck(CopyPair {
+            from: format!("cache/kit@1.0.0/{name}").into(),
+            to: format!("static/kit@1.0.0/{name}").into(),
+        })
     }
 
     #[test]
@@ -1129,13 +1093,7 @@ mod tests {
 
         let round = pending_requests(run(vendor(), &answers, Verbosity::Normal));
 
-        let paths = [
-            "cache/kit@1.0.0/a.js",
-            "static/kit@1.0.0/a.js",
-            "cache/kit@1.0.0/b.js",
-            "static/kit@1.0.0/b.js",
-        ];
-        let asked: Requests = paths.map(|path| Request::Read(path.into())).into_iter().collect();
+        let asked: Requests = ["a.js", "b.js"].map(kit_copy_request).into_iter().collect();
         assert_eq!(round.map(|(requests, _)| requests), Some(asked));
     }
 
@@ -1165,6 +1123,14 @@ mod tests {
             library_label(parse_package_json(&json).ok().as_ref(), Path::new("ui")).unwrap(),
             None
         );
+    }
+
+    fn kit_default_check(rel: &str) -> (String, String, CopyStatus) {
+        (
+            format!("cache/kit@1.0.0/{rel}"),
+            format!("static/kit@1.0.0/{rel}"),
+            CopyStatus::Copy { source_mode: Some(0o644) },
+        )
     }
 
     #[test]
@@ -1197,21 +1163,14 @@ mod tests {
         let file_paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
         let plan = shipped_browser_plan(&pkg, &file_paths, &[]);
 
-        let reads: Vec<(&str, &str)> = [
-            ("cache/kit@1.0.0/package.json", raw_package_json),
-            ("static/kit@1.0.0/package.json", ""),
-            ("cache/kit@1.0.0/dist/index.mjs", "entry"),
-            ("static/kit@1.0.0/dist/index.mjs", ""),
-            ("cache/kit@1.0.0/dist/button.js", "button"),
-            ("static/kit@1.0.0/dist/button.js", ""),
-            ("cache/kit@1.0.0/dist/ui/card.js", "card"),
-            ("static/kit@1.0.0/dist/ui/card.js", ""),
-            ("cache/kit@1.0.0/dist/cli", "cli"),
-            ("static/kit@1.0.0/dist/cli", ""),
-        ]
-        .into_iter()
-        .collect();
-        let answers = responses(raw_package_json, &files, &reads);
+        let checks: Vec<_> =
+            ["package.json", "dist/index.mjs", "dist/button.js", "dist/ui/card.js", "dist/cli"]
+                .into_iter()
+                .map(kit_default_check)
+                .collect();
+        let check_refs: Vec<_> =
+            checks.iter().map(|(from, to, status)| (from.as_str(), to.as_str(), *status)).collect();
+        let answers = responses(raw_package_json, &files, &check_refs);
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
 
         let missing: Vec<String> = plan
@@ -1219,19 +1178,16 @@ mod tests {
             .iter()
             .chain(plan.subpath_exports.iter().map(|(_, target)| target))
             .map(|target| target.join_under(Path::new("static/kit@1.0.0")))
-            .filter(|dest| report.effects.written_bytes(dest).is_none())
+            .filter(|dest| report.effects.copied_from(dest).is_none())
             .map(|dest| dest.display().to_string())
             .collect();
         assert!(missing.is_empty(), "missing vendored targets: {missing:?}");
         assert_eq!(plan.entry.as_deref(), Some("dist/index.mjs"));
-        assert_eq!(report.effects.written_bytes(Path::new("static/kit@1.0.0/docs/guide.js")), None);
+        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/docs/guide.js")), None);
+        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/test/helper.js")), None);
+        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/.secret.json")), None);
         assert_eq!(
-            report.effects.written_bytes(Path::new("static/kit@1.0.0/test/helper.js")),
-            None
-        );
-        assert_eq!(report.effects.written_bytes(Path::new("static/kit@1.0.0/.secret.json")), None);
-        assert_eq!(
-            report.effects.written_bytes(Path::new("static/kit@1.0.0/dist/button.d.ts")),
+            report.effects.copied_from(Path::new("static/kit@1.0.0/dist/button.d.ts")),
             None
         );
     }
@@ -1262,16 +1218,20 @@ mod tests {
                     r#"{"name":"ui","version":"1.0.0","dependencies":{"kit":"^1.0.0"}}"#,
                     None,
                 ),
-                found("ui/index.js", "ui", Some(0o644)),
-                (
-                    "static/ui@1.0.0/index.js".into(),
-                    Ok(File::Missing { path: "static/ui@1.0.0/index.js".into() }),
-                ),
                 found("cache/kit@1.0.0/package.json", r#"{"main":"kit.js"}"#, None),
-                found("cache/kit@1.0.0/kit.js", "kit", Some(0o644)),
-                (
-                    "static/kit@1.0.0/kit.js".into(),
-                    Ok(File::Missing { path: "static/kit@1.0.0/kit.js".into() }),
+            ]
+            .into_iter()
+            .collect(),
+            copy_check: [
+                copy_pair(
+                    "ui/index.js",
+                    "static/ui@1.0.0/index.js",
+                    CopyStatus::Copy { source_mode: Some(0o644) },
+                ),
+                copy_pair(
+                    "cache/kit@1.0.0/kit.js",
+                    "static/kit@1.0.0/kit.js",
+                    CopyStatus::Copy { source_mode: Some(0o644) },
                 ),
             ]
             .into_iter()

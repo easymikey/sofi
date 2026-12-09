@@ -12,18 +12,29 @@ use super::{
 pub(super) fn js_number() -> TokenStream {
     quote! {
         fn js_number(value: f64) -> String {
+            let mut out = String::new();
+            let _ = write_js_number(&mut out, value);
+            out
+        }
+
+        fn write_js_number(f: &mut impl core::fmt::Write, value: f64) -> core::fmt::Result {
             let magnitude = value.abs();
             if value.is_nan() {
-                "NaN".to_owned()
+                f.write_str("NaN")
             } else if value.is_infinite() {
-                if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+                f.write_str(if value > 0.0 { "Infinity" } else { "-Infinity" })
             } else if magnitude <= 0.0 {
-                "0".to_owned()
+                f.write_str("0")
             } else if !(1e-6..1e21).contains(&magnitude) {
                 let text = format!("{value:e}");
-                if text.contains("e-") { text } else { text.replacen('e', "e+", 1) }
+                match text.split_once('e') {
+                    Some((mantissa, exp)) if !exp.starts_with('-') => {
+                        write!(f, "{mantissa}e+{exp}")
+                    }
+                    Some(_) | None => f.write_str(&text),
+                }
             } else {
-                value.to_string()
+                write!(f, "{value}")
             }
         }
     }

@@ -12,10 +12,14 @@ categories = ["development-tools"]
 description = "Shared types of sofi; internal, re-exported by `sofi`"
 include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:miette"]
+
 [dependencies]
 base64.workspace = true
-clap.workspace = true
-miette.workspace = true
+clap = { workspace = true, optional = true }
+miette = { workspace = true, optional = true }
 nodejs-semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -228,7 +228,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
                     policy.mode(),
                     from_utf8(bytes).unwrap_or_default()
                 )),
-                FileOp::Remove { .. } => None,
+                FileOp::Copy { .. } | FileOp::Remove { .. } => None,
             })
             .collect::<Vec<_>>()
             .join("\n");

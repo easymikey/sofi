@@ -296,6 +296,42 @@ pub(super) fn allow_deprecated(file: syn::File) -> syn::File {
     syn::File { items, ..file }
 }
 
+/// `file` with `#[allow(dead_code)]` on every generated item so crates using
+/// only a subset of elements do not receive unused-code warnings.
+pub(super) fn allow_dead_code(file: syn::File) -> syn::File {
+    let items = file.items.into_iter().map(with_allow_dead_code).collect();
+    syn::File { items, ..file }
+}
+
+/// Attaches `#[allow(dead_code)]` to an item that `dead_code` inspects, leaving
+/// macro items untouched so `unused_attributes` does not fire.
+fn with_allow_dead_code(item: syn::Item) -> syn::Item {
+    let allow: syn::Attribute = syn::parse_quote!(#[allow(dead_code)]);
+    let with_attr = |attrs: Vec<syn::Attribute>| attrs.into_iter().chain([allow]).collect();
+    // `syn::Item` is non-exhaustive, so supported item kinds are matched individually.
+    if let syn::Item::Struct(item) = item {
+        syn::Item::Struct(syn::ItemStruct { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Enum(item) = item {
+        syn::Item::Enum(syn::ItemEnum { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Impl(item) = item {
+        syn::Item::Impl(syn::ItemImpl { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Fn(item) = item {
+        syn::Item::Fn(syn::ItemFn { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Const(item) = item {
+        syn::Item::Const(syn::ItemConst { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Static(item) = item {
+        syn::Item::Static(syn::ItemStatic { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Type(item) = item {
+        syn::Item::Type(syn::ItemType { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Trait(item) = item {
+        syn::Item::Trait(syn::ItemTrait { attrs: with_attr(item.attrs), ..item })
+    } else if let syn::Item::Mod(item) = item {
+        syn::Item::Mod(syn::ItemMod { attrs: with_attr(item.attrs), ..item })
+    } else {
+        item
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::docs;

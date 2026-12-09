@@ -170,8 +170,10 @@ mod tests {
 
     #[test]
     fn part_selector() {
-        use generated::shoelace::SlButtonPart;
+        use generated::shoelace::{SlButtonEvent, SlButtonPart};
         assert_eq!(SlButtonPart::Base.selector("sl-button"), "sl-button::part(base)");
+        assert_eq!(SlButtonPart::Base.to_string(), "base");
+        assert_eq!(SlButtonEvent::SlFocus.to_string(), "sl-focus");
     }
 
     #[rstest]
@@ -179,6 +181,7 @@ mod tests {
     #[case::closing_brace("red}")]
     #[case::opening_brace("{red")]
     #[case::newline("red\nx")]
+    #[case::carriage_return("red\rx")]
     fn style_builder_drops_values_that_would_break_out_of_the_declaration(#[case] bad: &str) {
         use generated::shoelace::SlProgressBarStyle;
         let style = SlProgressBarStyle::new().track_color(bad).height("8px");

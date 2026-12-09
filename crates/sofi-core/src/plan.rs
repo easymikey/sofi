@@ -59,7 +59,7 @@ use crate::{
     event::{Event, Verbosity},
     exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses},
     fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError},
-    file::{self, Dirs, File, Paths},
+    file::{self, CopyPairs, Dirs, File, Paths},
     npmrc::Registries,
     package_name::{PackageId, PackageName},
     pin::Pins,
@@ -68,7 +68,8 @@ use crate::{
     resolve::{self, Packuments, PreferredVersions, Resolution},
 };
 use answer::{
-    Audited, Cached, ComparedManifests, Fetched, Generated, Linted, Listed, Read, Resolved,
+    Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed, Read,
+    Resolved,
 };
 
 use stage::{BeforeGenerator, Settled, Stage, Unaudited, Unfetched, Unresolved, Unstarted};
@@ -422,6 +423,16 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         self.step(list_all)
     }
 
+    /// Effect: compares the value's `(source, destination)` pairs without
+    /// buffering file bytes in [`Responses`].
+    pub fn check_copies(self) -> Plan<'w, CheckedCopies<T>, stage::CopyChecked<S>>
+    where
+        S: Settled,
+        T: CopyPairs,
+    {
+        self.step(check_all_copies)
+    }
+
     /// Effect: asks what the cache holds of the cache keys the value names.
     pub fn cached(self) -> Plan<'w, Cached<T>, stage::Cached<S>>
     where
@@ -645,6 +656,16 @@ fn list_all<T: Dirs>(shell: &mut Shell<'_>, value: T) -> Result<Listed<T>, Stop>
         })
         .collect::<Result<_, Stop>>()?;
     Ok(Listed { value, dirs })
+}
+
+/// Compares all `(source, destination)` pairs named by `value` in one wavefront.
+fn check_all_copies<T: CopyPairs>(
+    shell: &mut Shell<'_>,
+    value: T,
+) -> Result<CheckedCopies<T>, Stop> {
+    let results = shell.wave(value.pairs())?;
+    let statuses = results.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok(CheckedCopies { value, statuses })
 }
 
 /// What the cache holds of the cache keys `value` names, looked up in one wavefront.

@@ -78,6 +78,7 @@ pub struct Add {
     pub backend: Option<Backend>,
     /// Where the generated code is written.
     #[arg(
+        short,
         long,
         value_name = "PATH",
         value_hint = clap::ValueHint::AnyPath,
@@ -877,7 +878,7 @@ mod tests {
                     policy.mode(),
                     from_utf8(bytes).unwrap_or_default()
                 )),
-                FileOp::Remove { .. } => None,
+                FileOp::Copy { .. } | FileOp::Remove { .. } => None,
             })
             .collect::<Vec<_>>()
             .join("\n");

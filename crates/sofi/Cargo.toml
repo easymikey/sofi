@@ -38,7 +38,7 @@ proc-macro2.workspace = true
 quote.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
-sofi-types.workspace = true
+sofi-types = { workspace = true, default-features = false }
 strsim.workspace = true
 swc_common.workspace = true
 swc_ecma_ast.workspace = true

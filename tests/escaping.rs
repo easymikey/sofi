@@ -30,4 +30,23 @@ mod tests {
             r#"<x-a loose="a&amp;&lt;&gt;&quot;b"></x-a>"#
         );
     }
+
+    #[test]
+    fn literal_enums_parse_with_from_str_and_format_with_display() {
+        let parsed: XAMode = "a&<>\"b".parse().unwrap();
+        assert_eq!(parsed, XAMode::AB);
+        assert_eq!(parsed.to_string(), "a&<>\"b");
+
+        let custom: XAMode = "future-mode".parse().unwrap();
+        assert_eq!(custom.as_str(), "future-mode");
+        assert_eq!(custom.to_string(), "future-mode");
+    }
+
+    #[test]
+    fn open_union_streams_and_escapes_known_and_dynamic_values() {
+        assert_eq!(
+            XA::new().loose(XALoose::String("1<2 & '3'".to_owned())).to_string(),
+            r#"<x-a loose="1&lt;2 &amp; &#39;3&#39;"></x-a>"#,
+        );
+    }
 }

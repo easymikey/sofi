@@ -71,7 +71,11 @@ mod client_refs {
         let elements = Elements::new("fixtures/diff-old.json");
         let output = Codegen::features("elements", elements).output().unwrap();
         let shared = &output.files[Path::new("elements/mod.rs")];
-        assert!(shared.contains("#[cfg(any(feature = \"x-button\"))]\nfn js_number("));
+        assert!(
+            shared.contains(
+                "#[cfg(any(feature = \"x-button\"))]\n#[allow(dead_code)]\nfn js_number("
+            )
+        );
     }
 
     #[test]

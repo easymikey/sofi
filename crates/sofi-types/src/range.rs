@@ -8,7 +8,8 @@ use crate::registry_url::RedactedUrl;
 pub use nodejs_semver::Version;
 
 /// Why a text is not a name, range, digest or URL of this module.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "cli", derive(miette::Diagnostic))]
 pub enum ParseError {
     /// The text is not a package name.
     #[error("{text} is not a package name")]
@@ -57,14 +58,20 @@ pub enum ParseError {
     },
     /// The URL is neither https nor local http.
     #[error("{url} is not an https URL")]
-    #[diagnostic(help("start the URL with https, as in https://npm.acme.dev"))]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(help("start the URL with https, as in https://npm.acme.dev"))
+    )]
     UnsupportedOrigin {
         /// The refused URL.
         url: RedactedUrl,
     },
     /// The URL is http to a remote host.
     #[error("{url} would send the token unencrypted")]
-    #[diagnostic(help("use https, or http only for localhost, 127.0.0.1 or [::1]"))]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(help("use https, or http only for localhost, 127.0.0.1 or [::1]"))
+    )]
     Insecure {
         /// The refused URL.
         url: RedactedUrl,
@@ -77,7 +84,10 @@ pub enum ParseError {
     },
     /// The URL carries a user name or password.
     #[error("the URL {url} carries a user name or password")]
-    #[diagnostic(help("remove the user name and password, and put a token in .npmrc"))]
+    #[cfg_attr(
+        feature = "cli",
+        diagnostic(help("remove the user name and password, and put a token in .npmrc"))
+    )]
     Credentials {
         /// The refused URL, without the credential.
         url: RedactedUrl,

@@ -11,10 +11,14 @@ pub(super) fn style_builder(
     properties: &[CssCustomProperty],
     taken: &mut TypeNames,
 ) -> TokenStream {
+    if properties.is_empty() {
+        return TokenStream::new();
+    }
     let id = taken.fresh(&format!("{element}Style"));
     let prefix = format!("--{tag}-");
-    let setters =
-        properties.iter().scan(Names::taking(["new", "fmt", "into", "from"]), |names, item| {
+    let setters = properties.iter().scan(
+        Names::taking(["new", "set", "fmt", "into", "from"]),
+        |names, item| {
             let short = item
                 .name
                 .strip_prefix(&prefix)
@@ -41,20 +45,11 @@ pub(super) fn style_builder(
                 #doc
                 #[must_use]
                 pub fn #setter(self, value: impl ::core::fmt::Display) -> Self {
-                    let value = value.to_string();
-                    if value.contains([';', '{', '}', '\n', '\r']) {
-                        return self;
-                    }
-                    Self(
-                        self.0
-                            .into_iter()
-                            .filter(|(name, _)| *name != #name)
-                            .chain(::core::iter::once((#name, value)))
-                            .collect(),
-                    )
+                    self.set(#name, value)
                 }
             })
-        });
+        },
+    );
     let doc = format!(
         " CSS custom properties of [`{element}`] for its `style` attribute, in call order."
     );
@@ -68,6 +63,16 @@ pub(super) fn style_builder(
             #[must_use]
             pub fn new() -> Self {
                 Self::default()
+            }
+
+            #[must_use]
+            fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
+                let value = value.to_string();
+                if !value.contains([';', '{', '}', '\n', '\r']) {
+                    self.0.retain(|(existing, _)| *existing != name);
+                    self.0.push((name, value));
+                }
+                self
             }
             #(#setters)*
         }
@@ -378,5 +383,41 @@ pub(super) fn name_enum(
                 }
             }
         }
+
+        impl ::core::fmt::Display for #enum_name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_builder_reserves_private_set_helper_and_delegates_setters() {
+        let props = [
+            CssCustomProperty {
+                name: "--x-set".to_owned(),
+                description: String::new(),
+                syntax: None,
+                default: None,
+            },
+            CssCustomProperty {
+                name: "--x-color".to_owned(),
+                description: String::new(),
+                syntax: None,
+                default: None,
+            },
+        ];
+        let mut taken = TypeNames(Names::default());
+        let code = style_builder("x", &format_ident!("XWidget"), &props, &mut taken).to_string();
+        assert!(code.contains("fn set (mut self"), "{code}");
+        assert!(code.contains("pub fn set_2 (self"), "{code}");
+        assert!(code.contains("self . set (\"--x-set\" , value)"), "{code}");
+        assert!(code.contains("pub fn color (self"), "{code}");
+        assert!(code.contains("self . set (\"--x-color\" , value)"), "{code}");
     }
 }

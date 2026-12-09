@@ -17,7 +17,6 @@ sofi vendor static/vendor
 Replace `src/main.rs` to put the import map before the module scripts and render `SlButton`:
 
 ```rust
-#[allow(dead_code)]
 mod shoelace;
 
 use maud::{DOCTYPE, Markup, html};

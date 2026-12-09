@@ -15,7 +15,7 @@ use crate::{
     elements::{Error, FileFinding, ManifestDiff},
     exchange::{CodegenResponse, InCache},
     fetch::FetchOutcome,
-    file::{Dir, File},
+    file::{CopyStatus, Dir, File},
     npmrc::Registries,
     package_name::PackageName,
     resolve::Resolution,
@@ -111,6 +111,22 @@ impl<T> Listed<T> {
     /// The value and its directories, each owned.
     pub fn into_parts(self) -> (T, Vec<(Dir, PathBuf, Vec<PathBuf>)>) {
         (self.value, self.dirs)
+    }
+}
+
+/// A value and the comparison status of each `(source, destination)` pair it named:
+/// what `.check_copies()` answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "copy checks do nothing until a pure step uses them"]
+pub struct CheckedCopies<T> {
+    pub(super) value: T,
+    pub(super) statuses: Vec<CopyStatus>,
+}
+
+impl<T> CheckedCopies<T> {
+    /// The value and its per-pair copy statuses, each owned.
+    pub fn into_parts(self) -> (T, Vec<CopyStatus>) {
+        (self.value, self.statuses)
     }
 }
 

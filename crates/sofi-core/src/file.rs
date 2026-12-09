@@ -260,6 +260,54 @@ pub trait Dirs {
     fn dirs(&self) -> Vec<Dir>;
 }
 
+/// A `(source, destination)` pair of file paths to compare before copying.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::file::CopyPair;
+/// let pair = CopyPair { from: "src.js".into(), to: "dst.js".into() };
+/// assert_eq!(pair.from, std::path::Path::new("src.js"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CopyPair {
+    /// Source file path.
+    pub from: PathBuf,
+    /// Destination file path.
+    pub to: PathBuf,
+}
+
+/// Whether a destination file already matches its source file or needs copying.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::file::CopyStatus;
+/// assert_ne!(CopyStatus::Unchanged, CopyStatus::Copy { source_mode: Some(0o644) });
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyStatus {
+    /// The destination already exists with matching bytes and compatible permissions.
+    Unchanged,
+    /// The destination is missing or differs from the source and must be copied.
+    Copy {
+        /// Raw Unix permission bits of the source file (`mode & 0o7777`), if any.
+        source_mode: Option<u32>,
+    },
+}
+
+/// A value that can be followed by `.check_copies()`: it names `(from, to)`
+/// file pairs to compare without loading file contents into memory.
+#[diagnostic::on_unimplemented(
+    message = "`check_copies` needs copy pairs: `{Self}` names none",
+    label = "this value has no file copy pairs to compare",
+    note = "`.check_copies()` goes on a value with `impl file::CopyPairs`, at a value that holds one"
+)]
+pub trait CopyPairs {
+    /// The `(source, destination)` file pairs to check.
+    fn pairs(&self) -> Vec<CopyPair>;
+}
+
 #[cfg(test)]
 mod tests {
     use core::error::Error as _;
