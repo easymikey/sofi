@@ -137,20 +137,18 @@ pub(super) fn events(
 }
 
 fn event_const_impl(element: &Element, name: &Ident, event: &Ident) -> TokenStream {
-    let entries = element.events.iter().map(|item| event_entry(event, item));
+    let entries = element.events.iter().map(|item| {
+        let (event_name, ty) = (&item.name, &item.text);
+        let description =
+            item.description.as_deref().and_then(|text| text.lines().next()).unwrap_or("").trim();
+        quote! { #event { name: #event_name, ty: #ty, description: #description } }
+    });
     quote! {
         impl #name {
             /// Events the element fires, own and inherited.
             pub const EVENTS: &[#event] = &[#(#entries),*];
         }
     }
-}
-
-fn event_entry(event: &Ident, item: &Event) -> TokenStream {
-    let (event_name, ty) = (&item.name, &item.text);
-    let description =
-        item.description.as_deref().and_then(|text| text.lines().next()).unwrap_or("").trim();
-    quote! { #event { name: #event_name, ty: #ty, description: #description } }
 }
 
 /// The doc naming the detail type of `item`, an event of the struct `name`;
@@ -245,20 +243,13 @@ fn element_ssr(
     let children_setters = ssr_children_setters(children, content);
     let (taken, slot_setters) = ssr_slots_code(element, reserved_names.clone(), content, slotted);
     let hx_triggers = event_enum.filter(|_| !element.events.is_empty()).map(hx_trigger_methods);
-    let default_opt_str = opt_str.is_none().then(|| format_ident!("OptStr"));
-    let opt_str_ident = opt_str.or(default_opt_str.as_ref()).unwrap_or(name);
-    let global_setters = ssr_globals_call(element, name, opt_str_ident, &taken);
+    let opt_str_ident = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
+    let global_setters = ssr_globals_call(element, name, &opt_str_ident, &taken);
     let (open, close) = (format!("<{}", element.tag), format!("</{}>", element.tag));
     let slottable = slotted.map(|kit| ssr_slottable(kit, name, open.len()));
     let (doc, deprecated) = (element_docs(element), deprecation(element.deprecated.as_ref()));
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
-    let default_buf;
-    let buf_ty = if let Some(buf_ty) = buf {
-        buf_ty
-    } else {
-        default_buf = format_ident!("ElementBuf");
-        &default_buf
-    };
+    let buf_ty = buf.cloned().unwrap_or_else(|| format_ident!("ElementBuf"));
     let item = quote! {
         #(#enum_items)* #doc #deprecated
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -428,20 +419,8 @@ fn ssr_setter(
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let attr_name = &attribute.name;
-    let default_opt_str;
-    let opt_str_ty = if let Some(ident) = opt_str {
-        ident
-    } else {
-        default_opt_str = format_ident!("OptStr");
-        &default_opt_str
-    };
-    let default_opt_num;
-    let opt_num_ty = if let Some(ident) = opt_num {
-        ident
-    } else {
-        default_opt_num = format_ident!("OptNum");
-        &default_opt_num
-    };
+    let opt_str_ty = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
+    let opt_num_ty = opt_num.cloned().unwrap_or_else(|| format_ident!("OptNum"));
     let (ty, body) = match attribute.ty.kind.markup_format() {
         AttributeFormat::Flag => (
             quote! { impl Into<Option<bool>> },

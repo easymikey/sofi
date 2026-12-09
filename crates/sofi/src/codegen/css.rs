@@ -135,11 +135,25 @@ pub(super) struct StyleTypes {
     pub(super) meta: bool,
 }
 
-impl StyleTypes {
-    pub(super) fn new(elements: &[Element], taken: &mut TypeNames, meta: bool) -> Self {
-        style_types(elements, taken, meta)
+pub(super) fn style_types(elements: &[Element], taken: &mut TypeNames, meta: bool) -> StyleTypes {
+    if !meta {
+        return StyleTypes { slot: None, part: None, css_property: None, state: None, meta: false };
     }
+    StyleTypes {
+        slot: style_type(elements, taken, |e| !e.style.slots.is_empty(), "Slot"),
+        part: style_type(elements, taken, |e| !e.style.parts.is_empty(), "Part"),
+        css_property: style_type(
+            elements,
+            taken,
+            |e| !e.style.css_custom_properties.is_empty(),
+            "CssProperty",
+        ),
+        state: style_type(elements, taken, |e| !e.style.states.is_empty(), "State"),
+        meta: true,
+    }
+}
 
+impl StyleTypes {
     pub(super) fn structs(&self) -> TokenStream {
         let none = quote! {};
         let slot = named_struct(self.slot.as_ref(), " A slot; `\"\"` is the default one.", &none);
@@ -166,26 +180,6 @@ fn style_type(
     base: &str,
 ) -> Option<Ident> {
     elements.iter().any(list).then(|| names.fresh(base))
-}
-
-/// The struct `id` of a name and description entry, documented by `doc`.
-/// `extra` fields follow the name and description.
-fn style_types(elements: &[Element], taken: &mut TypeNames, meta: bool) -> StyleTypes {
-    if !meta {
-        return StyleTypes { slot: None, part: None, css_property: None, state: None, meta: false };
-    }
-    StyleTypes {
-        slot: style_type(elements, taken, |e| !e.style.slots.is_empty(), "Slot"),
-        part: style_type(elements, taken, |e| !e.style.parts.is_empty(), "Part"),
-        css_property: style_type(
-            elements,
-            taken,
-            |e| !e.style.css_custom_properties.is_empty(),
-            "CssProperty",
-        ),
-        state: style_type(elements, taken, |e| !e.style.states.is_empty(), "State"),
-        meta: true,
-    }
 }
 
 fn named_struct(id: Option<&Ident>, doc: &str, extra: &TokenStream) -> Option<TokenStream> {
@@ -415,58 +409,37 @@ fn strip_css_comments(mut rest: &str) -> String {
     core::iter::from_fn(|| next_css_chunk(&mut rest)).collect()
 }
 
-fn is_css_ident_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
-}
-
-fn is_token_boundary(prev: Option<u8>) -> bool {
-    prev.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'{' | b';'))
-}
-
 fn scan_css_tokens(css: &str) -> std::collections::BTreeSet<String> {
     let cleaned = strip_css_comments(css);
-    let bytes = cleaned.as_bytes();
-    let mut tokens = std::collections::BTreeSet::new();
     let mut pos = 0;
-    while let Some(rel) = cleaned.get(pos..).and_then(|s| s.find("--")) {
-        pos = step_css_token(&cleaned, bytes, pos + rel, &mut tokens);
-    }
-    tokens
+    core::iter::from_fn(|| {
+        let rel = cleaned.get(pos..)?.find("--")?;
+        let start = pos + rel;
+        let token = parse_token_at(&cleaned, start);
+        pos = token.as_ref().map(|(_, next)| *next).unwrap_or(start + 2);
+        Some(token.map(|(name, _)| name))
+    })
+    .flatten()
+    .collect()
 }
 
-fn step_css_token(
-    cleaned: &str,
-    bytes: &[u8],
-    start: usize,
-    tokens: &mut std::collections::BTreeSet<String>,
-) -> usize {
+fn parse_token_at(cleaned: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = cleaned.as_bytes();
     let prev = start.checked_sub(1).and_then(|idx| bytes.get(idx).copied());
-    match parse_token_at(cleaned, bytes, start, prev) {
-        Some((name, next)) => {
-            crate::claim(tokens, name);
-            next
-        }
-        None => start + 2,
-    }
-}
-
-fn parse_token_at(
-    cleaned: &str,
-    bytes: &[u8],
-    start: usize,
-    prev: Option<u8>,
-) -> Option<(String, usize)> {
-    if !is_token_boundary(prev) {
+    if !prev.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'{' | b';')) {
         return None;
     }
     let after_dashes = start + 2;
-    let len = bytes.get(after_dashes..)?.iter().take_while(|&&b| is_css_ident_char(b)).count();
+    let len = bytes
+        .get(after_dashes..)?
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        .count();
     if len == 0 {
         return None;
     }
     let end = after_dashes + len;
-    let tail = cleaned.get(end..)?.trim_start();
-    if !tail.starts_with(':') {
+    if !cleaned.get(end..)?.trim_start().starts_with(':') {
         return None;
     }
     Some((cleaned.get(start..end)?.to_owned(), end))

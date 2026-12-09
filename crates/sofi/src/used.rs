@@ -97,11 +97,9 @@ pub(crate) fn reachable_tags<'a>(
         })
         .map(|(idx, _)| idx)
         .collect();
-    let mut visited = BTreeSet::new();
-    let first: BTreeSet<usize> =
-        seeds.into_iter().filter(|&idx| crate::claim(&mut visited, idx)).collect();
+    let mut visited = seeds.clone();
     drop(
-        core::iter::successors(Some(first).filter(|f| !f.is_empty()), |current| {
+        core::iter::successors(Some(seeds).filter(|f| !f.is_empty()), |current| {
             let next: BTreeSet<usize> = current
                 .iter()
                 .filter_map(|&idx| elements.get(idx))
@@ -133,10 +131,7 @@ fn is_generated(text: &str) -> bool {
 
 fn scan_file(file: &SourceFile) -> (BTreeSet<String>, BTreeSet<String>) {
     match file.kind {
-        SourceKind::Html => {
-            let tags = collect_html_tags(&file.text);
-            (tags, BTreeSet::new())
-        }
+        SourceKind::Html => (html_custom_tags(&file.text).collect(), BTreeSet::new()),
         SourceKind::Rust => {
             let stripped = strip_rust_comments(&file.text);
             let maud = lint::maud_tags(&stripped)
@@ -144,180 +139,52 @@ fn scan_file(file: &SourceFile) -> (BTreeSet<String>, BTreeSet<String>) {
                 .map(|tag| tag.name)
                 .filter(|name| is_custom_tag(name));
             let (string_tags, idents) = scan_rust_tokens(&stripped);
-            let tags = maud.chain(string_tags).collect();
-            (tags, idents)
+            (maud.chain(string_tags).collect(), idents)
         }
     }
 }
 
-fn strip_rust_comments(source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
-    let mut rest = source;
-    while !rest.is_empty() {
-        rest = strip_one_piece(rest, &mut out);
-    }
-    out
-}
-
-fn push_char(out: &mut String, ch: char) {
-    let () = core::fmt::Write::write_char(out, ch).unwrap_or(());
-}
-
-fn push_str(out: &mut String, text: &str) {
-    let () = core::fmt::Write::write_str(out, text).unwrap_or(());
-}
-
-fn strip_one_piece<'a>(rest: &'a str, out: &mut String) -> &'a str {
-    if rest.starts_with("//") {
-        push_char(out, '\n');
-        return skip_line(rest);
-    }
-    if let Some(after) = rest.strip_prefix("/*") {
-        push_char(out, ' ');
-        return skip_block_comment(after);
-    }
-    if (rest.starts_with("r\"") || rest.starts_with("r#"))
-        && let Some((lit, next)) = take_raw_literal(rest)
-    {
-        push_str(out, lit);
-        return next;
-    }
-    if let Some((lit, next)) = take_char_literal(rest) {
-        push_str(out, lit);
-        return next;
-    }
-    if rest.starts_with('"') {
-        let (lit, next) = take_quoted_literal(rest);
-        push_str(out, lit);
-        return next;
-    }
-    let Some(ch) = rest.chars().next() else {
-        return "";
-    };
-    push_char(out, ch);
-    rest.get(ch.len_utf8()..).unwrap_or_default()
-}
-
-fn take_raw_literal(text: &str) -> Option<(&str, &str)> {
-    let (_, next) = take_raw_string(text)?;
-    let taken = text.len().saturating_sub(next.len());
-    Some((text.get(..taken).unwrap_or_default(), next))
-}
-
-fn take_quoted_literal(text: &str) -> (&str, &str) {
-    let (_, next) = take_quoted_string(text.get(1..).unwrap_or_default());
-    let taken = text.len().saturating_sub(next.len());
-    (text.get(..taken).unwrap_or_default(), next)
-}
-
-fn collect_html_tags(text: &str) -> BTreeSet<String> {
-    lint::html_tags(text)
-        .into_iter()
-        .map(|tag| tag.name)
-        .filter(|name| is_custom_tag(name))
-        .collect()
+fn html_custom_tags(text: &str) -> impl Iterator<Item = String> {
+    lint::html_tags(text).into_iter().map(|tag| tag.name).filter(|name| is_custom_tag(name))
 }
 
 fn is_custom_tag(name: &str) -> bool {
     name.contains('-') && name.parse::<TagName>().is_ok()
 }
 
-enum RustToken {
-    Tags(BTreeSet<String>),
-    Ident(String),
+fn strip_rust_comments(mut rest: &str) -> String {
+    core::iter::from_fn(|| next_stripped_chunk(&mut rest)).collect()
 }
 
-enum LexStep {
-    Emit(RustToken),
-    Skip,
-    Eof,
-}
-
-fn scan_rust_tokens(source: &str) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut tags = BTreeSet::new();
-    let mut idents = BTreeSet::new();
-    let mut rest = source;
-    while step_rust_token(&mut rest, &mut tags, &mut idents) {}
-    (tags, idents)
-}
-
-fn step_rust_token(
-    rest: &mut &str,
-    tags: &mut BTreeSet<String>,
-    idents: &mut BTreeSet<String>,
-) -> bool {
-    match next_rust_token(rest) {
-        LexStep::Eof => false,
-        LexStep::Skip => true,
-        LexStep::Emit(RustToken::Tags(mut found)) => {
-            tags.append(&mut found);
-            true
-        }
-        LexStep::Emit(RustToken::Ident(ident)) => {
-            let _: bool = crate::claim(idents, ident);
-            true
-        }
-    }
-}
-
-fn string_tags(text: &str) -> LexStep {
-    let mut found = collect_html_tags(text);
-    if is_custom_tag(text) {
-        let _: bool = crate::claim(&mut found, text.to_owned());
-    }
-    if found.is_empty() { LexStep::Skip } else { LexStep::Emit(RustToken::Tags(found)) }
-}
-
-fn next_rust_token(rest: &mut &str) -> LexStep {
+fn next_stripped_chunk<'a>(rest: &mut &'a str) -> Option<&'a str> {
     if rest.is_empty() {
-        return LexStep::Eof;
+        return None;
     }
-    if rest.starts_with("r\"") || rest.starts_with("r#") {
-        return next_raw_or_ident(rest);
+    if rest.starts_with("//") {
+        *rest = rest.find('\n').and_then(|pos| rest.get(pos + 1..)).unwrap_or("");
+        return Some("\n");
+    }
+    if let Some(after) = rest.strip_prefix("/*") {
+        *rest = skip_block_comment(after);
+        return Some(" ");
+    }
+    if let Some((lit, _, next)) = split_raw_string(rest) {
+        *rest = next;
+        return Some(lit);
+    }
+    if let Some((lit, next)) = split_char_literal(rest) {
+        *rest = next;
+        return Some(lit);
     }
     if rest.starts_with('"') {
-        let (lit, next) = take_quoted_string(rest.get(1..).unwrap_or_default());
+        let (lit, _, next) = split_quoted_string(rest);
         *rest = next;
-        return string_tags(&lit);
+        return Some(lit);
     }
-    if let Some((_, next)) = take_char_literal(rest) {
-        *rest = next;
-        return LexStep::Skip;
-    }
-    if let Some(ident) = take_ident(rest) {
-        return LexStep::Emit(RustToken::Ident(ident));
-    }
-    let Some(ch) = rest.chars().next() else {
-        return LexStep::Eof;
-    };
-    *rest = rest.get(ch.len_utf8()..).unwrap_or_default();
-    LexStep::Skip
-}
-
-fn next_raw_or_ident(rest: &mut &str) -> LexStep {
-    if let Some((text, next)) = take_raw_string(rest) {
-        *rest = next;
-        return string_tags(text);
-    }
-    if let Some(after) = rest.strip_prefix("r#") {
-        *rest = after;
-        return take_ident(rest).map_or_step();
-    }
-    LexStep::Skip
-}
-
-trait MapOrStep {
-    fn map_or_step(self) -> LexStep;
-}
-
-impl MapOrStep for Option<String> {
-    fn map_or_step(self) -> LexStep {
-        self.map(RustToken::Ident).map(LexStep::Emit).unwrap_or(LexStep::Skip)
-    }
-}
-
-fn skip_line(text: &str) -> &str {
-    text.find('\n').and_then(|pos| text.get(pos + 1..)).unwrap_or("")
+    let len = rest.chars().next()?.len_utf8();
+    let (head, tail) = rest.split_at_checked(len)?;
+    *rest = tail;
+    Some(head)
 }
 
 fn skip_block_comment(mut rest: &str) -> &str {
@@ -335,109 +202,137 @@ fn step_block_comment(rest: &str, depth: usize) -> (&str, usize) {
     if let Some(after) = rest.strip_prefix("*/") {
         return (after, depth - 1);
     }
-    let ch_len = rest.chars().next().map_or_zero();
+    let ch_len = rest.chars().next().map(char::len_utf8).unwrap_or(0);
     (rest.get(ch_len..).unwrap_or_default(), depth)
 }
 
-trait LenOrZero {
-    fn map_or_zero(self) -> usize;
+fn scan_rust_tokens(mut rest: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut tags = BTreeSet::new();
+    let mut idents = BTreeSet::new();
+    while !rest.is_empty() {
+        rest = scan_one_rust_token(rest, &mut tags, &mut idents);
+    }
+    (tags, idents)
 }
 
-impl LenOrZero for Option<char> {
-    fn map_or_zero(self) -> usize {
-        self.map(char::len_utf8).unwrap_or(0)
+fn scan_one_rust_token<'a>(
+    rest: &'a str,
+    tags: &mut BTreeSet<String>,
+    idents: &mut BTreeSet<String>,
+) -> &'a str {
+    if let Some((_, body, next)) = split_raw_string(rest) {
+        collect_string_tags(body, tags);
+        return next;
+    }
+    if let Some(after) = rest.strip_prefix("r#") {
+        return collect_ident(after, idents).unwrap_or(after);
+    }
+    if rest.starts_with('"') {
+        let (_, inner, next) = split_quoted_string(rest);
+        collect_quoted_tags(inner, tags);
+        return next;
+    }
+    if let Some((_, next)) = split_char_literal(rest) {
+        return next;
+    }
+    if let Some(next) = collect_ident(rest, idents) {
+        return next;
+    }
+    let len = rest.chars().next().map(char::len_utf8).unwrap_or(0);
+    rest.get(len..).unwrap_or_default()
+}
+
+fn collect_ident<'a>(rest: &'a str, idents: &mut BTreeSet<String>) -> Option<&'a str> {
+    if !rest.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_') {
+        return None;
+    }
+    let len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+    let (ident, next) = rest.split_at_checked(len)?;
+    crate::claim(idents, ident.to_owned());
+    Some(next)
+}
+
+fn collect_quoted_tags(inner: &str, tags: &mut BTreeSet<String>) {
+    if inner.contains('\\') {
+        collect_string_tags(&unescape_quoted(inner), tags);
+    } else {
+        collect_string_tags(inner, tags);
     }
 }
 
-fn take_raw_string(text: &str) -> Option<(&str, &str)> {
-    let after_r = text.strip_prefix('r')?;
-    let hashes = after_r.bytes().take_while(|b| *b == b'#').count();
-    let body = after_r.get(hashes..)?.strip_prefix('"')?;
-    Some(find_raw_close(body, hashes))
+fn collect_string_tags(text: &str, tags: &mut BTreeSet<String>) {
+    for name in html_custom_tags(text) {
+        crate::claim(tags, name);
+    }
+    if is_custom_tag(text) {
+        crate::claim(tags, text.to_owned());
+    }
 }
 
-enum RawClose<'a> {
-    Found(&'a str, &'a str),
-    Next((usize, &'a str)),
-    Eof,
+fn split_raw_string(text: &str) -> Option<(&str, &str, &str)> {
+    let after_r = text.strip_prefix('r')?;
+    let hashes = after_r.bytes().take_while(|&b| b == b'#').count();
+    let body = after_r.get(hashes..)?.strip_prefix('"')?;
+    let (content, rest) = find_raw_close(body, hashes);
+    let lit_len = text.len().saturating_sub(rest.len());
+    Some((text.get(..lit_len).unwrap_or(text), content, rest))
 }
 
 fn find_raw_close(body: &str, hashes: usize) -> (&str, &str) {
-    let mut state = (0_usize, body);
-    loop {
-        match step_raw_close(body, state.1, state.0, hashes) {
-            RawClose::Found(content, rest) => return (content, rest),
-            RawClose::Next(next) => state = next,
-            RawClose::Eof => return (body, ""),
-        }
-    }
+    let mut offset = 0;
+    core::iter::from_fn(|| {
+        let quote = body.get(offset..)?.find('"')?;
+        let end = offset + quote;
+        offset = end + 1;
+        let after = body.get(offset..).unwrap_or_default();
+        let matched = after.as_bytes().get(..hashes).is_some_and(|s| s.iter().all(|&b| b == b'#'));
+        Some(matched.then_some((
+            body.get(..end).unwrap_or_default(),
+            after.get(hashes..).unwrap_or_default(),
+        )))
+    })
+    .flatten()
+    .next()
+    .unwrap_or((body, ""))
 }
 
-fn step_raw_close<'a>(
-    body: &'a str,
-    search: &'a str,
-    offset: usize,
-    hashes: usize,
-) -> RawClose<'a> {
-    let Some(quote_pos) = search.find('"') else {
-        return RawClose::Eof;
-    };
-    let after_quote = search.get(quote_pos + 1..).unwrap_or_default();
-    if has_closing_hashes(after_quote, hashes) {
-        let content = body.get(..offset + quote_pos).unwrap_or_default();
-        return RawClose::Found(content, after_quote.get(hashes..).unwrap_or_default());
-    }
-    RawClose::Next((offset + quote_pos + 1, after_quote))
+fn split_quoted_string(text: &str) -> (&str, &str, &str) {
+    let (lit, next) = text.split_at_checked(quoted_end(text)).unwrap_or((text, ""));
+    let inner = lit.strip_prefix('"').unwrap_or(lit);
+    let inner = inner.strip_suffix('"').unwrap_or(inner);
+    (lit, inner, next)
 }
 
-fn has_closing_hashes(after_quote: &str, hashes: usize) -> bool {
-    after_quote.bytes().take(hashes).filter(|b| *b == b'#').count() == hashes
-}
-
-fn take_quoted_string(mut rest: &str) -> (String, &str) {
-    let mut out = String::new();
+fn quoted_end(text: &str) -> usize {
     let mut escaped = false;
-    while step_quoted_slice(&mut rest, &mut out, &mut escaped) {}
-    (out, rest)
+    text.bytes()
+        .enumerate()
+        .skip(1)
+        .find(|&(_, byte)| {
+            let done = !escaped && byte == b'"';
+            escaped = !escaped && byte == b'\\';
+            done
+        })
+        .map(|(idx, _)| idx + 1)
+        .unwrap_or(text.len())
 }
 
-fn step_quoted_slice(rest: &mut &str, out: &mut String, escaped: &mut bool) -> bool {
-    let Some(ch) = rest.chars().next() else {
-        return false;
-    };
-    *rest = rest.get(ch.len_utf8()..).unwrap_or_default();
-    if !*escaped && ch == '"' {
-        return false;
-    }
-    *escaped = step_quoted_char(out, ch, *escaped);
-    true
+fn unescape_quoted(inner: &str) -> String {
+    let mut escaped = false;
+    inner
+        .chars()
+        .filter(|&ch| {
+            let keep = escaped || ch != '\\';
+            escaped = !escaped && ch == '\\';
+            keep
+        })
+        .collect()
 }
 
-fn step_quoted_char(out: &mut String, ch: char, escaped: bool) -> bool {
-    if !escaped && ch == '\\' {
-        return true;
-    }
-    push_char(out, ch);
-    false
-}
-
-fn take_ident(rest: &mut &str) -> Option<String> {
-    let first = rest.chars().next()?;
-    if !(first.is_ascii_alphabetic() || first == '_') {
-        return None;
-    }
-    let len =
-        rest.find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).unwrap_or(rest.len());
-    let ident = rest.get(..len)?;
-    *rest = rest.get(len..).unwrap_or_default();
-    Some(ident.to_owned())
-}
-
-fn take_char_literal(text: &str) -> Option<(&str, &str)> {
+fn split_char_literal(text: &str) -> Option<(&str, &str)> {
     let after_open = text.strip_prefix('\'')?;
     let tail_len = char_literal_tail_len(after_open)?;
-    let total = 1 + tail_len;
-    Some((text.get(..total)?, text.get(total..)?))
+    text.split_at_checked(1 + tail_len)
 }
 
 fn char_literal_tail_len(after_open: &str) -> Option<usize> {

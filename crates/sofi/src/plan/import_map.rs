@@ -134,21 +134,13 @@ impl Imports {
             .get("version")
             .and_then(Value::as_str)
             .and_then(|raw| Version::parse(raw).ok());
+        let base = &self.base;
         let library = named
             .zip(version)
-            .map(|pair| own_library_entries(&self.base, pair, package_json, specifiers))
+            .map(|pair| library_entries(base, pair, package_json, specifiers))
             .unwrap_or_default();
         LibraryImportMap { dependencies: Some(&self.dependencies), library }
     }
-}
-
-fn own_library_entries<'a>(
-    base: &ImportBase,
-    (name, version): (PackageName, Version),
-    package_json: &Value,
-    specifiers: impl Iterator<Item = &'a str>,
-) -> BTreeMap<String, String> {
-    library_entries(base, (name.as_str(), &version.to_string()), package_json, specifiers)
 }
 
 /// A package of the cache as the caller read it: where its package.json is,
@@ -210,11 +202,12 @@ fn browser_package_json(value: Value) -> PackageJson {
 /// that names one of its exports, then its name at its entry.
 fn library_entries<'a>(
     base: &ImportBase,
-    (name, version): (&str, &str),
+    (name, version): (PackageName, Version),
     package_json: &Value,
     specifiers: impl Iterator<Item = &'a str>,
 ) -> BTreeMap<String, String> {
-    let package = base.package(name, version);
+    let (name, version) = (name.as_str(), version.to_string());
+    let package = base.package(name, &version);
     let url = |target: PackagePath| format!("{package}/{target}");
     let export = |subpath: &str| {
         safe_url_target(subpath.strip_prefix('/')?)?;

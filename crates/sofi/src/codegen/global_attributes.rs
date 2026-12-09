@@ -354,28 +354,28 @@ pub(super) fn opt_traits(opt_str: &Ident, opt_num: Option<&Ident>) -> TokenStrea
 }
 
 fn opt_num_tokens(opt_num: &Ident) -> TokenStream {
-    let from_impls = [
-        quote! { f64 },
-        quote! { f32 },
-        quote! { i8 },
-        quote! { i16 },
-        quote! { i32 },
-        quote! { u8 },
-        quote! { u16 },
-        quote! { u32 },
+    let impls = [
+        ("f64", false),
+        ("f32", false),
+        ("i8", false),
+        ("i16", false),
+        ("i32", false),
+        ("u8", false),
+        ("u16", false),
+        ("u32", false),
+        ("i64", true),
+        ("isize", true),
+        ("u64", true),
+        ("usize", true),
     ]
     .into_iter()
-    .map(|ty| num_from_impl(opt_num, &ty));
-    let cast_impls = [quote! { i64 }, quote! { isize }, quote! { u64 }, quote! { usize }]
-        .into_iter()
-        .map(|ty| num_cast_impl(opt_num, &ty));
+    .map(|(name, cast)| num_impl(opt_num, name, cast));
     quote! {
         #[doc(hidden)]
         pub trait #opt_num: Copy {
             fn into_opt_f64(self) -> Option<f64>;
         }
-        #(#from_impls)*
-        #(#cast_impls)*
+        #(#impls)*
         impl<T: #opt_num> #opt_num for Option<T> {
             fn into_opt_f64(self) -> Option<f64> {
                 self.and_then(#opt_num::into_opt_f64)
@@ -384,22 +384,21 @@ fn opt_num_tokens(opt_num: &Ident) -> TokenStream {
     }
 }
 
-fn num_from_impl(opt_num: &Ident, ty: &TokenStream) -> TokenStream {
+fn num_impl(opt_num: &Ident, name: &str, cast: bool) -> TokenStream {
+    let ty = quote::format_ident!("{name}");
+    let (allow, expr) = if cast {
+        (
+            Some(quote! { #[allow(clippy::as_conversions, clippy::cast_precision_loss)] }),
+            quote! { Some(self as f64) },
+        )
+    } else {
+        (None, quote! { Some(f64::from(self)) })
+    };
     quote! {
         impl #opt_num for #ty {
+            #allow
             fn into_opt_f64(self) -> Option<f64> {
-                Some(f64::from(self))
-            }
-        }
-    }
-}
-
-fn num_cast_impl(opt_num: &Ident, ty: &TokenStream) -> TokenStream {
-    quote! {
-        impl #opt_num for #ty {
-            #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
-            fn into_opt_f64(self) -> Option<f64> {
-                Some(self as f64)
+                #expr
             }
         }
     }

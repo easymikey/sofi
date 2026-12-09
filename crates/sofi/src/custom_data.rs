@@ -86,7 +86,7 @@ fn custom_data_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
     elements
         .iter()
         .map(|element| CustomDataElement {
-            description: element.description.clone().or(element.summary.clone()),
+            description: element.description.clone().or_else(|| element.summary.clone()),
             attributes: element
                 .attributes
                 .iter()

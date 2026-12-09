@@ -333,9 +333,7 @@ fn cached(cache: &Cache, pin: &Pin) -> Result<Option<CachedPackage>, Error> {
 fn types_dir(package_json: Option<&serde_json::Value>, dir: &Path) -> PathBuf {
     package_json
         .and_then(|value| {
-            let types = ["types", "typings"]
-                .iter()
-                .find_map(|key| value.get(key)?.as_str().map(str::to_owned))?;
+            let types = ["types", "typings"].iter().find_map(|key| value.get(key)?.as_str())?;
             let types_dir = std::fs::canonicalize(dir.join(types).parent()?).ok()?;
             let manifest_dir = std::fs::canonicalize(dir_or_here(dir)).ok()?;
             types_dir.starts_with(manifest_dir).then_some(types_dir)

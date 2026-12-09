@@ -66,14 +66,11 @@ pub struct Codegen {
 struct PlacementPath(PathBuf);
 
 impl PlacementPath {
-    fn parse(raw: &Path) -> Result<Self, PlacementProblem> {
-        parse_placement_path(raw)
-    }
-
     fn as_path(&self) -> &Path {
         &self.0
     }
 
+    #[cfg(feature = "pretty")]
     fn slashed(&self) -> String {
         self.0
             .components()
@@ -340,7 +337,7 @@ impl Codegen {
         let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
             .placements
             .iter()
-            .map(|placement| (placement, PlacementPath::parse(&placement.path)))
+            .map(|placement| (placement, parse_placement_path(&placement.path)))
             .collect();
         let placement_errors = placement_errors(&checked);
         let results = place_checked(
@@ -360,26 +357,20 @@ impl Codegen {
     }
 }
 
-#[cfg(feature = "pretty")]
 fn place_checked(
     checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
-    link: fn(&str) -> Link<'_>,
+    #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
 ) -> Vec<Result<GeneratedPlacement, Errors>> {
     checked
         .into_iter()
         .filter_map(|(placement, path)| Some((placement, path.ok()?)))
-        .map(|(placement, path)| placement.place_named(&path, link))
-        .collect()
-}
-
-#[cfg(not(feature = "pretty"))]
-fn place_checked(
-    checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
-) -> Vec<Result<GeneratedPlacement, Errors>> {
-    checked
-        .into_iter()
-        .filter_map(|(placement, path)| Some((placement, path.ok()?)))
-        .map(|(placement, path)| placement.place_named(&path))
+        .map(|(placement, path)| {
+            placement.place_named(
+                &path,
+                #[cfg(feature = "pretty")]
+                link,
+            )
+        })
         .collect()
 }
 
@@ -447,7 +438,7 @@ fn unresolved_key(manifest: &Path, diagnostic: &Diagnostic) -> Option<Unresolved
 }
 
 fn is_unseen(manifest: &Path, diagnostic: &Diagnostic, seen: &BTreeSet<UnresolvedKey>) -> bool {
-    unresolved_key(manifest, diagnostic).map(|key| !seen.contains(&key)).unwrap_or(true)
+    !unresolved_key(manifest, diagnostic).is_some_and(|key| seen.contains(&key))
 }
 
 fn record_unresolved(
@@ -644,8 +635,6 @@ impl Placement {
     ) -> Result<GeneratedPlacement, Errors> {
         #[cfg(feature = "pretty")]
         let dir = path.slashed();
-        #[cfg(not(feature = "pretty"))]
-        let _ = path.slashed();
         let (files, generated) = self.elements.produce_placed(
             #[cfg(feature = "pretty")]
             path.as_path(),
@@ -709,14 +698,11 @@ impl GeneratedPlacement {
 
     /// Every file this placement writes with its text, relative to the root.
     fn files(&self) -> impl Iterator<Item = (&Path, &str)> {
-        #[cfg(feature = "pretty")]
+        let empty: &[(PathBuf, String)] = &[];
         let (one, many) = match &self.files {
-            Files::One(text) => (Some((self.path.as_path(), text.as_str())), &[][..]),
+            Files::One(text) => (Some((self.path.as_path(), text.as_str())), empty),
+            #[cfg(feature = "pretty")]
             Files::Modules { files, .. } => (None, files.as_slice()),
-        };
-        #[cfg(not(feature = "pretty"))]
-        let (one, many): (Option<(&Path, &str)>, &[(PathBuf, String)]) = match &self.files {
-            Files::One(text) => (Some((self.path.as_path(), text.as_str())), &[][..]),
         };
         one.into_iter().chain(many.iter().map(|(path, text)| (path.as_path(), text.as_str())))
     }

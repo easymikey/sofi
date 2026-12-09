@@ -26,7 +26,7 @@ use content::{
     ElementContent, SlotTypes, element_content, html_enum, html_name, slot_items, slot_types,
     write_escaped,
 };
-use css::{StyleTypes, style, tokens_module};
+use css::{StyleTypes, style, style_types, tokens_module};
 #[cfg(not(feature = "pretty"))]
 use docs::allow_items;
 #[cfg(feature = "pretty")]
@@ -255,7 +255,7 @@ pub(crate) fn generate_module(
         .then(|| json.taken.fresh("Event"));
     let tag = (imports.is_some() && backend.scripts() == Scripts::Included)
         .then(|| json.taken.fresh("Tag"));
-    let style_types = StyleTypes::new(elements, &mut json.taken, effective_meta);
+    let style_types = style_types(elements, &mut json.taken, effective_meta);
     let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     let refs = alloc_refs(&structs, backend, json);
     let content = backend.content();
@@ -361,7 +361,7 @@ pub(crate) fn element_struct_names(
     if imports && backend.scripts() == Scripts::Included {
         json.taken.fresh("Tag");
     }
-    drop(StyleTypes::new(elements, &mut json.taken, effective_meta));
+    drop(style_types(elements, &mut json.taken, effective_meta));
     let (structs, _) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     structs.into_iter().map(|id| id.to_string()).collect()
 }
@@ -586,7 +586,8 @@ fn backend_items(
     });
     let components = module.component_module.take().map(|ir| {
         let (tokens, plan) = ir.into_tokens_and_plan();
-        module.tokens = [module.tokens.clone(), tokens].into_iter().collect();
+        let existing = core::mem::take(&mut module.tokens);
+        module.tokens = quote! { #existing #tokens };
         plan
     });
     let module = json.absorb(module);

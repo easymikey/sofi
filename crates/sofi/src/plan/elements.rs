@@ -301,21 +301,11 @@ impl<B: Backend + Default> Elements<B> {
 
     /// Generates the parsed module AST and selection outputs without forcing an unparse.
     pub(crate) fn generate_source(&self) -> Result<GeneratedSource, Errors> {
-        finish_generated_source(self.generate_allow_empty()?, &self.manifest, self.permits_empty())
-    }
-
-    #[cfg(feature = "tooling")]
-    fn permits_empty(&self) -> bool {
-        self.allow_empty || self.used.is_some()
-    }
-
-    #[cfg(not(feature = "tooling"))]
-    #[expect(
-        clippy::unused_self,
-        reason = "tooling feature inspects self.allow_empty and self.used"
-    )]
-    const fn permits_empty(&self) -> bool {
-        false
+        #[cfg(feature = "tooling")]
+        let allow_empty = self.allow_empty || self.used.is_some();
+        #[cfg(not(feature = "tooling"))]
+        let allow_empty = false;
+        finish_generated_source(self.generate_allow_empty()?, &self.manifest, allow_empty)
     }
 
     /// As [`generate_source`](Self::generate_source), without the check that an element is kept.
@@ -365,10 +355,10 @@ pub(crate) struct GeneratedSource {
 }
 
 impl GeneratedSource {
-    fn nonempty(self, manifest: &str) -> Result<Self, Errors> {
+    fn nonempty(self, manifest: &Path) -> Result<Self, Errors> {
         let hint = self.diagnostics.iter().find_map(closest_glob);
         let selected = !self.elements.is_empty();
-        let nothing = Error::NothingSelected { manifest: PathBuf::from(manifest), hint };
+        let nothing = Error::NothingSelected { manifest: manifest.to_path_buf(), hint };
         selected.then_some(self).ok_or_else(|| nothing.into())
     }
 
@@ -683,7 +673,7 @@ fn finish_generated_source(
     manifest: &Path,
     allow_empty: bool,
 ) -> Result<GeneratedSource, Errors> {
-    if allow_empty { Ok(generated) } else { generated.nonempty(&manifest.display().to_string()) }
+    if allow_empty { Ok(generated) } else { generated.nonempty(manifest) }
 }
 
 /// The settings of one generation besides its inputs: the manifest path as
@@ -834,12 +824,15 @@ fn resolved_import_map<'a>(
     if loader != Loader::ImportMap {
         return None;
     }
-    let map = import_map(package_json, elements, dependencies);
+    let specifiers = || elements.iter().chain(dependencies).map(|element| element.module.as_str());
+    let map = package_json
+        .and_then(|found| {
+            let value = found.value.as_ref().ok()?;
+            Some(found.imports.with_library(value, specifiers()))
+        })
+        .unwrap_or_default();
     Some(match bundle_url {
-        Some(url) => map.into_bundle(
-            url,
-            elements.iter().chain(dependencies).map(|element| element.module.as_str()),
-        ),
+        Some(url) => map.into_bundle(url, specifiers()),
         None => map,
     })
 }
@@ -881,24 +874,6 @@ fn unresolved(element: &model::Element, interop: Interop) -> impl Iterator<Item 
             Some(diagnostic(Member::Property, &property.name, ty))
         });
     attributes.chain(properties)
-}
-
-/// The import map of the library whose package.json is `package_json`:
-/// its dependencies, its name and the modules of `elements` and `dependencies`.
-fn import_map<'a>(
-    package_json: Option<&'a read::PackageJson>,
-    elements: &[model::Element],
-    dependencies: &[model::Element],
-) -> super::import_map::LibraryImportMap<'a> {
-    package_json
-        .and_then(|found| {
-            let value = found.value.as_ref().ok()?;
-            Some(found.imports.with_library(
-                value,
-                elements.iter().chain(dependencies).map(|element| element.module.as_str()),
-            ))
-        })
-        .unwrap_or_default()
 }
 
 /// The elements, their dependencies and the selection diagnostics of [`select_elements`].
@@ -944,13 +919,12 @@ fn select_elements(
     let selected_and_dependencies = || kept.iter().chain(reached.iter().copied());
     invalid_tags(selected_and_dependencies(), scripts, rules)?;
     collisions(selected_and_dependencies(), rules)?;
-    #[cfg(feature = "tooling")]
-    let unused_renames = pre_pruned_renames.unwrap_or_else(|| {
-        rules.unused(selected_and_dependencies().map(|element| element.tag.as_str()))
-    });
-    #[cfg(not(feature = "tooling"))]
     let unused_renames =
-        rules.unused(selected_and_dependencies().map(|element| element.tag.as_str()));
+        || rules.unused(selected_and_dependencies().map(|element| element.tag.as_str()));
+    #[cfg(feature = "tooling")]
+    let unused_renames = pre_pruned_renames.unwrap_or_else(unused_renames);
+    #[cfg(not(feature = "tooling"))]
+    let unused_renames = unused_renames();
     let diagnostics: Vec<Diagnostic> = unused_globs
         .into_iter()
         .chain(unused_renames)
