@@ -582,9 +582,11 @@ fn carry_out(
     responses: &Responses,
 ) -> Result<ExitStatus, file::Error> {
     // `sofi gen` writes without a line per file, as it always has.
-    let verbosity = matches!(cli.command, Subcommand::Generate(_))
-        .then_some(Verbosity::Quiet)
-        .unwrap_or_else(|| Verbosity::from((cli.quiet, cli.verbose)));
+    let verbosity = if matches!(cli.command, Subcommand::Generate(_)) {
+        Verbosity::Quiet
+    } else {
+        Verbosity::from((cli.quiet, cli.verbose))
+    };
     let quiet_pins = cli.quiet
         && format == Format::Json
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));

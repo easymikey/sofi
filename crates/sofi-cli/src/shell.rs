@@ -536,7 +536,9 @@ pub(crate) fn check_copy(pair: &CopyPair) -> Result<CopyStatus, FileError> {
     let actual_mode = mode_of_meta(&to_meta);
     let same_meta = expected_mode.is_none_or(|mode| Some(mode) == actual_mode)
         && from_meta.len() == to_meta.len();
-    if same_meta && files_equal((from_file, &pair.from), (to_file, &pair.to))? {
+    if same_meta
+        && files_equal(FileCursor::new(from_file, &pair.from), FileCursor::new(to_file, &pair.to))?
+    {
         Ok(CopyStatus::Unchanged)
     } else {
         Ok(CopyStatus::Copy { source_mode })
@@ -571,60 +573,55 @@ fn open_regular(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), FileE
     Ok((file, meta))
 }
 
-fn files_equal(
-    (mut from_file, from_path): (std::fs::File, &Path),
-    (mut to_file, to_path): (std::fs::File, &Path),
-) -> Result<bool, FileError> {
-    const CHUNK: usize = 16 * 1024;
-    let mut from_buf = [0_u8; CHUNK];
-    let mut to_buf = [0_u8; CHUNK];
-    std::iter::repeat_with(|| {
-        compare_next_chunk(
-            (&mut from_file, from_path),
-            (&mut to_file, to_path),
-            (&mut from_buf, &mut to_buf),
-        )
-    })
-    .find_map(Result::transpose)
-    .transpose()
-    .map(|outcome| outcome.unwrap_or(true))
+struct FileCursor<'a> {
+    file: std::fs::File,
+    path: &'a Path,
+    buf: [u8; 16 * 1024],
+}
+
+impl<'a> FileCursor<'a> {
+    const fn new(file: std::fs::File, path: &'a Path) -> Self {
+        Self { file, path, buf: [0_u8; 16 * 1024] }
+    }
+}
+
+fn files_equal(mut from: FileCursor<'_>, mut to: FileCursor<'_>) -> Result<bool, FileError> {
+    std::iter::repeat_with(|| compare_next_chunk(&mut from, &mut to))
+        .find_map(Result::transpose)
+        .transpose()
+        .map(|outcome| outcome.unwrap_or(true))
 }
 
 fn compare_next_chunk(
-    (from_file, from_path): (&mut std::fs::File, &Path),
-    (to_file, to_path): (&mut std::fs::File, &Path),
-    (from_buf, to_buf): (&mut [u8], &mut [u8]),
+    from: &mut FileCursor<'_>,
+    to: &mut FileCursor<'_>,
 ) -> Result<Option<bool>, FileError> {
-    let read_len = from_file
-        .read(from_buf)
-        .map_err(|err| FileError::Read { path: from_path.to_owned(), cause: Cause::from(&err) })?;
-    let Some(from_slice) = from_buf.get(..read_len) else {
+    let read_len = from
+        .file
+        .read(&mut from.buf)
+        .map_err(|err| FileError::Read { path: from.path.to_owned(), cause: Cause::from(&err) })?;
+    let Some(from_slice) = from.buf.get(..read_len) else {
         return Ok(Some(false));
     };
-    compare_chunk(to_file, to_path, from_slice, to_buf)
+    compare_chunk(to, from_slice)
 }
 
-fn compare_chunk(
-    to_file: &mut std::fs::File,
-    to_path: &Path,
-    from_slice: &[u8],
-    to_buf: &mut [u8],
-) -> Result<Option<bool>, FileError> {
+fn compare_chunk(to: &mut FileCursor<'_>, from_slice: &[u8]) -> Result<Option<bool>, FileError> {
     if from_slice.is_empty() {
-        let at_eof = to_file.read(to_buf).map(|n| n == 0).map_err(|err| FileError::Read {
-            path: to_path.to_owned(),
+        let at_eof = to.file.read(&mut to.buf).map(|n| n == 0).map_err(|err| FileError::Read {
+            path: to.path.to_owned(),
             cause: Cause::from(&err),
         })?;
         return Ok(Some(at_eof));
     }
-    let Some(to_slice) = to_buf.get_mut(..from_slice.len()) else {
+    let Some(to_slice) = to.buf.get_mut(..from_slice.len()) else {
         return Ok(Some(false));
     };
-    match to_file.read_exact(to_slice) {
+    match to.file.read_exact(to_slice) {
         Ok(()) if from_slice == to_slice => Ok(None),
         Ok(()) => Ok(Some(false)),
         Err(err) if err.kind() == ErrorKind::UnexpectedEof => Ok(Some(false)),
-        Err(err) => Err(FileError::Read { path: to_path.to_owned(), cause: Cause::from(&err) }),
+        Err(err) => Err(FileError::Read { path: to.path.to_owned(), cause: Cause::from(&err) }),
     }
 }
 

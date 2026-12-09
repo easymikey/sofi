@@ -1,0 +1,97 @@
+{
+  "modules": [
+    {
+      "path": "widget.js",
+      "declarations": [
+        {
+          "customElement": true,
+          "name": "Widget",
+          "tagName": "x-widget",
+          "members": [
+            {
+              "kind": "field",
+              "name": "nothing",
+              "type": { "text": "null" },
+              "expandedType": { "text": "string | undefined" }
+            },
+            { "kind": "field", "name": "missing", "type": { "text": "undefined" } },
+            { "kind": "field", "name": "either", "type": { "text": "Empty" } },
+            {
+              "kind": "field",
+              "name": "resolved",
+              "type": { "text": "MissingAlias" },
+              "expandedType": { "text": "null | undefined" }
+            },
+            {
+              "kind": "field",
+              "name": "expanded",
+              "type": { "text": "" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "indirect",
+              "type": { "text": "Chain<Missing>" },
+              "expandedType": { "text": "null" }
+            },
+            { "kind": "field", "name": "mixed", "type": { "text": "Empty | Unresolved" } },
+            {
+              "kind": "field",
+              "name": "direct",
+              "type": { "text": "string | Missing" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "aliased",
+              "type": { "text": "Chain<Partial>" },
+              "parsedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "imported",
+              "type": { "text": "Identity<Partial>" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "recursive",
+              "type": { "text": "Loop" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "buffer",
+              "type": { "text": "Uint8Array | Missing" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "external",
+              "type": { "text": "External" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "cyclic",
+              "type": { "text": "Cycle" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "record",
+              "type": { "text": "Record<string, Missing> | Missing" },
+              "expandedType": { "text": "null" }
+            },
+            {
+              "kind": "field",
+              "name": "blank",
+              "type": { "text": "" },
+              "expandedType": { "text": "Unresolved | null" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

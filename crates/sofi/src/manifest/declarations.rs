@@ -470,6 +470,14 @@ impl Declarations {
     }
 }
 
+/// Query identifying a declaration target in [`ArenaDeclarations`].
+#[derive(Clone, Copy)]
+pub(crate) struct TargetQuery<'a, 'n> {
+    pub(crate) file: &'a Path,
+    pub(crate) name: &'n str,
+    pub(crate) namespace: Namespace,
+}
+
 impl<'a> ArenaDeclarations<'a> {
     pub(crate) fn declarations(&self) -> &'a Declarations {
         self.declarations
@@ -499,20 +507,30 @@ impl<'a> ArenaDeclarations<'a> {
 
     pub(crate) fn resolve_type_target(
         &self,
-        (file, name, namespace): (&'a Path, &str, Namespace),
+        query: TargetQuery<'a, '_>,
         packages: &[&'a Path],
     ) -> Option<ArenaTarget<'a>> {
-        let link = ArenaChain { file, name, namespace, parent: None };
-        resolve_arena_type(self, &link, packages, 0)
+        let link = ArenaChain {
+            file: query.file,
+            name: query.name,
+            namespace: query.namespace,
+            parent: None,
+        };
+        resolve_arena_type(ResolveCtx { arena: self, extra: packages, depth: 0 }, &link)
     }
 
     pub(crate) fn resolve_value_target(
         &self,
-        (file, name, namespace): (&'a Path, &str, Namespace),
+        query: TargetQuery<'a, '_>,
         packages: &[&'a Path],
     ) -> Option<ArenaTarget<'a>> {
-        let link = ArenaChain { file, name, namespace, parent: None };
-        resolve_arena_value(self, &link, packages, 0)
+        let link = ArenaChain {
+            file: query.file,
+            name: query.name,
+            namespace: query.namespace,
+            parent: None,
+        };
+        resolve_arena_value(ResolveCtx { arena: self, extra: packages, depth: 0 }, &link)
     }
 
     pub(crate) fn resolve_declared_target(
@@ -523,8 +541,20 @@ impl<'a> ArenaDeclarations<'a> {
     ) -> Option<ArenaTarget<'a>> {
         let is_value = matches!(namespace, Namespace::ValueLexical | Namespace::ValueExported);
         let file = find_single_owner(self.declarations, name, is_value)?;
-        let key_path = self.path_key(file)?;
-        resolve_owner_target(self, key_path, (name, namespace, is_value), packages)
+        let query = TargetQuery { file: self.path_key(file)?, name, namespace };
+        resolve_target_by_ns(self, query, packages)
+    }
+}
+
+fn resolve_target_by_ns<'a>(
+    arena: &ArenaDeclarations<'a>,
+    query: TargetQuery<'a, '_>,
+    packages: &[&'a Path],
+) -> Option<ArenaTarget<'a>> {
+    if matches!(query.namespace, Namespace::ValueLexical | Namespace::ValueExported) {
+        arena.resolve_value_target(query, packages)
+    } else {
+        arena.resolve_type_target(query, packages)
     }
 }
 
@@ -533,26 +563,15 @@ fn find_single_owner<'d>(
     name: &str,
     is_value: bool,
 ) -> Option<&'d Path> {
-    let owners: Vec<_> = declarations
+    let mut owners = declarations
         .modules
         .iter()
-        .filter(|(file, module)| is_own_owner(declarations, (file, module), (name, is_value)))
-        .take(2)
-        .collect();
-    (owners.len() == 1).then(|| owners.first().map(|(file, _)| file.as_path())).flatten()
-}
-
-fn resolve_owner_target<'a>(
-    arena: &ArenaDeclarations<'a>,
-    key_path: &'a Path,
-    (name, namespace, is_value): (&str, Namespace, bool),
-    packages: &[&'a Path],
-) -> Option<ArenaTarget<'a>> {
-    if is_value {
-        arena.resolve_value_target((key_path, name, namespace), packages)
-    } else {
-        arena.resolve_type_target((key_path, name, namespace), packages)
-    }
+        .filter(|(file, module)| {
+            declarations.dependency_root(file).is_none() && owns_binding(module, name, is_value)
+        })
+        .map(|(file, _)| file.as_path());
+    let first = owners.next()?;
+    owners.next().is_none().then_some(first)
 }
 
 fn parse_arena_entry<'a>(
@@ -566,14 +585,6 @@ fn parse_arena_entry<'a>(
 
 fn opaque_path(resolved_file: Option<&Path>, target: BindingTarget) -> Option<PathBuf> {
     resolved_file.filter(|_| matches!(target, BindingTarget::Opaque)).map(Path::to_path_buf)
-}
-
-fn is_own_owner(
-    decls: &Declarations,
-    (file, module): (&Path, &DeclarationFile),
-    (name, is_value): (&str, bool),
-) -> bool {
-    decls.dependency_root(file).is_none() && owns_binding(module, name, is_value)
 }
 
 fn package_over_limit(package: &Path, packages: &[&Path]) -> bool {
@@ -591,24 +602,6 @@ fn one_package_too_many(
     !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
 }
 
-fn arena_too_deep(
-    declarations: &Declarations,
-    (file, chain, extra): (&Path, Option<&ArenaChain<'_>>, &[&Path]),
-    depth: usize,
-) -> bool {
-    if depth >= MAX_CHAIN_DEPTH {
-        return true;
-    }
-    let Some(package) = declarations.dependency_root(file) else {
-        return false;
-    };
-    let packages: BTreeSet<&Path> = ArenaChain::steps(chain)
-        .filter_map(|step| declarations.dependency_root(step.file))
-        .chain(extra.iter().copied())
-        .collect();
-    !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
-}
-
 fn chain_dependency_packages<'a>(
     declarations: &'a Declarations,
     chain: Option<&ArenaChain<'_>>,
@@ -622,33 +615,59 @@ fn chain_dependency_packages<'a>(
     set.into_iter().collect()
 }
 
-fn resolve_arena_type<'a>(
-    arena: &ArenaDeclarations<'a>,
-    link: &ArenaChain<'_>,
-    extra: &[&'a Path],
+#[derive(Clone, Copy)]
+struct ResolveCtx<'r, 'a> {
+    arena: &'r ArenaDeclarations<'a>,
+    extra: &'r [&'a Path],
     depth: usize,
+}
+
+impl ResolveCtx<'_, '_> {
+    const fn deeper(self) -> Self {
+        Self { depth: self.depth + 1, ..self }
+    }
+}
+
+fn arena_too_deep(ctx: ResolveCtx<'_, '_>, link: &ArenaChain<'_>) -> bool {
+    if ctx.depth >= MAX_CHAIN_DEPTH {
+        return true;
+    }
+    let Some(package) = ctx.arena.declarations.dependency_root(link.file) else {
+        return false;
+    };
+    let packages: BTreeSet<&Path> = ArenaChain::steps(link.parent)
+        .filter_map(|step| ctx.arena.declarations.dependency_root(step.file))
+        .chain(ctx.extra.iter().copied())
+        .collect();
+    !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
+}
+
+fn resolve_arena_type<'a>(
+    ctx: ResolveCtx<'_, 'a>,
+    link: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
-    if arena_too_deep(arena.declarations, (link.file, link.parent, extra), depth)
+    if arena_too_deep(ctx, link)
         || ArenaChain::contains(link.parent, link.file, link.name, link.namespace)
     {
         return Some(ArenaTarget::Cutoff);
     }
-    let (&file, module) = arena.modules.get_key_value(link.file)?;
+    let (&file, module) = ctx.arena.modules.get_key_value(link.file)?;
     let map = match link.namespace {
         Namespace::Lexical => &module.types,
         Namespace::Exported => &module.exports,
         Namespace::ValueLexical | Namespace::ValueExported => return None,
     };
     if let Some(def) = map.get(link.name) {
-        return follow_arena_type_def(arena, (file, module), def, (link, extra, depth));
+        return follow_arena_type_def(ctx, file, def, link);
     }
-    resolve_arena_type_fallback(arena, (file, module), (link, extra, depth))
+    resolve_arena_type_fallback(ctx, file, module, link)
 }
 
 fn resolve_arena_type_fallback<'a>(
-    arena: &ArenaDeclarations<'a>,
-    (file, module): (&'a Path, &ArenaModule<'a>),
-    (link, extra, depth): (&ArenaChain<'_>, &[&'a Path], usize),
+    ctx: ResolveCtx<'_, 'a>,
+    file: &'a Path,
+    module: &ArenaModule<'a>,
+    link: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
     match link.namespace {
         Namespace::Exported
@@ -660,7 +679,7 @@ fn resolve_arena_type_fallback<'a>(
                 namespace: Namespace::Lexical,
                 parent: Some(link),
             };
-            resolve_arena_type(arena, &next, extra, depth + 1)
+            resolve_arena_type(ctx.deeper(), &next)
         }
         Namespace::Lexical if module.declared.contains(link.name) => Some(ArenaTarget::Opaque),
         Namespace::Lexical if link.parent.is_none() => {
@@ -670,66 +689,57 @@ fn resolve_arena_type_fallback<'a>(
                 namespace: Namespace::Exported,
                 parent: Some(link),
             };
-            resolve_arena_type(arena, &next, extra, depth + 1)
+            resolve_arena_type(ctx.deeper(), &next)
         }
         Namespace::Exported
         | Namespace::Lexical
         | Namespace::ValueLexical
-        | Namespace::ValueExported => {
-            follow_arena_stars(arena, (file, module), (link, extra, depth), false)
-        }
+        | Namespace::ValueExported => follow_arena_stars(ctx, file, module, link),
     }
 }
 
 fn follow_arena_type_def<'a>(
-    arena: &ArenaDeclarations<'a>,
-    (file, _module): (&'a Path, &ArenaModule<'a>),
+    ctx: ResolveCtx<'_, 'a>,
+    file: &'a Path,
     def: &ArenaTypeDef<'a>,
-    (link, extra, depth): (&ArenaChain<'_>, &[&'a Path], usize),
+    link: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
+    let resolved_name = ctx
+        .arena
+        .modules
+        .get(file)
+        .and_then(|m| m.types.get_key_value(link.name).map(|(k, _)| *k))
+        .unwrap_or("");
     match def {
         ArenaTypeDef::Alias { params, body } => Some(ArenaTarget::Alias {
             file,
-            resolved_name: arena
-                .modules
-                .get(file)
-                .and_then(|m| m.types.get_key_value(link.name).map(|(k, _)| *k))
-                .unwrap_or(""),
+            resolved_name,
             params,
             body,
-            source: arena.modules.get(file)?.source,
-            packages: chain_dependency_packages(arena.declarations, Some(link), file),
+            source: ctx.arena.modules.get(file)?.source,
+            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
         }),
         ArenaTypeDef::Interface { params, extends, members } => Some(ArenaTarget::Interface {
             file,
-            resolved_name: arena
-                .modules
-                .get(file)
-                .and_then(|m| m.types.get_key_value(link.name).map(|(k, _)| *k))
-                .unwrap_or(""),
+            resolved_name,
             params,
             extends,
             members,
-            source: arena.modules.get(file)?.source,
-            packages: chain_dependency_packages(arena.declarations, Some(link), file),
+            source: ctx.arena.modules.get(file)?.source,
+            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
         }),
-        ArenaTypeDef::Enum(members) => Some(ArenaTarget::Enum {
-            resolved_name: arena
-                .modules
-                .get(file)
-                .and_then(|m| m.types.get_key_value(link.name).map(|(k, _)| *k))
-                .unwrap_or(""),
-            members: members.clone(),
-        }),
+        ArenaTypeDef::Enum(members) => {
+            Some(ArenaTarget::Enum { resolved_name, members: members.clone() })
+        }
         ArenaTypeDef::Import { from: Some(from), name } => {
-            let target_file = arena.declarations.resolve_import(file, from)?;
+            let target_file = ctx.arena.declarations.resolve_import(file, from)?;
             let next = ArenaChain {
                 file: target_file,
                 name,
                 namespace: exported_for(link.namespace),
                 parent: Some(link),
             };
-            resolve_arena_type(arena, &next, extra, depth + 1)
+            resolve_arena_type(ctx.deeper(), &next)
         }
         ArenaTypeDef::Import { from: None, name } => {
             let next = ArenaChain {
@@ -738,32 +748,30 @@ fn follow_arena_type_def<'a>(
                 namespace: lexical_for(link.namespace),
                 parent: Some(link),
             };
-            resolve_arena_type(arena, &next, extra, depth + 1)
+            resolve_arena_type(ctx.deeper(), &next)
         }
     }
 }
 
 fn resolve_arena_value<'a>(
-    arena: &ArenaDeclarations<'a>,
+    ctx: ResolveCtx<'_, 'a>,
     link: &ArenaChain<'_>,
-    extra: &[&'a Path],
-    depth: usize,
 ) -> Option<ArenaTarget<'a>> {
-    if arena_too_deep(arena.declarations, (link.file, link.parent, extra), depth)
+    if arena_too_deep(ctx, link)
         || ArenaChain::contains(link.parent, link.file, link.name, link.namespace)
     {
         return Some(ArenaTarget::Cutoff);
     }
-    let (&file, module) = arena.modules.get_key_value(link.file)?;
+    let (&file, module) = ctx.arena.modules.get_key_value(link.file)?;
     if link.namespace == Namespace::ValueExported {
-        return resolve_arena_value_exported(arena, (file, module), (link, extra, depth));
+        return resolve_arena_value_exported(ctx, file, module, link);
     }
     if let Some(def) = module.values.get(link.name) {
-        return follow_arena_value_def(arena, file, def, link);
+        return follow_arena_value_def(ctx, file, def, link);
     }
     match module.types.get(link.name) {
         Some(def @ (ArenaTypeDef::Import { .. } | ArenaTypeDef::Enum(_))) => {
-            follow_arena_type_for_value(arena, file, def, (link, extra, depth))
+            follow_arena_type_for_value(ctx, file, def, link)
         }
         _ if link.parent.is_none() => {
             let next = ArenaChain {
@@ -772,19 +780,20 @@ fn resolve_arena_value<'a>(
                 namespace: Namespace::ValueExported,
                 parent: Some(link),
             };
-            resolve_arena_value(arena, &next, extra, depth + 1)
+            resolve_arena_value(ctx.deeper(), &next)
         }
-        _ => follow_arena_stars(arena, (file, module), (link, extra, depth), true),
+        _ => follow_arena_stars(ctx, file, module, link),
     }
 }
 
 fn resolve_arena_value_exported<'a>(
-    arena: &ArenaDeclarations<'a>,
-    (file, module): (&'a Path, &ArenaModule<'a>),
-    (link, extra, depth): (&ArenaChain<'_>, &[&'a Path], usize),
+    ctx: ResolveCtx<'_, 'a>,
+    file: &'a Path,
+    module: &ArenaModule<'a>,
+    link: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
     if let Some(def) = module.exports.get(link.name) {
-        return follow_arena_export_for_value(arena, file, def, (link, extra, depth));
+        return follow_arena_type_for_value(ctx, file, def, link);
     }
     if module.values.contains_key(link.name)
         || matches!(
@@ -798,30 +807,30 @@ fn resolve_arena_value_exported<'a>(
             namespace: Namespace::ValueLexical,
             parent: Some(link),
         };
-        return resolve_arena_value(arena, &next, extra, depth + 1);
+        return resolve_arena_value(ctx.deeper(), &next);
     }
-    follow_arena_stars(arena, (file, module), (link, extra, depth), true)
+    follow_arena_stars(ctx, file, module, link)
 }
 
 fn follow_arena_value_def<'a>(
-    arena: &ArenaDeclarations<'a>,
+    ctx: ResolveCtx<'_, 'a>,
     file: &'a Path,
     def: &ArenaValueDef<'a>,
     link: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
-    let module = arena.modules.get(file)?;
+    let module = ctx.arena.modules.get(file)?;
     match def {
         ArenaValueDef::Type(body) => Some(ArenaTarget::ValueType {
             file,
             body,
             source: module.source,
-            packages: chain_dependency_packages(arena.declarations, Some(link), file),
+            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
         }),
         ArenaValueDef::Expr(expr) => Some(ArenaTarget::ValueExpr {
             file,
             expr,
             source: module.source,
-            packages: chain_dependency_packages(arena.declarations, Some(link), file),
+            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
         }),
         ArenaValueDef::Enum(members) => Some(ArenaTarget::Enum {
             resolved_name: module.values.get_key_value(link.name).map(|(k, _)| *k).unwrap_or(""),
@@ -830,91 +839,73 @@ fn follow_arena_value_def<'a>(
     }
 }
 
-fn follow_arena_export_for_value<'a>(
-    arena: &ArenaDeclarations<'a>,
-    file: &'a Path,
-    def: &ArenaTypeDef<'a>,
-    (link, extra, depth): (&ArenaChain<'_>, &[&'a Path], usize),
-) -> Option<ArenaTarget<'a>> {
-    match def {
-        ArenaTypeDef::Import { from: Some(from), name } => {
-            let target_file = arena.declarations.resolve_import(file, from)?;
-            let next = ArenaChain {
-                file: target_file,
-                name,
-                namespace: Namespace::ValueExported,
-                parent: Some(link),
-            };
-            resolve_arena_value(arena, &next, extra, depth + 1)
-        }
-        ArenaTypeDef::Import { from: None, name } => {
-            let next =
-                ArenaChain { file, name, namespace: Namespace::ValueLexical, parent: Some(link) };
-            resolve_arena_value(arena, &next, extra, depth + 1)
-        }
-        ArenaTypeDef::Enum(members) => {
-            Some(ArenaTarget::Enum { resolved_name: "", members: members.clone() })
-        }
-        ArenaTypeDef::Alias { .. } | ArenaTypeDef::Interface { .. } => None,
-    }
-}
-
 fn follow_arena_type_for_value<'a>(
-    arena: &ArenaDeclarations<'a>,
+    ctx: ResolveCtx<'_, 'a>,
     file: &'a Path,
     def: &ArenaTypeDef<'a>,
-    (link, extra, depth): (&ArenaChain<'_>, &[&'a Path], usize),
+    link: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
-    let module = arena.modules.get(file)?;
     match def {
         ArenaTypeDef::Enum(members) => Some(ArenaTarget::Enum {
-            resolved_name: module.types.get_key_value(link.name).map(|(k, _)| *k).unwrap_or(""),
+            resolved_name: enum_value_name(ctx.arena, file, link)?,
             members: members.clone(),
         }),
         ArenaTypeDef::Import { from: Some(from), name } => {
-            let target_file = arena.declarations.resolve_import(file, from)?;
+            let target_file = ctx.arena.declarations.resolve_import(file, from)?;
             let next = ArenaChain {
                 file: target_file,
                 name,
                 namespace: Namespace::ValueExported,
                 parent: Some(link),
             };
-            resolve_arena_value(arena, &next, extra, depth + 1)
+            resolve_arena_value(ctx.deeper(), &next)
         }
         ArenaTypeDef::Import { from: None, name } => {
             let next =
                 ArenaChain { file, name, namespace: Namespace::ValueLexical, parent: Some(link) };
-            resolve_arena_value(arena, &next, extra, depth + 1)
+            resolve_arena_value(ctx.deeper(), &next)
         }
         ArenaTypeDef::Alias { .. } | ArenaTypeDef::Interface { .. } => None,
     }
 }
 
-fn follow_arena_stars<'a>(
+fn enum_value_name<'a>(
     arena: &ArenaDeclarations<'a>,
-    (file, module): (&'a Path, &ArenaModule<'a>),
-    (link, extra, depth): (&ArenaChain<'_>, &[&'a Path], usize),
-    is_value: bool,
+    file: &'a Path,
+    link: &ArenaChain<'_>,
+) -> Option<&'a str> {
+    if link.namespace == Namespace::ValueExported {
+        return Some("");
+    }
+    Some(arena.modules.get(file)?.types.get_key_value(link.name).map(|(k, _)| *k).unwrap_or(""))
+}
+
+fn follow_arena_stars<'a>(
+    ctx: ResolveCtx<'_, 'a>,
+    file: &'a Path,
+    module: &ArenaModule<'a>,
+    link: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
     let ns = exported_for(link.namespace);
     module
         .stars
         .iter()
-        .filter_map(|from| arena.declarations.resolve_import(file, from))
-        .find_map(|target| resolve_star_step(arena, (target, ns), (link, extra, depth), is_value))
+        .filter_map(|from| ctx.arena.declarations.resolve_import(file, from))
+        .find_map(|target| {
+            let next =
+                ArenaChain { file: target, name: link.name, namespace: ns, parent: Some(link) };
+            resolve_star_next(ctx.deeper(), &next)
+        })
 }
 
-fn resolve_star_step<'a>(
-    arena: &ArenaDeclarations<'a>,
-    (target, ns): (&'a Path, Namespace),
-    (link, extra, depth): (&ArenaChain<'_>, &[&'a Path], usize),
-    is_value: bool,
+fn resolve_star_next<'a>(
+    ctx: ResolveCtx<'_, 'a>,
+    next: &ArenaChain<'_>,
 ) -> Option<ArenaTarget<'a>> {
-    let next = ArenaChain { file: target, name: link.name, namespace: ns, parent: Some(link) };
-    if is_value {
-        resolve_arena_value(arena, &next, extra, depth + 1)
+    if matches!(next.namespace, Namespace::ValueLexical | Namespace::ValueExported) {
+        resolve_arena_value(ctx, next)
     } else {
-        resolve_arena_type(arena, &next, extra, depth + 1)
+        resolve_arena_type(ctx, next)
     }
 }
 
@@ -939,19 +930,39 @@ fn lookup_binding<'a, T>(
     link: &Chain<'_>,
     read: &impl Fn(Option<&'a Path>, BindingTarget) -> T,
 ) -> Option<T> {
-    if declarations.too_deep(link.file, link.parent)
+    lookup_binding_inner(LookupEnv { declarations, read }, link)
+}
+
+struct LookupEnv<'a, 'f, F> {
+    declarations: &'a Declarations,
+    read: &'f F,
+}
+
+impl<F> Copy for LookupEnv<'_, '_, F> {}
+
+impl<F> Clone for LookupEnv<'_, '_, F> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+fn lookup_binding_inner<'a, T, F: Fn(Option<&'a Path>, BindingTarget) -> T>(
+    env: LookupEnv<'a, '_, F>,
+    link: &Chain<'_>,
+) -> Option<T> {
+    if env.declarations.too_deep(link.file, link.parent)
         || Chain::contains(link.parent, (link.file, link.name, link.namespace), link.arguments)
     {
-        return Some(read(None, BindingTarget::CutOff));
+        return Some((env.read)(None, BindingTarget::CutOff));
     }
-    let (file, module) = declarations.modules.get_key_value(link.file)?;
+    let (file, module) = env.declarations.modules.get_key_value(link.file)?;
     let names = match link.namespace {
         Namespace::Lexical => &module.names,
         Namespace::Exported => &module.exports,
         Namespace::ValueLexical | Namespace::ValueExported => return None,
     };
     match names.get(link.name) {
-        Some(BindingKind::Local { .. }) => Some(read(Some(file), BindingTarget::Modelled)),
+        Some(BindingKind::Local { .. }) => Some((env.read)(Some(file), BindingTarget::Modelled)),
         Some(BindingKind::Import { from: Some(from), name }) => {
             let next = Chain {
                 file: module.resolved.get(from)?,
@@ -960,7 +971,7 @@ fn lookup_binding<'a, T>(
                 parent: Some(link),
                 namespace: exported_for(link.namespace),
             };
-            lookup_binding(declarations, &next, read)
+            lookup_binding_inner(env, &next)
         }
         Some(BindingKind::Import { from: None, name }) => {
             let next = Chain {
@@ -970,17 +981,17 @@ fn lookup_binding<'a, T>(
                 parent: Some(link),
                 namespace: lexical_for(link.namespace),
             };
-            lookup_binding(declarations, &next, read)
+            lookup_binding_inner(env, &next)
         }
-        None => lookup_binding_fallback(declarations, (file, module), link, read),
+        None => lookup_binding_fallback(env, file, module, link),
     }
 }
 
-fn lookup_binding_fallback<'a, T>(
-    declarations: &'a Declarations,
-    (file, module): (&'a Path, &'a DeclarationFile),
+fn lookup_binding_fallback<'a, T, F: Fn(Option<&'a Path>, BindingTarget) -> T>(
+    env: LookupEnv<'a, '_, F>,
+    file: &'a Path,
+    module: &'a DeclarationFile,
     link: &Chain<'_>,
-    read: &impl Fn(Option<&'a Path>, BindingTarget) -> T,
 ) -> Option<T> {
     if link.namespace == Namespace::Exported
         && (module.names.contains_key(link.name) || module.declared.contains(link.name))
@@ -992,10 +1003,10 @@ fn lookup_binding_fallback<'a, T>(
             parent: Some(link),
             namespace: Namespace::Lexical,
         };
-        return lookup_binding(declarations, &next, read);
+        return lookup_binding_inner(env, &next);
     }
     if link.namespace == Namespace::Lexical && module.declared.contains(link.name) {
-        return Some(read(Some(file), BindingTarget::Opaque));
+        return Some((env.read)(Some(file), BindingTarget::Opaque));
     }
     if link.namespace == Namespace::Lexical && link.parent.is_none() {
         let next = Chain {
@@ -1005,7 +1016,7 @@ fn lookup_binding_fallback<'a, T>(
             parent: Some(link),
             namespace: Namespace::Exported,
         };
-        return lookup_binding(declarations, &next, read);
+        return lookup_binding_inner(env, &next);
     }
     let ns = exported_for(link.namespace);
     module.stars.iter().filter_map(|from| module.resolved.get(from)).find_map(|target| {
@@ -1016,7 +1027,7 @@ fn lookup_binding_fallback<'a, T>(
             parent: Some(link),
             namespace: ns,
         };
-        lookup_binding(declarations, &next, read)
+        lookup_binding_inner(env, &next)
     })
 }
 

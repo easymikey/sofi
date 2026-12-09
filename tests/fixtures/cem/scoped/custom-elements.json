@@ -1,0 +1,48 @@
+{
+  "modules": [
+    {
+      "path": "register.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Widget",
+          "customElement": true,
+          "attributes": [{ "name": "decoy" }]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "x-widget",
+          "declaration": { "name": "Widget", "module": "class.js" }
+        }
+      ]
+    },
+    {
+      "path": "class.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Widget",
+          "customElement": true,
+          "superclass": { "name": "Base", "module": "base.js" },
+          "attributes": [{ "name": "mode", "type": { "text": "Mode" } }],
+          "members": [{ "kind": "field", "name": "value", "type": { "text": "Value" } }],
+          "events": [{ "name": "change", "type": { "text": "CustomEvent<Detail>" } }]
+        }
+      ]
+    },
+    {
+      "path": "base.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Base",
+          "attributes": [{ "name": "base-mode", "type": { "text": "BaseMode" } }],
+          "members": [{ "kind": "field", "name": "baseValue", "type": { "text": "BaseValue" } }],
+          "events": [{ "name": "base-change", "type": { "text": "CustomEvent<BaseDetail>" } }]
+        }
+      ]
+    }
+  ]
+}

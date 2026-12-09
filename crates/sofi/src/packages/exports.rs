@@ -297,7 +297,7 @@ pub(crate) fn declarations_with_fs<F: PackageFs>(
         .filter(|file| !loader.fs.is_file(file))
         .filter_map(|file| Some((file.clone(), fallback_entry(file, roots.types, &loader)?)))
         .collect();
-    let package_entry = package_entry_file(scope.library.as_ref(), &boundary, &resolver, loader.fs);
+    let package_entry = package_entry_file(&loader);
     let frontier = entries
         .into_iter()
         .map(|file| entry_fallbacks.get(&file).cloned().unwrap_or(file))
@@ -408,9 +408,7 @@ fn exports_entry_candidate<F: PackageFs>(
         .filter_map(|path| path.to_str())
         .filter_map(js_equivalent)
         .filter_map(|js| reverse_export(exports, &format!("./{js}"), BROWSER))
-        .find_map(|subpath| {
-            resolve_package_subpath((loader.resolver, loader.boundary, loader.fs), lib, &subpath)
-        })
+        .find_map(|subpath| resolve_package_subpath(loader, lib, &subpath))
 }
 
 fn fallback_entry<F: PackageFs>(
@@ -492,116 +490,107 @@ fn read_module<F: PackageFs>(
     let real = loader.fs.real_file(loader.boundary, file)?;
     let source = loader.fs.read_to_string(&real)?;
     let from = file.parent()?;
-    Some(declarations::parse(&source, |specifier| {
-        resolve(from, specifier, loader.scope, (loader.resolver, loader.boundary, loader.fs))
-    }))
+    Some(declarations::parse(&source, |specifier| resolve(loader, from, specifier)))
 }
 
-fn is_relative_specifier(specifier: &str) -> bool {
-    [".", ".."].contains(&specifier) || specifier.starts_with("./") || specifier.starts_with("../")
-}
-
-fn abs_dir<F: PackageFs>(dir: &Path, fs: &F) -> Option<PathBuf> {
-    fs.canonicalize(dir).or_else(|| std::path::absolute(dir).ok())
+fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
+    loader.fs.canonicalize(dir).or_else(|| std::path::absolute(dir).ok())
 }
 
 fn bounded_resolved<F: PackageFs>(
+    loader: &Loader<'_, '_, F>,
     resolved: Result<oxc_resolver::Resolution, ResolveError>,
-    boundary: &Boundary,
-    fs: &F,
 ) -> Option<PathBuf> {
     let candidate = resolved.ok()?.into_path_buf();
-    fs.real_file(boundary, &candidate)
+    loader.fs.real_file(loader.boundary, &candidate)
+}
+
+fn package_entry_file<F: PackageFs>(loader: &Loader<'_, '_, F>) -> Option<PathBuf> {
+    let lib = loader.scope.library.as_ref()?;
+    resolve_package_subpath(loader, lib, ".")
+        .filter(|candidate| loader.fs.real_file(loader.boundary, candidate).is_some())
 }
 
 fn resolve<F: PackageFs>(
+    loader: &mut Loader<'_, '_, F>,
     from: &Path,
     specifier: &str,
-    scope: &DeclarationSources<'_>,
-    (resolver, boundary, fs): (&DtsResolver, &Boundary, &mut F),
 ) -> Resolution {
     if is_relative_specifier(specifier) || specifier.starts_with('#') {
-        let found = abs_dir(from, fs)
-            .and_then(|dir| bounded_resolved(resolver.resolve(&dir, specifier), boundary, fs));
+        let found = abs_dir(loader, from)
+            .and_then(|dir| bounded_resolved(loader, loader.resolver.resolve(&dir, specifier)));
         return found
             .map(Resolution::Found)
             .unwrap_or_else(|| Resolution::Nowhere(best_absent_candidate(from, specifier)));
     }
     let (name, subpath) = split_bare(specifier);
-    if let Some(lib) = scope.library.as_ref()
+    if let Some(lib) = loader.scope.library.as_ref()
         && lib.package_json.get("name").and_then(serde_json::Value::as_str) == Some(name)
     {
-        return resolve_package_specifier((resolver, boundary, fs), lib, specifier, &subpath);
+        return resolve_package_specifier(loader, lib, specifier, &subpath);
     }
-    match scope.pinned_package_dir(name, fs) {
-        Some(Ok(root)) => {
-            resolve_cached_package((resolver, boundary, fs), &root, specifier, &subpath)
-        }
+    match loader.scope.pinned_package_dir(name, loader.fs) {
+        Some(Ok(root)) => resolve_cached_package(loader, &root, specifier, &subpath),
         Some(Err(uncached)) => Resolution::NotCached(uncached),
         None => Resolution::Nowhere(None),
     }
 }
 
 fn resolve_cached_package<F: PackageFs>(
-    (resolver, boundary, fs): (&DtsResolver, &Boundary, &mut F),
+    loader: &mut Loader<'_, '_, F>,
     root: &Path,
     specifier: &str,
     subpath: &str,
 ) -> Resolution {
-    let Some(package_json) = fs.package_json(root) else {
+    let Some(package_json) = loader.fs.package_json(root) else {
         return Resolution::Nowhere(None);
     };
     let lib = Library { root, package_json: &package_json };
-    resolve_package_specifier((resolver, boundary, fs), &lib, specifier, subpath)
+    resolve_package_specifier(loader, &lib, specifier, subpath)
 }
 
 fn resolve_package_specifier<F: PackageFs>(
-    (resolver, boundary, fs): (&DtsResolver, &Boundary, &F),
+    loader: &Loader<'_, '_, F>,
     library: &Library<'_>,
     specifier: &str,
     subpath: &str,
 ) -> Resolution {
-    let found = resolve_package_inner((resolver, boundary, fs), library, specifier, subpath);
-    found
+    resolve_package_inner(loader, library, specifier, subpath)
         .map(Resolution::Found)
         .unwrap_or_else(|| Resolution::Nowhere(best_package_absent(library, subpath)))
 }
 
 fn resolve_package_subpath<F: PackageFs>(
-    (resolver, boundary, fs): (&DtsResolver, &Boundary, &F),
+    loader: &Loader<'_, '_, F>,
     library: &Library<'_>,
     subpath: &str,
 ) -> Option<PathBuf> {
-    let bare = library.package_json.get("name").and_then(serde_json::Value::as_str).map(|name| {
-        match subpath {
-            "." => name.to_owned(),
-            other => format!("{name}{}", other.trim_start_matches('.')),
-        }
-    });
-    let via_name = bare
-        .as_deref()
-        .and_then(|spec| resolve_package_inner((resolver, boundary, fs), library, spec, subpath));
+    let bare = library
+        .package_json
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(|name| package_subpath_specifier(name, subpath));
+    let via_name =
+        bare.as_deref().and_then(|spec| resolve_package_inner(loader, library, spec, subpath));
     via_name.or_else(|| {
-        let dir = abs_dir(library.root, fs)?;
-        bounded_resolved(resolver.resolve(&dir, subpath), boundary, fs)
+        let dir = abs_dir(loader, library.root)?;
+        bounded_resolved(loader, loader.resolver.resolve(&dir, subpath))
     })
 }
 
 fn resolve_package_inner<F: PackageFs>(
-    (resolver, boundary, fs): (&DtsResolver, &Boundary, &F),
+    loader: &Loader<'_, '_, F>,
     library: &Library<'_>,
     specifier: &str,
     subpath: &str,
 ) -> Option<PathBuf> {
-    let dir = abs_dir(library.root, fs)?;
+    let dir = abs_dir(loader, library.root)?;
     let has_exports = library.package_json.get("exports").is_some();
     if has_exports
         && let Some(pkg_name) = library.package_json.get("name").and_then(serde_json::Value::as_str)
-        && let Some(path) = resolve_with_package_name(
-            (resolver, boundary, fs),
-            &dir,
-            pkg_name,
-            (specifier, subpath),
+        && let Some(path) = bounded_resolved(
+            loader,
+            loader.resolver.resolve(&dir, &mapped_package_specifier(pkg_name, specifier, subpath)),
         )
     {
         return Some(path);
@@ -609,24 +598,28 @@ fn resolve_package_inner<F: PackageFs>(
     if has_exports && subpath != "." {
         return None;
     }
-    bounded_resolved(resolver.resolve(&dir, subpath), boundary, fs)
+    bounded_resolved(loader, loader.resolver.resolve(&dir, subpath))
 }
 
-fn resolve_with_package_name<F: PackageFs>(
-    (resolver, boundary, fs): (&DtsResolver, &Boundary, &F),
-    dir: &Path,
-    pkg_name: &str,
-    (specifier, subpath): (&str, &str),
-) -> Option<PathBuf> {
-    let (spec_name, _) = split_bare(specifier);
-    let mapped_spec = if spec_name == pkg_name {
-        specifier.to_owned()
-    } else if subpath == "." {
+fn is_relative_specifier(specifier: &str) -> bool {
+    [".", ".."].contains(&specifier) || specifier.starts_with("./") || specifier.starts_with("../")
+}
+
+fn package_subpath_specifier(pkg_name: &str, subpath: &str) -> String {
+    if subpath == "." {
         pkg_name.to_owned()
     } else {
         format!("{pkg_name}{}", subpath.trim_start_matches('.'))
-    };
-    bounded_resolved(resolver.resolve(dir, &mapped_spec), boundary, fs)
+    }
+}
+
+fn mapped_package_specifier(pkg_name: &str, specifier: &str, subpath: &str) -> String {
+    let (spec_name, _) = split_bare(specifier);
+    if spec_name == pkg_name {
+        specifier.to_owned()
+    } else {
+        package_subpath_specifier(pkg_name, subpath)
+    }
 }
 
 fn best_absent_candidate(from: &Path, specifier: &str) -> Option<PathBuf> {
@@ -692,12 +685,14 @@ impl DeclarationSources<'_> {
         let dir = self.cache.map(|cache| cache.package(&pin.integrity).path().to_path_buf());
         #[cfg(not(feature = "packages"))]
         let dir: Option<PathBuf> = None;
-        let cached_dir = dir.clone().filter(|dir| fs.is_file(&dir.join("package.json")));
-        Some(cached_dir.ok_or_else(|| UncachedPackage {
-            name: name.to_owned(),
-            version: pin.version.to_string(),
-            dir,
-        }))
+        match dir {
+            Some(path) if fs.is_file(&path.join("package.json")) => Some(Ok(path)),
+            other => Some(Err(UncachedPackage {
+                name: name.to_owned(),
+                version: pin.version.to_string(),
+                dir: other,
+            })),
+        }
     }
 }
 
@@ -738,17 +733,6 @@ fn split_bare(specifier: &str) -> (&str, String) {
             (name, format!(".{rest}"))
         })
         .unwrap_or_else(|| (specifier, ".".to_owned()))
-}
-
-fn package_entry_file<F: PackageFs>(
-    library: Option<&Library<'_>>,
-    boundary: &Boundary,
-    resolver: &DtsResolver,
-    fs: &F,
-) -> Option<PathBuf> {
-    let lib = library?;
-    resolve_package_subpath((resolver, boundary, fs), lib, ".")
-        .filter(|candidate| fs.real_file(boundary, candidate).is_some())
 }
 
 /// Where the packages of the library's tree come from: the [`Cache`] and
@@ -938,7 +922,9 @@ mod tests {
             #[cfg(feature = "packages")]
             cache: None,
         };
-        match resolve(Path::new(from), specifier, &scope, (&resolver, &boundary, &mut fs)) {
+        let mut loader =
+            Loader { scope: &scope, boundary: &boundary, resolver: &resolver, fs: &mut fs };
+        match resolve(&mut loader, Path::new(from), specifier) {
             Resolution::Found(path) => Some(path),
             Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
         }
@@ -1146,43 +1132,34 @@ mod tests {
     }
 
     #[test]
-    fn tsdown_dist_root_entries_and_hashed_chunk_reexports_resolve_without_dist_dist() {
+    fn chunked_package_dist_root_entries_and_hashed_chunk_reexports_resolve_without_dist_dist() {
         let mut fs = VirtualPackageFs::new([
             (
                 "/pkg/package.json",
-                r#"{
-                    "name": "@acme/wc",
-                    "customElements": "./dist/custom-elements.json",
-                    "exports": {
-                        "./components/button": "./dist/components/button.js",
-                        "./components/button/define": "./dist/components/button/define.js",
-                        "./components/badge": {
-                            "types": "./dist/types/badge.d.ts",
-                            "import": "./dist/components/badge.js"
-                        }
-                    }
-                }"#,
+                include_str!("../../../../tests/fixtures/chunked-package/package.json"),
             ),
             (
                 "/pkg/dist/components/button/define.d.ts",
-                "import { t as TuiButton } from \"../../button.component-BO0WCQeq.js\";\n\
-                 declare global { interface HTMLElementTagNameMap { 'tui-button': TuiButton; } }\n",
+                include_str!(
+                    "../../../../tests/fixtures/chunked-package/dist/components/button/define.d.ts"
+                ),
             ),
             (
                 "/pkg/dist/components/button.d.ts",
-                "import { a as ButtonType, i as ButtonSize, n as ButtonAppearance, r as ButtonColor, t as TuiButton } from \"../button.component-BO0WCQeq.js\";\n\
-                 export { type ButtonAppearance, type ButtonColor, type ButtonSize, type ButtonType, TuiButton };\n",
+                include_str!(
+                    "../../../../tests/fixtures/chunked-package/dist/components/button.d.ts"
+                ),
             ),
             (
-                "/pkg/dist/button.component-BO0WCQeq.d.ts",
-                "type ButtonColor = 'brand' | 'dark';\n\
-                 type ButtonAppearance = 'default' | 'outlined';\n\
-                 type ButtonSize = 'l' | 'm';\n\
-                 type ButtonType = 'button' | 'submit';\n\
-                 declare class TuiButton {}\n\
-                 export { ButtonType as a, ButtonSize as i, ButtonAppearance as n, ButtonColor as r, TuiButton as t };\n",
+                "/pkg/dist/button-chunk-1a2b3c.d.ts",
+                include_str!(
+                    "../../../../tests/fixtures/chunked-package/dist/button-chunk-1a2b3c.d.ts"
+                ),
             ),
-            ("/pkg/dist/types/badge.d.ts", "export type BadgeTone = 'neutral' | 'accent';\n"),
+            (
+                "/pkg/dist/types/badge.d.ts",
+                include_str!("../../../../tests/fixtures/chunked-package/dist/types/badge.d.ts"),
+            ),
         ]);
         let pkg_json = fs.package_json(Path::new("/pkg")).unwrap();
         let scope = DeclarationSources {
@@ -1214,8 +1191,8 @@ mod tests {
         assert_eq!(define_entry, Path::new("/pkg/dist/components/button/define.d.ts"));
         assert_eq!(badge_entry, Path::new("/pkg/dist/types/badge.d.ts"));
         assert_eq!(
-            decls.declaration_file(&define_entry, "TuiButton").as_deref(),
-            Some(Path::new("/pkg/dist/button.component-BO0WCQeq.d.ts"))
+            decls.declaration_file(&define_entry, "AcmeButton").as_deref(),
+            Some(Path::new("/pkg/dist/button-chunk-1a2b3c.d.ts"))
         );
         assert!(lookup_in_entry(&decls, &button_entry, "ButtonColor").is_some());
         assert!(lookup_in_entry(&decls, &button_entry, "ButtonAppearance").is_some());

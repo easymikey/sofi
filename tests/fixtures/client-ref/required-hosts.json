@@ -1,0 +1,25 @@
+{
+  "modules": [
+    {
+      "path": "widget.js",
+      "declarations": [
+        {
+          "customElement": true,
+          "name": "Widget",
+          "tagName": "x-widget",
+          "members": [
+            { "kind": "field", "name": "host", "type": { "text": "HTMLElement" } },
+            { "kind": "field", "name": "raw", "type": { "text": "unknown" } },
+            { "kind": "field", "name": "anything", "type": { "text": "any" } },
+            { "kind": "field", "name": "mixed", "type": { "text": "HTMLElement | unknown" } },
+            { "kind": "field", "name": "unresolved", "type": { "text": "HTMLElement | Missing" } },
+            { "kind": "field", "name": "choice", "type": { "text": "HTMLElement | string" } },
+            { "kind": "field", "name": "closed", "type": { "text": "Choice<Local>" } },
+            { "kind": "field", "name": "open", "type": { "text": "Choice<any>" } },
+            { "kind": "field", "name": "nested", "type": { "text": "Choice<Choice<boolean>>" } }
+          ]
+        }
+      ]
+    }
+  ]
+}

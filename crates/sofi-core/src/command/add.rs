@@ -495,16 +495,16 @@ impl AddInputs<PathLibraries> {
             target(spec, registry, files.first(), &doc)?;
         // The entry that is added is replaced whatever is wrong with it.
         let key = entry.key();
-        let remaining_doc = doc
+        let removed = doc
             .names()
             .iter()
             .any(|name| name == key.as_str())
             .then(|| doc.clone().without_dependency(key.as_str()))
             .transpose()
-            .map_err(config_file_error)?
-            .unwrap_or_else(|| doc.clone());
-        let libraries = PathLibraries::from_config(&remaining_doc)?;
-        let remaining = config_of(&path, &remaining_doc, registries)?;
+            .map_err(config_file_error)?;
+        let remaining_doc = removed.as_ref().unwrap_or(&doc);
+        let libraries = PathLibraries::from_config(remaining_doc)?;
+        let remaining = config_of(&path, remaining_doc, registries)?;
         let retained = match &entry {
             NewDependency::Registry { .. } => doc.registry_of(&key).map_err(config_file_error)?,
             NewDependency::Path { .. } => None,

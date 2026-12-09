@@ -1,0 +1,31 @@
+{
+  "modules": [
+    {
+      "path": "widget.js",
+      "declarations": [
+        {
+          "customElement": true,
+          "name": "Widget",
+          "tagName": "x-widget",
+          "members": [
+            {
+              "kind": "field",
+              "name": "label",
+              "type": { "text": "Missing | null" },
+              "expandedType": { "text": "string" }
+            },
+            { "kind": "field", "name": "node", "type": { "text": "Maybe<Element>" } },
+            { "kind": "field", "name": "raw", "type": { "text": "PartialAlias" } },
+            { "kind": "field", "name": "count", "type": { "text": "number | Empty" } },
+            {
+              "kind": "field",
+              "name": "both",
+              "type": { "text": "PartialAlias" },
+              "parsedType": { "text": "number | undefined" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

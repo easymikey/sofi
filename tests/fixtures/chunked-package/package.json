@@ -1,0 +1,17 @@
+{
+  "name": "@acme/wc",
+  "version": "1.0.0",
+  "customElements": "./dist/custom-elements.json",
+  "exports": {
+    "./components/button": "./dist/components/button.js",
+    "./components/button/define": "./dist/components/button/define.js",
+    "./components/checkbox": "./dist/components/checkbox.js",
+    "./components/checkbox/define": "./dist/components/checkbox/define.js",
+    "./components/select": "./dist/components/select.js",
+    "./components/select/define": "./dist/components/select/define.js",
+    "./components/badge": {
+      "types": "./dist/types/badge.d.ts",
+      "import": "./dist/components/badge.js"
+    }
+  }
+}

@@ -662,10 +662,12 @@ impl LibraryEntry<LibraryDependencies> {
             Some(layout_problem) => Err(layout_problem),
             None => Ok(manifest),
         };
+        let make_entry =
+            |problem| Entry { path: project.path.clone(), name: name.clone(), problem };
         let manifest = state
             .and_then(|dependencies| dependencies.checked(cache_entries))
             .and_then(placed)
-            .map_err(|problem| entry_error(&project.path, &name, problem))?;
+            .map_err(|problem| NonEmptyVec::from(make_entry(problem)))?;
         Ok(GenerationJob {
             name,
             dir: manifest.library,
@@ -688,10 +690,6 @@ impl LibraryEntry<LibraryDependencies> {
             pins: project.pins.clone(),
         })
     }
-}
-
-fn entry_error(path: &Path, name: &str, problem: Problem) -> NonEmptyVec<Entry> {
-    NonEmptyVec::from(Entry { path: path.to_path_buf(), name: name.to_owned(), problem })
 }
 
 #[cfg(test)]

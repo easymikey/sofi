@@ -617,69 +617,26 @@ mod tests {
         );
     }
 
-    const TOCHKA_TOKENS_DTS: &str = r#"
-        type Primitive = string | boolean | number | null | undefined;
-        type CssVariable = `var(--${string})`;
-        type MapLeafNodes<Obj, LeafType> = {
-            [Prop in keyof Obj]: Obj[Prop] extends Primitive
-                ? LeafType
-                : Obj[Prop] extends Record<string | number, any>
-                    ? MapLeafNodes<Obj[Prop], LeafType>
-                    : never;
-        };
-        declare const themeContract: {
-            primitive: {
-                brand: { 100: null; 200: null };
-                neutral: { 50: null };
-            };
-            marketing: { hero: null };
-            border: { subtle: null };
-        };
-        type ThemeTokens<Value = CssVariable> = MapLeafNodes<typeof themeContract, Value>;
-        type Leaves<T> = T extends object
-            ? {
-                [K in keyof T]: `${Exclude<K, symbol>}${Leaves<T[K]> extends never ? "" : `.${Leaves<T[K]>}`}`;
-            }[keyof T]
-            : never;
-        type Paths<T> = T extends object
-            ? { [K in keyof T]: `${Exclude<K, symbol>}${"" | `.${Paths<T[K]>}`}` }[keyof T]
-            : never;
-        type DeepPickPath<T, P extends string> = P extends `${infer Head}.${infer Tail}`
-            ? Head extends keyof T
-                ? { [K in Head]: DeepPickPath<T[K], Tail> }
-                : never
-            : P extends keyof T
-                ? { [K in P]: T[K] }
-                : never;
-        type DeepPickMapped<T, K> = {
-            [P in keyof T as P extends K ? P : K extends `${Exclude<P, symbol>}.${string}` ? P : never]:
-                P extends K
-                    ? T[P]
-                    : DeepPickMapped<T[P], K extends `${Exclude<P, symbol>}.${infer Rest}` ? Rest : never>
-        };
-        type Colors = Leaves<ThemeTokens>;
-        type PickColorsPath<T extends Paths<ThemeTokens>> = Leaves<DeepPickPath<ThemeTokens, T>>;
-        type PickColorsMapped<T extends Paths<ThemeTokens>> = Leaves<DeepPickMapped<ThemeTokens, T>>;
-        type TopPaths = Paths<ThemeTokens>;
-    "#;
+    const DESIGN_TOKENS_DTS: &str =
+        include_str!("../../../../tests/fixtures/dts/design-tokens.d.ts");
 
     #[test]
-    fn lowers_tochka_token_leaves_and_top_paths() {
+    fn lowers_design_token_leaves_and_top_paths() {
         assert_eq!(
-            parse_dts("tokens.d.ts", TOCHKA_TOKENS_DTS, "Colors"),
+            parse_dts("tokens.d.ts", DESIGN_TOKENS_DTS, "Colors"),
             alias_ty(
                 "Colors",
                 vec![
                     str_lit("primitive.brand.100"),
                     str_lit("primitive.brand.200"),
                     str_lit("primitive.neutral.50"),
-                    str_lit("marketing.hero"),
+                    str_lit("surface.primary"),
                     str_lit("border.subtle"),
                 ],
             ),
         );
         assert_eq!(
-            parse_dts("tokens.d.ts", TOCHKA_TOKENS_DTS, "TopPaths"),
+            parse_dts("tokens.d.ts", DESIGN_TOKENS_DTS, "TopPaths"),
             alias_ty(
                 "TopPaths",
                 vec![
@@ -689,8 +646,8 @@ mod tests {
                     str_lit("primitive.brand.200"),
                     str_lit("primitive.neutral"),
                     str_lit("primitive.neutral.50"),
-                    str_lit("marketing"),
-                    str_lit("marketing.hero"),
+                    str_lit("surface"),
+                    str_lit("surface.primary"),
                     str_lit("border"),
                     str_lit("border.subtle"),
                 ],
@@ -699,47 +656,47 @@ mod tests {
     }
 
     #[test]
-    fn lowers_tochka_deep_pick_variants() {
+    fn lowers_design_token_deep_pick_variants() {
         assert_eq!(
             parse_dts(
                 "tokens.d.ts",
-                TOCHKA_TOKENS_DTS,
-                "PickColorsPath<'primitive.brand' | 'marketing'>"
+                DESIGN_TOKENS_DTS,
+                "PickTokensPath<'primitive.brand' | 'surface'>"
             ),
             alias_ty(
-                "PickColorsPathPrimitiveBrandMarketing",
+                "PickTokensPathPrimitiveBrandSurface",
                 vec![
                     str_lit("primitive.brand.100"),
                     str_lit("primitive.brand.200"),
-                    str_lit("marketing.hero")
+                    str_lit("surface.primary")
                 ],
             ),
         );
         assert_eq!(
             parse_dts(
                 "tokens.d.ts",
-                TOCHKA_TOKENS_DTS,
-                "PickColorsMapped<'primitive' | 'marketing'>"
+                DESIGN_TOKENS_DTS,
+                "PickTokensMapped<'primitive' | 'surface'>"
             ),
             alias_ty(
-                "PickColorsMappedPrimitiveMarketing",
+                "PickTokensMappedPrimitiveSurface",
                 vec![
                     str_lit("primitive.brand.100"),
                     str_lit("primitive.brand.200"),
                     str_lit("primitive.neutral.50"),
-                    str_lit("marketing.hero"),
+                    str_lit("surface.primary"),
                 ],
             ),
         );
         assert_eq!(
             parse_dts(
                 "tokens.d.ts",
-                TOCHKA_TOKENS_DTS,
-                "PickColorsMapped<'primitive.neutral' | 'marketing'>"
+                DESIGN_TOKENS_DTS,
+                "PickTokensMapped<'primitive.neutral' | 'surface'>"
             ),
             alias_ty(
-                "PickColorsMappedPrimitiveNeutralMarketing",
-                vec![str_lit("primitive.neutral.50"), str_lit("marketing.hero")],
+                "PickTokensMappedPrimitiveNeutralSurface",
+                vec![str_lit("primitive.neutral.50"), str_lit("surface.primary")],
             ),
         );
     }

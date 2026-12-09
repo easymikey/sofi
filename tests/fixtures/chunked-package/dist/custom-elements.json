@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/button.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "AcmeButton",
+          "customElement": true,
+          "attributes": [
+            { "name": "color", "type": { "text": "ButtonColor" } },
+            { "name": "appearance", "type": { "text": "ButtonAppearance" } },
+            { "name": "size", "type": { "text": "ButtonSize" } },
+            { "name": "type", "type": { "text": "ButtonType" } }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/button/define.js",
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "acme-button",
+          "declaration": { "name": "AcmeButton", "module": "dist/components/button.js" }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/checkbox.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "AcmeCheckbox",
+          "customElement": true,
+          "attributes": [{ "name": "shape", "type": { "text": "CheckboxShape" } }]
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/checkbox/define.js",
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "acme-checkbox",
+          "declaration": {
+            "name": "AcmeCheckbox",
+            "module": "dist/components/checkbox.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/select.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "AcmeSelect",
+          "customElement": true,
+          "attributes": [{ "name": "color", "type": { "text": "InputColor" } }]
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/select/define.js",
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "acme-select",
+          "declaration": {
+            "name": "AcmeSelect",
+            "module": "dist/components/select.js"
+          }
+        }
+      ]
+    }
+  ]
+}

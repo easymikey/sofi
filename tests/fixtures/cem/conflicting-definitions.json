@@ -1,0 +1,46 @@
+{
+  "modules": [
+    {
+      "path": "classes.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "First",
+          "customElement": true,
+          "attributes": [{ "name": "first", "type": { "text": "boolean" } }]
+        },
+        {
+          "kind": "class",
+          "name": "Second",
+          "customElement": true,
+          "attributes": [{ "name": "second", "type": { "text": "boolean" } }]
+        }
+      ]
+    },
+    {
+      "path": "first.js",
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "x-shared",
+          "declaration": { "name": "First", "module": "classes.js" }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "Plain",
+          "declaration": { "name": "First", "module": "classes.js" }
+        }
+      ]
+    },
+    {
+      "path": "second.js",
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "x-shared",
+          "declaration": { "name": "Second", "module": "classes.js" }
+        }
+      ]
+    }
+  ]
+}

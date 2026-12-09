@@ -1,0 +1,76 @@
+{
+  "modules": [
+    {
+      "path": "other.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Local",
+          "customElement": true,
+          "attributes": [{ "name": "decoy" }]
+        },
+        {
+          "kind": "class",
+          "name": "Remote",
+          "customElement": true
+        }
+      ]
+    },
+    {
+      "path": "local.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Local",
+          "customElement": true,
+          "attributes": [{ "name": "local", "type": { "text": "boolean" } }]
+        },
+        {
+          "kind": "class",
+          "name": "Ordinary"
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "x-local",
+          "declaration": { "name": "Local" }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "x-global",
+          "declaration": { "name": "Remote" }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "x-package",
+          "declaration": { "name": "Local", "module": "local.js", "package": "foreign" }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "x-missing-module",
+          "declaration": { "name": "Local", "module": "absent.js" }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "x-missing-class",
+          "declaration": { "name": "Absent", "module": "local.js" }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "x-missing-reference"
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "x-not-custom",
+          "declaration": { "name": "Ordinary" }
+        },
+        {
+          "kind": "js",
+          "name": "x-js",
+          "declaration": { "name": "Local", "module": "local.js" }
+        }
+      ]
+    }
+  ]
+}
