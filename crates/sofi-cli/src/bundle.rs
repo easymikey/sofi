@@ -211,7 +211,7 @@ fn insert_package_file(
     mut per_pkg: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     (pkg_root, rel): (PathBuf, PathBuf),
 ) -> BTreeMap<PathBuf, BTreeSet<PathBuf>> {
-    per_pkg.entry(pkg_root).or_default().extend([rel, PathBuf::from("package.json")]);
+    per_pkg.entry(pkg_root).or_default().insert(rel);
     per_pkg
 }
 

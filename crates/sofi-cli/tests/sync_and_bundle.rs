@@ -168,6 +168,8 @@ mod tests {
         assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/shared.js").is_file());
         assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/theme.css").is_file());
         assert!(dir.join("public/vendor/lit@3.3.1/index.js").is_file());
+        assert!(!dir.join("public/vendor/@acme/kit@1.0.0/package.json").exists());
+        assert!(!dir.join("public/vendor/lit@3.3.1/package.json").exists());
         assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").exists());
         assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused_dep.js").exists());
 

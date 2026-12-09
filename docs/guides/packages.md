@@ -16,6 +16,8 @@ sofi gen
 sofi vendor static/vendor
 ```
 
+In unbundled mode, `sofi sync --used` and `sofi vendor --used` copy reachable modules and configured assets. They read `package.json` from each source package to resolve imports but do not copy it by default. If a component fetches its own `package.json` at runtime, list `"package.json"` in its `assets`.
+
 Skip `sofi vendor` if your app already loads and registers the components through its JavaScript build.
 
 ## Local library folders
