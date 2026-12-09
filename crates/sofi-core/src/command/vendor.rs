@@ -25,6 +25,9 @@ use crate::{
     report::{FileChanges, Report},
 };
 
+/// Permissions of every file copied by `--used` or `--bundle` vendoring.
+pub const VENDORED_FILE_MODE: u32 = 0o644;
+
 /// Source of a file written during `--used` or `--bundle` vendoring.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum VendorWriteSource {
@@ -429,7 +432,7 @@ pub(crate) fn outcome_report(
             VendorWriteSource::Copy(from) => effects.with_copy(
                 CopyPair { from, to: write.destination },
                 guard_root.clone(),
-                Some(0o644),
+                Some(VENDORED_FILE_MODE),
             ),
             VendorWriteSource::Bytes(bytes) => {
                 effects.with_generated_write(write.destination, bytes, guard_root.clone())

@@ -10,8 +10,8 @@ use sofi::{Cache, PackageName, used::UsedMentions};
 use sofi_core::{
     config::{Dependency, Source},
     exchange::{
-        CodegenRequest, CustomDataOutputs, GenerationJob, VendorOutcome, VendorRequest,
-        VendorWrite, VendorWriteSource,
+        CodegenRequest, CustomDataOutputs, GenerationJob, VENDORED_FILE_MODE, VendorOutcome,
+        VendorRequest, VendorWrite, VendorWriteSource,
     },
     file::{CopyPair, CopyStatus},
     package_json::{PackageJson, shipped_browser_plan},
@@ -485,7 +485,7 @@ fn copy_write(pair: &CopyPair) -> VendorWrite {
 fn changed_copy_pairs(pairs: &[CopyPair]) -> Result<Vec<&CopyPair>, Vec<String>> {
     pairs
         .iter()
-        .filter_map(|pair| match shell::check_copy(pair) {
+        .filter_map(|pair| match shell::check_copy_as(pair, |_| VENDORED_FILE_MODE) {
             Ok(CopyStatus::Unchanged) => None,
             Ok(CopyStatus::Copy { .. }) => Some(Ok(pair)),
             Err(err) => Some(Err(vec![err.to_string()])),

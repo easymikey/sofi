@@ -117,6 +117,26 @@ mod tests {
         assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").is_file());
     }
 
+    #[cfg(unix)]
+    fn sync_used(dir: &Path, cache: &Path, extra: &[&str]) -> Output {
+        let args = [&["sync", "--used"], extra, &["--cache", cache.to_str().unwrap()]].concat();
+        sofi_in(dir, &args).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn assert_executable_source_vendors_as_0644(dir: &Path, kit: &Path, cache: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let source = kit.join("dist/button.js");
+        std::fs::set_permissions(source, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sync_out = sync_used(dir, cache, &[]);
+        assert!(sync_out.status.success(), "{}", stderr(&sync_out));
+        let vendored = dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js");
+        let mode = std::fs::metadata(vendored).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let check_out = sync_used(dir, cache, &["--check"]);
+        assert!(check_out.status.success(), "{}", stderr(&check_out));
+    }
+
     #[test]
     fn used_prunes_unused_components_and_js_and_handles_zero_matches() {
         let tmp = tempfile::tempdir().unwrap();
@@ -172,6 +192,10 @@ mod tests {
         assert!(!dir.join("public/vendor/lit@3.3.1/package.json").exists());
         assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").exists());
         assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused_dep.js").exists());
+
+        // A source file with the execute bit is vendored as 0644, and `--check` agrees.
+        #[cfg(unix)]
+        assert_executable_source_vendors_as_0644(dir, &kit, &cache);
 
         // Zero used components emits a valid empty Rust module without NothingSelected.
         std::fs::write(dir.join("src/main.rs"), "fn empty() {}\n").unwrap();

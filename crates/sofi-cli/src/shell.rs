@@ -523,7 +523,16 @@ pub(crate) fn read_file(path: &Path) -> Result<File, FileError> {
 }
 
 /// Compares `pair.from` against `pair.to` without loading file bytes into memory.
+/// A copy keeps the source's permissions, minus group and other write bits.
 pub(crate) fn check_copy(pair: &CopyPair) -> Result<CopyStatus, FileError> {
+    check_copy_as(pair, |mode| mode & 0o755)
+}
+
+/// Like [`check_copy`], for a copy that gets `written_mode(source mode)`.
+pub(crate) fn check_copy_as(
+    pair: &CopyPair,
+    written_mode: fn(u32) -> u32,
+) -> Result<CopyStatus, FileError> {
     let (from_file, from_meta) = open_regular(&pair.from)?;
     let source_mode = mode_of_meta(&from_meta);
     let dest = match open_regular(&pair.to) {
@@ -532,7 +541,7 @@ pub(crate) fn check_copy(pair: &CopyPair) -> Result<CopyStatus, FileError> {
         Err(err) => return Err(err),
     };
     let (to_file, to_meta) = dest;
-    let expected_mode = source_mode.map(|mode| mode & 0o755);
+    let expected_mode = source_mode.map(written_mode);
     let actual_mode = mode_of_meta(&to_meta);
     let same_meta = expected_mode.is_none_or(|mode| Some(mode) == actual_mode)
         && from_meta.len() == to_meta.len();

@@ -16,7 +16,7 @@ pub use crate::command::generate::{
     work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
 };
 pub use crate::command::vendor::{
-    VendorOutcome, VendorPlans, VendorRequest, VendorWrite, VendorWriteSource,
+    VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite, VendorWriteSource,
 };
 use crate::{
     advisory::AdvisoryRecord,
