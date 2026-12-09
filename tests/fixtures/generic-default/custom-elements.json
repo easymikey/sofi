@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{
+    "kind": "javascript-module",
+    "path": "fields.js",
+    "declarations": [
+      {
+        "kind": "class", "name": "Foo", "customElement": true, "tagName": "x-default",
+        "attributes": [{ "name": "input", "type": { "text": "Value" } }],
+        "members": [{ "kind": "field", "name": "current", "type": { "text": "Value" } }]
+      },
+      {
+        "kind": "class", "name": "Mixed", "customElement": true, "tagName": "x-mixed",
+        "attributes": [{ "name": "input", "type": { "text": "string | symbol" } }],
+        "members": [{ "kind": "field", "name": "current", "type": { "text": "string | symbol" } }]
+      }
+    ]
+  }]
+}

@@ -842,15 +842,8 @@ fn resolved_import_map<'a>(
 }
 
 fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {
-    match ty {
-        model::JsPropertyType::Unmodelled { text, .. } => (!text.is_empty()
-            && !matches!(text.as_str(), "unknown" | "any"))
-        .then_some(text.as_str()),
-        model::JsPropertyType::Modelled(_)
-        | model::JsPropertyType::JsOnly { .. }
-        | model::JsPropertyType::OnlyNullish { .. }
-        | model::JsPropertyType::Untyped => None,
-    }
+    let model::JsPropertyType::Unmodelled { text, .. } = ty else { return None };
+    Some(text)
 }
 
 /// [`Diagnostic::Unresolved`] for each attribute and each writable property
@@ -858,15 +851,17 @@ fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {
 /// markup cannot set them. So are all properties when `interop` is
 /// [`Interop::ServerOnly`]: the backend does not read them.
 fn unresolved(element: &model::Element, interop: Interop) -> impl Iterator<Item = Diagnostic> {
-    let diagnostic = |member, name: &str, ty: &str| Diagnostic::Unresolved {
-        tag: element.tag.clone(),
-        member,
-        name: name.to_owned(),
-        ty: ty.to_owned(),
+    let diagnostic = |member, name: &str, ty: &str| {
+        // The evaluator substitutes class defaults in the non-nullish type text.
+        (!matches!(ty, "" | "unknown" | "any")).then(|| Diagnostic::Unresolved {
+            tag: element.tag.clone(),
+            member,
+            name: name.to_owned(),
+            ty: ty.to_owned(),
+        })
     };
     let attributes = element.attributes.iter().filter_map(move |attribute| {
-        let ty = attribute.ty.kind.unmodelled()?;
-        Some(diagnostic(Member::Attribute, &attribute.name, ty))
+        diagnostic(Member::Attribute, &attribute.name, attribute.ty.kind.unmodelled()?)
     });
     let properties = element
         .properties
@@ -874,8 +869,7 @@ fn unresolved(element: &model::Element, interop: Interop) -> impl Iterator<Item 
         .filter(|property| property.access == model::Access::ReadWrite)
         .filter(move |_| interop == Interop::ClientReaders)
         .filter_map(move |property| {
-            let ty = unmodelled_property_type(&property.ty)?;
-            Some(diagnostic(Member::Property, &property.name, ty))
+            diagnostic(Member::Property, &property.name, unmodelled_property_type(&property.ty)?)
         });
     attributes.chain(properties)
 }

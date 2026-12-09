@@ -72,6 +72,28 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "leptos")]
+    #[rstest]
+    #[case::unknown_default("x-default", vec![])]
+    #[case::unsupported_union("x-mixed", vec![(Member::Attribute, "input"), (Member::Property, "current")])]
+    fn generic_default_diagnostics(#[case] tag: &str, #[case] warnings: Vec<(Member, &str)>) {
+        let generated =
+            sofi::leptos::Elements::new("fixtures/generic-default/custom-elements.json")
+                .only([tag.parse().unwrap()])
+                .generate()
+                .unwrap();
+        let expected = warnings.into_iter().map(|(member, name)| Diagnostic::Unresolved {
+            tag: tag.parse().unwrap(),
+            member,
+            name: name.to_owned(),
+            ty: "string | symbol".to_owned(),
+        });
+        assert_eq!(
+            generated.diagnostics().cloned().collect::<Vec<_>>(),
+            expected.collect::<Vec<_>>()
+        );
+    }
+
     fn mystery() -> Diagnostic {
         Diagnostic::Unresolved {
             tag: "x-a".parse().unwrap(),
