@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "path": "dist/button.js",
+      "declarations": [
+        {
+          "name": "XButton",
+          "customElement": true,
+          "tagName": "x-button",
+          "dependencies": ["x-spinner"]
+        }
+      ]
+    },
+    {
+      "path": "dist/spinner.js",
+      "declarations": [
+        {
+          "name": "XSpinner",
+          "customElement": true,
+          "tagName": "x-spinner"
+        }
+      ]
+    },
+    {
+      "path": "dist/card.js",
+      "declarations": [
+        {
+          "name": "XCard",
+          "customElement": true,
+          "tagName": "x-card"
+        }
+      ]
+    },
+    {
+      "path": "dist/unused.js",
+      "declarations": [
+        {
+          "name": "XUnused",
+          "customElement": true,
+          "tagName": "x-unused"
+        }
+      ]
+    }
+  ]
+}

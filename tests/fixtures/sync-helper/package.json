@@ -1,0 +1,8 @@
+{
+  "name": "@acme/helper",
+  "version": "1.0.0",
+  "customElements": "dist/cem.json",
+  "exports": {
+    "./dist/*.js": "./dist/*.js"
+  }
+}

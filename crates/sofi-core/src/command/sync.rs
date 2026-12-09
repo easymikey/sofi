@@ -78,13 +78,8 @@ fn plan_sync(args: Sync, project: Project<'_>) -> Plan<'_, Report> {
     let fetched =
         fetch::config_packages(project, fetch_args).read().map(FetchList::from_config).fetch();
     let gen_flags = flags.as_generate();
-    let gen_plan = generation_jobs_at(fetched.map(move |done| drop_and_return(done, gen_flags)));
+    let gen_plan = generation_jobs_at(fetched.map(move |_| gen_flags));
     finish_sync_plan(gen_plan, flags)
-}
-
-fn drop_and_return<T, U>(ignored: T, value: U) -> U {
-    drop(ignored);
-    value
 }
 
 #[derive(Debug, Clone)]
@@ -130,15 +125,12 @@ struct PendingSyncPins {
 
 impl CacheKeys for PendingSyncPins {
     fn cache_keys(&self) -> Vec<Integrity> {
-        sync_cache_keys(&self.planned)
+        self.planned
+            .vendor
+            .iter()
+            .flat_map(|_| self.planned.pins.iter().map(|pin| pin.1.integrity.clone()))
+            .collect()
     }
-}
-
-fn sync_cache_keys(planned: &PlannedJobs) -> Vec<Integrity> {
-    if planned.vendor.is_none() {
-        return Vec::new();
-    }
-    planned.pins.iter().map(|pin| pin.1.integrity.clone()).collect()
 }
 
 struct SyncVendorStep {
@@ -180,8 +172,10 @@ fn finish_sync_plan<S: stage::Settled + stage::BeforeGenerator + stage::Stage<Se
 
 fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep, Error> {
     let (PendingSyncPins { planned, flags }, found) = cached.into_parts();
-    let Some(vendor) = planned.vendor.clone() else {
-        return no_vendor_sync_step(planned, flags);
+    let Some(vendor) = &planned.vendor else {
+        return (!flags.bundle)
+            .then_some(SyncVendorStep { planned, flags, vendor_request: None })
+            .ok_or(Error::MissingVendor);
     };
     let packages = vendor::collect_cached_packages(&planned.pins, found)?;
     let dir = planned.config_dir.join(&vendor.dir);
@@ -207,13 +201,6 @@ fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep
         bundles: planned.bundles.clone(),
     };
     Ok(SyncVendorStep { planned, flags, vendor_request: Some(vendor_request) })
-}
-
-fn no_vendor_sync_step(planned: PlannedJobs, flags: SyncFlags) -> Result<SyncVendorStep, Error> {
-    if flags.bundle {
-        return Err(Error::MissingVendor);
-    }
-    Ok(SyncVendorStep { planned, flags, vendor_request: None })
 }
 
 fn prepare_generate_step(vendored: Vendored<SyncVendorStep>) -> SyncGenerateStep {

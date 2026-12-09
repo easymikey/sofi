@@ -11,94 +11,37 @@ fn sofi_in(dir: &Path, args: &[&str]) -> TestResult<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).current_dir(dir).output()?)
 }
 
-fn write_test_kit(root: &Path, tag_suffix: &str, with_lit_dep: bool) -> TestResult {
-    let dist = root.join("dist");
-    std::fs::create_dir_all(&dist)?;
-    let deps = if with_lit_dep { r#"{"lit":"3.3.1"}"# } else { "{}" };
-    std::fs::write(
-        root.join("package.json"),
-        format!(
-            r#"{{
-                "name": "@acme/kit",
-                "version": "1.0.0",
-                "customElements": "dist/custom-elements.json",
-                "exports": {{ "./dist/*.js": "./dist/*.js" }},
-                "dependencies": {deps}
-            }}"#
-        ),
-    )?;
-    std::fs::write(
-        dist.join("custom-elements.json"),
-        r#"{
-            "schemaVersion": "1.0.0",
-            "modules": [
-                {
-                    "path": "dist/button.js",
-                    "declarations": [{
-                        "name": "XButton",
-                        "customElement": true,
-                        "tagName": "x-button",
-                        "dependencies": ["x-spinner"]
-                    }]
-                },
-                {
-                    "path": "dist/spinner.js",
-                    "declarations": [{
-                        "name": "XSpinner",
-                        "customElement": true,
-                        "tagName": "x-spinner"
-                    }]
-                },
-                {
-                    "path": "dist/card.js",
-                    "declarations": [{
-                        "name": "XCard",
-                        "customElement": true,
-                        "tagName": "x-card"
-                    }]
-                },
-                {
-                    "path": "dist/unused.js",
-                    "declarations": [{
-                        "name": "XUnused",
-                        "customElement": true,
-                        "tagName": "x-unused"
-                    }]
-                }
-            ]
-        }"#,
-    )?;
-    std::fs::write(dist.join("button.js"), button_js(tag_suffix, with_lit_dep))?;
-    std::fs::write(
-        dist.join("spinner.js"),
-        "import './shared.js';\nexport class XSpinner {}\ncustomElements.define('x-spinner', XSpinner);\n",
-    )?;
-    std::fs::write(
-        dist.join("card.js"),
-        "export class XCard {}\ncustomElements.define('x-card', XCard);\n",
-    )?;
-    std::fs::write(dist.join("shared.js"), "export const SHARED_TOKEN = 'shared';\n")?;
-    std::fs::write(dist.join("unused.js"), "import './unused_dep.js';\nexport class XUnused {}\n")?;
-    std::fs::write(dist.join("unused_dep.js"), "export const NEVER_REACHED = 'nope';\n")?;
-    std::fs::write(dist.join("theme.css"), ":root { --x-color: red; }\n")?;
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
+    std::fs::create_dir_all(dst)?;
+    std::fs::read_dir(src)?.try_for_each(|entry| copy_entry(dst, &entry?))
+}
+
+fn copy_entry(dst: &Path, entry: &std::fs::DirEntry) -> TestResult {
+    let target = dst.join(entry.file_name());
+    if entry.file_type()?.is_dir() {
+        return copy_dir_all(&entry.path(), &target);
+    }
+    let _: u64 = std::fs::copy(entry.path(), &target)?;
     Ok(())
 }
 
-fn button_js(tag_suffix: &str, with_lit_dep: bool) -> String {
-    if with_lit_dep {
-        format!(
-            "import {{ html }} from 'lit';\n\
-             import './shared.js';\n\
-             export class XButton {{ render() {{ return html('x-button-{tag_suffix}'); }} }}\n\
-             customElements.define('x-button', XButton);\n"
-        )
-    } else {
-        format!(
-            "import './shared.js';\n\
-             export class XButton {{ render() {{ return 'x-button-{tag_suffix}'; }} }}\n\
-             customElements.define('x-button', XButton);\n"
-        )
-    }
+fn enable_lit_dep(kit: &Path) -> TestResult {
+    let pkg = std::fs::read_to_string(kit.join("package.json"))?;
+    std::fs::write(
+        kit.join("package.json"),
+        pkg.replace(r#""dependencies": {}"#, r#""dependencies": {"lit": "3.3.1"}"#),
+    )?;
+    let button = std::fs::read_to_string(kit.join("dist/button.js"))?;
+    std::fs::write(
+        kit.join("dist/button.js"),
+        format!("import {{ html }} from 'lit';\n{button}")
+            .replace("'x-button-v1'", "html('x-button-v1')"),
+    )?;
+    Ok(())
 }
 
 fn setup_cached_lit(project: &Path) -> TestResult<String> {
@@ -138,7 +81,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
-        write_test_kit(&kit, "init", false).unwrap();
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
         let cache = dir.join("cache");
 
         // Without [vendor] and without <DIR>, `sofi vendor` fails with helpful diagnostic.
@@ -179,7 +122,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
-        write_test_kit(&kit, "used", true).unwrap();
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        enable_lit_dep(&kit).unwrap();
         let lit_integrity = setup_cached_lit(dir).unwrap();
         let cache = dir.join("cache");
 
@@ -242,7 +186,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
-        write_test_kit(&kit, "v1", true).unwrap();
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        enable_lit_dep(&kit).unwrap();
         let lit_integrity = setup_cached_lit(dir).unwrap();
         let cache = dir.join("cache");
 
@@ -309,7 +254,9 @@ mod tests {
         assert_eq!(missing_bundle.status.code(), Some(1), "{}", stderr(&missing_bundle));
 
         // Re-syncing after JS edits produces a new hashed bundle and removes the stale one.
-        write_test_kit(&kit, "v2", true).unwrap();
+        let button = std::fs::read_to_string(kit.join("dist/button.js")).unwrap();
+        std::fs::write(kit.join("dist/button.js"), button.replace("x-button-v1", "x-button-v2"))
+            .unwrap();
         let resync =
             sofi_in(dir, &["sync", "--used", "--bundle", "--cache", cache.to_str().unwrap()])
                 .unwrap();
@@ -324,22 +271,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let kit = dir.join("kit");
-        write_test_kit(&kit, "dir-assets", false).unwrap();
-        std::fs::create_dir_all(kit.join("dist/icons")).unwrap();
-        std::fs::write(kit.join("dist/icons/star.svg"), "<svg/>").unwrap();
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
         let helper = dir.join("helper");
-        std::fs::create_dir_all(helper.join("dist")).unwrap();
-        std::fs::write(
-            helper.join("package.json"),
-            r#"{"name":"@acme/helper","version":"1.0.0","customElements":"dist/cem.json","exports":{"./dist/*.js":"./dist/*.js"}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            helper.join("dist/cem.json"),
-            r#"{"schemaVersion":"1.0.0","modules":[{"path":"dist/h.js","declarations":[{"name":"XHelper","customElement":true,"tagName":"x-helper"}]}]}"#,
-        )
-        .unwrap();
-        std::fs::write(helper.join("dist/h.js"), "export const HELPER_LOADED = 1;\n").unwrap();
+        copy_dir_all(&fixture("sync-helper"), &helper).unwrap();
         let cache = dir.join("cache");
 
         // Directory assets are expanded when bundling (`sync --bundle`), and vendor-only customElements packages are included.
@@ -365,13 +299,12 @@ mod tests {
         let fresh = tempfile::tempdir().unwrap();
         let bad = fresh.path();
         let evil = bad.join("evil");
-        std::fs::create_dir_all(&evil).unwrap();
+        copy_dir_all(&fixture("sync-kit"), &evil).unwrap();
         std::fs::write(
             evil.join("package.json"),
-            r#"{"name":"evil","version":"../../escaped","customElements":"cem.json"}"#,
+            r#"{"name":"evil","version":"../../escaped","customElements":"dist/custom-elements.json"}"#,
         )
         .unwrap();
-        std::fs::write(evil.join("cem.json"), r#"{"modules":[]}"#).unwrap();
         std::fs::write(
             bad.join("sofi.toml"),
             "[vendor]\ndir = \"vendor\"\n[dependencies]\nevil = { path = \"evil\", output = \"src/evil.rs\" }\n",
@@ -383,20 +316,10 @@ mod tests {
         assert!(!bad.join("vendor").exists());
 
         // Missing asset path fails explicitly before writing outputs.
-        std::fs::write(
-            bad.join("evil/package.json"),
-            r#"{"name":"evil","version":"1.0.0","customElements":"cem.json","exports":{"./el.js":"./el.js"}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            bad.join("evil/cem.json"),
-            r#"{"modules":[{"path":"el.js","declarations":[{"name":"Evil","customElement":true,"tagName":"e-evil"}]}]}"#,
-        )
-        .unwrap();
-        std::fs::write(bad.join("evil/el.js"), "export class Evil {}\n").unwrap();
+        std::fs::copy(fixture("sync-kit").join("package.json"), evil.join("package.json")).unwrap();
         std::fs::write(
             bad.join("sofi.toml"),
-            "[vendor]\ndir = \"vendor\"\n[dependencies]\nevil = { path = \"evil\", output = \"src/evil.rs\", assets = [\"dist/no-such-asset\"] }\n",
+            "[vendor]\ndir = \"vendor\"\n[dependencies]\n\"@acme/kit\" = { path = \"evil\", output = \"src/evil.rs\", assets = [\"dist/no-such-asset\"] }\n",
         )
         .unwrap();
         let no_asset = sofi_in(bad, &["sync", "--bundle"]).unwrap();
@@ -408,7 +331,7 @@ mod tests {
         // `sync_report` discards vendor effects so no partial bundle directory is created.
         std::fs::write(
             bad.join("sofi.toml"),
-            "[vendor]\ndir = \"vendor\"\n[dependencies]\nevil = { path = \"evil\", output = \"src/evil.rs\", tokens = [\"missing.css\"] }\n",
+            "[vendor]\ndir = \"vendor\"\n[dependencies]\n\"@acme/kit\" = { path = \"evil\", output = \"src/evil.rs\", tokens = [\"missing.css\"] }\n",
         )
         .unwrap();
         let failed_sync = sofi_in(bad, &["sync", "--bundle"]).unwrap();

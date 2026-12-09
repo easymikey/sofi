@@ -293,10 +293,9 @@ fn dispatch_vendor_inner<S: Stage<Settled = S> + Settled>(
     paths: (Option<PathBuf>, Option<PathBuf>, PathBuf),
     ((used, bundle), mode): ((bool, bool), VendorMode),
 ) -> Plan<'_, Report> {
-    let cfg_used = packages.vendor().is_some_and(|v| v.used);
-    let cfg_bundle = packages.vendor().is_some_and(|v| v.bundle);
+    let use_oxc = used || bundle || packages.vendor().is_some_and(|v| v.used || v.bundle);
     let ready = rest.map(move |()| packages);
-    if used || bundle || cfg_used || cfg_bundle {
+    if use_oxc {
         plan_vendor_oxc(ready, paths, (used, bundle))
     } else {
         plan_vendor(ready, paths.0, mode)
@@ -425,40 +424,25 @@ pub(crate) fn outcome_report(
         };
     }
     let guard_root = vendor_dir.map(Path::to_path_buf);
-    let mut effects = FileChanges::new();
-    for write in outcome.writes {
-        effects = apply_vendor_write(effects, write, guard_root.clone());
-    }
-    if let Some(root) = &guard_root {
-        effects = apply_vendor_removals(effects, outcome.removals, root);
-    }
+    let effects =
+        outcome.writes.into_iter().fold(FileChanges::new(), |effects, write| match write.source {
+            VendorWriteSource::Copy(from) => effects.with_copy(
+                CopyPair { from, to: write.destination },
+                guard_root.clone(),
+                Some(0o644),
+            ),
+            VendorWriteSource::Bytes(bytes) => {
+                effects.with_generated_write(write.destination, bytes, guard_root.clone())
+            }
+        });
+    let effects = match guard_root {
+        Some(root) => outcome
+            .removals
+            .into_iter()
+            .fold(effects, |effects, remove| effects.with_generated_remove(remove, root.clone())),
+        None => effects,
+    };
     Report { effects, lines: outcome.lines, ..Report::default() }
-}
-
-fn apply_vendor_write(
-    effects: FileChanges,
-    write: VendorWrite,
-    guard_root: Option<PathBuf>,
-) -> FileChanges {
-    match write.source {
-        VendorWriteSource::Copy(from) => {
-            effects.with_copy(CopyPair { from, to: write.destination }, guard_root, Some(0o644))
-        }
-        VendorWriteSource::Bytes(bytes) => {
-            effects.with_generated_write(write.destination, bytes, guard_root)
-        }
-    }
-}
-
-fn apply_vendor_removals(
-    mut effects: FileChanges,
-    removals: Vec<PathBuf>,
-    root: &Path,
-) -> FileChanges {
-    for remove in removals {
-        effects = effects.with_generated_remove(remove, root.to_path_buf());
-    }
-    effects
 }
 
 /// Plans file copies under `out` from the config entries or manifest dependencies.

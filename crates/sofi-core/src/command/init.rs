@@ -298,15 +298,11 @@ fn committed_module_instructions(
     has_vendor: bool,
 ) -> InitInstructions {
     let tail = if has_vendor { SYNC_HINT } else { VENDOR };
-    let library = if has_vendor {
-        vec![import_map_instruction(backend), tail.to_owned()]
-    } else {
-        vec![
-            format!("Run `sofi gen` to write {}.", output.display()),
-            import_map_instruction(backend),
-            tail.to_owned(),
-        ]
-    };
+    let library = (!has_vendor)
+        .then(|| format!("Run `sofi gen` to write {}.", output.display()))
+        .into_iter()
+        .chain([import_map_instruction(backend), tail.to_owned()])
+        .collect();
     InitInstructions {
         library,
         script: vec![tail.to_owned()],

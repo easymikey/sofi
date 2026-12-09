@@ -62,7 +62,12 @@ fn collect_entry_specifiers(
         .used
         .then(|| Arc::new(UsedMentions::scan_project(project_root, Some(&request.dir))));
     if let Some(manifest) = &request.manifest {
-        return manifest_specifiers(manifest, cache, mentions);
+        let elements = cache
+            .cloned()
+            .into_iter()
+            .fold(sofi::html::Elements::new(manifest), sofi::Elements::cache);
+        let elements = mentions.into_iter().fold(elements, sofi::Elements::used_in);
+        return elements.selected_module_specifiers().map_err(|err| vec![err.to_string()]);
     }
     let jobs =
         if request.jobs.is_empty() { jobs_from_config(request)? } else { request.jobs.clone() };
@@ -79,48 +84,23 @@ fn collect_entry_specifiers(
     };
     let prepared = configured::jobs(&codegen_request, cache)
         .map_err(|problems| report::render_errors(problems, Format::Text).stderr)?;
-    let mut specifiers = collect_job_specifiers(prepared)?;
-    if !request.used {
-        extend_vendor_only_roots(request, &generated_roots, &mut specifiers)?;
-    }
-    Ok(specifiers.into_iter().collect())
-}
-
-fn manifest_specifiers(
-    manifest: &Path,
-    cache: Option<&Cache>,
-    mentions: Option<Arc<UsedMentions>>,
-) -> Result<Vec<String>, Vec<String>> {
-    let mut elements = sofi::html::Elements::new(manifest);
-    if let Some(cache) = cache {
-        elements = elements.cache(cache.clone());
-    }
-    if let Some(mentions) = mentions {
-        elements = elements.used_in(mentions);
-    }
-    elements.selected_module_specifiers().map_err(|err| vec![err.to_string()])
-}
-
-fn collect_job_specifiers(
-    prepared: Vec<(String, crate::generate::job::Job)>,
-) -> Result<BTreeSet<String>, Vec<String>> {
-    let mut specifiers = BTreeSet::new();
-    for (_, job) in prepared {
-        extend_single_job_specifiers(&job, &mut specifiers)?;
-    }
-    Ok(specifiers)
-}
-
-fn extend_single_job_specifiers(
-    job: &crate::generate::job::Job,
-    specifiers: &mut BTreeSet<String>,
-) -> Result<(), Vec<String>> {
-    for elements in job.custom_data_elements() {
-        let selected =
-            elements.selected_module_specifiers().map_err(|err| vec![err.to_string()])?;
-        specifiers.extend(selected);
-    }
-    Ok(())
+    let job_specifiers = prepared
+        .iter()
+        .flat_map(|(_, job)| job.custom_data_elements())
+        .map(|elements| elements.selected_module_specifiers().map_err(|err| vec![err.to_string()]))
+        .collect::<Result<Vec<_>, _>>()?;
+    let vendor_only = (!request.used)
+        .then(|| vendor_only_specifiers(request, &generated_roots))
+        .transpose()?
+        .into_iter()
+        .flatten();
+    Ok(job_specifiers
+        .into_iter()
+        .flatten()
+        .chain(vendor_only)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
 }
 
 fn jobs_from_config(request: &VendorRequest) -> Result<Vec<GenerationJob>, Vec<String>> {
@@ -173,68 +153,48 @@ fn read_custom_elements(pkg_dir: &Path) -> Option<String> {
     json.get("customElements").and_then(serde_json::Value::as_str).map(str::to_owned)
 }
 
-fn extend_vendor_only_roots(
+fn vendor_only_specifiers(
     request: &VendorRequest,
     generated_roots: &BTreeSet<PathBuf>,
-    specifiers: &mut BTreeSet<String>,
-) -> Result<(), Vec<String>> {
-    for (id, pkg_dir) in &request.packages {
-        add_package_entry_specifier(&id.name, pkg_dir, generated_roots, specifiers)?;
-    }
-    for lib_dir in &request.libraries {
-        add_library_entry_specifier(lib_dir, generated_roots, specifiers)?;
-    }
-    Ok(())
+) -> Result<Vec<String>, Vec<String>> {
+    let packages = request.packages.iter().map(|(id, dir)| (Some(&id.name), dir.as_path()));
+    let libraries = request.libraries.iter().map(|dir| (None, dir.as_path()));
+    let batches = packages
+        .chain(libraries)
+        .map(|(name, dir)| package_entry_specifiers(name, dir, generated_roots))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(batches.into_iter().flatten().collect())
 }
 
-fn add_library_entry_specifier(
-    lib_dir: &Path,
-    generated_roots: &BTreeSet<PathBuf>,
-    specifiers: &mut BTreeSet<String>,
-) -> Result<(), Vec<String>> {
-    if let Some(name) = read_package_name(lib_dir) {
-        add_package_entry_specifier(&name, lib_dir, generated_roots, specifiers)?;
-    }
-    Ok(())
-}
-
-fn add_package_entry_specifier(
-    name: &PackageName,
+fn package_entry_specifiers(
+    name: Option<&PackageName>,
     pkg_dir: &Path,
     generated_roots: &BTreeSet<PathBuf>,
-    specifiers: &mut BTreeSet<String>,
-) -> Result<(), Vec<String>> {
+) -> Result<Vec<String>, Vec<String>> {
     if generated_roots.contains(&bundle::canonical_or(pkg_dir)) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let Ok(text) = std::fs::read_to_string(pkg_dir.join("package.json")) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Ok(());
+        return Ok(Vec::new());
+    };
+    let Some(name) = name
+        .cloned()
+        .or_else(|| json.get("name").and_then(serde_json::Value::as_str)?.parse().ok())
+    else {
+        return Ok(Vec::new());
     };
     if let Some(raw_cem) = json.get("customElements").and_then(serde_json::Value::as_str) {
-        return collect_cem_specifiers(raw_cem, pkg_dir, specifiers);
+        return match raw_cem.parse::<sofi::PackagePath>() {
+            Ok(target) => sofi::html::Elements::new(target.join_under(pkg_dir))
+                .selected_module_specifiers()
+                .map_err(|err| vec![err.to_string()]),
+            Err(_) => Ok(Vec::new()),
+        };
     }
-    if has_root_entry(&json, pkg_dir) {
-        let _: bool = specifiers.insert(name.to_string());
-    }
-    Ok(())
-}
-
-fn collect_cem_specifiers(
-    raw_cem: &str,
-    pkg_dir: &Path,
-    specifiers: &mut BTreeSet<String>,
-) -> Result<(), Vec<String>> {
-    let Ok(target) = raw_cem.parse::<sofi::PackagePath>() else {
-        return Ok(());
-    };
-    let selected = sofi::html::Elements::new(target.join_under(pkg_dir))
-        .selected_module_specifiers()
-        .map_err(|err| vec![err.to_string()])?;
-    specifiers.extend(selected);
-    Ok(())
+    Ok(has_root_entry(&json, pkg_dir).then(|| name.to_string()).into_iter().collect())
 }
 
 fn has_root_entry(json: &serde_json::Value, pkg_dir: &Path) -> bool {
@@ -250,12 +210,6 @@ fn has_root_entry(json: &serde_json::Value, pkg_dir: &Path) -> bool {
     exported || legacy || pkg_dir.join("index.js").is_file()
 }
 
-fn read_package_name(pkg_dir: &Path) -> Option<PackageName> {
-    let text = std::fs::read_to_string(pkg_dir.join("package.json")).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    json.get("name").and_then(serde_json::Value::as_str)?.parse().ok()
-}
-
 #[derive(Debug)]
 struct PackageTarget {
     name: Option<PackageName>,
@@ -264,23 +218,18 @@ struct PackageTarget {
 }
 
 fn collect_package_targets(request: &VendorRequest) -> Result<Vec<PackageTarget>, Vec<String>> {
-    let mut targets: Vec<PackageTarget> = request
-        .packages
-        .iter()
-        .map(|(id, root)| PackageTarget {
-            name: Some(id.name.clone()),
-            root: root.clone(),
-            dest_subdir: PathBuf::from(id.to_string()),
-        })
-        .collect();
+    let cached = request.packages.iter().map(|(id, root)| PackageTarget {
+        name: Some(id.name.clone()),
+        root: root.clone(),
+        dest_subdir: PathBuf::from(id.to_string()),
+    });
     let lib_targets = request
         .libraries
         .iter()
         .filter_map(|root| library_target(root).transpose())
         .collect::<Result<Vec<_>, String>>()
         .map_err(|err| vec![err])?;
-    targets.extend(lib_targets);
-    Ok(targets)
+    Ok(cached.chain(lib_targets).collect())
 }
 
 fn library_target(root: &Path) -> Result<Option<PackageTarget>, String> {
@@ -372,12 +321,12 @@ fn plan_unbundled(
     } else {
         None
     };
-    let mut pairs = Vec::new();
-    for target in targets {
-        append_target_pairs(request, target, reachable.as_ref(), &mut pairs)?;
-    }
-    pairs.extend(collect_asset_pairs(request, targets)?);
-    let pairs = dedup_copy_pairs(pairs);
+    let target_pairs = targets
+        .iter()
+        .map(|target| target_pairs(request, target, reachable.as_ref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let asset_pairs = collect_asset_pairs(request, targets)?;
+    let pairs = dedup_copy_pairs(target_pairs.into_iter().flatten().chain(asset_pairs));
 
     if request.check {
         let changed = changed_copy_pairs(&pairs)?.into_iter().map(|pair| pair.to.clone());
@@ -386,32 +335,27 @@ fn plan_unbundled(
     }
     let writes: Vec<VendorWrite> =
         changed_copy_pairs(&pairs)?.into_iter().map(copy_write).collect();
-    let lines = unbundled_lines(writes.len(), stale.is_empty(), &request.dir);
+    let lines = if writes.is_empty() && stale.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!("vendored {} file(s) into {}", writes.len(), request.dir.display())]
+    };
     Ok(VendorOutcome { writes, removals: stale, drift: Vec::new(), bundle_url: None, lines })
 }
 
-fn append_target_pairs(
+fn target_pairs(
     request: &VendorRequest,
     target: &PackageTarget,
     reachable: Option<&BTreeMap<PathBuf, BTreeSet<PathBuf>>>,
-    pairs: &mut Vec<CopyPair>,
-) -> Result<(), Vec<String>> {
+) -> Result<Vec<CopyPair>, Vec<String>> {
     let files = select_target_files(request, target, reachable)?;
-    for rel in files {
-        pairs.push(CopyPair {
+    Ok(files
+        .into_iter()
+        .map(|rel| CopyPair {
             from: target.root.join(&rel),
             to: request.dir.join(&target.dest_subdir).join(&rel),
-        });
-    }
-    Ok(())
-}
-
-fn unbundled_lines(written: usize, stale_empty: bool, dir: &Path) -> Vec<String> {
-    if written == 0 && stale_empty {
-        Vec::new()
-    } else {
-        vec![format!("vendored {written} file(s) into {}", dir.display())]
-    }
+        })
+        .collect())
 }
 
 fn select_target_files(
@@ -473,23 +417,22 @@ fn collect_asset_pairs(
     request: &VendorRequest,
     targets: &[PackageTarget],
 ) -> Result<Vec<CopyPair>, Vec<String>> {
-    let mut pairs = Vec::new();
-    for target in targets {
-        extend_target_asset_pairs(request, target, &mut pairs)?;
-    }
-    Ok(dedup_copy_pairs(pairs))
+    let batches = targets
+        .iter()
+        .map(|target| target_asset_pairs(request, target))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(dedup_copy_pairs(batches.into_iter().flatten()))
 }
 
-fn extend_target_asset_pairs(
+fn target_asset_pairs(
     request: &VendorRequest,
     target: &PackageTarget,
-    pairs: &mut Vec<CopyPair>,
-) -> Result<(), Vec<String>> {
+) -> Result<Vec<CopyPair>, Vec<String>> {
     let Some(name) = target.name.as_ref() else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let Some(assets) = request.assets.get(name).filter(|list| !list.is_empty()) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let all_files = shell::list_package_files(&target.root, Some(&request.dir), None)
         .map_err(|err| vec![err.to_string()])?;
@@ -497,17 +440,17 @@ fn extend_target_asset_pairs(
         .iter()
         .filter(|file| sofi_core::package_json::ordinary_package_file(file))
         .collect();
-    for asset in assets {
-        extend_matched_asset((name, target, asset.as_path(), &request.dir), &ordinary, pairs)?;
-    }
-    Ok(())
+    let batches = assets
+        .iter()
+        .map(|asset| matched_asset_pairs((name, target, asset.as_path(), &request.dir), &ordinary))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(batches.into_iter().flatten().collect())
 }
 
-fn extend_matched_asset(
+fn matched_asset_pairs(
     (name, target, asset_path, out_dir): (&PackageName, &PackageTarget, &Path, &Path),
     ordinary: &[&PathBuf],
-    pairs: &mut Vec<CopyPair>,
-) -> Result<(), Vec<String>> {
+) -> Result<Vec<CopyPair>, Vec<String>> {
     let matched: Vec<CopyPair> = ordinary
         .iter()
         .filter(|rel| sofi_core::paths::inside(rel, asset_path))
@@ -522,11 +465,10 @@ fn extend_matched_asset(
             asset_path.display()
         )]);
     }
-    pairs.extend(matched);
-    Ok(())
+    Ok(matched)
 }
 
-fn dedup_copy_pairs(pairs: Vec<CopyPair>) -> Vec<CopyPair> {
+fn dedup_copy_pairs(pairs: impl IntoIterator<Item = CopyPair>) -> Vec<CopyPair> {
     let by_dest: BTreeMap<PathBuf, PathBuf> =
         pairs.into_iter().map(|pair| (pair.to, pair.from)).collect();
     by_dest.into_iter().map(|(to, from)| CopyPair { from, to }).collect()
@@ -537,22 +479,14 @@ fn copy_write(pair: &CopyPair) -> VendorWrite {
 }
 
 fn changed_copy_pairs(pairs: &[CopyPair]) -> Result<Vec<&CopyPair>, Vec<String>> {
-    let mut changed = Vec::new();
-    for pair in pairs {
-        push_if_changed(pair, &mut changed)?;
-    }
-    Ok(changed)
-}
-
-fn push_if_changed<'a>(pair: &'a CopyPair, out: &mut Vec<&'a CopyPair>) -> Result<(), Vec<String>> {
-    match shell::check_copy(pair) {
-        Ok(CopyStatus::Unchanged) => Ok(()),
-        Ok(CopyStatus::Copy { .. }) => {
-            out.push(pair);
-            Ok(())
-        }
-        Err(err) => Err(vec![err.to_string()]),
-    }
+    pairs
+        .iter()
+        .filter_map(|pair| match shell::check_copy(pair) {
+            Ok(CopyStatus::Unchanged) => None,
+            Ok(CopyStatus::Copy { .. }) => Some(Ok(pair)),
+            Err(err) => Some(Err(vec![err.to_string()])),
+        })
+        .collect()
 }
 
 fn stale_bundles(dir: &Path) -> Vec<PathBuf> {

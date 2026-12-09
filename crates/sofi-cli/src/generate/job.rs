@@ -210,14 +210,14 @@ impl Job {
         Self { cache, ..self }
     }
 
-    /// Restricts generated elements to components mentioned in `mentions`.
-    pub(crate) fn used_in(self, mentions: Arc<UsedMentions>) -> Self {
-        Self { used_mentions: Some(mentions), ..self }
+    /// Restricts generated elements to components mentioned in `used_mentions`.
+    pub(crate) fn used_in(self, used_mentions: Option<Arc<UsedMentions>>) -> Self {
+        Self { used_mentions, ..self }
     }
 
-    /// Overrides the generated import map so every component specifier maps to `url`.
-    pub(crate) fn bundle_url(self, url: String) -> Self {
-        Self { bundle_url: Some(url), ..self }
+    /// Overrides the generated import map so every component specifier maps to `bundle_url`.
+    pub(crate) fn bundle_url(self, bundle_url: Option<String>) -> Self {
+        Self { bundle_url, ..self }
     }
 
     /// Where the modules go.

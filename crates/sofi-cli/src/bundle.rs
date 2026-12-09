@@ -76,41 +76,27 @@ fn build_registry(
     cached: &[(PackageId, PathBuf)],
     libraries: &[PathBuf],
 ) -> Result<PackageRegistry, String> {
-    let mut by_name = BTreeMap::new();
-    for (id, root) in cached {
-        register_cached_package(&mut by_name, id, root);
-    }
-    for root in libraries {
-        register_library_package(&mut by_name, root)?;
-    }
-    Ok(PackageRegistry { by_name })
+    let cached_entries = cached
+        .iter()
+        .filter_map(|(id, root)| read_package_dir(root).map(|dir| (id.name.clone(), dir)));
+    let lib_entries = libraries
+        .iter()
+        .filter_map(|root| read_library_entry(root).transpose())
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(PackageRegistry { by_name: cached_entries.chain(lib_entries).collect() })
 }
 
-fn register_cached_package(
-    by_name: &mut BTreeMap<PackageName, PackageDir>,
-    id: &PackageId,
-    root: &Path,
-) {
-    if let Some(entry) = read_package_dir(root) {
-        let _: Option<PackageDir> = by_name.insert(id.name.clone(), entry);
-    }
-}
-
-fn register_library_package(
-    by_name: &mut BTreeMap<PackageName, PackageDir>,
-    root: &Path,
-) -> Result<(), String> {
+fn read_library_entry(root: &Path) -> Result<Option<(PackageName, PackageDir)>, String> {
     let Some(entry) = read_package_dir(root) else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(raw_name) = entry.package_json.get("name").and_then(serde_json::Value::as_str) else {
-        return Ok(());
+        return Ok(None);
     };
     let name: PackageName = raw_name
         .parse()
         .map_err(|err| format!("invalid package name `{raw_name}` in {}: {err}", root.display()))?;
-    let _: Option<PackageDir> = by_name.insert(name, entry);
-    Ok(())
+    Ok(Some((name, entry)))
 }
 
 fn resolve_bare_in(
@@ -187,11 +173,9 @@ fn package_relative_in(
     file: &Path,
 ) -> Option<(PathBuf, PathBuf)> {
     let canonical = canonical_or(file);
-    by_name.values().find_map(|pkg| strip_package_root(pkg, &canonical))
-}
-
-fn strip_package_root(pkg: &PackageDir, canonical: &Path) -> Option<(PathBuf, PathBuf)> {
-    canonical.strip_prefix(&pkg.canonical).ok().map(|rel| (pkg.root.clone(), rel.to_path_buf()))
+    by_name.values().find_map(|pkg| {
+        canonical.strip_prefix(&pkg.canonical).ok().map(|rel| (pkg.root.clone(), rel.to_path_buf()))
+    })
 }
 
 /// Builds a browser-configured `oxc_resolver::Resolver`.
@@ -216,24 +200,19 @@ pub(crate) fn reachable_package_files(
     entry_specifiers: &[String],
 ) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, String> {
     let graph = ModuleGraph::trace(registry, entry_specifiers)?;
-    let mut per_pkg: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
-    for module in &graph.modules {
-        record_package_file(registry, module, &mut per_pkg);
-    }
-    Ok(per_pkg)
+    Ok(graph
+        .modules
+        .iter()
+        .filter_map(|module| registry.package_relative(&module.path))
+        .fold(BTreeMap::new(), insert_package_file))
 }
 
-fn record_package_file(
-    registry: &PackageRegistry,
-    module: &ParsedModule,
-    per_pkg: &mut BTreeMap<PathBuf, BTreeSet<PathBuf>>,
-) {
-    let Some((pkg_root, rel)) = registry.package_relative(&module.path) else {
-        return;
-    };
-    let entry = per_pkg.entry(pkg_root).or_default();
-    let _: bool = entry.insert(rel);
-    let _: bool = entry.insert(PathBuf::from("package.json"));
+fn insert_package_file(
+    mut per_pkg: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    (pkg_root, rel): (PathBuf, PathBuf),
+) -> BTreeMap<PathBuf, BTreeSet<PathBuf>> {
+    per_pkg.entry(pkg_root).or_default().extend([rel, PathBuf::from("package.json")]);
+    per_pkg
 }
 
 /// Result of bundling and minifying the reachable ESM graph.
@@ -260,12 +239,10 @@ pub(crate) fn bundle_esm(
 }
 
 fn short_sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(12);
-    for byte in digest.iter().take(6) {
+    Sha256::digest(bytes).iter().take(6).fold(String::with_capacity(12), |mut out, byte| {
         let () = write!(out, "{byte:02x}").unwrap_or(());
-    }
-    out
+        out
+    })
 }
 
 fn minify_esm(source: &str) -> Result<String, String> {
@@ -305,32 +282,25 @@ fn trace_graph(
     entry_specifiers: &[String],
 ) -> Result<ModuleGraph, String> {
     let resolver = browser_resolver();
-    let mut tracer = Tracer {
-        registry,
-        resolver: &resolver,
-        ids: BTreeMap::new(),
-        modules: Vec::new(),
-        in_progress: BTreeSet::new(),
-    };
-    let mut entries = Vec::new();
-    for spec in entry_specifiers {
-        record_entry(&mut tracer, spec, &mut entries)?;
-    }
+    let mut tracer =
+        Tracer { registry, resolver: &resolver, ids: BTreeMap::new(), modules: Vec::new() };
+    let entries = entry_specifiers
+        .iter()
+        .try_fold(Vec::new(), |entries, spec| push_entry(&mut tracer, entries, spec))?;
     Ok(ModuleGraph { modules: tracer.modules, entries })
 }
 
-fn record_entry(
+fn push_entry(
     tracer: &mut Tracer<'_>,
+    mut entries: Vec<usize>,
     spec: &str,
-    entries: &mut Vec<usize>,
-) -> Result<(), String> {
-    let Some(id) = visit_entry_spec(tracer, spec)? else {
-        return Ok(());
-    };
-    if !entries.contains(&id) {
+) -> Result<Vec<usize>, String> {
+    if let Some(id) = visit_entry_spec(tracer, spec)?
+        && !entries.contains(&id)
+    {
         entries.push(id);
     }
-    Ok(())
+    Ok(entries)
 }
 
 struct Tracer<'a> {
@@ -338,7 +308,6 @@ struct Tracer<'a> {
     resolver: &'a Resolver,
     ids: BTreeMap<PathBuf, usize>,
     modules: Vec<ParsedModule>,
-    in_progress: BTreeSet<PathBuf>,
 }
 
 fn visit_entry_spec(tracer: &mut Tracer<'_>, spec: &str) -> Result<Option<usize>, String> {
@@ -359,10 +328,12 @@ fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, Stri
         let cause = file::Cause::from(&err);
         format!("cannot read JS module {}: {cause}", canonical.display())
     })?;
-    tracer.modules.push(ParsedModule { path: canonical.clone(), source, deps: BTreeMap::new() });
-    let _: bool = tracer.in_progress.insert(canonical.clone());
-    let deps = trace_module_dependencies(tracer, &canonical, id)?;
-    let _: bool = tracer.in_progress.remove(&canonical);
+    tracer.modules.push(ParsedModule {
+        path: canonical.clone(),
+        source: source.clone(),
+        deps: BTreeMap::new(),
+    });
+    let deps = trace_module_dependencies(tracer, &canonical, &source)?;
     if let Some(module) = tracer.modules.get_mut(id) {
         module.deps = deps;
     }
@@ -372,64 +343,39 @@ fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, Stri
 fn trace_module_dependencies(
     tracer: &mut Tracer<'_>,
     file: &Path,
-    module_id: usize,
+    source: &str,
 ) -> Result<BTreeMap<String, usize>, String> {
-    let Some(source) = tracer.modules.get(module_id).map(|m| m.source.clone()) else {
-        return Ok(BTreeMap::new());
-    };
     if file.extension().and_then(|e| e.to_str()) == Some("json") {
         return Ok(BTreeMap::new());
     }
     let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, &source, SourceType::mjs()).parse();
-    let specifiers = collect_module_specifiers(
-        &source,
-        ret.module_record
-            .requested_modules
-            .iter()
-            .filter(|(_, reqs)| reqs.iter().any(|req| !req.is_type))
-            .map(|(spec, _)| spec.as_str()),
-        ret.module_record.dynamic_imports.iter().map(|dyn_import| dyn_import.module_request),
-    );
-    let mut deps = BTreeMap::new();
-    for spec in specifiers {
-        resolve_dep_spec(tracer, file, spec, &mut deps)?;
-    }
-    Ok(deps)
-}
-
-fn resolve_dep_spec(
-    tracer: &mut Tracer<'_>,
-    file: &Path,
-    spec: String,
-    deps: &mut BTreeMap<String, usize>,
-) -> Result<(), String> {
-    if let Some(target) = tracer.registry.resolve_from_file(tracer.resolver, file, &spec)? {
-        let dep_id = visit_module_path(tracer, &target)?;
-        let _: Option<usize> = deps.insert(spec, dep_id);
-    }
-    Ok(())
-}
-
-fn collect_module_specifiers<'a>(
-    source: &str,
-    requested: impl Iterator<Item = &'a str>,
-    dynamic_requests: impl Iterator<Item = Span>,
-) -> BTreeSet<String> {
-    let mut specs = BTreeSet::new();
-    for spec in requested {
-        let _: bool = specs.insert(spec.to_owned());
-    }
-    for span in dynamic_requests {
-        insert_dynamic_spec(source, span, &mut specs);
-    }
-    specs
-}
-
-fn insert_dynamic_spec(source: &str, span: Span, specs: &mut BTreeSet<String>) {
-    if let Some(lit) = extract_string_literal(source, span) {
-        let _: bool = specs.insert(lit);
-    }
+    let ret = Parser::new(&allocator, source, SourceType::mjs()).parse();
+    let static_specs = ret
+        .module_record
+        .requested_modules
+        .iter()
+        .filter(|(_, reqs)| reqs.iter().any(|req| !req.is_type))
+        .map(|(spec, _)| spec.as_str().to_owned());
+    let dynamic_specs = ret
+        .module_record
+        .dynamic_imports
+        .iter()
+        .filter_map(|dyn_import| extract_string_literal(source, dyn_import.module_request));
+    let specifiers: BTreeSet<String> = static_specs.chain(dynamic_specs).collect();
+    specifiers
+        .into_iter()
+        .filter_map(|spec| {
+            tracer
+                .registry
+                .resolve_from_file(tracer.resolver, file, &spec)
+                .map(|opt| opt.map(|target| (spec, target)))
+                .transpose()
+        })
+        .map(|res| {
+            let (spec, target) = res?;
+            Ok((spec, visit_module_path(tracer, &target)?))
+        })
+        .collect()
 }
 
 fn assemble_bundle(graph: &ModuleGraph) -> Result<String, String> {
@@ -452,8 +398,8 @@ fn assemble_bundle(graph: &ModuleGraph) -> Result<String, String> {
          }\n\
          const __m = [\n",
     );
-    for (id, module) in graph.modules.iter().enumerate() {
-        let rewritten = rewrite_module(id, module)?;
+    for module in &graph.modules {
+        let rewritten = rewrite_module(module)?;
         let () = writeln!(out, "function(__ex) {{\n{rewritten}\n}},").unwrap_or(());
     }
     out.push_str("];\n");
@@ -469,7 +415,7 @@ struct ModuleRewrite {
     edits: Vec<(usize, usize, String)>,
 }
 
-fn rewrite_module(_id: usize, module: &ParsedModule) -> Result<String, String> {
+fn rewrite_module(module: &ParsedModule) -> Result<String, String> {
     if module.path.extension().and_then(|e| e.to_str()) == Some("json") {
         return Ok(format!("__ex.default = {};", module.source));
     }
@@ -606,21 +552,11 @@ fn push_import_binding(
             hoisted.push(format!("const {local} = {mod_var};"));
         }
         ImportSpecifier(s) if !s.import_kind.is_type() => {
-            push_named_import_binding(hoisted, mod_var, s);
+            let key = js_string_literal(module_export_name(&s.imported));
+            hoisted.push(format!("const {} = {mod_var}[{key}];", s.local.name.as_str()));
         }
         ImportSpecifier(_) => {}
     }
-}
-
-fn push_named_import_binding(
-    hoisted: &mut Vec<String>,
-    mod_var: &str,
-    spec: &oxc_ast::ast::ImportSpecifier<'_>,
-) {
-    let imported = module_export_name(&spec.imported);
-    let local = spec.local.name.as_str();
-    let key = js_string_literal(imported);
-    hoisted.push(format!("const {local} = {mod_var}[{key}];"));
 }
 
 fn rewrite_export_decl(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportDeclaration<'_>) {
@@ -642,18 +578,11 @@ fn rewrite_export_named(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportNam
     if decl.export_kind.is_type() {
         return;
     }
-    for spec in &decl.specifiers {
-        push_named_export(&mut ctx.rewrite.hoisted_exports, spec);
-    }
-}
-
-fn push_named_export(hoisted: &mut Vec<String>, spec: &oxc_ast::ast::ExportSpecifier<'_>) {
-    if spec.export_kind.is_type() {
-        return;
-    }
-    let local = module_export_name(&spec.local);
-    let exported = module_export_name(&spec.exported);
-    hoisted.push(export_getter(exported, local));
+    ctx.rewrite.hoisted_exports.extend(
+        decl.specifiers.iter().filter(|spec| !spec.export_kind.is_type()).map(|spec| {
+            export_getter(module_export_name(&spec.exported), module_export_name(&spec.local))
+        }),
+    );
 }
 
 fn rewrite_export_from(
@@ -786,7 +715,9 @@ fn export_getter(exported: &str, local: &str) -> String {
 
 fn collect_declaration_names(decl: &Declaration<'_>, out: &mut Vec<String>) {
     match decl {
-        Declaration::VariableDeclaration(var_decl) => collect_var_names(var_decl, out),
+        Declaration::VariableDeclaration(var_decl) => {
+            var_decl.declarations.iter().for_each(|d| collect_pattern_names(&d.id, out));
+        }
         Declaration::FunctionDeclaration(func) => {
             out.extend(func.id.as_ref().map(|id| id.name.as_str().to_owned()));
         }
@@ -800,12 +731,6 @@ fn collect_declaration_names(decl: &Declaration<'_>, out: &mut Vec<String>) {
         | Declaration::TSNamespaceDeclaration(_)
         | Declaration::TSImportEqualsDeclaration(_)
         | Declaration::TSGlobalDeclaration(_) => {}
-    }
-}
-
-fn collect_var_names(decl: &oxc_ast::ast::VariableDeclaration<'_>, out: &mut Vec<String>) {
-    for declarator in &decl.declarations {
-        collect_pattern_names(&declarator.id, out);
     }
 }
 
@@ -838,36 +763,36 @@ fn collect_array_pattern_names(arr: &oxc_ast::ast::ArrayPattern<'_>, out: &mut V
 
 fn apply_edits(source: &str, mut rewrite: ModuleRewrite) -> String {
     rewrite.edits.sort_by_key(|(start, end, _)| (*start, *end));
-    let mut body = String::with_capacity(source.len());
-    let mut cursor = 0_usize;
-    for (start, end, replacement) in rewrite.edits {
-        apply_one_edit(source, (start, end), &replacement, (&mut body, &mut cursor));
-    }
+    let (mut body, cursor) = rewrite
+        .edits
+        .into_iter()
+        .fold((String::with_capacity(source.len()), 0_usize), |state, edit| {
+            apply_one_edit(source, state, edit)
+        });
     body.push_str(source.get(cursor..).unwrap_or_default());
 
-    let mut out = String::new();
-    for line in rewrite.hoisted_exports {
-        let () = writeln!(out, "{line}").unwrap_or(());
-    }
-    for line in rewrite.hoisted_imports {
-        let () = writeln!(out, "{line}").unwrap_or(());
-    }
+    let mut out = rewrite.hoisted_exports.into_iter().chain(rewrite.hoisted_imports).fold(
+        String::new(),
+        |mut out, line| {
+            let () = writeln!(out, "{line}").unwrap_or(());
+            out
+        },
+    );
     out.push_str(&body);
     out
 }
 
 fn apply_one_edit(
     source: &str,
-    (start, end): (usize, usize),
-    replacement: &str,
-    (body, cursor): (&mut String, &mut usize),
-) {
-    if start < *cursor || end > source.len() {
-        return;
+    (mut body, cursor): (String, usize),
+    (start, end, replacement): (usize, usize, String),
+) -> (String, usize) {
+    if start < cursor || end > source.len() {
+        return (body, cursor);
     }
-    body.push_str(source.get(*cursor..start).unwrap_or_default());
-    body.push_str(replacement);
-    *cursor = end;
+    body.push_str(source.get(cursor..start).unwrap_or_default());
+    body.push_str(&replacement);
+    (body, end)
 }
 
 fn span_range(source: &str, span: Span) -> (usize, usize) {

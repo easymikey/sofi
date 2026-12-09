@@ -44,13 +44,17 @@ pub(crate) fn plan(
 /// Plans custom data files once all Rust outputs have been planned.
 pub(crate) fn plan_outputs(named: &[(String, Job)], verified: &VerifiedOutputs) -> CodegenResponse {
     let custom_data: &CustomDataOutputs = &verified.custom_data;
-    let jobs: Vec<Job> = named.iter().map(|(_, job)| job.clone()).collect();
-    let planned: Vec<_> = jobs.iter().map(|job| changes::plan(job).map_err(Arc::new)).collect();
+    let planned: Vec<_> =
+        named.iter().map(|(_, job)| changes::plan(job).map_err(Arc::new)).collect();
     let custom_data_files = if planned.iter().any(Result::is_err) {
         Ok(Vec::new())
     } else {
-        custom_data_files(custom_data.html.as_ref(), custom_data.css.as_ref(), &jobs)
-            .map_err(Arc::new)
+        custom_data_files(
+            custom_data.html.as_ref(),
+            custom_data.css.as_ref(),
+            named.iter().map(|(_, job)| job),
+        )
+        .map_err(Arc::new)
     };
     CodegenResponse { jobs: planned, custom_data_files }
 }
@@ -82,29 +86,11 @@ fn build_job(
     mentions: Option<&Arc<sofi::used::UsedMentions>>,
 ) -> Result<(String, Job), NonEmptyVec<JobError>> {
     let job = prepare_job(entry)
-        .map_err(|problems| entry_errors(&request.config, &entry.name, problems))?;
-    let job = job.cache(cache.cloned());
-    let job = apply_used_filter(job, request.used || entry.settings.used, mentions);
-    let job = apply_bundle_url(job, request.bundle_url.as_deref());
+        .map_err(|problems| entry_errors(&request.config, &entry.name, problems))?
+        .cache(cache.cloned())
+        .used_in(mentions.filter(|_| request.used || entry.settings.used).cloned())
+        .bundle_url(request.bundle_url.clone());
     Ok((entry.name.clone(), job))
-}
-
-fn apply_used_filter(
-    job: Job,
-    active: bool,
-    mentions: Option<&Arc<sofi::used::UsedMentions>>,
-) -> Job {
-    if !active {
-        return job;
-    }
-    mentions.map(|m| job.clone().used_in(Arc::clone(m))).unwrap_or(job)
-}
-
-fn apply_bundle_url(job: Job, bundle_url: Option<&str>) -> Job {
-    match bundle_url {
-        Some(url) => job.bundle_url(url.to_owned()),
-        None => job,
-    }
 }
 
 /// Builds a job from the manifest named by the library’s `customElements` field.

@@ -86,11 +86,10 @@ pub(crate) fn generate_from_flags(args: &Generate) -> Option<Report> {
     Some(result.unwrap_or_else(|problems| report::render_errors(problems, args.format)))
 }
 
-fn run_explicit(mut job: Job, args: &Generate, options: RunOptions) -> Report {
-    if args.used {
-        let mentions = Arc::new(sofi::used::UsedMentions::scan_project(Path::new("."), None));
-        job = job.used_in(mentions);
-    }
+fn run_explicit(job: Job, args: &Generate, options: RunOptions) -> Report {
+    let job = job.used_in(
+        args.used.then(|| Arc::new(sofi::used::UsedMentions::scan_project(Path::new("."), None))),
+    );
     let verified = match check_custom_data_outputs(
         std::iter::once(("--output", &job)),
         args.vscode_data.as_deref(),
@@ -281,16 +280,16 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
 
 /// The text of the `--vscode-data` and `--css-data` files that were asked for,
 /// from the elements of every manifest of `jobs` under their renamed tags.
-pub(crate) fn custom_data_files(
+pub(crate) fn custom_data_files<'a>(
     html: Option<&PathBuf>,
     css: Option<&PathBuf>,
-    jobs: &[Job],
+    jobs: impl IntoIterator<Item = &'a Job>,
 ) -> Result<Vec<(PathBuf, String)>, Errors> {
     if html.is_none() && css.is_none() {
         return Ok(Vec::new());
     }
     let elements: Vec<CustomDataElement> = jobs
-        .iter()
+        .into_iter()
         .flat_map(Job::custom_data_elements)
         .map(|elements| elements.generate())
         .collect::<Result<Vec<_>, Errors>>()?
