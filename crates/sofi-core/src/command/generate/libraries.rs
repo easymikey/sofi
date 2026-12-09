@@ -201,26 +201,53 @@ impl Generate {
             && self.loader.is_none()
             && self.layout.is_none()
             && self.backend.is_none()
+            && !self.meta
+            && !self.serde
+            && self.tokens.is_empty()
     }
 
     /// The plan of the jobs of the config file: its `[dependencies]` with the
     /// libraries' package.json files read, and each pin checked against the
     /// cache.
-    pub fn generation_jobs(
-        self,
-        project: Project<'_>,
-    ) -> Plan<'_, Vec<GenerationJob>, stage::Loaded> {
-        project
-            .ready(self) //                        pure:   the flags
-            .read() //                             effect: sofi.toml
-            .try_map(LibraryJobs::from_config) //  pure:   the entries; each pin and range is checked
-            .cached() //                           effect: the pins of the registry dependencies
-            .map(LibraryJobs::locate_libraries) // pure:   the library folder of every entry
-            .read() //                             effect: the package.json of every library
-            .map(LibraryJobs::read_metadata) //    pure:   names and manifests; a path library's dependencies
-            .cached() //                           effect: the dependencies of the path libraries
-            .try_map(LibraryJobs::into_jobs) //    pure:   the jobs, or every problem
+    pub fn generation_jobs(self, project: Project<'_>) -> Plan<'_, PlannedJobs, stage::Loaded> {
+        generation_jobs_at(project.ready(self))
     }
+}
+
+pub(crate) fn generation_jobs_at<S: stage::Settled + stage::Stage<Settled = S>>(
+    plan: Plan<'_, Generate, S>,
+) -> Plan<'_, PlannedJobs, S> {
+    plan.read() //                             effect: sofi.toml
+        .try_map(LibraryJobs::from_config) //  pure:   the entries; each pin and range is checked
+        .cached() //                           effect: the pins of the registry dependencies
+        .map(LibraryJobs::locate_libraries) // pure:   the library folder of every entry
+        .read() //                             effect: the package.json of every library
+        .map(LibraryJobs::read_metadata) //    pure:   names and manifests; a path library's dependencies
+        .cached() //                           effect: the dependencies of the path libraries
+        .try_map(LibraryJobs::into_jobs) //    pure:   the jobs, or every problem
+}
+
+/// Planned jobs of a config file along with `[vendor]` settings needed for scanning and sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedJobs {
+    /// Generation jobs for each entry with an `output`.
+    pub jobs: Vec<GenerationJob>,
+    /// Directory containing `sofi.toml`.
+    pub config_dir: PathBuf,
+    /// Pinned packages from `sofi.toml`.
+    pub pins: Pins,
+    /// Local path library roots from `[dependencies]`.
+    pub libraries: Vec<PathBuf>,
+    /// Configured static package assets.
+    pub assets: crate::config::Assets,
+    /// Configured package bundle settings.
+    pub(crate) bundles: crate::config::Bundles,
+    /// Parsed `[vendor]` config, if present.
+    pub vendor: Option<crate::config::VendorConfig>,
+    /// Whether `[vendor].used` is enabled.
+    pub vendor_used: bool,
+    /// Resolved `[vendor].dir` (joined with config dir) to skip during source scanning.
+    pub vendor_dir: Option<PathBuf>,
 }
 
 /// What every entry shares.
@@ -229,6 +256,13 @@ struct ProjectConfig {
     path: PathBuf,
     dir: PathBuf,
     pins: Pins,
+    libraries: Vec<PathBuf>,
+    assets: crate::config::Assets,
+    bundles: crate::config::Bundles,
+    vendor: Option<crate::config::VendorConfig>,
+    vendor_used: bool,
+    vendor_dir: Option<PathBuf>,
+    vendor_url_prefix: Option<sofi_types::import_base::ImportBase>,
 }
 
 /// The entries of the config file, each at the same step `P`.
@@ -467,7 +501,35 @@ impl LibraryJobs<LibrarySource> {
         let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let (dir, file) = read_file(&path, &text)
             .map_err(|problems| error::Error::from(Error::Config { problems }))?;
-        let project = ProjectConfig { path, dir, pins: file.pins };
+        let (vendor_used, vendor_dir, vendor_url_prefix) = match &file.vendor {
+            Some(vendor) => (vendor.used, Some(dir.join(&vendor.dir)), vendor.url_prefix.clone()),
+            None => (false, None, None),
+        };
+        let bundles = file.bundles.clone();
+        let libraries: Vec<PathBuf> = file
+            .dependencies
+            .values()
+            .filter_map(|dep| match dep {
+                crate::config::Dependency::WithOutput(lib) => match &lib.source {
+                    Source::Path(p) => Some(dir.join(p)),
+                    Source::Registry(_) => None,
+                },
+                crate::config::Dependency::WithoutOutput(Source::Path(p)) => Some(dir.join(p)),
+                crate::config::Dependency::WithoutOutput(Source::Registry(_)) => None,
+            })
+            .collect();
+        let project = ProjectConfig {
+            path,
+            dir,
+            pins: file.pins,
+            libraries,
+            assets: file.assets,
+            bundles,
+            vendor: file.vendor,
+            vendor_used,
+            vendor_dir,
+            vendor_url_prefix,
+        };
         let entry_results = file
             .dependencies
             .into_iter()
@@ -565,13 +627,25 @@ impl CacheKeys for LibraryJobs<LibraryDependencies> {
 
 impl LibraryJobs<LibraryDependencies> {
     /// The jobs, or every problem of every entry.
-    fn into_jobs(cached: Cached<Self>) -> Result<Vec<GenerationJob>, Error> {
+    fn into_jobs(cached: Cached<Self>) -> Result<PlannedJobs, Error> {
         let (pending, found) = cached.into_parts();
         let cache_entries: BTreeMap<Integrity, InCache> =
             pending.cache_keys().into_iter().zip(found).collect();
         let LibraryJobs { project, entries } = pending;
-        collect_validated(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
-            .map_err(|problems| Error::Entries { problems: problems.into_vec() })
+        let jobs =
+            collect_validated(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
+                .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
+        Ok(PlannedJobs {
+            jobs,
+            config_dir: project.dir,
+            pins: project.pins,
+            libraries: project.libraries,
+            assets: project.assets,
+            bundles: project.bundles,
+            vendor: project.vendor,
+            vendor_used: project.vendor_used,
+            vendor_dir: project.vendor_dir,
+        })
     }
 }
 
@@ -588,10 +662,12 @@ impl LibraryEntry<LibraryDependencies> {
             Some(layout_problem) => Err(layout_problem),
             None => Ok(manifest),
         };
+        let make_entry =
+            |problem| Entry { path: project.path.clone(), name: name.clone(), problem };
         let manifest = state
             .and_then(|dependencies| dependencies.checked(cache_entries))
             .and_then(placed)
-            .map_err(|problem| entry_error(&project.path, &name, problem))?;
+            .map_err(|problem| NonEmptyVec::from(make_entry(problem)))?;
         Ok(GenerationJob {
             name,
             dir: manifest.library,
@@ -599,15 +675,21 @@ impl LibraryEntry<LibraryDependencies> {
             settings: CodegenSettings {
                 output,
                 types: library.settings.types.map(|types| project.dir.join(types)),
+                tokens: library
+                    .settings
+                    .tokens
+                    .into_iter()
+                    .map(|path| project.dir.join(path))
+                    .collect(),
+                import_base: library
+                    .settings
+                    .import_base
+                    .or_else(|| project.vendor_url_prefix.clone()),
                 ..library.settings
             },
             pins: project.pins.clone(),
         })
     }
-}
-
-fn entry_error(path: &Path, name: &str, problem: Problem) -> NonEmptyVec<Entry> {
-    NonEmptyVec::from(Entry { path: path.to_path_buf(), name: name.to_owned(), problem })
 }
 
 #[cfg(test)]
@@ -621,7 +703,7 @@ struct ListJobs(Generate);
 #[cfg(test)]
 impl Command for ListJobs {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        self.0.generation_jobs(project).map(listed).report()
+        self.0.generation_jobs(project).map(|planned| listed(planned.jobs)).report()
     }
 }
 
@@ -672,6 +754,10 @@ mod tests {
             vscode_data: None,
             css_data: None,
             cache: None,
+            meta: false,
+            serde: false,
+            tokens: Vec::new(),
+            used: false,
         }
     }
 
@@ -704,6 +790,11 @@ mod tests {
                 except: Vec::new(),
                 rename: Vec::new(),
                 strip_prefix: None,
+                meta: false,
+                serde: false,
+                tokens: Vec::new(),
+                used: false,
+                import_base: None,
             },
             pins: Pins::from_iter([("lit".parse::<PackageName>()?, pin)]),
         })
@@ -966,7 +1057,15 @@ b = { path = "b", output = "b", layout = "modules" }"#;
     fn requested_jobs() -> Result<CodegenRequest, Box<dyn core::error::Error>> {
         let (config, custom_data, format) =
             ("app/sofi.toml".into(), CustomDataOutputs::default(), Format::Text);
-        Ok(CodegenRequest { config, jobs: vec![path_job()?], custom_data, format })
+        Ok(CodegenRequest {
+            config,
+            jobs: vec![path_job()?],
+            custom_data,
+            format,
+            used: false,
+            skip_vendor_dir: None,
+            bundle_url: None,
+        })
     }
 
     /// The answers of a project of `PATH` whose generator says `response` to `request`.

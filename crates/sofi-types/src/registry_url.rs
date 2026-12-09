@@ -102,7 +102,8 @@ fn parse_registry_url(text: &str) -> Result<RegistryUrl, ParseError> {
         .try_into()
 }
 
-impl_str_newtype!(@custom_as_str RegistryUrl, err = ParseError, parse = parse_registry_url);
+impl_str_newtype!(@str_traits RegistryUrl);
+impl_str_newtype!(@parse_traits RegistryUrl, err = ParseError, parse = parse_registry_url);
 
 impl RegistryUrl {
     /// The URL without its trailing `/`.
@@ -242,7 +243,8 @@ fn parse_tarball_url(text: &str) -> Result<TarballUrl, ParseError> {
         .try_into()
 }
 
-impl_str_newtype!(@custom_as_str TarballUrl, err = ParseError, parse = parse_tarball_url);
+impl_str_newtype!(@str_traits TarballUrl);
+impl_str_newtype!(@parse_traits TarballUrl, err = ParseError, parse = parse_tarball_url);
 
 impl TarballUrl {
     /// The `host[:port]` of the URL.

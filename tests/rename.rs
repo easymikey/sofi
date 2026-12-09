@@ -36,9 +36,9 @@ mod tests {
         std::fs::write(&path, manifest.to_string()).unwrap();
         let generated = Elements::new(&path).strip_prefix("ui-").generate().unwrap();
         let code = generated.to_string();
-        assert!(code.contains("pub struct Button {"));
+        assert!(code.contains("pub struct Button("));
         assert!(code.contains("<ui-button"));
-        assert!(code.contains("pub struct XBox {"));
+        assert!(code.contains("pub struct XBox("));
         let conflicts: Vec<_> = generated.diagnostics().map(ToString::to_string).collect();
         assert_eq!(
             conflicts,
@@ -94,10 +94,10 @@ mod tests {
             text(&all.clone().only(parsed(["sl-button"])).only(parsed(["sl-badge"]))).unwrap();
         assert_eq!(both, text(&all.clone().only(parsed(["sl-button", "sl-badge"]))).unwrap());
         assert!(both.contains("SlBadge") && both.contains("SlButton"), "{both}");
-        assert!(!both.contains("pub struct SlIcon "), "{both}");
+        assert!(!both.contains("pub struct SlIcon("), "{both}");
         assert_eq!(text(&all.clone().only([])).unwrap(), text(&all).unwrap());
         let fewer = text(&all.except(parsed(["sl-icon*"])).except(parsed(["sl-button"]))).unwrap();
-        assert!(fewer.contains("SlBadge") && !fewer.contains("pub struct SlIcon "), "{fewer}");
+        assert!(fewer.contains("SlBadge") && !fewer.contains("pub struct SlIcon("), "{fewer}");
         assert!(!fewer.contains("pub struct SlButton "), "{fewer}");
     }
 

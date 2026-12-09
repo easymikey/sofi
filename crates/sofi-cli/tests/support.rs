@@ -45,12 +45,13 @@ pub(crate) fn cached_dir(
     project: &Path,
     name: &str,
 ) -> Result<PathBuf, Box<dyn core::error::Error>> {
-    let table: toml::Table = std::fs::read_to_string(project.join("sofi.toml"))?.parse()?;
+    let table: toml_edit::DocumentMut =
+        std::fs::read_to_string(project.join("sofi.toml"))?.parse()?;
     let integrity = table
         .get("pins")
         .and_then(|pins| pins.get(name))
         .and_then(|pin| pin.get("integrity"))
-        .and_then(toml::Value::as_str)
+        .and_then(toml_edit::Item::as_str)
         .ok_or("the package is not pinned")?;
     Ok(project.join("cache/npm").join(integrity.parse::<Integrity>()?.cache_path()))
 }

@@ -3,21 +3,23 @@
 
 use std::collections::BTreeSet;
 
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{TSType, TSTypeName};
 use sofi_types::element::{InvalidTagName, TagName};
-use swc_ecma_ast::{TsEntityName, TsType};
 
 use super::{
     Access, Attribute, AttributeReflection, CssCustomProperty, Detail, Element, Event, HostKind,
     HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath, Named, Nullish, Property,
     Slot, SlotKey, Style, ValueKind, ValueType,
+    eval::{analyze_arms_in_arena, analyze_ast_in_arena},
     typescript::{
-        Arm, TypeLookup, analyze_ast, arm, parse_type_ast, parse_typed_analysis, type_arguments,
-        union_members, unparen,
+        TypeLookup, parse_type_in_arena, parse_typed_analysis_in, type_arguments, union_members,
+        unparen,
     },
-    value_type::{analyze_arms, has_host_member, split_host_arms, union_text},
+    value_type::{has_host_member, split_host_arms, union_text},
 };
 use crate::{
-    manifest::declarations,
+    manifest::declarations::{self, ArenaDeclarations},
     manifest::{
         Deprecated,
         cem::{self, Manifest},
@@ -93,7 +95,14 @@ pub(crate) fn elements(
     manifest: &Manifest,
     declarations: Option<&declarations::Declarations>,
 ) -> (Vec<Element>, Vec<crate::Diagnostic>) {
-    let index = DeclarationIndex::new(manifest, declarations);
+    let allocator = Allocator::default();
+    let arena = declarations.map(|decls| decls.parse_arena(&allocator));
+    let eval_env = EvalEnv {
+        declarations: arena.as_ref().map(ArenaDeclarations::declarations),
+        allocator: &allocator,
+        arena: arena.as_ref(),
+    };
+    let index = DeclarationIndex::new(manifest, eval_env);
     let definitions: std::collections::BTreeMap<&str, &str> = manifest
         .modules
         .iter()
@@ -152,7 +161,7 @@ type ElementCandidate<'m> =
 /// The element `candidate` declares, or the diagnostics why it declares none;
 /// `seen_tags` records already-claimed tags in O(log N).
 fn candidate_element(
-    index: &DeclarationIndex<'_>,
+    index: &DeclarationIndex<'_, '_, '_>,
     seen_tags: &mut BTreeSet<TagName>,
     &(path, import, declaration, text, ref parsed): &ElementCandidate<'_>,
 ) -> (Option<Element>, Vec<crate::Diagnostic>) {
@@ -168,10 +177,7 @@ fn candidate_element(
     }
     let members = members(index, path, declaration);
     let (attributes, invalid) = split(
-        members
-            .attributes
-            .into_iter()
-            .map(|declared| attribute(tag, index.declarations, &declared)),
+        members.attributes.into_iter().map(|declared| attribute(tag, index.eval_env, &declared)),
     );
     let (slots, bad_slots) = checked_slots(tag, members.slots);
     let (dependency_tags, bad_dependencies) = parsed_dependencies(tag, declaration);
@@ -183,7 +189,7 @@ fn candidate_element(
                 AttributeReflection::PropertyOnly => member.attribute.is_none(),
                 AttributeReflection::ReflectedAttribute => member.attribute.is_some(),
             })
-            .map(|(at, class, member)| property(index.declarations, (at, class), member, exposure))
+            .map(|(at, class, member)| property(index.eval_env, (at, class), member, exposure))
             .collect()
     };
     let element = Element {
@@ -254,15 +260,23 @@ fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
     }
 }
 
-/// Declarations by `(module path, name)` and by name alone.
-pub(super) struct DeclarationIndex<'m> {
-    by_path: std::collections::BTreeMap<(&'m str, &'m str), ModuleDeclaration<'m>>,
-    by_name: std::collections::BTreeMap<&'m str, ModuleDeclaration<'m>>,
-    declarations: Option<&'m declarations::Declarations>,
+/// Stack-scoped Oxc arena + declaration index passed through lowering.
+#[derive(Clone, Copy)]
+struct EvalEnv<'ar, 'a> {
+    declarations: Option<&'a declarations::Declarations>,
+    allocator: &'a Allocator,
+    arena: Option<&'ar ArenaDeclarations<'a>>,
 }
 
-impl<'m> DeclarationIndex<'m> {
-    fn new(manifest: &'m Manifest, declarations: Option<&'m declarations::Declarations>) -> Self {
+/// Declarations by `(module path, name)` and by name alone.
+pub(super) struct DeclarationIndex<'ar, 'a, 'm> {
+    by_path: std::collections::BTreeMap<(&'m str, &'m str), ModuleDeclaration<'m>>,
+    by_name: std::collections::BTreeMap<&'m str, ModuleDeclaration<'m>>,
+    eval_env: EvalEnv<'ar, 'a>,
+}
+
+impl<'ar, 'a, 'm> DeclarationIndex<'ar, 'a, 'm> {
+    fn new(manifest: &'m Manifest, eval_env: EvalEnv<'ar, 'a>) -> Self {
         let entries: Vec<_> = manifest
             .modules
             .iter()
@@ -276,7 +290,7 @@ impl<'m> DeclarationIndex<'m> {
                 .map(|&entry| ((entry.0, entry.1.name.as_str()), entry))
                 .collect(),
             by_name: entries.iter().rev().map(|&entry| (entry.1.name.as_str(), entry)).collect(),
-            declarations,
+            eval_env,
         }
     }
 
@@ -293,7 +307,7 @@ impl<'m> DeclarationIndex<'m> {
 /// `declaration` and its ancestors depth-first, parents in order, each once,
 /// on an explicit stack without cloning state per step.
 fn lineage<'m>(
-    index: &DeclarationIndex<'m>,
+    index: &DeclarationIndex<'_, '_, 'm>,
     path: &'m str,
     declaration: &'m cem::Declaration,
 ) -> Vec<ModuleDeclaration<'m>> {
@@ -307,7 +321,7 @@ fn lineage<'m>(
     reason = "in-place DFS stack/visited state in from_fn avoids cloning per step"
 )]
 fn pop_fresh<'m>(
-    index: &DeclarationIndex<'m>,
+    index: &DeclarationIndex<'_, '_, 'm>,
     stack: &mut Vec<ModuleDeclaration<'m>>,
     visited: &mut BTreeSet<(&'m str, &'m str)>,
 ) -> Option<ModuleDeclaration<'m>> {
@@ -387,7 +401,7 @@ fn cem_slot_key(item: &cem::Slot) -> SlotKey<'_> {
 }
 
 fn members<'m>(
-    index: &DeclarationIndex<'m>,
+    index: &DeclarationIndex<'_, '_, 'm>,
     path: &'m str,
     declaration: &'m cem::Declaration,
 ) -> Members<'m> {
@@ -416,7 +430,7 @@ fn members<'m>(
         properties,
         events: first_by(events, |&(_, _, event)| event.name.as_str())
             .into_iter()
-            .map(|(at, class, declared)| event(index.declarations, (at, class), declared))
+            .map(|(at, class, declared)| event(index.eval_env, (at, class), declared))
             .collect(),
         methods: first_by(methods, |member| member.name.as_str())
             .into_iter()
@@ -444,18 +458,12 @@ fn type_scope<'p>(
     })
 }
 
-fn event(
-    declarations: Option<&declarations::Declarations>,
-    site: (&str, &str),
-    event: &cem::Event,
-) -> Event {
+fn event(env: EvalEnv<'_, '_>, site: (&str, &str), event: &cem::Event) -> Event {
     let text = event.ty.as_ref().map(|ty| ty.text.trim()).unwrap_or_default();
     let detail = match &event.ty {
         None => Detail::None,
         Some(_) if text.is_empty() => Detail::None,
-        Some(ty) => {
-            detail_shape(declarations, site, ty, text).map(Detail::Mapped).unwrap_or(Detail::JsOnly)
-        }
+        Some(ty) => detail_shape(env, site, ty, text).map(Detail::Mapped).unwrap_or(Detail::JsOnly),
     };
     Event {
         name: event.name.clone(),
@@ -467,26 +475,31 @@ fn event(
 
 /// The JSON shape of event type `ty`, parsed once without re-parsing `CustomEvent<A>` arguments.
 fn detail_shape(
-    declarations: Option<&declarations::Declarations>,
+    env: EvalEnv<'_, '_>,
     site: (&str, &str),
     ty: &cem::TypeText,
     text: &str,
 ) -> Option<JsonShape> {
-    let scope = type_scope(declarations, site, ty).map(TypeLookup::in_package);
-    let ast = parse_type_ast(text)?;
-    let custom_args: Option<Vec<&TsType>> =
-        union_members(&ast.ty).iter().map(|member| custom_event_argument(member)).collect();
+    let scope = type_scope(env.declarations, site, ty).map(TypeLookup::in_package);
+    let (ast, source) = parse_type_in_arena(env.allocator, text)?;
+    let custom_args: Option<Vec<&TSType<'_>>> =
+        union_members(ast).into_iter().map(custom_event_argument).collect();
     if let Some(args) = custom_args {
-        return analyze_arms(&args, &ast.source, scope.as_ref()).ty.kind.into_shape(None);
+        return analyze_arms_in_arena(env.arena, &args, source, scope.as_ref())
+            .ty
+            .kind
+            .into_shape(None);
     }
     let dom = text.ends_with("Event") && text.chars().all(|c| c.is_ascii_alphanumeric());
     (!dom)
-        .then(|| analyze_ast(&ast.ty, &ast.source, scope.as_ref()).ty.kind.into_shape(None))
+        .then(|| {
+            analyze_ast_in_arena(env.arena, ast, source, scope.as_ref()).ty.kind.into_shape(None)
+        })
         .flatten()
 }
 
 fn property(
-    declarations: Option<&declarations::Declarations>,
+    env: EvalEnv<'_, '_>,
     site: (&str, &str),
     member: &cem::Member,
     exposure: AttributeReflection,
@@ -496,19 +509,15 @@ fn property(
     let ty = member
         .ty
         .as_ref()
-        .map(|ty| property_type(declarations, site, ty))
+        .map(|ty| property_type(env, site, ty))
         .unwrap_or(JsPropertyType::Untyped);
     Property::new(member.name.clone(), text.trim().to_owned(), (exposure, access), ty)
 }
 
 /// Preserves presence and treats an unmodelled type with a host part as JS-only.
-fn property_type(
-    declarations: Option<&declarations::Declarations>,
-    site: (&str, &str),
-    ty: &cem::TypeText,
-) -> JsPropertyType {
-    let scope = type_scope(declarations, site, ty);
-    let typed = parse_typed_analysis(ty, scope.as_ref());
+fn property_type(env: EvalEnv<'_, '_>, site: (&str, &str), ty: &cem::TypeText) -> JsPropertyType {
+    let scope = type_scope(env.declarations, site, ty);
+    let typed = parse_typed_analysis_in(env.allocator, env.arena, ty, scope.as_ref());
     if let Some(allowed) = typed.only_nullish {
         let fallback = (!typed.effective.kind.is_unknown()).then(|| Box::new(typed.effective));
         return JsPropertyType::OnlyNullish { allowed, fallback };
@@ -521,7 +530,7 @@ fn property_type(
         },
         ValueKind::Unknown(unmodelled) => unmodelled_property_type(
             unmodelled,
-            typed.declared_ast.as_ref(),
+            typed.declared_ast,
             (typed.effective.nullish, typed.required_value),
             scope.as_ref(),
         ),
@@ -534,14 +543,14 @@ fn property_type(
     }
 }
 
-fn unmodelled_property_type(
+fn unmodelled_property_type<'a>(
     unmodelled: String,
-    declared_ast: Option<&super::typescript::ParsedType>,
+    declared_ast: Option<(&'a TSType<'a>, &'a str)>,
     (nullish, required_value): (Nullish, bool),
     scope: Option<&TypeLookup<'_>>,
 ) -> JsPropertyType {
     let has_host =
-        !unmodelled.is_empty() && declared_ast.is_some_and(|ast| has_host_member(&ast.ty, scope));
+        !unmodelled.is_empty() && declared_ast.is_some_and(|(ast, _)| has_host_member(ast, scope));
     if has_host {
         return JsPropertyType::JsOnly {
             host: HostValue { kind: HostKind::Opaque, text: unmodelled },
@@ -570,7 +579,7 @@ struct DeclaredAttribute<'m> {
 /// looked up from its declaration file.
 fn attribute(
     tag: &TagName,
-    declarations: Option<&declarations::Declarations>,
+    env: EvalEnv<'_, '_>,
     declared: &DeclaredAttribute<'_>,
 ) -> Result<Attribute, crate::Diagnostic> {
     let &DeclaredAttribute { at, class, name, description, ty, default, deprecated } = declared;
@@ -580,10 +589,9 @@ fn attribute(
         .filter(|text| !matches!(*text, "" | "undefined" | "null"))
         .map(str::to_owned);
     // Untyped: any string, server render needs it.
-    let (ty, dropped) =
-        ty.map(|ty| typed_attribute(declarations, (at, class), ty)).unwrap_or_else(|| {
-            (ValueType { kind: ValueKind::String, nullish: Nullish::Neither }, None)
-        });
+    let (ty, dropped) = ty.map(|ty| typed_attribute(env, (at, class), ty)).unwrap_or_else(|| {
+        (ValueType { kind: ValueKind::String, nullish: Nullish::Neither }, None)
+    });
     Ok(Attribute {
         name,
         description: description.cloned(),
@@ -597,19 +605,19 @@ fn attribute(
 /// The type of an attribute typed `ty`, and the host part of it that server
 /// render drops, computed directly over parsed union arms without string re-parsing.
 fn typed_attribute(
-    declarations: Option<&declarations::Declarations>,
+    env: EvalEnv<'_, '_>,
     site: (&str, &str),
     ty: &cem::TypeText,
 ) -> (ValueType, Option<String>) {
-    let scope = type_scope(declarations, site, ty);
-    let typed = parse_typed_analysis(ty, scope.as_ref());
+    let scope = type_scope(env.declarations, site, ty);
+    let typed = parse_typed_analysis_in(env.allocator, env.arena, ty, scope.as_ref());
     let first = typed.effective;
     let rescued = first
         .kind
         .is_unknown()
-        .then_some(typed.declared_ast.as_ref())
+        .then_some(typed.declared_ast)
         .flatten()
-        .and_then(|ast| rescue_non_host_arms(&ast.ty, &ast.source, scope.as_ref()))
+        .and_then(|(ast, source)| rescue_non_host_arms(ast, source, env, scope.as_ref()))
         .filter(|(kept, _)| !kept.kind.is_unknown());
     let (parsed, dropped) = rescued.map(|(kept, host)| (kept, Some(host))).unwrap_or((first, None));
     // Nothing renderable: server render treats it as any unmodelled type.
@@ -626,28 +634,31 @@ fn typed_attribute(
     (ValueType { kind, ..parsed }, dropped)
 }
 
-fn rescue_non_host_arms(
-    ty: &TsType,
-    source: &str,
+fn rescue_non_host_arms<'a>(
+    ty: &'a TSType<'a>,
+    source: &'a str,
+    env: EvalEnv<'_, 'a>,
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<(ValueType, String)> {
     let (host, rest) = split_host_arms(ty, scope);
     if host.is_empty() {
         return None;
     }
-    let has_renderable =
-        rest.iter().any(|member| !matches!(arm(member, source), Arm::Null | Arm::Undefined));
-    has_renderable
-        .then(|| (analyze_arms(&rest, source, scope).ty, union_text(&host, source, scope)))
+    let has_renderable = rest.iter().any(|member| {
+        !matches!(unparen(member), TSType::TSNullKeyword(_) | TSType::TSUndefinedKeyword(_))
+    });
+    has_renderable.then(|| {
+        (analyze_arms_in_arena(env.arena, &rest, source, scope).ty, union_text(&host, source))
+    })
 }
 
 /// The detail type node `A` when `member` is `CustomEvent<A>`.
-fn custom_event_argument(member: &TsType) -> Option<&TsType> {
-    let TsType::TsTypeRef(reference) = unparen(member) else {
+fn custom_event_argument<'a>(member: &'a TSType<'a>) -> Option<&'a TSType<'a>> {
+    let TSType::TSTypeReference(reference) = unparen(member) else {
         return None;
     };
     match (&reference.type_name, type_arguments(reference).as_slice()) {
-        (TsEntityName::Ident(name), [detail]) if name.sym == "CustomEvent" => Some(detail),
+        (TSTypeName::IdentifierReference(id), [detail]) if id.name == "CustomEvent" => Some(detail),
         _ => None,
     }
 }

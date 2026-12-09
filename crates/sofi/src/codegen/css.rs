@@ -9,7 +9,7 @@ pub(super) fn style_builder(
     tag: &str,
     element: &Ident,
     properties: &[CssCustomProperty],
-    taken: &mut TypeNames,
+    (taken, opt_str): (&mut TypeNames, Option<&Ident>),
 ) -> TokenStream {
     if properties.is_empty() {
         return TokenStream::new();
@@ -53,6 +53,15 @@ pub(super) fn style_builder(
     let doc = format!(
         " CSS custom properties of [`{element}`] for its `style` attribute, in call order."
     );
+    let opt_str_impl = opt_str.map(|opt_str| {
+        quote! {
+            impl #opt_str for #id {
+                fn as_opt_cow(&self) -> Option<std::borrow::Cow<'_, str>> {
+                    Some(std::borrow::Cow::Owned(self.to_string()))
+                }
+            }
+        }
+    });
     quote! {
         #[doc = #doc]
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -93,6 +102,7 @@ pub(super) fn style_builder(
                 style.to_string()
             }
         }
+        #opt_str_impl
     }
 }
 
@@ -122,23 +132,28 @@ pub(super) struct StyleTypes {
     pub(super) part: Option<Ident>,
     pub(super) css_property: Option<Ident>,
     pub(super) state: Option<Ident>,
+    pub(super) meta: bool,
+}
+
+pub(super) fn style_types(elements: &[Element], taken: &mut TypeNames, meta: bool) -> StyleTypes {
+    if !meta {
+        return StyleTypes { slot: None, part: None, css_property: None, state: None, meta: false };
+    }
+    StyleTypes {
+        slot: style_type(elements, taken, |e| !e.style.slots.is_empty(), "Slot"),
+        part: style_type(elements, taken, |e| !e.style.parts.is_empty(), "Part"),
+        css_property: style_type(
+            elements,
+            taken,
+            |e| !e.style.css_custom_properties.is_empty(),
+            "CssProperty",
+        ),
+        state: style_type(elements, taken, |e| !e.style.states.is_empty(), "State"),
+        meta: true,
+    }
 }
 
 impl StyleTypes {
-    pub(super) fn new(elements: &[Element], taken: &mut TypeNames) -> Self {
-        Self {
-            slot: style_type(elements, taken, |e| !e.style.slots.is_empty(), "Slot"),
-            part: style_type(elements, taken, |e| !e.style.parts.is_empty(), "Part"),
-            css_property: style_type(
-                elements,
-                taken,
-                |e| !e.style.css_custom_properties.is_empty(),
-                "CssProperty",
-            ),
-            state: style_type(elements, taken, |e| !e.style.states.is_empty(), "State"),
-        }
-    }
-
     pub(super) fn structs(&self) -> TokenStream {
         let none = quote! {};
         let slot = named_struct(self.slot.as_ref(), " A slot; `\"\"` is the default one.", &none);
@@ -167,8 +182,6 @@ fn style_type(
     elements.iter().any(list).then(|| names.fresh(base))
 }
 
-/// The struct `id` of a name and description entry, documented by `doc`.
-/// `extra` fields follow the name and description.
 fn named_struct(id: Option<&Ident>, doc: &str, extra: &TokenStream) -> Option<TokenStream> {
     id.map(|id| {
         quote! {
@@ -246,14 +259,23 @@ fn style_enums(
 }
 
 /// `SLOTS`, `PARTS`, `CSS_PROPERTIES`, `STATES` of `element` and the enums of
-/// the last three; nothing for an empty list.
+/// the last three (when `meta` is enabled), plus the `*Style` CSS builder;
+/// nothing for an empty list.
 pub(super) fn style(
     element: &Element,
     name: &Ident,
     types: &StyleTypes,
-    taken: &mut TypeNames,
+    (taken, opt_str): (&mut TypeNames, Option<&Ident>),
 ) -> TokenStream {
     let style = &element.style;
+    if !types.meta {
+        return style_builder(
+            element.tag.as_str(),
+            name,
+            &style.css_custom_properties,
+            (taken, opt_str),
+        );
+    }
     let css_id = types.css_property.as_ref();
     let css_entries = style.css_custom_properties.iter().map(|item| {
         let (item_name, description) = (&item.name, &item.description);
@@ -327,15 +349,117 @@ pub(super) fn style(
         .into_iter()
         .flatten()
         .chain((!style.css_custom_properties.is_empty()).then(|| {
-            style_builder(element.tag.as_str(), name, &style.css_custom_properties, taken)
+            style_builder(
+                element.tag.as_str(),
+                name,
+                &style.css_custom_properties,
+                (taken, opt_str),
+            )
         }))
         .collect();
     if consts.is_empty() {
-        return TokenStream::new();
+        return quote! { #(#enums)* };
     }
     quote! {
         impl #name { #(#consts)* }
         #(#enums)*
+    }
+}
+
+/// Scans `--<token-name>:` custom property declarations from `css_files` and
+/// emits `pub mod tokens { pub const ...: &str = "var(--...)"; }`.
+pub(super) fn tokens_module(css_files: &[String], strip_prefix: Option<&str>) -> TokenStream {
+    let tokens: std::collections::BTreeSet<String> =
+        css_files.iter().flat_map(|css| scan_css_tokens(css)).collect();
+    if tokens.is_empty() {
+        return TokenStream::new();
+    }
+    let (_, names) = Names::default().thread(&tokens.iter().collect::<Vec<_>>(), |taken, token| {
+        taken.fresh(&token_const_name(token, strip_prefix))
+    });
+    let consts = tokens.iter().zip(names).map(|(token, const_name)| {
+        let ident = format_ident!("{const_name}");
+        let doc = format!(" CSS custom property `{token}`.");
+        let value = format!("var({token})");
+        quote! {
+            #[doc = #doc]
+            pub const #ident: &str = #value;
+        }
+    });
+    quote! {
+        /// CSS custom property design tokens.
+        pub mod tokens {
+            #(#consts)*
+        }
+    }
+}
+
+fn next_css_chunk<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    if rest.is_empty() {
+        return None;
+    }
+    let Some((before, after)) = rest.split_once("/*") else {
+        return Some(core::mem::take(rest));
+    };
+    *rest = after.split_once("*/").map(|(_, tail)| tail).unwrap_or("");
+    Some(before)
+}
+
+fn strip_css_comments(mut rest: &str) -> String {
+    core::iter::from_fn(|| next_css_chunk(&mut rest)).collect()
+}
+
+fn scan_css_tokens(css: &str) -> std::collections::BTreeSet<String> {
+    let cleaned = strip_css_comments(css);
+    let mut pos = 0;
+    core::iter::from_fn(|| {
+        let rel = cleaned.get(pos..)?.find("--")?;
+        let start = pos + rel;
+        let token = parse_token_at(&cleaned, start);
+        pos = token.as_ref().map(|(_, next)| *next).unwrap_or(start + 2);
+        Some(token.map(|(name, _)| name))
+    })
+    .flatten()
+    .collect()
+}
+
+fn parse_token_at(cleaned: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = cleaned.as_bytes();
+    let prev = start.checked_sub(1).and_then(|idx| bytes.get(idx).copied());
+    if !prev.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'{' | b';')) {
+        return None;
+    }
+    let after_dashes = start + 2;
+    let len = bytes
+        .get(after_dashes..)?
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        .count();
+    if len == 0 {
+        return None;
+    }
+    let end = after_dashes + len;
+    if !cleaned.get(end..)?.trim_start().starts_with(':') {
+        return None;
+    }
+    Some((cleaned.get(start..end)?.to_owned(), end))
+}
+
+fn token_const_name(token: &str, strip_prefix: Option<&str>) -> String {
+    use heck::ToShoutySnakeCase;
+
+    let raw = token.strip_prefix("--").unwrap_or(token);
+    let prefix = strip_prefix.map(|p| p.strip_prefix("--").unwrap_or(p)).filter(|p| !p.is_empty());
+    let trimmed =
+        prefix.and_then(|p| raw.strip_prefix(p)).filter(|rest| !rest.is_empty()).unwrap_or(raw);
+    let ascii = deunicode::deunicode_with_tofu(trimmed, "_");
+    let shouty = ascii.to_shouty_snake_case();
+    if shouty.is_empty() {
+        "TOKEN".to_owned()
+    } else if shouty.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+        format!("_{shouty}")
+    } else {
+        shouty
     }
 }
 
@@ -413,7 +537,8 @@ mod tests {
             },
         ];
         let mut taken = TypeNames(Names::default());
-        let code = style_builder("x", &format_ident!("XWidget"), &props, &mut taken).to_string();
+        let code =
+            style_builder("x", &format_ident!("XWidget"), &props, (&mut taken, None)).to_string();
         assert!(code.contains("fn set (mut self"), "{code}");
         assert!(code.contains("pub fn set_2 (self"), "{code}");
         assert!(code.contains("self . set (\"--x-set\" , value)"), "{code}");

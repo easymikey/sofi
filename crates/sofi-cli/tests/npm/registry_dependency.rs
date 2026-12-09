@@ -26,16 +26,16 @@ fn sofi(dir: &Path, command: &str, args: &[&str]) -> io::Result<Output> {
 /// on `registry`: (name, version, integrity) each.
 fn pins_of(registry: &MiniRegistry) -> TestResult<Vec<(String, String, String)>> {
     let added = registry.add(&[&format!("{KIT}@^1.1.0")], None)?;
-    let table: toml::Table =
+    let table: toml_edit::DocumentMut =
         std::fs::read_to_string(added.project.path().join("sofi.toml"))?.parse()?;
     Ok(table
         .get("pins")
-        .and_then(toml::Value::as_table)
+        .and_then(toml_edit::Item::as_table_like)
         .into_iter()
-        .flatten()
+        .flat_map(|pins| pins.iter())
         .filter_map(|(name, pin)| {
             Some((
-                name.clone(),
+                name.to_owned(),
                 pin.get("version")?.as_str()?.to_owned(),
                 pin.get("integrity")?.as_str()?.to_owned(),
             ))
@@ -76,13 +76,19 @@ mod tests {
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {
+        let pinned_kit = format!("{KIT}@1.1.0");
         std::fs::read_to_string(dir.join("src/ui.rs"))
             .unwrap()
             .lines()
             .skip(1)
             .filter(|line| !line.starts_with("pub const IMPORT_MAP"))
-            .map(|line| line.replace("@sofi-fixtures/ui-kit", KIT))
+            .map(|line| normalize_fixture_line(line, &pinned_kit))
             .collect::<Vec<String>>()
+    }
+
+    fn normalize_fixture_line(line: &str, pinned_kit: &str) -> String {
+        line.replace("@sofi-fixtures/ui-kit@0.0.0", pinned_kit)
+            .replace("@sofi-fixtures/ui-kit", KIT)
     }
 
     #[test]
@@ -106,7 +112,7 @@ mod tests {
 
         // then the output equals the one of the library read from disk, but for
         // the header that names the manifest and the import map, which names the
-        // tree; the fixture library is renamed to the registry's name
+        // tree; the fixture library is renamed to the registry's name and version
         assert!(fetched.status.success(), "{}", stderr(&fetched));
         assert!(generated.status.success(), "{}", stderr(&generated));
         assert!(flagged.status.success(), "{}", stderr(&flagged));

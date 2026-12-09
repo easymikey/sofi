@@ -2,7 +2,7 @@
 //! its tag, and free functions that list the modules a page needs.
 
 use super::{Names, pascal};
-use crate::model::Element;
+use crate::{model::Element, plan::import_map::LibraryImportMap};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_types::element::TagName;
@@ -31,10 +31,10 @@ pub(crate) fn element_variants(elements: &[Element]) -> Vec<Ident> {
 /// `script_tags`, `fouc_css_for`, `head_tags` and `render_page` functions over
 /// it; the client backends have no `tag` and skip these.
 pub(crate) fn items(
-    elements: &[Element],
-    structs: &[Ident],
+    (elements, structs): (&[Element], &[Ident]),
     outside: &[&Element],
     tag: &Ident,
+    import_map: Option<&LibraryImportMap<'_>>,
 ) -> TokenStream {
     let consts = elements.iter().zip(structs).map(|(element, name)| {
         let module = element.module.as_str();
@@ -50,19 +50,22 @@ pub(crate) fn items(
         }
     });
     let rows: Vec<&Element> = elements.iter().chain(outside.iter().copied()).collect();
+    if rows.is_empty() {
+        return empty_tag_items(tag);
+    }
     let variants = variants(&rows);
     let row_count = rows.len();
     let words = row_count.div_ceil(64);
     let indices: Vec<usize> = (0..row_count).collect();
-    let mut module_ids = std::collections::BTreeMap::<&str, usize>::new();
-    let module_indices: Vec<usize> = rows
+    let (module_indices, module_count) = indexed_ids(rows.iter().map(|row| row.module.as_str()));
+    let urls: Vec<String> = rows
         .iter()
         .map(|row| {
-            let next = module_ids.len();
-            *module_ids.entry(row.module.as_str()).or_insert(next)
+            import_map.and_then(|map| map.resolve_url(row.module.as_str())).unwrap_or_default()
         })
         .collect();
-    let module_count = module_ids.len();
+    let (url_indices, url_count) = indexed_ids(urls.iter().map(String::as_str));
+    let url_refs: Vec<&str> = urls.iter().map(String::as_str).collect();
     let names: Vec<&str> = rows.iter().map(|row| row.tag.as_str()).collect();
     let modules: Vec<&str> = rows.iter().map(|row| row.module.as_str()).collect();
     let dependencies: Vec<TokenStream> =
@@ -73,11 +76,14 @@ pub(crate) fn items(
             variants: &variants,
             names: &names,
             modules: &modules,
+            urls: &url_refs,
             dependencies: &dependencies,
             indices: &indices,
             module_indices: &module_indices,
+            url_indices: &url_indices,
             row_count,
             module_count,
+            url_count,
             words,
         },
     );
@@ -91,15 +97,103 @@ pub(crate) fn items(
     }
 }
 
+fn indexed_ids<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usize) {
+    let mut ids = std::collections::BTreeMap::<&str, usize>::new();
+    let indices = keys
+        .map(|key| {
+            let next = ids.len();
+            *ids.entry(key).or_insert(next)
+        })
+        .collect();
+    (indices, ids.len())
+}
+
+fn empty_tag_items(tag: &Ident) -> TokenStream {
+    quote! {
+        /// A tag of the file, then each tag they render that the file leaves
+        /// out: the tags whose modules [`script_tags`] can load.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum #tag {}
+
+        impl #tag {
+            /// The tag as a page writes it.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {}
+            }
+
+            /// Returns a CSS rule that hides this tag until it is defined and
+            /// its optional Lit `defer-hydration` attribute is removed.
+            #[must_use]
+            pub fn fouc_css(self) -> String {
+                match self {}
+            }
+        }
+
+        /// The modules that define `tags` and the tags they render,
+        /// deduplicated, in first-use order.
+        #[must_use]
+        pub fn module_imports(_tags: &[#tag]) -> Vec<&'static str> {
+            Vec::new()
+        }
+
+        /// The `<script type="importmap">` tag of [`IMPORT_MAP`]; put it before
+        /// any module script.
+        #[must_use]
+        pub fn import_map() -> String {
+            IMPORT_MAP_TAG.to_owned()
+        }
+
+        /// `<link rel="modulepreload" href="...">` tags for the resolved module
+        /// URLs of `tags` and the tags they render, deduplicated in first-use order.
+        #[must_use]
+        pub fn preload_tags(_tags: &[#tag]) -> String {
+            String::new()
+        }
+
+        /// One `<script type="module">import "{module}";</script>` per module
+        /// of [`module_imports`]; the page's [`import_map`] resolves the
+        /// specifier to the built file.
+        #[must_use]
+        pub fn script_tags(_tags: &[#tag]) -> String {
+            String::new()
+        }
+
+        /// FOUC-prevention CSS rules for `tags`, deduplicated in first-use order;
+        /// empty when `tags` is empty.
+        #[must_use]
+        pub fn fouc_css_for(_tags: &[#tag]) -> String {
+            String::new()
+        }
+
+        /// [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of
+        /// [`fouc_css_for`], and [`script_tags`] for `tags`.
+        #[must_use]
+        pub fn head_tags(_tags: &[#tag]) -> String {
+            IMPORT_MAP_TAG.to_owned()
+        }
+
+        /// Runs `render`, records every element tag formatted during it, and
+        /// returns `(output, head_tags(&used))`.
+        #[must_use]
+        pub fn render_page<R>(render: impl FnOnce() -> R) -> (R, String) {
+            (render(), IMPORT_MAP_TAG.to_owned())
+        }
+    }
+}
+
 struct TagRows<'a> {
     variants: &'a [Ident],
     names: &'a [&'a str],
     modules: &'a [&'a str],
+    urls: &'a [&'a str],
     dependencies: &'a [TokenStream],
     indices: &'a [usize],
     module_indices: &'a [usize],
+    url_indices: &'a [usize],
     row_count: usize,
     module_count: usize,
+    url_count: usize,
     words: usize,
 }
 
@@ -108,13 +202,17 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
         variants,
         names,
         modules,
+        urls,
         dependencies,
         indices,
         module_indices,
+        url_indices,
         row_count,
         module_count,
+        url_count,
         words,
     } = rows;
+    let thread_local = tag_thread_local(tag);
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
         /// out: the tags whose modules [`script_tags`] can load.
@@ -126,9 +224,11 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
         impl #tag {
             const COUNT: usize = #row_count;
             const MODULES: usize = #module_count;
+            const URLS: usize = #url_count;
             const WORDS: usize = #words;
             const ALL: &[Self] = &[#(Self::#variants,)*];
             const MODULE_INDICES: &[usize] = &[#(#module_indices,)*];
+            const URL_INDICES: &[usize] = &[#(#url_indices,)*];
 
             /// The tag as a page writes it.
             #[must_use]
@@ -163,45 +263,60 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
                 Self::MODULE_INDICES.get(self.index()).copied().unwrap_or(0)
             }
 
+            fn url_index(self) -> usize {
+                Self::URL_INDICES.get(self.index()).copied().unwrap_or(0)
+            }
+
             /// The import specifier of the module that defines the tag.
             const fn module(self) -> &'static str {
                 self.row().1
             }
 
-            /// The tags the element renders internally.
-            const fn dependencies(self) -> &'static [Self] {
+            /// The resolved import map URL of the module that defines the tag.
+            const fn url(self) -> &'static str {
                 self.row().2
             }
 
-            /// The tag, its module and its dependencies.
-            const fn row(self) -> (&'static str, &'static str, &'static [Self]) {
-                match self { #(Self::#variants => (#names, #modules, #dependencies),)* }
+            /// The tags the element renders internally.
+            const fn dependencies(self) -> &'static [Self] {
+                self.row().3
             }
 
-            #[allow(clippy::disallowed_types)]
-            fn with_rendered<R>(
-                f: impl FnOnce(&core::cell::Cell<[u64; Self::WORDS]>) -> R,
-            ) -> R {
-                std::thread_local! {
-                    static RENDERED: core::cell::Cell<[u64; #tag::WORDS]> =
-                        const { core::cell::Cell::new([0; #tag::WORDS]) };
+            /// The tag, its module, its resolved URL and its dependencies.
+            const fn row(self) -> (&'static str, &'static str, &'static str, &'static [Self]) {
+                match self { #(Self::#variants => (#names, #modules, #urls, #dependencies),)* }
+            }
+
+            #thread_local
+        }
+    }
+}
+
+fn tag_thread_local(tag: &Ident) -> TokenStream {
+    quote! {
+        #[allow(clippy::disallowed_types)]
+        fn with_rendered<R>(
+            f: impl FnOnce(&core::cell::Cell<[u64; Self::WORDS]>) -> R,
+        ) -> R {
+            std::thread_local! {
+                static RENDERED: core::cell::Cell<[u64; #tag::WORDS]> =
+                    const { core::cell::Cell::new([0; #tag::WORDS]) };
+            }
+            RENDERED.with(f)
+        }
+
+        #[allow(dead_code)]
+        fn record(self) {
+            let idx = self.index();
+            let word = idx / 64;
+            let bit = 1_u64 << (idx % 64);
+            Self::with_rendered(|cell| {
+                let mut bits = cell.get();
+                if let Some(slot) = bits.get_mut(word) {
+                    *slot |= bit;
+                    cell.set(bits);
                 }
-                RENDERED.with(f)
-            }
-
-            #[allow(dead_code)]
-            fn record(self) {
-                let idx = self.index();
-                let word = idx / 64;
-                let bit = 1_u64 << (idx % 64);
-                Self::with_rendered(|cell| {
-                    let mut bits = cell.get();
-                    if let Some(slot) = bits.get_mut(word) {
-                        *slot |= bit;
-                        cell.set(bits);
-                    }
-                });
-            }
+            });
         }
     }
 }
@@ -240,6 +355,40 @@ fn tag_free_fns(tag: &Ident) -> TokenStream {
         #[must_use]
         pub fn import_map() -> String {
             IMPORT_MAP_TAG.to_owned()
+        }
+
+        /// `<link rel="modulepreload" href="...">` tags for the resolved module
+        /// URLs of `tags` and the tags they render, deduplicated in first-use order.
+        #[must_use]
+        pub fn preload_tags(tags: &[#tag]) -> String {
+            let mut queue = std::collections::VecDeque::from(tags.to_vec());
+            let mut seen_tags = [false; #tag::COUNT];
+            let mut seen_urls = [false; #tag::URLS];
+            let mut out = String::new();
+            while let Some(tag) = queue.pop_front() {
+                let Some(seen) = seen_tags.get_mut(tag.index()) else {
+                    continue;
+                };
+                if *seen {
+                    continue;
+                }
+                *seen = true;
+                queue.extend(tag.dependencies().iter().copied());
+                let url = tag.url();
+                if url.is_empty() {
+                    continue;
+                }
+                if let Some(url_seen @ false) = seen_urls.get_mut(tag.url_index()) {
+                    *url_seen = true;
+                    let _ = core::fmt::Write::write_str(
+                        &mut out,
+                        "<link rel=\"modulepreload\" href=\"",
+                    );
+                    let _ = write_escaped(&mut out, url);
+                    let _ = core::fmt::Write::write_str(&mut out, "\">");
+                }
+            }
+            out
         }
 
         /// One `<script type="module">import "{module}";</script>` per module
@@ -322,16 +471,17 @@ fn page_helpers(tag: &Ident) -> TokenStream {
             out
         }
 
-        /// [`IMPORT_MAP_TAG`], an optional `<style>` block of [`fouc_css_for`],
-        /// and [`script_tags`] for `tags`.
+        /// [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of
+        /// [`fouc_css_for`], and [`script_tags`] for `tags`.
         #[must_use]
         pub fn head_tags(tags: &[#tag]) -> String {
+            let preloads = preload_tags(tags);
             let css = fouc_css_for(tags);
             let scripts = script_tags(tags);
             if css.is_empty() {
-                format!("{IMPORT_MAP_TAG}{scripts}")
+                format!("{IMPORT_MAP_TAG}{preloads}{scripts}")
             } else {
-                format!("{IMPORT_MAP_TAG}<style>{css}</style>{scripts}")
+                format!("{IMPORT_MAP_TAG}{preloads}<style>{css}</style>{scripts}")
             }
         }
 

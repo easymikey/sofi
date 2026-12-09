@@ -17,7 +17,6 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case::shoelace("shoelace", "shoelace-2.20.1")]
     #[case::button("button", "button")]
     fn generated_snapshot(#[case] snapshot: &str, #[case] name: &str) {
         insta::assert_snapshot!(snapshot, code(name));

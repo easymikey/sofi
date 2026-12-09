@@ -5,9 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "pretty")]
+use crate::codegen::Link;
 use crate::{
     Codegen, Error, Errors, Input,
-    codegen::Link,
     plan::placement::{GeneratedPlacement, WritePlan},
 };
 
@@ -19,7 +20,10 @@ pub(super) fn run_in(
     out: Result<PathBuf, Error>,
     stdout: &mut impl Write,
 ) -> Result<(), Errors> {
+    #[cfg(feature = "pretty")]
     let placements = plan.generate_placements(|dir| Link::Include(dir));
+    #[cfg(not(feature = "pretty"))]
+    let placements = plan.generate_placements();
     let manifests = placements.manifests.clone();
     let root = out.as_ref().ok().cloned();
     let write_plan = match placements.plan_writes(out) {

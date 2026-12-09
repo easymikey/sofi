@@ -8,7 +8,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/sofi.svg)](https://crates.io/crates/sofi)
 [![docs.rs](https://docs.rs/sofi/badge.svg)](https://docs.rs/sofi)
-[![MSRV 1.88+](https://img.shields.io/badge/MSRV-1.88%2B-blue)](Cargo.toml)
+[![MSRV 1.96+](https://img.shields.io/badge/MSRV-1.96%2B-blue)](Cargo.toml)
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 </div>
@@ -17,14 +17,15 @@ sofi generates typed Rust bindings from a Custom Elements Manifest (`custom-elem
 
 ## Features
 
-- 🧩 **Typed web components.** Generate bindings for HTML, Maud, Leptos, or Dioxus.
+- 🧩 **Typed web components.** Generate bindings for HTML, Maud, Askama, Leptos, or Dioxus. Server-rendered output stays small: reflection metadata is opt-in.
 - 🔄 **Automatic regeneration.** Regenerate bindings from `build.rs` when the manifest changes.
 - 📦 **Local JavaScript.** Pin packages from [multiple npm registries](docs/guides/packages.md#configure-npm-registries) or use a local folder. Vendor the JavaScript and load it with the generated import map.
+- 🌲 **One command, only what you use.** `sofi sync` fetches, scans your sources for the components you render, vendors or bundles just their JavaScript, and regenerates the bindings. No Node needed.
 - 🔍 **Markup and upgrade checks.** Lint HTML and Maud against the manifest and preview changes before updating a library.
 
 ## Quick start
 
-Install the CLI with Rust 1.100 or later and generate Maud bindings from a manifest:
+Install the CLI with Rust 1.96 or later (the same minimum as the libraries) and generate Maud bindings from a manifest:
 
 ```sh
 cargo install sofi-cli
@@ -45,18 +46,29 @@ fn save_button() -> maud::Markup {
 }
 ```
 
-See [the getting-started guide](docs/getting-started.md) for a walkthrough with `sofi add` and `sofi vendor`.
+With a `sofi.toml`, one command keeps packages, vendored JavaScript, and bindings in sync:
+
+```sh
+sofi sync --used --bundle   # only the components your sources use, bundled into one file
+sofi sync --check           # in CI: fail if anything drifted
+```
+
+See [the getting-started guide](docs/getting-started.md) for a walkthrough with `sofi add` and `sofi vendor`, and the [`sofi sync` reference](docs/reference/cli.md#sofi-sync) for all options.
 
 ## Feature flags
 
 The `sofi` library crate exposes these feature flags:
 
-| Feature     | Enables                                                                         |
-| ----------- | ------------------------------------------------------------------------------- |
-| _(default)_ | Dependency-free HTML element builders (`Display`, `import_map`, `script_tags`). |
-| `maud`      | `maud::Render` implementations and markup helpers.                              |
-| `leptos`    | Typed `view!` components, reactive signal bindings, and custom event callbacks. |
-| `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.           |
+| Feature     | Enables                                                                              |
+| ----------- | ------------------------------------------------------------------------------------ |
+| _(default)_ | HTML element builders (`Display`, `import_map`, `script_tags`), `pretty`, `packages`. |
+| `maud`      | `maud::Render` implementations and markup helpers.                                   |
+| `askama`    | Askama `FastWritable` and `HtmlSafe` implementations.                                |
+| `leptos`    | Typed `view!` components, reactive signal bindings, and custom event callbacks.      |
+| `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |
+| `pretty`    | Formatted generated code (`syn`, `prettyplease`). Turn it off in `build.rs` for faster builds. |
+| `packages`  | Reading packages and `sofi.toml` (`toml_edit`, `tempfile`).                          |
+| `tooling`   | Lint, diff, editor data, and used-component pruning for the CLI.                     |
 
 ## Examples
 

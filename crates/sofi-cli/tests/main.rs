@@ -13,3 +13,4 @@ mod registry_add;
 #[cfg(test)]
 mod registry_set;
 mod support;
+mod sync_and_bundle;

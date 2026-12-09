@@ -36,6 +36,7 @@ pub(super) fn named_union_enum(
             .zip(variants)
             .filter(|&(lit, _)| crate::claim(&mut seen, *lit))
             .map(|(lit, variant)| quote! { #lit => Self::#variant, });
+        let serde_impls = json.serde.then(|| literal_serde_impls(name));
         return quote! {
             #[derive(Debug, Clone, PartialEq, Eq)]
             #[non_exhaustive]
@@ -72,6 +73,8 @@ pub(super) fn named_union_enum(
                     })
                 }
             }
+
+            #serde_impls
         };
     }
     let defs = members.iter().zip(variants).map(|(member, v)| match member {
@@ -105,6 +108,39 @@ pub(super) fn named_union_enum(
                 match self {
                     #(#arms)*
                 }
+            }
+        }
+    }
+}
+
+/// Manual `Serialize` and `Deserialize` for a literal-union attribute enum
+/// without `serde_derive` proc-macro overhead.
+fn literal_serde_impls(name: &Ident) -> TokenStream {
+    quote! {
+        impl ::serde::Serialize for #name {
+            fn serialize<S: ::serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> ::serde::Deserialize<'de> for #name {
+            fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct Visitor;
+
+                impl ::serde::de::Visitor<'_> for Visitor {
+                    type Value = #name;
+
+                    fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                        formatter.write_str("a string")
+                    }
+
+                    fn visit_str<E: ::serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                        let Ok(parsed) = core::str::FromStr::from_str(value);
+                        Ok(parsed)
+                    }
+                }
+
+                deserializer.deserialize_str(Visitor)
             }
         }
     }

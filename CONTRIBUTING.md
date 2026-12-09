@@ -30,7 +30,7 @@ just setup
 
 - [rust-toolchain.toml](rust-toolchain.toml) pins the Rust toolchain, components, and targets.
 - `just setup` installs the tools pinned in `Cargo.toml` into `.bin/` and configures the Git hooks in [prek.toml](prek.toml).
-- Library crates target MSRV `1.88`, and the CLI and test packages target `1.100`. CI checks each workspace member against its minimum Rust version.
+- Workspace crates target MSRV `1.96`. CI checks each workspace member against its minimum Rust version.
 
 ## Verifying changes
 
@@ -52,14 +52,13 @@ When updating outputs or CLI definitions:
 - Review `insta` snapshot diffs carefully, and set `INSTA_UPDATE=always` only when updating snapshots intentionally.
 - Run `just cli-docs` whenever `clap` definitions or help text change so [docs/reference/cli.md](docs/reference/cli.md) stays up to date.
 
-## Commit messages
+## Pull request titles
 
-Write [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) in English with `type(scope): subject` and a lowercase subject, such as `fix(cli): resolve declarations for module entries`.
+Pull requests squash-merge into `main` using the pull request title. Write [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) titles in English with `type(scope): subject` and a lowercase subject, such as `fix(cli): resolve declarations for module entries`:
 
 - Allowed types: `feat`, `fix`, `refactor`, `perf`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`.
-- Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
-- Keep commits atomic: every commit in a pull request branch must build, pass tests, and pass `committed` ([ci.yml](.github/workflows/ci.yml) checks `origin/main..HEAD`).
-- Separate refactors from feature changes and clean up `WIP` or `fixup` commits with `git rebase -i`.
+- Mark breaking changes with `!`, such as `feat!: raise workspace MSRV to 1.96`.
+- Keep `title (#PR)` within 72 characters ([ci.yml](.github/workflows/ci.yml) validates the squash-merge title with `committed`).
 
 ## Code
 

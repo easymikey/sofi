@@ -8,7 +8,7 @@ sort_flags := "--workspace --grouped --no-format --order package,bin,test,featur
 # install git hooks and pinned tools, once after clone
 setup:
     cargo bin --install
-    cargo bin prek install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
+    cargo bin prek install --hook-type pre-commit --hook-type pre-push
 
 # run all local checks required before a pull request
 check: fmt-check spell lint test-all doc deps
@@ -38,7 +38,7 @@ test *filter:
 
 # run the full test suite including doctests, generated consumer tests, and trybuild
 test-all:
-    cargo bin cargo-nextest run --workspace --exclude sofi-compile-tests --all-features --locked --no-tests=warn
+    CARGO_ALIAS_NEXTEST="bin cargo-nextest" cargo bin cargo-insta test --workspace --exclude sofi-compile-tests --all-features --test-runner nextest --dnd --unreferenced=reject --check
     cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --lib --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --features maud --test compile_fail --locked

@@ -18,11 +18,9 @@ fn remove(dir: &Path, args: &[&str]) -> io::Result<Output> {
 
 /// The string at the JSON `pointer` into `sofi.toml` of `dir`.
 fn value(dir: &Path, pointer: &str) -> TestResult<Option<String>> {
-    let table: toml::Table = std::fs::read_to_string(dir.join("sofi.toml"))?.parse()?;
-    Ok(serde_json::to_value(table)?
-        .pointer(pointer)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned))
+    let table: serde_json::Value =
+        toml_edit::de::from_str(&std::fs::read_to_string(dir.join("sofi.toml"))?)?;
+    Ok(table.pointer(pointer).and_then(serde_json::Value::as_str).map(str::to_owned))
 }
 
 #[cfg(test)]

@@ -34,7 +34,7 @@ fn manifest_entry_uses_matching_declarations(
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     let bindings = std::fs::read_to_string(tmp.path().join("bindings.rs")).unwrap();
-    assert!(bindings.contains("pub fn mode(self, mode: impl Into<Mode>)"));
+    assert!(bindings.contains("pub fn mode(self, mode: impl Into<Option<Mode>>)"));
 }
 
 fn minimal_manifest() -> String {

@@ -11,22 +11,26 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(feature = "pretty")]
+use sofi_types::reconcile::ModuleGating;
 use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
     element::TagName,
     paths::{normal, overlap},
     reconcile::{
-        DiskEntry, FeatureConflict, FeatureTable, ManagedOutput, ModuleGating, ReconcileConflict,
-        ReconcileInput, ReconcilePlan,
+        DiskEntry, FeatureConflict, FeatureTable, ManagedOutput, ReconcileConflict, ReconcileInput,
+        ReconcilePlan,
     },
 };
 
+#[cfg(feature = "pretty")]
+use crate::codegen::{Gating, Link};
+#[cfg(feature = "tooling")]
+use crate::model;
 use crate::{
-    Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem,
-    codegen::{self, Gating, Link},
+    Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem, codegen,
     error::{all, both, check},
     files::write,
-    model,
 };
 
 /// Where the modules of several [`Elements`] go, relative to an output root
@@ -62,14 +66,11 @@ pub struct Codegen {
 struct PlacementPath(PathBuf);
 
 impl PlacementPath {
-    fn parse(raw: &Path) -> Result<Self, PlacementProblem> {
-        parse_placement_path(raw)
-    }
-
     fn as_path(&self) -> &Path {
         &self.0
     }
 
+    #[cfg(feature = "pretty")]
     fn slashed(&self) -> String {
         self.0
             .components()
@@ -113,8 +114,10 @@ enum Layout {
     /// One file.
     File,
     /// A directory with `mod.rs` and a file per element.
+    #[cfg(feature = "pretty")]
     Modules,
     /// As `Modules`, each element module behind its feature.
+    #[cfg(feature = "pretty")]
     Features,
 }
 
@@ -124,9 +127,9 @@ trait Describe: fmt::Debug + Send + Sync {
     fn manifest_path(&self) -> &Path;
     fn produce_placed(
         &self,
-        path: &Path,
+        #[cfg(feature = "pretty")] path: &Path,
         layout: Layout,
-        link: Link<'_>,
+        #[cfg(feature = "pretty")] link: Link<'_>,
     ) -> Result<(Files, GeneratedModule), Errors>;
 }
 
@@ -137,37 +140,53 @@ impl<B: Backend + Default + 'static> Describe for Elements<B> {
 
     fn produce_placed(
         &self,
-        path: &Path,
+        #[cfg(feature = "pretty")] path: &Path,
         layout: Layout,
-        link: Link<'_>,
+        #[cfg(feature = "pretty")] link: Link<'_>,
     ) -> Result<(Files, GeneratedModule), Errors> {
-        place_source(self.generate_source()?, path, layout, link)
+        place_source(
+            self.generate_source()?,
+            #[cfg(feature = "pretty")]
+            path,
+            layout,
+            #[cfg(feature = "pretty")]
+            link,
+        )
     }
 }
 
 fn place_source(
     source: crate::plan::elements::GeneratedSource,
-    path: &Path,
+    #[cfg(feature = "pretty")] path: &Path,
     layout: Layout,
-    link: Link<'_>,
+    #[cfg(feature = "pretty")] link: Link<'_>,
 ) -> Result<(Files, GeneratedModule), Errors> {
-    let gating = match layout {
+    match layout {
         Layout::File => {
             let text = source.module_source.code();
             let module = source.into_module(codegen::RenderedSource(text.clone()));
-            return Ok((Files::One(text), module));
+            Ok((Files::One(text), module))
         }
-        Layout::Modules => Gating::Ungated,
-        Layout::Features => Gating::PerFeature,
-    };
-    let crate::plan::elements::GeneratedSource {
-        module_source,
-        elements,
-        structs,
-        diagnostics,
-        inputs,
-        package_json,
-    } = source;
+        #[cfg(feature = "pretty")]
+        Layout::Modules => place_split(source, path, link, Gating::Ungated),
+        #[cfg(feature = "pretty")]
+        Layout::Features => place_split(source, path, link, Gating::PerFeature),
+    }
+}
+
+#[cfg(feature = "pretty")]
+fn place_split(
+    source: crate::plan::elements::GeneratedSource,
+    path: &Path,
+    link: Link<'_>,
+    gating: Gating,
+) -> Result<(Files, GeneratedModule), Errors> {
+    let module_source = source.module_source;
+    let elements = source.elements;
+    let structs = source.structs;
+    let diagnostics = source.diagnostics;
+    let inputs = source.inputs;
+    let package_json = source.package_json;
     let split = codegen::split_with(
         module_source,
         &elements,
@@ -182,7 +201,12 @@ fn place_source(
     let module = GeneratedModule {
         diagnostics,
         inputs,
-        parts: ModuleParts::new(codegen::RenderedSource(String::new()), elements, package_json),
+        parts: ModuleParts::new(
+            codegen::RenderedSource(String::new()),
+            #[cfg(feature = "tooling")]
+            elements,
+            package_json,
+        ),
     };
     Ok((Files::Modules { files, features }, module))
 }
@@ -199,6 +223,7 @@ impl Codegen {
     /// The module of `elements` as the directory `dir`: `mod.rs` for what
     /// several elements share and a file per element holding its struct and
     /// the types only it uses.
+    #[cfg(feature = "pretty")]
     pub fn modules<B: Backend + Default + 'static>(
         dir: impl Into<PathBuf>,
         elements: Elements<B>,
@@ -209,6 +234,7 @@ impl Codegen {
     /// As [`modules`](Self::modules), each element module behind the cargo
     /// feature named after its tag; the `[features]` table of a crate that
     /// includes it is [`CodegenOutput::features`].
+    #[cfg(feature = "pretty")]
     pub fn features<B: Backend + Default + 'static>(
         dir: impl Into<PathBuf>,
         elements: Elements<B>,
@@ -272,7 +298,11 @@ impl Codegen {
     /// # }
     /// ```
     pub fn output(&self) -> Result<CodegenOutput, Errors> {
-        let (validation, placements) = self.generate_placements(|_| Link::Mod).partition_results();
+        #[cfg(feature = "pretty")]
+        let results = self.generate_placements(|_| Link::Mod);
+        #[cfg(not(feature = "pretty"))]
+        let results = self.generate_placements();
+        let (validation, placements) = results.partition_results();
         let (output, _, feature_check) = build_output(&placements);
         both(validation, feature_check).map(|((), ())| output)
     }
@@ -288,7 +318,11 @@ impl Codegen {
     /// directory of `root` that cannot be read, a file that cannot be written
     /// or removed.
     pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
-        let write_plan = self.generate_placements(|_| Link::Mod).plan_writes(Ok(root.as_ref()))?;
+        #[cfg(feature = "pretty")]
+        let results = self.generate_placements(|_| Link::Mod);
+        #[cfg(not(feature = "pretty"))]
+        let results = self.generate_placements();
+        let write_plan = results.plan_writes(Ok(root.as_ref()))?;
         write_plan.apply()?;
         Ok(write_plan.output)
     }
@@ -296,18 +330,21 @@ impl Codegen {
     /// Checks the placements and generates every one, whatever else failed;
     /// `link` says how `mod.rs` reaches the files of a module directory, given
     /// the directory.
-    pub(crate) fn generate_placements(&self, link: fn(&str) -> Link<'_>) -> PlacementResults {
+    pub(crate) fn generate_placements(
+        &self,
+        #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
+    ) -> PlacementResults {
         let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
             .placements
             .iter()
-            .map(|placement| (placement, PlacementPath::parse(&placement.path)))
+            .map(|placement| (placement, parse_placement_path(&placement.path)))
             .collect();
         let placement_errors = placement_errors(&checked);
-        let results = checked
-            .into_iter()
-            .filter_map(|(placement, path)| Some((placement, path.ok()?)))
-            .map(|(placement, path)| placement.place_named(&path, link))
-            .collect();
+        let results = place_checked(
+            checked,
+            #[cfg(feature = "pretty")]
+            link,
+        );
         PlacementResults {
             manifests: self
                 .placements
@@ -318,6 +355,23 @@ impl Codegen {
             results,
         }
     }
+}
+
+fn place_checked(
+    checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
+    #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
+) -> Vec<Result<GeneratedPlacement, Errors>> {
+    checked
+        .into_iter()
+        .filter_map(|(placement, path)| Some((placement, path.ok()?)))
+        .map(|(placement, path)| {
+            placement.place_named(
+                &path,
+                #[cfg(feature = "pretty")]
+                link,
+            )
+        })
+        .collect()
 }
 
 impl FromIterator<Codegen> for Codegen {
@@ -384,7 +438,7 @@ fn unresolved_key(manifest: &Path, diagnostic: &Diagnostic) -> Option<Unresolved
 }
 
 fn is_unseen(manifest: &Path, diagnostic: &Diagnostic, seen: &BTreeSet<UnresolvedKey>) -> bool {
-    unresolved_key(manifest, diagnostic).map(|key| !seen.contains(&key)).unwrap_or(true)
+    !unresolved_key(manifest, diagnostic).is_some_and(|key| seen.contains(&key))
 }
 
 fn record_unresolved(
@@ -554,6 +608,7 @@ enum Files {
     /// The text of the single file at the placement's path.
     One(String),
     /// A module directory and its optional Cargo feature table.
+    #[cfg(feature = "pretty")]
     Modules { files: Vec<(PathBuf, String)>, features: Option<FeatureTable> },
 }
 
@@ -562,20 +617,31 @@ impl Placement {
     fn place_named(
         &self,
         path: &PlacementPath,
-        link: fn(&str) -> Link<'_>,
+        #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
     ) -> Result<GeneratedPlacement, Errors> {
         let manifest = self.elements.manifest_path();
-        self.place(path, link).map_err(|errors| errors.map(|error| in_manifest(error, manifest)))
+        self.place(
+            path,
+            #[cfg(feature = "pretty")]
+            link,
+        )
+        .map_err(|errors| errors.map(|error| in_manifest(error, manifest)))
     }
 
     fn place(
         &self,
         path: &PlacementPath,
-        link: fn(&str) -> Link<'_>,
+        #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
     ) -> Result<GeneratedPlacement, Errors> {
+        #[cfg(feature = "pretty")]
         let dir = path.slashed();
-        let (files, generated) =
-            self.elements.produce_placed(path.as_path(), self.layout, link(&dir))?;
+        let (files, generated) = self.elements.produce_placed(
+            #[cfg(feature = "pretty")]
+            path.as_path(),
+            self.layout,
+            #[cfg(feature = "pretty")]
+            link(&dir),
+        )?;
         Ok(GeneratedPlacement {
             manifest: self.elements.manifest_path().to_path_buf(),
             path: path.clone(),
@@ -597,8 +663,11 @@ fn in_manifest(error: Error, manifest: &Path) -> Error {
 impl GeneratedPlacement {
     /// The module directory under `root`; none for a single file.
     pub(crate) fn dir(&self, root: &Path) -> Option<PathBuf> {
+        #[cfg(not(feature = "pretty"))]
+        let _ = root;
         match self.files {
             Files::One(_) => None,
+            #[cfg(feature = "pretty")]
             Files::Modules { .. } => Some(root.join(self.path.as_path())),
         }
     }
@@ -629,8 +698,10 @@ impl GeneratedPlacement {
 
     /// Every file this placement writes with its text, relative to the root.
     fn files(&self) -> impl Iterator<Item = (&Path, &str)> {
+        let empty: &[(PathBuf, String)] = &[];
         let (one, many) = match &self.files {
-            Files::One(text) => (Some((self.path.as_path(), text.as_str())), &[][..]),
+            Files::One(text) => (Some((self.path.as_path(), text.as_str())), empty),
+            #[cfg(feature = "pretty")]
             Files::Modules { files, .. } => (None, files.as_slice()),
         };
         one.into_iter().chain(many.iter().map(|(path, text)| (path.as_path(), text.as_str())))
@@ -639,6 +710,7 @@ impl GeneratedPlacement {
     /// The feature table, for a feature layout only.
     pub(crate) const fn feature_table(&self) -> Option<&FeatureTable> {
         match &self.files {
+            #[cfg(feature = "pretty")]
             Files::Modules { features, .. } => features.as_ref(),
             Files::One(_) => None,
         }
@@ -648,6 +720,7 @@ impl GeneratedPlacement {
     fn scope(&self) -> ManagedOutput {
         match &self.files {
             Files::One(_) => ManagedOutput::SingleFile(self.path.as_path().to_path_buf()),
+            #[cfg(feature = "pretty")]
             Files::Modules { features, .. } => ManagedOutput::ModuleDir {
                 dir: self.path.as_path().to_path_buf(),
                 gating: features
@@ -700,6 +773,7 @@ fn placement_errors(
 #[derive(Debug)]
 pub(crate) struct ModuleParts {
     /// The elements the module emits, under their renamed tags.
+    #[cfg(feature = "tooling")]
     pub(crate) elements: Vec<model::Element>,
     /// The rendered single-file source (`Send + Sync`).
     pub(crate) module_source: codegen::RenderedSource,
@@ -710,15 +784,21 @@ pub(crate) struct ModuleParts {
 impl ModuleParts {
     pub(crate) fn new(
         module_source: codegen::RenderedSource,
-        elements: Vec<model::Element>,
+        #[cfg(feature = "tooling")] elements: Vec<model::Element>,
         package_json: Option<PathBuf>,
     ) -> Self {
-        Self { elements, module_source, package_json }
+        Self {
+            #[cfg(feature = "tooling")]
+            elements,
+            module_source,
+            package_json,
+        }
     }
 }
 
 impl GeneratedModule {
     /// The elements the module emits, under their renamed tags.
+    #[cfg(feature = "tooling")]
     pub(crate) fn elements(&self) -> &[model::Element] {
         &self.parts.elements
     }
@@ -750,12 +830,18 @@ impl Describe for CountingGenerator {
 
     fn produce_placed(
         &self,
-        path: &Path,
+        #[cfg(feature = "pretty")] path: &Path,
         layout: Layout,
-        link: Link<'_>,
+        #[cfg(feature = "pretty")] link: Link<'_>,
     ) -> Result<(Files, GeneratedModule), Errors> {
         self.generation_count.fetch_add(1, Ordering::SeqCst);
-        self.inner.produce_placed(path, layout, link)
+        self.inner.produce_placed(
+            #[cfg(feature = "pretty")]
+            path,
+            layout,
+            #[cfg(feature = "pretty")]
+            link,
+        )
     }
 }
 
@@ -791,7 +877,10 @@ mod tests {
             .map(|path| counted_placement(path, &generation_count))
             .into();
 
+        #[cfg(feature = "pretty")]
         let results = plan.generate_placements(|_| Link::Mod);
+        #[cfg(not(feature = "pretty"))]
+        let results = plan.generate_placements();
         assert_eq!(results.manifests.len(), 4);
         assert_eq!(generation_count.load(Ordering::SeqCst), 1);
 
@@ -802,6 +891,7 @@ mod tests {
         assert_eq!(generation_count.load(Ordering::SeqCst), 2);
     }
 
+    #[cfg(feature = "pretty")]
     #[test]
     #[expect(clippy::disallowed_methods, reason = "test writes temporary manifest fixtures")]
     fn conflicting_feature_tables_fail_instead_of_overwriting() {

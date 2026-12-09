@@ -10,7 +10,7 @@ mod tests {
     #[test]
     fn generated_code_snapshot() {
         let fresh = crate::support::code(
-            &sofi::html::Elements::new("fixtures/events.json").types("fixtures/events"),
+            &sofi::html::Elements::new("fixtures/events.json").types("fixtures/events").meta(true),
         );
         insta::assert_snapshot!("events", fresh);
     }
@@ -97,7 +97,18 @@ mod tests {
         }]}]});
         let path = dir.path().join("custom-elements.json");
         std::fs::write(&path, manifest.to_string()).unwrap();
-        let generated = sofi::html::Elements::new(&path).generate().unwrap().to_string();
+        let generated = sofi::html::Elements::new(&path).meta(true).generate().unwrap().to_string();
         assert!(generated.contains(expected), "missing `{expected}` in:\n{generated}");
+    }
+
+    #[test]
+    fn hx_trigger_helpers_format_event_names_and_modifiers() {
+        let el = XEvents::new().hx_trigger(XEventsEvent::SlBlur);
+        assert_eq!(el.to_string(), r#"<x-events hx-trigger="sl-blur"></x-events>"#);
+
+        let modified = XEvents::new()
+            .hx_trigger_with(XEventsEvent::SlInput, "changed delay:300ms")
+            .hx_trigger_with(XEventsEvent::ChangeValue, "once");
+        assert_eq!(modified.to_string(), r#"<x-events hx-trigger="change:value once"></x-events>"#);
     }
 }

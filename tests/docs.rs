@@ -4,14 +4,15 @@ mod tests {
 
     #[test]
     fn documents_sections_and_deprecations() {
-        let code = crate::support::fixture_code::<sofi::Html>("docs");
+        let code =
+            crate::support::code(&sofi::html::Elements::new("fixtures/docs.json").meta(true));
         let missing: Vec<&str> = [
             "/// Short.\n///\n/// Long.\n///\n/// # Slots\n///\n/// - `icon`: An icon.\n",
             "/// # Events\n///\n/// - `x-go`: Goes.\n",
             "/// # CSS custom properties\n///\n/// - `--x-gap`: Gap.\n",
             "/// # CSS parts\n///\n/// - `base`: Base.\n",
             "/// # Methods\n///\n/// - `focus`: Focuses.\n#[deprecated(note = \"Use x-new.\")]\n",
-            "#[deprecated]\n    size: Option<String>,",
+            "#[deprecated]\n    pub fn size(self, size: impl OptStr) -> Self",
             "#[deprecated(note = \"Use x-old.\")]\n    Base,",
         ]
         .into_iter()
@@ -19,7 +20,7 @@ mod tests {
         .collect();
         assert_eq!(missing, Vec::<&str>::new(), "missing in\n{code}");
         assert!(!code.contains("secret"));
-        assert!(!code.contains("#[deprecated]\n    mode"));
+        assert!(!code.contains("#[deprecated]\n    pub fn mode"));
     }
 
     /// The generated element's doc lines, as rustdoc reads them.

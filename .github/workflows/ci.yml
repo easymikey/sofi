@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths: ["**", "!docs/**", "!**.md", "README.md"]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths: ["**", "!docs/**", "!**.md", "README.md"]
   workflow_dispatch:
 
@@ -26,8 +27,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       # toolchain from rust-toolchain.toml
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -38,12 +37,12 @@ jobs:
           tool: just@1.58.0,cargo-binstall,cargo-run-bin@1.7.5
       - run: cargo bin --install
       - run: cargo bin prek run --all-files --stage pre-commit
-      - name: check commit messages
+      - name: check pull request title
         if: github.event_name == 'pull_request'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: cargo bin committed --config .config/committed.toml --no-merge-commit "$BASE_SHA..$HEAD_SHA"
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" | cargo bin committed --config .config/committed.toml --commit-file -
       - run: just lint
       - run: just test-all
       - run: just doc

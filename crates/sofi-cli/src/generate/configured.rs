@@ -44,13 +44,17 @@ pub(crate) fn plan(
 /// Plans custom data files once all Rust outputs have been planned.
 pub(crate) fn plan_outputs(named: &[(String, Job)], verified: &VerifiedOutputs) -> CodegenResponse {
     let custom_data: &CustomDataOutputs = &verified.custom_data;
-    let jobs: Vec<Job> = named.iter().map(|(_, job)| job.clone()).collect();
-    let planned: Vec<_> = jobs.iter().map(|job| changes::plan(job).map_err(Arc::new)).collect();
+    let planned: Vec<_> =
+        named.iter().map(|(_, job)| changes::plan(job).map_err(Arc::new)).collect();
     let custom_data_files = if planned.iter().any(Result::is_err) {
         Ok(Vec::new())
     } else {
-        custom_data_files(custom_data.html.as_ref(), custom_data.css.as_ref(), &jobs)
-            .map_err(Arc::new)
+        custom_data_files(
+            custom_data.html.as_ref(),
+            custom_data.css.as_ref(),
+            named.iter().map(|(_, job)| job),
+        )
+        .map_err(Arc::new)
     };
     CodegenResponse { jobs: planned, custom_data_files }
 }
@@ -60,12 +64,33 @@ pub(crate) fn jobs(
     request: &CodegenRequest,
     cache: Option<&Cache>,
 ) -> Result<Vec<(String, Job)>, Vec<JobError>> {
-    collect_validated(request.jobs.iter().map(|entry| {
-        prepare_job(entry)
-            .map(|job| (entry.name.clone(), job.cache(cache.cloned())))
-            .map_err(|problems| entry_errors(&request.config, &entry.name, problems))
-    }))
+    let needs_scan = request.used || request.jobs.iter().any(|entry| entry.settings.used);
+    let mentions = needs_scan.then(|| {
+        let root = request
+            .config
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        Arc::new(sofi::used::UsedMentions::scan_project(root, request.skip_vendor_dir.as_deref()))
+    });
+    collect_validated(
+        request.jobs.iter().map(|entry| build_job(request, entry, cache, mentions.as_ref())),
+    )
     .map_err(NonEmptyVec::into_vec)
+}
+
+fn build_job(
+    request: &CodegenRequest,
+    entry: &GenerationJob,
+    cache: Option<&Cache>,
+    mentions: Option<&Arc<sofi::used::UsedMentions>>,
+) -> Result<(String, Job), NonEmptyVec<JobError>> {
+    let job = prepare_job(entry)
+        .map_err(|problems| entry_errors(&request.config, &entry.name, problems))?
+        .cache(cache.cloned())
+        .used_in(mentions.filter(|_| request.used || entry.settings.used).cloned())
+        .bundle_url(request.bundle_url.clone());
+    Ok((entry.name.clone(), job))
 }
 
 /// Builds a job from the manifest named by the library’s `customElements` field.
@@ -130,6 +155,11 @@ mod tests {
                 except: Vec::new(),
                 rename: Vec::new(),
                 strip_prefix: None,
+                meta: false,
+                serde: false,
+                tokens: Vec::new(),
+                used: false,
+                import_base: None,
             },
             pins: sofi_core::pin::Pins::default(),
         }
@@ -138,7 +168,15 @@ mod tests {
     fn request(jobs: Vec<GenerationJob>) -> CodegenRequest {
         let (config, custom_data, format) =
             ("sofi.toml".into(), CustomDataOutputs::default(), Format::Text);
-        CodegenRequest { config, jobs, custom_data, format }
+        CodegenRequest {
+            config,
+            jobs,
+            custom_data,
+            format,
+            used: false,
+            skip_vendor_dir: None,
+            bundle_url: None,
+        }
     }
 
     #[test]

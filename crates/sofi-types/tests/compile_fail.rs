@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod forging {
+    #[cfg(feature = "cli")]
     #[test]
     fn newtypes_refuse_forging() {
         trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");

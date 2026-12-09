@@ -60,10 +60,6 @@ macro_rules! impl_str_newtype {
             }
         }
     };
-    (@custom_as_str $ty:ty, err = $err:ty, parse = $parse:expr) => {
-        impl_str_newtype!(@str_traits $ty);
-        impl_str_newtype!(@parse_traits $ty, err = $err, parse = $parse);
-    };
     ($ty:ident, doc = $doc:literal) => {
         impl $ty {
             #[doc = $doc]
@@ -86,6 +82,7 @@ pub mod diff;
 pub mod element;
 mod error;
 pub mod exports;
+pub mod import_base;
 pub mod integrity;
 pub mod lint;
 pub mod package_json;
@@ -94,5 +91,6 @@ pub mod paths;
 pub mod pin;
 pub mod range;
 pub mod reconcile;
+#[cfg(feature = "cli")]
 pub mod registry_url;
 pub mod validated;

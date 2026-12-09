@@ -267,40 +267,41 @@ mod tests {
             && body.contains("dyn_into(value)")
     }
 
+    fn generate_widget(
+        manifest_json: &str,
+        files: impl IntoIterator<Item = (std::path::PathBuf, declarations::DeclarationFile)>,
+    ) -> String {
+        let manifest = serde_json::from_str(manifest_json).unwrap();
+        let package = Declarations::new("".into(), files.into_iter().collect(), None, None);
+        let (elements, _) = elements(&manifest, Some(&package));
+        let module_options = ModuleOptions {
+            source: "widget.json",
+            imports: Some(""),
+            import_map: None,
+            strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens_css: &[],
+        };
+        let (module_source, _, _) =
+            generate_module(&elements, &[], &Leptos, module_options).unwrap();
+        module_source.code()
+    }
+
     #[test]
     fn required_host_getters_reject_nullish_values() {
-        let manifest = serde_json::from_value(serde_json::json!({
-            "modules": [{"path": "widget.js", "declarations": [
-                {"customElement": true, "name": "Widget", "tagName": "x-widget", "members": [
-                    {"kind": "field", "name": "host", "type": {"text": "HTMLElement"}},
-                    {"kind": "field", "name": "raw", "type": {"text": "unknown"}},
-                    {"kind": "field", "name": "anything", "type": {"text": "any"}},
-                    {"kind": "field", "name": "mixed", "type": {"text": "HTMLElement | unknown"}},
-                    {"kind": "field", "name": "unresolved", "type": {"text": "HTMLElement | Missing"}},
-                    {"kind": "field", "name": "choice", "type": {"text": "HTMLElement | string"}},
-                    {"kind": "field", "name": "closed", "type": {"text": "Choice<Local>"}},
-                    {"kind": "field", "name": "open", "type": {"text": "Choice<any>"}},
-                    {"kind": "field", "name": "nested", "type": {"text": "Choice<Choice<boolean>>"}}
-                ]}
-            ]}]
-        }))
-        .unwrap();
         let caller = declarations::parse(
-            "import { Choice } from './identity.js'; type Local = string;",
+            include_str!("../../../../tests/fixtures/client-ref/required-hosts-widget.d.ts"),
             resolve_identity,
         );
         let definition = declarations::parse(
-            "type Local = unknown; export type Choice<T> = HTMLElement | T;",
+            include_str!("../../../../tests/fixtures/client-ref/required-hosts-identity.d.ts"),
             |_| Resolution::Nowhere(None),
         );
-        let files = [("widget.d.ts".into(), caller), ("identity.d.ts".into(), definition)];
-        let package = Declarations::new("".into(), files.into(), None, None);
-        let (elements, _) = elements(&manifest, Some(&package));
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
-        let (module_source, _, _) =
-            generate_module(&elements, &[], &Leptos, module_options).unwrap();
-        let code = module_source.code();
+        let code = generate_widget(
+            include_str!("../../../../tests/fixtures/client-ref/required-hosts.json"),
+            [("widget.d.ts".into(), caller), ("identity.d.ts".into(), definition)],
+        );
         let guard = "if value.is_null() || value.is_undefined()";
         assert!(
             ["host", "choice", "closed", "nested"]
@@ -316,32 +317,14 @@ mod tests {
 
     #[test]
     fn nullable_getters_check_presence_before_decoding() {
-        let manifest = serde_json::from_value(serde_json::json!({
-            "modules": [{"path": "widget.js", "declarations": [
-                {"customElement": true, "name": "Widget", "tagName": "x-widget", "members": [
-                    {"kind": "field", "name": "label", "type": {"text": "Missing | null"},
-                     "expandedType": {"text": "string"}},
-                    {"kind": "field", "name": "node", "type": {"text": "Maybe<Element>"}},
-                    {"kind": "field", "name": "raw", "type": {"text": "PartialAlias"}},
-                    {"kind": "field", "name": "count", "type": {"text": "number | Empty"}},
-                    {"kind": "field", "name": "both", "type": {"text": "PartialAlias"},
-                     "parsedType": {"text": "number | undefined"}}
-                ]}
-            ]}]
-        }))
-        .unwrap();
         let aliases = declarations::parse(
-            "type Maybe<T> = T | undefined; type PartialAlias = Missing | null; type Empty = null;",
+            include_str!("../../../../tests/fixtures/client-ref/nullable-getters-widget.d.ts"),
             |_| Resolution::Nowhere(None),
         );
-        let package =
-            Declarations::new("".into(), [("widget.d.ts".into(), aliases)].into(), None, None);
-        let (elements, _) = elements(&manifest, Some(&package));
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
-        let (module_source, _, _) =
-            generate_module(&elements, &[], &Leptos, module_options).unwrap();
-        let code = module_source.code();
+        let code = generate_widget(
+            include_str!("../../../../tests/fixtures/client-ref/nullable-getters.json"),
+            [("widget.d.ts".into(), aliases)],
+        );
         assert!(
             code.contains("pub fn label(&self) -> Result<Option<String>, wasm_bindgen::JsValue>")
         );
@@ -375,60 +358,18 @@ mod tests {
 
     #[test]
     fn exclusively_nullish_getters_reject_every_other_value() {
-        let manifest = serde_json::from_value(serde_json::json!({
-            "modules": [{"path": "widget.js", "declarations": [
-                {"customElement": true, "name": "Widget", "tagName": "x-widget", "members": [
-                    {"kind": "field", "name": "nothing", "type": {"text": "null"},
-                     "expandedType": {"text": "string | undefined"}},
-                    {"kind": "field", "name": "missing", "type": {"text": "undefined"}},
-                    {"kind": "field", "name": "either", "type": {"text": "Empty"}},
-                    {"kind": "field", "name": "resolved", "type": {"text": "MissingAlias"},
-                     "expandedType": {"text": "null | undefined"}},
-                    {"kind": "field", "name": "expanded", "type": {"text": ""},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "indirect", "type": {"text": "Chain<Missing>"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "mixed", "type": {"text": "Empty | Unresolved"}},
-                    {"kind": "field", "name": "direct", "type": {"text": "string | Missing"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "aliased", "type": {"text": "Chain<Partial>"},
-                     "parsedType": {"text": "null"}},
-                    {"kind": "field", "name": "imported", "type": {"text": "Identity<Partial>"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "recursive", "type": {"text": "Loop"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "buffer", "type": {"text": "Uint8Array | Missing"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "external", "type": {"text": "External"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "cyclic", "type": {"text": "Cycle"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "record", "type": {"text": "Record<string, Missing> | Missing"},
-                     "expandedType": {"text": "null"}},
-                    {"kind": "field", "name": "blank", "type": {"text": ""},
-                     "expandedType": {"text": "Unresolved | null"}}
-                ]}
-            ]}]
-        }))
-        .unwrap();
         let aliases = declarations::parse(
-            "type Empty = null | undefined; type Partial = string | Missing;
-             type Inner<T> = T; type Chain<T> = Inner<T>; type Cycle = Cycle;
-             import { Identity, Loop } from './identity.js'; type External = import('./missing.js').State;",
+            include_str!("../../../../tests/fixtures/client-ref/exclusively-nullish-widget.d.ts"),
             resolve_identity,
         );
         let identity = declarations::parse(
-            "type Identity<T> = T; type Partial = null; type Loop = import('./identity.js').Loop;",
+            include_str!("../../../../tests/fixtures/client-ref/exclusively-nullish-identity.d.ts"),
             |_| Resolution::Found("identity.d.ts".into()),
         );
-        let files = [("widget.d.ts".into(), aliases), ("identity.d.ts".into(), identity)];
-        let package = Declarations::new("".into(), files.into(), None, None);
-        let (elements, _) = elements(&manifest, Some(&package));
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
-        let (module_source, _, _) =
-            generate_module(&elements, &[], &Leptos, module_options).unwrap();
-        let code = module_source.code();
+        let code = generate_widget(
+            include_str!("../../../../tests/fixtures/client-ref/exclusively-nullish.json"),
+            [("widget.d.ts".into(), aliases), ("identity.d.ts".into(), identity)],
+        );
         assert_only_nullish_getter(&code, "nothing", "value.is_null()", "String");
         assert_only_nullish_getter(
             &code,
@@ -468,8 +409,15 @@ mod tests {
             ]}]
         })).unwrap();
         let (elements, _) = elements(&manifest, None);
-        let module_options =
-            ModuleOptions { source: "widget.json", imports: Some(""), strip_prefix: None };
+        let module_options = ModuleOptions {
+            source: "widget.json",
+            imports: Some(""),
+            import_map: None,
+            strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens_css: &[],
+        };
         let (module_source, _, _) =
             generate_module(&elements, &[], &Leptos, module_options).unwrap();
         let text = module_source.code();

@@ -1,7 +1,7 @@
 //! `sofi gen` from the config file: its jobs are planned here, the generator
 //! runs in the shell, and the report is made here from what it answers.
 
-mod libraries;
+pub(crate) mod libraries;
 pub(crate) mod work;
 
 use alloc::{
@@ -22,6 +22,10 @@ use crate::{
 
 /// Writes the Rust modules of each job, and the custom data files.
 #[derive(Debug, Clone, clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap CLI flags map directly to Generate booleans"
+)]
 pub struct Generate {
     /// One or more custom-elements.json paths. Requires `--output`
     #[arg(long = "manifest", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., requires = "output", conflicts_with = "config")]
@@ -29,7 +33,7 @@ pub struct Generate {
     /// Output directory, or a `.rs` file when there is one manifest
     #[arg(short, long, help_heading = "Output")]
     pub output: Option<PathBuf>,
-    /// What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
+    /// What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `askama` (`askama::FastWritable` / `HtmlSafe`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
     #[arg(long, value_enum, help_heading = "Output")]
     pub backend: Option<Backend>,
     /// How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
@@ -44,6 +48,15 @@ pub struct Generate {
     /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
     #[arg(long, help_heading = "Output")]
     pub types: Option<PathBuf>,
+    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
+    #[arg(long, help_heading = "Output")]
+    pub meta: bool,
+    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
+    #[arg(long, help_heading = "Output")]
+    pub serde: bool,
+    /// CSS files whose `--*` custom properties become `pub mod tokens` constants
+    #[arg(long = "tokens", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., help_heading = "Output")]
+    pub tokens: Vec<PathBuf>,
     /// Only elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
     #[arg(long, action = clap::ArgAction::Set, num_args = 1.., value_delimiter = ',', value_name = "GLOBS", help_heading = "Select elements")]
     pub only: Vec<TagGlob>,
@@ -56,6 +69,9 @@ pub struct Generate {
     /// Omit a literal tag prefix from generated Rust names, for example `sl-` for `sl-button`
     #[arg(long, value_name = "PREFIX", help_heading = "Select elements")]
     pub strip_prefix: Option<String>,
+    /// Tree-shake generated bindings to components used in project sources
+    #[arg(long, help_heading = "Select elements")]
+    pub used: bool,
     /// Read manifests from `[dependencies]` entries with an `output`. Use `version` for a registry package or `path` for a local directory. A package used only for vendoring can omit both the manifest and `output`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml", help_heading = "Config")]
     pub config: PathBuf,
@@ -102,9 +118,9 @@ pub struct RunOptions {
 
 /// The jobs, asked of the generator, and how to report what it says.
 #[derive(Debug)]
-struct GenerationPlan {
-    request: CodegenRequest,
-    run: RunOptions,
+pub(crate) struct GenerationPlan {
+    pub(crate) request: CodegenRequest,
+    pub(crate) run: RunOptions,
 }
 
 impl Generations for GenerationPlan {
@@ -123,9 +139,18 @@ impl Command for Generate {
             css: self.css_data.clone().filter(|_| !self.check),
         };
         let config = self.config.clone();
+        let used = self.used;
         self.generation_jobs(project) //                  pure and effects: the jobs of the config file
-            .map(move |jobs| GenerationPlan {
-                request: CodegenRequest { config, jobs, custom_data, format: run.format },
+            .map(move |planned| GenerationPlan {
+                request: CodegenRequest {
+                    config,
+                    jobs: planned.jobs,
+                    custom_data,
+                    format: run.format,
+                    used: used || planned.vendor_used,
+                    skip_vendor_dir: planned.vendor_dir,
+                    bundle_url: None,
+                },
                 run,
             }) //                      pure:   the jobs, asked of the generator
             .generate() //             effect: what each job would write
@@ -139,7 +164,7 @@ impl Command for Generate {
 }
 
 /// The report of what the generator answered.
-fn generation_report(generated: Generated<GenerationPlan>) -> Report {
+pub(crate) fn generation_report(generated: Generated<GenerationPlan>) -> Report {
     let (GenerationPlan { run, .. }, response) = generated.into_parts();
     match response {
         Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
@@ -184,7 +209,7 @@ fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
 }
 
 /// Both reports in one, accumulating path collisions across all steps.
-fn merge_report_pair(
+pub(crate) fn merge_report_pair(
     (first, prior_conflicts): (Report, BTreeSet<PathBuf>),
     second: Report,
     format: Format,

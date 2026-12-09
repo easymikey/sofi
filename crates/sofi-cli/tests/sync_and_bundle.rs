@@ -1,0 +1,376 @@
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use sofi_core::integrity::Integrity;
+
+use crate::support::{TestResult, stderr, stdout};
+
+fn sofi_in(dir: &Path, args: &[&str]) -> TestResult<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).current_dir(dir).output()?)
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
+    std::fs::create_dir_all(dst)?;
+    std::fs::read_dir(src)?.try_for_each(|entry| copy_entry(dst, &entry?))
+}
+
+fn copy_entry(dst: &Path, entry: &std::fs::DirEntry) -> TestResult {
+    let target = dst.join(entry.file_name());
+    if entry.file_type()?.is_dir() {
+        return copy_dir_all(&entry.path(), &target);
+    }
+    let _: u64 = std::fs::copy(entry.path(), &target)?;
+    Ok(())
+}
+
+fn enable_lit_dep(kit: &Path) -> TestResult {
+    let pkg = std::fs::read_to_string(kit.join("package.json"))?;
+    std::fs::write(
+        kit.join("package.json"),
+        pkg.replace(r#""dependencies": {}"#, r#""dependencies": {"lit": "3.3.1"}"#),
+    )?;
+    let button = std::fs::read_to_string(kit.join("dist/button.js"))?;
+    std::fs::write(
+        kit.join("dist/button.js"),
+        format!("import {{ html }} from 'lit';\n{button}")
+            .replace("'x-button-v1'", "html('x-button-v1')"),
+    )?;
+    Ok(())
+}
+
+fn setup_cached_lit(project: &Path) -> TestResult<String> {
+    let integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz")?.parse::<Integrity>()?;
+    let pkg = project.join("cache/npm").join(integrity.cache_path());
+    std::fs::create_dir_all(&pkg)?;
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"lit","version":"3.3.1","exports":{".":"./index.js"}}"#,
+    )?;
+    std::fs::write(pkg.join("index.js"), "export function html(s) { return s; }\n")?;
+    Ok(integrity.to_string())
+}
+
+fn find_bundle_file(vendor_dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(vendor_dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| is_bundle_path(path))
+}
+
+fn is_bundle_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("bundle."))
+        .and_then(|s| s.strip_suffix(".js"))
+        .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn init_vendor_writes_vendor_config_and_vendor_reads_default_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        let cache = dir.join("cache");
+
+        // Without [vendor] and without <DIR>, `sofi vendor` fails with helpful diagnostic.
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[dependencies]\n\"@acme/kit\" = { path = \"kit\" }\n[pins]\n",
+        )
+        .unwrap();
+        let missing_dir = sofi_in(dir, &["vendor", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert_eq!(missing_dir.status.code(), Some(2));
+        assert!(
+            stderr(&missing_dir).contains("no vendor directory given"),
+            "{}",
+            stderr(&missing_dir)
+        );
+        assert!(stderr(&missing_dir).contains("set [vendor] dir ="), "{}", stderr(&missing_dir));
+
+        // `sofi init --vendor public/vendor` writes `[vendor]` table and `sofi vendor` reads it.
+        std::fs::remove_file(dir.join("sofi.toml")).unwrap();
+        let init = sofi_in(
+            dir,
+            &["init", "./kit", "--vendor", "public/vendor", "--cache", cache.to_str().unwrap()],
+        )
+        .unwrap();
+        assert!(init.status.success(), "{}", stderr(&init));
+        let config = std::fs::read_to_string(dir.join("sofi.toml")).unwrap();
+        assert!(config.contains("[vendor]"), "{config}");
+        assert!(config.contains("dir = \"public/vendor\""), "{config}");
+
+        let vendor = sofi_in(dir, &["vendor", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert!(vendor.status.success(), "{}", stderr(&vendor));
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js").is_file());
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").is_file());
+    }
+
+    #[cfg(unix)]
+    fn sync_used(dir: &Path, cache: &Path, extra: &[&str]) -> Output {
+        let args = [&["sync", "--used"], extra, &["--cache", cache.to_str().unwrap()]].concat();
+        sofi_in(dir, &args).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn assert_executable_source_vendors_as_0644(dir: &Path, kit: &Path, cache: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let source = kit.join("dist/button.js");
+        std::fs::set_permissions(source, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sync_out = sync_used(dir, cache, &[]);
+        assert!(sync_out.status.success(), "{}", stderr(&sync_out));
+        let vendored = dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js");
+        let mode = std::fs::metadata(vendored).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let check_out = sync_used(dir, cache, &["--check"]);
+        assert!(check_out.status.success(), "{}", stderr(&check_out));
+    }
+
+    #[test]
+    fn used_prunes_unused_components_and_js_and_handles_zero_matches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        enable_lit_dep(&kit).unwrap();
+        let lit_integrity = setup_cached_lit(dir).unwrap();
+        let cache = dir.join("cache");
+
+        std::fs::write(
+            dir.join("sofi.toml"),
+            format!(
+                "[vendor]\n\
+                 dir = \"public/vendor\"\n\
+                 \n\
+                 [dependencies]\n\
+                 \"@acme/kit\" = {{ path = \"kit\", output = \"src/ui.rs\", assets = [\"dist/theme.css\"] }}\n\
+                 \n\
+                 [pins]\n\
+                 lit = {{ version = \"3.3.1\", integrity = \"{lit_integrity}\" }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("templates")).unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "// XUnused and <x-unused> in comments are ignored\n\
+             use ui::XButton;\n\
+             fn view() { let _ = html! { x-card { \"hi\" } }; }\n",
+        )
+        .unwrap();
+
+        let gen_out = sofi_in(dir, &["gen", "--used", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert!(gen_out.status.success(), "{}", stderr(&gen_out));
+        let ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
+        assert!(ui.contains("pub struct XButton"), "{ui}");
+        assert!(ui.contains("pub struct XSpinner"), "transitive dep should remain: {ui}");
+        assert!(ui.contains("pub struct XCard"), "{ui}");
+        assert!(!ui.contains("XUnused"), "unused component should be pruned: {ui}");
+
+        let vendor_out =
+            sofi_in(dir, &["vendor", "--used", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert!(vendor_out.status.success(), "{}", stderr(&vendor_out));
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js").is_file());
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/spinner.js").is_file());
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/card.js").is_file());
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/shared.js").is_file());
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/theme.css").is_file());
+        assert!(dir.join("public/vendor/lit@3.3.1/index.js").is_file());
+        assert!(!dir.join("public/vendor/@acme/kit@1.0.0/package.json").exists());
+        assert!(!dir.join("public/vendor/lit@3.3.1/package.json").exists());
+        assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").exists());
+        assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused_dep.js").exists());
+
+        // A source file with the execute bit is vendored as 0644, and `--check` agrees.
+        #[cfg(unix)]
+        assert_executable_source_vendors_as_0644(dir, &kit, &cache);
+
+        // Zero used components emits a valid empty Rust module without NothingSelected.
+        std::fs::write(dir.join("src/main.rs"), "fn empty() {}\n").unwrap();
+        let zero_out =
+            sofi_in(dir, &["gen", "--used", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert!(zero_out.status.success(), "{}", stderr(&zero_out));
+        let zero_ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
+        assert!(!zero_ui.contains("pub struct XButton"), "{zero_ui}");
+        assert!(zero_ui.contains("pub enum Tag"), "{zero_ui}");
+    }
+
+    #[test]
+    fn sync_bundle_produces_hashed_minified_bundle_rewrites_import_map_and_checks_drift() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        enable_lit_dep(&kit).unwrap();
+        let lit_integrity = setup_cached_lit(dir).unwrap();
+        let cache = dir.join("cache");
+
+        std::fs::write(
+            dir.join("sofi.toml"),
+            format!(
+                "[vendor]\n\
+                 dir = \"public/vendor\"\n\
+                 url-prefix = \"/assets/vendor\"\n\
+                 \n\
+                 [dependencies]\n\
+                 \"@acme/kit\" = {{ path = \"kit\", output = \"src/ui.rs\", assets = [\"dist/theme.css\"] }}\n\
+                 \n\
+                 [pins]\n\
+                 lit = {{ version = \"3.3.1\", integrity = \"{lit_integrity}\" }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/app.rs"), "use ui::XButton;\n").unwrap();
+
+        // An earlier unbundled run leaves modules the bundle run must clear.
+        let unbundled =
+            sofi_in(dir, &["sync", "--used", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert!(unbundled.status.success(), "{}", stderr(&unbundled));
+        let old_module = dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js");
+        assert!(old_module.is_file());
+
+        let sync =
+            sofi_in(dir, &["sync", "--used", "--bundle", "--cache", cache.to_str().unwrap()])
+                .unwrap();
+        assert!(sync.status.success(), "{}\n{}", stdout(&sync), stderr(&sync));
+
+        let bundle_path = find_bundle_file(&dir.join("public/vendor")).expect("bundle.<hash>.js");
+        let bundle_name = bundle_path.file_name().unwrap().to_str().unwrap().to_owned();
+        let bundle_js = std::fs::read_to_string(&bundle_path).unwrap();
+        assert!(bundle_js.contains("x-button-v1"), "{bundle_js}");
+        assert!(bundle_js.contains("x-spinner"), "{bundle_js}");
+        assert!(!bundle_js.contains("NEVER_REACHED"), "{bundle_js}");
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/theme.css").is_file());
+        assert!(!old_module.exists(), "unbundled module should be removed");
+
+        let ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
+        let expected_url = format!("/assets/vendor/{bundle_name}");
+        assert!(ui.contains(&expected_url), "expected bundle URL in IMPORT_MAP: {ui}");
+        assert!(ui.contains("preload_tags"), "{ui}");
+        assert!(!ui.contains("lit/"), "dependency specifiers stay out of the import map: {ui}");
+
+        // Clean check exits 0.
+        let clean = sofi_in(
+            dir,
+            &["sync", "--used", "--bundle", "--check", "--cache", cache.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(clean.status.code(), Some(0), "{}", stderr(&clean));
+
+        // Corrupting generated Rust (preserving sofi header) causes `--check` to exit 1.
+        std::fs::write(dir.join("src/ui.rs"), "// Generated by sofi\n// drifted\n").unwrap();
+        let drifted = sofi_in(
+            dir,
+            &["sync", "--used", "--bundle", "--check", "--cache", cache.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(drifted.status.code(), Some(1), "{}", stderr(&drifted));
+
+        // Deleting the bundle file also causes `--check` to exit 1.
+        std::fs::remove_file(&bundle_path).unwrap();
+        let missing_bundle = sofi_in(
+            dir,
+            &["sync", "--used", "--bundle", "--check", "--cache", cache.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(missing_bundle.status.code(), Some(1), "{}", stderr(&missing_bundle));
+
+        // Re-syncing after JS edits produces a new hashed bundle and removes the stale one.
+        let button = std::fs::read_to_string(kit.join("dist/button.js")).unwrap();
+        std::fs::write(kit.join("dist/button.js"), button.replace("x-button-v1", "x-button-v2"))
+            .unwrap();
+        let resync =
+            sofi_in(dir, &["sync", "--used", "--bundle", "--cache", cache.to_str().unwrap()])
+                .unwrap();
+        assert!(resync.status.success(), "{}", stderr(&resync));
+        let new_bundle = find_bundle_file(&dir.join("public/vendor")).expect("new bundle");
+        assert_ne!(new_bundle, bundle_path);
+        assert!(!bundle_path.exists(), "stale bundle should be removed");
+    }
+
+    #[test]
+    fn sync_expands_directory_assets_and_rejects_bad_library_version_and_aborts_on_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        let helper = dir.join("helper");
+        copy_dir_all(&fixture("sync-helper"), &helper).unwrap();
+        let cache = dir.join("cache");
+
+        // Directory assets are expanded when bundling (`sync --bundle`), and vendor-only customElements packages are included.
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[vendor]\n\
+             dir = \"public/vendor\"\n\
+             \n\
+             [dependencies]\n\
+             \"@acme/kit\" = { path = \"kit\", output = \"src/ui.rs\", assets = [\"dist/icons\"] }\n\
+             \"@acme/helper\" = { path = \"helper\" }\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let sync = sofi_in(dir, &["sync", "--bundle", "--cache", cache.to_str().unwrap()]).unwrap();
+        assert!(sync.status.success(), "{}\n{}", stdout(&sync), stderr(&sync));
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/icons/star.svg").is_file());
+        let bundle_path = find_bundle_file(&dir.join("public/vendor")).expect("bundle.<hash>.js");
+        let bundle_js = std::fs::read_to_string(bundle_path).unwrap();
+        assert!(bundle_js.contains("HELPER_LOADED"), "{bundle_js}");
+
+        // Invalid `version` in a library `package.json` (path traversal attempt) is rejected cleanly.
+        let fresh = tempfile::tempdir().unwrap();
+        let bad = fresh.path();
+        let evil = bad.join("evil");
+        copy_dir_all(&fixture("sync-kit"), &evil).unwrap();
+        std::fs::write(
+            evil.join("package.json"),
+            r#"{"name":"evil","version":"../../escaped","customElements":"dist/custom-elements.json"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            bad.join("sofi.toml"),
+            "[vendor]\ndir = \"vendor\"\n[dependencies]\nevil = { path = \"evil\", output = \"src/evil.rs\" }\n",
+        )
+        .unwrap();
+        let bad_sync = sofi_in(bad, &["sync", "--bundle"]).unwrap();
+        assert_eq!(bad_sync.status.code(), Some(2));
+        assert!(stderr(&bad_sync).contains("package.json"), "{}", stderr(&bad_sync));
+        assert!(!bad.join("vendor").exists());
+
+        // Missing asset path fails explicitly before writing outputs.
+        std::fs::copy(fixture("sync-kit").join("package.json"), evil.join("package.json")).unwrap();
+        std::fs::write(
+            bad.join("sofi.toml"),
+            "[vendor]\ndir = \"vendor\"\n[dependencies]\n\"@acme/kit\" = { path = \"evil\", output = \"src/evil.rs\", assets = [\"dist/no-such-asset\"] }\n",
+        )
+        .unwrap();
+        let no_asset = sofi_in(bad, &["sync", "--bundle"]).unwrap();
+        assert_eq!(no_asset.status.code(), Some(2));
+        assert!(stderr(&no_asset).contains("lists the asset"), "{}", stderr(&no_asset));
+        assert!(!bad.join("vendor").exists());
+
+        // When vendor succeeds (produces bundle effects) but codegen fails (`missing.css`),
+        // `sync_report` discards vendor effects so no partial bundle directory is created.
+        std::fs::write(
+            bad.join("sofi.toml"),
+            "[vendor]\ndir = \"vendor\"\n[dependencies]\n\"@acme/kit\" = { path = \"evil\", output = \"src/evil.rs\", tokens = [\"missing.css\"] }\n",
+        )
+        .unwrap();
+        let failed_sync = sofi_in(bad, &["sync", "--bundle"]).unwrap();
+        assert_eq!(failed_sync.status.code(), Some(2));
+        assert!(!bad.join("vendor").exists(), "failed gen should leave no vendor directory");
+    }
+}

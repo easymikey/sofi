@@ -6,7 +6,8 @@ mod tests {
 
     #[test]
     fn generated_code_snapshot() {
-        let fresh = crate::support::fixture_code::<sofi::Html>("css");
+        let fresh =
+            crate::support::code(&sofi::html::Elements::new("fixtures/css.json").meta(true));
         insta::assert_snapshot!("css", fresh);
     }
 
@@ -63,5 +64,37 @@ mod tests {
     #[test]
     fn state_selector() {
         assert_eq!(XCssState::Loading.selector("x-css"), "x-css:state(loading)");
+    }
+
+    #[test]
+    fn tokens_from_scans_css_custom_properties_and_tracks_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let css_path = dir.path().join("theme.css");
+        std::fs::write(
+            &css_path,
+            "/* --sl-ignored-comment: 1px; */\n\
+             :root {\n\
+               --sl-color-primary: #0ea5e9;\n\
+               --sl-spacing-x-large: 2rem;\n\
+               --brand-surface: #fff;\n\
+             }\n\
+             .card { color: var(--sl-color-primary); }\n",
+        )
+        .unwrap();
+        let output = sofi::Codegen::file(
+            "bare.rs",
+            sofi::html::Elements::new("fixtures/bare.json")
+                .strip_prefix("sl-")
+                .tokens_from(&css_path),
+        )
+        .output()
+        .unwrap();
+        let code = output.files.values().next().unwrap();
+        assert!(code.contains("pub mod tokens {"), "{code}");
+        assert!(code.contains(r#"pub const COLOR_PRIMARY: &str = "var(--sl-color-primary)";"#));
+        assert!(code.contains(r#"pub const SPACING_X_LARGE: &str = "var(--sl-spacing-x-large)";"#));
+        assert!(code.contains(r#"pub const BRAND_SURFACE: &str = "var(--brand-surface)";"#));
+        assert!(!code.contains("IGNORED_COMMENT"));
+        assert!(output.inputs.contains(&sofi::Input::Project { path: css_path }));
     }
 }

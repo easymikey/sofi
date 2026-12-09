@@ -2,10 +2,10 @@
 
 use super::{
     Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event, FieldCode,
-    Globals, Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS, Setters, Slot,
-    SlotTypes, TokenStream, TypeNames, Types, ValueKind, code_text, deprecation, docs,
-    element_docs, field_base, field_ident, format_ident, from_event, globals, pascal, prose_text,
-    quote, slot_base, typed, union_enum, write,
+    Globals, Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS,
+    SSR_RESERVED_METHODS, Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, ValueKind,
+    code_text, deprecation, docs, element_docs, field_base, field_ident, format_ident, from_event,
+    globals, pascal, prose_text, quote, slot_base, ssr_globals_call, typed, union_enum, write,
 };
 use super::{
     css::name_enum,
@@ -109,24 +109,18 @@ pub(super) fn event_struct(name: &Ident) -> TokenStream {
     }
 }
 
-/// `EVENTS`, the event name enum and the detail types of `element`, nothing
-/// when it has no events.
+/// `EVENTS` (when `event` is `Some`), the event name enum and the detail types
+/// of `element`, nothing when it has no events.
 pub(super) fn events(
     element: &Element,
     name: &Ident,
-    event: &Ident,
+    targets: (Option<&Ident>, Option<&Ident>),
     json: &mut Json,
 ) -> TokenStream {
-    if element.events.is_empty() {
+    let (event, enum_name) = targets;
+    let Some(enum_name) = enum_name.filter(|_| !element.events.is_empty()) else {
         return TokenStream::new();
-    }
-    let entries = element.events.iter().map(|item: &Event| {
-        let (event_name, ty) = (&item.name, &item.text);
-        let description =
-            item.description.as_deref().and_then(|text| text.lines().next()).unwrap_or("").trim();
-        quote! { #event { name: #event_name, ty: #ty, description: #description } }
-    });
-    let enum_name = json.taken.fresh(&format!("{name}Event"));
+    };
     let prefix = element.tag.as_str().split_inclusive('-').next().unwrap_or_default();
     let items: Vec<_> = element
         .events
@@ -134,14 +128,26 @@ pub(super) fn events(
         .map(|item| (item.name.as_str(), Some(detail_doc(item, name, prefix, json))))
         .collect();
     let doc = format!(" Events of [`{name}`].");
-    let enum_code = name_enum(&enum_name, &doc, " The event name as dispatched.", &items);
+    let enum_code = name_enum(enum_name, &doc, " The event name as dispatched.", &items);
+    let const_events = event.map(|ev| event_const_impl(element, name, ev));
+    quote! {
+        #const_events
+        #enum_code
+    }
+}
+
+fn event_const_impl(element: &Element, name: &Ident, event: &Ident) -> TokenStream {
+    let entries = element.events.iter().map(|item| {
+        let (event_name, ty) = (&item.name, &item.text);
+        let description =
+            item.description.as_deref().and_then(|text| text.lines().next()).unwrap_or("").trim();
+        quote! { #event { name: #event_name, ty: #ty, description: #description } }
+    });
     quote! {
         impl #name {
             /// Events the element fires, own and inherited.
             pub const EVENTS: &[#event] = &[#(#entries),*];
         }
-
-        #enum_code
     }
 }
 
@@ -181,10 +187,99 @@ pub(super) struct NamedElement<'a> {
     pub(super) enums: &'a [Option<Ident>],
     pub(super) slotted: Option<&'a SlotTypes>,
     pub(super) tag: Option<(&'a Ident, &'a Ident)>,
+    pub(super) buf: Option<&'a Ident>,
+    pub(super) opt_str: Option<&'a Ident>,
+    pub(super) opt_num: Option<&'a Ident>,
+    pub(super) event_enum: Option<&'a Ident>,
 }
 
 pub(super) fn element(
-    NamedElement { element, name, enums, slotted, tag }: NamedElement<'_>,
+    named: NamedElement<'_>,
+    backend: &dyn Erased,
+    content: &ElementContent,
+    json: &mut Json,
+) -> (TokenStream, ElementFields) {
+    match backend.setters() {
+        Setters::Included => element_ssr(named, backend, content, json),
+        Setters::Omitted => element_client(named, backend, content, json),
+    }
+}
+
+fn element_ssr(
+    NamedElement { element, name, enums, slotted, tag, buf, opt_str, opt_num, event_enum }: NamedElement<'_>,
+    backend: &dyn Erased,
+    content: &ElementContent,
+    json: &mut Json,
+) -> (TokenStream, ElementFields) {
+    let children = element_children(element);
+    let event_reserved: &[&str] =
+        if element.events.is_empty() { &[] } else { &["hx_trigger", "hx_trigger_with"] };
+    let (reserved_names, names) = Names::taking(
+        (children == Children::Default)
+            .then_some("children")
+            .into_iter()
+            .chain(SSR_RESERVED_METHODS)
+            .chain(event_reserved.iter().copied())
+            .chain(backend.reserved_field_names().iter().copied()),
+    )
+    .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
+    let field_idents: Vec<Ident> = names.iter().map(|ident| field_ident(ident)).collect();
+    let enum_items = enum_items(element, enums, json);
+    let attribute_types: Vec<TokenStream> = element
+        .attributes
+        .iter()
+        .zip(enums)
+        .map(|(attribute, id)| attribute_type(name, attribute, id.as_ref(), json))
+        .collect();
+    let setters: Vec<TokenStream> = element
+        .attributes
+        .iter()
+        .zip(&field_idents)
+        .zip(&attribute_types)
+        .map(|((attribute, field_name), base)| {
+            ssr_setter((attribute, field_name), base, (opt_str, opt_num), json)
+        })
+        .collect();
+    let children_setters = ssr_children_setters(children, content);
+    let (taken, slot_setters) = ssr_slots_code(element, reserved_names.clone(), content, slotted);
+    let hx_triggers = event_enum.filter(|_| !element.events.is_empty()).map(hx_trigger_methods);
+    let opt_str_ident = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
+    let global_setters = ssr_globals_call(element, name, &opt_str_ident, &taken);
+    let (open, close) = (format!("<{}", element.tag), format!("</{}>", element.tag));
+    let slottable = slotted.map(|kit| ssr_slottable(kit, name, open.len()));
+    let (doc, deprecated) = (element_docs(element), deprecation(element.deprecated.as_ref()));
+    let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
+    let buf_ty = buf.cloned().unwrap_or_else(|| format_ident!("ElementBuf"));
+    let item = quote! {
+        #(#enum_items)* #doc #deprecated
+        #[derive(Debug, Clone, Default, PartialEq, Eq)]
+        #[must_use]
+        pub struct #name(#buf_ty);
+        impl #name {
+            /// An element with no attribute set; equals `Default`.
+            pub fn new() -> Self { Self::default() }
+            fn write_html<W: core::fmt::Write + ?Sized>(&self, f: &mut W) -> core::fmt::Result {
+                #record_tag
+                self.0.write_to(f, #open, #close)
+            }
+            #(#setters)*
+            #hx_triggers
+            #children_setters
+            #(#slot_setters)*
+        }
+        #global_setters
+        #slottable
+        impl core::fmt::Display for #name {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                self.write_html(f)
+            }
+        }
+    };
+    (item, ElementFields { field_idents, attribute_types, reserved_names, children })
+}
+
+fn element_client(
+    NamedElement { element, name, enums, slotted, tag, .. }: NamedElement<'_>,
     backend: &dyn Erased,
     content: &ElementContent,
     json: &mut Json,
@@ -289,6 +384,207 @@ pub(super) fn element(
         }
     };
     (item, ElementFields { field_idents, attribute_types, reserved_names, children })
+}
+
+fn hx_trigger_methods(event_enum: &Ident) -> TokenStream {
+    quote! {
+        /// Sets `hx-trigger` to `event`.
+        pub fn hx_trigger(self, event: #event_enum) -> Self {
+            let mut this = self;
+            this.0.set_text("hx-trigger", event.as_str().to_owned());
+            this
+        }
+
+        /// Sets `hx-trigger` to `event` with HTMX modifiers (e.g. `"changed delay:300ms"`).
+        pub fn hx_trigger_with(self, event: #event_enum, modifiers: &str) -> Self {
+            let mut this = self;
+            let modifiers = modifiers.trim();
+            let value = if modifiers.is_empty() {
+                event.as_str().to_owned()
+            } else {
+                format!("{} {modifiers}", event.as_str())
+            };
+            this.0.set_text("hx-trigger", value);
+            this
+        }
+    }
+}
+
+fn ssr_setter(
+    (attribute, field): (&Attribute, &Ident),
+    base: &TokenStream,
+    (opt_str, opt_num): (Option<&Ident>, Option<&Ident>),
+    json: &mut Json,
+) -> TokenStream {
+    let doc = docs(attribute.description.as_deref());
+    let deprecated = deprecation(attribute.deprecated.as_ref());
+    let attr_name = &attribute.name;
+    let opt_str_ty = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
+    let opt_num_ty = opt_num.cloned().unwrap_or_else(|| format_ident!("OptNum"));
+    let (ty, body) = match attribute.ty.kind.markup_format() {
+        AttributeFormat::Flag => (
+            quote! { impl Into<Option<bool>> },
+            quote! {
+                if let Some(value) = #field.into() {
+                    this.0.set_flag(#attr_name, value);
+                }
+            },
+        ),
+        AttributeFormat::Text => (
+            quote! { impl #opt_str_ty },
+            quote! {
+                if let Some(value) = #field.as_opt_cow() {
+                    this.0.set_text(#attr_name, value.into_owned());
+                }
+            },
+        ),
+        AttributeFormat::Number => {
+            crate::claim(&mut json.helpers, Helper::JsNumber);
+            (
+                quote! { impl #opt_num_ty },
+                quote! {
+                    if let Some(value) = #field.into_opt_f64() {
+                        this.0.set_num(#attr_name, value);
+                    }
+                },
+            )
+        }
+        AttributeFormat::Json(shape) => {
+            let write = write(json, shape, &format_ident!("value"));
+            (
+                quote! { impl Into<Option<#base>> },
+                quote! {
+                    if let Some(raw) = #field.into() {
+                        let value = &raw;
+                        let mut buf = String::new();
+                        {
+                            let out = &mut buf;
+                            #write
+                        }
+                        this.0.set_text(#attr_name, buf);
+                    }
+                },
+            )
+        }
+        AttributeFormat::Open => (
+            quote! { impl Into<Option<#base>> },
+            quote! {
+                if let Some(value) = #field.into() {
+                    this.0.set_display(#attr_name, &value);
+                }
+            },
+        ),
+        AttributeFormat::Literals => (
+            quote! { impl Into<Option<#base>> },
+            quote! {
+                if let Some(value) = #field.into() {
+                    this.0.set_text(#attr_name, value.as_str().to_owned());
+                }
+            },
+        ),
+    };
+    quote! {
+        #doc
+        #deprecated
+        pub fn #field(self, #field: #ty) -> Self {
+            let mut this = self;
+            #body
+            this
+        }
+    }
+}
+
+fn ssr_children_setters(children: Children, content: &ElementContent) -> TokenStream {
+    if children != Children::Default {
+        return TokenStream::new();
+    }
+    let ElementContent { ty, param, to_html, .. } = content;
+    let arg = format_ident!("children");
+    let html_expr = to_html(&arg, ty);
+    quote! {
+        /// Sets the default slot.
+        pub fn children(self, #arg: #param) -> Self {
+            let mut this = self;
+            this.0.set_children(#html_expr);
+            this
+        }
+    }
+}
+
+fn ssr_slots_code(
+    element: &Element,
+    names: Names,
+    content: &ElementContent,
+    slotted: Option<&SlotTypes>,
+) -> (Names, Vec<TokenStream>) {
+    let slots = element.named_slots().collect::<Vec<_>>();
+    let (names, idents) =
+        names.thread(&slots, |taken, (slot, _)| taken.fresh(&slot_base(taken, slot)));
+    let Some(kit) = slotted else {
+        return (names, Vec::new());
+    };
+    let (names, markups) =
+        names.thread(&idents, |taken, field| taken.fresh(&format!("{field}_markup")));
+    let ElementContent { ty, param, to_html, .. } = content;
+    let SlotTypes { slotted: slotted_ty, into, .. } = kit;
+    let setters = slots
+        .iter()
+        .zip(idents.iter().zip(&markups))
+        .map(|((slot, description), (field, markup))| {
+            let (field_id, markup_id) = (field_ident(field), field_ident(markup));
+            let slot_doc = docs(*description);
+            let span = format!("<span slot=\"{slot}\" style=\"display:contents\">");
+            let element_note = format!(
+                " Takes a generated element, or an array or a `Vec` of them, each written with \
+                 `slot=\"{slot}\"` on its root tag and no wrapper. An empty array or `Vec` leaves \
+                 the slot unset. Free content goes through `{markup}`."
+            );
+            let markup_note = format!(
+                " Takes free content, written inside `{span}`. A generated element goes through \
+                 `{field}` and carries the slot itself."
+            );
+            let markup_html = to_html(&markup_id, ty);
+            quote! {
+                #slot_doc
+                #[doc = #element_note]
+                pub fn #field_id(self, #field_id: impl #into) -> Self {
+                    let mut this = self;
+                    let html = match #field_id.into_slotted::<()>(#slot) {
+                        Some(#slotted_ty::Element(html)) => Some(html),
+                        Some(#slotted_ty::Markup(())) | None => None,
+                    };
+                    this.0.set_slot(#slot, html);
+                    this
+                }
+
+                #slot_doc
+                #[doc = #markup_note]
+                pub fn #markup_id(self, #markup_id: #param) -> Self {
+                    let mut this = self;
+                    let html = #markup_html;
+                    this.0.set_slot_markup(#slot, &html);
+                    this
+                }
+            }
+        })
+        .collect();
+    (names, setters)
+}
+
+fn ssr_slottable(
+    SlotTypes { element: marker, .. }: &SlotTypes,
+    name: &Ident,
+    open: usize,
+) -> TokenStream {
+    quote! {
+        impl #marker for #name {
+            const OPEN: usize = #open;
+
+            fn clear_slot(&mut self) {
+                self.0.remove("slot");
+            }
+        }
+    }
 }
 
 fn element_children(element: &Element) -> Children {

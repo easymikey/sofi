@@ -6,6 +6,8 @@
 )]
 
 mod architecture;
+#[cfg(feature = "askama")]
+mod askama_backend;
 mod backend_layouts;
 mod bare;
 mod boundary;

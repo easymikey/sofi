@@ -12,11 +12,21 @@ pub(super) struct ElementContent {
     pub(super) write: TokenStream,
     /// Converts the setter argument identifier into `ty`.
     pub(super) convert: fn(&Ident) -> TokenStream,
+    /// Converts the setter argument identifier into an escaped HTML `String` for `ElementBuf`.
+    pub(super) to_html: fn(&Ident, &TokenStream) -> TokenStream,
     pub(super) comparable: bool,
 }
 
 fn convert_into(arg: &Ident) -> TokenStream {
     quote! { #arg.into() }
+}
+
+fn html_to_string(arg: &Ident, ty: &TokenStream) -> TokenStream {
+    quote! { ::core::convert::Into::<#ty>::into(#arg).to_string() }
+}
+
+fn foreign_to_html(arg: &Ident, _ty: &TokenStream) -> TokenStream {
+    quote! { maud::Render::render(&#arg).0 }
 }
 
 /// `content` for the elements of a file whose content enum is named `html`
@@ -28,6 +38,7 @@ pub(super) fn element_content(content: Content, html: Option<&Ident>) -> Element
             param: quote! { impl Into<#html> },
             write: quote! { core::fmt::Display::fmt(value, f)?; },
             convert: convert_into,
+            to_html: html_to_string,
             comparable: true,
         },
         Content::Foreign { ty, param, write, convert, equality } => ElementContent {
@@ -35,6 +46,7 @@ pub(super) fn element_content(content: Content, html: Option<&Ident>) -> Element
             param,
             write,
             convert,
+            to_html: foreign_to_html,
             comparable: equality == Equality::Comparable,
         },
     }

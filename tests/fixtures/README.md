@@ -10,5 +10,8 @@
 - `webawesome/`: `.d.ts` files from `dist/` of `@awesome.me/webawesome` 3.14.0 (MIT), same tarball as `webawesome-3.14.0.json`. Pass `--types tests/fixtures/webawesome`.
 - `names.json` and `names/`: hand-written sample for awkward names. Pass `--types tests/fixtures/names`.
 - `css.json`: hand-written sample for slots, CSS parts, custom properties and states.
+- `sync-kit/` and `sync-helper/`: hand-written packages for `sofi sync`, `--used`, and `--bundle` integration tests.
+- `chunked-package/`: hand-written package with `dist/` entrypoints and hashed chunk `.d.ts` re-exports.
+- `cem/`, `client-ref/`, and `dts/`: hand-written manifests and `.d.ts` samples for declaration scoping, client refs, and recursive design-token types.
 
 The generated code of these fixtures is compared with insta snapshots in `tests/snapshots/`; `cargo insta review` accepts a change.

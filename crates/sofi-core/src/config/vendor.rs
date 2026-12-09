@@ -83,7 +83,7 @@ impl TryFrom<String> for AssetPath {
 pub type Assets = BTreeMap<PackageName, Vec<AssetPath>>;
 
 /// Explicit bundle files and the roots from which ordinary modules are reachable.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Bundles {
     pub(crate) files: BTreeMap<PackageName, AssetPath>,
     pub(crate) roots: BTreeSet<PackageName>,

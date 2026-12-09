@@ -25,7 +25,7 @@ _sofi_complete() {
     for candidate in "${COMPREPLY[@]}"; do
         case "$candidate" in
             --config|--manifest) continue ;;
-            -o|--output|--types|--only|--except|--rename|--strip-prefix|--loader|--layout|--backend)
+            -o|--output|--types|--only|--except|--rename|--strip-prefix|--loader|--layout|--backend|--meta|--serde|--tokens)
                 (( config )) && continue ;;
         esac
         if (( last_option != manifest )) || [[ $candidate == -* && $3 != --manifest ]]; then

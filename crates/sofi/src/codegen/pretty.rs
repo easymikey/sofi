@@ -4,14 +4,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
-use proc_macro2::Ident;
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Ident, TokenStream, TokenTree};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use quote::{format_ident, quote};
-use syn::ext::IdentExt as _;
 
 use crate::{Error, error::GenerationError};
+
+fn unraw(ident: &Ident) -> String {
+    let text = ident.to_string();
+    text.strip_prefix("r#").unwrap_or(&text).to_owned()
+}
 
 /// Macro bodies by placeholder. A component names its body by the struct it
 /// belongs to and a role, the macro it goes into: the placeholder of the
@@ -29,7 +31,7 @@ impl Bodies {
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
     pub(crate) fn placeholder(name: &Ident, role: &str) -> Ident {
-        format_ident!("{PREFIX}{}_{role}", name.unraw())
+        format_ident!("{PREFIX}{}_{role}", unraw(name))
     }
 
     /// These bodies and `body` as the `role` body of `name`. A second body
@@ -75,6 +77,7 @@ impl Bodies {
 
     /// The tokens of the body behind `placeholder`; none for any other name,
     /// or for a body that does not lex.
+    #[cfg(any(test, feature = "pretty"))]
     pub(super) fn tokens(&self, placeholder: &str) -> TokenStream {
         placeholder
             .starts_with(PREFIX)
@@ -221,7 +224,7 @@ fn scan_tokens(tokens: &TokenStream, entries: &BTreeMap<String, String>) -> Scan
 fn scan_tree(mut scan: Scan, tree: TokenTree, entries: &BTreeMap<String, String>) -> Scan {
     match tree {
         TokenTree::Literal(literal) => record_literal(&mut scan, entries, &literal.to_string()),
-        TokenTree::Ident(ident) => record_ident(&mut scan, ident.unraw().to_string()),
+        TokenTree::Ident(ident) => record_ident(&mut scan, unraw(&ident)),
         TokenTree::Group(_) | TokenTree::Punct(_) => {}
     }
     scan
@@ -301,7 +304,7 @@ pub(crate) fn markup_children(children: &[String]) -> String {
 
 /// The expression `tokens` as prettyplease prints it, without indentation:
 /// an attribute value in a markup body.
-#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
 #[must_use]
 pub(crate) fn markup_expr(tokens: &TokenStream) -> String {
     let file = syn::parse2::<syn::File>(quote! { fn f() { #tokens } });
@@ -333,6 +336,7 @@ mod tests {
         assert_eq!(markup_children(&["a".to_owned(), "b\nc".to_owned()]), "\n    a\n    b\n    c");
     }
 
+    #[cfg(any(feature = "dioxus", feature = "leptos"))]
     #[test]
     fn formats_attribute_expressions() {
         assert_eq!(markup_expr(&quote!(a + b)), "a + b");

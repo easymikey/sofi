@@ -474,17 +474,18 @@ pub(crate) enum Helper {
 }
 
 /// Module-level runtime helpers a component inside `pub mod components` can require.
+#[cfg(feature = "pretty")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RuntimeHelper {
     /// `use super::*;` importing parent types and root helpers.
     #[cfg_attr(
-        all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
+        not(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus")),
         expect(dead_code, reason = "only client backends emit a components module")
     )]
     ParentImport,
     /// `mounted_ref` wiring `on_ref` callbacks to mounted elements.
     #[cfg_attr(
-        all(not(test), not(feature = "leptos")),
+        not(any(all(test, feature = "pretty"), feature = "leptos")),
         expect(dead_code, reason = "only Leptos emits mounted_ref")
     )]
     MountedRef,
@@ -509,6 +510,7 @@ pub(crate) enum RuntimeHelper {
 }
 
 /// What enables one member inside `pub mod components` under `Gating::PerFeature`.
+#[cfg(feature = "pretty")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ComponentMemberRole {
     /// Prelude imports needed by every component in the module.
@@ -519,13 +521,13 @@ pub(crate) enum ComponentMemberRole {
     Prelude,
     /// A support item needed only by components recording that [`RuntimeHelper`].
     #[cfg_attr(
-        all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
+        not(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus")),
         expect(dead_code, reason = "only client backends emit a components module")
     )]
     Support(RuntimeHelper),
     /// The component generated for element `usize`.
     #[cfg_attr(
-        all(not(test), not(any(feature = "leptos", feature = "dioxus"))),
+        not(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus")),
         expect(dead_code, reason = "only client backends emit a components module")
     )]
     Component(usize),
@@ -549,10 +551,12 @@ pub(crate) struct ComponentModule {
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) members: Vec<ComponentMemberIr>,
     /// Support provenance recorded per element index.
+    #[cfg(feature = "pretty")]
     pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
 }
 
 /// Send+Sync provenance plan retained by [`ModuleSource`](crate::codegen::ModuleSource).
+#[cfg(feature = "pretty")]
 #[derive(Debug, Default)]
 pub(crate) struct ComponentModulePlan {
     pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
@@ -576,7 +580,7 @@ impl ComponentModule {
     }
 }
 
-#[cfg(not(any(feature = "leptos", feature = "dioxus")))]
+#[cfg(all(feature = "pretty", not(any(feature = "leptos", feature = "dioxus"))))]
 impl ComponentModule {
     pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentModulePlan) {
         (
@@ -721,12 +725,18 @@ pub(crate) struct ModuleCode<'a> {
         expect(dead_code, reason = "only client backends read the shared module view")
     )]
     pub(crate) elements: &'a [ElementCode<'a>],
-    /// The tag enum used by Maud's script helpers, when generated.
+    /// The tag enum used by Maud/Askama script helpers, when generated.
     #[cfg_attr(
-        not(feature = "maud"),
-        expect(dead_code, reason = "only Maud wraps the script helpers")
+        not(any(feature = "maud", feature = "askama")),
+        expect(dead_code, reason = "only Maud and Askama wrap the script helpers")
     )]
     pub(crate) tag: Option<&'a Ident>,
+    /// The generated `Html` enum, when emitted.
+    #[cfg_attr(
+        not(feature = "askama"),
+        expect(dead_code, reason = "only Askama implements traits for Html")
+    )]
+    pub(crate) html: Option<&'a Ident>,
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]

@@ -22,6 +22,7 @@ Usage: sofi [OPTIONS] <COMMAND>
 - [`sofi prune`](#sofi-prune): Drop the pins no entry needs any more
 - [`sofi gen`](#sofi-gen): Write Rust code for each custom-elements.json
 - [`sofi diff`](#sofi-diff): Compare the elements of two manifests
+- [`sofi sync`](#sofi-sync): Fetch packages, scan used components, vendor or bundle JS, and generate Rust bindings
 - [`sofi vendor`](#sofi-vendor): Copy the JavaScript of the libraries into a directory a server serves
 - [`sofi lint`](#sofi-lint): Find unknown custom elements in HTML and maud files
 - [`sofi outdated`](#sofi-outdated): Show where each pin stands against the newest version
@@ -71,11 +72,13 @@ Usage: sofi init [OPTIONS] <SPEC>
 - `--backend <BACKEND>`: What the generated code plugs into [default: html]
   - `html`: Plain markup strings
   - `maud`: `maud::Render` impls
+  - `askama`: `askama::FastWritable` and `askama::filters::HtmlSafe` impls
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `--output <PATH>`: A `.rs` file, or a directory [default: src/\<package name>.rs]
 - `--registry <URL>`: Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
 - `--build-rs`: Let build.rs regenerate the code [default: commit the generated file]
+- `--vendor <DIR>`: Configure `[vendor]` directory in `sofi.toml`
 - `--config <PATH>`: The config file to write; created when missing Default: `sofi.toml`.
 
 ```text
@@ -109,6 +112,7 @@ Usage: sofi add [OPTIONS] <SPEC>
 - `--backend <BACKEND>`: What the generated code plugs into [default: the entry's, else html]
   - `html`: Plain markup strings
   - `maud`: `maud::Render` impls
+  - `askama`: `askama::FastWritable` and `askama::filters::HtmlSafe` impls
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `-o, --output <PATH>`: A `.rs` file, or a directory [default: the entry's, else src/\<package name>.rs]
@@ -325,9 +329,10 @@ Usage: sofi gen [OPTIONS]
 **Output**
 
 - `-o, --output <OUTPUT>`: Output directory, or a `.rs` file when there is one manifest
-- `--backend <BACKEND>`: What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
+- `--backend <BACKEND>`: What the generated code plugs into: `html` (plain markup strings), `maud` (`maud::Render`), `askama` (`askama::FastWritable` / `HtmlSafe`), `dioxus` (a component per element) or `leptos` (a module of leptos components) [default: html]
   - `html`: Plain markup strings
   - `maud`: `maud::Render` impls
+  - `askama`: `askama::FastWritable` and `askama::filters::HtmlSafe` impls
   - `dioxus`: A component per element
   - `leptos`: A module of leptos components
 - `--layout <LAYOUT>`: How the code is split: `file` (a file per manifest), `modules` (`-o` is a directory with `mod.rs` and a file per element) or `features` (as `modules`, each element behind the cargo feature named after its tag) [default: file]
@@ -339,6 +344,9 @@ Usage: sofi gen [OPTIONS]
   - `bundle`: The page loads the library's bundle itself
 - `--print-features`: With the features layout, print the `[features]` table for Cargo.toml in text mode or a `features` record with `--format json`
 - `--types <TYPES>`: Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
+- `--meta`: Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
+- `--serde`: Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
+- `--tokens <PATH>`: CSS files whose `--*` custom properties become `pub mod tokens` constants
 
 **Select elements**
 
@@ -346,6 +354,7 @@ Usage: sofi gen [OPTIONS]
 - `--except <GLOBS>`: Skip elements whose tag matches one of these globs (separated by spaces or commas) (`*` any text, `?` one character)
 - `--rename <FROM=TO>`: Rename tags, for example `sl-*=acme-*`; patterns have the same number of `*`, none (one exact tag) or one (the rest of the tag). The first rule that matches renames the tag; Rust names keep the original tag
 - `--strip-prefix <PREFIX>`: Omit a literal tag prefix from generated Rust names, for example `sl-` for `sl-button`
+- `--used`: Tree-shake generated bindings to components used in project sources
 
 **Config**
 
@@ -406,6 +415,32 @@ Exit status: 0 no major change, 1 major change, 2 error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output
 ```
 
+## `sofi sync`
+
+Fetch packages, scan used components, vendor or bundle JS, and generate Rust bindings
+
+Runs the full project workflow configured in sofi.toml: fetches pinned packages into the cache, scans project sources when --used or [vendor] used = true is set, copies or bundles reachable ESM files into [vendor].dir when [vendor] is configured, and generates Rust bindings (rewriting IMPORT_MAP to the bundle URL when bundled). With --check, writes nothing and exits 1 if any vendored output or generated Rust file differs.
+
+```text
+Usage: sofi sync [OPTIONS]
+```
+
+**Options**
+
+- `--config <PATH>`: Path to `sofi.toml` Default: `sofi.toml`.
+- `--check`: Write nothing; exit 1 with drift if vendored outputs or generated Rust files differ
+- `--used`: Tree-shake generated Rust bindings and vendored JS to components used in project sources
+- `--bundle`: Bundle and minify reachable ESM modules into `<vendor.dir>/bundle.<hash>.js`
+
+```text
+Examples:
+  $ sofi sync
+  $ sofi sync --used --bundle
+  $ sofi sync --check
+
+Exit status: 0 clean, 1 drift under --check, 2 error.
+```
+
 ## `sofi vendor`
 
 Copy the JavaScript of the libraries into a directory a server serves
@@ -413,17 +448,19 @@ Copy the JavaScript of the libraries into a directory a server serves
 Copies what the generated import map points at: the built files of the libraries and their dependencies, from the cache into \<dir>/\<name>@\<version>/, so the web server can serve it under the import base (/vendor by default). Run `sofi fetch` first: a package the cache lacks, or holds with another integrity, is an error (`<name> <version> is not in the cache`, then `help: run sofi fetch`). Files that are already up to date are left alone. The paths an entry lists under `assets` in the config file (`"@acme/ui" = { version = "^2", assets = ["dist/assets"] }`) are copied too, whatever their files are, to the same place under the package; a path the package lacks is an error.
 
 ```text
-Usage: sofi vendor [OPTIONS] <DIR>
+Usage: sofi vendor [OPTIONS] [DIR]
 ```
 
 **Arguments**
 
-- `<DIR>`: The directory to write `<name>@<version>/...` into, for example `static/vendor`
+- `[DIR]`: The directory to write `<name>@<version>/...` into, for example `static/vendor` [default: `[vendor].dir` in `sofi.toml`]
 
 **Options**
 
 - `--manifest <PATH>`: The library's custom-elements.json; the nearest package.json above it is resolved like a registry library's [default: the path libraries and the `[pins]` of the config file]
 - `--config <PATH>`: The config file read when there is no `--manifest` Default: `sofi.toml`.
+- `--used`: Tree-shake vendored JS files to the ESM import graph of components used in project sources
+- `--bundle`: Bundle and minify reachable ESM modules into a single content-hashed file
 
 ```text
 Examples:

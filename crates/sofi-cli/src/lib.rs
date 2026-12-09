@@ -17,10 +17,12 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod bundle;
 mod error;
 mod generate;
 mod render;
 mod shell;
+mod vendor_exec;
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 use clap_complete::Shell;
@@ -62,6 +64,7 @@ pub fn command() -> ExitCode {
         | Subcommand::Remove(_)
         | Subcommand::Update(_)
         | Subcommand::Vendor(_)
+        | Subcommand::Sync(_)
         | Subcommand::Why(_)
         | Subcommand::Outdated(_)
         | Subcommand::Pins(_)
@@ -117,7 +120,8 @@ fn generate_only(requests: &Requests) -> Option<&sofi_core::exchange::CodegenReq
         | Request::Fetch { .. }
         | Request::Cached(_)
         | Request::CompareManifests(_)
-        | Request::Lint(_) => None,
+        | Request::Lint(_)
+        | Request::Vendor(_) => None,
     }
 }
 
@@ -266,6 +270,7 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
         Subcommand::Init(init) => init.cache.as_ref(),
         Subcommand::Generate(generate) => generate.cache.as_ref(),
         Subcommand::Vendor(vendor) => vendor.cache.as_ref(),
+        Subcommand::Sync(sync) => sync.cache.as_ref(),
         Subcommand::Diff(_)
         | Subcommand::Lint(_)
         | Subcommand::Registry(_)
@@ -420,7 +425,8 @@ fn into_net_request(request: Request) -> Result<NetRequest, Request> {
         | Request::Cached(_)
         | Request::CompareManifests(_)
         | Request::Lint(_)
-        | Request::Generate(_)) => Err(other),
+        | Request::Generate(_)
+        | Request::Vendor(_)) => Err(other),
     }
 }
 
@@ -530,6 +536,10 @@ fn fulfil_local(request: Request, env: ShellEnv<'_>, responses: Responses) -> Re
             let response = generate::configured::plan(&request, env.cache);
             Responses { generate: with(responses.generate, *request, response), ..responses }
         }
+        Request::Vendor(request) => {
+            let response = vendor_exec::plan(&request, env.cache);
+            Responses { vendor: with(responses.vendor, *request, response), ..responses }
+        }
         Request::Packument { .. } | Request::Advisories { .. } | Request::Fetch { .. } => responses,
     }
 }
@@ -539,7 +549,7 @@ fn vendor_output(cli: &Cli) -> Option<&Path> {
     let Subcommand::Vendor(vendor) = &cli.command else {
         return None;
     };
-    Some(&vendor.dir)
+    vendor.dir.as_deref()
 }
 
 /// Where `dir` is and the files under it; a folder never lists the directory
@@ -572,9 +582,11 @@ fn carry_out(
     responses: &Responses,
 ) -> Result<ExitStatus, file::Error> {
     // `sofi gen` writes without a line per file, as it always has.
-    let verbosity = matches!(cli.command, Subcommand::Generate(_))
-        .then_some(Verbosity::Quiet)
-        .unwrap_or_else(|| Verbosity::from((cli.quiet, cli.verbose)));
+    let verbosity = if matches!(cli.command, Subcommand::Generate(_)) {
+        Verbosity::Quiet
+    } else {
+        Verbosity::from((cli.quiet, cli.verbose))
+    };
     let quiet_pins = cli.quiet
         && format == Format::Json
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));

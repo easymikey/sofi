@@ -6,7 +6,10 @@ pub(crate) mod configured;
 pub(crate) mod job;
 pub(crate) mod report;
 
-use std::path::{Component, Path, PathBuf};
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::error::{Error as JobError, Nested};
 use job::{Job, JobInputs, Layout};
@@ -84,6 +87,9 @@ pub(crate) fn generate_from_flags(args: &Generate) -> Option<Report> {
 }
 
 fn run_explicit(job: Job, args: &Generate, options: RunOptions) -> Report {
+    let job = job.used_in(
+        args.used.then(|| Arc::new(sofi::used::UsedMentions::scan_project(Path::new("."), None))),
+    );
     let verified = match check_custom_data_outputs(
         std::iter::once(("--output", &job)),
         args.vscode_data.as_deref(),
@@ -224,6 +230,9 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
         ("--layout", args.layout.is_some()),
         ("--backend", args.backend.is_some()),
         ("--loader", args.loader.is_some()),
+        ("--meta", args.meta),
+        ("--serde", args.serde),
+        ("--tokens", !args.tokens.is_empty()),
     ]
     .into_iter()
     .filter(|(_, given)| *given)
@@ -250,6 +259,11 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
                 except: args.except.clone(),
                 rename: args.rename.clone(),
                 strip_prefix: args.strip_prefix.clone(),
+                meta: args.meta,
+                serde: args.serde,
+                tokens: args.tokens.clone(),
+                used: args.used,
+                import_base: None,
             },
             pins: None,
         },
@@ -266,16 +280,16 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
 
 /// The text of the `--vscode-data` and `--css-data` files that were asked for,
 /// from the elements of every manifest of `jobs` under their renamed tags.
-pub(crate) fn custom_data_files(
+pub(crate) fn custom_data_files<'a>(
     html: Option<&PathBuf>,
     css: Option<&PathBuf>,
-    jobs: &[Job],
+    jobs: impl IntoIterator<Item = &'a Job>,
 ) -> Result<Vec<(PathBuf, String)>, Errors> {
     if html.is_none() && css.is_none() {
         return Ok(Vec::new());
     }
     let elements: Vec<CustomDataElement> = jobs
-        .iter()
+        .into_iter()
         .flat_map(Job::custom_data_elements)
         .map(|elements| elements.generate())
         .collect::<Result<Vec<_>, Errors>>()?

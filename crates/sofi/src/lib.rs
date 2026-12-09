@@ -42,18 +42,23 @@
 
 mod backend;
 mod codegen;
+#[cfg(feature = "tooling")]
 pub mod custom_data;
 /// Comparing two generated custom-element modules.
+#[cfg(feature = "tooling")]
 pub mod diff {
     pub use crate::plan::diff::diff;
     pub use sofi_types::diff::{Change, Magnitude};
 }
+#[cfg(feature = "askama")]
+pub mod askama;
 #[cfg(feature = "dioxus")]
 pub mod dioxus;
 mod error;
 mod files;
 #[cfg(feature = "leptos")]
 pub mod leptos;
+#[cfg(feature = "tooling")]
 pub mod lint;
 mod manifest;
 #[cfg(feature = "maud")]
@@ -62,17 +67,21 @@ mod model;
 mod packages;
 mod plan;
 #[cfg(test)]
+#[cfg(feature = "packages")]
 mod test_support;
+#[cfg(feature = "tooling")]
+pub mod used;
 
 pub use backend::{Backend, Html};
 use backend::{Interop, Scripts};
 pub use error::{Error, Errors, PlacementProblem};
 pub use files::write::{absent_watch_path, link_under};
+#[cfg(feature = "packages")]
 pub use packages::{Cache, PackageDir};
 pub use plan::elements::{Elements, html};
-pub use plan::import_map::{ImportBase, ImportBaseProblem};
 pub use plan::placement::Codegen;
 pub use plan::reconcile::{OutputFilePlan, reconcile};
+pub use sofi_types::import_base::{ImportBase, ImportBaseProblem};
 pub use sofi_types::{
     codegen::{
         CodegenOutput, Diagnostic, GlobProblem, Input, Loader, Member, RenameProblem, RenameRule,
@@ -84,7 +93,6 @@ pub use sofi_types::{
     package_name::{PackageId, PackageName},
     pin::{Pin, PinDiff, Pins},
     range::{ParseError, Version},
-    registry_url::RedactedUrl,
 };
 
 /// Adds `key` to `set`; whether it was new.

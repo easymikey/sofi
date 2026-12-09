@@ -9,10 +9,12 @@ pub use sofi_types::codegen::{Error, Errors, PlacementProblem};
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GenerationError {
     /// The generated Rust does not parse.
+    #[cfg(feature = "pretty")]
     #[error("cannot emit Rust")]
     Emit(#[source] syn::Error),
     /// A shared item names an element struct, so it cannot stay when the
     /// element's feature is off.
+    #[cfg(feature = "pretty")]
     #[error("cannot put elements behind features as {0} names them")]
     SharedNamesElement(String),
     /// A port emitted two markup bodies under one placeholder.
@@ -42,6 +44,7 @@ impl From<GenerationError> for Error {
 }
 
 /// The error of Rust that does not parse, of no manifest yet.
+#[cfg(feature = "pretty")]
 pub(crate) fn emit(error: syn::Error) -> Error {
     GenerationError::Emit(error).into()
 }

@@ -156,7 +156,7 @@ pub(crate) fn field_ident(name: &str) -> Ident {
 
 /// `raw` in `UpperCamelCase` of ASCII letters and digits: `V` before a
 /// leading digit, `Empty` for nothing, `SelfValue` for `Self`.
-pub(super) fn pascal(raw: &str) -> String {
+pub(crate) fn pascal(raw: &str) -> String {
     let ascii = deunicode_with_tofu(raw, " ");
     let camel: String =
         ascii.to_upper_camel_case().chars().filter(char::is_ascii_alphanumeric).collect();
