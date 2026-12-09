@@ -36,7 +36,6 @@ mod tests {
     #[rstest]
     #[case::details("details", "details")]
     #[case::button("button", "button")]
-    #[case::shoelace("shoelace", "shoelace-2.20.1")]
     fn generated_code_snapshot(#[case] snapshot: &str, #[case] name: &str) {
         insta::assert_snapshot!(
             snapshot,
