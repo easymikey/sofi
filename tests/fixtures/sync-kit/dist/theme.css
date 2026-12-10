@@ -1,1 +1,9 @@
 :root { --x-color: red; }
+.themes_exampleDayThemeClass { --kit__bg-success1: green; }
+.themes_exampleNightThemeClass { --kit__bg-success1: lime; }
+@media (min-width: 1px) {
+  :where(.theme-blue), .theme-Blue { --kit__surface: #def; --acme__surface: #abc; }
+}
+/* .theme-comment { --comment: 0 } */
+[data-label=".theme-attribute"] { content: ".theme-string { --string: 1 }"; }
+.theme-\6f cean { --kit__brand\+tone: blue; }

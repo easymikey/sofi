@@ -1,0 +1,24 @@
+[package]
+name = "APP_NAME"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+axum = "0.8"
+maud = { version = "0.27", features = ["axum"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+
+[build-dependencies]
+sofi = { version = "SOFI_VERSION", features = ["axum"] }
+
+[package.metadata.sofi.build]
+backend = "maud"
+
+[package.metadata.sofi.dependencies]
+starter-kit = { path = "kit", assets = ["theme.css", "htmx.min.js"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

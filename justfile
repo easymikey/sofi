@@ -37,11 +37,16 @@ test *filter:
     cargo bin cargo-nextest run --workspace --exclude sofi-compile-tests --all-features --locked --no-tests=warn -E 'not binary(compile_fail)' {{ filter }}
 
 # run the full test suite including doctests, generated consumer tests, and trybuild
-test-all:
+test-all: test-consumer
     CARGO_ALIAS_NEXTEST="bin cargo-nextest" cargo bin cargo-insta test --workspace --exclude sofi-compile-tests --all-features --test-runner nextest --dnd --unreferenced=reject --check
     cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --lib --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --features maud --test compile_fail --locked
+
+# run the standalone starter against this checkout and the locked dependency cache
+test-consumer:
+    cargo fetch --locked
+    cargo bin cargo-nextest run -p sofi-cli --test it --all-features --locked --run-ignored only --no-tests=fail -E 'test(=new::tests::generated_consumer_serves_page_fragment_and_assets)'
 
 # build the docs, rustdoc warnings are errors
 doc:

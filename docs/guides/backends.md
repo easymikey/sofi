@@ -25,6 +25,18 @@ To hide un-upgraded tags until the browser defines them, put CSS in `<head>` or 
 sl-button:not(:defined) { visibility: hidden; }
 ```
 
+## Load a synced bundle with Maud
+
+With a Maud output and `[vendor]` configured, run `sofi sync --used --bundle` and serve `[vendor].dir` at its configured URL prefix. Include the generated module (here `ui`) and call the helper once per full document, from just **one** binding module if several share the bundle:
+
+```rust
+maud::html! { head { (ui::bundle_head_markup()) } }
+```
+
+Each call emits one external `type="module"` script with the published, content-hashed URL. No import map, tag list or render-time collection is required. `--used` scans fragment sources too: an htmx response can render its component without adding anything to the initial page body or the fragment's head. Re-sync and rebuild when the selection or JavaScript changes.
+
+The helper is generated only for Maud when the generator receives a bundle URL. Plain `sofi gen`, unbundled sync, and `loader = "bundle"` **alone** do not provide one. Existing tag-based and import-map helpers are unchanged; use those instead for unbundled modules.
+
 ## Regenerate from build.rs
 
 ### Option 1: Shared `sofi.toml`
@@ -53,7 +65,7 @@ mod ui {
 
 ### Option 2: Direct manifest codegen
 
-For a local manifest without `sofi.toml` outputs (or via `sofi init ../ui-kit --backend maud --build-rs`), depend on `sofi` directly and include `elements.rs`:
+For Cargo-managed packages and assets, see [Bundle used components with Cargo](cargo-bundle.md). For direct generation from just a local manifest, depend on `sofi` directly and include `elements.rs`:
 
 ```toml
 [build-dependencies]

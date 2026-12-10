@@ -25,6 +25,7 @@ a-b-c = []
 abc- = []
 type- = []
 mod- = []
+bundle-assets = ["askama", "dep:axum", "sofi/axum"]
 askama = ["dep:askama", "sofi/askama"]
 maud = ["dep:maud", "sofi/maud"]
 leptos = ["dep:leptos", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/leptos"]
@@ -32,6 +33,7 @@ dioxus = ["dep:dioxus", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "sofi/d
 
 [dependencies]
 askama = { workspace = true, optional = true }
+axum = { version = "0.8", default-features = false, optional = true }
 dioxus = { version = "=0.7.10", default-features = false, features = ["web", "macro", "html", "signals", "hooks"], optional = true }
 js-sys = { version = "=0.3.107", optional = true }
 leptos = { version = "=0.8.23", features = ["csr"], optional = true }
@@ -41,7 +43,10 @@ wasm-bindgen = { version = "=0.2.130", optional = true }
 web-sys = { version = "=0.3.107", features = ["CustomEvent", "Element", "Event", "EventTarget"], optional = true }
 
 [dev-dependencies]
+sha2.workspace = true
 sofi = { workspace = true, features = ["pretty", "packages"] }
+tokio = { version = "1", features = ["rt", "macros"] }
+tower = { version = "0.5", features = ["util"] }
 trybuild.workspace = true
 
 [build-dependencies]

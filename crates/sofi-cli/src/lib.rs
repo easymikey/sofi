@@ -17,11 +17,12 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-mod bundle;
+use sofi::build::bundle;
 mod error;
 mod generate;
 mod render;
 mod shell;
+mod starter;
 mod vendor_exec;
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
@@ -50,6 +51,7 @@ use sofi_core::{
 pub fn command() -> ExitCode {
     let cli = Cli::parse();
     match &cli.command {
+        Subcommand::New { name } => write_out(starter::run(name, cli.quiet)),
         Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args)),
         Subcommand::Completions(args) => write_out(Ok(completion_script(args.shell))),
         Subcommand::Man(args) => write_out(match &args.dir {
@@ -281,6 +283,7 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
         | Subcommand::Audit(_)
         | Subcommand::Prune(_)
         | Subcommand::Completions(_)
+        | Subcommand::New { .. }
         | Subcommand::Man(_) => None,
     };
     named.map(Cache::new).or_else(Cache::user)

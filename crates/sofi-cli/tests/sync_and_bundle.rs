@@ -11,11 +11,11 @@ fn sofi_in(dir: &Path, args: &[&str]) -> TestResult<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).current_dir(dir).output()?)
 }
 
-fn fixture(name: &str) -> PathBuf {
+pub(super) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
 }
 
-fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
+pub(super) fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
     std::fs::create_dir_all(dst)?;
     std::fs::read_dir(src)?.try_for_each(|entry| copy_entry(dst, &entry?))
 }
@@ -44,7 +44,7 @@ fn enable_lit_dep(kit: &Path) -> TestResult {
     Ok(())
 }
 
-fn setup_cached_lit(project: &Path) -> TestResult<String> {
+pub(super) fn setup_cached_lit(project: &Path) -> TestResult<String> {
     let integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz")?.parse::<Integrity>()?;
     let pkg = project.join("cache/npm").join(integrity.cache_path());
     std::fs::create_dir_all(&pkg)?;
@@ -56,7 +56,7 @@ fn setup_cached_lit(project: &Path) -> TestResult<String> {
     Ok(integrity.to_string())
 }
 
-fn find_bundle_file(vendor_dir: &Path) -> Option<PathBuf> {
+pub(super) fn find_bundle_file(vendor_dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(vendor_dir)
         .ok()?
         .flatten()
@@ -205,6 +205,99 @@ mod tests {
         let zero_ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
         assert!(!zero_ui.contains("pub struct XButton"), "{zero_ui}");
         assert!(zero_ui.contains("pub enum Tag"), "{zero_ui}");
+    }
+
+    #[rstest::rstest]
+    #[case::relative_extensionless_esm("esm", "js mjs index")]
+    #[case::commonjs_default_and_named_imports("cjs", "commonjs js")]
+    fn sync_bundle_runs_module_graph(#[case] graph: &str, #[case] expected: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let helper = dir.join("helper");
+        copy_dir_all(&fixture("sync-helper"), &helper).unwrap();
+        copy_dir_all(&fixture("bundle-modules").join(graph), &helper.join("dist")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir = \"vendor\"\n[dependencies]\n\"@acme/helper\" = { path = \"helper\" }\n",
+        )
+        .unwrap();
+        let sync = sofi_in(dir, &["sync", "--bundle", "--cache", "cache"]).unwrap();
+        assert!(sync.status.success(), "{}", stderr(&sync));
+
+        let bundle = find_bundle_file(&dir.join("vendor")).expect("bundle.<hash>.js");
+        let run = Command::new("node")
+            .arg("--input-type=module")
+            .stdin(std::fs::File::open(bundle).unwrap())
+            .current_dir(dir)
+            .output()
+            .expect("Node.js is required to execute the generated bundle");
+        assert!(run.status.success(), "{}", stderr(&run));
+        assert_eq!(stdout(&run).trim_end(), expected);
+    }
+
+    #[test]
+    fn maud_bundle_head_tracks_components_used_only_in_fragments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir = 'static'\nurl-prefix = '/site/js'\n[dependencies]\n\
+             '@acme/kit' = { path = 'kit', backend = 'maud', output = 'src/ui.rs' }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = 'page'\nversion = '0.0.0'\nedition = '2024'\n\
+             [dependencies]\nmaud = '=0.27.0'\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            r#"mod ui;
+mod fragment;
+fn main() {
+    let page = maud::html! { head { (ui::bundle_head_markup()) } };
+    print!("{}", page.into_string());
+}"#,
+        )
+        .unwrap();
+
+        let old = render_synced_fragment(dir, "XButton", "x-button");
+        let new = render_synced_fragment(dir, "XCard", "x-card");
+        assert_ne!(old, new);
+        assert!(!old.exists(), "stale entry after fragment change");
+
+        let unbundled = sofi_in(dir, &["sync", "--used", "--cache", "cache"]).unwrap();
+        assert!(unbundled.status.success(), "{}", stderr(&unbundled));
+        let bindings = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
+        assert!(bindings.contains("pub fn head_markup("));
+        assert!(!bindings.contains("pub fn bundle_head_markup("));
+    }
+
+    fn render_synced_fragment(dir: &Path, builder: &str, tag: &str) -> PathBuf {
+        std::fs::write(
+            dir.join("src/fragment.rs"),
+            format!("pub fn response() -> maud::Markup {{ maud::html! {{ (crate::ui::{builder}::new()) }} }}"),
+        )
+        .unwrap();
+        let sync = sofi_in(dir, &["sync", "--used", "--bundle", "--cache", "cache"]).unwrap();
+        assert!(sync.status.success(), "{}", stderr(&sync));
+        let bundle = find_bundle_file(&dir.join("static")).unwrap();
+        assert!(std::fs::read_to_string(&bundle).unwrap().contains(tag));
+        let url = format!("/site/js/{}", bundle.file_name().unwrap().to_str().unwrap());
+        let page = Command::new(env!("CARGO"))
+            .args(["run", "--offline", "--quiet", "--target-dir", "target"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(page.status.success(), "{}", stderr(&page));
+        assert_eq!(
+            stdout(&page),
+            maud::html! { head { script type="module" src=(url) {} } }.into_string()
+        );
+        bundle
     }
 
     #[test]

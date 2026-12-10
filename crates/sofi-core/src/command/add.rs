@@ -117,6 +117,8 @@ pub(crate) struct InitInstructions {
     pub(crate) script: Vec<String>,
     /// A file for an added library: its path and whole content.
     pub(crate) build_script: Option<(PathBuf, Vec<u8>)>,
+    /// Cargo manifest for the guarded scaffold edit.
+    pub(crate) cargo: Option<(PathBuf, String)>,
     /// Where the code of an added library is generated.
     pub(crate) generation: GenerationMode,
 }
@@ -647,6 +649,17 @@ struct PendingRegistryEdit {
     report: AddReport,
 }
 
+fn requested_generation(
+    mode: GenerationMode,
+    has_output: bool,
+    library: DependencyKind,
+) -> DependencyKind {
+    match (mode, has_output) {
+        (GenerationMode::BuildScript, false) => DependencyKind::BuildScript,
+        (GenerationMode::CommittedModule, _) | (GenerationMode::BuildScript, true) => library,
+    }
+}
+
 impl PendingRegistryEdit {
     /// The packages are in the cache: what the added one is decides how its entry is written.
     fn from_packages(fetched: Fetched<ResolvedAddition>) -> Result<Self, error::Error> {
@@ -667,13 +680,18 @@ impl PendingRegistryEdit {
             ..
         } = inputs;
         let name = entry.key();
-        let requested = match instructions.generation {
-            GenerationMode::CommittedModule => DependencyKind::Library { backend, output },
-            GenerationMode::BuildScript => DependencyKind::BuildScript,
-        };
+        let requested = requested_generation(
+            instructions.generation,
+            doc.output_of(name.as_str()).is_some(),
+            DependencyKind::Library { backend, output },
+        );
         let kind =
             entry_kind(kind, package.as_ref(), doc.output_of(name.as_str()).is_some(), requested)?;
         let script = matches!(kind, DependencyKind::Script).then(|| format!("{name} has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it"));
+        let mut instructions = instructions;
+        let cargo = instructions.cargo.take();
+        let build_backend =
+            matches!(kind, DependencyKind::BuildScript).then_some(backend).flatten();
         let (hints, build_script) = instructions.for_kind(&kind);
         let doc = doc
             .with_dependency(&DependencyEdit { name, source, kind })
@@ -683,12 +701,17 @@ impl PendingRegistryEdit {
             Some(dir) => doc.with_vendor_dir(&dir).map_err(config_file_error)?,
             None => doc,
         };
-        let text = doc.text();
+        let doc = match build_backend {
+            Some(b) => doc.with_build_backend(b).map_err(config_file_error)?,
+            None => doc,
+        };
+        let (config_edit, cargo) = super::scaffold::edits((path, doc.text()), cargo)?;
         Ok(Self {
             route,
             npmrc: config.dir().join(".npmrc"),
             report: AddReport {
-                config: (path, text),
+                config: config_edit,
+                cargo,
                 npmrc: None,
                 build_script: build_script.map(|(script_path, bytes)| (script_path, (bytes, None))),
                 progress,
@@ -716,11 +739,16 @@ impl PendingRegistryEdit {
 #[derive(Debug)]
 struct AddReport {
     config: (PathBuf, String),
+    cargo: Option<(PathBuf, String)>,
     npmrc: Option<FileWrite>,
     build_script: Option<FileWrite>,
     progress: Vec<String>,
     changes: Vec<PinDiff>,
     notes: Vec<String>,
+}
+
+fn add_manifest_edit(edits: FileChanges, (path, text): (PathBuf, String)) -> FileChanges {
+    edits.with_project_edit(path, text.into_bytes(), Expected::OriginalRead)
 }
 
 fn with_optional_guarded_write(
@@ -736,7 +764,8 @@ fn with_optional_guarded_write(
 
 impl IntoReport for AddReport {
     fn report(self, format: Format) -> Report {
-        let Self { config: (path, text), npmrc, build_script, progress, changes, notes } = self;
+        let Self { config: (path, text), cargo, npmrc, build_script, progress, changes, notes } =
+            self;
         let (lines, stderr) = match format {
             Format::Text => (
                 progress
@@ -758,6 +787,7 @@ impl IntoReport for AddReport {
         };
         let effects =
             FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
+        let effects = cargo.into_iter().fold(effects, add_manifest_edit);
         let effects = with_optional_guarded_write(effects, npmrc, Expected::OriginalRead);
         let effects = with_optional_guarded_write(effects, build_script, Expected::Missing);
         Report { effects, lines, stderr, ..Report::default() }

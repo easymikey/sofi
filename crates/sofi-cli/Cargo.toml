@@ -13,6 +13,7 @@ description = "The sofi command: Rust types from a Custom Elements Manifest"
 autotests = false
 include = [
     "src/**/*.rs",
+    "starter/**",
     "src/manifest-completion.bash",
     "Cargo.toml",
     "/LICENSE-APACHE",
@@ -33,17 +34,10 @@ clap_complete.workspace = true
 clap_mangen.workspace = true
 flate2.workspace = true
 miette.workspace = true
-oxc_allocator.workspace = true
-oxc_ast.workspace = true
-oxc_codegen.workspace = true
-oxc_minifier.workspace = true
-oxc_parser.workspace = true
-oxc_resolver.workspace = true
-oxc_span.workspace = true
 rustls.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true
-sofi = { workspace = true, features = ["maud", "askama", "leptos", "dioxus", "pretty", "packages", "tooling"] }
+sofi = { workspace = true, features = ["build"] }
 sofi-core.workspace = true
 tar.workspace = true
 tempfile.workspace = true
@@ -52,6 +46,7 @@ ureq.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+maud = "=0.27.0"
 rstest.workspace = true
 toml_edit.workspace = true
 

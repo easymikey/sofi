@@ -41,6 +41,8 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 mod backend;
+#[cfg(feature = "build")]
+pub mod build;
 mod codegen;
 #[cfg(feature = "tooling")]
 pub mod custom_data;

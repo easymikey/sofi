@@ -55,9 +55,9 @@ deny = [
     { crate = "duct", reason = "sofi never spawns external processes in production" },
     { crate = "xshell", reason = "sofi never spawns external processes in production" },
     { crate = "subprocess", reason = "sofi never spawns external processes in production" },
-    # Workspace DAG: only sofi-cli may depend on sofi or sofi-core (in published workspace crates).
+    # The build adapter and CLI share the pure config reader. Neither library may depend on the CLI.
     { crate = "sofi", wrappers = ["sofi-cli"], reason = "sofi-core never depends on codegen" },
-    { crate = "sofi-core", wrappers = ["sofi-cli"], reason = "pure CLI state machine is driven only by sofi-cli" },
+    { crate = "sofi-core", wrappers = ["sofi-cli", "sofi"], reason = "only the CLI and the optional build adapter read shared project configuration" },
 ]
 
 [sources]

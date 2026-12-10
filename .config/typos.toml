@@ -1,5 +1,5 @@
 [files]
-extend-exclude = ["tests/fixtures/", "tests/generated/", "tests/snapshots/"]
+extend-exclude = ["tests/fixtures/", "tests/generated/", "tests/snapshots/", "crates/sofi-cli/starter/kit/htmx.min.js"]
 
 [default.extend-words]
 buton = "buton"

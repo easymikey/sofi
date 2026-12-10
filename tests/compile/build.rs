@@ -32,6 +32,9 @@ enum BuildError {
     Rule(#[from] RuleError),
     #[error("`OUT_DIR` is not set; cargo sets it for build scripts")]
     NoOutDir,
+    #[cfg(feature = "bundle-assets")]
+    #[error(transparent)]
+    Bundle(#[from] sofi::build::BuildError),
     #[error("the readme has {found} `rust` blocks, {expected} is expected")]
     ReadmeBlocks { found: usize, expected: usize },
     #[error("{path}: {source}")]
@@ -255,6 +258,8 @@ const DIOXUS: &[Case] = &[
 ];
 
 fn main() -> Result<(), BuildError> {
+    #[cfg(feature = "bundle-assets")]
+    sofi::build::sync_used_bundle()?;
     write_readme_examples()?;
     [
         plan::<Html>("for_html", HTML)?,

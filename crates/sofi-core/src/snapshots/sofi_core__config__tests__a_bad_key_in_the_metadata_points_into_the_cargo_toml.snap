@@ -6,4 +6,4 @@ TOML parse error at line 5, column 1
   |
 5 | bogus = 1
   | ^^^^^
-unknown field `bogus`, expected one of `registry`, `registries`, `vendor`, `dependencies`, `pins`
+unknown field `bogus`, expected one of `registry`, `registries`, `vendor`, `build`, `dependencies`, `pins`

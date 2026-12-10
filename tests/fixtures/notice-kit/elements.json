@@ -1,0 +1,1 @@
+{"schemaVersion":"1.0.0","modules":[{"path":"notice.js","declarations":[{"name":"Notice","customElement":true,"tagName":"acme-notice","dependencies":["x-button"]}]}]}

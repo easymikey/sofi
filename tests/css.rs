@@ -78,7 +78,7 @@ mod tests {
                --sl-spacing-x-large: 2rem;\n\
                --brand-surface: #fff;\n\
              }\n\
-             .card { color: var(--sl-color-primary); }\n",
+             .card { content: '; --quoted: 0;'; color: var(--reference-only); }\n",
         )
         .unwrap();
         let output = sofi::Codegen::file(
@@ -94,7 +94,10 @@ mod tests {
         assert!(code.contains(r#"pub const COLOR_PRIMARY: &str = "var(--sl-color-primary)";"#));
         assert!(code.contains(r#"pub const SPACING_X_LARGE: &str = "var(--sl-spacing-x-large)";"#));
         assert!(code.contains(r#"pub const BRAND_SURFACE: &str = "var(--brand-surface)";"#));
-        assert!(!code.contains("IGNORED_COMMENT"));
+        assert!(
+            ["IGNORED_COMMENT", "QUOTED", "REFERENCE_ONLY"].iter().all(|word| !code.contains(word)),
+            "{code}"
+        );
         assert!(output.inputs.contains(&sofi::Input::Project { path: css_path }));
     }
 }

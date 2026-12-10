@@ -59,13 +59,9 @@ pub struct Init {
 /// Why `sofi init` cannot go on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
-    /// `--build-rs` with a package of a registry: build.rs names its manifest by path.
-    #[error("build.rs can only generate from a library folder")]
-    #[diagnostic(help("run sofi init {name}"))]
-    BuildRsRegistry {
-        /// The package.
-        name: PackageName,
-    },
+    /// The project manifest cannot safely be scaffolded.
+    #[error("cannot scaffold build.rs: {0}")]
+    Scaffold(String),
 }
 
 /// How the project uses the generated code.
@@ -150,44 +146,36 @@ where
 struct LibraryOrigin {
     request: InitSpec,
     name: PackageName,
-    /// The library's manifest, as build.rs names it; a package has none.
-    manifest: Option<PathBuf>,
 }
 
 impl LibraryOrigin {
     fn from_package(read: Read<InitSpec>) -> Result<Self, error::Error> {
         let (request, files) = read.into_parts();
-        let (name, manifest) = name_and_manifest(&request, files.into_iter().next())?;
-        Ok(Self { request, name, manifest })
+        let name = library_name(&request, files.into_iter().next())?;
+        Ok(Self { request, name })
     }
 }
 
-/// The name and the manifest of what `request` adds; `file` is the package.json
+/// The name of what `request` adds; `file` is the package.json
 /// it may name, and a bare name is a folder when it is one, as for `sofi add`.
-fn name_and_manifest(
-    request: &InitSpec,
-    file: Option<File>,
-) -> Result<(PackageName, Option<PathBuf>), error::Error> {
+fn library_name(request: &InitSpec, file: Option<File>) -> Result<PackageName, error::Error> {
     match (&request.spec, file) {
         (Spec::Path(dir), file) => library(dir, file),
         (Spec::Registry(name, None), Some(file)) if matches!(file, File::Found { .. }) => {
             library(name.as_str(), Some(file))
         }
-        (Spec::Registry(name, _), _) => (request.init.usage() != Use::BuildRs)
-            .then(|| (name.clone(), None))
-            .ok_or_else(|| Error::BuildRsRegistry { name: name.clone() }.into()),
+        (Spec::Registry(name, _), _) => Ok(name.clone()),
     }
 }
 
-/// The name and the manifest of the library in `dir`, from its package.json; a
-/// package has no manifest, and build.rs cannot use it.
-fn library(dir: &str, file: Option<File>) -> Result<(PackageName, Option<PathBuf>), error::Error> {
+/// Validates the local manifest target before requesting any project edits.
+fn library(dir: &str, file: Option<File>) -> Result<PackageName, error::Error> {
     let missing = File::Missing { path: Path::new(dir).join("package.json") };
     let (path, text) = file.unwrap_or(missing).into_text()?;
     let package = add::package_json(&path, &text)?;
     let name = add::manifest_library_name(&path, &package)?.clone();
-    let manifest = package.custom_elements_target().map(|target| target.join_under(Path::new(dir)));
-    Ok((name, manifest))
+    package.custom_elements_target().ok_or(add::Error::NoCustomElements { path })?;
+    Ok(name)
 }
 
 /// The library and the backend it generates for.
@@ -242,39 +230,36 @@ impl GenerationSetup {
     /// the lines to add to it; `read` holds the build.rs of the project.
     fn for_build_script(read: Read<Self>) -> Result<Add, error::Error> {
         let (setup, files) = read.into_parts();
-        let build_rs = files.into_iter().next().ok_or_else(|| setup.build_rs_missing())?;
-        let manifest =
-            setup.origin.manifest.clone().ok_or_else(|| add::Error::NoCustomElements {
-                path: setup.origin.request.paths().into_iter().next().unwrap_or_default(),
-            })?;
-        let module = setup.backend.name();
-        let snippet = format!(
-            "fn main() -> Result<(), sofi::Errors> {{\n    sofi::{module}::build({:?})\n}}\n",
-            manifest.display().to_string()
-        );
-        let (steps, build_script) = match build_rs {
-            File::Found { path, .. } => (build_script_instructions(&path, &snippet), None),
-            File::Missing { path } => new_build_script(path, snippet),
+        let mut files = files.into_iter();
+        let build_rs = files.next().ok_or_else(|| setup.build_rs_missing())?;
+        let init = &setup.origin.request.init;
+        matches!(
+            init.config.file_name().and_then(|n| n.to_str()),
+            Some("sofi.toml" | "Cargo.toml")
+        )
+        .then_some(())
+        .ok_or_else(|| Error::Scaffold("use Cargo.toml or sofi.toml beside build.rs".to_owned()))?;
+        let cargo = match files.next() {
+            Some(file @ File::Found { .. }) => Some(file.into_text()?),
+            Some(File::Missing { .. }) | None => None,
         };
-        let features = features(setup.backend);
-        let cargo = format!(
-            "Add to [build-dependencies] in Cargo.toml: sofi = {{ version = \"{}\", default-features = false{features} }}",
-            env!("CARGO_PKG_VERSION")
-        );
-        let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/elements.rs"));` in the module that uses the elements."#;
+        let snippet = "fn main() -> Result<(), sofi::build::BuildError> {\n    sofi::build::sync_used_bundle()\n}\n";
+        let (steps, build_script) = match build_rs {
+            File::Found { path, .. } => (build_script_instructions(&path, snippet), None),
+            File::Missing { path } => new_build_script(path, snippet.to_owned()),
+        };
+        let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
+        let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
         let library = steps
             .into_iter()
-            .chain([
-                cargo,
-                include.to_owned(),
-                import_map_instruction(setup.backend),
-                VENDOR.to_owned(),
-            ])
+            .chain(cargo.is_none().then(missing_manifest_hint))
+            .chain([include.to_owned(), serve.to_owned()])
             .collect();
         Ok(setup.add(InitInstructions {
             library,
             script: Vec::new(),
             build_script,
+            cargo,
             generation: GenerationMode::BuildScript,
         }))
     }
@@ -284,10 +269,17 @@ impl GenerationSetup {
     }
 }
 
-/// build.rs is the one file of the project that is read.
+fn missing_manifest_hint() -> String {
+    format!(
+        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{}\", features = [\"build\"] }}",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Read both scaffold targets so existing project settings can be preserved.
 impl Paths for GenerationSetup {
     fn paths(&self) -> Vec<PathBuf> {
-        vec![self.origin.request.init.dir().join("build.rs")]
+        ["build.rs", "Cargo.toml"].map(|p| self.origin.request.init.dir().join(p)).to_vec()
     }
 }
 
@@ -307,6 +299,7 @@ fn committed_module_instructions(
         library,
         script: vec![tail.to_owned()],
         build_script: None,
+        cargo: None,
         generation: GenerationMode::CommittedModule,
     }
 }
@@ -314,16 +307,6 @@ fn committed_module_instructions(
 /// `path` as the lines of `sofi init` show it.
 fn display_path(path: &Path) -> String {
     path.display().to_string().trim_start_matches("./").to_owned()
-}
-
-/// The features of `sofi` the backend needs in Cargo.toml.
-fn features(backend: Backend) -> String {
-    match backend {
-        Backend::Html => String::new(),
-        Backend::Maud | Backend::Askama | Backend::Dioxus | Backend::Leptos => {
-            format!(", features = [\"{}\"]", backend.name())
-        }
-    }
 }
 
 /// No line, and the file: the shell tells each file it writes.
@@ -498,17 +481,6 @@ mod tests {
 
         let report = round_report(round).ok_or("asked or failed")?;
         assert!(report.lines.contains(&"Run `sofi gen` to write src/acme_ui.rs.".to_owned()));
-        Ok(())
-    }
-
-    #[test]
-    fn a_package_asked_for_a_build_script_is_refused() -> Fallible {
-        let flags = Init { build_rs: true, ..init("lit@^3")? };
-
-        let round = run(flags, &responses(PackageKind::Library, &[])?, Verbosity::Normal);
-
-        let error = round_error(round).ok_or("did not fail")?;
-        assert_eq!(error.to_string(), "build.rs can only generate from a library folder");
         Ok(())
     }
 

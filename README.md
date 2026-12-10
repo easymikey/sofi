@@ -32,7 +32,7 @@ cargo install sofi-cli
 sofi gen --manifest custom-elements.json --backend maud -o src/shoelace.rs
 ```
 
-For build scripts, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs).
+For Cargo-only daily builds, use [the build-script bundle and embedded asset router](docs/guides/cargo-bundle.md). For direct manifest codegen, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs).
 
 Include `mod shoelace;` in your crate and render elements inside `maud::html!`:
 
@@ -50,8 +50,20 @@ With a `sofi.toml`, one command keeps packages, vendored JavaScript, and binding
 
 ```sh
 sofi sync --used --bundle   # only the components your sources use, bundled into one file
-sofi sync --check           # in CI: fail if anything drifted
+sofi sync --used --bundle --check   # check those same outputs in CI
 ```
+
+Start a new Axum + Maud + htmx app:
+
+```sh
+sofi new my-app
+cd my-app
+cargo run
+```
+
+Open <http://127.0.0.1:3000> and click **Request a notice**. The server returns a Maud fragment; htmx swaps it into the page. The fragment's typed `StarterNotice` is already in the Cargo-built module. The starter includes a tiny editable component library and htmx 2.0.10 (with its license), all served by the binary: no npm, CDN or `sofi fetch`. `cargo test` exercises the generated routes. The first Cargo build needs access to Rust dependencies. Generated manifests request the CLI’s Sofi crate version from crates.io. Before this feature is released, test a checkout with `cargo --config 'patch.crates-io.sofi.path="/absolute/path/to/sofi/crates/sofi"' run` in the generated app; published 0.3.0 does not contain the new build API. The example uses its generated theme and CSS token, and debug builds reload the browser when the server restarts. `sofi new` only creates a fresh directory; use `sofi init` in an existing project.
+
+With bundled Maud bindings, call `(shoelace::bundle_head_markup())` once in the document head. It loads the generated module, including components used only in fragments, without listing tags. See [the bundled head example](docs/guides/backends.md#load-a-synced-bundle-with-maud).
 
 See [the getting-started guide](docs/getting-started.md) for a walkthrough with `sofi add` and `sofi vendor`, and the [`sofi sync` reference](docs/reference/cli.md#sofi-sync) for all options.
 
@@ -68,6 +80,8 @@ The `sofi` library crate exposes these feature flags:
 | `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |
 | `pretty`    | Formatted generated code (`syn`, `prettyplease`). Turn it off in `build.rs` for faster builds. |
 | `packages`  | Reading packages and `sofi.toml` (`toml_edit`, `tempfile`).                          |
+| `build`     | Cargo-native used bundling, all backend generators, and embedded assets.             |
+| `axum`      | `build`, plus a generated Axum 0.8 router serving those assets from the binary.       |
 | `tooling`   | Lint, diff, editor data, and used-component pruning for the CLI.                     |
 
 ## Examples
