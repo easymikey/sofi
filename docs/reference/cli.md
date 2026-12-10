@@ -14,6 +14,7 @@ Usage: sofi [OPTIONS] <COMMAND>
 
 - [`sofi init`](#sofi-init): Put a library in the config file, and optionally write a build script
 - [`sofi add`](#sofi-add): Add a library from an npm registry or a folder
+- [`sofi new`](#sofi-new): Create an Axum, Maud and htmx app in a new directory
 - [`sofi remove`](#sofi-remove): Remove a library and the pins nothing requests any more
 - [`sofi update`](#sofi-update): Move the pinned versions to the newest the ranges allow
 - [`sofi fetch`](#sofi-fetch): Download the pinned packages into the cache
@@ -132,6 +133,22 @@ Examples:
 A line is printed for each pin that is new (`+ lit 3.2.1`) or changed (`~ lit 3.1.0 -> 3.2.1`), and `+ <name> (path <dir>)` for a path dependency.
 With --format json, stdout contains one object per changed pin. The kinds `added`, `repacked` and `pruned` have `name` and `version`. The kind `updated` has `name`, `from` and `to` with the old and new versions. When no pins change, stdout is empty. Progress and diagnostics go to stderr.
 Exit status: 0 done, 2 error.
+```
+
+## `sofi new`
+
+Create an Axum, Maud and htmx app in a new directory
+
+```text
+Usage: sofi new [OPTIONS] <NAME>
+```
+
+**Arguments**
+
+- `<NAME>`: Name of the new Cargo package and directory
+
+```text
+Example: sofi new my-app
 ```
 
 ## `sofi remove`

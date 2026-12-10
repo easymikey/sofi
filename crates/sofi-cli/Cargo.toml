@@ -13,6 +13,7 @@ description = "The sofi command: Rust types from a Custom Elements Manifest"
 autotests = false
 include = [
     "src/**/*.rs",
+    "starter/**",
     "src/manifest-completion.bash",
     "Cargo.toml",
     "/LICENSE-APACHE",

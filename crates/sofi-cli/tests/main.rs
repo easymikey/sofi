@@ -8,6 +8,7 @@
 mod cargo_bundle;
 mod cli;
 mod cli_docs;
+mod new;
 mod npm;
 mod path_dependency;
 mod registry_add;

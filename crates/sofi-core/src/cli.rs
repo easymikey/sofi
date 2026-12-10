@@ -126,6 +126,12 @@ pub struct Cli {
 /// Every command of sofi.
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Subcommand {
+    /// Create an Axum, Maud and htmx app in a new directory.
+    #[command(after_help = "Example: sofi new my-app")]
+    New {
+        /// Name of the new Cargo package and directory.
+        name: String,
+    },
     /// `sofi gen`.
     #[command(
         name = "gen",
@@ -502,7 +508,7 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
         }
         Subcommand::Vendor(vendor) => Some(run(vendor, responses, verbosity)),
         Subcommand::Sync(sync) => Some(run(sync, responses, verbosity)),
-        Subcommand::Completions(_) | Subcommand::Man(_) => None,
+        Subcommand::New { .. } | Subcommand::Completions(_) | Subcommand::Man(_) => None,
     }
 }
 

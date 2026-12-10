@@ -1,0 +1,25 @@
+[package]
+name = "APP_NAME"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+axum = "0.8"
+maud = { version = "0.27", features = ["axum"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+
+[build-dependencies]
+# Cargo bundle support is not in the published 0.3.0 release yet.
+sofi = { git = "https://github.com/easymikey/sofi", rev = "7d847ef09d6191252f2b9406d9381d6896b58074", features = ["axum"] }
+
+[package.metadata.sofi.build]
+backend = "maud"
+
+[package.metadata.sofi.dependencies]
+starter-kit = { path = "kit", assets = ["htmx.min.js"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
