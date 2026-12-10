@@ -63,10 +63,11 @@ pub fn sync_used_bundle() -> io::Result<()> {
         .ok_or_else(|| invalid("missing CARGO_MANIFEST_DIR"))?;
     let out = crate::packages::env_path("OUT_DIR").ok_or_else(|| invalid("missing OUT_DIR"))?;
     let mut cargo = io::stdout().lock();
-    for key in ["XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"] {
+    let (cache, inputs) = cache_inputs(crate::packages::env_path);
+    for key in inputs {
         writeln!(cargo, "cargo:rerun-if-env-changed={key}")?;
     }
-    let watches = sync_used_bundle_to_out_dir(&root, &out, Cache::user().as_ref())?;
+    let watches = sync_used_bundle_to_out_dir(&root, &out, cache.as_ref())?;
     for path in watches {
         let value = path
             .to_str()
@@ -181,4 +182,35 @@ fn invalid(message: impl std::fmt::Display) -> io::Error {
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn cache_inputs(
+    mut var: impl FnMut(&'static str) -> Option<PathBuf>,
+) -> (Option<Cache>, BTreeSet<&'static str>) {
+    let mut inputs = BTreeSet::new();
+    let cache = Cache::from_env(|key| {
+        inputs.insert(key);
+        var(key)
+    });
+    (cache, inputs)
+}
+
+#[cfg(test)]
+mod cache_inputs_tests {
+    use super::*;
+
+    #[rstest::rstest]
+    #[case(Some("XDG_CACHE_HOME"), &["XDG_CACHE_HOME"])]
+    #[case(Some("HOME"), &["XDG_CACHE_HOME", "HOME"])]
+    #[case(Some("LOCALAPPDATA"), &["XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"])]
+    #[case(None, &["XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"])]
+    fn watches_the_chosen_cache_variable_and_every_absent_higher_priority_one(
+        #[case] set: Option<&str>,
+        #[case] expected: &[&str],
+    ) {
+        let (cache, watched) =
+            cache_inputs(|key| (Some(key) == set).then(|| PathBuf::from("cache-root")));
+        assert_eq!(cache.is_some(), set.is_some());
+        assert_eq!(watched, expected.iter().copied().collect());
+    }
 }

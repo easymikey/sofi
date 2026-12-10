@@ -70,7 +70,11 @@ impl Cache {
     /// ```
     #[must_use]
     pub fn user() -> Option<Self> {
-        user_root(env_path).map(Self::new)
+        Self::from_env(env_path)
+    }
+
+    pub(crate) fn from_env(var: impl FnMut(&'static str) -> Option<PathBuf>) -> Option<Self> {
+        user_root(var).map(Self::new)
     }
 
     /// Where the cache keeps the package whose tarball has the digest
@@ -105,7 +109,7 @@ pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
 
 /// The root of the user's cache with the environment given as a function.
 #[cfg(feature = "packages")]
-fn user_root(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+fn user_root(mut var: impl FnMut(&'static str) -> Option<PathBuf>) -> Option<PathBuf> {
     var("XDG_CACHE_HOME")
         .map(|dir| dir.join("sofi"))
         .or_else(|| var("HOME").map(|home| home.join(".cache").join("sofi")))
