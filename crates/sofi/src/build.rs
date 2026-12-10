@@ -146,7 +146,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     let registry = bundle::PackageRegistry::new(&project.cached, &project.local)
         .map_err(BuildError::Bundle)?
         .locked(project.entry_files.clone());
-    let entries: BTreeSet<_> = selected.iter().map(|(_, module)| module.clone()).collect();
+    let entries: BTreeSet<_> = selected.iter().map(|entry| entry.module().to_owned()).collect();
     let js = bundle::bundle_esm(&registry, &entries.into_iter().collect::<Vec<_>>())
         .map_err(BuildError::Bundle)?;
     // A failed publish must not leave the old fingerprint certifying partly replaced files.
@@ -173,7 +173,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
 struct State {
     inputs: String,
     components: Vec<Component>,
-    selected: BTreeSet<(String, String)>,
+    selected: BTreeSet<catalog::Selected>,
     outputs: BTreeSet<PathBuf>,
 }
 
@@ -354,8 +354,10 @@ mod plan_tests {
             plan(Some(&state), PlanInputs { outputs: OutputStatus::Incomplete, ..inputs() }),
             Plan::Rebuild
         );
-        let changed =
-            State { selected: [("x-button".into(), "kit/button.js".into())].into(), ..state };
+        let changed = State {
+            selected: serde_json::from_str(r#"[["x-button","kit/button.js"]]"#).unwrap(),
+            ..state
+        };
         assert_eq!(plan(Some(&changed), inputs()), Plan::Rebuild);
     }
 }

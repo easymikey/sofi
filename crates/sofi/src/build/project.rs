@@ -422,3 +422,6 @@ fn cached_packages(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

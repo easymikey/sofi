@@ -1,0 +1,52 @@
+use super::*;
+use crate::used::{SourceFile, SourceKind};
+
+fn mentions<'a>(tags: impl Iterator<Item = &'a TagName>) -> UsedMentions {
+    let files: Vec<_> =
+        tags.map(|tag| SourceFile { kind: SourceKind::Html, text: format!("<{tag}>") }).collect();
+    UsedMentions::scan(&files)
+}
+
+#[test]
+fn persisted_selection_remains_a_tag_then_module_pair() {
+    let pair = serde_json::json!(["x-panel", "pkg/panel.js"]);
+    let selected: Selected = serde_json::from_value(pair.clone()).unwrap();
+    assert_eq!(selected.module(), "pkg/panel.js");
+    assert_eq!(serde_json::to_value(selected).unwrap(), pair);
+}
+
+fn cyclic_catalog(chain: &[TagName], extra: &TagName) -> Vec<Component> {
+    chain
+        .iter()
+        .zip(chain.iter().cycle().skip(1).map(Some))
+        .chain([(extra, None)])
+        .map(|(tag, dep)| Component {
+            tag: tag.clone(),
+            original: tag.clone(),
+            builder: Some(format!("Builder{tag}")),
+            variant: String::new(),
+            module: EntrySpecifier(format!("pkg/{tag}.js")),
+            dependencies: dep.into_iter().cloned().collect(),
+        })
+        .collect()
+}
+
+#[test]
+fn expanding_mentions_preserves_selection_and_dependency_closure() {
+    // Chains of varying depth ending in a cycle, plus an independent component.
+    for depth in 1..8 {
+        let chain =
+            (0..depth).map(|i| format!("x-{i}").parse::<TagName>().unwrap()).collect::<Vec<_>>();
+        let extra: TagName = "x-extra".parse().unwrap();
+        let rows = cyclic_catalog(&chain, &extra);
+        let selected = select(&rows, &mentions(chain.iter().take(1)));
+        assert_eq!(
+            selected.iter().map(|s| &s.tag).collect::<BTreeSet<_>>(),
+            chain.iter().collect()
+        );
+        assert_eq!(select(&rows, &mentions(selected.iter().map(|s| &s.tag))), selected);
+        let expanded = select(&rows, &mentions(chain.iter().take(1).chain([&extra])));
+        assert!(selected.is_subset(&expanded));
+        assert!(expanded.iter().any(|s| s.tag == extra));
+    }
+}

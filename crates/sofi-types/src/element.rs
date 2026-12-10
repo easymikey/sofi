@@ -24,6 +24,12 @@
 #[serde(transparent)]
 pub struct TagName(Box<str>);
 
+impl<'de> serde::Deserialize<'de> for TagName {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?.parse().map_err(serde::de::Error::custom)
+    }
+}
+
 impl_str_newtype!(
     TagName,
     err = InvalidTagName,
