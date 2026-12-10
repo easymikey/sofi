@@ -133,14 +133,7 @@ fn attribute(
     let bracketed = input.peek(token::Bracket);
     let setter = schema.attrs.get(&key);
     if setter.is_none() && raw(&key) {
-        // Match the generated builder's `is_name` guard, but report a static typo here.
-        if key.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)) {
-            return Err(Error::new_spanned(tokens, format!("invalid raw attribute name `{key}`")));
-        }
-        if !has_value && raw_global(&key) {
-            return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
-        }
-        return raw_attribute(input, span, &key, has_value);
+        return raw_attribute(input, &tokens, &key, has_value);
     }
     let (mut method, flag) = setter.cloned().ok_or_else(|| {
         let hint = suggestion(&key, schema.attrs.keys());
@@ -161,10 +154,18 @@ fn attribute(
 }
 fn raw_attribute(
     input: ParseStream<'_>,
-    span: proc_macro2::Span,
+    tokens: &TokenStream,
     key: &str,
     has_value: bool,
 ) -> Result<TokenStream> {
+    // Match the generated builder's `is_name` guard, but report a static typo here.
+    if key.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)) {
+        return Err(Error::new_spanned(tokens, format!("invalid raw attribute name `{key}`")));
+    }
+    if !has_value && raw_global(key) {
+        return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
+    }
+    let span = tokens.span();
     match (has_value, input.peek(token::Bracket)) {
         (true, false) => {
             let value = value(input)?;
