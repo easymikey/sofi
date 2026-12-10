@@ -57,6 +57,13 @@ fn raw(key: &str) -> bool {
             .strip_prefix("on")
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))
 }
+fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> String {
+    candidates
+        .map(|candidate| (strsim::osa_distance(name, candidate), candidate))
+        .filter(|(distance, _)| *distance <= 2)
+        .min()
+        .map_or_else(String::new, |(_, closest)| format!("; did you mean `{closest}`?"))
+}
 pub(super) fn element(
     kit: &Kit,
     input: ParseStream<'_>,
@@ -64,7 +71,8 @@ pub(super) fn element(
     name_tokens: &TokenStream,
 ) -> Result<TokenStream> {
     let schema = kit.tags.get(tag).ok_or_else(|| {
-        Error::new_spanned(name_tokens, format!("unknown custom element `{tag}`"))
+        let hint = suggestion(tag, kit.tags.keys());
+        Error::new_spanned(name_tokens, format!("unknown custom element `{tag}`{hint}"))
     })?;
     let mut shorthand_id = false;
     let attrs = std::iter::from_fn(|| {
@@ -135,7 +143,8 @@ fn attribute(
         };
     }
     let (mut method, flag) = setter.cloned().ok_or_else(|| {
-        Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`"))
+        let hint = suggestion(&key, schema.attrs.keys());
+        Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`{hint}"))
     })?;
     method.set_span(span);
     let arg = if !has_value && !flag {

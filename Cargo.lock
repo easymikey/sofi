@@ -4398,6 +4398,7 @@ version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
+ "strsim",
  "syn 2.0.119",
 ]
 
