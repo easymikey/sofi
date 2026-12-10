@@ -243,8 +243,7 @@ impl GenerationSetup {
             Some(file @ File::Found { .. }) => Some(file.into_text()?),
             Some(File::Missing { .. }) | None => None,
         };
-        let snippet =
-            "fn main() -> std::io::Result<()> {\n    sofi::build::sync_used_bundle()\n}\n";
+        let snippet = "fn main() -> Result<(), sofi::build::BuildError> {\n    sofi::build::sync_used_bundle()\n}\n";
         let (steps, build_script) = match build_rs {
             File::Found { path, .. } => (build_script_instructions(&path, snippet), None),
             File::Missing { path } => new_build_script(path, snippet.to_owned()),

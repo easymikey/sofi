@@ -1,5 +1,5 @@
 //! Resolves only locked cache directories and explicitly configured local inputs.
-use super::{digest, invalid};
+use super::{BuildError, digest, invalid};
 use crate::{
     Cache, PackageId, PackageName, Pins,
     used::{SourceFile, SourceKind, UsedMentions},
@@ -77,7 +77,7 @@ fn reject_link(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result<Project> {
+pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<Project, BuildError> {
     let cargo = root.join("Cargo.toml");
     let standalone = root.join("sofi.toml");
     // The CLI rejects two config files; a build script prefers Cargo metadata.
@@ -85,22 +85,24 @@ pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result
         File::Missing { path: standalone.clone() },
         file_at(cargo.clone())?,
     )
-    .map_err(invalid)?;
+    .map_err(|source| BuildError::ConfigFile(Box::new(source)))?;
     let file = match file {
         File::Missing { path } => file_at(path)?,
         found @ File::Found { .. } => found,
     };
-    let (path, text) = file.into_text().map_err(invalid)?;
-    let (_, config) = sofi_core::config::read_file(&path, &text).map_err(|problems| {
-        invalid(problems.iter().map(describe_problem).collect::<Vec<_>>().join("\n"))
-    })?;
+    let (path, text) =
+        file.into_text().map_err(|source| BuildError::ConfigFile(Box::new(source)))?;
+    let (_, config) = sofi_core::config::read_file(&path, &text)
+        .map_err(|problems| BuildError::Configuration { path, problems })?;
     let cached = cached_packages(&config.pins, cache)?;
     let module = config.build.module.clone().unwrap_or_else(|| "ui.rs".to_owned());
     if !module
         .strip_suffix(".rs")
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
     {
-        return Err(invalid("build.module must be a simple .rs filename"));
+        return Err(BuildError::InvalidInput(
+            "build.module must be a simple .rs filename".to_owned(),
+        ));
     }
     let prefix = config
         .vendor
@@ -110,7 +112,9 @@ pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result
         .unwrap_or_default()
         .to_string();
     if !prefix.starts_with('/') || !safe_url(&prefix) {
-        return Err(invalid("vendor.url-prefix must be a static site-relative mount path"));
+        return Err(BuildError::InvalidInput(
+            "vendor.url-prefix must be a static site-relative mount path".to_owned(),
+        ));
     }
     let backend = config.build.backend.unwrap_or_default();
     let watches: BTreeSet<_> = [cargo, root.join("src")]
@@ -137,7 +141,8 @@ pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result
         key: String::new(),
     };
     for (name, dep) in &config.dependencies {
-        add(&mut project, name, dep, &config)?;
+        add(&mut project, name, dep, &config)
+            .map_err(|source| BuildError::Library { name: name.clone(), source })?;
     }
     project.backend = head_backend(&project.libs, config.build.backend)?;
     project.key = fingerprint(&mut project, &text, out)?;
@@ -323,12 +328,6 @@ pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
     Ok(UsedMentions::scan(&files))
 }
 
-fn describe_problem(problem: &sofi_core::config::Problem) -> String {
-    std::error::Error::source(problem)
-        .map(|cause| format!("{problem}: {cause}"))
-        .unwrap_or_else(|| problem.to_string())
-}
-
 fn head_backend(libs: &[Library], configured: Option<Backend>) -> io::Result<Backend> {
     if let Some(b) = configured {
         return Ok(b);
@@ -381,19 +380,18 @@ fn inside(root: &Path, file: &Path) -> io::Result<()> {
     }
 }
 
-fn cached_packages(pins: &Pins, cache: Option<&Cache>) -> io::Result<Vec<(PackageId, PathBuf)>> {
+fn cached_packages(
+    pins: &Pins,
+    cache: Option<&Cache>,
+) -> Result<Vec<(PackageId, PathBuf)>, BuildError> {
     pins.iter()
         .map(|entry| {
             let id = PackageId::from(entry);
             let path = cache
                 .map(|c| c.package(&entry.1.integrity))
                 .filter(|dir| dir.path().join("package.json").is_file())
-                .ok_or_else(|| missing(&id))?;
+                .ok_or_else(|| BuildError::MissingPackage(id.clone()))?;
             Ok((id, path.path().into()))
         })
         .collect()
-}
-
-fn missing(id: &PackageId) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("Package {id} not in cache; run 'sofi fetch'"))
 }

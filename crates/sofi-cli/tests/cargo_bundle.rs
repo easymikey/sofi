@@ -66,6 +66,20 @@ mod tests {
     }
 
     #[test]
+    fn callers_can_distinguish_config_and_bundle_failures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let out = root.join("out");
+        fs::write(root.join("kit/dist/button.js"), "export const = ;").unwrap();
+        assert!(matches!(sync(root, &out, None), Err(sofi::build::BuildError::Bundle(_))));
+        fs::write(root.join("Cargo.toml"), "[").unwrap();
+        let err = sync(root, &out, None).unwrap_err();
+        assert!(matches!(err, sofi::build::BuildError::ConfigFile(_)));
+        assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
     fn a_warm_fingerprint_does_not_hide_a_missing_pinned_package() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -82,9 +96,11 @@ mod tests {
         let cache = Cache::new(root.join("cache"));
         let _watches = sync(root, &root.join("out"), Some(&cache)).unwrap();
         fs::remove_dir_all(cache.package(&integrity.parse().unwrap()).path()).unwrap();
-        assert_eq!(
-            sync(root, &root.join("out"), Some(&cache)).unwrap_err().to_string(),
-            "Package lit@3.3.1 not in cache; run 'sofi fetch'"
+        let error = sync(root, &root.join("out"), Some(&cache)).unwrap_err();
+        assert!(
+            matches!(&error, sofi::build::BuildError::MissingPackage(id) if id.to_string() == "lit@3.3.1")
         );
+        assert_eq!(format!("{error:?}"), error.to_string());
+        assert_eq!(error.to_string(), "Package lit@3.3.1 not in cache; run 'sofi fetch'");
     }
 }

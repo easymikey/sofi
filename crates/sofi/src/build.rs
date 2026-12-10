@@ -8,6 +8,8 @@
 pub mod bundle;
 mod catalog;
 mod emit;
+mod error;
+pub use error::BuildError;
 mod project;
 
 use crate::{Cache, used::UsedMentions};
@@ -54,14 +56,14 @@ pub fn configured_elements<B: crate::Backend + Default>(
 ///
 /// # Examples
 /// ```no_run
-/// fn main() -> std::io::Result<()> {
+/// fn main() -> Result<(), sofi::build::BuildError> {
 ///     sofi::build::sync_used_bundle()
 /// }
 /// ```
-pub fn sync_used_bundle() -> io::Result<()> {
+pub fn sync_used_bundle() -> Result<(), BuildError> {
     let root = crate::packages::env_path("CARGO_MANIFEST_DIR")
-        .ok_or_else(|| invalid("missing CARGO_MANIFEST_DIR"))?;
-    let out = crate::packages::env_path("OUT_DIR").ok_or_else(|| invalid("missing OUT_DIR"))?;
+        .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
+    let out = crate::packages::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
     let mut cargo = io::stdout().lock();
     let (cache, inputs) = cache_inputs(crate::packages::env_path);
     for key in inputs {
@@ -88,16 +90,18 @@ pub fn sync_used_bundle() -> io::Result<()> {
 /// ```no_run
 /// # use std::path::Path;
 /// let inputs = sofi::build::sync_used_bundle_to_out_dir(Path::new("app"), Path::new("out"), sofi::Cache::user().as_ref())?;
-/// # Ok::<(), std::io::Error>(())
+/// # Ok::<(), sofi::build::BuildError>(())
 /// ```
 pub fn sync_used_bundle_to_out_dir(
     root: &Path,
     out: &Path,
     cache: Option<&Cache>,
-) -> io::Result<BTreeSet<PathBuf>> {
-    fs::create_dir_all(out)?;
-    let out = fs::canonicalize(out)?;
-    let project = project::load(&fs::canonicalize(root)?, &out, cache)?;
+) -> Result<BTreeSet<PathBuf>, BuildError> {
+    let at = |path: &Path, source| BuildError::Path { path: path.into(), source };
+    fs::create_dir_all(out).map_err(|e| at(out, e))?;
+    let out = fs::canonicalize(out).map_err(|e| at(out, e))?;
+    let root = fs::canonicalize(root).map_err(|e| at(root, e))?;
+    let project = project::load(&root, &out, cache)?;
     let mentions = project::mentions(&project)?;
     let state_path = out.join("sofi-fingerprint.txt");
     let mut previous: Option<State> =
@@ -108,11 +112,11 @@ pub fn sync_used_bundle_to_out_dir(
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
     let registry = bundle::PackageRegistry::new(&project.cached, &project.local)
-        .map_err(invalid)?
+        .map_err(BuildError::Bundle)?
         .locked(project.entry_files.clone());
     let entries: BTreeSet<_> = selected.iter().map(|(_, module)| module.clone()).collect();
-    let js =
-        bundle::bundle_esm(&registry, &entries.into_iter().collect::<Vec<_>>()).map_err(invalid)?;
+    let js = bundle::bundle_esm(&registry, &entries.into_iter().collect::<Vec<_>>())
+        .map_err(BuildError::Bundle)?;
     // A failed publish must not leave the old fingerprint certifying partly replaced files.
     if let Some(old) = &mut previous {
         old.inputs.clear();

@@ -34,7 +34,7 @@ enum BuildError {
     NoOutDir,
     #[cfg(feature = "bundle-assets")]
     #[error(transparent)]
-    Bundle(#[from] io::Error),
+    Bundle(#[from] sofi::build::BuildError),
     #[error("the readme has {found} `rust` blocks, {expected} is expected")]
     ReadmeBlocks { found: usize, expected: usize },
     #[error("{path}: {source}")]

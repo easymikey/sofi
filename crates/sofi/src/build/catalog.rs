@@ -1,15 +1,12 @@
 //! The persisted selection index uses names assigned by codegen, including collisions and prefixes.
 use super::{
-    invalid,
+    BuildError,
     project::{Library, Project},
 };
 use crate::{Cache, Elements, used::UsedMentions};
 use serde::{Deserialize, Serialize};
 use sofi_core::codegen::Backend;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Component {
@@ -53,7 +50,7 @@ fn add_dependencies<'a>(rows: &'a [Component], tags: &mut BTreeSet<&'a String>) 
     tags.len() != before
 }
 
-pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> io::Result<Generated> {
+pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Generated, BuildError> {
     let mut generated = Generated { components: Vec::new(), modules: BTreeMap::new() };
     for lib in &project.libs {
         let (rows, code) = match lib.settings.backend {
@@ -65,12 +62,9 @@ pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> io::Result<G
         }?;
         let name = sofi_core::config::rust_name(lib.name.as_str().trim_start_matches('@'));
         let name = format!("lib_{name}");
-        generated
-            .modules
-            .insert(name.clone(), code)
-            .is_none()
-            .then_some(())
-            .ok_or_else(|| invalid(format!("conflicting library module name {name}")))?;
+        generated.modules.insert(name.clone(), code).is_none().then_some(()).ok_or_else(|| {
+            BuildError::InvalidInput(format!("conflicting library module name {name}"))
+        })?;
         generated.components.extend(rows);
     }
     Ok(generated)
@@ -80,11 +74,14 @@ fn library<B: crate::Backend + Default>(
     lib: &Library,
     project: &Project,
     cache: Option<&Cache>,
-) -> io::Result<(Vec<Component>, String)> {
+) -> Result<(Vec<Component>, String), BuildError> {
     let elements = super::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
         .pins(project.pins.clone())
         .cache(cache.cloned());
-    let generated = elements.bundle_source().map_err(invalid)?;
+    let generated = elements.bundle_source().map_err(|source| BuildError::Codegen {
+        manifest: lib.manifest.clone(),
+        source: Box::new(source),
+    })?;
     let variants = crate::codegen::scripts::element_variants(&generated.elements);
     let rows = generated
         .elements

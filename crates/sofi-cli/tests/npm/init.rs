@@ -155,7 +155,7 @@ mod tests {
         assert!(config.contains("@sofi-fixtures/ui-kit"), "{config}");
         assert_eq!(
             std::fs::read_to_string(project.path().join("build.rs")).unwrap(),
-            "fn main() -> std::io::Result<()> {\n    sofi::build::sync_used_bundle()\n}\n"
+            "fn main() -> Result<(), sofi::build::BuildError> {\n    sofi::build::sync_used_bundle()\n}\n"
         );
         let manifest = std::fs::read_to_string(cargo).unwrap();
         assert!(manifest.contains("# preserve me"));

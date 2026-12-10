@@ -10,7 +10,7 @@ This adds `sofi` with the `build` feature to `[build-dependencies]` in the app's
 
 ```rust
 // build.rs (if it already exists, merge the call rather than replacing it)
-fn main() -> std::io::Result<()> {
+fn main() -> Result<(), sofi::build::BuildError> {
     sofi::build::sync_used_bundle()
 }
 ```
@@ -73,7 +73,7 @@ url-prefix = "/vendor" # default mount path, also used in head URLs
 - Package `assets` are copied under their package-relative URLs, including directory contents. List CSS and its relative resources together. Project `tokens` CSS is embedded too. Explicit extra JS assets such as htmx are served but not automatically executed: include your htmx script as usual. Use static URL-safe filenames and a site-relative mount path.
 - `BUNDLE_FILENAME`, `BUNDLE_BYTES`, and `ASSETS` (URL, MIME type and bytes) work without Axum. For disk serving, mount `ServeDir::new(ui::ASSETS_DIR)` at the configured prefix: debug builds use the build output; release builds use the relative directory `sofi-assets`, **not** a build-machine path. Copy the generated directory into your working directory or explicitly pass a deployment-specific path to `ServeDir`. `assets_router()` needs only the binary: it marks the content-hashed JS immutable. Stable URLs (stylesheets, fonts, htmx, and other assets) use `no-cache` with a quoted SHA-256 ETag generated from the bytes at build time. GET and HEAD revalidation return 304 without a body on a match. Source maps use JSON MIME; unknown extensions fall back to `application/octet-stream`.
 - A warm build still scans sources and checks inputs. The fingerprint skips code generation and Oxc when selection, configuration, local package contents and assets are unchanged and the expected files exist. A changed input rebundles to `OUT_DIR/sofi-assets`. A missing output is regenerated on the next build-script run. If you manually delete files from `OUT_DIR`, use `cargo clean -p <app>` before rebuilding; generated files are deliberately not Cargo watches. Put local library inputs outside the output tree; symlinks inside input trees are rejected.
-- `cargo build --offline --locked` uses only cached crates and Sofi's local package cache. Seed both beforehand (the Sofi cache defaults to `$XDG_CACHE_HOME/sofi` or `~/.cache/sofi`). Pins name immutable fetched tarballs; use a path dependency for a library you edit. A missing pinned package is an error, never a build-time download.
+- `cargo build --offline --locked` uses only cached crates and Sofi's local package cache. Seed both beforehand (the Sofi cache defaults to `$XDG_CACHE_HOME/sofi` or `~/.cache/sofi`). Pins name immutable fetched tarballs; use a path dependency for a library you edit. A missing pinned package is `BuildError::MissingPackage`, never a build-time download. Library callers can match config, codegen, bundling and I/O variants without parsing messages; build scripts report the actionable diagnostic directly.
 
 ## Browser reload during development
 
