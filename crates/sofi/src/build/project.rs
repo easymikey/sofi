@@ -80,11 +80,16 @@ fn reject_link(path: &Path) -> io::Result<()> {
 pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result<Project> {
     let cargo = root.join("Cargo.toml");
     let standalone = root.join("sofi.toml");
+    // The CLI rejects two config files; a build script prefers Cargo metadata.
     let file = sofi_core::config::select_config_file(
-        file_at(standalone.clone())?,
+        File::Missing { path: standalone.clone() },
         file_at(cargo.clone())?,
     )
     .map_err(invalid)?;
+    let file = match file {
+        File::Missing { path } => file_at(path)?,
+        found @ File::Found { .. } => found,
+    };
     let (path, text) = file.into_text().map_err(invalid)?;
     let (_, config) = sofi_core::config::read_file(&path, &text).map_err(|problems| {
         invalid(problems.iter().map(describe_problem).collect::<Vec<_>>().join("\n"))
@@ -108,11 +113,16 @@ pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result
         return Err(invalid("vendor.url-prefix must be a static site-relative mount path"));
     }
     let backend = config.build.backend.unwrap_or_default();
-    let watches = [cargo, root.join("src")]
+    let watches: BTreeSet<_> = [cargo, root.join("src")]
         .into_iter()
         .chain([standalone, root.join("templates")].into_iter().filter(|p| p.exists()))
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
         .collect();
+    for watch in &watches {
+        if watch.try_exists()? {
+            checked_input(watch, out)?;
+        }
+    }
     let mut project = Project {
         root: root.into(),
         watches,
@@ -274,7 +284,7 @@ fn fingerprint(project: &mut Project, config: &str, out: &Path) -> io::Result<St
     // Bump the format when changing emitted code or selection semantics between releases.
     let mut hash = Sha256::new();
     hash.update(format!(
-        "sofi-build-v2:{}:{}:{}",
+        "sofi-build-v3:{}:{}:{}",
         env!("CARGO_PKG_VERSION"),
         cfg!(feature = "axum"),
         digest(config.as_bytes())

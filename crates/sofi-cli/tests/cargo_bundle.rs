@@ -31,9 +31,15 @@ mod tests {
         let root = tmp.path();
         write_project(root).unwrap();
         let out = root.join("out");
+        // Cargo metadata takes precedence even if an old standalone config remains.
+        fs::write(root.join("sofi.toml"), "invalid").unwrap();
+        let overlaps = sync(root, &root.join("src/target"), None).unwrap_err();
+        assert!(overlaps.to_string().contains("overlaps OUT_DIR"));
         let assets = out.join("sofi-assets");
         let watches = sync(root, &out, None).unwrap();
-        assert!(watches.contains(&fs::canonicalize(root.join("src")).unwrap()));
+        for path in ["src", "Cargo.toml", "sofi.toml"] {
+            assert!(watches.contains(&fs::canonicalize(root.join(path)).unwrap()));
+        }
         assert!(watches.iter().all(|p| !p.starts_with(&out)));
         let js = find_bundle_file(&assets).unwrap();
         let bytes = fs::read_to_string(&js).unwrap();
