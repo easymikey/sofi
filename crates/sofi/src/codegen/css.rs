@@ -383,10 +383,9 @@ fn token_declarations(
     }
     let mut taken = Names::default();
     let consts = tokens.iter().map(|token| {
-        use cssparser::ToCss as _;
         let ident = format_ident!("{}", taken.fresh(&name(token)));
         let doc = format!(" CSS custom property `{}`.", code_text(token));
-        let css_ident = cssparser::Token::Ident(token.as_str().into()).to_css_string();
+        let css_ident = sheet::css_identifier(token);
         let value = format!("var({css_ident})");
         quote! {
             #[doc = #doc]
@@ -404,7 +403,7 @@ fn token_declarations(
 /// Emits the shared vocabulary of the stylesheets served by a Cargo bundle.
 #[cfg(feature = "build")]
 pub(crate) fn bundle_tokens(css: &[String]) -> TokenStream {
-    let sheet::Vocabulary { tokens, themes, .. } = sheet::parse(css);
+    let sheet::Vocabulary { tokens, themes } = sheet::parse(css);
     let tokens = token_declarations(&tokens, |token| {
         let short = token.split_once("__").map(|(_, local)| local).unwrap_or(token);
         token_const_name(short, None)

@@ -1,74 +1,130 @@
-//! Collect declarations and class selectors, not references inside property values.
+//! Read declarations and theme selectors from CSS Syntax tokens; values are opaque.
+use css_tokenize::Token;
 use std::collections::BTreeSet;
 
-use cssparser::{
-    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
-    QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
-};
-
-const MAX_NESTING: usize = 64;
+const MAX_DEPTH: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Vocabulary {
-    depth: usize,
     pub(super) tokens: BTreeSet<String>,
     pub(super) themes: BTreeSet<(String, String)>,
 }
 
 pub(super) fn parse(sheets: &[String]) -> Vocabulary {
-    let mut vocabulary = Vocabulary::default();
+    let mut result = Vocabulary::default();
     for sheet in sheets {
-        let mut input = ParserInput::new(sheet);
-        let mut parser = Parser::new(&mut input);
-        StyleSheetParser::new(&mut parser, &mut vocabulary).for_each(drop);
+        read_sheet(sheet, &mut result);
     }
-    vocabulary
+    result
 }
 
-fn body(vocabulary: &mut Vocabulary, input: &mut Parser<'_, '_>) {
-    // A package asset may contain arbitrarily deep nesting. Let cssparser skip the rest.
-    if vocabulary.depth < MAX_NESTING {
-        vocabulary.depth += 1;
-        RuleBodyParser::new(input, vocabulary).for_each(drop);
-        vocabulary.depth -= 1;
-    } else {
-        skip(input);
+fn property(tokens: &[Token]) -> Option<&str> {
+    let mut significant = tokens.iter().filter(|t| !matches!(t, Token::Whitespace));
+    let Token::Ident(name) = significant.next()? else { return None };
+    (name.starts_with("--") && name.len() > 2 && matches!(significant.next(), Some(Token::Colon)))
+        .then_some(name)
+}
+
+fn opening(t: &Token) -> bool {
+    matches!(t, Token::Function(_) | Token::OpenParen | Token::OpenSquare | Token::OpenCurly)
+}
+
+fn group_depth(depth: usize, token: &Token) -> usize {
+    if opening(token) {
+        return depth + 1;
+    }
+    if matches!(token, Token::CloseParen | Token::CloseSquare | Token::CloseCurly) {
+        return depth.saturating_sub(1);
+    }
+    depth
+}
+
+#[derive(Default)]
+struct Cursor {
+    start: usize,
+    rules: usize,
+    group: usize,
+}
+
+fn read_sheet(css: &str, result: &mut Vocabulary) {
+    let tokens = css_tokenize::tokenize(css);
+    let mut cursor = Cursor::default();
+    for (index, token) in tokens.iter().enumerate() {
+        let statement = tokens.get(cursor.start..index).unwrap_or_default();
+        advance(&mut cursor, result, token, statement);
     }
 }
 
-fn classes<'i>(
-    themes: &mut BTreeSet<(String, String)>,
-    input: &mut Parser<'i, '_>,
-    depth: usize,
-) -> Result<'i, ()> {
+fn advance(cursor: &mut Cursor, result: &mut Vocabulary, token: &Token, statement: &[Token]) {
+    match (token, cursor.group) {
+        (Token::OpenCurly, 0) if property(statement).is_none() => {
+            selector(result, statement, cursor.rules);
+            cursor.rules += 1;
+            cursor.start += statement.len() + 1;
+        }
+        (Token::CloseCurly | Token::Semicolon | Token::Eof, 0) => {
+            declaration(result, statement, cursor.rules);
+            cursor.rules =
+                cursor.rules.saturating_sub(usize::from(matches!(token, Token::CloseCurly)));
+            cursor.start += statement.len() + 1;
+        }
+        _ => cursor.group = group_depth(cursor.group, token),
+    }
+}
+
+fn declaration(result: &mut Vocabulary, statement: &[Token], depth: usize) {
+    if (1..=MAX_DEPTH).contains(&depth)
+        && let Some(name) = property(statement)
+    {
+        crate::claim(&mut result.tokens, name.to_owned());
+    }
+}
+
+fn selector(result: &mut Vocabulary, statement: &[Token], depth: usize) {
+    let first = statement.iter().find(|t| !matches!(t, Token::Whitespace));
+    if depth >= MAX_DEPTH || matches!(first, Some(Token::AtKeyword(_))) {
+        return;
+    }
+    let mut ignored = 0;
+    let mut parens = 0;
     let mut dot = false;
-    while let Ok(token) = input.next_including_whitespace() {
-        remember_class(themes, dot, token);
-        dot = matches!(token, Token::Delim('.'));
-        let recurse = depth < MAX_NESTING
-            && matches!(token, Token::Function(name) if selector_function(name));
-        recurse
-            .then(|| input.parse_nested_block(|inner| classes(themes, inner, depth + 1)))
-            .transpose()?;
+    for token in statement {
+        ignored = ignored_depth(ignored, token, parens);
+        remember_class(result, token, dot && ignored == 0);
+        dot = ignored == 0 && matches!(token, Token::Delim('.'));
+        parens = group_depth(parens, token);
     }
-    Ok(())
 }
 
-fn remember_class(themes: &mut BTreeSet<(String, String)>, dot: bool, token: &Token<'_>) {
+fn remember_class(result: &mut Vocabulary, token: &Token, dot: bool) {
     if dot
         && let Token::Ident(class) = token
         && let Some(name) = theme_name(class)
     {
-        crate::claim(themes, (name.to_owned(), class.to_string()));
+        crate::claim(&mut result.themes, (name.to_owned(), class.clone()));
     }
 }
 
-fn skip(input: &mut Parser<'_, '_>) {
-    while input.next().is_ok() {}
+fn ignored_depth(previous: usize, token: &Token, depth: usize) -> usize {
+    if previous > 0 || ignore_group(token, depth) { group_depth(previous, token) } else { 0 }
 }
 
-fn selector_function(name: &str) -> bool {
-    ["is", "where", "has", "not", "host", "host-context", "slotted", "nth-child", "nth-last-child"]
+fn ignore_group(t: &Token, depth: usize) -> bool {
+    let Token::Function(name) = t else {
+        return matches!(t, Token::OpenSquare | Token::OpenParen);
+    };
+    depth >= MAX_DEPTH
+        || ![
+            "is",
+            "where",
+            "has",
+            "not",
+            "host",
+            "host-context",
+            "slotted",
+            "nth-child",
+            "nth-last-child",
+        ]
         .iter()
         .any(|f| name.eq_ignore_ascii_case(f))
 }
@@ -80,88 +136,24 @@ fn theme_name(class: &str) -> Option<&str> {
     })
 }
 
-type Result<'i, T> = std::result::Result<T, ParseError<'i, ()>>;
-
-impl<'i> DeclarationParser<'i> for Vocabulary {
-    type Declaration = ();
-    type Error = ();
-    fn parse_value<'t>(
-        &mut self,
-        name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
-        _: &ParserState,
-    ) -> Result<'i, ()> {
-        declaration(&mut self.tokens, &name, input)
+/// These identifiers already start with `--`, so leading digits need no special case.
+pub(super) fn css_identifier(name: &str) -> String {
+    if name.chars().all(ident_char) {
+        return name.to_owned();
     }
+    name.chars().map(escape_char).collect()
 }
 
-fn declaration<'i>(
-    tokens: &mut BTreeSet<String>,
-    name: &str,
-    input: &mut Parser<'i, '_>,
-) -> Result<'i, ()> {
-    if name.starts_with("--") && name.len() > 2 {
-        skip(input);
-        crate::claim(tokens, name.to_owned());
-    } else {
-        // A nested type selector with a pseudo-class also starts with `ident :`.
-        reject_rule_body(input)?;
-    }
-    Ok(())
+fn ident_char(ch: char) -> bool {
+    !ch.is_ascii() || ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')
 }
 
-fn reject_rule_body<'i>(input: &mut Parser<'i, '_>) -> Result<'i, ()> {
-    let mut tokens =
-        std::iter::from_fn(|| input.next().ok().map(|t| matches!(t, Token::CurlyBracketBlock)));
-    if tokens.any(|block| block) { Err(input.new_custom_error(())) } else { Ok(()) }
-}
-
-impl RuleBodyItemParser<'_, (), ()> for Vocabulary {
-    fn parse_declarations(&self) -> bool {
-        true
+fn escape_char(ch: char) -> String {
+    if ident_char(ch) {
+        return ch.to_string();
     }
-    fn parse_qualified(&self) -> bool {
-        true
+    if ch.is_ascii_control() {
+        return format!("\\{:x} ", u32::from(ch));
     }
-}
-
-impl<'i> AtRuleParser<'i> for Vocabulary {
-    type Prelude = ();
-    type AtRule = ();
-    type Error = ();
-    fn parse_prelude<'t>(&mut self, _: CowRcStr<'i>, input: &mut Parser<'i, 't>) -> Result<'i, ()> {
-        skip(input);
-        Ok(())
-    }
-    fn parse_block<'t>(
-        &mut self,
-        (): (),
-        _: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<'i, ()> {
-        body(self, input);
-        Ok(())
-    }
-}
-
-impl<'i> QualifiedRuleParser<'i> for Vocabulary {
-    type Prelude = &'i str;
-    type QualifiedRule = ();
-    type Error = ();
-    fn parse_prelude<'t>(&mut self, input: &mut Parser<'i, 't>) -> Result<'i, Self::Prelude> {
-        let start = input.position();
-        skip(input);
-        Ok(input.slice_from(start))
-    }
-    fn parse_block<'t>(
-        &mut self,
-        prelude: Self::Prelude,
-        _: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<'i, ()> {
-        let mut selector = ParserInput::new(prelude);
-        classes(&mut self.themes, &mut Parser::new(&mut selector), 0)?;
-        body(self, input);
-        Ok(())
-    }
+    format!("\\{ch}")
 }
