@@ -461,16 +461,14 @@ pub(crate) fn maud_tags(source: &str) -> Vec<StartTag> {
 /// The tags of the next `html! { … }` and the cursor after it; `None` when
 /// there is none.
 fn maud_html(cursor: Cursor<'_>) -> Option<(Vec<StartTag>, Cursor<'_>)> {
-    let cursor = cursor.skip_past("html!");
-    if cursor.rest.is_empty() {
-        return None;
+    let (prefix, _) = cursor.rest.split_once("html!")?;
+    let direct = prefix.ends_with("maud_");
+    let cursor = cursor.skip_past("html!").skip_space();
+    if !matches!(cursor.peek(), Some('{' | '(' | '[')) {
+        return Some((vec![], cursor));
     }
-    let cursor = cursor.skip_space();
-    Some(if cursor.peek() == Some('{') {
-        maud_block(cursor.bump(), None)
-    } else {
-        (vec![], cursor)
-    })
+    let markup = if direct { cursor.skip_past(";") } else { cursor.bump() };
+    Some(maud_block(markup, None))
 }
 
 /// Skips a bracketed group starting at the cursor, strings inside included.
@@ -552,7 +550,7 @@ fn maud_item<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> Step<'s, Vec<Start
     }
     match cursor.peek() {
         None => Step { output: vec![], cursor, done: true },
-        Some('}') => Step { output: vec![], cursor: cursor.bump(), done: true },
+        Some('}' | ')' | ']') => Step { output: vec![], cursor: cursor.bump(), done: true },
         Some('{') => {
             let (tags, cursor) = maud_block(cursor.bump(), parent);
             step(tags, cursor)

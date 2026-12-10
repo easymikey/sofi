@@ -25,6 +25,10 @@ To hide un-upgraded tags until the browser defines them, put CSS in `<head>` or 
 sl-button:not(:defined) { visibility: hidden; }
 ```
 
+## Typed Maud templates
+
+With `maud-macro`, `ui::html! { ui-button disabled { "Save" } }` calls the manifest-generated builder without a Rust builder splice. See [setup, attribute rules, and coverage](../proposals/typed-maud-macro.md). Plain `maud::html!` remains unchecked by Sofi.
+
 ## Load a synced bundle with Maud
 
 With a Maud output and `[vendor]` configured, run `sofi sync --used --bundle` and serve `[vendor].dir` at its configured URL prefix. Include the generated module (here `ui`) and call the helper once per full document, from just **one** binding module if several share the bundle:

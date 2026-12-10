@@ -721,8 +721,11 @@ pub(crate) struct ModuleCode<'a> {
     pub(crate) parent_types: BTreeSet<&'a str>,
     /// The elements, in module order.
     #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends read the shared module view")
+        not(any(feature = "maud-macro", feature = "leptos", feature = "dioxus")),
+        expect(
+            dead_code,
+            reason = "only typed template and client backends read the shared module view"
+        )
     )]
     pub(crate) elements: &'a [ElementCode<'a>],
     /// The tag enum used by Maud/Askama script helpers, when generated.

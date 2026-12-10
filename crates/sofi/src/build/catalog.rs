@@ -92,6 +92,9 @@ pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Gener
     for lib in &project.libs {
         let (rows, code) = match lib.settings.backend {
             Backend::Html => library::<crate::Html>(lib, project, cache),
+            #[cfg(feature = "maud-macro")]
+            Backend::Maud => library::<crate::maud::TypedMaud>(lib, project, cache),
+            #[cfg(not(feature = "maud-macro"))]
             Backend::Maud => library::<crate::maud::Maud>(lib, project, cache),
             Backend::Askama => library::<crate::askama::Askama>(lib, project, cache),
             Backend::Leptos => library::<crate::leptos::Leptos>(lib, project, cache),

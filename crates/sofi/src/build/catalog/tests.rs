@@ -50,3 +50,15 @@ fn expanding_mentions_preserves_selection_and_dependency_closure() {
         assert!(expanded.iter().any(|s| s.tag == extra));
     }
 }
+
+#[test]
+fn a_template_typo_is_not_a_bundle_entry() {
+    let tag = "ui-input".parse().unwrap();
+    let rows = cyclic_catalog(&[], &tag);
+    let mentions = UsedMentions::scan(&[SourceFile {
+        kind: SourceKind::Rust,
+        text: "fn fragment() { ui::html! { ui-inputx {} } }".to_owned(),
+    }]);
+    assert!(select(&rows, &mentions).is_empty());
+    assert!(unknown_warning(&rows, &mentions).unwrap().contains("<ui-inputx>"));
+}

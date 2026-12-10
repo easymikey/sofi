@@ -1,0 +1,125 @@
+//! A consumer with Sofi renamed in both dependency tables. These negative
+//! controls use the same generated kit as the rendering tests.
+//!
+//! ```compile_fail
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-buttonx {});
+//! ```
+//! ```compile_fail
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-button labelx="x" {});
+//! ```
+//! ```compile_fail,E0277
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-button variant="danger" {});
+//! ```
+//! ```
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! assert_eq!(kitgen::maud_html!(kit; ui-button {}).into_string(), "<ui-button></ui-button>");
+//! ```
+/// Full Shoelace fixture.
+#[allow(clippy::useless_conversion, reason = "generated numeric conversion trait")]
+pub mod library {
+    include!(concat!(env!("OUT_DIR"), "/library.rs"));
+    kitgen::bind_maud!(crate::library);
+}
+/// A second kit with renamed tags.
+#[allow(clippy::useless_conversion, reason = "generated numeric conversion trait")]
+pub mod ui {
+    include!(concat!(env!("OUT_DIR"), "/ui.rs"));
+    kitgen::bind_maud!(crate::ui);
+}
+/// Public consumer API; generated helpers remain local to the defining crate.
+pub fn form() -> maud::Markup {
+    library::html! { form { sl-input {} (ui::html! { ui-button { "Save" } }) } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{library, ui};
+    #[test]
+    fn every_manifest_tag_renders_under_its_own_name() {
+        include!(concat!(env!("OUT_DIR"), "/all.rs"));
+    }
+    #[test]
+    fn template_matches_explicit_builders() {
+        for flag in [true, false] {
+            let title = "<Save & exit>";
+            assert_eq!(ui::html! { ui-button disabled=[flag]; }.0.contains(" disabled"), flag);
+            let actual = ui::html! {
+                @let items = [title];
+                form #results {
+                    @for item in items {
+                        @if !item.is_empty() {
+                            @match flag {
+                                true | false => ui-button #action.a.b label=(item) disabled=[flag]
+                                    variant=(ui::SlButtonVariant::Danger) hx-get="/search" hx-trigger="click"
+                                    hx-target="#results" hx-swap-oob="true" { span { (item) } },
+                            }
+                        } @else { "empty" }
+                    }
+                }
+            };
+            let button = ui::SlButton::new()
+                .attr("id", "action")
+                .attr("class", "a b")
+                .label(title)
+                .disabled(flag)
+                .variant(ui::SlButtonVariant::Danger)
+                .attr("hx-get", "/search")
+                .attr("hx-trigger", "click")
+                .attr("hx-target", "#results")
+                .attr("hx-swap-oob", "true")
+                .children(maud::html! { span { (title) } });
+            assert_eq!(actual.0, maud::html! { form #results { (button) } }.0);
+        }
+    }
+    #[test]
+    fn native_markup_and_rust_positions_stay_native() {
+        macro_rules! rust_tokens {
+            (not-a-component {}) => {
+                true
+            };
+        }
+        let mut pending = Some("<&>");
+        let actual = library::html! {
+            @let show = rust_tokens!(not-a-component {});
+            @while let Some(text) = pending.take() {
+                div .visible[show] title=@if show { (text) } @else { "none" } {
+                    @match Some(text) {
+                        Some(value) if !value.is_empty() => sl-badge { (value) },
+                        _ => { "none" },
+                    }
+                }
+            }
+        };
+        assert_eq!(actual.0, maud::html! { div.visible title="<&>" { sl-badge { "<&>" } } }.0);
+    }
+    #[test]
+    fn colliding_tags_still_select_distinct_builders() {
+        #[allow(clippy::upper_case_acronyms, reason = "generated collision fixture")]
+        mod kit {
+            include!(concat!(env!("OUT_DIR"), "/collision.rs"));
+        }
+        let markup = kitgen::maud_html!(kit; a-b-c {} abc- {});
+        assert_eq!(markup.0, "<a-b-c></a-b-c><abc-></abc->");
+    }
+    #[test]
+    fn colliding_builder_names_do_not_change_manifest_spelling() {
+        #[allow(clippy::wrong_self_convention, reason = "generated setter uses the manifest name")]
+        mod reserved {
+            include!(concat!(env!("OUT_DIR"), "/reserved.rs"));
+        }
+        let markup = kitgen::maud_html!(reserved; x-tabs new="new" to-string="text" {});
+        assert_eq!(markup.0, r#"<x-tabs new="new" to-string="text"></x-tabs>"#);
+    }
+    #[test]
+    fn composes_components_without_naming_builders() {
+        let actual = library::html! { main { sl-card { sl-input value=("<&") {} sl-button disabled { "Go" } } } };
+        assert_eq!(
+            actual.0,
+            maud::html! { main { sl-card { sl-input value="<&" {} sl-button disabled { "Go" } } } }
+                .0
+        );
+    }
+}

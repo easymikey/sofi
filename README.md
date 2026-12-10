@@ -63,6 +63,8 @@ cargo run
 
 Open <http://127.0.0.1:3000> and click **Request a notice**. The server returns a Maud fragment; htmx swaps it into the page. The fragment's typed `StarterNotice` is already in the Cargo-built module. The starter includes a tiny editable component library and htmx 2.0.10 (with its license), all served by the binary: no npm, CDN or `sofi fetch`. `cargo test` exercises the generated routes. The first Cargo build needs access to Rust dependencies. Generated manifests request the CLI’s Sofi crate version from crates.io. The example uses its generated theme and CSS token, and debug builds reload the browser when the server restarts. `sofi new` only creates a fresh directory; use `sofi init` in an existing project.
 
+To write the components themselves as markup (`ui::html! { ui-button disabled { "Save" } }`), see [typed Maud templates](docs/proposals/typed-maud-macro.md).
+
 With bundled Maud bindings, call `(shoelace::bundle_head_markup())` once in the document head. It loads the generated module, including components used only in fragments, without listing tags. See [the bundled head example](docs/guides/backends.md#load-a-synced-bundle-with-maud).
 
 See [the getting-started guide](docs/getting-started.md) for a walkthrough with `sofi add` and `sofi vendor`, and the [`sofi sync` reference](docs/reference/cli.md#sofi-sync) for all options.

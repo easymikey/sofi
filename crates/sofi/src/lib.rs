@@ -135,3 +135,30 @@ impl std::fmt::Display for GeneratedModule {
         f.write_str(&self.parts.module_source.code())
     }
 }
+
+#[cfg(feature = "maud-macro")]
+#[doc(hidden)]
+pub use sofi_macros::lower_maud;
+
+/// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
+#[cfg(feature = "maud-macro")]
+#[macro_export]
+macro_rules! maud_html {
+    ($($kit:ident)::+; $($markup:tt)*) => {
+        $($kit)::+::__sofi_schema!($crate, $($kit)::+; $($markup)*)
+    };
+}
+
+/// Installs a crate-visible `html!` wrapper inside the generated kit's module.
+/// Pass its absolute path, e.g. `sofi::bind_maud!(crate::ui)`.
+#[cfg(feature = "maud-macro")]
+#[macro_export]
+macro_rules! bind_maud {
+    ($($kit:ident)::+) => { $crate::bind_maud!(@wrapper [$($kit)::+], $); };
+    (@wrapper [$($kit:ident)::+], $d:tt) => {
+        macro_rules! html {
+            ($d($d markup:tt)*) => { $crate::maud_html!($($kit)::+; $d($d markup)*) };
+        }
+        pub(crate) use html;
+    };
+}

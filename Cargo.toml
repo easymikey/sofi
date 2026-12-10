@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tests", "tests/compile"]
+members = ["crates/*", "tests", "tests/compile", "tests/typed-maud"]
 
 [workspace.package]
 edition = "2024"
@@ -43,6 +43,7 @@ sha2 = "0.10"
 similar = "2.7"
 sofi = { path = "crates/sofi", version = "=0.4.0", default-features = false }
 sofi-core = { path = "crates/sofi-core", version = "=0.4.0" }
+sofi-macros = { path = "crates/sofi-macros", version = "=0.4.0" }
 sofi-types = { path = "crates/sofi-types", version = "=0.4.0", default-features = false }
 strsim = "0.11"
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }

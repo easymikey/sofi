@@ -1,70 +1,58 @@
-# Proposal: typed custom elements in Maud templates
+# Typed custom elements in Maud templates
 
-**Status: proposed, not implemented.** The feature and macro names below are design candidates, not an installation guide.
+**Implemented on this branch, not released.** A template selects one generated kit. Native elements remain Maud markup. Hyphenated elements in markup position must exist in the kit; Sofi lowers them to generated builders, then delegates rendering and escaping to Maud.
 
-Maud accepts a literal `ui-input` tag without checking it against a Custom Elements Manifest. Sofi's generated builder checks the component-specific setters, but using it alongside ordinary HTML means switching syntax mid-template. Compare the builder splice:
+## Install in the consuming crate
+
+Enable `maud-macro` on **both** the build dependency that generates the bindings and the normal dependency that expands templates. Keep `maud = "0.27"` as a normal dependency named `maud`: upstream Maud's macro emits `extern crate maud`. Sofi itself can be renamed (use the same Cargo alias in both tables). Until release, point both Sofi entries at this checkout:
+
+```toml
+[dependencies]
+kitgen = { package = "sofi", path = "../sofi/crates/sofi", default-features = false, features = ["maud-macro"] }
+maud = "0.27"
+
+[build-dependencies]
+kitgen = { package = "sofi", path = "../sofi/crates/sofi", features = ["maud-macro"] }
+```
+
+In `build.rs`, use `kitgen::maud::build("vendor/ui/custom-elements.json")`. For a custom plan, select `kitgen::Elements::<kitgen::maud::TypedMaud>::new(...)` and `Codegen::file`. Plain `Maud` remains the builder-only generator. Cargo's `sync_used_bundle` selects typed bindings for a Maud library when built with the feature; the shared bundle head is not itself a kit.
 
 ```rust
-maud::html! {
-    div {
-        (ui::UiInput::new().name("q").placeholder("Search")
-            .attr("hx-get", "/search").attr("hx-trigger", "input changed delay:300ms")
-            .attr("hx-target", "#results"))
-        div #results {}
+mod ui {
+    include!(concat!(env!("OUT_DIR"), "/elements.rs"));
+    kitgen::bind_maud!(crate::ui);
+}
+
+fn search(title: &str, busy: bool) -> maud::Markup {
+    ui::html! {
+        form {
+            ui-input name="query" value=(title) hx-get="/search" hx-trigger="input"
+                hx-target="#results" {}
+            ui-button disabled=[busy] { "Search" }
+            div #results {}
+        }
     }
 }
 ```
 
-with the proposed template:
+`bind_maud!` installs an `html!` visible **within the consuming crate**, without exporting anything at its root. The module path is explicit because `include!` can appear in an arbitrarily nested module. Alternatively use `kitgen::maud_html!(crate::ui; ui-button { "Save" })` without the binding. Multiple kits may each have their own wrapper. To mix kits in one template, splice the other kit's template: `(other::html! { other-card {} })`. Cross-crate consumers of a bindings library should call its public rendering functions; the private schema is not an exported macro API. For Cargo-bundled bindings, place the wrapper in a facade module pointing at the generated **library**, for example `mod ui { kitgen::bind_maud!(crate::bindings::lib_acme_kit); }` after including the shared `bindings` module.
 
-```rust
-ui::html! {
-    div {
-        ui-input name="q" placeholder="Search" hx-get="/search"
-            hx-trigger="input changed delay:300ms" hx-target="#results" {}
-        div #results {}
-    }
-}
-```
+## What gets checked
 
-## Proposed interface
-
-An optional `maud-macro` feature on `sofi` would expose `sofi::maud_html!`. A generated Maud module would offer an `html!` wrapper that forwards the module path and template tokens. The direct form would let callers select a kit explicitly when several kits are in scope:
-
-```rust
-sofi::maud_html!(crate::ui; ui-button color=(ButtonColor::Brand) { "Save" })
-```
-
-## What the macro would check
-
-Only hyphenated tags in **element position** would become builder splices. Native HTML, its attributes, and Maud directives would retain Maud's semantics; they would not gain Sofi schema checks. The rewrite would descend into markup bodies (including directive branches), not into Rust conditions, patterns, `@let` bindings, or `(expr)` splices. Upstream `maud::html!` would still render and escape the result.
-
-| On a custom element | Proposed builder expression |
+| Syntax on a component | Contract |
 | --- | --- |
-| `ui-input` | `crate::ui::UiInput::new()` |
-| `name="q"`, `value=(title)` | `.name("q")`, `.value(title)` |
-| `color=(ButtonColor::Brand)` | `.color(ButtonColor::Brand)` |
-| `disabled`, `disabled=[flag]` | `.disabled(true)`, `.disabled(flag)` for a boolean setter |
-| `hx-get="/search"` | `.attr("hx-get", "/search")`; likewise for `data-*`, `aria-*`, and proposed `on*` names |
-| `#results` or `id="results"` | `.attr("id", "results")` |
-| `.a.b` or `class="a b"` | `.attr("class", "a b")` |
-| `slot`, `style`, `role` with a value | `.attr(name, value)` with the original attribute name |
-| `{ "Save" }` or `{ span { "Save" } }` | `.children(maud::html! { … })` with nested custom elements rewritten first |
-| `;` or `{}` | No children call |
+| `ui-button` | Looks up the **emitted HTML tag**, including renames. The generated schema records allocated Rust type and setter names; no guessed PascalCase or snake_case lookup. |
+| `name="q"`, `value=(title)` | Looks up the original manifest attribute. Rust checks the expression against the generated setter signature. A closed union may require an enum expression such as `variant=(ui::UiButtonVariant::Primary)`; a string is not automatically converted to an enum. |
+| `disabled`, `disabled=[flag]` | Passes `true` or a boolean expression to the setter. For a boolean HTML flag, false omits the attribute. Native Maud's optional-attribute syntax is unchanged on native elements. |
+| `#results`, `.a.b` | Static ID or contiguous class list. For dynamic values use `id=(expr)` or `class=(expr)`. |
+| `id`, `class`, `role`, `slot`, `style`, `hx-*`, `data-*`, `aria-*`, `on` followed by lowercase ASCII letters | Raw `.attr(name, value)` takes precedence over a schema setter. Values are escaped for HTML, **not** validated as URLs, JavaScript, CSS, or HTMX. Never use untrusted event-handler text. |
+| `;`, `{}`, `{ span { "Save" } }` | Empty means no children call; otherwise recursively render the body and pass it to the builder's `children` setter. Rust rejects children if that builder has no such setter. |
 
-Other component attributes would select snake_case typed setters, not silently fall back to `.attr()`. Raw passthrough attributes would receive no component-specific name or value validation. An unknown `ui-inpt` should fail at type lookup, `placholder` at method lookup, and `color="brand"` at type checking **if** the generated setter requires `ButtonColor`. The goal is to point at the offending tag, attribute, or value; exact diagnostics and rust-analyzer navigation/completion need experiments.
+Unknown tags/typed attributes are macro errors. Invalid values are Rust type errors; checks are only as strong as the generated signature for that manifest. Native attributes have no additional Sofi validation. `@let`, Rust conditions, loop and match patterns/guards, and parenthesized splices are Rust, not markup. Control-flow bodies are markup. Native attribute values, their toggles, shorthand, and escaping stay with upstream Maud.
 
-## Implementation questions
+## Limits and verification
 
-1. Prototype an optional `sofi-macros` proc-macro crate using `proc-macro2`, `quote`, and minimal `syn` features. Separate parsing (`parse.rs`) from lowering (`lower.rs`); expose `maud_html` in `lib.rs`. Test where a lightweight markup parser can distinguish markup from Rust in `@if`/`@else`, `@for`, `@match`, and `@let` without duplicating Maud's grammar.
-2. Match generated tag and setter naming, including renames and collisions. Decide precedence when a manifest setter overlaps a passthrough name, how broad `on*` should be, and whether an unbound hyphenated tag needs an explicit escape hatch. Check boolean presence/omission against actual builder output rather than assuming bracket syntax is equivalent everywhere.
-3. Gate the re-export in `crates/sofi` and wrapper generation in `crates/sofi/src/maud.rs`. Verify dependency paths in the consuming crate (including build-only dependencies and renamed crates). A plain `#[macro_export] macro_rules! html` exports at crate root: verify module-qualified access, hygiene, and collision-free wrappers for multiple generated kits before settling on that API.
-4. Check `crates/sofi/src/used.rs` against the proposed syntax. Add a `--used` regression case for `ui::html! { ui-input {} }`; do not assume recognizing a builder path is enough.
-
-## Verification before adoption
-
-- In `tests/compile`, exercise native HTML around custom elements and native or custom children inside a builder. Compare rendered markup with explicit Maud/builder output, including escaping, empty bodies, IDs, classes, and `hx-get`, `hx-trigger`, `hx-target`, and `hx-swap-oob`.
-- Cover control flow, Rust splices, dynamic `value=(title)`, and both values of `disabled=[flag]`. Compile a consumer with multiple generated kits and one with the feature disabled.
-- Add compile-fail fixtures for an unknown tag, a misspelled typed attribute, and a string passed to an enum-only setter. Inspect spans and editor behavior separately from compiler acceptance.
-
-Forking Maud or replacing its renderer is out of scope. The proposal does not change Askama, Leptos, Dioxus, or any other backend's template syntax.
+- This is server-rendered markup, not typed DOM handles, JS properties, method calls or event listeners. Use component-specific builder helpers (e.g. named-slot helpers), Rust splices, or the client API when needed. Unbound custom elements can be explicitly spliced from `maud::html!`. Custom attributes accept literal or parenthesized Rust values, not the entire native Maud attribute grammar. Literal tag/attribute names must be representable by Maud tokens; arbitrary strings are not tag expressions.
+- `tests/typed-maud` is a Cargo consumer with **renamed Sofi**, multiple generated kits, a renamed tag and reserved setter names. Its build script enumerates every `tagName` declaration in the pinned Shoelace 2.20.1 manifest and generates a markup-only template. The test compares the entire ordered render with independently constructed start/end tags: **58 distinct tags, 58 rendered, none missing or unsupported**. This verifies base rendering, not every prop, interaction, slot, or browser registration. Other tests compare nested native/custom markup and control flow with ordinary Maud/builders; compile-fail cases cover a typo in a tag, a typo in an attribute, and a string passed to a closed union.
+- Cargo's used-bundle scan recognizes literal tags in template source, including fragment-only `.rs` files under `src`. It is a source scanner, not Rust macro expansion: tags synthesized by other macros or generated into `OUT_DIR` are not generally visible to it. Scanner selection/warnings are separate from macro validation.
+- Each template expansion consumes the kit’s name table; compile-time overhead for very large kits or template counts has not been benchmarked. No Maud fork, editor completion guarantee, browser interaction test, or change to other backends. Run `cargo test -p sofi-typed-maud-tests --locked` to reproduce the consumer checks.
