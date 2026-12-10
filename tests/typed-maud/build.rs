@@ -3,6 +3,8 @@ use std::{collections::BTreeMap, env, error::Error, fs, path::PathBuf};
 
 const MANIFEST: &str = "../fixtures/shoelace-2.20.1.json";
 fn main() -> Result<(), Box<dyn Error>> {
+    #[cfg(feature = "used-bundle")]
+    kitgen::build::sync_used_bundle()?;
     Codegen::from([
         Codegen::file(
             "collision.rs",

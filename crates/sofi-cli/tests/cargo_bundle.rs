@@ -15,7 +15,7 @@ mod tests {
             root.join("Cargo.toml"),
             "[package.metadata.sofi.build]\nmodule='bindings.rs'\n[package.metadata.sofi.dependencies]\n'@acme/kit'={path='kit', output='src/ui.rs', backend='maud', strip-prefix='x-', assets=['dist/theme.css']}\n",
         )?;
-        fs::write(root.join("src/fragment.rs"), "fn fragment() { ui::html! { x-button {} } }")?;
+        fs::write(root.join("src/fragment.rs"), "fn fragment() { Button::new(); }")?;
         Ok(())
     }
 

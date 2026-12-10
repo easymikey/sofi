@@ -4421,6 +4421,7 @@ dependencies = [
 name = "sofi-typed-maud-tests"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "maud",
  "serde_json",
  "sofi",

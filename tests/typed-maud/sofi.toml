@@ -1,0 +1,7 @@
+[build]
+module = "bundle.rs"
+backend = "maud"
+
+[dependencies]
+"@acme/kit" = { path = "../fixtures/sync-kit", output = "ui.rs", backend = "maud", strip-prefix = "x-" }
+notice-kit = { path = "../fixtures/notice-kit", output = "notice.rs", backend = "maud" }

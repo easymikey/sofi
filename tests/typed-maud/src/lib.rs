@@ -21,6 +21,9 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! assert_eq!(kitgen::maud_html!(kit; ui-button {}).into_string(), "<ui-button></ui-button>");
 //! ```
+#[cfg(all(test, feature = "used-bundle"))]
+mod mixed_fragment;
+
 /// Full Shoelace fixture.
 #[allow(clippy::useless_conversion, reason = "generated numeric conversion trait")]
 pub mod library {

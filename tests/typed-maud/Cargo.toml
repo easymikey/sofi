@@ -9,7 +9,15 @@ authors.workspace = true
 description = "External consumer of optional typed Maud bindings"
 publish = false
 
+# The bundle generator references axum in OUT_DIR.
+[package.metadata.cargo-machete]
+ignored = ["axum"]
+
+[features]
+used-bundle = ["kitgen/axum", "dep:axum"]
+
 [dependencies]
+axum = { version = "0.8", default-features = false, optional = true }
 kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro"] }
 maud = "=0.27.0"
 

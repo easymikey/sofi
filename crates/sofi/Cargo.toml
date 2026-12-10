@@ -36,7 +36,7 @@ leptos = ["pretty"]
 dioxus = ["pretty"]
 pretty = ["dep:prettyplease", "dep:syn"]
 packages = ["dep:tempfile", "dep:toml_edit"]
-tooling = ["dep:strsim"]
+tooling = ["dep:strsim", "dep:syn", "proc-macro2/span-locations"]
 
 [dependencies]
 css-tokenize.workspace = true
