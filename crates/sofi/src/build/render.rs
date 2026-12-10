@@ -159,23 +159,21 @@ fn content_type(name: &str) -> &'static str {
 mod tests {
     use super::{Backend, Head, OutputMode, helpers};
 
-    #[test]
-    fn helper_syntax_and_router_presence_follow_the_selected_mode() -> syn::Result<()> {
-        for backend in
-            [Backend::Maud, Backend::Askama, Backend::Dioxus, Backend::Leptos, Backend::Html]
-        {
-            for mode in [OutputMode::Plain, OutputMode::Axum] {
-                let file = syn::parse2::<syn::File>(helpers(
-                    Head { mode, backend, prefix: "/vendor", styles: &[] },
-                    &[("theme.css", "\"hash\"".into())],
-                    "bundle.js",
-                ))?;
-                let source = prettyplease::unparse(&file);
-                let axum = matches!(mode, OutputMode::Axum);
-                assert_eq!(source.contains("fn assets_router"), axum);
-                assert_eq!(source.contains("/__sofi_reload"), axum);
-            }
-        }
-        Ok(())
+    #[rstest::rstest]
+    fn helper_syntax_and_router_presence_follow_the_selected_mode(
+        #[values(Backend::Maud, Backend::Askama, Backend::Dioxus, Backend::Leptos, Backend::Html)]
+        backend: Backend,
+        #[values(OutputMode::Plain, OutputMode::Axum)] mode: OutputMode,
+    ) {
+        let file = syn::parse2::<syn::File>(helpers(
+            Head { mode, backend, prefix: "/vendor", styles: &[] },
+            &[("theme.css", "\"hash\"".into())],
+            "bundle.js",
+        ))
+        .unwrap();
+        let source = prettyplease::unparse(&file);
+        let axum = matches!(mode, OutputMode::Axum);
+        assert_eq!(source.contains("fn assets_router"), axum);
+        assert_eq!(source.contains("/__sofi_reload"), axum);
     }
 }
