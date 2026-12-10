@@ -42,6 +42,13 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi").canonicalize().unwrap();
         let override_source = format!("patch.crates-io.sofi.path={:?}", checkout.to_str().unwrap());
         let project = parent.path().join("starter-demo");
+        // Compile the README's typed snippet against the kit it actually demonstrates.
+        let readme = include_str!("../../../README.md");
+        let mut blocks = readme.split("```rust\n").skip(1);
+        let (example, _) = blocks.next().unwrap().split_once("```").unwrap();
+        assert!(blocks.next().is_none(), "expected one Rust example");
+        fs::create_dir(project.join("tests")).unwrap();
+        fs::write(project.join("tests/readme.rs"), example).unwrap();
         let workspace = checkout.join("../..");
         fs::copy(workspace.join("Cargo.lock"), project.join("Cargo.lock")).unwrap();
         let test = "tests::serves_page_fragment_and_embedded_scripts";
