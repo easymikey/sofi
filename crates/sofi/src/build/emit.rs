@@ -37,7 +37,8 @@ pub(super) fn write(
         .filter_map(|name| project.assets.get(name))
         .map(fs::read_to_string)
         .collect::<io::Result<Vec<_>>>()?;
-    writeln!(code, "{}", crate::codegen::bundle_tokens(&styles)).map_err(io::Error::other)?;
+    let vocabulary = syn::parse2(crate::codegen::bundle_tokens(&styles)).map_err(super::invalid)?;
+    code.push_str(&prettyplease::unparse(&vocabulary));
     let assets_path = out.join(asset_dir);
     let dir = assets_path.to_str().ok_or_else(|| super::invalid("OUT_DIR must be UTF-8"))?;
     helpers(&mut code, project, (&filename, dir)).map_err(io::Error::other)?;
