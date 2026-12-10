@@ -56,3 +56,7 @@ Every entry needs exactly one of `path` or `version`. Paths resolve relative to 
 - **`Cargo.toml` metadata**: You can place `[dependencies]` and `[pins]` under `[package.metadata.sofi.dependencies]` and `[package.metadata.sofi.pins]` instead of `sofi.toml`; having both files configured is an error.
 - **Entries without `output`**: Table entries without `output` (such as `sofi init --build-rs` libraries) and bare-range script packages (`"htmx.org" = "^2.0.0"`) are pinned and vendored, and skipped by `sofi gen`. Setting `backend`, `layout`, `types`, `only`, `except`, `strip-prefix`, or `rename` without `output` is an error.
 - **`[pins]`**: Managed by `sofi add`, `sofi update`, `sofi remove`, and `sofi prune`. Stores exact `version` and `integrity` (`sha256-`, `sha384-`, or `sha512-`) for every resolved package.
+
+## Build script
+
+`[build] module` names the generated Rust file (default `ui.rs`); `[build] backend` selects the shared head helper and the backend of CEM libraries without `output`. These settings also work under `[package.metadata.sofi.build]`. See [Cargo bundling](../guides/cargo-bundle.md) for asset paths, configuration and deployment.

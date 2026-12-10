@@ -3,6 +3,10 @@
 //! `for_html` is always built; `for_maud`, `for_leptos` and `for_dioxus` are
 //! behind the feature of their backend.
 
+/// A Cargo-bundled, multi-library consumer.
+#[cfg(feature = "bundle-assets")]
+pub mod bundle_assets;
+
 /// Includes the generated file of each name in `files` and the generated module
 /// directory of each name in `modules`, as a module of that name.
 macro_rules! generated {

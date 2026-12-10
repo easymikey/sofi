@@ -17,7 +17,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-mod bundle;
+use sofi::build::bundle;
 mod error;
 mod generate;
 mod render;

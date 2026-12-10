@@ -221,7 +221,8 @@ impl<B: Backend + Default> Elements<B> {
     }
 
     /// Overrides the generated import map so every component specifier maps to
-    /// `url` (used by `sofi vendor --bundle` and `sofi sync --bundle`).
+    /// `url`. For Maud it also generates `bundle_head_markup()` to load this
+    /// single module directly. `sofi sync --bundle` supplies the published URL.
     #[cfg(feature = "tooling")]
     pub fn bundle_url(self, url: Option<String>) -> Self {
         Self { bundle_url: url.or(self.bundle_url), ..self }
@@ -308,11 +309,21 @@ impl<B: Backend + Default> Elements<B> {
         let allow_empty = self.allow_empty || self.used.is_some();
         #[cfg(not(feature = "tooling"))]
         let allow_empty = false;
-        finish_generated_source(self.generate_allow_empty()?, &self.manifest, allow_empty)
+        let scripts = match self.loader {
+            Loader::ImportMap => self.backend.scripts(),
+            Loader::Bundle => Scripts::Omitted,
+        };
+        finish_generated_source(self.generate_allow_empty(scripts)?, &self.manifest, allow_empty)
+    }
+
+    /// Includes the manifest's script dependencies even for a client-only or prebundled backend.
+    #[cfg(feature = "build")]
+    pub(crate) fn bundle_source(&self) -> Result<GeneratedSource, Errors> {
+        self.generate_allow_empty(Scripts::Included)?.nonempty(&self.manifest)
     }
 
     /// As [`generate_source`](Self::generate_source), without the check that an element is kept.
-    fn generate_allow_empty(&self) -> Result<GeneratedSource, Errors> {
+    fn generate_allow_empty(&self, scripts: Scripts) -> Result<GeneratedSource, Errors> {
         let packages = Packages {
             #[cfg(feature = "packages")]
             cache: self.cache.as_ref(),
@@ -328,6 +339,7 @@ impl<B: Backend + Default> Elements<B> {
         .map_err(Errors::from)?;
         let source = self.manifest.display().to_string();
         let generation = Generation {
+            scripts,
             source: &source,
             backend: &self.backend,
             loader: self.loader,
@@ -682,6 +694,7 @@ fn finish_generated_source(
 /// The settings of one generation besides its inputs: the manifest path as
 /// given (`source`), the backend, the tag filter and the rename.
 struct Generation<'a> {
+    scripts: Scripts,
     source: &'a str,
     backend: &'a dyn Erased,
     loader: Loader,
@@ -703,6 +716,7 @@ fn generate_core(
     generation: &Generation<'_>,
 ) -> Result<GeneratedSource, Errors> {
     let Generation {
+        scripts,
         source,
         backend,
         loader,
@@ -730,10 +744,6 @@ fn generate_core(
     if manifest_elements.is_empty() {
         return Err(Error::NoElements { manifest: PathBuf::from(source) }.into());
     }
-    let scripts = match loader {
-        Loader::ImportMap => backend.scripts(),
-        Loader::Bundle => Scripts::Omitted,
-    };
     let (elements, dependencies, selection_diagnostics) = select_elements(
         manifest_elements,
         (&selection, &rules),
@@ -765,6 +775,7 @@ fn generate_core(
     let module_options = codegen::ModuleOptions {
         source,
         imports: imports.as_deref(),
+        bundle_url,
         import_map: resolved_map.as_ref(),
         strip_prefix,
         meta,

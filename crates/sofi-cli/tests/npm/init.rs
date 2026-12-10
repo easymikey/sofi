@@ -33,7 +33,6 @@ fn ui_kit() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
 
     use super::*;
 
@@ -87,27 +86,29 @@ mod tests {
         assert!(!project.path().join("sofi.toml").exists());
     }
 
-    #[rstest]
-    #[case::refuses_a_build_script_for_a_registry_package(
-        &[KIT, "--build-rs"],
-        vec![format!("  × build.rs can only generate from a library folder\n  help: run sofi init {KIT}\n")]
-    )]
-    fn init_that_fails_says_why_and_writes_nothing(
-        #[case] args: &[&str],
-        #[case] expected: Vec<String>,
-    ) {
+    #[test]
+    fn registry_build_scaffold_merges_cargo_metadata_and_existing_build_dependency() {
         let registry = MiniRegistry::start(None).unwrap();
         let project = project(&format!("registry={}\n", registry.url)).unwrap();
-
-        let output = sofi(project.path(), "init", args).unwrap();
-
-        let stderr = stderr(&output);
-        let missing =
-            expected.iter().filter(|part| !stderr.contains(part.as_str())).collect::<Vec<_>>();
-        assert_eq!(output.status.code(), Some(2));
-        assert_eq!(missing, Vec::<&String>::new(), "{stderr}");
+        let path = project.path().join("Cargo.toml");
+        std::fs::write(&path, "[package]\nname='app'\n[package.metadata.sofi.dependencies]\n[build-dependencies.sofi]\npath='../sofi' # keep\nfeatures=['maud']\n").unwrap();
+        let output = sofi(project.path(), "init", &[KIT, "--build-rs"]).unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let text = std::fs::read_to_string(path).unwrap();
+        let manifest: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(manifest["build-dependencies"]["sofi"]["path"].as_str(), Some("../sofi"));
+        assert_eq!(
+            manifest["build-dependencies"]["sofi"]["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(toml_edit::Value::as_str)
+                .collect::<Vec<_>>(),
+            ["maud", "build"]
+        );
+        assert!(text.contains(KIT));
+        assert!(text.contains("# keep"));
         assert!(!project.path().join("sofi.toml").exists());
-        assert!(!project.path().join("build.rs").exists());
     }
 
     #[cfg(unix)]
@@ -138,6 +139,8 @@ mod tests {
         let registry = MiniRegistry::start(None).unwrap();
         let project = project(&format!("registry={}\n", registry.url)).unwrap();
         std::fs::write(project.path().join("sofi.toml"), "# mine\n[dependencies]\n").unwrap();
+        let cargo = project.path().join("Cargo.toml");
+        std::fs::write(&cargo, "[package]\nname='app' # preserve me\n").unwrap();
         let library = ui_kit().display().to_string();
 
         // when init adds the folder for use from build.rs
@@ -152,15 +155,23 @@ mod tests {
         assert!(config.contains("@sofi-fixtures/ui-kit"), "{config}");
         assert_eq!(
             std::fs::read_to_string(project.path().join("build.rs")).unwrap(),
-            format!(
-                "fn main() -> Result<(), sofi::Errors> {{\n    sofi::maud::build({:?})\n}}\n",
-                format!("{library}/dist/custom-elements.json")
-            )
+            "fn main() -> std::io::Result<()> {\n    sofi::build::sync_used_bundle()\n}\n"
+        );
+        let manifest = std::fs::read_to_string(cargo).unwrap();
+        assert!(manifest.contains("# preserve me"));
+        let parsed: toml_edit::DocumentMut = manifest.parse().unwrap();
+        assert_eq!(
+            parsed["build-dependencies"]["sofi"]["features"]
+                .as_array()
+                .unwrap()
+                .get(0)
+                .and_then(toml_edit::Value::as_str),
+            Some("build")
         );
         let transcript = format!("{}{}", stdout(&output), stderr(&output));
         assert_eq!(transcript.matches("wrote build.rs").count(), 1, "{transcript}");
         assert!(
-            stdout(&output).contains(r#"include!(concat!(env!("OUT_DIR"), "/elements.rs"));"#),
+            stdout(&output).contains(r#"include!(concat!(env!("OUT_DIR"), "/ui.rs"));"#),
             "{}",
             stdout(&output)
         );
@@ -203,6 +214,6 @@ mod tests {
             std::fs::read_to_string(project.path().join("build.rs")).unwrap(),
             "fn main() {}\n"
         );
-        assert!(stdout(&output).contains("sofi::html::build("), "{}", stdout(&output));
+        assert!(stdout(&output).contains("sofi::build::sync_used_bundle("), "{}", stdout(&output));
     }
 }

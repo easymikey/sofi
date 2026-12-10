@@ -6,7 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::{PackageId, PackageName};
 use oxc_allocator::Allocator;
+use oxc_ast::AstKind;
 use oxc_ast::ast::{
     BindingPattern, Declaration, ExportDefaultDeclarationKind, ModuleDeclaration, ModuleExportName,
     Statement,
@@ -15,9 +17,9 @@ use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_minifier::{Minifier, MinifierOptions};
 use oxc_parser::Parser;
 use oxc_resolver::{EnforceExtension, ResolveOptions, Resolver};
+use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan as _, SourceType, Span};
 use sha2::{Digest as _, Sha256};
-use sofi::{PackageId, PackageName};
 use sofi_core::{
     exports::{BROWSER, browser_entry, export_target},
     file,
@@ -25,7 +27,7 @@ use sofi_core::{
 
 /// A resolved ESM package directory (canonicalized when available on disk).
 #[derive(Debug, Clone)]
-pub(crate) struct PackageDir {
+struct PackageDir {
     pub(crate) root: PathBuf,
     pub(crate) canonical: PathBuf,
     pub(crate) package_json: serde_json::Value,
@@ -33,17 +35,23 @@ pub(crate) struct PackageDir {
 
 /// Maps package names (`@scope/pkg` or `pkg`) to their package directories on disk.
 #[derive(Debug, Clone)]
-pub(crate) struct PackageRegistry {
+pub struct PackageRegistry {
     by_name: BTreeMap<PackageName, PackageDir>,
+    locked_entries: Option<BTreeMap<String, PathBuf>>,
 }
 
 impl PackageRegistry {
     /// Builds a package registry from cached packages and local path library roots.
-    pub(crate) fn new(
-        cached: &[(PackageId, PathBuf)],
-        libraries: &[PathBuf],
-    ) -> Result<Self, String> {
+    ///
+    /// # Errors
+    /// Returns an error for an invalid local package name.
+    pub fn new(cached: &[(PackageId, PathBuf)], libraries: &[PathBuf]) -> Result<Self, String> {
         build_registry(cached, libraries)
+    }
+
+    pub(super) fn locked(mut self, files: BTreeMap<String, PathBuf>) -> Self {
+        self.locked_entries = Some(files);
+        self
     }
 
     /// Resolves a bare module specifier (e.g. `@shoelace-style/shoelace/dist/components/button/button.js`
@@ -83,7 +91,10 @@ fn build_registry(
         .iter()
         .filter_map(|root| read_library_entry(root).transpose())
         .collect::<Result<Vec<_>, String>>()?;
-    Ok(PackageRegistry { by_name: cached_entries.chain(lib_entries).collect() })
+    Ok(PackageRegistry {
+        by_name: cached_entries.chain(lib_entries).collect(),
+        locked_entries: None,
+    })
 }
 
 fn read_library_entry(root: &Path) -> Result<Option<(PackageName, PackageDir)>, String> {
@@ -182,7 +193,7 @@ fn package_relative_in(
 pub(crate) fn browser_resolver() -> Resolver {
     Resolver::new(ResolveOptions {
         condition_names: vec!["browser".to_owned(), "import".to_owned(), "default".to_owned()],
-        extensions: vec![".mjs".to_owned(), ".js".to_owned(), ".json".to_owned()],
+        extensions: vec![".js".to_owned(), ".mjs".to_owned(), ".json".to_owned()],
         main_fields: vec!["browser".to_owned(), "module".to_owned(), "main".to_owned()],
         exports_fields: vec![vec!["exports".to_owned()]],
         imports_fields: vec![vec!["imports".to_owned()]],
@@ -195,7 +206,10 @@ pub(crate) fn browser_resolver() -> Resolver {
 
 /// Traces all files reachable from `entry_specifiers` across `registry`, returning
 /// `(package_root -> BTreeSet<relative_file_path>)` for `--used` vendoring.
-pub(crate) fn reachable_package_files(
+///
+/// # Errors
+/// Returns an error if tracing an import fails.
+pub fn reachable_package_files(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
 ) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, String> {
@@ -217,16 +231,19 @@ fn insert_package_file(
 
 /// Result of bundling and minifying the reachable ESM graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BundledJs {
+pub struct BundledJs {
     /// First 12 lowercase hex characters of the SHA-256 digest of `code`.
-    pub(crate) hash: String,
+    pub hash: String,
     /// Minified ES module JavaScript bytes.
-    pub(crate) code: String,
+    pub code: String,
 }
 
 /// Bundles `entry_specifiers` and all reachable static/literal-dynamic ESM dependencies
 /// into one self-contained minified ES module.
-pub(crate) fn bundle_esm(
+///
+/// # Errors
+/// Returns an error if resolving, reading, parsing or linking fails.
+pub fn bundle_esm(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
 ) -> Result<BundledJs, String> {
@@ -263,6 +280,7 @@ fn minify_esm(source: &str) -> Result<String, String> {
 struct ParsedModule {
     path: PathBuf,
     source: String,
+    commonjs: CommonJs,
     deps: BTreeMap<String, usize>,
 }
 
@@ -311,10 +329,22 @@ struct Tracer<'a> {
 }
 
 fn visit_entry_spec(tracer: &mut Tracer<'_>, spec: &str) -> Result<Option<usize>, String> {
+    if let Some(path) = tracer.registry.locked_entries.as_ref().and_then(|files| files.get(spec)) {
+        return visit_module_path(tracer, path).map(Some);
+    }
     let Some(path) = tracer.registry.resolve_bare(tracer.resolver, spec)? else {
-        return Ok(None);
+        return missing_entry(tracer.registry, spec);
     };
     visit_module_path(tracer, &path).map(Some)
+}
+
+fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>, String> {
+    if registry.locked_entries.is_some() {
+        return Err(format!(
+            "component module `{spec}` does not resolve in the locked package set"
+        ));
+    }
+    Ok(None)
 }
 
 fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, String> {
@@ -331,22 +361,61 @@ fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, Stri
     tracer.modules.push(ParsedModule {
         path: canonical.clone(),
         source: source.clone(),
+        commonjs: CommonJs::default(),
         deps: BTreeMap::new(),
     });
-    let deps = trace_module_dependencies(tracer, &canonical, &source)?;
+    let (deps, commonjs) = trace_module_dependencies(tracer, &canonical, &source)?;
     if let Some(module) = tracer.modules.get_mut(id) {
         module.deps = deps;
+        module.commonjs = commonjs;
     }
     Ok(id)
+}
+
+#[derive(Default)]
+struct CommonJs {
+    wrapper: bool,
+    requires: Vec<(Span, String)>,
+}
+
+fn analyze_commonjs<'a>(
+    program: &'a oxc_ast::ast::Program<'a>,
+    esm: bool,
+    file: &Path,
+) -> CommonJs {
+    let semantic = SemanticBuilder::new().with_build_nodes(true).build(program).semantic;
+    let scoping = semantic.scoping();
+    let globals = scoping.root_unresolved_references();
+    let requires = globals
+        .get("require")
+        .into_iter()
+        .flatten()
+        .filter_map(|id| {
+            static_require(semantic.nodes().parent_kind(scoping.get_reference(*id).node_id()))
+        })
+        .collect();
+    let wrapper = file.extension().is_some_and(|ext| ext == "cjs")
+        || (!esm
+            && ["module", "exports", "require"].iter().any(|name| globals.contains_key(*name)));
+    CommonJs { wrapper, requires }
+}
+
+fn static_require(parent: AstKind<'_>) -> Option<(Span, String)> {
+    // With a single literal argument the unresolved reference can only be the callee.
+    let AstKind::CallExpression(call) = parent else { return None };
+    let [oxc_ast::ast::Argument::StringLiteral(spec)] = call.arguments.as_slice() else {
+        return None;
+    };
+    Some((call.span, spec.value.to_string()))
 }
 
 fn trace_module_dependencies(
     tracer: &mut Tracer<'_>,
     file: &Path,
     source: &str,
-) -> Result<BTreeMap<String, usize>, String> {
+) -> Result<(BTreeMap<String, usize>, CommonJs), String> {
     if file.extension().and_then(|e| e.to_str()) == Some("json") {
-        return Ok(BTreeMap::new());
+        return Ok((BTreeMap::new(), CommonJs::default()));
     }
     let allocator = Allocator::default();
     let ret = Parser::new(&allocator, source, SourceType::mjs()).parse();
@@ -361,8 +430,13 @@ fn trace_module_dependencies(
         .dynamic_imports
         .iter()
         .filter_map(|dyn_import| extract_string_literal(source, dyn_import.module_request));
-    let specifiers: BTreeSet<String> = static_specs.chain(dynamic_specs).collect();
-    specifiers
+    let commonjs =
+        analyze_commonjs(allocator.alloc(ret.program), ret.module_record.has_module_syntax, file);
+    let specifiers: BTreeSet<String> = static_specs
+        .chain(dynamic_specs)
+        .chain(commonjs.requires.iter().map(|(_, spec)| spec.clone()))
+        .collect();
+    let deps = specifiers
         .into_iter()
         .filter_map(|spec| {
             tracer
@@ -375,7 +449,8 @@ fn trace_module_dependencies(
             let (spec, target) = res?;
             Ok((spec, visit_module_path(tracer, &target)?))
         })
-        .collect()
+        .collect::<Result<_, String>>()?;
+    Ok((deps, commonjs))
 }
 
 fn assemble_bundle(graph: &ModuleGraph) -> Result<String, String> {
@@ -399,7 +474,7 @@ fn assemble_bundle(graph: &ModuleGraph) -> Result<String, String> {
          const __m = [\n",
     );
     for module in &graph.modules {
-        let rewritten = rewrite_module(module)?;
+        let rewritten = rewrite_module(module, graph)?;
         let () = writeln!(out, "function(__ex) {{\n{rewritten}\n}},").unwrap_or(());
     }
     out.push_str("];\n");
@@ -415,7 +490,7 @@ struct ModuleRewrite {
     edits: Vec<(usize, usize, String)>,
 }
 
-fn rewrite_module(module: &ParsedModule) -> Result<String, String> {
+fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, String> {
     if module.path.extension().and_then(|e| e.to_str()) == Some("json") {
         return Ok(format!("__ex.default = {};", module.source));
     }
@@ -441,7 +516,34 @@ fn rewrite_module(module: &ParsedModule) -> Result<String, String> {
     for dyn_import in &ret.module_record.dynamic_imports {
         visit_dynamic_import(&mut ctx, dyn_import.span, dyn_import.module_request);
     }
-    Ok(apply_edits(&module.source, ctx.rewrite))
+    for (span, spec) in &module.commonjs.requires {
+        rewrite_require(&mut ctx, graph, *span, spec)?;
+    }
+    let body = apply_edits(&module.source, ctx.rewrite);
+    if module.commonjs.wrapper {
+        // Install the getter before evaluation: a cyclic require sees the current module.exports.
+        Ok(format!(
+            "const __module = {{exports: {{}}}}; Object.defineProperty(__ex, 'default', {{enumerable:true,get:()=>__module.exports}}); (function(module,exports){{\n{body}\n}}).call(__module.exports,__module,__module.exports); __star(__ex,__module.exports ?? {{}});"
+        ))
+    } else {
+        Ok(body)
+    }
+}
+
+fn rewrite_require(
+    ctx: &mut RewriteCtx<'_>,
+    graph: &ModuleGraph,
+    span: Span,
+    spec: &str,
+) -> Result<(), String> {
+    let &id = ctx.deps.get(spec).ok_or_else(|| unresolved_spec_error(ctx.path, spec))?;
+    let raw = graph.modules.get(id).is_some_and(|target| {
+        target.commonjs.wrapper || target.path.extension().is_some_and(|ext| ext == "json")
+    });
+    let expr = if raw { format!("(0,__e({id}).default)") } else { format!("__e({id})") };
+    let (start, end) = span_range(ctx.source, span);
+    ctx.rewrite.edits.push((start, end, expr));
+    Ok(())
 }
 
 struct RewriteCtx<'a> {
@@ -897,7 +999,9 @@ fn is_external_url(specifier: &str) -> bool {
         || specifier.starts_with("data:")
 }
 
-pub(crate) fn canonical_or(path: &Path) -> PathBuf {
+/// Returns the canonical path if present, or the supplied path otherwise.
+#[must_use]
+pub fn canonical_or(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 

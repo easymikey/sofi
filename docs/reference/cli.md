@@ -53,11 +53,9 @@ Put a library in the config file, and optionally write a build script
 
 Runs `sofi add` with the flags and defaults of init; it asks nothing, with a terminal or without one. The argument is a package from a registry or a library folder (a folder is checked like `sofi add` checks it). The backend is --backend, else html.
 
-The library is used through a committed file unless --build-rs says build.rs regenerates the code (only for a library folder: a registry package with --build-rs is an error that says to run `sofi init <name>`). A committed file goes to --output, else the default of `sofi add`. --output and --build-rs exclude each other.
+Use --build-rs in a Cargo project to generate bindings and bundle used components under OUT_DIR on cargo build. Works with a library folder or a pinned registry package. Writes a missing build.rs (prints the snippet for an existing script) and enables sofi's build feature in [build-dependencies]. Include ui.rs, place bundle_head_markup() once in the page head and serve the assets. Builds use the local cache; use sofi fetch on a new machine. --output and --build-rs exclude each other.
 
-Registries come from the Sofi config or .npmrc. --registry adds a scope route to .npmrc; when a registry requires a missing token, Sofi prints the .npmrc line to add. With --build-rs it writes build.rs when the project has none, else it prints the lines to add; both print the [build-dependencies] line for Cargo.toml and the `include!(concat!(env!("OUT_DIR"), "/elements.rs"))` line.
-
-Last it prints what `sofi add` printed, then the next steps: `sofi gen` to run for a committed file, a hint to add `import_map()` (maud: `import_map_markup()`) to the page head, and `sofi vendor <dir>` to run. init does not run `sofi gen` itself, so gen keeps its own flags and errors. An existing sofi.toml is added to.
+Without --build-rs, run sofi gen and sofi vendor or sofi sync for committed outputs. An existing sofi.toml is added to.
 
 ```text
 Usage: sofi init [OPTIONS] <SPEC>

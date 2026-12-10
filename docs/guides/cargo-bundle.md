@@ -1,0 +1,59 @@
+# Bundle used components with Cargo
+
+`sofi init --build-rs` is a one-time project setup. `sofi add` / `update` select packages; `sofi fetch` populates a new machine's integrity-addressed cache. None of those commands run inside a Cargo build. Commit the Sofi configuration (including `[pins]`) and `Cargo.lock`.
+
+```sh
+sofi init @acme/ui --backend maud --build-rs
+```
+
+This adds `sofi` with the `build` feature to `[build-dependencies]` in the app's Cargo.toml. Enable the **`axum` feature on that build-dependency** instead if you want the embedded router. It emits code against the application's own Axum 0.8 dependency; it does not link a web framework or an HTTP client into your build script. Add Maud (with its Axum integration if returning markup from handlers) to normal dependencies.
+
+```rust
+// build.rs (if it already exists, merge the call rather than replacing it)
+fn main() -> std::io::Result<()> {
+    sofi::build::sync_used_bundle()
+}
+```
+
+```rust
+mod ui {
+    include!(concat!(env!("OUT_DIR"), "/ui.rs"));
+}
+
+fn page() -> maud::Markup {
+    maud::html! { head { (ui::bundle_head_markup()) } body { /* your page */ } }
+}
+
+fn app() -> axum::Router {
+    axum::Router::new()
+        .route("/", axum::routing::get(async || page()))
+        .merge(ui::assets_router())
+}
+```
+
+Now add a builder to any `.rs` file under `src/`, including handlers returning only an htmx fragment. Run `cargo run`: Sofi selects matching builders, `Tag` variants and literal tags, including manifest dependencies, and links their browser modules. Templates in an existing `templates/` directory are scanned too. Dynamically assembled tag or Rust names are not static mentions: use a literal or a typed builder. The CLI and Node are not required on `PATH`.
+
+## Configuration and outputs
+
+Use `[package.metadata.sofi]` in Cargo.toml **or** `sofi.toml` beside it (not both, as with the CLI). Example standalone config for a local library:
+
+```toml
+[build]
+module = "ui.rs"   # optional filename in OUT_DIR
+backend = "maud"   # default for libraries without an output; also selects the shared head helper
+
+[vendor]
+dir = "static/vendor"  # for the CLI only; Cargo never writes here
+url-prefix = "/vendor" # default mount path, also used in head URLs
+
+[dependencies]
+"@acme/ui" = { path = "../ui", assets = ["dist/tokens.css"] }
+```
+
+- All configured CEM libraries get their typed bindings, even those not used yet. One library's builders are available directly in `ui`; for multiple libraries use `ui::lib_acme_ui::Button` etc. (scope and name lowercased, punctuation replaced by underscores). This avoids collisions between independently generated `Tag` enums. If libraries specify different backends, choose `[build].backend` explicitly for the shared helper.
+- Existing per-library `output` entries still configure backend, `types`, `tokens`, `only`, `except`, rename and prefix rules. The committed output path and `[vendor].dir` are **not** Cargo destinations. Use the `file` layout for the include module. The JS selection, not Rust codegen, is pruned. Existing `sofi sync` and direct manifest generation still work.
+- The head contains configured CSS links followed by one module script. Maud gets `Markup`, Askama gets a safe display value, and plain HTML (the `ElementBuf` backend) gets ready-to-insert HTML text. Put it in the document once; don't add import maps, `script_tags` or a second load in fragments.
+- Package `assets` are copied under their package-relative URLs, including directory contents. List CSS and its relative resources together. Project `tokens` CSS is embedded too. Explicit extra JS assets such as htmx are served but not automatically executed: include your htmx script as usual. Use static URL-safe filenames and a site-relative mount path.
+- `BUNDLE_FILENAME`, `BUNDLE_BYTES`, and `ASSETS` (URL, MIME type and bytes) work without Axum. Or mount `ServeDir::new(ui::ASSETS_DIR)` at the configured prefix and ship the directory. `assets_router()` needs only the binary: it marks the content-hashed JS immutable, not stable stylesheet URLs.
+- A warm build still scans sources and checks inputs. The fingerprint skips code generation and Oxc when selection, configuration, local package contents and assets are unchanged and the expected files exist. A changed input rebundles to `OUT_DIR/sofi-assets`. Generated files aren't Cargo watches. Put local library inputs outside the output tree; symlinks inside input trees are rejected.
+- `cargo build --offline --locked` uses only cached crates and Sofi's local package cache. Seed both beforehand (the Sofi cache defaults to `$XDG_CACHE_HOME/sofi` or `~/.cache/sofi`). Pins name immutable fetched tarballs; use a path dependency for a library you edit. A missing pinned package is an error, never a build-time download.

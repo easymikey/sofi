@@ -1,0 +1,82 @@
+//! The same library entrypoint a build script calls, with isolated project, cache and outputs.
+#[cfg(test)]
+mod tests {
+    use crate::{
+        support::TestResult,
+        sync_and_bundle::{copy_dir_all, find_bundle_file, fixture, setup_cached_lit},
+    };
+    use sofi::{Cache, build::sync_used_bundle_to_out_dir as sync};
+    use std::{fs, path::Path};
+
+    fn write_project(root: &Path) -> TestResult {
+        copy_dir_all(&fixture("sync-kit"), &root.join("kit"))?;
+        fs::create_dir(root.join("src"))?;
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package.metadata.sofi.build]\nmodule='bindings.rs'\n[package.metadata.sofi.dependencies]\n'@acme/kit'={path='kit', output='src/ui.rs', backend='maud', strip-prefix='x-', assets=['dist/theme.css']}\n",
+        )?;
+        fs::write(root.join("src/fragment.rs"), "fn fragment() { Button::new(); }")?;
+        Ok(())
+    }
+
+    fn repair(root: &Path, out: &Path, path: &Path) {
+        let original = fs::read(path).unwrap();
+        fs::remove_file(path).unwrap();
+        drop(sync(root, out, None).unwrap());
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+    #[test]
+    fn warm_build_invalidates_mutable_inputs_and_repairs_each_missing_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let out = root.join("out");
+        let assets = out.join("sofi-assets");
+        let watches = sync(root, &out, None).unwrap();
+        assert!(watches.contains(&fs::canonicalize(root.join("src")).unwrap()));
+        assert!(watches.iter().all(|p| !p.starts_with(&out)));
+        let js = find_bundle_file(&assets).unwrap();
+        let bytes = fs::read_to_string(&js).unwrap();
+        assert!(bytes.contains("x-spinner"));
+        assert!(bytes.contains("x-button"));
+        assert!(!bytes.contains("x-card"));
+        let css = assets.join("@acme/kit@1.0.0/dist/theme.css");
+        repair(root, &out, &css);
+        repair(root, &out, &out.join("bindings.rs"));
+        repair(root, &out, &js);
+        fs::write(root.join("kit/dist/theme.css"), ":root { --updated: 1 }").unwrap();
+        fs::write(root.join("kit/dist/shared.js"), "console.log('changed-dependency');").unwrap();
+        drop(sync(root, &out, None).unwrap());
+        assert_eq!(fs::read_to_string(css).unwrap(), ":root { --updated: 1 }");
+        let changed = find_bundle_file(&assets).unwrap();
+        assert_ne!(changed, js);
+        assert!(!js.exists());
+        assert!(fs::read_to_string(changed).unwrap().contains("changed-dependency"));
+        fs::remove_file(root.join("src/fragment.rs")).unwrap();
+        drop(sync(root, &out, None).unwrap());
+        assert_eq!(fs::read(find_bundle_file(&assets).unwrap()).unwrap(), b"");
+    }
+
+    #[test]
+    fn a_warm_fingerprint_does_not_hide_a_missing_pinned_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let integrity = setup_cached_lit(root).unwrap();
+        let path = root.join("Cargo.toml");
+        let config = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            format!(
+                "{config}\nlit='^3'\n[package.metadata.sofi.pins]\nlit={{version='3.3.1', integrity={integrity:?}}}\n"
+            ),
+        ).unwrap();
+        let cache = Cache::new(root.join("cache"));
+        let _watches = sync(root, &root.join("out"), Some(&cache)).unwrap();
+        fs::remove_dir_all(cache.package(&integrity.parse().unwrap()).path()).unwrap();
+        assert_eq!(
+            sync(root, &root.join("out"), Some(&cache)).unwrap_err().to_string(),
+            "Package lit@3.3.1 not in cache; run 'sofi fetch'"
+        );
+    }
+}

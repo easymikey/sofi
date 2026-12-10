@@ -20,7 +20,7 @@ mod global_attributes;
 mod idents;
 mod json;
 mod pretty;
-mod scripts;
+pub(crate) mod scripts;
 
 use content::{
     ElementContent, SlotTypes, element_content, html_enum, html_name, slot_items, slot_types,
@@ -204,6 +204,8 @@ pub(crate) struct ModuleOptions<'a> {
     pub(crate) source: &'a str,
     /// The import map JSON text the scripts load.
     pub(crate) imports: Option<&'a str>,
+    /// The public entry of a self-contained bundle produced by sync.
+    pub(crate) bundle_url: Option<&'a str>,
     /// The resolved import map entries used for `modulepreload` hints.
     pub(crate) import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
     /// The literal manifest tag prefix to omit from Rust element names.
@@ -245,8 +247,9 @@ pub(crate) fn generate_module(
     backend: &dyn Erased,
     options: ModuleOptions<'_>,
 ) -> Result<(ModuleSource, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
-    let ModuleOptions { source, imports, import_map, strip_prefix, meta, serde, tokens_css } =
-        options;
+    let ModuleOptions {
+        source, imports, import_map, strip_prefix, meta, serde, tokens_css, ..
+    } = options;
     let effective_meta = meta || backend.setters() == Setters::Omitted;
     let json = &mut Json::new(backend.interop(), serde);
     let property = (effective_meta && elements.iter().any(|el| !el.properties.is_empty()))
@@ -287,12 +290,11 @@ pub(crate) fn generate_module(
     let fields = element::field_codes(elements, &element_fields);
     let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &element_fields);
     let handles = client_ref::handles(&codes, json);
+    let module_settings = (tag.as_ref(), html_ident.as_ref(), options.bundle_url);
     #[cfg(feature = "pretty")]
-    let (renders, module, components) =
-        backend_items(&codes, (tag.as_ref(), html_ident.as_ref()), backend, json);
+    let (renders, module, components) = backend_items(&codes, module_settings, backend, json);
     #[cfg(not(feature = "pretty"))]
-    let (renders, module) =
-        backend_items(&codes, (tag.as_ref(), html_ident.as_ref()), backend, json);
+    let (renders, module) = backend_items(&codes, module_settings, backend, json);
     let html = html_ident
         .as_ref()
         .map(|name| html_enum(name, &json.taken.fresh("Renders"), &structs, backend.setters()));
@@ -569,7 +571,7 @@ fn generate_elements(
 #[cfg(feature = "pretty")]
 fn backend_items(
     codes: &[ElementCode<'_>],
-    (tag, html): (Option<&Ident>, Option<&Ident>),
+    (tag, html, bundle_url): (Option<&Ident>, Option<&Ident>, Option<&str>),
     backend: &dyn Erased,
     json: &mut Json,
 ) -> (Vec<TokenStream>, TokenStream, Option<ComponentModulePlan>) {
@@ -579,6 +581,7 @@ fn backend_items(
         codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
     let mut module = backend.module_items(&ModuleCode {
         elements: codes,
+        bundle_url,
         tag,
         html,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -597,13 +600,13 @@ fn backend_items(
 #[cfg(not(feature = "pretty"))]
 fn backend_items(
     codes: &[ElementCode<'_>],
-    (tag, html): (Option<&Ident>, Option<&Ident>),
+    (tag, html, bundle_url): (Option<&Ident>, Option<&Ident>, Option<&str>),
     backend: &dyn Erased,
     json: &mut Json,
 ) -> (Vec<TokenStream>, TokenStream) {
     let renders: Vec<TokenStream> =
         codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
-    let mut module = backend.module_items(&ModuleCode { elements: codes, tag, html });
+    let mut module = backend.module_items(&ModuleCode { elements: codes, tag, html, bundle_url });
     drop(module.component_module.take());
     let module = json.absorb(module);
     (renders, module)
@@ -740,6 +743,7 @@ mod tests {
             source: "café\r\nlabels\t2026.json",
             imports: None,
             import_map: None,
+            bundle_url: None,
             strip_prefix: None,
             meta: false,
             serde: false,

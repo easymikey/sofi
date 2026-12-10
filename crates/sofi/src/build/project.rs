@@ -1,0 +1,391 @@
+//! Resolves only locked cache directories and explicitly configured local inputs.
+use super::{digest, invalid};
+use crate::{
+    Cache, PackageId, PackageName, Pins,
+    used::{SourceFile, SourceKind, UsedMentions},
+};
+use sha2::{Digest as _, Sha256};
+use sofi_core::{
+    codegen::{Backend, CodegenSettings, Layout},
+    config::{ConfigEntries, Dependency, Source},
+    file::File,
+    package_json::PackageJson,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub(super) struct Library {
+    pub name: PackageName,
+    pub manifest: PathBuf,
+    pub settings: CodegenSettings,
+    pub bundle: Option<String>,
+}
+
+pub(super) struct Project {
+    root: PathBuf,
+    pub watches: BTreeSet<PathBuf>,
+    pub entry_files: BTreeMap<String, PathBuf>,
+    pub cached: Vec<(PackageId, PathBuf)>,
+    pub local: Vec<PathBuf>,
+    pub libs: Vec<Library>,
+    pub styles: Vec<String>,
+    pub assets: BTreeMap<String, PathBuf>,
+    pub pins: Pins,
+    pub prefix: String,
+    pub module: String,
+    pub backend: Backend,
+    pub key: String,
+}
+
+fn file_at(path: PathBuf) -> io::Result<File> {
+    match fs::read(&path) {
+        Ok(bytes) => Ok(File::Found { path, bytes, mode: None }),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(File::Missing { path }),
+        Err(err) => Err(err),
+    }
+}
+
+fn children(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut paths = fs::read_dir(dir)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?
+        .map(|e| Ok(e?.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    paths.sort();
+    Ok(paths)
+}
+
+fn walk(path: &Path, visit: &mut impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
+    if !path.is_dir() {
+        return visit(path);
+    }
+    for child in children(path)?.into_iter().filter(|p| {
+        !matches!(p.file_name().and_then(|n| n.to_str()), Some("target" | "node_modules" | ".git"))
+    }) {
+        reject_link(&child)?;
+        walk(&child, visit)?;
+    }
+    Ok(())
+}
+
+fn reject_link(path: &Path) -> io::Result<()> {
+    if path.is_symlink() {
+        return Err(invalid(format!("symlink in build input: {}", path.display())));
+    }
+    Ok(())
+}
+
+pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result<Project> {
+    let cargo = root.join("Cargo.toml");
+    let standalone = root.join("sofi.toml");
+    let file = sofi_core::config::select_config_file(
+        file_at(standalone.clone())?,
+        file_at(cargo.clone())?,
+    )
+    .map_err(invalid)?;
+    let (path, text) = file.into_text().map_err(invalid)?;
+    let (_, config) = sofi_core::config::read_file(&path, &text).map_err(|problems| {
+        invalid(problems.iter().map(describe_problem).collect::<Vec<_>>().join("\n"))
+    })?;
+    let cached = cached_packages(&config.pins, cache)?;
+    let module = config.build.module.clone().unwrap_or_else(|| "ui.rs".to_owned());
+    if !module
+        .strip_suffix(".rs")
+        .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+    {
+        return Err(invalid("build.module must be a simple .rs filename"));
+    }
+    let prefix = config
+        .vendor
+        .as_ref()
+        .and_then(|v| v.url_prefix.as_ref())
+        .cloned()
+        .unwrap_or_default()
+        .to_string();
+    if !prefix.starts_with('/') || !safe_url(&prefix) {
+        return Err(invalid("vendor.url-prefix must be a static site-relative mount path"));
+    }
+    let backend = config.build.backend.unwrap_or_default();
+    let watches = [cargo, root.join("src")]
+        .into_iter()
+        .chain([standalone, root.join("templates")].into_iter().filter(|p| p.exists()))
+        .chain(cached.iter().map(|(_, p)| p.join("package.json")))
+        .collect();
+    let mut project = Project {
+        root: root.into(),
+        watches,
+        cached,
+        local: Vec::new(),
+        entry_files: BTreeMap::new(),
+        libs: Vec::new(),
+        styles: Vec::new(),
+        assets: BTreeMap::new(),
+        pins: config.pins.clone(),
+        prefix,
+        module,
+        backend,
+        key: String::new(),
+    };
+    for (name, dep) in &config.dependencies {
+        add(&mut project, name, dep, &config)?;
+    }
+    project.backend = head_backend(&project.libs, config.build.backend)?;
+    project.key = fingerprint(&mut project, &text, out)?;
+    Ok(project)
+}
+
+fn add(
+    project: &mut Project,
+    name: &PackageName,
+    dep: &Dependency,
+    config: &ConfigEntries,
+) -> io::Result<()> {
+    let (source, settings) = match dep {
+        Dependency::WithOutput(lib) => (&lib.source, Some(&lib.settings)),
+        Dependency::WithoutOutput(source) => (source, None),
+    };
+    let root = match source {
+        Source::Path(path) => {
+            let root = fs::canonicalize(project.root.join(path))?;
+            project.local.push(root.clone());
+            root
+        }
+        Source::Registry(range) => project
+            .cached
+            .iter()
+            .find(|(id, _)| &id.name == name && range.allows(&id.version))
+            .map(|(_, p)| p.clone())
+            .ok_or_else(|| {
+                invalid(format!("no matching pin for {name}@{range}; run 'sofi update'"))
+            })?,
+    };
+    let package: PackageJson =
+        serde_json::from_slice(&fs::read(root.join("package.json"))?).map_err(invalid)?;
+    if package.name.as_ref() != Some(name) {
+        return Err(invalid(format!("package.json at {} does not name {name}", root.display())));
+    }
+    verify_requirements(name, &package, config)?;
+    let id =
+        package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
+    for asset in config.assets.get(name).into_iter().flatten() {
+        add_assets(project, &root, &id, asset.as_path())?;
+    }
+    let bundle = explicit_entry(project, (&root, &id), name, config)?;
+    if package.custom_elements.is_none() && settings.is_none() {
+        return Ok(());
+    }
+    let manifest = package
+        .custom_elements_target()
+        .ok_or_else(|| invalid(format!("{name} has no valid customElements path")))?
+        .join_under(&root);
+    inside(&root, &manifest)?;
+    let mut settings = settings.cloned().unwrap_or_else(|| CodegenSettings {
+        backend: project.backend,
+        ..CodegenSettings::default()
+    });
+    if settings.layout != Layout::File {
+        return Err(invalid(format!(
+            "{name}: build.rs produces one include module; use layout = 'file'"
+        )));
+    }
+    settings.types = settings.types.map(|p| project.root.join(p));
+    settings.tokens = settings.tokens.iter().map(|p| project.root.join(p)).collect();
+    for token in &settings.tokens {
+        let filename = token
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| invalid("invalid token filename"))?;
+        asset(project, format!("tokens/{name}/{filename}"), token.clone())?;
+    }
+    project.libs.push(Library { name: name.clone(), manifest, settings, bundle });
+    Ok(())
+}
+
+fn verify_requirements(
+    owner: &PackageName,
+    package: &PackageJson,
+    config: &ConfigEntries,
+) -> io::Result<()> {
+    for (name, range) in package.required_dependencies() {
+        let local = matches!(
+            config.dependencies.get(name),
+            Some(
+                Dependency::WithOutput(sofi_core::config::LibraryGeneration {
+                    source: Source::Path(_),
+                    ..
+                }) | Dependency::WithoutOutput(Source::Path(_))
+            )
+        );
+        let range = range.as_ref().map_err(invalid)?;
+        let pinned = config.pins.get(name).is_some_and(|pin| range.allows(&pin.version));
+        (local || pinned).then_some(()).ok_or_else(||invalid(format!("{owner} requires {name}@{range}, but no matching pin is configured; run 'sofi update'")))?;
+    }
+    Ok(())
+}
+
+fn explicit_entry(
+    project: &mut Project,
+    (root, id): (&Path, &str),
+    name: &PackageName,
+    config: &ConfigEntries,
+) -> io::Result<Option<String>> {
+    let Some(rel) = config.bundle_file(name) else {
+        return Ok(None);
+    };
+    add_assets(project, root, id, rel)?;
+    let specifier = name.to_string();
+    drop(project.entry_files.insert(specifier.clone(), root.join(rel)));
+    Ok(Some(specifier))
+}
+
+fn add_assets(project: &mut Project, root: &Path, id: &str, rel: &Path) -> io::Result<()> {
+    let path = root.join(rel);
+    inside(root, &path)?;
+    walk(&path, &mut |p| {
+        let relative = p
+            .strip_prefix(root)
+            .map_err(invalid)?
+            .to_str()
+            .ok_or_else(|| invalid("non-UTF8 asset path"))?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        asset(project, format!("{id}/{relative}"), p.into())
+    })
+}
+
+fn asset(project: &mut Project, dest: String, path: PathBuf) -> io::Result<()> {
+    if !safe_url(&dest) {
+        return Err(invalid(format!("asset requires URL escaping: {dest}")));
+    }
+    if project.assets.get(&dest).is_some_and(|old| *old != path) {
+        return Err(invalid(format!("conflicting asset: {dest}")));
+    }
+    if Path::new(&dest).extension().is_some_and(|ext| ext == "css")
+        && !project.assets.contains_key(&dest)
+    {
+        project.styles.push(dest.clone());
+    }
+    drop(project.assets.insert(dest, path));
+    Ok(())
+}
+
+fn fingerprint(project: &mut Project, config: &str, out: &Path) -> io::Result<String> {
+    // Bump the format when changing emitted code or selection semantics between releases.
+    let mut hash = Sha256::new();
+    hash.update(format!(
+        "sofi-build-v2:{}:{}:{}",
+        env!("CARGO_PKG_VERSION"),
+        cfg!(feature = "axum"),
+        digest(config.as_bytes())
+    ));
+    // Cargo may relink a path build-dependency without changing its published version.
+    let executable = std::env::current_exe()?;
+    let metadata = fs::metadata(&executable)?;
+    let modified = metadata.modified()?.duration_since(std::time::UNIX_EPOCH).map_err(invalid)?;
+    hash.update(modified.as_nanos().to_le_bytes());
+    hash.update(metadata.len().to_le_bytes());
+    hash.update(digest(executable.as_os_str().as_encoded_bytes()));
+    hash.update(digest(out.as_os_str().as_encoded_bytes()));
+    let mutable: BTreeSet<_> = project
+        .local
+        .iter()
+        .chain(project.libs.iter().filter_map(|l| l.settings.types.as_ref()))
+        .chain(project.assets.values())
+        .collect();
+    for path in mutable {
+        let real = checked_input(path, out)?;
+        project.watches.insert(real.clone());
+        walk(&real, &mut |file| hash_file(&mut hash, file))?;
+    }
+    for (_, path) in &project.cached {
+        hash.update(digest(path.as_os_str().as_encoded_bytes()));
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
+    let mut files = Vec::new();
+    for (path, kind) in [
+        (project.root.join("src"), SourceKind::Rust),
+        (project.root.join("templates"), SourceKind::Html),
+    ] {
+        read_sources(&path, kind, &mut files)?;
+    }
+    Ok(UsedMentions::scan(&files))
+}
+
+fn describe_problem(problem: &sofi_core::config::Problem) -> String {
+    std::error::Error::source(problem)
+        .map(|cause| format!("{problem}: {cause}"))
+        .unwrap_or_else(|| problem.to_string())
+}
+
+fn head_backend(libs: &[Library], configured: Option<Backend>) -> io::Result<Backend> {
+    if let Some(b) = configured {
+        return Ok(b);
+    }
+    let backend = libs.first().map(|l| l.settings.backend).unwrap_or_default();
+    if libs.iter().any(|l| l.settings.backend != backend) {
+        return Err(invalid("mixed backends: set build.backend for the shared head helper"));
+    }
+    Ok(backend)
+}
+
+fn checked_input(path: &Path, out: &Path) -> io::Result<PathBuf> {
+    let real = fs::canonicalize(path)?;
+    if real.starts_with(out) || out.starts_with(&real) {
+        return Err(invalid(format!("build input overlaps OUT_DIR: {}", real.display())));
+    }
+    Ok(real)
+}
+
+fn hash_file(hash: &mut Sha256, path: &Path) -> io::Result<()> {
+    hash.update(digest(path.as_os_str().as_encoded_bytes()));
+    hash.update(digest(&fs::read(path)?));
+    Ok(())
+}
+
+fn read_sources(dir: &Path, kind: SourceKind, files: &mut Vec<SourceFile>) -> io::Result<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    walk(dir, &mut |p| read_source(p, kind, files))
+}
+
+fn read_source(path: &Path, kind: SourceKind, files: &mut Vec<SourceFile>) -> io::Result<()> {
+    if kind == SourceKind::Html || path.extension().is_some_and(|ext| ext == "rs") {
+        files.push(SourceFile { kind, text: fs::read_to_string(path)? });
+    }
+    Ok(())
+}
+
+fn safe_url(s: &str) -> bool {
+    s.bytes().all(|c| c.is_ascii_alphanumeric() || b"/-_.@~".contains(&c))
+        && !s.split('/').any(|p| matches!(p, "." | ".."))
+}
+
+fn inside(root: &Path, file: &Path) -> io::Result<()> {
+    if fs::canonicalize(file)?.starts_with(fs::canonicalize(root)?) {
+        Ok(())
+    } else {
+        Err(invalid(format!("{} escapes package root", file.display())))
+    }
+}
+
+fn cached_packages(pins: &Pins, cache: Option<&Cache>) -> io::Result<Vec<(PackageId, PathBuf)>> {
+    pins.iter()
+        .map(|entry| {
+            let id = PackageId::from(entry);
+            let path = cache
+                .map(|c| c.package(&entry.1.integrity))
+                .filter(|dir| dir.path().join("package.json").is_file())
+                .ok_or_else(|| missing(&id))?;
+            Ok((id, path.path().into()))
+        })
+        .collect()
+}
+
+fn missing(id: &PackageId) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("Package {id} not in cache; run 'sofi fetch'"))
+}

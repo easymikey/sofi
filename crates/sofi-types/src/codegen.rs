@@ -643,7 +643,7 @@ fn capitalised(name: &str) -> String {
 /// };
 /// assert_eq!(settings.backend, Backend::default());
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CodegenSettings {
     /// A `.rs` file, or a directory.
     pub output: PathBuf,

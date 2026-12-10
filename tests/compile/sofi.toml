@@ -1,0 +1,7 @@
+[build]
+module = "bundled.rs"
+backend = "askama"
+
+[dependencies]
+"@acme/kit" = { path = "../fixtures/sync-kit", assets = ["dist/theme.css"] }
+notice-kit = { path = "../fixtures/notice-kit", output = "notice.rs", backend = "html" }

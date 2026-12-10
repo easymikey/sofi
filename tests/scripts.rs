@@ -72,6 +72,7 @@ mod tests {
             "fn preload_tags_markup(",
             "fn script_tags_markup(",
             "fn head_markup(",
+            "fn bundle_head_markup(",
             "fn render_page_markup<",
         ];
         assert!(helpers.iter().all(|helper| !source.contains(helper)));

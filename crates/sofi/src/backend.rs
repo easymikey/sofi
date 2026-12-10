@@ -731,6 +731,9 @@ pub(crate) struct ModuleCode<'a> {
         expect(dead_code, reason = "only Maud and Askama wrap the script helpers")
     )]
     pub(crate) tag: Option<&'a Ident>,
+    /// The bundled module entry, independent of per-tag import map helpers.
+    #[cfg_attr(not(feature = "maud"), expect(dead_code, reason = "only Maud emits a bundle head"))]
+    pub(crate) bundle_url: Option<&'a str>,
     /// The generated `Html` enum, when emitted.
     #[cfg_attr(
         not(feature = "askama"),

@@ -435,6 +435,8 @@ struct RawConfig {
     #[serde(default)]
     registries: BTreeMap<String, RawRegistry>,
     vendor: Option<RawVendor>,
+    #[serde(default)]
+    build: BuildConfig,
     // Absent is told apart from empty, for a clearer error.
     dependencies: Option<BTreeMap<String, DependencyEntry>>,
     #[serde(default)]
@@ -583,9 +585,21 @@ pub fn select_config_file(sofi_toml: File, cargo_toml: File) -> Result<File, fil
     }
 }
 
+/// Build-script output settings. `module` defaults to `ui.rs`.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BuildConfig {
+    /// Filename included from `OUT_DIR`.
+    pub module: Option<String>,
+    /// Backend for libraries without an explicit codegen output.
+    pub backend: Option<Backend>,
+}
+
 /// The config file, every entry checked.
 #[derive(Debug)]
 pub struct ConfigEntries {
+    /// Build-script settings.
+    pub build: BuildConfig,
     pub(crate) bundles: Bundles,
     routes: Routes,
     /// Optional `[vendor]` settings.
@@ -596,6 +610,14 @@ pub struct ConfigEntries {
     pub assets: Assets,
     /// The `[pins]`.
     pub pins: Pins,
+}
+
+impl ConfigEntries {
+    /// Returns the configured prebuilt browser bundle within a package.
+    #[must_use]
+    pub fn bundle_file(&self, name: &PackageName) -> Option<&Path> {
+        self.bundles.files.get(name).map(AssetPath::as_path)
+    }
 }
 
 /// The config file `path` with `text`, and the directory its paths are
@@ -630,7 +652,7 @@ fn read_file_validated(path: &Path, text: &str) -> Validated<(PathBuf, ConfigEnt
             source: Box::new(source),
         }))
     })?;
-    let RawConfig { registry, registries, vendor, dependencies: raw_deps, pins } =
+    let RawConfig { registry, registries, vendor, build, dependencies: raw_deps, pins } =
         raw_config.unwrap_or_default();
     let vendor = parse_vendor(vendor);
     let raw_deps = raw_deps
@@ -668,7 +690,7 @@ fn read_file_validated(path: &Path, text: &str) -> Validated<(PathBuf, ConfigEnt
     let (dependencies, assets, bundles) = checked_entries
         .into_iter()
         .fold((BTreeMap::new(), Assets::new(), Bundles::default()), collect_checked_entry);
-    let file = ConfigEntries { bundles, routes, vendor, dependencies, assets, pins };
+    let file = ConfigEntries { build, bundles, routes, vendor, dependencies, assets, pins };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
 }
 
@@ -1280,6 +1302,10 @@ impl ConfigDocument {
         self.edit_settings(|settings| set_dependency(settings, edit))
     }
 
+    pub(crate) fn with_build_backend(self, backend: Backend) -> Result<Self, Error> {
+        self.edit_settings(|s| set_build_backend(s, backend))
+    }
+
     /// The doc with `[vendor] dir = "<dir>"` set, created when missing.
     ///
     /// # Errors
@@ -1433,6 +1459,19 @@ fn remove_dependency(
         .and_then(Item::as_table_like_mut)
         .ok_or_else(|| Error::DependenciesNotATable { path: path.to_owned() })?;
     drop(entries.remove(name));
+    Ok(())
+}
+
+fn set_build_backend(
+    SettingsTable { table, path }: SettingsTable<'_>,
+    backend: Backend,
+) -> Result<(), Error> {
+    let build = table
+        .entry("build")
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "build" })?;
+    set(build, "backend", backend.name());
     Ok(())
 }
 

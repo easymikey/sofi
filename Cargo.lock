@@ -4294,6 +4294,8 @@ dependencies = [
  "maud",
  "oxc_allocator",
  "oxc_ast",
+ "oxc_codegen",
+ "oxc_minifier",
  "oxc_parser",
  "oxc_resolver",
  "oxc_semantic",
@@ -4306,6 +4308,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sofi-compile-tests",
+ "sofi-core",
  "sofi-types",
  "strsim",
  "syn 2.0.119",
@@ -4324,14 +4327,8 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "flate2",
+ "maud",
  "miette",
- "oxc_allocator",
- "oxc_ast",
- "oxc_codegen",
- "oxc_minifier",
- "oxc_parser",
- "oxc_resolver",
- "oxc_span",
  "rstest",
  "rustls",
  "serde_json",
@@ -4350,6 +4347,7 @@ name = "sofi-compile-tests"
 version = "0.0.0"
 dependencies = [
  "askama",
+ "axum",
  "dioxus",
  "js-sys",
  "leptos",
@@ -4357,6 +4355,8 @@ dependencies = [
  "serde",
  "sofi",
  "thiserror 2.0.21",
+ "tokio",
+ "tower",
  "trybuild",
  "wasm-bindgen",
  "web-sys",
@@ -4703,7 +4703,19 @@ dependencies = [
  "mio",
  "pin-project-lite",
  "socket2",
+ "tokio-macros",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]

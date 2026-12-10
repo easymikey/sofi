@@ -108,9 +108,27 @@ impl backend::Generator for Maud {
     }
 
     fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
+        let scripts = module.tag.map(script_markup);
+        let bundle = module.bundle_url.map(bundle_head);
         backend::BackendOutput {
-            tokens: module.tag.map(script_markup).unwrap_or_default(),
+            tokens: quote! { #scripts #bundle },
             ..backend::BackendOutput::default()
+        }
+    }
+}
+
+fn bundle_head(url: &str) -> proc_macro2::TokenStream {
+    quote! {
+        /// Loads the self-contained module produced by `sofi sync --bundle`.
+        /// Call once in the document head, not in individual fragments.
+        ///
+        /// # Examples
+        ///
+        /// In a Maud layout: `maud::html! { head { (ui::bundle_head_markup()) } }`
+        /// (where `ui` is this generated module).
+        #[must_use]
+        pub fn bundle_head_markup() -> maud::Markup {
+            maud::html! { script type="module" src=(#url) {} }
         }
     }
 }

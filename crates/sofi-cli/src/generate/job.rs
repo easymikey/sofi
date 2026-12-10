@@ -263,23 +263,11 @@ impl Job {
     /// `elements` with the selection, rename rules and `.d.ts` directory of
     /// the job.
     fn configure_elements<B: Backend + Default>(&self, elements: Elements<B>) -> Elements<B> {
-        let settings = &self.settings;
-        let elements = settings.types.iter().fold(
-            elements.only(settings.only.iter().cloned()).except(settings.except.iter().cloned()),
-            Elements::types,
-        );
-        let elements = settings.strip_prefix.iter().fold(elements, Elements::strip_prefix);
-        let elements = settings.tokens.iter().fold(elements, Elements::tokens_from);
-        elements
+        sofi::build::configured_elements(elements, &self.settings)
             .cache(self.cache.clone())
-            .import_base(settings.import_base.clone())
             .pins(self.pins.clone())
             .used_in(self.used_mentions.clone())
             .bundle_url(self.bundle_url.clone())
-            .meta(settings.meta)
-            .serde(settings.serde)
-            .rename(settings.rename.iter().cloned())
-            .loader(settings.loader)
     }
 
     fn place<B: Backend + Default + 'static>(&self, path: PathBuf, manifest: &Path) -> Codegen {

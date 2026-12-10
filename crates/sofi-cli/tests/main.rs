@@ -5,6 +5,7 @@
     reason = "integration tests check disk outputs and bind localhost mock servers"
 )]
 
+mod cargo_bundle;
 mod cli;
 mod cli_docs;
 mod npm;

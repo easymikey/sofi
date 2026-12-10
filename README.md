@@ -32,7 +32,7 @@ cargo install sofi-cli
 sofi gen --manifest custom-elements.json --backend maud -o src/shoelace.rs
 ```
 
-For build scripts, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs).
+For Cargo-only daily builds, use [the build-script bundle and embedded asset router](docs/guides/cargo-bundle.md). For direct manifest codegen, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs).
 
 Include `mod shoelace;` in your crate and render elements inside `maud::html!`:
 
@@ -50,8 +50,10 @@ With a `sofi.toml`, one command keeps packages, vendored JavaScript, and binding
 
 ```sh
 sofi sync --used --bundle   # only the components your sources use, bundled into one file
-sofi sync --check           # in CI: fail if anything drifted
+sofi sync --used --bundle --check   # check those same outputs in CI
 ```
+
+With bundled Maud bindings, call `(shoelace::bundle_head_markup())` once in the document head. It loads the generated module, including components used only in fragments, without listing tags. See [the bundled head example](docs/guides/backends.md#load-a-synced-bundle-with-maud).
 
 See [the getting-started guide](docs/getting-started.md) for a walkthrough with `sofi add` and `sofi vendor`, and the [`sofi sync` reference](docs/reference/cli.md#sofi-sync) for all options.
 
@@ -68,6 +70,8 @@ The `sofi` library crate exposes these feature flags:
 | `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |
 | `pretty`    | Formatted generated code (`syn`, `prettyplease`). Turn it off in `build.rs` for faster builds. |
 | `packages`  | Reading packages and `sofi.toml` (`toml_edit`, `tempfile`).                          |
+| `build`     | Cargo-native used bundling, all backend generators, and embedded assets.             |
+| `axum`      | `build`, plus a generated Axum 0.8 router serving those assets from the binary.       |
 | `tooling`   | Lint, diff, editor data, and used-component pruning for the CLI.                     |
 
 ## Examples
