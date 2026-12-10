@@ -49,3 +49,32 @@ fn cache_and_content_fallback_agree_after_restored_mtime_and_replacement() {
     fs::write(tmp.path().join(NAME), "truncated").unwrap();
     assert_eq!(measure(tmp.path(), &files).unwrap(), (replaced, 1));
 }
+
+#[cfg(unix)]
+#[test]
+fn racy_index_rehashes_once_then_reuses_without_rewriting() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let files = [tmp.path().join("file")];
+    fs::write(&files[0], b"unchanged").unwrap();
+    let Some(source) = stamp(&fs::metadata(&files[0]).unwrap()) else {
+        // Coarse timestamps intentionally never produce hits.
+        assert_eq!(measure(tmp.path(), &files).unwrap().1, 1);
+        assert_eq!(measure(tmp.path(), &files).unwrap().1, 1);
+        return;
+    };
+    let (cold, _) = measure(tmp.path(), &files).unwrap();
+    let index = tmp.path().join(NAME);
+    let changed = UNIX_EPOCH
+        + Duration::new(source.changed.0.try_into().unwrap(), source.changed.1.try_into().unwrap());
+    fs::File::open(&index).unwrap().set_modified(changed).unwrap();
+    // Force the original race, but let the next certification fall outside its window.
+    if let Ok(wait) = (changed + Duration::from_millis(5)).duration_since(SystemTime::now()) {
+        std::thread::sleep(wait);
+    }
+    assert_eq!(measure(tmp.path(), &files).unwrap(), (cold.clone(), 1));
+    let certified = fs::metadata(&index).unwrap().modified().unwrap();
+    assert_eq!(measure(tmp.path(), &files).unwrap(), (cold, 0));
+    assert_eq!(fs::metadata(index).unwrap().modified().unwrap(), certified);
+}

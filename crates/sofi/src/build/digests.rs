@@ -40,6 +40,7 @@ pub(super) struct Index {
     previous: BTreeMap<String, (Stamp, String)>,
     current: BTreeMap<String, (Stamp, String)>,
     certified_at: Option<u128>,
+    recertify: bool,
 }
 
 const NAME: &str = "sofi-local-digests-v1.json";
@@ -51,7 +52,16 @@ impl Index {
     }
 
     pub(super) fn save(&self, out: &Path) -> io::Result<()> {
-        write_changed(&safe_destination(out, Path::new(NAME))?, &serde_json::to_vec(&self.current)?)
+        let path = safe_destination(out, Path::new(NAME))?;
+        if self.recertify {
+            // Identical bytes still need a new certification time after a racy rehash.
+            let mut tmp = tempfile::NamedTempFile::new_in(out)?;
+            serde_json::to_writer(&mut tmp, &self.current)?;
+            tmp.persist(path)?;
+            Ok(())
+        } else {
+            write_changed(&path, &serde_json::to_vec(&self.current)?)
+        }
     }
 
     pub(super) fn hash(
@@ -61,14 +71,14 @@ impl Index {
     ) -> io::Result<String> {
         let key = digest(path.as_os_str().as_encoded_bytes());
         let before = stamp(&fs::metadata(path)?);
-        let hit = self
-            .previous
-            .remove(&key)
-            .filter(|(old, _)| Some(old) == before.as_ref() && settled(old, self.certified_at));
-        let (after, hash) = hit.map_or_else(
-            || read_verified(path, before.as_ref(), read),
-            |(s, h)| Ok((Some(s), h)),
-        )?;
+        let matching = self.previous.remove(&key).filter(|(old, _)| Some(old) == before.as_ref());
+        let (after, hash) = match matching {
+            Some((s, h)) if settled(&s, self.certified_at) => (Some(s), h),
+            miss => {
+                self.recertify |= miss.is_some();
+                read_verified(path, before.as_ref(), read)?
+            }
+        };
         self.current.extend(after.map(|s| (key, (s, hash.clone()))));
         Ok(hash)
     }
