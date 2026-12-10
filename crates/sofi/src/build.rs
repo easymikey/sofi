@@ -11,10 +11,10 @@ mod emit;
 mod error;
 pub use error::BuildError;
 mod project;
+mod render;
 
 use crate::{Cache, used::UsedMentions};
 use catalog::Component;
-use project::Project;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -23,6 +23,16 @@ use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
+
+#[derive(Clone, Copy, Debug)]
+enum OutputMode {
+    Plain,
+    Axum,
+}
+
+const fn output_mode() -> OutputMode {
+    if cfg!(feature = "axum") { OutputMode::Axum } else { OutputMode::Plain }
+}
 
 /// Applies a library's configured selection, names, types and backend options to an element plan.
 /// Paths in `settings` must already be resolved against the configuration directory.

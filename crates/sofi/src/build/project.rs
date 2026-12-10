@@ -1,5 +1,5 @@
 //! Resolves only locked cache directories and explicitly configured local inputs.
-use super::{BuildError, digest, invalid};
+use super::{BuildError, OutputMode, digest, invalid};
 use crate::{
     Cache, PackageId, PackageName, Pins,
     used::{SourceFile, SourceKind, UsedMentions},
@@ -36,6 +36,7 @@ pub(super) struct Project {
     pub prefix: String,
     pub module: String,
     pub backend: Backend,
+    pub mode: OutputMode,
 }
 
 pub(super) struct Fingerprint {
@@ -145,6 +146,7 @@ pub(super) fn load(
         prefix,
         module,
         backend,
+        mode: super::output_mode(),
     };
     for (name, dep) in &config.dependencies {
         add(&mut project, name, dep, &config)
@@ -316,9 +318,9 @@ fn fingerprint(
     // Bump the format when changing emitted code or selection semantics between releases.
     let mut hash = Sha256::new();
     hash.update(format!(
-        "sofi-build-v4:{}:{}:{}",
+        "sofi-build-v5:{}:{:?}:{}",
         env!("CARGO_PKG_VERSION"),
-        cfg!(feature = "axum"),
+        project.mode,
         digest(config.as_bytes())
     ));
     hash.update(tool.modified_nanos.to_le_bytes());

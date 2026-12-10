@@ -2,10 +2,9 @@
 use super::{
     bundle::BundledJs, catalog::Generated, project::Project, safe_destination, write_changed,
 };
-use sofi_core::codegen::Backend;
 use std::{
     collections::BTreeSet,
-    fmt::{self, Write as _},
+    fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -45,7 +44,17 @@ pub(super) fn write(
         .collect::<io::Result<Vec<_>>>()?;
     let vocabulary = syn::parse2(crate::codegen::bundle_tokens(&styles)).map_err(super::invalid)?;
     writeln!(code, "#[allow(dead_code)] mod __sofi_vocabulary {{\n{}\n}}\n#[allow(unused_imports)] pub use __sofi_vocabulary::*;", prettyplease::unparse(&vocabulary)).map_err(io::Error::other)?;
-    helpers(&mut code, project, &filename, &assets).map_err(io::Error::other)?;
+    let helpers = super::render::helpers(
+        super::render::Head {
+            mode: project.mode,
+            backend: project.backend,
+            prefix: &project.prefix,
+            styles: &project.styles,
+        },
+        &assets,
+        &filename,
+    );
+    code.push_str(&prettyplease::unparse(&syn::parse2(helpers).map_err(super::invalid)?));
     write_changed(&safe_destination(out, Path::new(&project.module))?, code.as_bytes())?;
     Ok(project
         .assets
@@ -53,160 +62,4 @@ pub(super) fn write(
         .map(|name| asset_dir.join(name))
         .chain([bundle, PathBuf::from(&project.module)])
         .collect())
-}
-
-fn markup(backend: Backend) -> (&'static str, &'static str) {
-    match backend {
-        Backend::Maud => ("::maud::Markup", "::maud::PreEscaped(HEAD.to_owned())"),
-        Backend::Askama => {
-            ("::askama::filters::Safe<&'static str>", "::askama::filters::Safe(HEAD)")
-        }
-        Backend::Html | Backend::Dioxus | Backend::Leptos => ("&'static str", "HEAD"),
-    }
-}
-
-// A finite SSE response lets EventSource reconnect without a runtime stream dependency.
-// Compare process identities, not connection events: reconnecting to the same server is a no-op.
-const RELOAD_LISTENER: &str = "<script>(() => {
-  let boot;
-  function connect() {
-    const source = new EventSource('/__sofi_reload');
-    source.onmessage = ({data}) => {
-      if (boot !== undefined && boot !== data) {
-        source.close();
-        location.reload();
-      } else {
-        boot = data;
-      }
-    };
-    source.onerror = () => {
-      if (source.readyState === EventSource.CLOSED) setTimeout(connect, 1000);
-    };
-  }
-  connect();
-})()</script>";
-
-fn helpers(
-    code: &mut String,
-    project: &Project,
-    filename: &str,
-    assets: &[(&str, String)],
-) -> fmt::Result {
-    let head: String = project
-        .styles
-        .iter()
-        .map(|name| format!("<link rel=\"stylesheet\" href=\"{}/{name}\">", project.prefix))
-        .chain([format!("<script type=\"module\" src=\"{}/{filename}\"></script>", project.prefix)])
-        .collect();
-    let (ty, expr) = markup(project.backend);
-    let heads = if cfg!(feature = "axum") {
-        format!(
-            "#[cfg(debug_assertions)] const HEAD: &str = concat!({head:?}, {RELOAD_LISTENER:?});\n#[cfg(not(debug_assertions))] const HEAD: &str = {head:?};"
-        )
-    } else {
-        format!("const HEAD: &str = {head:?};")
-    };
-    writeln!(
-        code,
-        r#"#[allow(unused_imports)] pub use __sofi_assets::*;
-#[allow(dead_code)] mod __sofi_assets {{
-/// Directory for ServeDir: the build output in debug, `sofi-assets` relative to the process in release.
-#[cfg(debug_assertions)] pub const ASSETS_DIR: &str = concat!(env!("OUT_DIR"), "/sofi-assets");
-#[cfg(not(debug_assertions))] pub const ASSETS_DIR: &str = "sofi-assets";
-/// Content-addressed JavaScript filename, relative to the configured mount.
-pub const BUNDLE_FILENAME: &str = {filename:?};
-/// Compiled-in, self-contained ES module.
-pub const BUNDLE_BYTES: &[u8] = include_bytes!(concat!("sofi-assets/", {filename:?}));
-{heads}
-/// Stylesheets and the used-component module. Place once in the document head.
-#[must_use]
-pub fn bundle_head_markup() -> {ty} {{ {expr} }}
-type File = (&'static str, &'static str, &'static [u8]);
-const BUNDLE: File = ({bundle_url:?}, "text/javascript; charset=utf-8", BUNDLE_BYTES);"#,
-        bundle_url = format!("{}/{filename}", project.prefix)
-    )?;
-    for (i, (name, _)) in assets.iter().enumerate() {
-        let url = format!("{}/{name}", project.prefix);
-        writeln!(
-            code,
-            "const FILE_{i}: File = ({url:?}, {mime:?}, include_bytes!(concat!(\"sofi-assets/\", {name:?})));",
-            mime = content_type(name)
-        )?;
-    }
-    let files = (0..assets.len()).map(|i| format!("FILE_{i}")).collect::<Vec<_>>().join(", ");
-    writeln!(
-        code,
-        "/// Embedded files as (public URL, content type, bytes); the hashed bundle comes first.\npub const ASSETS: &[File] = &[BUNDLE, {files}];"
-    )?;
-    if cfg!(feature = "axum") {
-        routes(code, filename, assets)?;
-    }
-    writeln!(code, "}}")
-}
-
-fn routes(code: &mut String, filename: &str, assets: &[(&str, String)]) -> fmt::Result {
-    writeln!(
-        code,
-        "const ROUTES: &[(File, Cache, &str)] = &[(BUNDLE, Cache::Immutable, {etag:?}),",
-        etag = format!("\"{filename}\"")
-    )?;
-    for (i, (_, etag)) in assets.iter().enumerate() {
-        writeln!(code, "(FILE_{i}, Cache::Revalidate, {etag:?}),")?;
-    }
-    writeln!(code, "];{ROUTER}")
-}
-
-const ROUTER: &str = r#"
-#[derive(Clone, Copy)]
-enum Cache { Immutable, Revalidate }
-
-fn matches_etag(value: &[u8], etag: &[u8]) -> bool {
-    let mut quoted = false;
-    value.split(|&byte| {
-        if byte == b'"' { quoted = !quoted; }
-        byte == b',' && !quoted
-    }).map(<[u8]>::trim_ascii).any(|tag| tag == b"*" || tag.strip_prefix(b"W/").unwrap_or(tag) == etag)
-}
-
-/// Serves embedded assets with no runtime filesystem access.
-pub fn assets_router<S: Clone + Send + Sync + 'static>() -> ::axum::Router<S> {
-    use ::axum::{Router, routing::get, http::header::{CACHE_CONTROL, CONTENT_TYPE}};
-    let router = Router::new();
-    #[cfg(debug_assertions)]
-    let router = router.route("/__sofi_reload", get(|| async {
-        use ::std::{hash::{BuildHasher as _, RandomState}, sync::OnceLock};
-        static BOOT: OnceLock<String> = OnceLock::new();
-        let event = BOOT.get_or_init(|| {
-            let boot = RandomState::new().hash_one(());
-            format!("retry: 1000\ndata: {boot:x}\n\n")
-        });
-        ([(CONTENT_TYPE, "text/event-stream"), (CACHE_CONTROL, "no-store")], event.as_str())
-    }));
-    ROUTES.iter().fold(router, |router, &((url, mime, bytes), policy, etag)| {
-        use ::axum::http::{HeaderMap, StatusCode, header::{ETAG, IF_NONE_MATCH}};
-        let cache = match policy {
-            Cache::Immutable => "public, max-age=31536000, immutable",
-            Cache::Revalidate => "no-cache",
-        };
-        router.route(url, get(move |headers: HeaderMap| async move {
-            let response = [(CONTENT_TYPE, mime), (CACHE_CONTROL, cache), (ETAG, etag)];
-            if headers.get_all(IF_NONE_MATCH).iter().any(|h| matches_etag(h.as_bytes(), etag.as_bytes())) {
-                (StatusCode::NOT_MODIFIED, response, &[][..])
-            } else {
-                (StatusCode::OK, response, bytes)
-            }
-        }))
-    })
-}
-"#;
-
-fn content_type(name: &str) -> &'static str {
-    // Source maps are JSON; the historical extension database labels them plain text.
-    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or_default();
-    match ext.to_ascii_lowercase().as_str() {
-        "css" => "text/css; charset=utf-8",
-        "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
-        "map" => "application/json",
-        _ => mime_guess::from_ext(ext).first_raw().unwrap_or("application/octet-stream"),
-    }
 }

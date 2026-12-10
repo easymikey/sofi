@@ -41,6 +41,14 @@ mod tests {
             && !bytes.is_empty()));
     }
 
+    #[test]
+    fn head_points_to_the_embedded_bundle_and_only_reloads_in_debug() {
+        let askama::filters::Safe(head) = bundle_head_markup();
+        let script = format!(r#"<script type="module" src="/vendor/{BUNDLE_FILENAME}"></script>"#);
+        assert!(head.contains(&script));
+        assert_eq!(head.contains("/__sofi_reload"), cfg!(debug_assertions));
+    }
+
     #[tokio::test]
     async fn serves_embedded_js_and_css_at_the_configured_mount()
     -> Result<(), Box<dyn std::error::Error>> {
