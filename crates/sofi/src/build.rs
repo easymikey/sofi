@@ -113,14 +113,23 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     fs::create_dir_all(out).map_err(|e| at(out, e))?;
     let out = fs::canonicalize(out).map_err(|e| at(out, e))?;
     let root = fs::canonicalize(root).map_err(|e| at(root, e))?;
-    let project = project::load(&root, &out, cache)?;
+    let (project, fingerprint) =
+        project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
     let mentions = project::mentions(&project)?;
     let state_path = out.join("sofi-fingerprint.txt");
     let mut previous: Option<State> =
         fs::read(&state_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    if let Some(state) = previous.as_ref().filter(|s| s.current(&project, &out, &mentions)) {
-        let warning = state.warning(&mentions);
-        return Ok(SyncResult { watches: project.watches, warning });
+    let inputs = PlanInputs {
+        key: &fingerprint.key,
+        module: Path::new(&project.module),
+        mentions: &mentions,
+        outputs: OutputStatus::inspect(previous.as_ref(), &out),
+    };
+    if plan(previous.as_ref(), inputs) == Plan::Reuse {
+        let warning = previous.as_ref().and_then(|state| {
+            selection_warning(state.selected.is_empty(), &state.components, &mentions)
+        });
+        return Ok(SyncResult { watches: fingerprint.watches, warning });
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
@@ -137,7 +146,8 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     }
     let outputs = emit::write(&out, &project, &generated, &js)?;
     let warning = selection_warning(selected.is_empty(), &generated.components, &mentions);
-    let state = State { inputs: project.key, components: generated.components, selected, outputs };
+    let state =
+        State { inputs: fingerprint.key, components: generated.components, selected, outputs };
     for path in previous
         .iter()
         .flat_map(|old| old.outputs.difference(&state.outputs))
@@ -146,7 +156,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         remove_stale(&out, path)?;
     }
     write_changed(&state_path, &serde_json::to_vec(&state)?)?;
-    Ok(SyncResult { watches: project.watches, warning })
+    Ok(SyncResult { watches: fingerprint.watches, warning })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -157,15 +167,47 @@ struct State {
     outputs: BTreeSet<PathBuf>,
 }
 
-impl State {
-    fn warning(&self, mentions: &UsedMentions) -> Option<String> {
-        selection_warning(self.selected.is_empty(), &self.components, mentions)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputStatus {
+    Complete,
+    Incomplete,
+}
+
+impl OutputStatus {
+    fn inspect(previous: Option<&State>, out: &Path) -> Self {
+        if previous.is_some_and(|state| {
+            state.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| f.is_file()))
+        }) {
+            Self::Complete
+        } else {
+            Self::Incomplete
+        }
     }
-    fn current(&self, project: &Project, out: &Path, mentions: &UsedMentions) -> bool {
-        self.inputs == project.key
-            && self.outputs.contains(Path::new(&project.module))
-            && self.selected == catalog::select(&self.components, mentions)
-            && self.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| f.is_file()))
+}
+
+struct PlanInputs<'a> {
+    key: &'a str,
+    module: &'a Path,
+    mentions: &'a UsedMentions,
+    outputs: OutputStatus,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Plan {
+    Reuse,
+    Rebuild,
+}
+
+fn plan(previous: Option<&State>, inputs: PlanInputs<'_>) -> Plan {
+    if previous.is_some_and(|state| {
+        state.inputs == inputs.key
+            && state.outputs.contains(inputs.module)
+            && inputs.outputs == OutputStatus::Complete
+            && state.selected == catalog::select(&state.components, inputs.mentions)
+    }) {
+        Plan::Reuse
+    } else {
+        Plan::Rebuild
     }
 }
 
@@ -269,5 +311,41 @@ mod warning_tests {
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
         fs::write(source, "").unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn reuse_requires_matching_inputs_selection_module_and_complete_outputs() {
+        let mentions = UsedMentions::default();
+        let inputs = || PlanInputs {
+            key: "key",
+            module: Path::new("ui.rs"),
+            mentions: &mentions,
+            outputs: OutputStatus::Complete,
+        };
+        let state = State {
+            inputs: "key".into(),
+            components: Vec::new(),
+            selected: BTreeSet::new(),
+            outputs: [PathBuf::from("ui.rs")].into(),
+        };
+        assert_eq!(plan(Some(&state), inputs()), Plan::Reuse);
+        assert_eq!(plan(None, inputs()), Plan::Rebuild);
+        assert_eq!(plan(Some(&state), PlanInputs { key: "other", ..inputs() }), Plan::Rebuild);
+        assert_eq!(
+            plan(Some(&state), PlanInputs { module: Path::new("other.rs"), ..inputs() }),
+            Plan::Rebuild
+        );
+        assert_eq!(
+            plan(Some(&state), PlanInputs { outputs: OutputStatus::Incomplete, ..inputs() }),
+            Plan::Rebuild
+        );
+        let changed =
+            State { selected: [("x-button".into(), "kit/button.js".into())].into(), ..state };
+        assert_eq!(plan(Some(&changed), inputs()), Plan::Rebuild);
     }
 }

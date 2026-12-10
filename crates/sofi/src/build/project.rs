@@ -26,7 +26,6 @@ pub(super) struct Library {
 
 pub(super) struct Project {
     root: PathBuf,
-    pub watches: BTreeSet<PathBuf>,
     pub entry_files: BTreeMap<String, PathBuf>,
     pub cached: Vec<(PackageId, PathBuf)>,
     pub local: Vec<PathBuf>,
@@ -37,7 +36,11 @@ pub(super) struct Project {
     pub prefix: String,
     pub module: String,
     pub backend: Backend,
+}
+
+pub(super) struct Fingerprint {
     pub key: String,
+    pub watches: BTreeSet<PathBuf>,
 }
 
 fn file_at(path: PathBuf) -> io::Result<File> {
@@ -77,7 +80,12 @@ fn reject_link(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<Project, BuildError> {
+pub(super) fn load(
+    root: &Path,
+    out: &Path,
+    cache: Option<&Cache>,
+    tool: &ToolIdentity,
+) -> Result<(Project, Fingerprint), BuildError> {
     let cargo = root.join("Cargo.toml");
     let standalone = root.join("sofi.toml");
     // The CLI rejects two config files; a build script prefers Cargo metadata.
@@ -127,7 +135,6 @@ pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<Pro
     }
     let mut project = Project {
         root: root.into(),
-        watches,
         cached,
         local: Vec::new(),
         entry_files: BTreeMap::new(),
@@ -138,15 +145,14 @@ pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<Pro
         prefix,
         module,
         backend,
-        key: String::new(),
     };
     for (name, dep) in &config.dependencies {
         add(&mut project, name, dep, &config)
             .map_err(|source| BuildError::Library { name: name.clone(), source })?;
     }
     project.backend = head_backend(&project.libs, config.build.backend)?;
-    project.key = fingerprint(&mut project, &text, out)?;
-    Ok(project)
+    let fingerprint = fingerprint(&project, &text, out, tool, watches)?;
+    Ok((project, fingerprint))
 }
 
 fn add(
@@ -283,7 +289,30 @@ fn asset(project: &mut Project, dest: String, path: PathBuf) -> io::Result<()> {
     Ok(())
 }
 
-fn fingerprint(project: &mut Project, config: &str, out: &Path) -> io::Result<String> {
+// Cargo may relink a path build-dependency without changing its published version.
+pub(super) struct ToolIdentity {
+    executable: PathBuf,
+    modified_nanos: u128,
+    len: u64,
+}
+
+impl ToolIdentity {
+    pub(super) fn current() -> io::Result<Self> {
+        let executable = std::env::current_exe()?;
+        let metadata = fs::metadata(&executable)?;
+        let modified =
+            metadata.modified()?.duration_since(std::time::UNIX_EPOCH).map_err(invalid)?;
+        Ok(Self { executable, modified_nanos: modified.as_nanos(), len: metadata.len() })
+    }
+}
+
+fn fingerprint(
+    project: &Project,
+    config: &str,
+    out: &Path,
+    tool: &ToolIdentity,
+    mut watches: BTreeSet<PathBuf>,
+) -> io::Result<Fingerprint> {
     // Bump the format when changing emitted code or selection semantics between releases.
     let mut hash = Sha256::new();
     hash.update(format!(
@@ -292,13 +321,9 @@ fn fingerprint(project: &mut Project, config: &str, out: &Path) -> io::Result<St
         cfg!(feature = "axum"),
         digest(config.as_bytes())
     ));
-    // Cargo may relink a path build-dependency without changing its published version.
-    let executable = std::env::current_exe()?;
-    let metadata = fs::metadata(&executable)?;
-    let modified = metadata.modified()?.duration_since(std::time::UNIX_EPOCH).map_err(invalid)?;
-    hash.update(modified.as_nanos().to_le_bytes());
-    hash.update(metadata.len().to_le_bytes());
-    hash.update(digest(executable.as_os_str().as_encoded_bytes()));
+    hash.update(tool.modified_nanos.to_le_bytes());
+    hash.update(tool.len.to_le_bytes());
+    hash.update(digest(tool.executable.as_os_str().as_encoded_bytes()));
     hash.update(digest(out.as_os_str().as_encoded_bytes()));
     let mutable: BTreeSet<_> = project
         .local
@@ -308,13 +333,13 @@ fn fingerprint(project: &mut Project, config: &str, out: &Path) -> io::Result<St
         .collect();
     for path in mutable {
         let real = checked_input(path, out)?;
-        project.watches.insert(real.clone());
+        watches.insert(real.clone());
         walk(&real, &mut |file| hash_file(&mut hash, file))?;
     }
     for (_, path) in &project.cached {
         hash.update(digest(path.as_os_str().as_encoded_bytes()));
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(Fingerprint { key: format!("{:x}", hash.finalize()), watches })
 }
 
 pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
