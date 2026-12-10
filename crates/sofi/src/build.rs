@@ -133,12 +133,10 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         key: &fingerprint.key,
         module: Path::new(&project.module),
         mentions: &mentions,
-        outputs: OutputStatus::inspect(previous.as_ref(), &out),
+        outputs: output_status(previous.as_ref(), &out),
     };
     if plan(previous.as_ref(), inputs) == Plan::Reuse {
-        let warning = previous.as_ref().and_then(|state| {
-            selection_warning(state.selected.is_empty(), &state.components, &mentions)
-        });
+        let warning = previous.as_ref().and_then(|s| s.warning(&mentions));
         return Ok(SyncResult { watches: fingerprint.watches, warning });
     }
     let generated = catalog::generate(&project, cache)?;
@@ -177,22 +175,23 @@ struct State {
     outputs: BTreeSet<PathBuf>,
 }
 
+impl State {
+    fn warning(&self, mentions: &UsedMentions) -> Option<String> {
+        selection_warning(self.selected.is_empty(), &self.components, mentions)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OutputStatus {
     Complete,
     Incomplete,
 }
 
-impl OutputStatus {
-    fn inspect(previous: Option<&State>, out: &Path) -> Self {
-        if previous.is_some_and(|state| {
-            state.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| f.is_file()))
-        }) {
-            Self::Complete
-        } else {
-            Self::Incomplete
-        }
-    }
+fn output_status(previous: Option<&State>, out: &Path) -> OutputStatus {
+    let complete = previous.is_some_and(|s| {
+        s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| f.is_file()))
+    });
+    if complete { OutputStatus::Complete } else { OutputStatus::Incomplete }
 }
 
 struct PlanInputs<'a> {

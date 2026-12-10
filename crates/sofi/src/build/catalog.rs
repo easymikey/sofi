@@ -56,14 +56,12 @@ pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Se
 }
 
 pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Option<String> {
+    let known: BTreeSet<_> =
+        rows.iter().flat_map(|row| [row.tag.as_str(), row.original.as_str()]).collect();
     let unknown = mentions
         .markup_tags()
         .iter()
-        .filter(|tag| {
-            !rows.iter().any(|row| {
-                row.tag.as_str() == tag.as_str() || row.original.as_str() == tag.as_str()
-            })
-        })
+        .filter(|tag| !known.contains(tag.as_str()))
         .map(|tag| format!("<{tag}>"))
         .collect::<Vec<_>>();
     (!unknown.is_empty()).then(|| format!("no components selected; unknown custom tags: {}. Check the tag spelling and the libraries configured in Sofi.", unknown.join(", ")))
@@ -101,9 +99,11 @@ pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Gener
         }?;
         let name = sofi_core::config::rust_name(lib.name.as_str().trim_start_matches('@'));
         let name = format!("lib_{name}");
-        generated.modules.insert(name.clone(), code).is_none().then_some(()).ok_or_else(|| {
-            BuildError::InvalidInput(format!("conflicting library module name {name}"))
-        })?;
+        if generated.modules.insert(name.clone(), code).is_some() {
+            return Err(BuildError::InvalidInput(format!(
+                "conflicting library module name {name}"
+            )));
+        }
         generated.components.extend(rows);
     }
     Ok(generated)

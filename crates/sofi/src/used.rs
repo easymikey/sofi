@@ -53,9 +53,7 @@ impl UsedMentions {
     #[must_use]
     pub fn scan(files: &[SourceFile]) -> Self {
         let mut mentions = Self::default();
-        for file in files.iter().filter(|f| !is_generated(&f.text)) {
-            scan_file(file, &mut mentions);
-        }
+        files.iter().filter(|f| !is_generated(&f.text)).for_each(|f| scan_file(f, &mut mentions));
         mentions
     }
 
