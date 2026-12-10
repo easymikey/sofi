@@ -6,6 +6,7 @@ use maud::{DOCTYPE, Markup, html};
 
 mod ui {
     include!(concat!(env!("OUT_DIR"), "/ui.rs"));
+    sofi::bind_maud!(crate::ui::lib_starter_kit);
 }
 
 async fn page() -> Markup {
@@ -28,9 +29,9 @@ async fn page() -> Markup {
 }
 
 async fn notice() -> Markup {
-    html! { (ui::StarterNotice::new()
-        .style(format!("color: {}", ui::tokens::NOTICE_COLOR))
-        .children(html! { "Hello from Axum!" })) }
+    ui::html! {
+        starter-notice style=(format!("color: {}", ui::tokens::NOTICE_COLOR)) { "Hello from Axum!" }
+    }
 }
 
 fn app() -> Router {
@@ -64,10 +65,21 @@ mod tests {
                 Some(include_bytes!("../kit/htmx.min.js").as_slice()),
             ),
         ] {
+            let is_fragment = request.method_ref() == Some(&axum::http::Method::POST);
             let response = app().oneshot(request.body(Body::empty())?).await?;
             assert_eq!(response.status(), StatusCode::OK);
             let bytes = to_bytes(response.into_body(), 1024 * 1024).await?;
             assert!(!bytes.is_empty());
+            if is_fragment {
+                assert_eq!(
+                    bytes.as_ref(),
+                    format!(
+                        r#"<starter-notice style="color: {}">Hello from Axum!</starter-notice>"#,
+                        ui::tokens::NOTICE_COLOR
+                    )
+                    .as_bytes()
+                );
+            }
             if let Some(expected) = expected {
                 assert_eq!(bytes.as_ref(), expected);
             }

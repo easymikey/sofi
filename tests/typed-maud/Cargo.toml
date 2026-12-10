@@ -14,12 +14,14 @@ publish = false
 ignored = ["axum"]
 
 [features]
-used-bundle = ["kitgen/axum", "dep:axum"]
+used-bundle = ["kitgen/axum"]
 
 [dependencies]
-axum = { version = "0.8", default-features = false, optional = true }
 kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro"] }
 maud = "=0.27.0"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false }
 
 [build-dependencies]
 kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro", "pretty"] }

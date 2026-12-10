@@ -169,6 +169,7 @@ mod tests {
             Some("build")
         );
         let transcript = format!("{}{}", stdout(&output), stderr(&output));
+        assert!(transcript.contains("sofi::bind_maud!(crate::ui::lib_sofi_fixtures_ui_kit);"));
         assert_eq!(transcript.matches("wrote build.rs").count(), 1, "{transcript}");
         assert!(
             stdout(&output).contains(r#"include!(concat!(env!("OUT_DIR"), "/ui.rs"));"#),

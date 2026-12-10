@@ -27,7 +27,18 @@ sl-button:not(:defined) { visibility: hidden; }
 
 ## Typed Maud templates
 
-With `maud-macro`, `ui::html! { ui-button disabled { "Save" } }` calls the manifest-generated builder without a Rust builder splice. See [setup, attribute rules, and coverage](../proposals/typed-maud-macro.md). Plain `maud::html!` remains unchecked by Sofi.
+Enable `maud-macro` on both the `sofi` build dependency (to generate the schema) and the normal `sofi` dependency (to expand templates). Keep `maud = "0.27"` as a normal dependency named `maud`. For a single manifest, call `sofi::maud::build` in `build.rs`, then bind the module that includes the generated file:
+
+```rust
+mod kit {
+    include!(concat!(env!("OUT_DIR"), "/elements.rs"));
+    sofi::bind_maud!(crate::kit);
+}
+```
+
+For a [Cargo bundle](cargo-bundle.md), bind a generated library rather than the shared bundle itself. For instance, the starter binds `crate::ui::lib_starter_kit` inside `mod ui`. Each wrapper selects one kit and is visible within the crate. Without a wrapper, use `sofi::maud_html!(crate::ui::lib_starter_kit; starter-notice { "Ready" })`.
+
+Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Unknown custom tags and attributes are rejected. Global attributes such as `id`, `class`, `aria-*` and `hx-*` pass through as HTML attributes, not typed component properties. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
 
 ## Load a synced bundle with Maud
 

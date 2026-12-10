@@ -25,49 +25,35 @@ sofi generates typed Rust bindings from a Custom Elements Manifest (`custom-elem
 
 ## Quick start
 
-Install the CLI with Rust 1.96 or later (the same minimum as the libraries) and generate Maud bindings from a manifest:
+For the released CLI, run `cargo install --locked sofi-cli` and follow the [manifest and package walkthrough](docs/getting-started.md).
+
+With Rust 1.96 or later, try this checkout's typed Axum + Maud + htmx starter from the repository root. The Cargo override uses the same Sofi source as the CLI rather than assuming the feature is on crates.io:
 
 ```sh
-cargo install sofi-cli
-sofi gen --manifest custom-elements.json --backend maud -o src/shoelace.rs
+cargo run --locked -p sofi-cli -- new my-app
+cd my-app
+printf '\n[patch.crates-io]\nsofi = { path = "../crates/sofi" }\n' >> Cargo.toml
+cargo run
 ```
 
-For Cargo-only daily builds, use [the build-script bundle and embedded asset router](docs/guides/cargo-bundle.md). For direct manifest codegen, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs).
-
-Include `mod shoelace;` in your crate and render elements inside `maud::html!`:
+Open <http://127.0.0.1:3000> and click **Request a notice**. The server renders a `starter-notice` fragment; htmx swaps it into the page. In the generated app, the binding targets the kit inside the bundle, not the shared bundle module:
 
 ```rust
-use shoelace::{SlButton, SlButtonVariant};
+mod ui {
+    include!(concat!(env!("OUT_DIR"), "/ui.rs"));
+    sofi::bind_maud!(crate::ui::lib_starter_kit);
+}
 
-fn save_button() -> maud::Markup {
-    maud::html! {
-        (SlButton::new().variant(SlButtonVariant::Primary).children(maud::html! { "Save" }))
+async fn notice() -> maud::Markup {
+    ui::html! {
+        starter-notice style=(format!("color: {}", ui::tokens::NOTICE_COLOR)) { "Hello from Axum!" }
     }
 }
 ```
 
-With a `sofi.toml`, one command keeps packages, vendored JavaScript, and bindings in sync:
+The starter enables `maud-macro` on **both** Sofi dependencies, `axum` on the build dependency for `ui::assets_router()`, and `axum` on Maud for returning markup from handlers. It calls `(ui::bundle_head_markup())` once in the page head. Cargo builds and embeds the local kit and htmx; no npm, CDN or `sofi fetch` is needed. Run `cargo test` to check the routes. Use `sofi init` for an existing app. See [typed Maud templates](docs/guides/backends.md#typed-maud-templates) for other kit layouts.
 
-```sh
-sofi sync --used --bundle   # only the components your sources use, bundled into one file
-sofi sync --used --bundle --check   # check those same outputs in CI
-```
-
-Start a new Axum + Maud + htmx app:
-
-```sh
-sofi new my-app
-cd my-app
-cargo run
-```
-
-Open <http://127.0.0.1:3000> and click **Request a notice**. The server returns a Maud fragment; htmx swaps it into the page. The fragment's typed `StarterNotice` is already in the Cargo-built module. The starter includes a tiny editable component library and htmx 2.0.10 (with its license), all served by the binary: no npm, CDN or `sofi fetch`. `cargo test` exercises the generated routes. The first Cargo build needs access to Rust dependencies. Generated manifests request the CLI’s Sofi crate version from crates.io. The example uses its generated theme and CSS token, and debug builds reload the browser when the server restarts. `sofi new` only creates a fresh directory; use `sofi init` in an existing project.
-
-To write the components themselves as markup (`ui::html! { ui-button disabled { "Save" } }`), see [typed Maud templates](docs/proposals/typed-maud-macro.md).
-
-With bundled Maud bindings, call `(shoelace::bundle_head_markup())` once in the document head. It loads the generated module, including components used only in fragments, without listing tags. See [the bundled head example](docs/guides/backends.md#load-a-synced-bundle-with-maud).
-
-See [the getting-started guide](docs/getting-started.md) for a walkthrough with `sofi add` and `sofi vendor`, and the [`sofi sync` reference](docs/reference/cli.md#sofi-sync) for all options.
+For direct manifest codegen, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs). For CLI-driven vendoring and bundling, see the [`sofi sync` reference](docs/reference/cli.md#sofi-sync).
 
 ## Feature flags
 
@@ -77,6 +63,7 @@ The `sofi` library crate exposes these feature flags:
 | ----------- | ------------------------------------------------------------------------------------ |
 | _(default)_ | HTML element builders (`Display`, `import_map`, `script_tags`), `pretty`, `packages`. |
 | `maud`      | `maud::Render` implementations and markup helpers.                                   |
+| `maud-macro` | Typed custom elements inside Maud templates. |
 | `askama`    | Askama `FastWritable` and `HtmlSafe` implementations.                                |
 | `leptos`    | Typed `view!` components, reactive signal bindings, and custom event callbacks.      |
 | `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |
