@@ -62,7 +62,8 @@ fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> S
         .map(|candidate| (strsim::osa_distance(name, candidate), candidate))
         .filter(|(distance, _)| *distance <= 2)
         .min()
-        .map_or_else(String::new, |(_, closest)| format!("; did you mean `{closest}`?"))
+        .map(|(_, closest)| format!("; did you mean `{closest}`?"))
+        .unwrap_or_default()
 }
 pub(super) fn element(
     kit: &Kit,
@@ -126,45 +127,57 @@ fn attribute(
     let bracketed = input.peek(token::Bracket);
     let setter = schema.attrs.get(&key);
     if setter.is_none() && raw(&key) {
-        return match (has_value, bracketed) {
-            (true, false) => {
-                let value = value(input)?;
-                Ok(quote_spanned! {span=> .attr(#key,#value) })
-            }
-            (true, true) => {
-                let value = bracket(input)?;
-                Ok(quote_spanned! {span=> .__sofi_raw_optional(#key,#value) })
-            }
-            (false, true) => {
-                let flag = bracket(input)?;
-                Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,#flag) })
-            }
-            (false, false) => Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,true) }),
-        };
+        return raw_attribute(input, span, &key, has_value);
     }
     let (mut method, flag) = setter.cloned().ok_or_else(|| {
         let hint = suggestion(&key, schema.attrs.keys());
         Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`{hint}"))
     })?;
     method.set_span(span);
-    let arg = if !has_value && !flag {
+    if !has_value && !flag {
         return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
-    } else if bracketed {
-        let expr = bracket(input)?;
-        if !has_value {
-            quote! { ::core::convert::identity::<::core::primitive::bool>(#expr) }
-        } else if flag {
-            // Legacy `disabled=[bool]` also accepts `Option<bool>`.
-            quote! { #expr }
-        } else {
-            quote! { ::core::convert::identity::<::core::option::Option<_>>(#expr) }
-        }
+    }
+    let arg = if bracketed {
+        typed_bracket(input, has_value, flag)?
     } else if has_value {
         value(input)?
     } else {
         quote! { true }
     };
     Ok(quote! { .#method(#arg) })
+}
+fn raw_attribute(
+    input: ParseStream<'_>,
+    span: proc_macro2::Span,
+    key: &str,
+    has_value: bool,
+) -> Result<TokenStream> {
+    match (has_value, input.peek(token::Bracket)) {
+        (true, false) => {
+            let value = value(input)?;
+            Ok(quote_spanned! {span=> .attr(#key,#value) })
+        }
+        (true, true) => {
+            let value = bracket(input)?;
+            Ok(quote_spanned! {span=> .__sofi_raw_optional(#key,#value) })
+        }
+        (false, true) => {
+            let flag = bracket(input)?;
+            Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,#flag) })
+        }
+        (false, false) => Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,true) }),
+    }
+}
+fn typed_bracket(input: ParseStream<'_>, has_value: bool, flag: bool) -> Result<TokenStream> {
+    let expr = bracket(input)?;
+    Ok(if !has_value {
+        quote! { ::core::convert::identity::<::core::primitive::bool>(#expr) }
+    } else if flag {
+        // Legacy `disabled=[bool]` also accepts `Option<bool>`.
+        quote! { #expr }
+    } else {
+        quote! { ::core::convert::identity::<::core::option::Option<_>>(#expr) }
+    })
 }
 fn value(input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(token::Paren) {

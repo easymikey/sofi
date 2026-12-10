@@ -26,8 +26,8 @@
 //! let _ = kitgen::maud_html!(kit; ui-button disabled[Some(true)];);
 //! ```
 //! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/reserved.rs")); }
-//! let _ = kitgen::maud_html!(kit; x-tabs { "not slottable" });
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/library.rs")); }
+//! let _ = kitgen::maud_html!(kit; sl-input { "not slottable" });
 //! ```
 //! ```
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }

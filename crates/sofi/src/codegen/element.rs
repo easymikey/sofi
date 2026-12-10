@@ -384,16 +384,8 @@ fn element_client(
             }
         }
     };
-    (
-        item,
-        ElementFields {
-            field_idents,
-            attribute_types,
-            reserved_names,
-            children,
-            global_schema: TokenStream::new(),
-        },
-    )
+    let global_schema = TokenStream::new();
+    (item, ElementFields { field_idents, attribute_types, reserved_names, children, global_schema })
 }
 
 fn hx_trigger_methods(event_enum: &Ident) -> TokenStream {
@@ -781,11 +773,11 @@ fn slotted_parts(
 /// What [`element`] leaves for ports: the field names and Rust types of the
 /// attributes, the names taken before the slots and whether it has children.
 pub(super) struct ElementFields {
-    pub(super) global_schema: TokenStream,
     pub(super) field_idents: Vec<Ident>,
     pub(super) attribute_types: Vec<TokenStream>,
     pub(super) reserved_names: Names,
     pub(super) children: Children,
+    pub(super) global_schema: TokenStream,
 }
 
 /// The setter of `attribute`, whose field is `field` and whose type without
