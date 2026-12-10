@@ -151,12 +151,13 @@ macro_rules! maud_html {
 
 /// Installs a crate-visible `html!` wrapper inside the generated kit's module.
 /// Pass its crate-qualified path, e.g. `sofi::bind_maud!(crate::ui)`. A single module name denotes a root module.
+/// `self` and `super` paths are rejected because a caller may invoke `html!` in another module.
 #[cfg(feature = "maud-macro")]
 #[macro_export]
 #[expect(clippy::crate_in_macro_def, reason = "a bare kit name belongs to the caller, not Sofi")]
 macro_rules! bind_maud {
-    (self) => { $crate::bind_maud!(@wrapper [self], $); };
-    (super) => { $crate::bind_maud!(@wrapper [super], $); };
+    (self $(:: $tail:ident)*) => { ::core::compile_error!("bind_maud! cannot bind a self-relative path; use the kit's crate-qualified path, e.g. crate::ui"); };
+    (super $(:: $tail:ident)*) => { ::core::compile_error!("bind_maud! cannot bind a super-relative path; use the kit's crate-qualified path, e.g. crate::ui"); };
     (crate) => { $crate::bind_maud!(@wrapper [crate], $); };
     ($kit:ident) => { $crate::bind_maud!(@wrapper [crate::$kit], $); };
     ($($kit:ident)::+) => { $crate::bind_maud!(@wrapper [$($kit)::+], $); };

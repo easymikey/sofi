@@ -2,6 +2,20 @@
 //! controls use the same generated kit as the rendering tests.
 //!
 //! ```compile_fail
+//! mod kit { kitgen::bind_maud!(self); }
+//! ```
+//! ```compile_fail
+//! mod kit { mod nested { kitgen::bind_maud!(super::kit); } }
+//! ```
+//! ```compile_fail
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/style_slot.rs")); }
+//! let _ = kitgen::maud_html!(kit; x-panel style;);
+//! ```
+//! ```compile_fail
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-button hx-"bad injected";);
+//! ```
+//! ```compile_fail
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-buttonx {});
 //! ```
@@ -85,8 +99,8 @@ mod tests {
         }
     }
     #[test]
-    fn quoted_raw_names_follow_maud_without_allowing_attribute_injection() {
-        let actual = ui::html! { ui-button "hx-on::*"="<&" hx-"bad injected"; };
+    fn quoted_raw_names_allow_punctuation() {
+        let actual = ui::html! { ui-button "hx-on::*"="<&"; };
         let native = maud::html! { ui-button "hx-on::*"="<&" {} };
         assert_eq!(actual.0, native.0);
     }

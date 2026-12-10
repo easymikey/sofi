@@ -41,18 +41,22 @@ fn bracket(input: ParseStream<'_>) -> Result<Expr> {
 }
 fn class(input: ParseStream<'_>) -> Result<TokenStream> {
     input.parse::<Token![.]>()?;
-    let class = name(input)?.0;
+    let (class, tokens) = name(input)?;
+    let span = tokens.span();
     if input.peek(token::Bracket) {
         let flag = bracket(input)?;
         Ok(
-            quote! { .add_class(::core::convert::identity::<::core::primitive::bool>(#flag).then_some(#class)) },
+            quote_spanned! {span=> .add_class(::core::convert::identity::<::core::primitive::bool>(#flag).then_some(#class)) },
         )
     } else {
-        Ok(quote! { .add_class(#class) })
+        Ok(quote_spanned! {span=> .add_class(#class) })
     }
 }
-fn raw(key: &str) -> bool {
+fn raw_global(key: &str) -> bool {
     matches!(key, "id" | "class" | "style" | "role" | "slot")
+}
+fn raw(key: &str) -> bool {
+    raw_global(key)
         || ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
         || key
             .strip_prefix("on")
@@ -119,8 +123,9 @@ fn attribute(
     }
     if input.peek(Token![#]) {
         input.parse::<Token![#]>()?;
-        let id = name(input)?.0;
-        return Ok(quote! { .attr("id", #id) });
+        let (id, tokens) = name(input)?;
+        let span = tokens.span();
+        return Ok(quote_spanned! {span=> .attr("id", #id) });
     }
     let (key, tokens) = name(input)?;
     let span = tokens.span();
@@ -128,6 +133,13 @@ fn attribute(
     let bracketed = input.peek(token::Bracket);
     let setter = schema.attrs.get(&key);
     if setter.is_none() && raw(&key) {
+        // Match the generated builder's `is_name` guard, but report a static typo here.
+        if key.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)) {
+            return Err(Error::new_spanned(tokens, format!("invalid raw attribute name `{key}`")));
+        }
+        if !has_value && raw_global(&key) {
+            return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
+        }
         return raw_attribute(input, span, &key, has_value);
     }
     let (mut method, flag) = setter.cloned().ok_or_else(|| {
@@ -171,13 +183,14 @@ fn raw_attribute(
 }
 fn typed_bracket(input: ParseStream<'_>, has_value: bool, flag: bool) -> Result<TokenStream> {
     let expr = bracket(input)?;
+    let span = expr.span();
     Ok(if !has_value {
-        quote! { ::core::convert::identity::<::core::primitive::bool>(#expr) }
+        quote_spanned! {span=> ::core::convert::identity::<::core::primitive::bool>(#expr) }
     } else if flag {
         // Legacy `disabled=[bool]` also accepts `Option<bool>`.
         quote! { #expr }
     } else {
-        quote! { ::core::convert::identity::<::core::option::Option<_>>(#expr) }
+        quote_spanned! {span=> ::core::convert::identity::<::core::option::Option<_>>(#expr) }
     })
 }
 fn value(input: ParseStream<'_>) -> Result<TokenStream> {
