@@ -60,8 +60,10 @@ pub(super) fn element(
     let schema = kit.tags.get(tag).ok_or_else(|| {
         Error::new_spanned(name_tokens, format!("unknown custom element `{tag}`"))
     })?;
+    let mut shorthand_id = false;
     let attrs = std::iter::from_fn(|| {
-        (!input.peek(token::Brace) && !input.peek(Token![;])).then(|| attribute(input, schema, tag))
+        (!input.peek(token::Brace) && !input.peek(Token![;]))
+            .then(|| attribute(input, schema, tag, &mut shorthand_id))
     })
     .collect::<Result<TokenStream>>()?;
     let children = if input.peek(token::Brace) {
@@ -84,9 +86,17 @@ fn children(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     let body = parse::body(kit, &inner)?;
     Ok(quote! { .children(::maud::html! { #body }) })
 }
-fn attribute(input: ParseStream<'_>, schema: &Element, tag: &str) -> Result<TokenStream> {
+fn attribute(
+    input: ParseStream<'_>,
+    schema: &Element,
+    tag: &str,
+    shorthand_id: &mut bool,
+) -> Result<TokenStream> {
     if input.peek(Token![.]) {
         return classes(input);
+    }
+    if input.peek(Token![#]) && core::mem::replace(shorthand_id, true) {
+        return Err(input.error("duplicate shorthand id on custom element"));
     }
     if input.peek(Token![#]) {
         input.parse::<Token![#]>()?;
@@ -126,7 +136,7 @@ fn value(input: ParseStream<'_>) -> Result<TokenStream> {
         let inner;
         bracketed!(inner in input);
         let flag = inner.parse::<Expr>()?;
-        return Ok(quote! { { let flag: bool = #flag; flag } });
+        return Ok(quote! { ::core::convert::identity::<::core::primitive::bool>(#flag) });
     }
     if input.peek(token::Paren) {
         let inner;

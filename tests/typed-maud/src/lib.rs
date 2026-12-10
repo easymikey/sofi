@@ -9,6 +9,10 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button labelx="x" {});
 //! ```
+//! ```compile_fail
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-button #first #second {});
+//! ```
 //! ```compile_fail,E0277
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button variant="danger" {});
@@ -37,6 +41,13 @@ pub fn form() -> maud::Markup {
 #[cfg(test)]
 mod tests {
     use super::{library, ui};
+    #[test]
+    fn bracket_flag_does_not_bind_a_caller_constant() {
+        #[allow(non_upper_case_globals, reason = "regression for a caller binding named flag")]
+        const flag: bool = false;
+        let busy = !flag;
+        assert_eq!(ui::html! { ui-button disabled=[busy]; }.0, "<ui-button disabled></ui-button>");
+    }
     #[test]
     fn every_manifest_tag_renders_under_its_own_name() {
         include!(concat!(env!("OUT_DIR"), "/all.rs"));
