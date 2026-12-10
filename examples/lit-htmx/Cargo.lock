@@ -137,6 +137,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "css-tokenize"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1ad48f06c01b658df3098d4fec3a598a6adc2c72cbe3193a87b4e4303eb6f8"
+
+[[package]]
 name = "dashmap"
 version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1206,8 +1212,9 @@ dependencies = [
 
 [[package]]
 name = "sofi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "css-tokenize",
  "deunicode",
  "heck",
  "oxc_allocator",
@@ -1227,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-types"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "nodejs-semver",

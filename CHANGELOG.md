@@ -3,13 +3,15 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+## [0.4.0] - 2026-12-10
+
 ### Features
 
-- **build:** Generate bindings and embedded JS/CSS assets on `cargo build` from local paths and pinned packages, with an optional Axum router. `sofi init --build-rs` scaffolds the Cargo integration for both registry and path libraries.
-- **codegen:** Generate typed CSS variables and theme classes from bundled stylesheets.
-- **cli:** Scaffold a runnable Axum, Maud and htmx project with `sofi new`.
-- **axum:** Reload development pages when the server restarts, without a Node process or release-time listener.
-- **maud:** Load the module from `sofi sync --bundle` with `bundle_head_markup()`, without passing tags or a bundle filename
+- **build:** Generate bindings and embed JS and CSS from local or pinned packages during `cargo build`. Use `sofi init --build-rs` to configure the build script
+- **codegen:** Use typed CSS variables and theme classes from bundled stylesheets
+- **cli:** Scaffold a runnable Axum, Maud and htmx app with `sofi new`
+- **axum:** Serve embedded assets with the generated router and reload development pages when the server restarts
+- **maud:** Load the module from `sofi sync --bundle` with `bundle_head_markup()` instead of passing tags or a bundle filename
 
 ## [0.3.0] - 2026-12-09
 
@@ -59,7 +61,8 @@
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
 <!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/easymikey/sofi/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/easymikey/sofi/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/easymikey/sofi/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/easymikey/sofi/releases/tag/v0.1.0
