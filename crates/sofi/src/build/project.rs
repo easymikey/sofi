@@ -126,7 +126,7 @@ pub(super) fn load(
         ));
     }
     let backend = config.build.backend.unwrap_or_default();
-    let watches: BTreeSet<_> = [cargo, root.join("src")]
+    let mut watches: BTreeSet<_> = [cargo, root.join("src")]
         .into_iter()
         .chain([standalone, root.join("templates")].into_iter().filter(|p| p.exists()))
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
@@ -153,7 +153,9 @@ pub(super) fn load(
             .map_err(|source| BuildError::Library { name: name.clone(), source })?;
     }
     project.backend = head_backend(&project.libs, config.build.backend)?;
-    let fingerprint = fingerprint(&project, &text, out, tool, watches)?;
+    let facts = collect_inputs(&project, out, &mut watches)?;
+    let key = fingerprint(&project, &KeyInputs { config: &text, out, tool }, &facts);
+    let fingerprint = Fingerprint { key, watches };
     Ok((project, fingerprint))
 }
 
@@ -308,40 +310,70 @@ impl ToolIdentity {
     }
 }
 
-fn fingerprint(
+struct KeyInputs<'a> {
+    config: &'a str,
+    out: &'a Path,
+    tool: &'a ToolIdentity,
+}
+
+fn collect_inputs(
     project: &Project,
-    config: &str,
     out: &Path,
-    tool: &ToolIdentity,
-    mut watches: BTreeSet<PathBuf>,
-) -> io::Result<Fingerprint> {
-    // Bump the format when changing emitted code or selection semantics between releases.
-    let mut hash = Sha256::new();
-    hash.update(format!(
-        "sofi-build-v5:{}:{:?}:{}",
-        env!("CARGO_PKG_VERSION"),
-        project.mode,
-        digest(config.as_bytes())
-    ));
-    hash.update(tool.modified_nanos.to_le_bytes());
-    hash.update(tool.len.to_le_bytes());
-    hash.update(digest(tool.executable.as_os_str().as_encoded_bytes()));
-    hash.update(digest(out.as_os_str().as_encoded_bytes()));
+    watches: &mut BTreeSet<PathBuf>,
+) -> io::Result<BTreeMap<PathBuf, String>> {
     let mutable: BTreeSet<_> = project
         .local
         .iter()
         .chain(project.libs.iter().filter_map(|l| l.settings.types.as_ref()))
         .chain(project.assets.values())
         .collect();
+    let mut files = BTreeSet::new();
+    let mut collect = |file: &Path| {
+        files.insert(file.to_owned());
+        Ok(())
+    };
     for path in mutable {
         let real = checked_input(path, out)?;
         watches.insert(real.clone());
-        walk(&real, &mut |file| hash_file(&mut hash, file))?;
+        walk(&real, &mut collect)?;
+    }
+    let mut index = super::digests::Index::load(out)?;
+    let facts = files
+        .into_iter()
+        .map(|path| {
+            let content = index.hash(&path, |p| fs::read(p))?;
+            Ok((path, content))
+        })
+        .collect::<io::Result<_>>()?;
+    index.save(out)?;
+    Ok(facts)
+}
+
+fn fingerprint(
+    project: &Project,
+    inputs: &KeyInputs<'_>,
+    facts: &BTreeMap<PathBuf, String>,
+) -> String {
+    // Bump the format when changing emitted code or selection semantics between releases.
+    let mut hash = Sha256::new();
+    hash.update(format!(
+        "sofi-build-v6:{}:{:?}:{}",
+        env!("CARGO_PKG_VERSION"),
+        project.mode,
+        digest(inputs.config.as_bytes())
+    ));
+    hash.update(inputs.tool.modified_nanos.to_le_bytes());
+    hash.update(inputs.tool.len.to_le_bytes());
+    hash.update(digest(inputs.tool.executable.as_os_str().as_encoded_bytes()));
+    hash.update(digest(inputs.out.as_os_str().as_encoded_bytes()));
+    for (path, content) in facts {
+        hash.update(digest(path.as_os_str().as_encoded_bytes()));
+        hash.update(content);
     }
     for (_, path) in &project.cached {
         hash.update(digest(path.as_os_str().as_encoded_bytes()));
     }
-    Ok(Fingerprint { key: format!("{:x}", hash.finalize()), watches })
+    format!("{:x}", hash.finalize())
 }
 
 pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
@@ -372,12 +404,6 @@ fn checked_input(path: &Path, out: &Path) -> io::Result<PathBuf> {
         return Err(invalid(format!("build input overlaps OUT_DIR: {}", real.display())));
     }
     Ok(real)
-}
-
-fn hash_file(hash: &mut Sha256, path: &Path) -> io::Result<()> {
-    hash.update(digest(path.as_os_str().as_encoded_bytes()));
-    hash.update(digest(&fs::read(path)?));
-    Ok(())
 }
 
 fn read_sources(dir: &Path, kind: SourceKind, files: &mut Vec<SourceFile>) -> io::Result<()> {

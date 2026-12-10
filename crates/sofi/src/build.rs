@@ -7,6 +7,7 @@
 
 pub mod bundle;
 mod catalog;
+mod digests;
 mod emit;
 mod error;
 pub use error::BuildError;
@@ -194,6 +195,7 @@ fn output_status(previous: Option<&State>, out: &Path) -> OutputStatus {
     if complete { OutputStatus::Complete } else { OutputStatus::Incomplete }
 }
 
+#[derive(Clone, Copy)]
 struct PlanInputs<'a> {
     key: &'a str,
     module: &'a Path,

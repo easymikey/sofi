@@ -99,11 +99,14 @@ pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Gener
         }?;
         let name = sofi_core::config::rust_name(lib.name.as_str().trim_start_matches('@'));
         let name = format!("lib_{name}");
-        if generated.modules.insert(name.clone(), code).is_some() {
-            return Err(BuildError::InvalidInput(format!(
-                "conflicting library module name {name}"
-            )));
-        }
+        let conflict =
+            || BuildError::InvalidInput(format!("conflicting library module name {name}"));
+        generated
+            .modules
+            .insert(name.clone(), code)
+            .is_none()
+            .then_some(())
+            .ok_or_else(conflict)?;
         generated.components.extend(rows);
     }
     Ok(generated)
