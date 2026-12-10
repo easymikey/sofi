@@ -12,7 +12,7 @@ mod ui {
 async fn page() -> Markup {
     html! {
         (DOCTYPE)
-        html lang="en" {
+        html lang="en" class=(ui::Theme::Day.as_str()) {
             head {
                 meta charset="utf-8";
                 title { "Sofi starter" }
@@ -29,7 +29,9 @@ async fn page() -> Markup {
 }
 
 async fn notice() -> Markup {
-    html! { (ui::StarterNotice::new().children(html! { "Hello from Axum!" })) }
+    html! { (ui::StarterNotice::new()
+        .style(format!("color: {}", ui::tokens::NOTICE_COLOR))
+        .children(html! { "Hello from Axum!" })) }
 }
 
 fn app() -> Router {
