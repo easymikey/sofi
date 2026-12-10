@@ -12,7 +12,7 @@ maud = { version = "0.27", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 
 [build-dependencies]
-sofi = { SOFI_SOURCE, features = ["axum"] }
+sofi = { version = "SOFI_VERSION", features = ["axum"] }
 
 [package.metadata.sofi.build]
 backend = "maud"

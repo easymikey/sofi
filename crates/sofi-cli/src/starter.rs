@@ -36,7 +36,7 @@ fn create(name: &str) -> io::Result<()> {
     fs::create_dir(root.join("kit"))?;
     let manifest = include_str!("../starter/Cargo.toml.in")
         .replace("APP_NAME", name)
-        .replace("SOFI_SOURCE", &dependency_source(env!("CARGO_PKG_VERSION")));
+        .replace("SOFI_VERSION", env!("CARGO_PKG_VERSION"));
     let files: &[(&str, &[u8])] = &[
         ("Cargo.toml", manifest.as_bytes()),
         (".gitignore", b"/target\n"),
@@ -52,20 +52,4 @@ fn create(name: &str) -> io::Result<()> {
     files
         .iter()
         .try_for_each(|(file, bytes)| fs::File::create_new(root.join(file))?.write_all(bytes))
-}
-
-fn dependency_source(cli_version: &str) -> String {
-    // This development CLI shares a version with a release that predates the build API.
-    if cli_version == "0.3.0" {
-        return r#"git = "https://github.com/easymikey/sofi", rev = "0d3e08a293696d74bc172818dafc13312ddb8e18""#.to_owned();
-    }
-    format!("version = {cli_version:?}")
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn released_starters_use_the_cli_version_from_crates_io() {
-        assert_eq!(super::dependency_source("1.2.3"), r#"version = "1.2.3""#);
-    }
 }

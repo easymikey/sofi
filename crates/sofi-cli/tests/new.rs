@@ -38,8 +38,11 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let result = new(parent.path(), "starter-demo");
         assert!(result.status.success(), "{}", stderr(&result));
+        let checkout =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi").canonicalize().unwrap();
+        let override_source = format!("patch.crates-io.sofi.path={:?}", checkout.to_str().unwrap());
         let status = Command::new(env!("CARGO"))
-            .arg("test")
+            .args(["--config", &override_source, "test"])
             .current_dir(parent.path().join("starter-demo"))
             .status()
             .unwrap();
