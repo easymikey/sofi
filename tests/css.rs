@@ -94,9 +94,10 @@ mod tests {
         assert!(code.contains(r#"pub const COLOR_PRIMARY: &str = "var(--sl-color-primary)";"#));
         assert!(code.contains(r#"pub const SPACING_X_LARGE: &str = "var(--sl-spacing-x-large)";"#));
         assert!(code.contains(r#"pub const BRAND_SURFACE: &str = "var(--brand-surface)";"#));
-        for absent in ["IGNORED_COMMENT", "QUOTED", "REFERENCE_ONLY"] {
-            assert!(!code.contains(absent), "{code}");
-        }
+        assert!(
+            ["IGNORED_COMMENT", "QUOTED", "REFERENCE_ONLY"].iter().all(|word| !code.contains(word)),
+            "{code}"
+        );
         assert!(output.inputs.contains(&sofi::Input::Project { path: css_path }));
     }
 }
