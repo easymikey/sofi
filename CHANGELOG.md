@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+## [0.5.0] - 2026-12-10
+
 ### Features
 
 - **maud:** Write manifest-checked custom elements directly in Maud templates with the optional `maud-macro` feature
@@ -65,7 +67,8 @@
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
 <!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/easymikey/sofi/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/easymikey/sofi/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/easymikey/sofi/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/easymikey/sofi/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/easymikey/sofi/compare/v0.1.0...v0.2.0

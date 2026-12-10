@@ -25,16 +25,16 @@ sofi generates typed Rust bindings from a Custom Elements Manifest (`custom-elem
 
 ## Quick start
 
-For the released CLI, run `cargo install --locked sofi-cli` and follow the [manifest and package walkthrough](docs/getting-started.md).
-
-With Rust 1.96 or later, try this checkout's typed Axum + Maud + htmx starter from the repository root. The Cargo override uses the same Sofi source as the CLI rather than assuming the feature is on crates.io:
+With Rust 1.96 or later, install the CLI from crates.io and scaffold a typed Axum + Maud + htmx app:
 
 ```sh
-cargo run --locked -p sofi-cli -- new my-app
+cargo install --locked sofi-cli
+sofi new my-app
 cd my-app
-printf '\n[patch.crates-io]\nsofi = { path = "../crates/sofi" }\n' >> Cargo.toml
 cargo run
 ```
+
+For an existing project, follow the [manifest and package walkthrough](docs/getting-started.md).
 
 Open <http://127.0.0.1:3000> and click **Request a notice**. The server renders a `starter-notice` fragment; htmx swaps it into the page. In the generated app, the binding targets the kit inside the bundle, not the shared bundle module:
 

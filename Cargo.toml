@@ -42,10 +42,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 similar = "2.7"
-sofi = { path = "crates/sofi", version = "=0.4.0", default-features = false }
-sofi-core = { path = "crates/sofi-core", version = "=0.4.0" }
-sofi-macros = { path = "crates/sofi-macros", version = "=0.4.0" }
-sofi-types = { path = "crates/sofi-types", version = "=0.4.0", default-features = false }
+sofi = { path = "crates/sofi", version = "=0.5.0", default-features = false }
+sofi-core = { path = "crates/sofi-core", version = "=0.5.0" }
+sofi-macros = { path = "crates/sofi-macros", version = "=0.5.0" }
+sofi-types = { path = "crates/sofi-types", version = "=0.5.0", default-features = false }
 strsim = "0.11"
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
 tar = { version = "0.4", default-features = false }

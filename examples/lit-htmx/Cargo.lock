@@ -1212,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "sofi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "css-tokenize",
  "deunicode",
@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-types"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "nodejs-semver",
