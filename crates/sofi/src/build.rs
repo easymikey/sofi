@@ -69,8 +69,11 @@ pub fn sync_used_bundle() -> Result<(), BuildError> {
     for key in inputs {
         writeln!(cargo, "cargo:rerun-if-env-changed={key}")?;
     }
-    let watches = sync_used_bundle_to_out_dir(&root, &out, cache.as_ref())?;
-    for path in watches {
+    let result = sync_project(&root, &out, cache.as_ref())?;
+    if let Some(warning) = result.warning {
+        writeln!(cargo, "cargo:warning={warning}")?;
+    }
+    for path in result.watches {
         let value = path
             .to_str()
             .filter(|s| !s.contains(['\n', '\r']))
@@ -97,6 +100,15 @@ pub fn sync_used_bundle_to_out_dir(
     out: &Path,
     cache: Option<&Cache>,
 ) -> Result<BTreeSet<PathBuf>, BuildError> {
+    Ok(sync_project(root, out, cache)?.watches)
+}
+
+struct SyncResult {
+    watches: BTreeSet<PathBuf>,
+    warning: Option<String>,
+}
+
+fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncResult, BuildError> {
     let at = |path: &Path, source| BuildError::Path { path: path.into(), source };
     fs::create_dir_all(out).map_err(|e| at(out, e))?;
     let out = fs::canonicalize(out).map_err(|e| at(out, e))?;
@@ -106,8 +118,9 @@ pub fn sync_used_bundle_to_out_dir(
     let state_path = out.join("sofi-fingerprint.txt");
     let mut previous: Option<State> =
         fs::read(&state_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    if previous.as_ref().is_some_and(|s| s.current(&project, &out, &mentions)) {
-        return Ok(project.watches);
+    if let Some(state) = previous.as_ref().filter(|s| s.current(&project, &out, &mentions)) {
+        let warning = state.warning(&mentions);
+        return Ok(SyncResult { watches: project.watches, warning });
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
@@ -123,6 +136,7 @@ pub fn sync_used_bundle_to_out_dir(
         write_changed(&state_path, &serde_json::to_vec(old)?)?;
     }
     let outputs = emit::write(&out, &project, &generated, &js)?;
+    let warning = selection_warning(selected.is_empty(), &generated.components, &mentions);
     let state = State { inputs: project.key, components: generated.components, selected, outputs };
     for path in previous
         .iter()
@@ -132,7 +146,7 @@ pub fn sync_used_bundle_to_out_dir(
         remove_stale(&out, path)?;
     }
     write_changed(&state_path, &serde_json::to_vec(&state)?)?;
-    Ok(project.watches)
+    Ok(SyncResult { watches: project.watches, warning })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -144,12 +158,23 @@ struct State {
 }
 
 impl State {
+    fn warning(&self, mentions: &UsedMentions) -> Option<String> {
+        selection_warning(self.selected.is_empty(), &self.components, mentions)
+    }
     fn current(&self, project: &Project, out: &Path, mentions: &UsedMentions) -> bool {
         self.inputs == project.key
             && self.outputs.contains(Path::new(&project.module))
             && self.selected == catalog::select(&self.components, mentions)
             && self.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| f.is_file()))
     }
+}
+
+fn selection_warning(
+    empty: bool,
+    components: &[Component],
+    mentions: &UsedMentions,
+) -> Option<String> {
+    if empty { catalog::unknown_warning(components, mentions) } else { None }
 }
 
 fn remove_stale(out: &Path, path: &Path) -> io::Result<()> {
@@ -216,5 +241,33 @@ mod cache_inputs_tests {
             cache_inputs(|key| (Some(key) == set).then(|| PathBuf::from("cache-root")));
         assert_eq!(cache.is_some(), set.is_some());
         assert_eq!(watched, expected.iter().copied().collect());
+    }
+}
+
+#[cfg(test)]
+mod warning_tests {
+    use super::*;
+
+    #[test]
+    fn no_selection_only_warns_about_markup_tags_on_cold_and_warm_builds() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let out = root.join("out");
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
+        let config =
+            format!("[dependencies]\n'@acme/kit'={{path={:?}}}\n", project.to_str().unwrap());
+        fs::write(root.join("sofi.toml"), config).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        let source = root.join("src/lib.rs");
+        fs::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
+        let cold = sync_project(root, &out, None).unwrap().warning.unwrap();
+        assert!(cold.contains("<other-notice>") && cold.contains("Check the tag spelling"));
+        assert_eq!(sync_project(root, &out, None).unwrap().warning, Some(cold));
+        fs::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
+        assert!(sync_project(root, &out, None).unwrap().warning.is_none());
+        fs::write(&source, "fn page() { html! { x-button {} other-notice {} } }").unwrap();
+        assert!(sync_project(root, &out, None).unwrap().warning.is_none());
+        fs::write(source, "").unwrap();
+        assert!(sync_project(root, &out, None).unwrap().warning.is_none());
     }
 }

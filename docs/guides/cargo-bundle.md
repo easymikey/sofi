@@ -31,7 +31,7 @@ fn app() -> axum::Router {
 }
 ```
 
-Now add a builder to any `.rs` file under `src/`, including handlers returning only an htmx fragment. Run `cargo run`: Sofi selects matching builders, `Tag` variants and literal tags, including manifest dependencies, and links their browser modules. Templates in an existing `templates/` directory are scanned too. Dynamically assembled tag or Rust names are not static mentions: use a literal or a typed builder. The CLI and Node are not required on `PATH`.
+Now add a builder to any `.rs` file under `src/`, including handlers returning only an htmx fragment. Run `cargo run`: Sofi selects matching builders, `Tag` variants and literal tags, including manifest dependencies, and links their browser modules. Templates in an existing `templates/` directory are scanned too. Dynamically assembled tag or Rust names are not static mentions: use a literal or a typed builder. When nothing is selected but actual markup contains unknown custom tags, Cargo warns with the tag names and suggests checking the spelling or configured libraries. Empty pages and ordinary hyphenated Rust strings do not trigger this warning. The CLI and Node are not required on `PATH`.
 
 ## Using tokens and themes
 

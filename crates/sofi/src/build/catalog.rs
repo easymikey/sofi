@@ -33,6 +33,18 @@ pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<(S
         .collect()
 }
 
+pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Option<String> {
+    let unknown = mentions
+        .markup_tags()
+        .iter()
+        .filter(|tag| {
+            !rows.iter().any(|row| row.tag == tag.as_str() || row.original == tag.as_str())
+        })
+        .map(|tag| format!("<{tag}>"))
+        .collect::<Vec<_>>();
+    (!unknown.is_empty()).then(|| format!("no components selected; unknown custom tags: {}. Check the tag spelling and the libraries configured in Sofi.", unknown.join(", ")))
+}
+
 fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
     row.builder.as_ref().is_some_and(|builder| {
         mentions.matches(&row.tag, builder, &row.variant) || mentions.tags().contains(&row.original)
