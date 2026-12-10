@@ -33,7 +33,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "builds a standalone consumer; requires Cargo dependency downloads or a populated cache"]
+    #[ignore = "run by just test-consumer after fetching locked dependencies"]
     fn generated_consumer_serves_page_fragment_and_assets() {
         let parent = tempfile::tempdir().unwrap();
         let result = new(parent.path(), "starter-demo");
@@ -41,11 +41,18 @@ mod tests {
         let checkout =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../sofi").canonicalize().unwrap();
         let override_source = format!("patch.crates-io.sofi.path={:?}", checkout.to_str().unwrap());
-        let status = Command::new(env!("CARGO"))
-            .args(["--config", &override_source, "test"])
-            .current_dir(parent.path().join("starter-demo"))
-            .status()
+        let project = parent.path().join("starter-demo");
+        let workspace = checkout.join("../..");
+        fs::copy(workspace.join("Cargo.lock"), project.join("Cargo.lock")).unwrap();
+        let test = "tests::serves_page_fragment_and_embedded_scripts";
+        let run = Command::new(env!("CARGO"))
+            .args(["--config", &override_source, "test", "--offline", "--", "--exact", test])
+            .current_dir(project)
+            .env("CARGO_TARGET_DIR", workspace.join("target/starter-consumer"))
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(run.status.success(), "{run:?}");
+        let stdout = String::from_utf8(run.stdout).unwrap();
+        assert!(stdout.contains("1 passed"), "{stdout}");
     }
 }
