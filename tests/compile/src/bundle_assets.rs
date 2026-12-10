@@ -53,6 +53,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stable_assets_revalidate_their_bytes_and_return_no_body_on_a_match()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use axum::http::{
+            Request, StatusCode,
+            header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH},
+        };
+        let url = "/vendor/@acme/kit@1.0.0/dist/theme.css";
+        let css = include_bytes!("../../fixtures/sync-kit/dist/theme.css");
+        let tag = etag(css);
+        let changed = etag(&[css.as_slice(), b"/* edit */"].concat());
+        let mismatched = send(Request::get(url).header(IF_NONE_MATCH, changed)).await?;
+        check_headers(&mismatched, "text/css; charset=utf-8", "no-cache");
+        assert_eq!(
+            mismatched.headers().get(ETAG).and_then(|v| v.to_str().ok()),
+            Some(tag.as_str())
+        );
+        let body = axum::body::to_bytes(mismatched.into_body(), css.len()).await?;
+        check_bytes(&body, css);
+        let candidates = [tag.clone(), format!("\"miss,with-comma\", W/{tag}"), "*".to_owned()];
+        for field in candidates {
+            let response = send(Request::get(url).header(IF_NONE_MATCH, field)).await?;
+            check_not_modified(response, &tag).await?;
+        }
+        let head = send(Request::head(url).header(IF_NONE_MATCH, &tag)).await?;
+        check_not_modified(head, &tag).await?;
+        let fresh = send(Request::head(url)).await?;
+        assert_eq!(fresh.status(), StatusCode::OK);
+        assert_eq!(
+            fresh.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+        assert!(axum::body::to_bytes(fresh.into_body(), 0).await?.is_empty());
+        Ok(())
+    }
+
+    fn etag(bytes: &[u8]) -> String {
+        use sha2::{Digest as _, Sha256};
+        format!("\"{:x}\"", Sha256::digest(bytes))
+    }
+
+    async fn check_not_modified(
+        response: axum::response::Response,
+        tag: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use axum::http::{
+            StatusCode,
+            header::{CACHE_CONTROL, ETAG},
+        };
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            response.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+        assert_eq!(response.headers().get(ETAG).and_then(|v| v.to_str().ok()), Some(tag));
+        assert!(axum::body::to_bytes(response.into_body(), 0).await?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn source_maps_and_vector_images_have_browser_mime_types()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let map = get("/vendor/@acme/kit@1.0.0/dist/shared.js.map").await?;
+        check_headers(&map, "application/json", "no-cache");
+        let icon = get("/vendor/@acme/kit@1.0.0/dist/icons/star.svg").await?;
+        check_headers(&icon, "image/svg+xml", "no-cache");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn reload_is_dev_only_and_reconnects_report_the_same_process()
     -> Result<(), Box<dyn std::error::Error>> {
         let response = get("/__sofi_reload").await?;
@@ -70,8 +139,14 @@ mod tests {
     }
 
     async fn get(url: &str) -> Result<axum::response::Response, Box<dyn std::error::Error>> {
+        send(axum::http::Request::get(url)).await
+    }
+
+    async fn send(
+        request: axum::http::request::Builder,
+    ) -> Result<axum::response::Response, Box<dyn std::error::Error>> {
         use tower::ServiceExt as _;
-        let request = axum::http::Request::get(url).body(axum::body::Body::empty())?;
+        let request = request.body(axum::body::Body::empty())?;
         Ok(axum::Router::new().merge(assets_router()).oneshot(request).await?)
     }
 
