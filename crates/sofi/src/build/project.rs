@@ -118,10 +118,8 @@ pub(super) fn load(root: &Path, out: &Path, cache: Option<&Cache>) -> io::Result
         .chain([standalone, root.join("templates")].into_iter().filter(|p| p.exists()))
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
         .collect();
-    for watch in &watches {
-        if watch.try_exists()? {
-            checked_input(watch, out)?;
-        }
+    for watch in watches.iter().filter(|p| p.exists()) {
+        checked_input(watch, out)?;
     }
     let mut project = Project {
         root: root.into(),

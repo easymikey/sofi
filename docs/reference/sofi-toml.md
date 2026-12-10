@@ -53,7 +53,7 @@ Every entry needs exactly one of `path` or `version`. Paths resolve relative to 
 
 ## Notes
 
-- **`Cargo.toml` metadata**: You can place `[dependencies]` and `[pins]` under `[package.metadata.sofi.dependencies]` and `[package.metadata.sofi.pins]` instead of `sofi.toml`; having both files configured is an error.
+- **`Cargo.toml` metadata**: You can place `[dependencies]` and `[pins]` under `[package.metadata.sofi.dependencies]` and `[package.metadata.sofi.pins]` instead of `sofi.toml`. The CLI rejects projects with both configurations. The Cargo build adapter prefers the metadata and falls back to `sofi.toml` when it is absent.
 - **Entries without `output`**: Table entries without `output` (such as `sofi init --build-rs` libraries) and bare-range script packages (`"htmx.org" = "^2.0.0"`) are pinned and vendored, and skipped by `sofi gen`. Setting `backend`, `layout`, `types`, `only`, `except`, `strip-prefix`, or `rename` without `output` is an error.
 - **`[pins]`**: Managed by `sofi add`, `sofi update`, `sofi remove`, and `sofi prune`. Stores exact `version` and `integrity` (`sha256-`, `sha384-`, or `sha512-`) for every resolved package.
 

@@ -37,9 +37,11 @@ mod tests {
         assert!(overlaps.to_string().contains("overlaps OUT_DIR"));
         let assets = out.join("sofi-assets");
         let watches = sync(root, &out, None).unwrap();
-        for path in ["src", "Cargo.toml", "sofi.toml"] {
-            assert!(watches.contains(&fs::canonicalize(root.join(path)).unwrap()));
-        }
+        assert!(
+            ["src", "Cargo.toml", "sofi.toml"]
+                .iter()
+                .all(|path| watches.contains(&fs::canonicalize(root.join(path)).unwrap()))
+        );
         assert!(watches.iter().all(|p| !p.starts_with(&out)));
         let js = find_bundle_file(&assets).unwrap();
         let bytes = fs::read_to_string(&js).unwrap();
