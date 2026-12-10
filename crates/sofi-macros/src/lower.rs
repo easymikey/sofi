@@ -52,7 +52,8 @@ fn class(input: ParseStream<'_>) -> Result<TokenStream> {
     }
 }
 fn raw(key: &str) -> bool {
-    ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
+    matches!(key, "id" | "class" | "style" | "role" | "slot")
+        || ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
         || key
             .strip_prefix("on")
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))

@@ -157,6 +157,20 @@ mod tests {
         assert_eq!(actual.0, maud::html! { div.visible title="<&>" { sl-badge { "<&>" } } }.0);
     }
     #[test]
+    fn named_style_slot_does_not_shadow_element_attribute() {
+        mod kit {
+            include!(concat!(env!("OUT_DIR"), "/style_slot.rs"));
+        }
+        for style in [Some("color: red"), None] {
+            let actual = kitgen::maud_html!(kit; x-panel "style"=[style] { x-panel slot="style"; });
+            let mut builder = kit::XPanel::new().style(kit::XPanel::new());
+            if let Some(value) = style {
+                builder = builder.attr("style", value);
+            }
+            assert_eq!(actual.0, maud::html! { (builder) }.0);
+        }
+    }
+    #[test]
     fn colliding_tags_still_select_distinct_builders() {
         #[allow(clippy::upper_case_acronyms, reason = "generated collision fixture")]
         mod kit {

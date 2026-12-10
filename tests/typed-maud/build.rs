@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Elements::<TypedMaud>::new("../fixtures/colliding-tags.json"),
         ),
         Codegen::file("reserved.rs", Elements::<TypedMaud>::new("../fixtures/reserved.json")),
+        Codegen::file("style_slot.rs", Elements::<TypedMaud>::new("style-slot.json")),
         Codegen::file("library.rs", Elements::<TypedMaud>::new(MANIFEST)),
         Codegen::file(
             "ui.rs",
