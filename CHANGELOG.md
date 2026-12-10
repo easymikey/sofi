@@ -6,6 +6,7 @@
 ### Features
 
 - **build:** Generate bindings and embedded JS/CSS assets on `cargo build` from local paths and pinned packages, with an optional Axum router. `sofi init --build-rs` scaffolds the Cargo integration for both registry and path libraries.
+- **axum:** Reload development pages when the server restarts, without a Node process or release-time listener.
 - **maud:** Load the module from `sofi sync --bundle` with `bundle_head_markup()`, without passing tags or a bundle filename
 
 ## [0.3.0] - 2026-12-09

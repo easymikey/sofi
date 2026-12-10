@@ -53,6 +53,27 @@ fn markup(backend: Backend) -> (&'static str, &'static str) {
     }
 }
 
+// A finite SSE response lets EventSource reconnect without a runtime stream dependency.
+// Compare process identities, not connection events: reconnecting to the same server is a no-op.
+const RELOAD_LISTENER: &str = "<script>(() => {
+  let boot;
+  function connect() {
+    const source = new EventSource('/__sofi_reload');
+    source.onmessage = ({data}) => {
+      if (boot !== undefined && boot !== data) {
+        source.close();
+        location.reload();
+      } else {
+        boot = data;
+      }
+    };
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) setTimeout(connect, 1000);
+    };
+  }
+  connect();
+})()</script>";
+
 fn helpers(code: &mut String, project: &Project, (filename, dir): (&str, &str)) -> fmt::Result {
     let head: String = project
         .styles
@@ -61,6 +82,13 @@ fn helpers(code: &mut String, project: &Project, (filename, dir): (&str, &str)) 
         .chain([format!("<script type=\"module\" src=\"{}/{filename}\"></script>", project.prefix)])
         .collect();
     let (ty, expr) = markup(project.backend);
+    let heads = if cfg!(feature = "axum") {
+        format!(
+            "#[cfg(debug_assertions)] const HEAD: &str = concat!({head:?}, {RELOAD_LISTENER:?});\n#[cfg(not(debug_assertions))] const HEAD: &str = {head:?};"
+        )
+    } else {
+        format!("const HEAD: &str = {head:?};")
+    };
     writeln!(
         code,
         r#"#[allow(unused_imports)] pub use __sofi_assets::*;
@@ -71,7 +99,7 @@ pub const ASSETS_DIR: &str = {dir:?};
 pub const BUNDLE_FILENAME: &str = {filename:?};
 /// Compiled-in, self-contained ES module.
 pub const BUNDLE_BYTES: &[u8] = include_bytes!(concat!("sofi-assets/", {filename:?}));
-const HEAD: &str = {head:?};
+{heads}
 /// Stylesheets and the used-component module. Place once in the document head.
 #[must_use]
 pub fn bundle_head_markup() -> {ty} {{ {expr} }}
@@ -99,7 +127,18 @@ const ROUTER: &str = r#"
 /// Serves embedded assets with no runtime filesystem access.
 pub fn assets_router<S: Clone + Send + Sync + 'static>() -> ::axum::Router<S> {
     use ::axum::{Router, routing::get, http::header::{CACHE_CONTROL, CONTENT_TYPE}};
-    ASSETS.iter().enumerate().fold(Router::new(), |router, (i, &(url, mime, bytes))| {
+    let router = Router::new();
+    #[cfg(debug_assertions)]
+    let router = router.route("/__sofi_reload", get(|| async {
+        use ::std::{hash::{BuildHasher as _, RandomState}, sync::OnceLock};
+        static BOOT: OnceLock<String> = OnceLock::new();
+        let event = BOOT.get_or_init(|| {
+            let boot = RandomState::new().hash_one(());
+            format!("retry: 1000\ndata: {boot:x}\n\n")
+        });
+        ([(CONTENT_TYPE, "text/event-stream"), (CACHE_CONTROL, "no-store")], event.as_str())
+    }));
+    ASSETS.iter().enumerate().fold(router, |router, (i, &(url, mime, bytes))| {
         let cache = if i == 0 { "public, max-age=31536000, immutable" } else { "no-cache" };
         router.route(url, get(move || async move { ([(CONTENT_TYPE, mime), (CACHE_CONTROL, cache)], bytes) }))
     })

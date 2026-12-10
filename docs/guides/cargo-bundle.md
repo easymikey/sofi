@@ -35,7 +35,7 @@ Now add a builder to any `.rs` file under `src/`, including handlers returning o
 
 ## Configuration and outputs
 
-Use `[package.metadata.sofi]` in Cargo.toml **or** `sofi.toml` beside it (not both, as with the CLI). Example standalone config for a local library:
+The build script reads `[package.metadata.sofi]` in Cargo.toml first, falling back to `sofi.toml` beside it. Keep only one configuration when using the CLI, which rejects ambiguous projects. Example standalone config for a local library:
 
 ```toml
 [build]
@@ -55,5 +55,9 @@ url-prefix = "/vendor" # default mount path, also used in head URLs
 - The head contains configured CSS links followed by one module script. Maud gets `Markup`, Askama gets a safe display value, and plain HTML (the `ElementBuf` backend) gets ready-to-insert HTML text. Put it in the document once; don't add import maps, `script_tags` or a second load in fragments.
 - Package `assets` are copied under their package-relative URLs, including directory contents. List CSS and its relative resources together. Project `tokens` CSS is embedded too. Explicit extra JS assets such as htmx are served but not automatically executed: include your htmx script as usual. Use static URL-safe filenames and a site-relative mount path.
 - `BUNDLE_FILENAME`, `BUNDLE_BYTES`, and `ASSETS` (URL, MIME type and bytes) work without Axum. Or mount `ServeDir::new(ui::ASSETS_DIR)` at the configured prefix and ship the directory. `assets_router()` needs only the binary: it marks the content-hashed JS immutable, not stable stylesheet URLs.
-- A warm build still scans sources and checks inputs. The fingerprint skips code generation and Oxc when selection, configuration, local package contents and assets are unchanged and the expected files exist. A changed input rebundles to `OUT_DIR/sofi-assets`. Generated files aren't Cargo watches. Put local library inputs outside the output tree; symlinks inside input trees are rejected.
+- A warm build still scans sources and checks inputs. The fingerprint skips code generation and Oxc when selection, configuration, local package contents and assets are unchanged and the expected files exist. A changed input rebundles to `OUT_DIR/sofi-assets`. A missing output is regenerated on the next build-script run. If you manually delete files from `OUT_DIR`, use `cargo clean -p <app>` before rebuilding; generated files are deliberately not Cargo watches. Put local library inputs outside the output tree; symlinks inside input trees are rejected.
 - `cargo build --offline --locked` uses only cached crates and Sofi's local package cache. Seed both beforehand (the Sofi cache defaults to `$XDG_CACHE_HOME/sofi` or `~/.cache/sofi`). Pins name immutable fetched tarballs; use a path dependency for a library you edit. A missing pinned package is an error, never a build-time download.
+
+## Browser reload during development
+
+With the `axum` build feature, a debug build adds a small inline `EventSource` listener to the head and a root route at `/__sofi_reload`. Restart the server yourself or with `cargo watch -x run` or `bacon run`. The browser reloads when the server process changes, not on the initial connection or when reconnecting to the same process. No Node process or polling of source files is involved. The endpoint sends a short, uncached SSE response with a one-second retry, so no additional stream library is required. Serve a single development process on this origin, allow the inline script in your development CSP, and reserve the reload route. In release builds (debug assertions off), neither the route nor the listener is compiled into the application.

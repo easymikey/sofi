@@ -31,6 +31,23 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn reload_is_dev_only_and_reconnects_report_the_same_process()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let response = get("/__sofi_reload").await?;
+        if cfg!(debug_assertions) {
+            check_headers(&response, "text/event-stream", "no-store");
+            let event = axum::body::to_bytes(response.into_body(), 256).await?;
+            assert!(event.starts_with(b"retry: ") && event.ends_with(b"\n\n"));
+            let next = get("/__sofi_reload").await?;
+            let reconnect = axum::body::to_bytes(next.into_body(), 256).await?;
+            check_bytes(&event, &reconnect);
+        } else {
+            assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+        }
+        Ok(())
+    }
+
     async fn get(url: &str) -> Result<axum::response::Response, Box<dyn std::error::Error>> {
         use tower::ServiceExt as _;
         let request = axum::http::Request::get(url).body(axum::body::Body::empty())?;
