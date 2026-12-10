@@ -85,6 +85,12 @@ mod tests {
         }
     }
     #[test]
+    fn quoted_raw_names_follow_maud_without_allowing_attribute_injection() {
+        let actual = ui::html! { ui-button "hx-on::*"="<&" hx-"bad injected"; };
+        let native = maud::html! { ui-button "hx-on::*"="<&" {} };
+        assert_eq!(actual.0, native.0);
+    }
+    #[test]
     fn every_manifest_tag_renders_under_its_own_name() {
         macro_rules! check {
             ($builder:ident, $name:literal; $($tag:tt)+) => {{
