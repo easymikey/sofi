@@ -65,30 +65,30 @@ mod tests {
         assert_eq!(fs::read(find_bundle_file(&assets).unwrap()).unwrap(), b"");
     }
 
+    fn input_key(root: &Path, out: &Path) -> String {
+        drop(sync(root, out, None).unwrap());
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("sofi-fingerprint.txt")).unwrap()).unwrap();
+        state.get("inputs").unwrap().as_str().unwrap().to_owned()
+    }
+
     #[test]
     fn package_membership_and_content_not_metadata_define_the_key() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         write_project(root).unwrap();
         let out = root.join("out");
-        let key = || {
-            drop(sync(root, &out, None).unwrap());
-            let state: serde_json::Value =
-                serde_json::from_slice(&fs::read(out.join("sofi-fingerprint.txt")).unwrap())
-                    .unwrap();
-            state.get("inputs").unwrap().as_str().unwrap().to_owned()
-        };
-        let before = key();
+        let before = input_key(root, &out);
         let extra = root.join("kit/sibling.txt");
         fs::write(&extra, "aaaa").unwrap();
-        let added = key();
+        let added = input_key(root, &out);
         assert_ne!(added, before);
         let mtime = fs::metadata(&extra).unwrap().modified().unwrap();
         fs::write(&extra, "bbbb").unwrap();
         fs::File::options().write(true).open(&extra).unwrap().set_modified(mtime).unwrap();
-        assert_ne!(key(), added);
+        assert_ne!(input_key(root, &out), added);
         fs::remove_file(extra).unwrap();
-        assert_eq!(key(), before);
+        assert_eq!(input_key(root, &out), before);
     }
 
     #[test]
