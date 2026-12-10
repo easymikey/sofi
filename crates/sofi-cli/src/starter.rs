@@ -57,7 +57,7 @@ fn create(name: &str) -> io::Result<()> {
 fn dependency_source(cli_version: &str) -> String {
     // This development CLI shares a version with a release that predates the build API.
     if cli_version == "0.3.0" {
-        return r#"git = "https://github.com/easymikey/sofi", rev = "02a1929ffa4eecc5462252d587509c0213e80098""#.to_owned();
+        return r#"git = "https://github.com/easymikey/sofi", rev = "0d3e08a293696d74bc172818dafc13312ddb8e18""#.to_owned();
     }
     format!("version = {cli_version:?}")
 }
