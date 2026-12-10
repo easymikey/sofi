@@ -362,7 +362,8 @@ fn fingerprint(
     // Bump the format when changing emitted code or selection semantics between releases.
     let mut hash = Sha256::new();
     hash.update(format!(
-        "sofi-build-v6:{}:{:?}:{}",
+        "sofi-build-v7:{}:{}:{:?}:{}",
+        cfg!(feature = "maud-macro"),
         env!("CARGO_PKG_VERSION"),
         project.mode,
         digest(inputs.config.as_bytes())

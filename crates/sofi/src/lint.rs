@@ -452,26 +452,8 @@ fn html_value(cursor: Cursor<'_>) -> (String, Cursor<'_>) {
     }
 }
 
-pub(crate) fn maud_tags(source: &str) -> Vec<StartTag> {
-    std::iter::successors(Some((Vec::new(), Cursor::new(source))), |(_, cursor)| maud_html(*cursor))
-        .flat_map(|(tags, _)| tags)
-        .collect()
-}
-
-/// The tags of the next `html! { … }` and the cursor after it; `None` when
-/// there is none.
-fn maud_html(cursor: Cursor<'_>) -> Option<(Vec<StartTag>, Cursor<'_>)> {
-    let cursor = cursor.skip_past("html!");
-    if cursor.rest.is_empty() {
-        return None;
-    }
-    let cursor = cursor.skip_space();
-    Some(if cursor.peek() == Some('{') {
-        maud_block(cursor.bump(), None)
-    } else {
-        (vec![], cursor)
-    })
-}
+mod maud_invocations;
+pub(crate) use maud_invocations::maud_tags;
 
 /// Skips a bracketed group starting at the cursor, strings inside included.
 fn skip_group(cursor: Cursor<'_>) -> Cursor<'_> {
@@ -552,7 +534,7 @@ fn maud_item<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> Step<'s, Vec<Start
     }
     match cursor.peek() {
         None => Step { output: vec![], cursor, done: true },
-        Some('}') => Step { output: vec![], cursor: cursor.bump(), done: true },
+        Some('}' | ')' | ']') => Step { output: vec![], cursor: cursor.bump(), done: true },
         Some('{') => {
             let (tags, cursor) = maud_block(cursor.bump(), parent);
             step(tags, cursor)
@@ -609,6 +591,7 @@ fn maud_attribute(cursor: Cursor<'_>) -> Step<'_, Option<Attribute>> {
         }
         Some(c) if is_name(c) => {
             let (attribute, cursor) = cursor.take_while(is_name);
+            let cursor = cursor.skip_space();
             let (value, cursor) = match cursor.peek() {
                 Some('=') => maud_value(cursor.bump().skip_space()),
                 Some('[') => (None, skip_group(cursor)),
@@ -648,6 +631,32 @@ mod tests {
     type ExpectedAttr<'a> = (&'a str, Option<&'a str>);
     type ExpectedTag<'a> = (&'a str, &'a [ExpectedAttr<'a>]);
     type ActualTag<'a> = (&'a str, Vec<ExpectedAttr<'a>>);
+
+    #[test]
+    fn finds_only_template_invocations_in_rust_code() {
+        let source = r##"
+            let _ = r#"ui::html! { x-string {} }"#;
+            // ui::html! { x-comment {} }
+            something_html! { x-other {} }
+            stringify!(ui::html! { x-quoted {} });
+            ui::html ! { x-outer label = "Save" { (b::html ! { x-inner {} }) } }
+            sofi::maud_html ! (crate::kit; x-direct {});
+            if !(ui::html! { x-condition {} }.0.is_empty()) {}
+            consume!([maud::html! { x-native {} }]);
+            macro_rules! inert { () => { html! { x-definition {} } } }
+        "##;
+        let actual: Vec<_> = maud_tags(source).into_iter().map(|t| (t.name, t.line)).collect();
+        assert_eq!(
+            actual,
+            [
+                ("x-outer".into(), 6),
+                ("x-inner".into(), 6),
+                ("x-direct".into(), 7),
+                ("x-condition".into(), 8),
+                ("x-native".into(), 9)
+            ]
+        );
+    }
 
     #[rstest::rstest]
     #[case::html_single_quote_and_flag(

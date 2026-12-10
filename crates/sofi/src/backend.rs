@@ -696,6 +696,12 @@ pub(crate) struct FieldCode<'a> {
     expect(dead_code, reason = "only Dioxus reads every field of the shared element view")
 )]
 pub(crate) struct ElementCode<'a> {
+    /// Typed Maud schema entries for the SSR global setters actually allocated.
+    #[cfg_attr(
+        not(feature = "maud-macro"),
+        expect(dead_code, reason = "only typed Maud consumes the schema")
+    )]
+    pub(crate) global_schema: &'a TokenStream,
     /// The element in the model.
     pub(crate) element: &'a Element,
     /// The name of its struct.
@@ -721,8 +727,11 @@ pub(crate) struct ModuleCode<'a> {
     pub(crate) parent_types: BTreeSet<&'a str>,
     /// The elements, in module order.
     #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends read the shared module view")
+        not(any(feature = "maud-macro", feature = "leptos", feature = "dioxus")),
+        expect(
+            dead_code,
+            reason = "only typed template and client backends read the shared module view"
+        )
     )]
     pub(crate) elements: &'a [ElementCode<'a>],
     /// The tag enum used by Maud/Askama script helpers, when generated.

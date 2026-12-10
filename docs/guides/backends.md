@@ -25,6 +25,21 @@ To hide un-upgraded tags until the browser defines them, put CSS in `<head>` or 
 sl-button:not(:defined) { visibility: hidden; }
 ```
 
+## Typed Maud templates
+
+Enable `maud-macro` on both the `sofi` build dependency (to generate the schema) and the normal `sofi` dependency (to expand templates). Keep `maud = "0.27"` as a normal dependency named `maud`. For a single manifest, call `sofi::maud::build` in `build.rs`, then bind the module that includes the generated file:
+
+```rust
+mod kit {
+    include!(concat!(env!("OUT_DIR"), "/elements.rs"));
+    sofi::bind_maud!(crate::kit);
+}
+```
+
+For a [Cargo bundle](cargo-bundle.md), bind a generated library rather than the shared bundle itself. For instance, the starter binds `crate::ui::lib_starter_kit` inside `mod ui`. Each wrapper selects one kit and is visible within the crate. Without a wrapper, use `sofi::maud_html!(crate::ui::lib_starter_kit; starter-notice { "Ready" })`.
+
+Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Unknown custom tags and attributes are rejected. Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
+
 ## Load a synced bundle with Maud
 
 With a Maud output and `[vendor]` configured, run `sofi sync --used --bundle` and serve `[vendor].dir` at its configured URL prefix. Include the generated module (here `ui`) and call the helper once per full document, from just **one** binding module if several share the bundle:

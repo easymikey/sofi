@@ -70,7 +70,11 @@ pub type Elements = crate::Elements<Maud>;
 ///
 /// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
-    Elements::build(manifest)
+    #[cfg(feature = "maud-macro")]
+    type BuildElements = crate::Elements<TypedMaud>;
+    #[cfg(not(feature = "maud-macro"))]
+    type BuildElements = Elements;
+    BuildElements::build(manifest)
 }
 
 /// `maud::Render` for each element, and `script_tags_markup`.
@@ -114,6 +118,47 @@ impl backend::Generator for Maud {
             tokens: quote! { #scripts #bundle },
             ..backend::BackendOutput::default()
         }
+    }
+}
+
+/// Maud bindings with the lookup table for `sofi::maud_html!`.
+/// Select this marker instead of [`Maud`] for a typed kit; plain generation is unchanged.
+#[cfg(feature = "maud-macro")]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TypedMaud;
+
+#[cfg(feature = "maud-macro")]
+impl backend::Generator for TypedMaud {
+    const NAME: &'static str = Maud::NAME;
+    const NOTE: &'static str = Maud::NOTE;
+    fn content(&self) -> Content {
+        Maud.content()
+    }
+    fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
+        let output = Maud.element_items(element);
+        let render = &output.tokens;
+        let ty = element.struct_name;
+        let tokens = quote! {
+            #render
+            impl #ty {
+                #[doc(hidden)]
+                pub(crate) fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
+                    if is_name(name) { self.0.set_flag(name, flag); }
+                    self
+                }
+                #[doc(hidden)]
+                pub(crate) fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
+                    match value { Some(value) => self.attr(name, value), None => self }
+                }
+            }
+        };
+        backend::BackendOutput { tokens, ..output }
+    }
+    fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
+        let output = Maud.module_items(module);
+        let tokens = &output.tokens;
+        let schema = schema(module.elements);
+        backend::BackendOutput { tokens: quote! { #tokens #schema }, ..output }
     }
 }
 
@@ -167,4 +212,34 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
             (out, maud::PreEscaped(head))
         }
     }
+}
+
+#[cfg(feature = "maud-macro")]
+fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
+    let rows = elements.iter().map(schema_row);
+    quote! {
+        #[allow(unused_macros, reason = "templates are optional")]
+        macro_rules! __sofi_schema {
+            ($sofi:ident, $kit:path; $($markup:tt)*) => {
+                $sofi::lower_maud! { $kit; [#(#rows)*] $($markup)* }
+            };
+        }
+        #[allow(unused_imports, reason = "templates are optional")]
+        pub(crate) use __sofi_schema;
+    }
+}
+
+#[cfg(feature = "maud-macro")]
+fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
+    let tag = code.element.tag.as_str();
+    let ty = code.struct_name;
+    let attrs = code.fields.iter().map(|field| {
+        let attr = &field.attribute.name;
+        let setter = field.ident;
+        let flag = field.attribute.ty.kind == crate::model::ValueKind::Boolean;
+        quote! { #attr #setter #flag }
+    });
+    let globals = code.global_schema;
+    let children = code.children == backend::Children::Default;
+    quote! { #tag #ty #children { #globals #(#attrs)* } }
 }

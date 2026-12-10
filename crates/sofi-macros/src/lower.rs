@@ -1,0 +1,204 @@
+//! Lower custom elements to the exact types and setters allocated by codegen.
+use crate::parse::{self, Element, Kit};
+use proc_macro2::{TokenStream, TokenTree};
+use quote::{ToTokens, quote, quote_spanned};
+use syn::{
+    Error, Expr, Ident, Lit, LitInt, LitStr, Result, Token, braced, bracketed, ext::IdentExt,
+    parenthesized, parse::ParseStream, spanned::Spanned, token,
+};
+
+pub(super) fn name(input: ParseStream<'_>) -> Result<(String, TokenStream)> {
+    if !fragment(input) {
+        return Err(input.error("expected a Maud name"));
+    }
+    let first = input.parse::<TokenTree>()?;
+    let tail = std::iter::from_fn(|| {
+        (input.peek(Token![-]) || input.peek(Token![:])).then(|| name_tail(input))
+    })
+    .collect::<Result<TokenStream>>()?;
+    let tokens = quote! { #first #tail };
+    let text = tokens.clone().into_iter().map(spelling).collect();
+    Ok((text, tokens))
+}
+fn spelling(token: TokenTree) -> String {
+    let TokenTree::Literal(literal) = token else { return token.to_string() };
+    syn::parse2::<LitStr>(literal.to_token_stream())
+        .map(|s| s.value())
+        .unwrap_or_else(|_| literal.to_string())
+}
+fn fragment(input: ParseStream<'_>) -> bool {
+    input.peek(Ident::peek_any) || input.peek(LitStr) || input.peek(LitInt)
+}
+fn name_tail(input: ParseStream<'_>) -> Result<TokenStream> {
+    let sep = input.parse::<TokenTree>()?;
+    let part = fragment(input).then(|| input.parse::<TokenTree>()).transpose()?;
+    Ok(quote! { #sep #part })
+}
+fn bracket(input: ParseStream<'_>) -> Result<Expr> {
+    let inner;
+    bracketed!(inner in input);
+    inner.parse()
+}
+fn class(input: ParseStream<'_>) -> Result<TokenStream> {
+    input.parse::<Token![.]>()?;
+    let (class, tokens) = name(input)?;
+    let span = tokens.span();
+    if input.peek(token::Bracket) {
+        let flag = bracket(input)?;
+        Ok(
+            quote_spanned! {span=> .add_class(::core::convert::identity::<::core::primitive::bool>(#flag).then_some(#class)) },
+        )
+    } else {
+        Ok(quote_spanned! {span=> .add_class(#class) })
+    }
+}
+fn raw_global(key: &str) -> bool {
+    matches!(key, "id" | "class" | "style" | "role" | "slot")
+}
+fn raw(key: &str) -> bool {
+    raw_global(key)
+        || ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
+        || key
+            .strip_prefix("on")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))
+}
+fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> String {
+    candidates
+        .map(|candidate| (strsim::osa_distance(name, candidate), candidate))
+        .filter(|(distance, _)| *distance <= 2)
+        .min()
+        .map(|(_, closest)| format!("; did you mean `{closest}`?"))
+        .unwrap_or_default()
+}
+pub(super) fn element(
+    kit: &Kit,
+    input: ParseStream<'_>,
+    tag: &str,
+    name_tokens: &TokenStream,
+) -> Result<TokenStream> {
+    let schema = kit.tags.get(tag).ok_or_else(|| {
+        let hint = suggestion(tag, kit.tags.keys());
+        Error::new_spanned(name_tokens, format!("unknown custom element `{tag}`{hint}"))
+    })?;
+    let mut shorthand_id = false;
+    let attrs = std::iter::from_fn(|| {
+        (!input.peek(token::Brace) && !input.peek(Token![;]))
+            .then(|| attribute(input, schema, tag, &mut shorthand_id))
+    })
+    .collect::<Result<TokenStream>>()?;
+    let children = if input.peek(token::Brace) {
+        children(kit, input, schema, tag)?
+    } else {
+        input.parse::<Token![;]>()?;
+        TokenStream::new()
+    };
+    let span = name_tokens.span();
+    let path = &kit.path;
+    let ty = &schema.ty;
+    Ok(quote_spanned! {span=> (#path::#ty::new() #attrs #children) })
+}
+fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> Result<TokenStream> {
+    let inner;
+    braced!(inner in input);
+    if inner.is_empty() {
+        return Ok(TokenStream::new());
+    }
+    if !schema.children {
+        return Err(inner.error(format!("`{tag}` has no default slot for children")));
+    }
+    let body = parse::body(kit, &inner)?;
+    Ok(quote! { .children(::maud::html! { #body }) })
+}
+fn attribute(
+    input: ParseStream<'_>,
+    schema: &Element,
+    tag: &str,
+    shorthand_id: &mut bool,
+) -> Result<TokenStream> {
+    if input.peek(Token![.]) {
+        return class(input);
+    }
+    if input.peek(Token![#]) && core::mem::replace(shorthand_id, true) {
+        return Err(input.error("duplicate shorthand id on custom element"));
+    }
+    if input.peek(Token![#]) {
+        input.parse::<Token![#]>()?;
+        let (id, tokens) = name(input)?;
+        let span = tokens.span();
+        return Ok(quote_spanned! {span=> .attr("id", #id) });
+    }
+    let (key, tokens) = name(input)?;
+    let span = tokens.span();
+    let has_value = input.parse::<Option<Token![=]>>()?.is_some();
+    let bracketed = input.peek(token::Bracket);
+    let setter = schema.attrs.get(&key);
+    if setter.is_none() && raw(&key) {
+        return raw_attribute(input, &tokens, &key, has_value);
+    }
+    let (mut method, flag) = setter.cloned().ok_or_else(|| {
+        let hint = suggestion(&key, schema.attrs.keys());
+        Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`{hint}"))
+    })?;
+    method.set_span(span);
+    if !has_value && !flag {
+        return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
+    }
+    let arg = if bracketed {
+        typed_bracket(input, has_value, flag)?
+    } else if has_value {
+        value(input)?
+    } else {
+        quote! { true }
+    };
+    Ok(quote! { .#method(#arg) })
+}
+fn raw_attribute(
+    input: ParseStream<'_>,
+    tokens: &TokenStream,
+    key: &str,
+    has_value: bool,
+) -> Result<TokenStream> {
+    // Match the generated builder's `is_name` guard, but report a static typo here.
+    if key.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)) {
+        return Err(Error::new_spanned(tokens, format!("invalid raw attribute name `{key}`")));
+    }
+    if !has_value && raw_global(key) {
+        return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
+    }
+    let span = tokens.span();
+    match (has_value, input.peek(token::Bracket)) {
+        (true, false) => {
+            let value = value(input)?;
+            Ok(quote_spanned! {span=> .attr(#key,#value) })
+        }
+        (true, true) => {
+            let value = bracket(input)?;
+            Ok(quote_spanned! {span=> .__sofi_raw_optional(#key,#value) })
+        }
+        (false, true) => {
+            let flag = bracket(input)?;
+            Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,#flag) })
+        }
+        (false, false) => Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,true) }),
+    }
+}
+fn typed_bracket(input: ParseStream<'_>, has_value: bool, flag: bool) -> Result<TokenStream> {
+    let expr = bracket(input)?;
+    let span = expr.span();
+    Ok(if !has_value {
+        quote_spanned! {span=> ::core::convert::identity::<::core::primitive::bool>(#expr) }
+    } else if flag {
+        // Legacy `disabled=[bool]` also accepts `Option<bool>`.
+        quote! { #expr }
+    } else {
+        quote_spanned! {span=> ::core::convert::identity::<::core::option::Option<_>>(#expr) }
+    })
+}
+fn value(input: ParseStream<'_>) -> Result<TokenStream> {
+    if input.peek(token::Paren) {
+        let inner;
+        parenthesized!(inner in input);
+        return Ok(inner.parse::<Expr>()?.into_token_stream());
+    }
+    Ok(input.parse::<Lit>()?.into_token_stream())
+}

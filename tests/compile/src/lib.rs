@@ -38,14 +38,6 @@ pub mod for_maud {
     generated!("for_maud", files: [button, button_acme, deprecated, shoelace],
         modules: [shoelace_split]);
 
-    /// The readme example.
-    #[expect(dead_code, reason = "the readme example is only compiled")]
-    pub mod readme {
-        use super::shoelace;
-
-        include!(concat!(env!("OUT_DIR"), "/readme/maud.rs"));
-    }
-
     /// Generated files must work with `include!()` even when another item
     /// precedes them, and private generated items must not emit `dead_code`.
     #[deny(dead_code)]

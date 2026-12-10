@@ -1,25 +1,11 @@
 //! Generates the code of every case into `OUT_DIR`, one directory per backend;
 //! `src/lib.rs` includes it, so the compiler checks what sofi emits against the
-//! real maud, leptos and dioxus. It also writes the `rust` block of
-//! `README.md` into `OUT_DIR/readme/maud.rs`, which `src/lib.rs` includes the
-//! same way.
-
-use std::{
-    env, fs,
-    io::{self, Write},
-    path::PathBuf,
-};
+//! real maud, leptos and dioxus.
 
 use sofi::{
     Backend, Cache, Codegen, Elements, Errors, GlobProblem, Html, RenameRule, RuleError, TagGlob,
 };
 use thiserror::Error;
-
-/// The readme, from this package's directory.
-const README: &str = "../../README.md";
-
-/// The backend each `rust` block of the readme shows, in the order of the readme.
-const README_BACKENDS: [&str; 1] = ["maud"];
 
 /// What stops the build script.
 #[derive(Debug, Error)]
@@ -30,37 +16,9 @@ enum BuildError {
     Glob(#[from] GlobProblem),
     #[error(transparent)]
     Rule(#[from] RuleError),
-    #[error("`OUT_DIR` is not set; cargo sets it for build scripts")]
-    NoOutDir,
     #[cfg(feature = "bundle-assets")]
     #[error(transparent)]
     Bundle(#[from] sofi::build::BuildError),
-    #[error("the readme has {found} `rust` blocks, {expected} is expected")]
-    ReadmeBlocks { found: usize, expected: usize },
-    #[error("{path}: {source}")]
-    Io { path: PathBuf, source: io::Error },
-}
-
-/// Writes each `rust` block of the readme to `OUT_DIR/readme/<backend>.rs`.
-fn write_readme_examples() -> Result<(), BuildError> {
-    let io_error = |path: &str| {
-        let path = PathBuf::from(path);
-        move |source| BuildError::Io { path, source }
-    };
-    writeln!(io::stdout(), "cargo::rerun-if-changed={README}").map_err(io_error("stdout"))?;
-    let readme = fs::read_to_string(README).map_err(io_error(README))?;
-    let blocks: Vec<&str> =
-        readme.split("```rust\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
-    let blocks = <[&str; README_BACKENDS.len()]>::try_from(blocks.as_slice()).map_err(|_| {
-        BuildError::ReadmeBlocks { found: blocks.len(), expected: README_BACKENDS.len() }
-    })?;
-    let dir = PathBuf::from(env::var_os("OUT_DIR").ok_or(BuildError::NoOutDir)?).join("readme");
-    fs::create_dir_all(&dir).map_err(|source| BuildError::Io { path: dir.clone(), source })?;
-    README_BACKENDS.iter().zip(blocks).try_for_each(|(name, block)| {
-        let path = dir.join(format!("{name}.rs"));
-        fs::write(&path, block).map_err(|source| BuildError::Io { path, source })
-    })?;
-    Ok(())
 }
 
 /// Where the manifests, type directories and the package cache are, from this
@@ -260,7 +218,6 @@ const DIOXUS: &[Case] = &[
 fn main() -> Result<(), BuildError> {
     #[cfg(feature = "bundle-assets")]
     sofi::build::sync_used_bundle()?;
-    write_readme_examples()?;
     [
         plan::<Html>("for_html", HTML)?,
         #[cfg(feature = "maud")]

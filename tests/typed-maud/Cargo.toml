@@ -1,0 +1,32 @@
+[package]
+name = "sofi-typed-maud-tests"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "External consumer of optional typed Maud bindings"
+publish = false
+
+# The bundle generator references axum in OUT_DIR.
+[package.metadata.cargo-machete]
+ignored = ["axum"]
+
+[features]
+used-bundle = ["kitgen/axum"]
+
+[dependencies]
+kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro"] }
+maud = "=0.27.0"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false }
+
+[build-dependencies]
+kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro", "pretty"] }
+serde_json.workspace = true
+
+# Generated code is consumer code, not implementation of the generator.
+[lints.rust]
+unsafe_code = "forbid"

@@ -10,14 +10,16 @@ use crate::{PackageId, PackageName};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    BindingPattern, Declaration, ExportDefaultDeclarationKind, ModuleDeclaration, ModuleExportName,
-    Statement,
+    BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, ModuleDeclaration,
+    ModuleExportName, Statement,
 };
+use oxc_ast::builder::AstBuilder;
+use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_minifier::{Minifier, MinifierOptions};
 use oxc_parser::Parser;
 use oxc_resolver::{EnforceExtension, ResolveOptions, Resolver};
-use oxc_semantic::SemanticBuilder;
+use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::{GetSpan as _, SourceType, Span};
 use sha2::{Digest as _, Sha256};
 use sofi_core::{
@@ -266,7 +268,9 @@ pub struct BundledJs {
 }
 
 /// Bundles `entry_specifiers` and all reachable static/literal-dynamic ESM dependencies
-/// into one self-contained minified ES module.
+/// into one self-contained minified ES module. Reads of the global `process.env.NODE_ENV`
+/// are defined as `"production"` at build time. This does not install a runtime `process`
+/// polyfill: writes still require a runtime target and do not change subsequent folded reads.
 ///
 /// # Errors
 /// Returns an error if resolving, reading, parsing or linking fails.
@@ -289,11 +293,59 @@ fn short_sha256_hex(bytes: &[u8]) -> String {
     })
 }
 
+// Native bundles are always minified browser assets; their mode does not depend on
+// the Cargo profile or the environment of the machine doing the bundling.
+struct BrowserDefines<'a> {
+    scoping: Scoping,
+    ast: AstBuilder<'a>,
+}
+
+fn is_node_env(scoping: &Scoping, expr: &Expression<'_>) -> bool {
+    let Some(mode) = expr.get_member_expr() else { return false };
+    let Some(env) = mode.object().get_member_expr() else { return false };
+    let Expression::Identifier(process) = env.object().get_inner_expression() else {
+        return false;
+    };
+    mode.static_property_name() == Some("NODE_ENV")
+        && env.static_property_name() == Some("env")
+        && process.name == "process"
+        && process
+            .reference_id
+            .get()
+            .is_some_and(|id| scoping.get_reference(id).symbol_id().is_none())
+}
+
+impl<'a> VisitMut<'a> for BrowserDefines<'a> {
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        fold_browser_define(self, it);
+    }
+}
+
+fn fold_browser_define<'a>(visitor: &mut BrowserDefines<'a>, expr: &mut Expression<'a>) {
+    // Unlike assignment targets, delete operands are represented as expressions.
+    if let Expression::UnaryExpression(unary) = expr
+        && unary.operator.is_delete()
+        && is_node_env(&visitor.scoping, &unary.argument)
+    {
+        return;
+    }
+    if is_node_env(&visitor.scoping, expr) {
+        *expr = Expression::new_string_literal(expr.span(), "production", None, &visitor.ast);
+    } else {
+        walk_mut::walk_expression(visitor, expr);
+    }
+}
+
 fn minify_esm(source: &str) -> Result<String, String> {
     let allocator = Allocator::default();
     let mut ret = Parser::new(&allocator, source, SourceType::mjs()).parse();
     if let Some(err) = ret.diagnostics.first() {
         return Err(format!("internal bundler generated invalid JS: {err}"));
+    }
+    let scoping = SemanticBuilder::new().build(&ret.program).semantic.into_scoping();
+    if scoping.root_unresolved_references().contains_key("process") {
+        BrowserDefines { scoping, ast: AstBuilder::new(&allocator) }
+            .visit_program(&mut ret.program);
     }
     let min = Minifier::new(MinifierOptions::default()).minify(&allocator, &mut ret.program);
     Ok(Codegen::new()
@@ -1112,6 +1164,47 @@ mod tests {
         let alloc = Allocator::default();
         let parsed = Parser::new(&alloc, &bundled.code, SourceType::mjs()).parse();
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    }
+
+    #[test]
+    fn browser_bundle_defines_only_global_node_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("package.json"),
+            r#"{"name":"mode-check","main":"index.js"}"#,
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join("index.js"), "import './dep.js';").unwrap();
+        std::fs::write(
+            tmp.path().join("dep.js"),
+            "
+            if (process.env.NODE_ENV !== 'production') globalThis.devOnly();
+            globalThis.mode = process['env'].NODE_ENV;
+            globalThis.modeOf = process => process.env.NODE_ENV;
+            globalThis.other = () => process.env.OTHER;
+            globalThis.literal = 'process.env.NODE_ENV';
+        ",
+        )
+        .unwrap();
+        let registry = PackageRegistry::new(&[], &[tmp.path().into()]).unwrap();
+        let js = bundle_esm(&registry, &["mode-check".into()]).unwrap().code;
+        assert!(!js.contains("devOnly"), "{js}");
+        assert!(js.contains("production"));
+        assert_eq!(js.matches(".env.NODE_ENV").count(), 2, "shadowed read and string");
+        assert!(js.contains("process.env.OTHER"));
+        assert!(js.contains("process.env.NODE_ENV"));
+    }
+
+    #[test]
+    fn browser_define_leaves_mutation_targets_alone() {
+        let js = minify_esm(
+            "process.env.NODE_ENV = next(); observe(process.env.NODE_ENV);
+            process.env.NODE_ENV++; delete process.env.NODE_ENV; observe(process.env[key()]);",
+        )
+        .unwrap();
+        assert_eq!(js.matches("process.env.NODE_ENV").count(), 3, "{js}");
+        assert!(js.contains("production"), "{js}");
+        assert!(js.contains("process.env[key()]"), "{js}");
     }
 
     #[test]

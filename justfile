@@ -78,4 +78,4 @@ release-check: doc
 # bump, commit and tag locally; asks [y/N]
 [private]
 release level:
-    cargo bin cargo-release {{ level }} --workspace --exclude sofi-tests --exclude sofi-compile-tests --execute --no-push --no-publish
+    cargo bin cargo-release {{ level }} --workspace --exclude sofi-tests --exclude sofi-compile-tests --exclude sofi-typed-maud-tests --execute --no-push --no-publish

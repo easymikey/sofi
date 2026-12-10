@@ -369,6 +369,8 @@ mod tests {
                     /* SlAlsoIgnored <sl-commented> */
                     use ui::SlButton;
                     fn view() {
+                        let _ = ui::html! { ui-input {} };
+                        let _ = sofi::maud_html!(crate::ui; ui-panel {});
                         let _ = html! { sl-drawer { "hi" } };
                         let _ = "sl-alert";
                         let _ = r#"sl-raw-tag"#;
@@ -389,6 +391,8 @@ mod tests {
         let mentions = UsedMentions::scan(&files);
         assert!(mentions.tags().contains("sl-card"));
         assert!(mentions.tags().contains("sl-badge"));
+        assert!(mentions.tags().contains("ui-input"));
+        assert!(mentions.tags().contains("ui-panel"));
         assert!(mentions.tags().contains("sl-drawer"));
         assert!(mentions.tags().contains("sl-alert"));
         assert!(mentions.tags().contains("sl-raw-tag"));

@@ -193,7 +193,7 @@ pub(super) fn ssr_globals_call(
     owner: &Ident,
     opt_str: &Ident,
     taken: &Names,
-) -> TokenStream {
+) -> (TokenStream, TokenStream) {
     let picked: Vec<(Ident, Global, &str)> = SSR_GLOBALS
         .iter()
         .filter(|(name, _)| {
@@ -224,9 +224,31 @@ pub(super) fn ssr_globals_call(
         })
         .collect();
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
-    quote! {
-        __sofi_globals!(#allow #owner; opt_str: #opt_str; text: #(#text),*; int: #(#int),*; flag: #(#flag),*; pairs: #(#pair),*);
+    let schema = ssr_schema(&picked);
+    (
+        quote! {
+            __sofi_globals!(#allow #owner; opt_str: #opt_str; text: #(#text),*; int: #(#int),*; flag: #(#flag),*; pairs: #(#pair),*);
+        },
+        schema,
+    )
+}
+
+/// Keep the template lookup table in lockstep with the actual setter allocation.
+fn ssr_schema(picked: &[(Ident, Global, &str)]) -> TokenStream {
+    if !cfg!(feature = "maud-macro") {
+        return TokenStream::new();
     }
+    picked
+        .iter()
+        .filter(|(_, kind, _)| !matches!(kind, Global::Pairs(_)))
+        .map(ssr_schema_field)
+        .collect()
+}
+
+fn ssr_schema_field((field, kind, name): &(Ident, Global, &str)) -> TokenStream {
+    let flag = matches!(kind, Global::Flag);
+    let setter = if *name == "class" { field_ident("add_class") } else { field.clone() };
+    quote! { #name #setter #flag }
 }
 
 /// `__sofi_globals!`, which the SSR element structs call for the setters of their

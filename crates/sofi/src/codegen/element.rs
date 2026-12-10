@@ -55,6 +55,7 @@ pub(super) fn element_codes<'a>(
             struct_name,
             ref_name: ref_name.as_ref(),
             fields,
+            global_schema: &element_fields.global_schema,
             field_names: &element_fields.reserved_names,
             children: element_fields.children,
         })
@@ -244,7 +245,7 @@ fn element_ssr(
     let (taken, slot_setters) = ssr_slots_code(element, reserved_names.clone(), content, slotted);
     let hx_triggers = event_enum.filter(|_| !element.events.is_empty()).map(hx_trigger_methods);
     let opt_str_ident = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
-    let global_setters = ssr_globals_call(element, name, &opt_str_ident, &taken);
+    let (global_setters, global_schema) = ssr_globals_call(element, name, &opt_str_ident, &taken);
     let (open, close) = (format!("<{}", element.tag), format!("</{}>", element.tag));
     let slottable = slotted.map(|kit| ssr_slottable(kit, name, open.len()));
     let (doc, deprecated) = (element_docs(element), deprecation(element.deprecated.as_ref()));
@@ -275,7 +276,7 @@ fn element_ssr(
             }
         }
     };
-    (item, ElementFields { field_idents, attribute_types, reserved_names, children })
+    (item, ElementFields { field_idents, attribute_types, reserved_names, children, global_schema })
 }
 
 fn element_client(
@@ -383,7 +384,8 @@ fn element_client(
             }
         }
     };
-    (item, ElementFields { field_idents, attribute_types, reserved_names, children })
+    let global_schema = TokenStream::new();
+    (item, ElementFields { field_idents, attribute_types, reserved_names, children, global_schema })
 }
 
 fn hx_trigger_methods(event_enum: &Ident) -> TokenStream {
@@ -775,6 +777,7 @@ pub(super) struct ElementFields {
     pub(super) attribute_types: Vec<TokenStream>,
     pub(super) reserved_names: Names,
     pub(super) children: Children,
+    pub(super) global_schema: TokenStream,
 }
 
 /// The setter of `attribute`, whose field is `field` and whose type without

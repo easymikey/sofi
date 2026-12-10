@@ -1,0 +1,24 @@
+[package]
+name = "sofi-macros"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+description = "Typed Maud template lowering for Sofi"
+keywords = ["custom-elements", "maud"]
+categories = ["template-engine"]
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+strsim.workspace = true
+syn.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+proc-macro = true

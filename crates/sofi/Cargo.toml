@@ -26,16 +26,17 @@ pre-release-replacements = [
 ]
 
 [features]
-build = ["packages", "pretty", "tooling", "maud", "askama", "leptos", "dioxus", "dep:sofi-core", "dep:oxc_codegen", "dep:oxc_minifier", "dep:sha2", "dep:mime_guess"]
+build = ["packages", "pretty", "tooling", "maud", "askama", "leptos", "dioxus", "dep:sofi-core", "dep:oxc_ast_visit", "dep:oxc_codegen", "dep:oxc_minifier", "dep:sha2", "dep:mime_guess"]
 axum = ["build"]
 default = ["pretty", "packages"]
 maud = []
+maud-macro = ["maud", "dep:sofi-macros"]
 askama = []
 leptos = ["pretty"]
 dioxus = ["pretty"]
 pretty = ["dep:prettyplease", "dep:syn"]
 packages = ["dep:tempfile", "dep:toml_edit"]
-tooling = ["dep:strsim"]
+tooling = ["dep:strsim", "dep:syn", "proc-macro2/span-locations"]
 
 [dependencies]
 css-tokenize.workspace = true
@@ -44,6 +45,7 @@ heck.workspace = true
 mime_guess = { workspace = true, optional = true }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
+oxc_ast_visit = { workspace = true, optional = true }
 oxc_codegen = { workspace = true, optional = true }
 oxc_minifier = { workspace = true, optional = true }
 oxc_parser.workspace = true
@@ -57,6 +59,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2 = { workspace = true, optional = true }
 sofi-core = { workspace = true, optional = true }
+sofi-macros = { workspace = true, optional = true }
 sofi-types = { workspace = true, default-features = false }
 strsim = { workspace = true, optional = true }
 syn = { workspace = true, optional = true }

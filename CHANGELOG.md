@@ -3,6 +3,10 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Features
+
+- **maud:** Write manifest-checked custom elements directly in Maud templates with the optional `maud-macro` feature
+
 ## [0.4.0] - 2026-12-10
 
 ### Features

@@ -4302,6 +4302,7 @@ dependencies = [
  "mime_guess",
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_visit",
  "oxc_codegen",
  "oxc_minifier",
  "oxc_parser",
@@ -4317,6 +4318,7 @@ dependencies = [
  "sha2",
  "sofi-compile-tests",
  "sofi-core",
+ "sofi-macros",
  "sofi-types",
  "strsim",
  "syn 2.0.119",
@@ -4391,6 +4393,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofi-macros"
+version = "0.4.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "strsim",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "sofi-tests"
 version = "0.0.0"
 dependencies = [
@@ -4405,6 +4417,16 @@ dependencies = [
  "sofi-types",
  "syn 2.0.119",
  "tempfile",
+]
+
+[[package]]
+name = "sofi-typed-maud-tests"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "maud",
+ "serde_json",
+ "sofi",
 ]
 
 [[package]]

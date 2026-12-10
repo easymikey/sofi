@@ -250,10 +250,14 @@ impl GenerationSetup {
         };
         let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
         let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
+        let binding =
+            (setup.backend == Backend::Maud).then(|| typed_binding_hint(&setup.origin.name));
         let library = steps
             .into_iter()
             .chain(cargo.is_none().then(missing_manifest_hint))
-            .chain([include.to_owned(), serve.to_owned()])
+            .chain([include.to_owned()])
+            .chain(binding)
+            .chain([serve.to_owned()])
             .collect();
         Ok(setup.add(InitInstructions {
             library,
@@ -267,6 +271,16 @@ impl GenerationSetup {
     fn build_rs_missing(&self) -> file::Error {
         file::Error::Missing { path: self.origin.request.init.dir().join("build.rs") }
     }
+}
+
+fn typed_binding_hint(name: &str) -> String {
+    let name = name.trim_start_matches('@');
+    let module = crate::config::rust_name(name);
+    format!(
+        "For typed Maud templates, enable `maud-macro` on both the normal and build sofi dependencies \
+         and add `maud = \"0.27\"` to [dependencies]. Inside mod ui add \
+         `sofi::bind_maud!(crate::ui::lib_{module});`, then render with `ui::html!`."
+    )
 }
 
 fn missing_manifest_hint() -> String {

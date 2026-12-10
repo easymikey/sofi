@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [{ "kind": "javascript-module", "path": "style.js", "declarations": [{
+    "kind": "class", "name": "XPanel", "customElement": true, "tagName": "x-panel",
+    "slots": [{ "name": "" }, { "name": "style" }]
+  }] }]
+}
