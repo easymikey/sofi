@@ -28,6 +28,9 @@ mod tests {
 
     #[test]
     fn mounts_both_libraries_and_embeds_their_browser_assets() {
+        let dir = std::path::Path::new(ASSETS_DIR);
+        assert_eq!(dir.is_absolute(), cfg!(debug_assertions));
+        assert!(dir.ends_with("sofi-assets"));
         let _fragment = lib_notice_kit::AcmeNotice::new();
         let _head: askama::filters::Safe<&'static str> = bundle_head_markup();
         let js = std::str::from_utf8(BUNDLE_BYTES).unwrap_or_default();

@@ -4,7 +4,6 @@ use axum::{
 };
 use maud::{DOCTYPE, Markup, html};
 
-#[allow(dead_code)]
 mod ui {
     include!(concat!(env!("OUT_DIR"), "/ui.rs"));
 }
