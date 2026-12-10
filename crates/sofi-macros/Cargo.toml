@@ -13,8 +13,8 @@ categories = ["template-engine"]
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true
-syn.workspace = true
 strsim.workspace = true
+syn.workspace = true
 
 [lints]
 workspace = true
