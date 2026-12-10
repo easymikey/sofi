@@ -53,15 +53,7 @@ impl Index {
 
     pub(super) fn save(&self, out: &Path) -> io::Result<()> {
         let path = safe_destination(out, Path::new(NAME))?;
-        if self.recertify {
-            // Identical bytes still need a new certification time after a racy rehash.
-            let mut tmp = tempfile::NamedTempFile::new_in(out)?;
-            serde_json::to_writer(&mut tmp, &self.current)?;
-            tmp.persist(path)?;
-            Ok(())
-        } else {
-            write_changed(&path, &serde_json::to_vec(&self.current)?)
-        }
+        save_index(out, &path, self)
     }
 
     pub(super) fn hash(
@@ -72,16 +64,26 @@ impl Index {
         let key = digest(path.as_os_str().as_encoded_bytes());
         let before = stamp(&fs::metadata(path)?);
         let matching = self.previous.remove(&key).filter(|(old, _)| Some(old) == before.as_ref());
+        let reusable = matching.as_ref().is_some_and(|(s, _)| settled(s, self.certified_at));
+        self.recertify |= matching.is_some() && !reusable;
         let (after, hash) = match matching {
-            Some((s, h)) if settled(&s, self.certified_at) => (Some(s), h),
-            miss => {
-                self.recertify |= miss.is_some();
-                read_verified(path, before.as_ref(), read)?
-            }
+            Some((s, h)) if reusable => (Some(s), h),
+            _ => read_verified(path, before.as_ref(), read)?,
         };
         self.current.extend(after.map(|s| (key, (s, hash.clone()))));
         Ok(hash)
     }
+}
+
+fn save_index(out: &Path, path: &Path, index: &Index) -> io::Result<()> {
+    if !index.recertify {
+        return write_changed(path, &serde_json::to_vec(&index.current)?);
+    }
+    // Identical bytes still need a new certification time after a racy rehash.
+    let mut tmp = tempfile::NamedTempFile::new_in(out)?;
+    serde_json::to_writer(&mut tmp, &index.current)?;
+    tmp.persist(path)?;
+    Ok(())
 }
 
 fn read_index(file: fs::File) -> Index {

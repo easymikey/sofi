@@ -53,7 +53,7 @@ fn cache_and_content_fallback_agree_after_restored_mtime_and_replacement() {
 #[cfg(unix)]
 #[test]
 fn racy_index_rehashes_once_then_reuses_without_rewriting() {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, UNIX_EPOCH};
 
     let tmp = tempfile::tempdir().unwrap();
     let files = [tmp.path().join("file")];
@@ -70,9 +70,7 @@ fn racy_index_rehashes_once_then_reuses_without_rewriting() {
         + Duration::new(source.changed.0.try_into().unwrap(), source.changed.1.try_into().unwrap());
     fs::File::open(&index).unwrap().set_modified(changed).unwrap();
     // Force the original race, but let the next certification fall outside its window.
-    if let Ok(wait) = (changed + Duration::from_millis(5)).duration_since(SystemTime::now()) {
-        std::thread::sleep(wait);
-    }
+    std::thread::sleep(Duration::from_millis(5));
     assert_eq!(measure(tmp.path(), &files).unwrap(), (cold.clone(), 1));
     let certified = fs::metadata(&index).unwrap().modified().unwrap();
     assert_eq!(measure(tmp.path(), &files).unwrap(), (cold, 0));
