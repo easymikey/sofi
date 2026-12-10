@@ -34,7 +34,7 @@ pub mod library {
 #[allow(clippy::useless_conversion, reason = "generated numeric conversion trait")]
 pub mod ui {
     include!(concat!(env!("OUT_DIR"), "/ui.rs"));
-    kitgen::bind_maud!(crate::ui);
+    kitgen::bind_maud!(ui);
 }
 /// Public consumer API; generated helpers remain local to the defining crate.
 pub fn form() -> maud::Markup {
@@ -143,5 +143,13 @@ mod tests {
             maud::html! { main { sl-card { sl-input value="<&" {} sl-button disabled { "Go" } } } }
                 .0
         );
+    }
+}
+
+#[cfg(test)]
+mod unimported {
+    #[test]
+    fn bare_binding_resolves_from_another_module() {
+        let _ = crate::ui::html! { ui-button; };
     }
 }

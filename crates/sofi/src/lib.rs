@@ -150,10 +150,14 @@ macro_rules! maud_html {
 }
 
 /// Installs a crate-visible `html!` wrapper inside the generated kit's module.
-/// Pass its absolute path, e.g. `sofi::bind_maud!(crate::ui)`.
+/// Pass its crate-qualified path, e.g. `sofi::bind_maud!(crate::ui)`. A single module name denotes a root module.
 #[cfg(feature = "maud-macro")]
 #[macro_export]
 macro_rules! bind_maud {
+    (self) => { $crate::bind_maud!(@wrapper [self], $); };
+    (super) => { $crate::bind_maud!(@wrapper [super], $); };
+    (crate) => { $crate::bind_maud!(@wrapper [crate], $); };
+    ($kit:ident) => { $crate::bind_maud!(@wrapper [crate::$kit], $); };
     ($($kit:ident)::+) => { $crate::bind_maud!(@wrapper [$($kit)::+], $); };
     (@wrapper [$($kit:ident)::+], $d:tt) => {
         macro_rules! html {
