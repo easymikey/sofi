@@ -124,7 +124,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     fs::create_dir_all(out).map_err(|e| at(out, e))?;
     let out = fs::canonicalize(out).map_err(|e| at(out, e))?;
     let root = fs::canonicalize(root).map_err(|e| at(root, e))?;
-    let (project, fingerprint) =
+    let (mut project, fingerprint) =
         project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
     let mentions = project::mentions(&project)?;
     let state_path = out.join("sofi-fingerprint.txt");
@@ -142,8 +142,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
-    let registry = bundle::PackageRegistry::new(&project.cached, &project.local)
-        .map_err(BuildError::Bundle)?
+    let registry = bundle::preloaded(&project.cached, std::mem::take(&mut project.packages))?
         .locked(project.entry_files.clone());
     let entries: BTreeSet<_> = selected.iter().map(|entry| entry.module().to_owned()).collect();
     let js = bundle::bundle_esm(&registry, &entries.into_iter().collect::<Vec<_>>())

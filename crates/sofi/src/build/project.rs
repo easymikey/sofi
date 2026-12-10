@@ -27,6 +27,7 @@ pub(super) struct Library {
 pub(super) struct Project {
     root: PathBuf,
     pub entry_files: BTreeMap<String, PathBuf>,
+    pub packages: BTreeMap<PackageName, super::bundle::PackageDir>,
     pub cached: Vec<(PackageId, PathBuf)>,
     pub local: Vec<PathBuf>,
     pub libs: Vec<Library>,
@@ -139,6 +140,7 @@ pub(super) fn load(
         cached,
         local: Vec::new(),
         entry_files: BTreeMap::new(),
+        packages: BTreeMap::new(),
         libs: Vec::new(),
         styles: Vec::new(),
         assets: BTreeMap::new(),
@@ -190,6 +192,9 @@ fn add(
         return Err(invalid(format!("package.json at {} does not name {name}", root.display())));
     }
     verify_requirements(name, &package, config)?;
+    drop(
+        project.packages.insert(name.clone(), super::bundle::PackageDir::resolved(&root, &package)),
+    );
     let id =
         package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
     for asset in config.assets.get(name).into_iter().flatten() {

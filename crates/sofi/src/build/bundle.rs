@@ -27,10 +27,24 @@ use sofi_core::{
 
 /// A resolved ESM package directory (canonicalized when available on disk).
 #[derive(Debug, Clone)]
-struct PackageDir {
+pub(super) struct PackageDir {
     pub(crate) root: PathBuf,
     pub(crate) canonical: PathBuf,
-    pub(crate) package_json: serde_json::Value,
+    name: Option<String>,
+    entry: String,
+    exports: Option<serde_json::Value>,
+}
+
+impl PackageDir {
+    pub(super) fn resolved(root: &Path, manifest: &sofi_core::package_json::PackageJson) -> Self {
+        Self {
+            root: root.into(),
+            canonical: canonical_or(root),
+            name: manifest.name.as_ref().map(ToString::to_string),
+            entry: manifest.browser_entry(),
+            exports: manifest.exports.clone(),
+        }
+    }
 }
 
 /// Maps package names (`@scope/pkg` or `pkg`) to their package directories on disk.
@@ -80,6 +94,19 @@ impl PackageRegistry {
     }
 }
 
+pub(super) fn preloaded(
+    cached: &[(PackageId, PathBuf)],
+    mut by_name: BTreeMap<PackageName, PackageDir>,
+) -> std::io::Result<PackageRegistry> {
+    let transitive = cached
+        .iter()
+        .filter(|(id, _)| !by_name.contains_key(&id.name))
+        .map(|(id, root)| Ok((id.name.clone(), load_package_dir(root)?)))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    by_name.extend(transitive);
+    Ok(PackageRegistry { by_name, locked_entries: None })
+}
+
 fn build_registry(
     cached: &[(PackageId, PathBuf)],
     libraries: &[PathBuf],
@@ -101,7 +128,7 @@ fn read_library_entry(root: &Path) -> Result<Option<(PackageName, PackageDir)>, 
     let Some(entry) = read_package_dir(root) else {
         return Ok(None);
     };
-    let Some(raw_name) = entry.package_json.get("name").and_then(serde_json::Value::as_str) else {
+    let Some(raw_name) = entry.name.as_deref() else {
         return Ok(None);
     };
     let name: PackageName = raw_name
@@ -121,7 +148,7 @@ fn resolve_bare_in(
     let Some(pkg) = by_name.get(&pkg_name) else {
         return Ok(None);
     };
-    let target = resolve_package_subpath(&pkg.package_json, subpath).ok_or_else(|| {
+    let target = resolve_package_subpath(pkg, subpath).ok_or_else(|| {
         format!("package `{pkg_name}` has no browser export matching `{specifier}`")
     })?;
     resolve_under_package(resolver, pkg, &target).map(Some)
@@ -924,9 +951,22 @@ fn extract_string_literal(source: &str, span: Span) -> Option<String> {
 }
 
 fn read_package_dir(root: &Path) -> Option<PackageDir> {
-    let text = std::fs::read_to_string(root.join("package.json")).ok()?;
-    let package_json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    Some(PackageDir { root: root.to_path_buf(), canonical: canonical_or(root), package_json })
+    load_package_dir(root).ok()
+}
+
+fn load_package_dir(root: &Path) -> std::io::Result<PackageDir> {
+    let path = root.join("package.json");
+    let read = std::fs::read(&path)
+        .map_err(|err| std::io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
+    let mut json: serde_json::Value = serde_json::from_slice(&read)
+        .map_err(|err| super::invalid(format!("{}: {err}", path.display())))?;
+    Ok(PackageDir {
+        root: root.into(),
+        canonical: canonical_or(root),
+        name: json.get("name").and_then(serde_json::Value::as_str).map(str::to_owned),
+        entry: browser_entry(&json),
+        exports: json.get_mut("exports").map(serde_json::Value::take),
+    })
 }
 
 fn split_package_specifier(specifier: &str) -> Option<(PackageName, &str)> {
@@ -947,13 +987,12 @@ fn split_package_specifier(specifier: &str) -> Option<(PackageName, &str)> {
     Some((name, subpath))
 }
 
-fn resolve_package_subpath(package_json: &serde_json::Value, subpath: &str) -> Option<String> {
+fn resolve_package_subpath(pkg: &PackageDir, subpath: &str) -> Option<String> {
     if subpath.is_empty() {
-        let entry = browser_entry(package_json);
-        return Some(normalize_dot_relative(&entry));
+        return Some(normalize_dot_relative(&pkg.entry));
     }
     let dotted = format!("./{subpath}");
-    match package_json.get("exports") {
+    match &pkg.exports {
         Some(exports) => {
             export_target(exports, &dotted, BROWSER).map(|target| normalize_dot_relative(&target))
         }

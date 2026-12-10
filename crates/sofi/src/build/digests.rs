@@ -47,20 +47,7 @@ const NAME: &str = "sofi-local-digests-v1.json";
 impl Index {
     pub(super) fn load(out: &Path) -> io::Result<Self> {
         let path = safe_destination(out, Path::new(NAME))?;
-        let Ok(file) = fs::File::open(path) else {
-            return Ok(Self::default());
-        };
-        let certified_at = file
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos());
-        Ok(Self {
-            previous: serde_json::from_reader(io::BufReader::new(file)).unwrap_or_default(),
-            certified_at,
-            ..Self::default()
-        })
+        Ok(fs::File::open(path).map_or_else(|_| Self::default(), read_index))
     }
 
     pub(super) fn save(&self, out: &Path) -> io::Result<()> {
@@ -84,6 +71,20 @@ impl Index {
         )?;
         self.current.extend(after.map(|s| (key, (s, hash.clone()))));
         Ok(hash)
+    }
+}
+
+fn read_index(file: fs::File) -> Index {
+    let certified_at = file
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
+    Index {
+        previous: serde_json::from_reader(io::BufReader::new(file)).unwrap_or_default(),
+        certified_at,
+        ..Index::default()
     }
 }
 
