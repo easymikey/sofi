@@ -642,6 +642,8 @@ mod tests {
             ui::html ! { x-outer label = "Save" { (b::html ! { x-inner {} }) } }
             sofi::maud_html ! (crate::kit; x-direct {});
             if !(ui::html! { x-condition {} }.0.is_empty()) {}
+            consume!([maud::html! { x-native {} }]);
+            macro_rules! inert { () => { html! { x-definition {} } } }
         "##;
         let actual: Vec<_> = maud_tags(source).into_iter().map(|t| (t.name, t.line)).collect();
         assert_eq!(
@@ -650,7 +652,8 @@ mod tests {
                 ("x-outer".into(), 6),
                 ("x-inner".into(), 6),
                 ("x-direct".into(), 7),
-                ("x-condition".into(), 8)
+                ("x-condition".into(), 8),
+                ("x-native".into(), 9)
             ]
         );
     }

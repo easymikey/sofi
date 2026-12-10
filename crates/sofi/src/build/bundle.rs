@@ -268,7 +268,9 @@ pub struct BundledJs {
 }
 
 /// Bundles `entry_specifiers` and all reachable static/literal-dynamic ESM dependencies
-/// into one self-contained minified ES module.
+/// into one self-contained minified ES module. Reads of the global `process.env.NODE_ENV`
+/// are defined as `"production"` at build time. This does not install a runtime `process`
+/// polyfill: writes still require a runtime target and do not change subsequent folded reads.
 ///
 /// # Errors
 /// Returns an error if resolving, reading, parsing or linking fails.
@@ -1175,13 +1177,13 @@ mod tests {
         std::fs::write(tmp.path().join("index.js"), "import './dep.js';").unwrap();
         std::fs::write(
             tmp.path().join("dep.js"),
-            r#"
+            "
             if (process.env.NODE_ENV !== 'production') globalThis.devOnly();
             globalThis.mode = process['env'].NODE_ENV;
             globalThis.modeOf = process => process.env.NODE_ENV;
             globalThis.other = () => process.env.OTHER;
             globalThis.literal = 'process.env.NODE_ENV';
-        "#,
+        ",
         )
         .unwrap();
         let registry = PackageRegistry::new(&[], &[tmp.path().into()]).unwrap();
@@ -1195,8 +1197,14 @@ mod tests {
 
     #[test]
     fn browser_define_leaves_mutation_targets_alone() {
-        let js = minify_esm("process.env.NODE_ENV = next(); delete process.env.NODE_ENV;").unwrap();
-        assert_eq!(js.matches("process.env.NODE_ENV").count(), 2, "{js}");
+        let js = minify_esm(
+            "process.env.NODE_ENV = next(); observe(process.env.NODE_ENV);
+            process.env.NODE_ENV++; delete process.env.NODE_ENV; observe(process.env[key()]);",
+        )
+        .unwrap();
+        assert_eq!(js.matches("process.env.NODE_ENV").count(), 3, "{js}");
+        assert!(js.contains("production"), "{js}");
+        assert!(js.contains("process.env[key()]"), "{js}");
     }
 
     #[test]

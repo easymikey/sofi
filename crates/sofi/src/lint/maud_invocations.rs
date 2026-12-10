@@ -47,8 +47,11 @@ fn invocation(source: &str, name: &Ident, tokens: &mut Peekable<IntoIter>) -> Ve
     let Some(TokenTree::Group(group)) = tokens.next_if(|t| matches!(t, TokenTree::Group(_))) else {
         return Vec::new();
     };
-    if name != "html" && name != "maud_html" {
+    if name == "stringify" || name == "macro_rules" {
         return Vec::new();
+    }
+    if name != "html" && name != "maud_html" {
+        return walk(source, group.stream());
     }
     let tags = markup(source, &group, name == "maud_html");
     // Maud's markup walker intentionally skips Rust splices. A splice can
