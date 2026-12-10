@@ -50,6 +50,14 @@ mod tests {
     }
     #[test]
     fn every_manifest_tag_renders_under_its_own_name() {
+        macro_rules! check {
+            ($builder:ident, $name:literal; $($tag:tt)+) => {{
+                let typed = library::html! { $($tag)+ {} }.into_string();
+                let explicit = maud::html! { (library::$builder::new()) }.into_string();
+                assert_eq!(typed, explicit, "builder/template mismatch for {}", $name);
+                assert_eq!(typed, concat!("<", $name, "></", $name, ">"));
+            }};
+        }
         include!(concat!(env!("OUT_DIR"), "/all.rs"));
     }
     #[test]
