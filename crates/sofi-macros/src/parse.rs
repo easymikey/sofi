@@ -10,7 +10,8 @@ use syn::{
 
 pub(super) struct Element {
     pub(super) ty: Ident,
-    pub(super) attrs: BTreeMap<String, Ident>,
+    pub(super) children: bool,
+    pub(super) attrs: BTreeMap<String, (Ident, bool)>,
 }
 pub(super) struct Kit {
     pub(super) path: Path,
@@ -25,12 +26,16 @@ fn sequence<T, C: FromIterator<T>>(
 fn row(input: ParseStream<'_>) -> Result<(String, Element)> {
     let name = input.parse::<LitStr>()?.value();
     let ty = input.call(Ident::parse_any)?;
+    let children = input.parse::<syn::LitBool>()?.value;
     let fields;
     braced!(fields in input);
     let attrs = sequence(&fields, || {
-        Ok((fields.parse::<LitStr>()?.value(), fields.call(Ident::parse_any)?))
+        Ok((
+            fields.parse::<LitStr>()?.value(),
+            (fields.call(Ident::parse_any)?, fields.parse::<syn::LitBool>()?.value),
+        ))
     })?;
-    Ok((name, Element { ty, attrs }))
+    Ok((name, Element { ty, children, attrs }))
 }
 pub(super) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
     let path = input.parse()?;

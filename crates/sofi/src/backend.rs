@@ -696,6 +696,12 @@ pub(crate) struct FieldCode<'a> {
     expect(dead_code, reason = "only Dioxus reads every field of the shared element view")
 )]
 pub(crate) struct ElementCode<'a> {
+    /// Typed Maud schema entries for the SSR global setters actually allocated.
+    #[cfg_attr(
+        not(feature = "maud-macro"),
+        expect(dead_code, reason = "only typed Maud consumes the schema")
+    )]
+    pub(crate) global_schema: &'a TokenStream,
     /// The element in the model.
     pub(crate) element: &'a Element,
     /// The name of its struct.

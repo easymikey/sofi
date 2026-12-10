@@ -34,19 +34,25 @@ fn name_tail(input: ParseStream<'_>) -> Result<TokenStream> {
     let part = fragment(input).then(|| input.parse::<TokenTree>()).transpose()?;
     Ok(quote! { #sep #part })
 }
-fn class(input: ParseStream<'_>) -> Result<String> {
-    input.parse::<Token![.]>()?;
-    Ok(name(input)?.0)
+fn bracket(input: ParseStream<'_>) -> Result<Expr> {
+    let inner;
+    bracketed!(inner in input);
+    inner.parse()
 }
-fn classes(input: ParseStream<'_>) -> Result<TokenStream> {
-    let names = std::iter::from_fn(|| input.peek(Token![.]).then(|| class(input)))
-        .collect::<Result<Vec<_>>>()?
-        .join(" ");
-    Ok(quote! { .attr("class", #names) })
+fn class(input: ParseStream<'_>) -> Result<TokenStream> {
+    input.parse::<Token![.]>()?;
+    let class = name(input)?.0;
+    if input.peek(token::Bracket) {
+        let flag = bracket(input)?;
+        Ok(
+            quote! { .add_class(::core::convert::identity::<::core::primitive::bool>(#flag).then_some(#class)) },
+        )
+    } else {
+        Ok(quote! { .add_class(#class) })
+    }
 }
 fn raw(key: &str) -> bool {
-    matches!(key, "id" | "class" | "style" | "role" | "slot")
-        || ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
+    ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
         || key
             .strip_prefix("on")
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))
@@ -67,7 +73,7 @@ pub(super) fn element(
     })
     .collect::<Result<TokenStream>>()?;
     let children = if input.peek(token::Brace) {
-        children(kit, input)?
+        children(kit, input, schema, tag)?
     } else {
         input.parse::<Token![;]>()?;
         TokenStream::new()
@@ -77,11 +83,14 @@ pub(super) fn element(
     let ty = &schema.ty;
     Ok(quote_spanned! {span=> (#path::#ty::new() #attrs #children) })
 }
-fn children(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> Result<TokenStream> {
     let inner;
     braced!(inner in input);
     if inner.is_empty() {
         return Ok(TokenStream::new());
+    }
+    if !schema.children {
+        return Err(inner.error(format!("`{tag}` has no default slot for children")));
     }
     let body = parse::body(kit, &inner)?;
     Ok(quote! { .children(::maud::html! { #body }) })
@@ -93,7 +102,7 @@ fn attribute(
     shorthand_id: &mut bool,
 ) -> Result<TokenStream> {
     if input.peek(Token![.]) {
-        return classes(input);
+        return class(input);
     }
     if input.peek(Token![#]) && core::mem::replace(shorthand_id, true) {
         return Err(input.error("duplicate shorthand id on custom element"));
@@ -106,25 +115,42 @@ fn attribute(
     let (key, tokens) = name(input)?;
     let span = tokens.span();
     let has_value = input.parse::<Option<Token![=]>>()?.is_some();
-    if raw(&key) && (!has_value || input.peek(token::Bracket)) {
-        return Err(Error::new(
-            span,
-            "passthrough attribute needs a literal or parenthesized value",
-        ));
+    let bracketed = input.peek(token::Bracket);
+    let setter = schema.attrs.get(&key);
+    if setter.is_none() && raw(&key) {
+        return match (has_value, bracketed) {
+            (true, false) => {
+                let value = value(input)?;
+                Ok(quote_spanned! {span=> .attr(#key,#value) })
+            }
+            (true, true) => {
+                let value = bracket(input)?;
+                Ok(quote_spanned! {span=> .__sofi_raw_optional(#key,#value) })
+            }
+            (false, true) => {
+                let flag = bracket(input)?;
+                Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,#flag) })
+            }
+            (false, false) => Ok(quote_spanned! {span=> .__sofi_raw_flag(#key,true) }),
+        };
     }
-    if raw(&key) {
-        let value = value(input)?;
-        return Ok(quote_spanned! {span=> .attr(#key,#value) });
-    }
-    let mut method = schema
-        .attrs
-        .get(&key)
-        .ok_or_else(|| {
-            Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`"))
-        })?
-        .clone();
+    let (mut method, flag) = setter.cloned().ok_or_else(|| {
+        Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`"))
+    })?;
     method.set_span(span);
-    let arg = if has_value {
+    let arg = if !has_value && !flag {
+        return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
+    } else if bracketed {
+        let expr = bracket(input)?;
+        if !has_value {
+            quote! { ::core::convert::identity::<::core::primitive::bool>(#expr) }
+        } else if flag {
+            // Legacy `disabled=[bool]` also accepts `Option<bool>`.
+            quote! { #expr }
+        } else {
+            quote! { ::core::convert::identity::<::core::option::Option<_>>(#expr) }
+        }
+    } else if has_value {
         value(input)?
     } else {
         quote! { true }
@@ -132,12 +158,6 @@ fn attribute(
     Ok(quote! { .#method(#arg) })
 }
 fn value(input: ParseStream<'_>) -> Result<TokenStream> {
-    if input.peek(token::Bracket) {
-        let inner;
-        bracketed!(inner in input);
-        let flag = inner.parse::<Expr>()?;
-        return Ok(quote! { ::core::convert::identity::<::core::primitive::bool>(#flag) });
-    }
     if input.peek(token::Paren) {
         let inner;
         parenthesized!(inner in input);

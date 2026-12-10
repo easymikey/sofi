@@ -17,6 +17,18 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button variant="danger" {});
 //! ```
+//! ```compile_fail,E0277
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-button tabindex="wide";);
+//! ```
+//! ```compile_fail,E0308
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-button disabled[Some(true)];);
+//! ```
+//! ```compile_fail
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/reserved.rs")); }
+//! let _ = kitgen::maud_html!(kit; x-tabs { "not slottable" });
+//! ```
 //! ```
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! assert_eq!(kitgen::maud_html!(kit; ui-button {}).into_string(), "<ui-button></ui-button>");
@@ -50,6 +62,27 @@ mod tests {
         const flag: bool = false;
         let busy = !flag;
         assert_eq!(ui::html! { ui-button disabled=[busy]; }.0, "<ui-button disabled></ui-button>");
+    }
+    #[test]
+    fn typed_globals_optional_values_and_toggles() {
+        for enabled in [false, true] {
+            let text = enabled.then_some("< &");
+            let number = enabled.then_some(3);
+            let variant = enabled.then_some(ui::SlButtonVariant::Danger);
+            let actual = ui::html! {
+                ui-button title=[text] tabindex=[number] inert[enabled]
+                    variant=[variant] label=[text] tab-index=[number] disabled[enabled]
+                    hx-ext data-busy[enabled] aria-label=[text] hx-on::after-request="<&"
+                    .base.active[enabled] #save class="more";
+            };
+            let class = if enabled { "base active more" } else { "base more" };
+            let expected = maud::html! {
+                ui-button title=[text] tabindex=[number] inert[enabled]
+                    variant=[enabled.then_some("danger")] label=[text] tab-index=[number] disabled[enabled]
+                    hx-ext data-busy[enabled] aria-label=[text] hx-on::after-request="<&" class=(class) id="save" {}
+            };
+            assert_eq!(actual.0, expected.0);
+        }
     }
     #[test]
     fn every_manifest_tag_renders_under_its_own_name() {

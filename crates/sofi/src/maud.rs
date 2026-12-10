@@ -135,7 +135,24 @@ impl backend::Generator for TypedMaud {
         Maud.content()
     }
     fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
-        Maud.element_items(element)
+        let output = Maud.element_items(element);
+        let render = &output.tokens;
+        let ty = element.struct_name;
+        let tokens = quote! {
+            #render
+            impl #ty {
+                #[doc(hidden)]
+                pub(crate) fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
+                    if is_name(name) { self.0.set_flag(name, flag); }
+                    self
+                }
+                #[doc(hidden)]
+                pub(crate) fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
+                    match value { Some(value) => self.attr(name, value), None => self }
+                }
+            }
+        };
+        backend::BackendOutput { tokens, ..output }
     }
     fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
         let output = Maud.module_items(module);
@@ -219,7 +236,10 @@ fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
     let attrs = code.fields.iter().map(|field| {
         let attr = &field.attribute.name;
         let setter = field.ident;
-        quote! { #attr #setter }
+        let flag = field.attribute.ty.kind == crate::model::ValueKind::Boolean;
+        quote! { #attr #setter #flag }
     });
-    quote! { #tag #ty { #(#attrs)* } }
+    let globals = code.global_schema;
+    let children = code.children == backend::Children::Default;
+    quote! { #tag #ty #children { #globals #(#attrs)* } }
 }
