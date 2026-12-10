@@ -33,6 +33,23 @@ fn app() -> axum::Router {
 
 Now add a builder to any `.rs` file under `src/`, including handlers returning only an htmx fragment. Run `cargo run`: Sofi selects matching builders, `Tag` variants and literal tags, including manifest dependencies, and links their browser modules. Templates in an existing `templates/` directory are scanned too. Dynamically assembled tag or Rust names are not static mentions: use a literal or a typed builder. The CLI and Node are not required on `PATH`.
 
+## Using tokens and themes
+
+Bundled stylesheets also supply names for use in Rust. For example,
+`--kit__bg-success1: green` generates `ui::tokens::BG_SUCCESS1`, a `&str`
+containing `var(--kit__bg-success1)`, ready for a CSS property value. Only
+custom property declarations count; references in `var(...)` do not. The
+bundle drops a namespace ending in `__` from the Rust name, not the CSS value.
+
+For a class selector `.theme-ocean`, use `ui::Theme::Ocean.as_str()` as the
+class on the theme container. Classes ending in `DayThemeClass` or
+`NightThemeClass` yield `Day` or `Night`; `Display` returns the same class
+name without a leading dot. These helpers are omitted when there are no
+matching names. Repeated declarations share a constant; distinct CSS names
+that normalize to the same Rust identifier get numbered suffixes in sorted
+order, independent of stylesheet order. Discovery skips nesting beyond 64
+rule blocks or selector functions.
+
 ## Configuration and outputs
 
 The build script reads `[package.metadata.sofi]` in Cargo.toml first, falling back to `sofi.toml` beside it. Keep only one configuration when using the CLI, which rejects ambiguous projects. Example standalone config for a local library:

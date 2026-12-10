@@ -38,6 +38,7 @@ packages = ["dep:tempfile", "dep:toml_edit"]
 tooling = ["dep:strsim"]
 
 [dependencies]
+cssparser.workspace = true
 deunicode.workspace = true
 heck.workspace = true
 oxc_allocator.workspace = true

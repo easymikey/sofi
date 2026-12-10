@@ -369,18 +369,25 @@ pub(super) fn style(
 /// Scans `--<token-name>:` custom property declarations from `css_files` and
 /// emits `pub mod tokens { pub const ...: &str = "var(--...)"; }`.
 pub(super) fn tokens_module(css_files: &[String], strip_prefix: Option<&str>) -> TokenStream {
-    let tokens: std::collections::BTreeSet<String> =
-        css_files.iter().flat_map(|css| scan_css_tokens(css)).collect();
+    token_declarations(&sheet::parse(css_files).tokens, |token| {
+        token_const_name(token, strip_prefix)
+    })
+}
+
+fn token_declarations(
+    tokens: &std::collections::BTreeSet<String>,
+    name: impl Fn(&str) -> String,
+) -> TokenStream {
     if tokens.is_empty() {
         return TokenStream::new();
     }
-    let (_, names) = Names::default().thread(&tokens.iter().collect::<Vec<_>>(), |taken, token| {
-        taken.fresh(&token_const_name(token, strip_prefix))
-    });
-    let consts = tokens.iter().zip(names).map(|(token, const_name)| {
-        let ident = format_ident!("{const_name}");
-        let doc = format!(" CSS custom property `{token}`.");
-        let value = format!("var({token})");
+    let mut taken = Names::default();
+    let consts = tokens.iter().map(|token| {
+        use cssparser::ToCss as _;
+        let ident = format_ident!("{}", taken.fresh(&name(token)));
+        let doc = format!(" CSS custom property `{}`.", code_text(token));
+        let css_ident = cssparser::Token::Ident(token.as_str().into()).to_css_string();
+        let value = format!("var({css_ident})");
         quote! {
             #[doc = #doc]
             pub const #ident: &str = #value;
@@ -394,56 +401,27 @@ pub(super) fn tokens_module(css_files: &[String], strip_prefix: Option<&str>) ->
     }
 }
 
-fn next_css_chunk<'a>(rest: &mut &'a str) -> Option<&'a str> {
-    if rest.is_empty() {
-        return None;
+/// Emits the shared vocabulary of the stylesheets served by a Cargo bundle.
+#[cfg(feature = "build")]
+pub(crate) fn bundle_tokens(css: &[String]) -> TokenStream {
+    let sheet::Vocabulary { tokens, themes, .. } = sheet::parse(css);
+    let tokens = token_declarations(&tokens, |token| {
+        let short = token.split_once("__").map(|(_, local)| local).unwrap_or(token);
+        token_const_name(short, None)
+    });
+    if themes.is_empty() {
+        return tokens;
     }
-    let Some((before, after)) = rest.split_once("/*") else {
-        return Some(core::mem::take(rest));
-    };
-    *rest = after.split_once("*/").map(|(_, tail)| tail).unwrap_or("");
-    Some(before)
+    let theme = enum_values(
+        &format_ident!("Theme"),
+        "Theme classes declared by the bundled CSS.",
+        "The class name to put on a theme container.",
+        themes.iter().map(|(name, class)| (name.as_str(), class.as_str(), None)),
+    );
+    quote! { #tokens #theme }
 }
 
-fn strip_css_comments(mut rest: &str) -> String {
-    core::iter::from_fn(|| next_css_chunk(&mut rest)).collect()
-}
-
-fn scan_css_tokens(css: &str) -> std::collections::BTreeSet<String> {
-    let cleaned = strip_css_comments(css);
-    let mut pos = 0;
-    core::iter::from_fn(|| {
-        let rel = cleaned.get(pos..)?.find("--")?;
-        let start = pos + rel;
-        let token = parse_token_at(&cleaned, start);
-        pos = token.as_ref().map(|(_, next)| *next).unwrap_or(start + 2);
-        Some(token.map(|(name, _)| name))
-    })
-    .flatten()
-    .collect()
-}
-
-fn parse_token_at(cleaned: &str, start: usize) -> Option<(String, usize)> {
-    let bytes = cleaned.as_bytes();
-    let prev = start.checked_sub(1).and_then(|idx| bytes.get(idx).copied());
-    if !prev.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'{' | b';')) {
-        return None;
-    }
-    let after_dashes = start + 2;
-    let len = bytes
-        .get(after_dashes..)?
-        .iter()
-        .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        .count();
-    if len == 0 {
-        return None;
-    }
-    let end = after_dashes + len;
-    if !cleaned.get(end..)?.trim_start().starts_with(':') {
-        return None;
-    }
-    Some((cleaned.get(start..end)?.to_owned(), end))
-}
+mod sheet;
 
 fn token_const_name(token: &str, strip_prefix: Option<&str>) -> String {
     use heck::ToShoutySnakeCase;
@@ -483,14 +461,24 @@ pub(super) fn name_enum(
     as_str_doc: &str,
     items: &[(&str, Option<TokenStream>)],
 ) -> TokenStream {
-    let variants: Vec<Ident> = items
-        .iter()
-        .scan(Names::default(), |taken, (item, _)| {
-            Some(format_ident!("{}", taken.fresh(&pascal(item))))
-        })
-        .collect();
-    let names = items.iter().map(|(item, _)| item);
-    let marks = items.iter().map(|(_, mark)| mark);
+    enum_values(
+        enum_name,
+        doc,
+        as_str_doc,
+        items.iter().map(|(item, mark)| (*item, *item, mark.as_ref())),
+    )
+}
+
+fn enum_values<'a>(
+    enum_name: &Ident,
+    doc: &str,
+    as_str_doc: &str,
+    items: impl Iterator<Item = (&'a str, &'a str, Option<&'a TokenStream>)>,
+) -> TokenStream {
+    let mut taken = Names::default();
+    let (variants, (names, marks)): (Vec<_>, (Vec<_>, Vec<_>)) = items
+        .map(|(name, value, mark)| (format_ident!("{}", taken.fresh(&pascal(name))), (value, mark)))
+        .unzip();
     quote! {
         #[doc = #doc]
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]

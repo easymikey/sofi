@@ -6,6 +6,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exports_the_css_vocabulary_for_consumers() {
+        // Exhaustiveness catches classes accidentally extracted from attributes or strings.
+        const fn css_class(theme: Theme) -> &'static str {
+            match theme {
+                Theme::Day | Theme::Night | Theme::Blue | Theme::Blue2 | Theme::Ocean => {
+                    theme.as_str()
+                }
+            }
+        }
+        assert_eq!(css_class(Theme::Ocean), "theme-ocean");
+        assert_eq!(tokens::BRAND_TONE, r"var(--kit__brand\+tone)");
+        assert_eq!(tokens::BG_SUCCESS1, "var(--kit__bg-success1)");
+        assert_eq!(Theme::Day.as_str(), "themes_exampleDayThemeClass");
+        assert_eq!(Theme::Night.to_string(), "themes_exampleNightThemeClass");
+        assert_eq!(Theme::Blue.as_str(), "theme-Blue");
+        assert_eq!(Theme::Blue2.as_str(), "theme-blue");
+        assert_eq!(tokens::SURFACE, "var(--acme__surface)");
+        assert_eq!(tokens::SURFACE2, "var(--kit__surface)");
+    }
+
+    #[test]
     fn mounts_both_libraries_and_embeds_their_browser_assets() {
         let _fragment = lib_notice_kit::AcmeNotice::new();
         let _head: askama::filters::Safe<&'static str> = bundle_head_markup();

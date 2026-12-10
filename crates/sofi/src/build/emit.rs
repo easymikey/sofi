@@ -31,6 +31,13 @@ pub(super) fn write(
     if let [name] = generated.modules.keys().collect::<Vec<_>>().as_slice() {
         writeln!(code, "#[allow(unused_imports)] pub use {name}::*;").map_err(io::Error::other)?;
     }
+    let styles = project
+        .styles
+        .iter()
+        .filter_map(|name| project.assets.get(name))
+        .map(fs::read_to_string)
+        .collect::<io::Result<Vec<_>>>()?;
+    writeln!(code, "{}", crate::codegen::bundle_tokens(&styles)).map_err(io::Error::other)?;
     let assets_path = out.join(asset_dir);
     let dir = assets_path.to_str().ok_or_else(|| super::invalid("OUT_DIR must be UTF-8"))?;
     helpers(&mut code, project, (&filename, dir)).map_err(io::Error::other)?;

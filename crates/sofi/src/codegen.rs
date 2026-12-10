@@ -10,6 +10,8 @@ use crate::{backend::Scripts, manifest::Deprecated};
 
 mod client_ref;
 mod content;
+#[cfg(feature = "build")]
+pub(crate) use css::bundle_tokens;
 mod css;
 mod docs;
 mod element;

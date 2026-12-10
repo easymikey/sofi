@@ -282,7 +282,7 @@ fn fingerprint(project: &mut Project, config: &str, out: &Path) -> io::Result<St
     // Bump the format when changing emitted code or selection semantics between releases.
     let mut hash = Sha256::new();
     hash.update(format!(
-        "sofi-build-v3:{}:{}:{}",
+        "sofi-build-v4:{}:{}:{}",
         env!("CARGO_PKG_VERSION"),
         cfg!(feature = "axum"),
         digest(config.as_bytes())
