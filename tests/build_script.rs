@@ -354,7 +354,9 @@ mod tests {
         let manifest = "fixtures/button.json";
         let plan = Codegen::file("out/button.rs", Elements::new(manifest));
         let text = Elements::new(manifest).generate().unwrap().to_string();
-        let files = BTreeMap::from([(PathBuf::from("out/button.rs"), text)]);
+        let (header, rest) = text.split_once("\n\n").unwrap();
+        let standalone = format!("{header}\n#![cfg_attr(rustfmt, rustfmt::skip)]\n\n{rest}");
+        let files = BTreeMap::from([(PathBuf::from("out/button.rs"), standalone)]);
         assert_eq!(
             pending_changes(&plan, &root, "out"),
             OutputFilePlan { write: files.clone(), ..OutputFilePlan::default() }
@@ -388,7 +390,9 @@ mod tests {
         let output =
             Codegen::file("out/button.rs", Elements::new(manifest)).write_to(root).unwrap();
         let text = Elements::new(manifest).generate().unwrap().to_string();
-        assert_eq!(output.files, BTreeMap::from([(PathBuf::from("out/button.rs"), text)]));
+        let (header, rest) = text.split_once("\n\n").unwrap();
+        let expected = format!("{header}\n#![cfg_attr(rustfmt, rustfmt::skip)]\n\n{rest}");
+        assert_eq!(output.files, BTreeMap::from([(PathBuf::from("out/button.rs"), expected)]));
     }
 
     #[test]

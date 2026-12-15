@@ -5,7 +5,9 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident};
 use syn::parse_quote;
 
-use super::{Bodies, ModuleSource, Names, field_base, field_ident, render_module};
+use super::{
+    Bodies, HeaderFormat, ModuleHeader, ModuleSource, Names, field_base, field_ident, render_module,
+};
 use crate::{
     Error,
     backend::{ComponentMemberRole, ComponentModulePlan},
@@ -191,7 +193,11 @@ pub(crate) fn split_with(
     ModuleLayout { link, gating }: ModuleLayout<'_>,
 ) -> Result<ModuleFiles, Error> {
     let ModuleSource { file, source, header_note, bodies, ref_names, components } = module_source;
-    let render = RenderMeta { source: &source, header_note, bodies: &bodies };
+    let format = match link {
+        Link::Mod => HeaderFormat::Standalone,
+        Link::Include(_) => HeaderFormat::Included,
+    };
+    let render = RenderMeta { source: &source, header_note, bodies: &bodies, format };
     let roots: BTreeMap<String, usize> = structs
         .iter()
         .zip(&ref_names)
@@ -704,12 +710,14 @@ struct RenderMeta<'a> {
     source: &'a str,
     header_note: &'static str,
     bodies: &'a Bodies,
+    format: HeaderFormat,
 }
 
 /// Renders the split items with the original module header and macro bodies.
 fn text(meta: RenderMeta<'_>, attrs: Vec<syn::Attribute>, items: Vec<syn::Item>) -> String {
     let file = syn::File { shebang: None, attrs, items };
-    render_module(meta.source, meta.header_note, meta.bodies, prettyplease::unparse(&file))
+    let header = ModuleHeader { source: meta.source, note: meta.header_note, format: meta.format };
+    render_module(header, meta.bodies, prettyplease::unparse(&file))
 }
 
 #[cfg(test)]

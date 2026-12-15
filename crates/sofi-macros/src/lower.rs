@@ -13,7 +13,8 @@ pub(super) fn name(input: ParseStream<'_>) -> Result<(String, TokenStream)> {
     }
     let first = input.parse::<TokenTree>()?;
     let tail = std::iter::from_fn(|| {
-        (input.peek(Token![-]) || input.peek(Token![:])).then(|| name_tail(input))
+        (input.peek(Token![-]) || input.peek(Token![:]) || input.peek(Token![::]))
+            .then(|| name_tail(input))
     })
     .collect::<Result<TokenStream>>()?;
     let tokens = quote! { #first #tail };
@@ -30,7 +31,11 @@ fn fragment(input: ParseStream<'_>) -> bool {
     input.peek(Ident::peek_any) || input.peek(LitStr) || input.peek(LitInt)
 }
 fn name_tail(input: ParseStream<'_>) -> Result<TokenStream> {
-    let sep = input.parse::<TokenTree>()?;
+    let sep = if input.peek(Token![::]) {
+        input.parse::<Token![::]>()?.into_token_stream()
+    } else {
+        input.parse::<TokenTree>()?.into_token_stream()
+    };
     let part = fragment(input).then(|| input.parse::<TokenTree>()).transpose()?;
     Ok(quote! { #sep #part })
 }
@@ -104,10 +109,10 @@ fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> R
         return Ok(TokenStream::new());
     }
     if !schema.children {
-        return Err(inner.error(format!("`{tag}` has no default slot for children")));
+        return Err(inner.error(format!("`{tag}` has no slots for children")));
     }
     let body = parse::body(kit, &inner)?;
-    Ok(quote! { .children(::maud::html! { #body }) })
+    Ok(quote! { .__sofi_children(::maud::html! { #body }) })
 }
 fn attribute(
     input: ParseStream<'_>,
@@ -195,6 +200,16 @@ fn typed_bracket(input: ParseStream<'_>, has_value: bool, flag: bool) -> Result<
     })
 }
 fn value(input: ParseStream<'_>) -> Result<TokenStream> {
+    if input.peek(Token![@]) {
+        let buf = Ident::new("__sofi_attr", proc_macro2::Span::mixed_site());
+        let stmts = parse::attr_directive(&buf, input)?;
+        return Ok(quote! {{
+            #[allow(unused_mut)]
+            let mut #buf = ::std::string::String::new();
+            #stmts
+            #buf
+        }});
+    }
     if input.peek(token::Paren) {
         let inner;
         parenthesized!(inner in input);

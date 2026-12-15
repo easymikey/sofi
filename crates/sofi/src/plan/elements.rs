@@ -337,7 +337,7 @@ impl<B: Backend + Default> Elements<B> {
             packages,
         )
         .map_err(Errors::from)?;
-        let source = self.manifest.display().to_string();
+        let source = inputs.source.clone();
         let generation = Generation {
             scripts,
             source: &source,
@@ -729,7 +729,8 @@ fn generate_core(
         #[cfg(feature = "tooling")]
         used,
     } = *generation;
-    let read::Inputs { manifest, package_json: read_package_json, tokens_css, tracked } = inputs;
+    let read::Inputs { manifest, package_json: read_package_json, tokens_css, tracked, .. } =
+        inputs;
     let package_json = read_package_json.as_ref();
     let (manifest_elements, manifest_diagnostics, cache_diagnostics) = match manifest {
         Ok(read::ManifestInputs { manifest, declarations, cache_diagnostics }) => {

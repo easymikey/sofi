@@ -39,10 +39,6 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-button disabled[Some(true)];);
 //! ```
-//! ```compile_fail
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/library.rs")); }
-//! let _ = kitgen::maud_html!(kit; sl-input { "not slottable" });
-//! ```
 //! ```
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! assert_eq!(kitgen::maud_html!(kit; ui-button {}).into_string(), "<ui-button></ui-button>");
@@ -210,6 +206,55 @@ mod tests {
             maud::html! { main { sl-card { sl-input value="<&" {} sl-button disabled { "Go" } } } }
                 .0
         );
+    }
+    #[test]
+    fn named_slot_only_element_accepts_children_block() {
+        let actual = library::html! {
+            sl-input label="Email" {
+                span slot="prefix" { "@" }
+                sl-icon slot="suffix" name="envelope";
+            }
+        };
+        let expected = maud::html! {
+            sl-input label="Email" {
+                span slot="prefix" { "@" }
+                sl-icon slot="suffix" name="envelope" {}
+            }
+        };
+        assert_eq!(actual.0, expected.0);
+    }
+    #[test]
+    fn hx_on_and_at_directives_in_attribute_values() {
+        for (show, code, mode) in [(true, "<&", Some("fast")), (false, "unused", None)] {
+            let actual = ui::html! {
+                ui-button
+                    label=@if show { "Go: " (code) } @else { "Stop" }
+                    title=@if show { (code) }
+                    hx-on::after-request=@if let Some(m) = mode { "handle('" (m) "')" } @else { "noop()" }
+                    data-kind=@match mode {
+                        Some("fast") => "express",
+                        Some(other) => { "mode-" (other) },
+                        None => {},
+                    };
+            };
+            let label = if show { format!("Go: {code}") } else { "Stop".to_owned() };
+            let title = if show { code } else { "" };
+            let handler = match mode {
+                Some(m) => format!("handle('{m}')"),
+                None => "noop()".to_owned(),
+            };
+            let kind = match mode {
+                Some("fast") => "express".to_owned(),
+                Some(other) => format!("mode-{other}"),
+                None => String::new(),
+            };
+            let expected = ui::SlButton::new()
+                .label(label)
+                .title(title)
+                .attr("hx-on::after-request", handler)
+                .attr("data-kind", kind);
+            assert_eq!(actual.0, maud::html! { (expected) }.0);
+        }
     }
 }
 

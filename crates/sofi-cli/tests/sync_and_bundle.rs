@@ -264,8 +264,8 @@ fn main() {
         )
         .unwrap();
 
-        let old = render_synced_fragment(dir, "XButton", "x-button");
-        let new = render_synced_fragment(dir, "XCard", "x-card");
+        let old = render_synced_fragment(dir, "XButton", &["x-button", "x-spinner"]);
+        let new = render_synced_fragment(dir, "XCard", &["x-card"]);
         assert_ne!(old, new);
         assert!(!old.exists(), "stale entry after fragment change");
 
@@ -276,7 +276,7 @@ fn main() {
         assert!(!bindings.contains("pub fn bundle_head_markup("));
     }
 
-    fn render_synced_fragment(dir: &Path, builder: &str, tag: &str) -> PathBuf {
+    fn render_synced_fragment(dir: &Path, builder: &str, tags: &[&str]) -> PathBuf {
         std::fs::write(
             dir.join("src/fragment.rs"),
             format!("pub fn response() -> maud::Markup {{ maud::html! {{ (crate::ui::{builder}::new()) }} }}"),
@@ -285,7 +285,7 @@ fn main() {
         let sync = sofi_in(dir, &["sync", "--used", "--bundle", "--cache", "cache"]).unwrap();
         assert!(sync.status.success(), "{}", stderr(&sync));
         let bundle = find_bundle_file(&dir.join("static")).unwrap();
-        assert!(std::fs::read_to_string(&bundle).unwrap().contains(tag));
+        assert!(std::fs::read_to_string(&bundle).unwrap().contains(tags[0]));
         let url = format!("/site/js/{}", bundle.file_name().unwrap().to_str().unwrap());
         let page = Command::new(env!("CARGO"))
             .args(["run", "--offline", "--quiet", "--target-dir", "target"])
@@ -293,9 +293,21 @@ fn main() {
             .output()
             .unwrap();
         assert!(page.status.success(), "{}", stderr(&page));
+        let expected_css = tags
+            .iter()
+            .map(|tag| format!("{tag}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}"))
+            .collect::<Vec<_>>()
+            .concat();
         assert_eq!(
             stdout(&page),
-            maud::html! { head { script type="module" src=(url) {} } }.into_string()
+            maud::html! {
+                head {
+                    link rel="modulepreload" href=(url);
+                    style { (maud::PreEscaped(expected_css)) }
+                    script type="module" src=(url) {}
+                }
+            }
+            .into_string()
         );
         bundle
     }

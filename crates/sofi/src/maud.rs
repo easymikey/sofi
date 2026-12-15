@@ -113,7 +113,7 @@ impl backend::Generator for Maud {
 
     fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
         let scripts = module.tag.map(script_markup);
-        let bundle = module.bundle_url.map(bundle_head);
+        let bundle = module.bundle_url.map(|url| bundle_head(url, module.elements));
         backend::BackendOutput {
             tokens: quote! { #scripts #bundle },
             ..backend::BackendOutput::default()
@@ -150,6 +150,11 @@ impl backend::Generator for TypedMaud {
                 pub(crate) fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
                     match value { Some(value) => self.attr(name, value), None => self }
                 }
+                #[doc(hidden)]
+                pub(crate) fn __sofi_children(mut self, children: impl maud::Render) -> Self {
+                    self.0.set_children(maud::Render::render(&children).0);
+                    self
+                }
             }
         };
         backend::BackendOutput { tokens, ..output }
@@ -162,7 +167,16 @@ impl backend::Generator for TypedMaud {
     }
 }
 
-fn bundle_head(url: &str) -> proc_macro2::TokenStream {
+fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
+    let fouc_css = elements
+        .iter()
+        .map(|code| {
+            let selector = code.element.tag.as_str().replace('.', "\\.");
+            format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let style = (!fouc_css.is_empty()).then(|| quote! { style { (maud::PreEscaped(#fouc_css)) } });
     quote! {
         /// Loads the self-contained module produced by `sofi sync --bundle`.
         /// Call once in the document head, not in individual fragments.
@@ -173,7 +187,11 @@ fn bundle_head(url: &str) -> proc_macro2::TokenStream {
         /// (where `ui` is this generated module).
         #[must_use]
         pub fn bundle_head_markup() -> maud::Markup {
-            maud::html! { script type="module" src=(#url) {} }
+            maud::html! {
+                link rel="modulepreload" href=(#url);
+                #style
+                script type="module" src=(#url) {}
+            }
         }
     }
 }
@@ -240,6 +258,56 @@ fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
         quote! { #attr #setter #flag }
     });
     let globals = code.global_schema;
-    let children = code.children == backend::Children::Default;
+    let children =
+        code.children == backend::Children::Default || code.element.named_slots().next().is_some();
     quote! { #tag #ty #children { #globals #(#attrs)* } }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(feature = "tooling")]
+    #[test]
+    #[expect(clippy::disallowed_methods, reason = "test writes a temporary fixture manifest")]
+    fn bundle_head_markup_emits_modulepreload_and_fouc_css() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("custom-elements.json");
+        std::fs::write(
+            &manifest,
+            r#"{"modules":[{"path":"kit.js","declarations":[
+                {"name":"XButton","customElement":true,"tagName":"x-button"},
+                {"name":"XDotV1","customElement":true,"tagName":"x.dot-v1"}
+            ]}]}"#,
+        )
+        .unwrap();
+        let generated = crate::Elements::<super::Maud>::new(&manifest)
+            .bundle_url(Some("/assets/bundle.abc.js".to_owned()))
+            .generate()
+            .unwrap()
+            .to_string();
+        assert!(
+            generated.contains(r#"link rel = "modulepreload" href = ("/assets/bundle.abc.js")"#),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("x-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"),
+            "{generated}"
+        );
+        assert!(
+            generated
+                .contains(r"x\\.dot-v1:is(:not(:defined),[defer-hydration]){visibility:hidden}"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains(r#"script type = "module" src = ("/assets/bundle.abc.js")"#),
+            "{generated}"
+        );
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn bundle_head_markup_omits_style_when_no_elements() {
+        let generated = super::bundle_head("/assets/bundle.abc.js", &[]).to_string();
+        assert!(generated.contains("modulepreload"));
+        assert!(!generated.contains("style"));
+    }
 }

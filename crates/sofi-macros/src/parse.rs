@@ -4,8 +4,8 @@ use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use std::collections::BTreeMap;
 use syn::{
-    Expr, Ident, LitStr, Pat, Path, Result, Stmt, Token, braced, bracketed, ext::IdentExt,
-    parse::ParseStream, token,
+    Expr, Ident, Lit, LitStr, Pat, Path, Result, Stmt, Token, braced, bracketed, ext::IdentExt,
+    parenthesized, parse::ParseStream, token,
 };
 
 pub(super) struct Element {
@@ -151,6 +151,12 @@ fn match_body(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     Ok(quote! { { #markup } })
 }
 fn arm(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    let (pat, guard, arrow) = arm_head(input)?;
+    let markup = one(kit, input)?;
+    let comma = input.parse::<Option<Token![,]>>()?;
+    Ok(quote! { #pat #guard #arrow #markup #comma })
+}
+fn arm_head(input: ParseStream<'_>) -> Result<(Pat, TokenStream, Token![=>])> {
     let pat = Pat::parse_multi_with_leading_vert(input)?;
     let guard = if input.peek(Token![if]) {
         let kw = input.parse::<Token![if]>()?;
@@ -160,7 +166,70 @@ fn arm(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
         TokenStream::new()
     };
     let arrow = input.parse::<Token![=>]>()?;
-    let markup = one(kit, input)?;
+    Ok((pat, guard, arrow))
+}
+pub(super) fn attr_directive(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+    if input.peek(Token![@]) && input.peek2(Token![let]) {
+        return Err(input.error("`@let` is not an attribute value expression"));
+    }
+    attr_directive_stmt(buf, input)
+}
+fn attr_directive_stmt(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+    let _at = input.parse::<Token![@]>()?;
+    if input.peek(Token![let]) {
+        return Ok(input.parse::<Stmt>()?.into_token_stream());
+    }
+    let otherwise = input.parse::<Option<Token![else]>>()?;
+    let is_match = input.peek(Token![match]);
+    let header =
+        (otherwise.is_none() || input.peek(Token![if])).then(|| header(input)).transpose()?;
+    let body = if is_match { attr_match_body(buf, input)? } else { attr_block(buf, input)? };
+    let tail = (input.peek(Token![@]) && input.peek2(Token![else]))
+        .then(|| attr_directive_stmt(buf, input))
+        .transpose()?;
+    Ok(quote! { #otherwise #header #body #tail })
+}
+fn attr_block(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+    let inner;
+    braced!(inner in input);
+    let stmts: TokenStream = sequence(&inner, || attr_one(buf, &inner))?;
+    Ok(quote! { { #stmts } })
+}
+fn attr_match_body(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+    let arms;
+    braced!(arms in input);
+    let body: TokenStream = sequence(&arms, || attr_arm(buf, &arms))?;
+    Ok(quote! { { #body } })
+}
+fn attr_arm(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+    let (pat, guard, arrow) = arm_head(input)?;
+    let body = attr_one(buf, input)?;
     let comma = input.parse::<Option<Token![,]>>()?;
-    Ok(quote! { #pat #guard #arrow #markup #comma })
+    Ok(quote! { #pat #guard #arrow { #body } #comma })
+}
+fn write_fmt(buf: &Ident, value: impl ToTokens) -> TokenStream {
+    quote! {
+        let _ = ::core::fmt::Write::write_fmt(&mut #buf, ::core::format_args!("{}", #value));
+    }
+}
+fn attr_one(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+    if input.peek(Token![@]) {
+        return attr_directive_stmt(buf, input);
+    }
+    if input.peek(token::Brace) {
+        return attr_block(buf, input);
+    }
+    if input.peek(token::Paren) {
+        let inner;
+        parenthesized!(inner in input);
+        return Ok(write_fmt(buf, inner.parse::<Expr>()?));
+    }
+    if input.peek(LitStr) {
+        let s: LitStr = input.parse()?;
+        return Ok(quote! { #buf.push_str(#s); });
+    }
+    if input.peek(Lit) {
+        return Ok(write_fmt(buf, input.parse::<Lit>()?));
+    }
+    Err(input.error("expected literal, `(expr)`, `{ ... }`, or `@` directive in attribute value"))
 }

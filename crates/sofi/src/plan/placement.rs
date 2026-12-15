@@ -128,7 +128,7 @@ trait Describe: fmt::Debug + Send + Sync {
     fn produce_placed(
         &self,
         #[cfg(feature = "pretty")] path: &Path,
-        layout: Layout,
+        target: (Layout, codegen::HeaderFormat),
         #[cfg(feature = "pretty")] link: Link<'_>,
     ) -> Result<(Files, GeneratedModule), Errors>;
 }
@@ -141,14 +141,14 @@ impl<B: Backend + Default + 'static> Describe for Elements<B> {
     fn produce_placed(
         &self,
         #[cfg(feature = "pretty")] path: &Path,
-        layout: Layout,
+        target: (Layout, codegen::HeaderFormat),
         #[cfg(feature = "pretty")] link: Link<'_>,
     ) -> Result<(Files, GeneratedModule), Errors> {
         place_source(
             self.generate_source()?,
             #[cfg(feature = "pretty")]
             path,
-            layout,
+            target,
             #[cfg(feature = "pretty")]
             link,
         )
@@ -158,12 +158,12 @@ impl<B: Backend + Default + 'static> Describe for Elements<B> {
 fn place_source(
     source: crate::plan::elements::GeneratedSource,
     #[cfg(feature = "pretty")] path: &Path,
-    layout: Layout,
+    (layout, format): (Layout, codegen::HeaderFormat),
     #[cfg(feature = "pretty")] link: Link<'_>,
 ) -> Result<(Files, GeneratedModule), Errors> {
     match layout {
         Layout::File => {
-            let text = source.module_source.code();
+            let text = source.module_source.code_for(format);
             let module = source.into_module(codegen::RenderedSource(text.clone()));
             Ok((Files::One(text), module))
         }
@@ -299,9 +299,9 @@ impl Codegen {
     /// ```
     pub fn output(&self) -> Result<CodegenOutput, Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(|_| Link::Mod);
+        let results = self.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements();
+        let results = self.generate_placements(codegen::HeaderFormat::Standalone);
         let (validation, placements) = results.partition_results();
         let (output, _, feature_check) = build_output(&placements);
         both(validation, feature_check).map(|((), ())| output)
@@ -319,9 +319,9 @@ impl Codegen {
     /// or removed.
     pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(|_| Link::Mod);
+        let results = self.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements();
+        let results = self.generate_placements(codegen::HeaderFormat::Standalone);
         let write_plan = results.plan_writes(Ok(root.as_ref()))?;
         write_plan.apply()?;
         Ok(write_plan.output)
@@ -332,6 +332,7 @@ impl Codegen {
     /// the directory.
     pub(crate) fn generate_placements(
         &self,
+        format: codegen::HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
     ) -> PlacementResults {
         let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
@@ -342,6 +343,7 @@ impl Codegen {
         let placement_errors = placement_errors(&checked);
         let results = place_checked(
             checked,
+            format,
             #[cfg(feature = "pretty")]
             link,
         );
@@ -359,6 +361,7 @@ impl Codegen {
 
 fn place_checked(
     checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
+    format: codegen::HeaderFormat,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
 ) -> Vec<Result<GeneratedPlacement, Errors>> {
     checked
@@ -367,6 +370,7 @@ fn place_checked(
         .map(|(placement, path)| {
             placement.place_named(
                 &path,
+                format,
                 #[cfg(feature = "pretty")]
                 link,
             )
@@ -617,11 +621,13 @@ impl Placement {
     fn place_named(
         &self,
         path: &PlacementPath,
+        format: codegen::HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
     ) -> Result<GeneratedPlacement, Errors> {
         let manifest = self.elements.manifest_path();
         self.place(
             path,
+            format,
             #[cfg(feature = "pretty")]
             link,
         )
@@ -631,6 +637,7 @@ impl Placement {
     fn place(
         &self,
         path: &PlacementPath,
+        format: codegen::HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
     ) -> Result<GeneratedPlacement, Errors> {
         #[cfg(feature = "pretty")]
@@ -638,7 +645,7 @@ impl Placement {
         let (files, generated) = self.elements.produce_placed(
             #[cfg(feature = "pretty")]
             path.as_path(),
-            self.layout,
+            (self.layout, format),
             #[cfg(feature = "pretty")]
             link(&dir),
         )?;
@@ -831,14 +838,14 @@ impl Describe for CountingGenerator {
     fn produce_placed(
         &self,
         #[cfg(feature = "pretty")] path: &Path,
-        layout: Layout,
+        target: (Layout, codegen::HeaderFormat),
         #[cfg(feature = "pretty")] link: Link<'_>,
     ) -> Result<(Files, GeneratedModule), Errors> {
         self.generation_count.fetch_add(1, Ordering::SeqCst);
         self.inner.produce_placed(
             #[cfg(feature = "pretty")]
             path,
-            layout,
+            target,
             #[cfg(feature = "pretty")]
             link,
         )
@@ -878,9 +885,9 @@ mod tests {
             .into();
 
         #[cfg(feature = "pretty")]
-        let results = plan.generate_placements(|_| Link::Mod);
+        let results = plan.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = plan.generate_placements();
+        let results = plan.generate_placements(codegen::HeaderFormat::Standalone);
         assert_eq!(results.manifests.len(), 4);
         assert_eq!(generation_count.load(Ordering::SeqCst), 1);
 
