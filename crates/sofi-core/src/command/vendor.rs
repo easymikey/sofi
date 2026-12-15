@@ -71,6 +71,8 @@ pub struct VendorRequest {
     pub packages: Vec<(PackageId, PathBuf)>,
     /// Configured static package assets to keep alongside vendored JS.
     pub assets: Assets,
+    /// Optional relative directories or glob patterns from `[vendor].scan`.
+    pub scan: Vec<String>,
     /// Configured pre-built package bundles.
     pub(crate) bundles: Bundles,
 }
@@ -358,6 +360,8 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
                 pending.used || pending.project_packages.vendor().is_some_and(|v| v.used);
             let effective_bundle =
                 pending.bundle || pending.project_packages.vendor().is_some_and(|v| v.bundle);
+            let scan =
+                pending.project_packages.vendor().map(|v| v.scan.clone()).unwrap_or_default();
             Ok(ReadyOxcVendor(Some(VendorRequest {
                 config: pending.config,
                 manifest: pending.manifest,
@@ -370,6 +374,7 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
                 libraries: pending.project_packages.libraries().to_vec(),
                 packages,
                 assets: pending.project_packages.assets().clone(),
+                scan,
                 bundles: pending.project_packages.bundles().clone(),
             })))
         })

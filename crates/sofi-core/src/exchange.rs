@@ -360,7 +360,11 @@ impl_queries! {
         table: lint,
         key_ref: |q| q,
         request: Request::Lint,
-        event: |q: &Self| Some(Event::Describing(elements::Manifest::File(q.manifest.clone()))),
+        event: |q: &Self| {
+            q.targets
+                .first()
+                .map(|target| Event::Describing(elements::Manifest::File(target.manifest.clone())))
+        },
     },
     CodegenRequest => {
         key: Self,

@@ -273,8 +273,8 @@ fn cache_of(cli: &Cli) -> Option<Cache> {
         Subcommand::Generate(generate) => generate.cache.as_ref(),
         Subcommand::Vendor(vendor) => vendor.cache.as_ref(),
         Subcommand::Sync(sync) => sync.cache.as_ref(),
+        Subcommand::Lint(lint) => lint.cache.as_ref(),
         Subcommand::Diff(_)
-        | Subcommand::Lint(_)
         | Subcommand::Registry(_)
         | Subcommand::Remove(_)
         | Subcommand::Why(_)
@@ -532,7 +532,7 @@ fn fulfil_local(request: Request, env: ShellEnv<'_>, responses: Responses) -> Re
             }
         }
         Request::Lint(request) => {
-            let findings = shell::lint_markup(&request);
+            let findings = shell::lint_markup(env.cache, &request);
             Responses { lint: with(responses.lint, request, findings), ..responses }
         }
         Request::Generate(request) => {

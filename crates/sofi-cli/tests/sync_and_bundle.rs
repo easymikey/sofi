@@ -11,6 +11,15 @@ fn sofi_in(dir: &Path, args: &[&str]) -> TestResult<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).current_dir(dir).output()?)
 }
 
+fn sofi_in_with_home(dir: &Path, home: &Path, args: &[&str]) -> TestResult<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_sofi"))
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", home)
+        .env("XDG_CACHE_HOME", home)
+        .output()?)
+}
+
 pub(super) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
 }
@@ -465,5 +474,129 @@ fn main() {
         let failed_sync = sofi_in(bad, &["sync", "--bundle"]).unwrap();
         assert_eq!(failed_sync.status.code(), Some(2));
         assert!(!bad.join("vendor").exists(), "failed gen should leave no vendor directory");
+    }
+
+    #[test]
+    fn sync_uses_explicit_cache_and_offline_skips_network() {
+        let registry = crate::support::MiniRegistry::start(None).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let home = dir.join("empty-home");
+        let custom_cache = dir.join("custom-cache");
+        let empty_cache = dir.join("empty-cache");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        enable_lit_dep(&kit).unwrap();
+        let lit_integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz").unwrap();
+
+        std::fs::write(dir.join(".npmrc"), format!("registry={}\n", registry.url)).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            format!(
+                "[vendor]\n\
+                 dir = \"public/vendor\"\n\
+                 \n\
+                 [dependencies]\n\
+                 \"@acme/kit\" = {{ path = \"kit\", output = \"src/ui.rs\" }}\n\
+                 \n\
+                 [pins]\n\
+                 lit = {{ version = \"3.3.1\", integrity = \"{lit_integrity}\" }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/main.rs"), "use ui::XButton;\n").unwrap();
+
+        // 1. Online sync with `--cache` populates `custom_cache` (and not `$HOME`).
+        let online = sofi_in_with_home(
+            dir,
+            &home,
+            &["sync", "--used", "--cache", custom_cache.to_str().unwrap()],
+        )
+        .unwrap();
+        assert!(online.status.success(), "{}\n{}", stdout(&online), stderr(&online));
+        assert!(
+            !registry.authorizations().is_empty(),
+            "online sync should fetch missing pin into --cache"
+        );
+        let parsed_integrity: Integrity = lit_integrity.parse().unwrap();
+        assert!(custom_cache.join("npm").join(parsed_integrity.cache_path()).is_dir());
+        assert!(!home.join("sofi/npm").exists(), "user cache should not be touched");
+        assert!(
+            dir.join("public/vendor/lit@3.3.1/package/index.js").is_file()
+                || dir.join("public/vendor/lit@3.3.1/index.js").is_file()
+        );
+
+        // 2. Offline sync uses `custom_cache` without making any network requests.
+        std::fs::remove_dir_all(dir.join("public/vendor")).unwrap();
+        std::fs::remove_file(dir.join("src/ui.rs")).unwrap();
+        let offline = sofi_in_with_home(
+            dir,
+            &home,
+            &["sync", "--used", "--offline", "--cache", custom_cache.to_str().unwrap()],
+        )
+        .unwrap();
+        assert!(offline.status.success(), "{}\n{}", stdout(&offline), stderr(&offline));
+        assert!(registry.authorizations().is_empty(), "offline sync must not contact the registry");
+        assert!(dir.join("src/ui.rs").is_file());
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js").is_file());
+
+        // 3. Offline sync with an uncached package fails without touching the network.
+        let uncached = sofi_in_with_home(
+            dir,
+            &home,
+            &["sync", "--offline", "--cache", empty_cache.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(uncached.status.code(), Some(2));
+        assert!(stderr(&uncached).contains("not in the cache"), "{}", stderr(&uncached));
+        assert!(
+            registry.authorizations().is_empty(),
+            "offline sync failure must not contact the registry"
+        );
+    }
+
+    #[test]
+    fn sync_used_respects_vendor_scan_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("crates/pages/src")).unwrap();
+        std::fs::create_dir_all(dir.join("crates/ignored/src")).unwrap();
+        std::fs::create_dir_all(dir.join("views")).unwrap();
+
+        // `src/main.rs` is outside `scan`, so `XUnused` must not be picked up.
+        std::fs::write(dir.join("src/main.rs"), "use ui::XUnused;\n").unwrap();
+        std::fs::write(dir.join("crates/ignored/src/lib.rs"), "use ui::XUnused;\n").unwrap();
+        std::fs::write(dir.join("crates/pages/src/lib.rs"), "use ui::XButton;\n").unwrap();
+        std::fs::write(dir.join("views/home.html"), "<x-card></x-card>\n").unwrap();
+
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[vendor]\n\
+             dir = \"public/vendor\"\n\
+             used = true\n\
+             scan = [\"crates/pages/src\", \"views\"]\n\
+             \n\
+             [dependencies]\n\
+             \"@acme/kit\" = { path = \"kit\", output = \"src/ui.rs\" }\n",
+        )
+        .unwrap();
+
+        let sync = sofi_in(dir, &["sync", "--offline"]).unwrap();
+        assert!(sync.status.success(), "{}\n{}", stdout(&sync), stderr(&sync));
+        let ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
+        assert!(ui.contains("pub struct XButton"), "{ui}");
+        assert!(ui.contains("pub struct XSpinner"), "{ui}");
+        assert!(ui.contains("pub struct XCard"), "{ui}");
+        assert!(!ui.contains("XUnused"), "{ui}");
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/button.js").is_file());
+        assert!(dir.join("public/vendor/@acme/kit@1.0.0/dist/card.js").is_file());
+        assert!(!dir.join("public/vendor/@acme/kit@1.0.0/dist/unused.js").exists());
     }
 }

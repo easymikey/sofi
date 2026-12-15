@@ -40,7 +40,7 @@ Every entry needs exactly one of `path` or `version`. Paths resolve relative to 
 | `version` | string | — | npm semver range satisfied by `[pins]` (exclusive with `path`) |
 | `registry` | string | — | npm registry URL for the package's scope. Requires a scoped npm package and `version`. |
 | `output` | string | — | Target `.rs` file, or directory for `modules`/`features` layouts |
-| `backend` | string | `"html"` | `"html"`, `"maud"`, `"leptos"`, or `"dioxus"` |
+| `backend` | string | `"html"` | `"html"`, `"maud"`, `"askama"`, `"leptos"`, or `"dioxus"` |
 | `layout` | string | `"file"` | `"file"`, `"modules"` (`mod.rs` + per-tag files), or `"features"` (gated by tag feature) |
 | `loader` | string | `"import-map"` | `"import-map"` generates import map/script helpers; `"bundle"` omits them |
 | `bundle` | string | — | Single `.min.js` path in the package to vendor (requires `loader = "bundle"`) |
@@ -50,11 +50,28 @@ Every entry needs exactly one of `path` or `version`. Paths resolve relative to 
 | `except` | list | `[]` | Tag globs (`*`, `?`) to skip |
 | `rename` | list | `[]` | `"FROM=TO"` tag rewrite rules; first match wins, Rust names keep original tag |
 | `strip-prefix` | string | — | Literal tag prefix omitted from generated Rust names (e.g. `"sl-"`) |
+| `meta` | boolean | `false` | Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends |
+| `serde` | boolean | `false` | Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums |
+| `tokens` | list | `[]` | CSS files (relative to `sofi.toml`) whose `--*` custom properties become `pub mod tokens` constants |
+| `used` | boolean | `false` | Tree-shake generated bindings for this entry to components used in project sources (requires `output`) |
+| `import-base` | string | `[vendor].url-prefix` or `"/vendor"` | Base URL path for `IMPORT_MAP` and module script helpers (requires `output`) |
+
+## `[vendor]` keys
+
+Configure default vendoring, `--used` source scanning, and ESM bundling for `sofi vendor`, `sofi gen`, `sofi sync`, and `sofi::build`. For Cargo metadata, use `[package.metadata.sofi.vendor]`.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `dir` | string | Required | Directory where vendored files and bundles are written |
+| `url-prefix` | string | `"/vendor"` | URL prefix for serving vendored files and bundles |
+| `used` | boolean | `false` | Tree-shake generated Rust bindings and vendored JS to components used in project sources |
+| `bundle` | boolean | `false` | Bundle and minify reachable ESM modules into `<dir>/bundle.<hash>.js` |
+| `scan` | list of strings | `[]` (default layout) | Relative directories, files, or glob patterns (`*`, `**`, `?`) scanned for `--used` components (e.g. `["src", "crates/*/src", "templates"]`); when empty, scans `src/**/*.rs`, `templates/**/*`, and `**/*.html` |
 
 ## Notes
 
 - **`Cargo.toml` metadata**: You can place `[dependencies]` and `[pins]` under `[package.metadata.sofi.dependencies]` and `[package.metadata.sofi.pins]` instead of `sofi.toml`. The CLI rejects projects with both configurations. The Cargo build adapter prefers the metadata and falls back to `sofi.toml` when it is absent.
-- **Entries without `output`**: Table entries without `output` (such as `sofi init --build-rs` libraries) and bare-range script packages (`"htmx.org" = "^2.0.0"`) are pinned and vendored, and skipped by `sofi gen`. Setting `backend`, `layout`, `types`, `only`, `except`, `strip-prefix`, or `rename` without `output` is an error.
+- **Entries without `output`**: Table entries without `output` (such as `sofi init --build-rs` libraries) and bare-range script packages (`"htmx.org" = "^2.0.0"`) are pinned and vendored, and skipped by `sofi gen`. Setting `layout`, `loader` (without `bundle`), `used`, or `import-base` without `output` is an error; `backend`, `types`, `only`, `except`, `rename`, `strip-prefix`, `meta`, `serde`, and `tokens` are allowed without `output` for `sofi::build` (`build.rs`) and `sofi lint`.
 - **`[pins]`**: Managed by `sofi add`, `sofi update`, `sofi remove`, and `sofi prune`. Stores exact `version` and `integrity` (`sha256-`, `sha384-`, or `sha512-`) for every resolved package.
 
 ## Build script

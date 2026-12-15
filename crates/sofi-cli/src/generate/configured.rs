@@ -71,7 +71,11 @@ pub(crate) fn jobs(
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        Arc::new(sofi::used::UsedMentions::scan_project(root, request.skip_vendor_dir.as_deref()))
+        Arc::new(sofi::used::UsedMentions::scan_project_paths(
+            root,
+            request.skip_vendor_dir.as_deref(),
+            &request.scan,
+        ))
     });
     collect_validated(
         request.jobs.iter().map(|entry| build_job(request, entry, cache, mentions.as_ref())),
@@ -175,6 +179,7 @@ mod tests {
             format,
             used: false,
             skip_vendor_dir: None,
+            scan: Vec::new(),
             bundle_url: None,
         }
     }

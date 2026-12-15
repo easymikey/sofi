@@ -41,6 +41,8 @@ pub struct CodegenRequest {
     pub used: bool,
     /// Configured `[vendor].dir` (joined to config dir) to skip while scanning sources.
     pub skip_vendor_dir: Option<PathBuf>,
+    /// Optional relative directories or glob patterns from `[vendor].scan`.
+    pub scan: Vec<String>,
     /// Optional single-file bundle URL override (e.g. `"/vendor/bundle.a1b2c3d4e5f6.js"`) for `IMPORT_MAP`.
     pub bundle_url: Option<String>,
 }

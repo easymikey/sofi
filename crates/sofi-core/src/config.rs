@@ -85,6 +85,47 @@ pub struct VendorConfig {
     pub used: bool,
     /// Bundle and minify reachable ESM modules into a content-hashed file.
     pub bundle: bool,
+    /// Optional relative directories or glob patterns scanned for `--used` components.
+    pub scan: Vec<String>,
+}
+
+/// Codegen options allowed on a `[dependencies]` entry without `output` (for `--build-rs` and `sofi lint`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LibraryOptions {
+    /// Directory of the `.d.ts` files the manifests' module paths map onto.
+    pub types: Option<PathBuf>,
+    /// What the generated code plugs into.
+    pub backend: Option<Backend>,
+    /// Globs of the tags to keep.
+    pub only: Vec<TagGlob>,
+    /// Globs of the tags to drop.
+    pub except: Vec<TagGlob>,
+    /// Rules that rename tags, the first match wins.
+    pub rename: Vec<RenameRule>,
+    /// Literal tag prefix to omit from generated Rust names.
+    pub strip_prefix: Option<String>,
+    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`).
+    pub meta: bool,
+    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
+    pub serde: bool,
+    /// CSS files whose `--*` custom properties become `pub mod tokens` constants.
+    pub tokens: Vec<PathBuf>,
+}
+
+impl LibraryOptions {
+    /// Returns `true` when no codegen option was configured.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.types.is_none()
+            && self.backend.is_none()
+            && self.only.is_empty()
+            && self.except.is_empty()
+            && self.rename.is_empty()
+            && self.strip_prefix.is_none()
+            && !self.meta
+            && !self.serde
+            && self.tokens.is_empty()
+    }
 }
 
 /// One `[dependencies]` entry of the config file as written.
@@ -97,7 +138,7 @@ pub enum Dependency {
     /// (htmx, Alpine), or a library whose code the build script generates; it
     /// has no `output`. It is pinned and vendored, and a registry one is a
     /// root of the resolution with the range it is written with.
-    WithoutOutput(Source),
+    WithoutOutput(Source, LibraryOptions),
 }
 
 impl Dependency {
@@ -106,7 +147,7 @@ impl Dependency {
     pub fn into_generation(self) -> Option<LibraryGeneration> {
         match self {
             Self::WithOutput(library) => Some(library),
-            Self::WithoutOutput(_) => None,
+            Self::WithoutOutput(..) => None,
         }
     }
 
@@ -115,7 +156,7 @@ impl Dependency {
     pub fn into_source(self) -> Source {
         match self {
             Self::WithOutput(library) => library.source,
-            Self::WithoutOutput(source) => source,
+            Self::WithoutOutput(source, _) => source,
         }
     }
 }
@@ -160,17 +201,8 @@ impl RawDependency {
     /// The first key that only means something with an `output`.
     fn output_only_key(&self) -> Option<&'static str> {
         [
-            ("types", self.types.is_some()),
-            (BACKEND, self.backend.is_some()),
             ("layout", self.layout.is_some()),
             ("loader", self.loader.is_some() && self.bundle.is_none()),
-            ("only", !self.only.is_empty()),
-            ("except", !self.except.is_empty()),
-            ("rename", !self.rename.is_empty()),
-            ("strip-prefix", self.strip_prefix.is_some()),
-            ("meta", self.meta.is_some()),
-            ("serde", self.serde.is_some()),
-            ("tokens", !self.tokens.is_empty()),
             ("used", self.used.is_some()),
             ("import-base", self.import_base.is_some()),
         ]
@@ -194,7 +226,7 @@ impl RawDependency {
             .transpose()
             .map_err(|cause| NonEmptyVec::from(Error::from(cause)));
         let settings = match self.output {
-            Some(output) => Ok(Some(CodegenSettings {
+            Some(output) => Ok(ParsedSettings::WithOutput(CodegenSettings {
                 output,
                 types: self.types,
                 backend: self.backend.unwrap_or_default(),
@@ -210,7 +242,20 @@ impl RawDependency {
                 used: self.used.unwrap_or(false),
                 import_base: None,
             })),
-            None => missing_output_settings(output_only_key),
+            None => missing_output_settings(
+                output_only_key,
+                LibraryOptions {
+                    types: self.types,
+                    backend: self.backend,
+                    only: self.only,
+                    except: self.except,
+                    rename: self.rename,
+                    strip_prefix: self.strip_prefix,
+                    meta: self.meta.unwrap_or(false),
+                    serde: self.serde.unwrap_or(false),
+                    tokens: self.tokens,
+                },
+            ),
         };
         let (((((name, source), settings), delivery), registry), import_base) = zip_validated(
             zip_validated(
@@ -220,22 +265,28 @@ impl RawDependency {
             import_base,
         )?;
         let dependency = match settings {
-            Some(settings) => Dependency::WithOutput(LibraryGeneration {
+            ParsedSettings::WithOutput(settings) => Dependency::WithOutput(LibraryGeneration {
                 source,
                 settings: CodegenSettings { import_base, ..settings },
             }),
-            None => Dependency::WithoutOutput(source),
+            ParsedSettings::WithoutOutput(options) => Dependency::WithoutOutput(source, options),
         };
         Ok(CheckedEntry { name, dependency, delivery, registry })
     }
 }
 
+enum ParsedSettings {
+    WithOutput(CodegenSettings),
+    WithoutOutput(LibraryOptions),
+}
+
 fn missing_output_settings(
     output_only_key: Option<&'static str>,
-) -> Validated<Option<CodegenSettings>, Error> {
+    options: LibraryOptions,
+) -> Validated<ParsedSettings, Error> {
     output_only_key
         .map(|key| Err(NonEmptyVec::from(Error::KeyWithoutOutput { key })))
-        .unwrap_or(Ok(None))
+        .unwrap_or(Ok(ParsedSettings::WithoutOutput(options)))
 }
 
 /// Reads an entry written as a range or as a table.
@@ -337,6 +388,12 @@ pub enum Error {
     VendorNotATable {
         /// The config file.
         path: PathBuf,
+    },
+    /// A `[vendor]` `scan` pattern is empty or absolute.
+    #[error("[vendor] scan entry {pattern:?} must be a non-empty relative path or glob")]
+    InvalidVendorScan {
+        /// The invalid pattern.
+        pattern: String,
     },
     /// An `import-base` or `[vendor] url-prefix` is invalid.
     #[error(transparent)]
@@ -452,6 +509,8 @@ struct RawVendor {
     used: bool,
     #[serde(default)]
     bundle: bool,
+    #[serde(default)]
+    scan: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -695,7 +754,7 @@ fn read_file_validated(path: &Path, text: &str) -> Validated<(PathBuf, ConfigEnt
 }
 
 fn parse_vendor(raw: Option<RawVendor>) -> Validated<Option<VendorConfig>, Problem> {
-    let Some(RawVendor { dir, url_prefix, used, bundle }) = raw else {
+    let Some(RawVendor { dir, url_prefix, used, bundle, scan }) = raw else {
         return Ok(None);
     };
     let dir_ok = dir
@@ -709,8 +768,27 @@ fn parse_vendor(raw: Option<RawVendor>) -> Validated<Option<VendorConfig>, Probl
         .map(str::parse::<ImportBase>)
         .transpose()
         .map_err(|err| NonEmptyVec::from(Problem::File(Error::from(err))));
-    let (validated_dir, validated_prefix) = zip_validated(dir_ok, prefix_ok)?;
-    Ok(Some(VendorConfig { dir: validated_dir, url_prefix: validated_prefix, used, bundle }))
+    let scan_ok = validate_vendor_scan(scan);
+    let ((validated_dir, validated_prefix), validated_scan) =
+        zip_validated(zip_validated(dir_ok, prefix_ok), scan_ok)?;
+    Ok(Some(VendorConfig {
+        dir: validated_dir,
+        url_prefix: validated_prefix,
+        used,
+        bundle,
+        scan: validated_scan,
+    }))
+}
+
+fn validate_vendor_scan(patterns: Vec<String>) -> Validated<Vec<String>, Problem> {
+    collect_validated(patterns.into_iter().map(|pattern| {
+        let valid = !pattern.trim().is_empty()
+            && !pattern.starts_with(['/', '\\'])
+            && !Path::new(&pattern).is_absolute();
+        valid
+            .then_some(pattern.clone())
+            .ok_or_else(|| NonEmptyVec::from(Problem::File(Error::InvalidVendorScan { pattern })))
+    }))
 }
 
 #[expect(
@@ -1850,8 +1928,8 @@ strict-ssl = false
     }
 
     #[rstest]
-    #[case::path("ui = { path = \"ui\" }\n", || Ok(Dependency::WithoutOutput(Source::Path("ui".to_owned()))))]
-    #[case::registry("ui = { version = \"^2\" }\n", || Ok(Dependency::WithoutOutput(Source::Registry("^2".parse()?))))]
+    #[case::path("ui = { path = \"ui\" }\n", || Ok(Dependency::WithoutOutput(Source::Path("ui".to_owned()), LibraryOptions::default())))]
+    #[case::registry("ui = { version = \"^2\" }\n", || Ok(Dependency::WithoutOutput(Source::Registry("^2".parse()?), LibraryOptions::default())))]
     fn a_source_without_output_has_no_configured_generation(
         #[case] entry: &str,
         #[case] expected: fn() -> Result<Dependency, ParseError>,
@@ -1862,14 +1940,45 @@ strict-ssl = false
         Ok(())
     }
 
+    #[test]
+    fn codegen_options_are_allowed_without_output_for_build_rs() -> Outcome {
+        let text = r#"
+[dependencies]
+ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"], rename = ["sl-*=acme-*"], types = "dist/types", meta = true, serde = true, tokens = ["tokens.css"], backend = "maud" }
+"#;
+        let (_, file) = read_file(Path::new("sofi.toml"), text).map_err(debug)?;
+        let dep = file.dependencies.get("ui").ok_or("missing ui")?;
+        assert!(matches!(
+            dep,
+            Dependency::WithoutOutput(
+                Source::Path(path),
+                LibraryOptions {
+                    types: Some(types),
+                    backend: Some(Backend::Maud),
+                    only,
+                    except,
+                    rename,
+                    strip_prefix: Some(prefix),
+                    meta: true,
+                    serde: true,
+                    tokens,
+                }
+            ) if path == "ui"
+                && types == Path::new("dist/types")
+                && only.len() == 1
+                && except.len() == 1
+                && rename.len() == 1
+                && prefix == "sl-"
+                && *tokens == [PathBuf::from("tokens.css")]
+        ));
+        Ok(())
+    }
+
     #[rstest]
-    #[case::types("types = \"t\"", "types")]
-    #[case::backend("backend = \"maud\"", "backend")]
     #[case::layout("layout = \"modules\"", "layout")]
     #[case::loader("loader = \"bundle\"", "loader")]
-    #[case::only("only = [\"a-*\"]", "only")]
-    #[case::except("except = [\"a-*\"]", "except")]
-    #[case::rename("rename = [\"a-*=b-*\"]", "rename")]
+    #[case::used("used = true", "used")]
+    #[case::import_base("import-base = \"/ui\"", "import-base")]
     fn a_key_that_needs_an_output_is_an_error_without_one(
         #[case] key_value: &str,
         #[case] key: &'static str,
@@ -2318,7 +2427,7 @@ url = "also-bad"
 scopes = ["no-at", "@acme/pkg"]
 
 [dependencies]
-bad_entry = { backend = "maud", bundle = "not-min.js" }
+bad_entry = { layout = "modules", bundle = "not-min.js" }
 "#;
         let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
         assert!(
@@ -2343,7 +2452,7 @@ bad_entry = { backend = "maud", bundle = "not-min.js" }
         assert!(
             problems.iter().any(|p| matches!(
                 p,
-                Problem::Entry { name, cause: ConfigError::KeyWithoutOutput { key: "backend" }, .. }
+                Problem::Entry { name, cause: ConfigError::KeyWithoutOutput { key: "layout" }, .. }
                     if name == "bad_entry"
             )),
             "expected KeyWithoutOutput in {problems:?}"
@@ -2430,6 +2539,7 @@ dir = "public/vendor"
 url-prefix = "/assets/vendor/"
 used = true
 bundle = true
+scan = ["src", "crates/pages/src", "templates"]
 
 [dependencies]
 lit = "^3"
@@ -2440,6 +2550,7 @@ lit = "^3"
         assert_eq!(vendor.url_prefix.as_ref().map(ImportBase::as_str), Some("/assets/vendor"));
         assert!(vendor.used);
         assert!(vendor.bundle);
+        assert_eq!(vendor.scan, ["src", "crates/pages/src", "templates"]);
 
         let cargo_text = r#"
 [package]
@@ -2476,5 +2587,9 @@ lit = "^3"
             "[vendor]\ndir = \"vendor\"\nurl-prefix = \"relative\"\n[dependencies]\nlit = \"^3\"\n";
         let prefix_err = read_file(Path::new("sofi.toml"), bad_prefix).unwrap_err();
         assert_eq!(prefix_err.len(), 1);
+
+        let bad_scan = "[vendor]\ndir = \"vendor\"\nscan = [\"\", \"/abs/src\"]\n[dependencies]\nlit = \"^3\"\n";
+        let scan_err = read_file(Path::new("sofi.toml"), bad_scan).unwrap_err();
+        assert_eq!(scan_err.len(), 2);
     }
 }
