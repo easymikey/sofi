@@ -986,6 +986,76 @@ mod tests {
     }
 
     #[test]
+    fn lint_uses_libraries_from_sofi_toml_and_custom_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        library(dir, "sl-ui", &fixture("button.json")).unwrap();
+        library(dir, "kit-ui", &fixture("sync-kit/dist/custom-elements.json")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[dependencies]\n\
+             sl-ui = { path = \"sl-ui\", output = \"src/sl.rs\" }\n\
+             kit-ui = { path = \"kit-ui\", rename = [\"x-*=acme-*\"] }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("clean.html"),
+            "<sl-button></sl-button><acme-button></acme-button>\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("bad.html"), "<sl-buton></sl-buton>\n<acme-buton></acme-buton>\n")
+            .unwrap();
+
+        let clean = bin().args(["lint", "clean.html"]).current_dir(dir).output().unwrap();
+        assert_eq!(clean.status.code(), Some(0), "{}", stderr(&clean));
+        assert_eq!(stdout(&clean), "");
+
+        let bad = bin().args(["lint", "bad.html"]).current_dir(dir).output().unwrap();
+        assert_eq!(bad.status.code(), Some(1), "{}", stderr(&bad));
+        let bad_out = stdout(&bad);
+        assert!(
+            bad_out.contains("bad.html:1: unknown element <sl-buton> (did you mean <sl-button>?)"),
+            "{bad_out}"
+        );
+        assert!(
+            bad_out
+                .contains("bad.html:2: unknown element <acme-buton> (did you mean <acme-button>?)"),
+            "{bad_out}"
+        );
+
+        // `--config <path>` loads libraries relative to that config file.
+        let custom = bin()
+            .arg("lint")
+            .arg("--config")
+            .arg(dir.join("sofi.toml"))
+            .arg(dir.join("clean.html"))
+            .output()
+            .unwrap();
+        assert_eq!(custom.status.code(), Some(0), "{}", stderr(&custom));
+
+        // `--manifest` overrides `sofi.toml` and conflicts with explicit `--config`.
+        let override_out = bin()
+            .arg("lint")
+            .arg("--manifest")
+            .arg(fixture("button.json"))
+            .arg(dir.join("bad.html"))
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert_eq!(override_out.status.code(), Some(1));
+        assert!(stdout(&override_out).contains("<sl-buton>"), "{}", stdout(&override_out));
+        assert!(!stdout(&override_out).contains("<acme-buton>"), "{}", stdout(&override_out));
+
+        let conflict = bin()
+            .args(["lint", "--manifest", "a.json", "--config", "sofi.toml", "clean.html"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert_eq!(conflict.status.code(), Some(2));
+        assert!(stderr(&conflict).contains("cannot be used with"), "{}", stderr(&conflict));
+    }
+
+    #[test]
     fn split_keeps_files_sofi_did_not_generate() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path();

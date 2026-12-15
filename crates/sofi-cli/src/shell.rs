@@ -180,17 +180,28 @@ fn error_chain(error: &sofi::Error) -> String {
         .join(": ")
 }
 
-/// Finds mistakes in each markup source under the tags the generator emits for the manifest.
-pub(crate) fn lint_markup(request: &LintRequest) -> Result<Vec<FileFinding>, elements::Error> {
-    let elements =
-        sofi::html::Elements::new(&request.manifest).rename(request.rename.iter().cloned());
-    let generated = request
-        .types
-        .iter()
-        .fold(elements, sofi::Elements::types)
-        .generate()
-        .map_err(|errors| manifest_error(&Manifest::File(request.manifest.clone()), errors))?;
-    let linter = sofi::lint::Linter::new(&generated);
+/// Finds mistakes in each markup source under the tags the generator emits for the manifest(s).
+pub(crate) fn lint_markup(
+    cache: Option<&Cache>,
+    request: &LintRequest,
+) -> Result<Vec<FileFinding>, elements::Error> {
+    let generated: Vec<_> =
+        request
+            .targets
+            .iter()
+            .map(|target| {
+                let elements = sofi::html::Elements::new(&target.manifest)
+                    .only(target.only.iter().cloned())
+                    .except(target.except.iter().cloned())
+                    .rename(target.rename.iter().cloned())
+                    .cache(cache.cloned())
+                    .pins(request.pins.clone());
+                target.types.iter().fold(elements, sofi::Elements::types).generate().map_err(
+                    |errors| manifest_error(&Manifest::File(target.manifest.clone()), errors),
+                )
+            })
+            .collect::<Result<_, _>>()?;
+    let linter = sofi::lint::Linter::from_modules(&generated);
     Ok(request
         .sources
         .iter()
@@ -1249,14 +1260,19 @@ strict-ssl = false"#,
     #[test]
     fn each_tag_a_rename_breaks_is_its_own_reason() {
         let request = LintRequest {
-            manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../tests/fixtures/diff-old.json"),
-            types: None,
-            rename: vec!["x-*=*".parse().unwrap()],
+            targets: vec![elements::LintTarget {
+                manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/diff-old.json"),
+                types: None,
+                only: Vec::new(),
+                except: Vec::new(),
+                rename: vec!["x-*=*".parse().unwrap()],
+            }],
+            pins: None,
             sources: Vec::new(),
         };
         let message =
-            lint_markup(&request).err().ok_or("the rename was accepted").unwrap().to_string();
+            lint_markup(None, &request).err().ok_or("the rename was accepted").unwrap().to_string();
         assert!(
             message.ends_with(
                 r#": renaming <x-button> with "x-*" = "*" gives "button", which is not a custom element name; renaming <x-old> with "x-*" = "*" gives "old", which is not a custom element name"#

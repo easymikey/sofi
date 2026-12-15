@@ -38,6 +38,7 @@ pub(super) struct Project {
     pub module: String,
     pub backend: Backend,
     pub mode: OutputMode,
+    pub scan: Vec<String>,
 }
 
 pub(super) struct Fingerprint {
@@ -127,9 +128,12 @@ pub(super) fn load(
         ));
     }
     let backend = config.build.backend.unwrap_or_default();
+    let scan = config.vendor.as_ref().map(|v| v.scan.clone()).unwrap_or_default();
+    let scan_watches = scan.iter().filter_map(|pattern| scan_watch(root, pattern));
     let mut watches: BTreeSet<_> = [cargo, root.join("src")]
         .into_iter()
         .chain([standalone, root.join("templates")].into_iter().filter(|p| p.exists()))
+        .chain(scan_watches)
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
         .collect();
     for watch in watches.iter().filter(|p| p.exists()) {
@@ -149,6 +153,7 @@ pub(super) fn load(
         module,
         backend,
         mode: super::output_mode(),
+        scan,
     };
     for (name, dep) in &config.dependencies {
         add(&mut project, name, dep, &config)
@@ -161,15 +166,25 @@ pub(super) fn load(
     Ok((project, fingerprint))
 }
 
+fn scan_watch(root: &Path, pattern: &str) -> Option<PathBuf> {
+    let dir_prefix: PathBuf =
+        pattern.split(['/', '\\']).take_while(|seg| !seg.contains(['*', '?'])).collect();
+    let candidate =
+        if dir_prefix.as_os_str().is_empty() { root.to_path_buf() } else { root.join(dir_prefix) };
+    candidate.exists().then_some(candidate)
+}
+
 fn add(
     project: &mut Project,
     name: &PackageName,
     dep: &Dependency,
     config: &ConfigEntries,
 ) -> io::Result<()> {
-    let (source, settings) = match dep {
-        Dependency::WithOutput(lib) => (&lib.source, Some(&lib.settings)),
-        Dependency::WithoutOutput(source) => (source, None),
+    let (source, settings, build_options) = match dep {
+        Dependency::WithOutput(lib) => (&lib.source, Some(&lib.settings), None),
+        Dependency::WithoutOutput(source, options) => {
+            (source, None, (!options.is_empty()).then_some(options))
+        }
     };
     let root = match source {
         Source::Path(path) => {
@@ -201,7 +216,7 @@ fn add(
         add_assets(project, &root, &id, asset.as_path())?;
     }
     let bundle = explicit_entry(project, (&root, &id), name, config)?;
-    if package.custom_elements.is_none() && settings.is_none() {
+    if package.custom_elements.is_none() && settings.is_none() && build_options.is_none() {
         return Ok(());
     }
     let manifest = package
@@ -209,10 +224,22 @@ fn add(
         .ok_or_else(|| invalid(format!("{name} has no valid customElements path")))?
         .join_under(&root);
     inside(&root, &manifest)?;
-    let mut settings = settings.cloned().unwrap_or_else(|| CodegenSettings {
-        backend: project.backend,
-        ..CodegenSettings::default()
-    });
+    let mut settings = match (settings, build_options) {
+        (Some(settings), _) => settings.clone(),
+        (None, Some(opts)) => CodegenSettings {
+            types: opts.types.clone(),
+            backend: opts.backend.unwrap_or(project.backend),
+            only: opts.only.clone(),
+            except: opts.except.clone(),
+            rename: opts.rename.clone(),
+            strip_prefix: opts.strip_prefix.clone(),
+            meta: opts.meta,
+            serde: opts.serde,
+            tokens: opts.tokens.clone(),
+            ..CodegenSettings::default()
+        },
+        (None, None) => CodegenSettings { backend: project.backend, ..CodegenSettings::default() },
+    };
     if settings.layout != Layout::File {
         return Err(invalid(format!(
             "{name}: build.rs produces one include module; use layout = 'file'"
@@ -243,7 +270,7 @@ fn verify_requirements(
                 Dependency::WithOutput(sofi_core::config::LibraryGeneration {
                     source: Source::Path(_),
                     ..
-                }) | Dependency::WithoutOutput(Source::Path(_))
+                }) | Dependency::WithoutOutput(Source::Path(_), _)
             )
         );
         let range = range.as_ref().map_err(invalid)?;
@@ -383,6 +410,9 @@ fn fingerprint(
 }
 
 pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
+    if !project.scan.is_empty() {
+        return Ok(UsedMentions::scan_project_paths(&project.root, None, &project.scan));
+    }
     let mut files = Vec::new();
     for (path, kind) in [
         (project.root.join("src"), SourceKind::Rust),

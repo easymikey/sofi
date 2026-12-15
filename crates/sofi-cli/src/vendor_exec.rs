@@ -58,9 +58,9 @@ fn collect_entry_specifiers(
     project_root: &Path,
     cache: Option<&Cache>,
 ) -> Result<Vec<String>, Vec<String>> {
-    let mentions = request
-        .used
-        .then(|| Arc::new(UsedMentions::scan_project(project_root, Some(&request.dir))));
+    let mentions = request.used.then(|| {
+        Arc::new(UsedMentions::scan_project_paths(project_root, Some(&request.dir), &request.scan))
+    });
     if let Some(manifest) = &request.manifest {
         return sofi::html::Elements::new(manifest)
             .cache(cache.cloned())
@@ -79,6 +79,7 @@ fn collect_entry_specifiers(
         format: Format::Text,
         used: request.used,
         skip_vendor_dir: Some(request.dir.clone()),
+        scan: request.scan.clone(),
         bundle_url: None,
     };
     let prepared = configured::jobs(&codegen_request, cache)

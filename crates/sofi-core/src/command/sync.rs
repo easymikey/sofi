@@ -26,6 +26,7 @@ use crate::{
 
 /// Fetches packages, runs `--used` tree-shaking, vendors or bundles JS assets, and generates Rust bindings.
 #[derive(Debug, Clone, clap::Args)]
+#[expect(clippy::struct_excessive_bools, reason = "clap CLI flags map directly to Sync booleans")]
 pub struct Sync {
     /// Path to `sofi.toml`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
@@ -39,6 +40,9 @@ pub struct Sync {
     /// Bundle and minify reachable ESM modules into `<vendor.dir>/bundle.<hash>.js`
     #[arg(long)]
     pub bundle: bool,
+    /// Skip fetching packages from the network and use only the local cache
+    #[arg(long)]
+    pub offline: bool,
     /// The package cache to read/fill; for tests
     #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
@@ -69,12 +73,13 @@ fn plan_sync(args: Sync, project: Project<'_>) -> Plan<'_, Report> {
         check: args.check,
         used: args.used,
         bundle: args.bundle,
+        cache: args.cache.clone(),
     };
-    if args.check {
+    if args.check || args.offline {
         let gen_plan = generation_jobs_at(project.ready(flags.as_generate()));
         return finish_sync_plan(gen_plan, flags);
     }
-    let fetch_args = Fetch { manifest: None, config: args.config, cache: None };
+    let fetch_args = Fetch { manifest: None, config: args.config, cache: args.cache };
     let fetched =
         fetch::config_packages(project, fetch_args).read().map(FetchList::from_config).fetch();
     let gen_flags = flags.as_generate();
@@ -88,6 +93,7 @@ struct SyncFlags {
     check: bool,
     used: bool,
     bundle: bool,
+    cache: Option<PathBuf>,
 }
 
 impl SyncFlags {
@@ -113,7 +119,7 @@ impl SyncFlags {
             format: Format::Text,
             vscode_data: None,
             css_data: None,
-            cache: None,
+            cache: self.cache.clone(),
         }
     }
 }
@@ -198,6 +204,7 @@ fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep
         libraries: planned.libraries.clone(),
         packages,
         assets: planned.assets.clone(),
+        scan: vendor.scan.clone(),
         bundles: planned.bundles.clone(),
     };
     Ok(SyncVendorStep { planned, flags, vendor_request: Some(vendor_request) })
@@ -219,6 +226,7 @@ fn prepare_generate_step(vendored: Vendored<SyncVendorStep>) -> SyncGenerateStep
             format: Format::Text,
             used: flags.used || planned.vendor_used,
             skip_vendor_dir: planned.vendor_dir,
+            scan: planned.vendor_scan,
             bundle_url,
         },
         run: RunOptions { check: flags.check, features: false, format: Format::Text },
@@ -238,4 +246,79 @@ fn sync_report(generated: Generated<SyncGenerateStep>) -> Report {
         report.effects = crate::report::FileChanges::new();
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        cli::{pending_requests, round_error, run},
+        event::Verbosity,
+        exchange::{Request, Requests, Responses},
+        file::File,
+    };
+
+    #[test]
+    fn sync_offline_skips_fetch_and_checks_cache_directly() {
+        let toml = "[vendor]\ndir = \"vendor\"\n[dependencies]\n\"@acme/ui\" = { version = \"^1\", output = \"src/ui.rs\" }\n[pins]\n\"@acme/ui\" = { version = \"1.0.0\", integrity = \"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
+        let answers = Responses {
+            read: [
+                (
+                    PathBuf::from("sofi.toml"),
+                    Ok(File::Found {
+                        path: "sofi.toml".into(),
+                        bytes: toml.as_bytes().to_vec(),
+                        mode: None,
+                    }),
+                ),
+                (PathBuf::from("Cargo.toml"), Ok(File::Missing { path: "Cargo.toml".into() })),
+            ]
+            .into_iter()
+            .collect(),
+            ..Responses::default()
+        };
+
+        let offline = Sync {
+            config: "sofi.toml".into(),
+            check: false,
+            used: false,
+            bundle: false,
+            offline: true,
+            cache: Some("custom-cache".into()),
+        };
+        let round = run(offline, &answers, Verbosity::Normal);
+        let requests = pending_requests(round).map(|(reqs, _)| reqs);
+        let expected_integrity: Integrity =
+            "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                .parse()
+                .unwrap();
+        assert_eq!(requests, Some(Requests::from([Request::Cached(expected_integrity)])));
+
+        // When offline and absent from cache, sync fails without making any network requests.
+        let absent = Responses {
+            cached: [(
+                "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                    .parse()
+                    .unwrap(),
+                crate::exchange::InCache::Absent,
+            )]
+            .into_iter()
+            .collect(),
+            ..answers
+        };
+        let offline_err = round_error(run(
+            Sync {
+                config: "sofi.toml".into(),
+                check: false,
+                used: false,
+                bundle: false,
+                offline: true,
+                cache: Some("custom-cache".into()),
+            },
+            &absent,
+            Verbosity::Normal,
+        ))
+        .expect("uncached package should fail offline");
+        assert!(offline_err.to_string().contains("cannot generate"), "{offline_err}");
+    }
 }

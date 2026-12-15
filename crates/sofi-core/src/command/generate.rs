@@ -149,6 +149,7 @@ impl Command for Generate {
                     format: run.format,
                     used: used || planned.vendor_used,
                     skip_vendor_dir: planned.vendor_dir,
+                    scan: planned.vendor_scan,
                     bundle_url: None,
                 },
                 run,

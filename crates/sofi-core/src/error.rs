@@ -97,8 +97,11 @@ impl Error {
     /// ```
     #[must_use]
     pub fn separately(self) -> Vec<Box<dyn Diagnostic + Send + Sync>> {
+        use command::lint::Error::Config as LintConfig;
         match self {
-            Self::Command(command::Error::Generate(error)) => error.separately(),
+            Self::Command(
+                command::Error::Generate(error) | command::Error::Lint(LintConfig(error)),
+            ) => error.separately(),
             other @ (Self::File(_)
             | Self::Config { .. }
             | Self::Npmrc(_)

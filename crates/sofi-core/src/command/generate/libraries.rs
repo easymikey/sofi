@@ -248,6 +248,8 @@ pub struct PlannedJobs {
     pub vendor_used: bool,
     /// Resolved `[vendor].dir` (joined with config dir) to skip during source scanning.
     pub vendor_dir: Option<PathBuf>,
+    /// Optional relative directories or globs from `[vendor].scan`.
+    pub vendor_scan: Vec<String>,
 }
 
 /// What every entry shares.
@@ -292,9 +294,9 @@ impl<P> LibraryEntry<P> {
 
 /// A release of a package and the digest its cache directory is named by.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Release {
-    id: PackageId,
-    integrity: Integrity,
+pub(in crate::command) struct Release {
+    pub(in crate::command) id: PackageId,
+    pub(in crate::command) integrity: Integrity,
 }
 
 /// Where the library of an entry is to be found.
@@ -308,7 +310,7 @@ enum LibrarySource {
 
 /// Where the library of an entry came from.
 #[derive(Debug)]
-enum Origin {
+pub(in crate::command) enum Origin {
     /// A path dependency, whose own dependencies must be pinned.
     Path,
     /// This release of the cache.
@@ -317,9 +319,9 @@ enum Origin {
 
 /// A library folder, whose package.json is next.
 #[derive(Debug)]
-struct LibraryDirectory {
-    dir: PathBuf,
-    origin: Origin,
+pub(in crate::command) struct LibraryDirectory {
+    pub(in crate::command) dir: PathBuf,
+    pub(in crate::command) origin: Origin,
 }
 
 /// A library folder and its manifest field.
@@ -353,21 +355,27 @@ fn layout_problem(output: &Path, layout: Layout) -> Option<Problem> {
 }
 
 /// The release the pin of `name` names.
-fn pinned(name: &str, project: &ProjectConfig) -> Result<Release, Problem> {
-    project
-        .pins
-        .get_key_value(name)
+fn pinned(name: &str, config_path: &Path, pins: &Pins) -> Result<Release, Problem> {
+    pins.get_key_value(name)
         .map(|(name, pin)| Release {
             id: PackageId::from((name, pin)),
             integrity: pin.integrity.clone(),
         })
-        .ok_or_else(|| Problem::NotPinned { name: name.to_owned(), config: project.path.clone() })
+        .ok_or_else(|| Problem::NotPinned {
+            name: name.to_owned(),
+            config: config_path.to_path_buf(),
+        })
 }
 
 /// The pinned release of the registry dependency `name`, which must satisfy
 /// `range`.
-fn pin_in_range(name: &str, range: &Range, project: &ProjectConfig) -> Result<Release, Problem> {
-    let key = pinned(name, project)?;
+pub(in crate::command) fn pin_in_range(
+    name: &str,
+    range: &Range,
+    config_path: &Path,
+    pins: &Pins,
+) -> Result<Release, Problem> {
+    let key = pinned(name, config_path, pins)?;
     range
         .allows(&key.id.version)
         .then_some(key.clone())
@@ -393,7 +401,10 @@ impl LibrarySource {
 }
 
 /// The cached folder of `key`, as the cache `found` says.
-fn in_cache(found: Option<&InCache>, key: Release) -> Result<LibraryDirectory, Problem> {
+pub(in crate::command) fn in_cache(
+    found: Option<&InCache>,
+    key: Release,
+) -> Result<LibraryDirectory, Problem> {
     match found {
         Some(InCache::Dir(dir)) => {
             Ok(LibraryDirectory { dir: dir.clone(), origin: Origin::Cache(key) })
@@ -440,7 +451,11 @@ impl LibraryDirectory {
 
 /// The package.json of a library, as the JSON it is, or `null` for text that
 /// is not JSON (its name is then none, which the caller reports).
-fn package_json(path: &Path, origin: &Origin, file: File) -> Result<serde_json::Value, Problem> {
+pub(in crate::command) fn package_json(
+    path: &Path,
+    origin: &Origin,
+    file: File,
+) -> Result<serde_json::Value, Problem> {
     let unreadable = |cause| Problem::File(file::Error::Read { path: path.to_owned(), cause });
     match (file, origin) {
         (File::Found { bytes, .. }, _) => String::from_utf8(bytes)
@@ -459,7 +474,7 @@ fn dependencies(
 ) -> Vec<Result<Release, Problem>> {
     crate::registry::required_dependencies(json)
         .into_keys()
-        .map(|name| pinned(name, project))
+        .map(|name| pinned(name, &project.path, &project.pins))
         .collect()
 }
 
@@ -514,8 +529,8 @@ impl LibraryJobs<LibrarySource> {
                     Source::Path(p) => Some(dir.join(p)),
                     Source::Registry(_) => None,
                 },
-                crate::config::Dependency::WithoutOutput(Source::Path(p)) => Some(dir.join(p)),
-                crate::config::Dependency::WithoutOutput(Source::Registry(_)) => None,
+                crate::config::Dependency::WithoutOutput(Source::Path(p), _) => Some(dir.join(p)),
+                crate::config::Dependency::WithoutOutput(Source::Registry(_), _) => None,
             })
             .collect();
         let project = ProjectConfig {
@@ -572,7 +587,9 @@ fn library_entry(
     }
     let state = match &library.source {
         Source::Path(path) => Ok(LibrarySource::Directory(project.dir.join(path))),
-        Source::Registry(range) => pin_in_range(&name, range, project).map(LibrarySource::Registry),
+        Source::Registry(range) => {
+            pin_in_range(&name, range, &project.path, &project.pins).map(LibrarySource::Registry)
+        }
     };
     Ok(LibraryEntry { name, library, state })
 }
@@ -635,6 +652,7 @@ impl LibraryJobs<LibraryDependencies> {
         let jobs =
             collect_validated(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
                 .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
+        let vendor_scan = project.vendor.as_ref().map(|v| v.scan.clone()).unwrap_or_default();
         Ok(PlannedJobs {
             jobs,
             config_dir: project.dir,
@@ -645,6 +663,7 @@ impl LibraryJobs<LibraryDependencies> {
             vendor: project.vendor,
             vendor_used: project.vendor_used,
             vendor_dir: project.vendor_dir,
+            vendor_scan,
         })
     }
 }
@@ -1064,6 +1083,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             format,
             used: false,
             skip_vendor_dir: None,
+            scan: Vec::new(),
             bundle_url: None,
         })
     }

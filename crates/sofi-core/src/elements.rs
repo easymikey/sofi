@@ -143,15 +143,28 @@ pub struct MarkupSource {
     pub syntax: Syntax,
 }
 
-/// The markup sources and the manifest that defines their elements, with its type and rename options.
+/// One manifest and its element selection and rename options to lint markup against.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct LintRequest {
+pub struct LintTarget {
     /// The manifest the markup uses.
     pub manifest: PathBuf,
     /// Where the `.d.ts` files are, when not beside the manifest.
     pub types: Option<PathBuf>,
+    /// Only elements whose tag matches one of these globs; none keeps all.
+    pub only: Vec<TagGlob>,
+    /// Elements whose tag matches one of these globs are skipped.
+    pub except: Vec<TagGlob>,
     /// How the tags are renamed, the first rule that matches wins.
     pub rename: Vec<RenameRule>,
+}
+
+/// The markup sources and the manifests that define their elements, with their type and rename options.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LintRequest {
+    /// The manifests and options the markup uses, in order.
+    pub targets: Vec<LintTarget>,
+    /// Pinned packages from the project config for resolving dependency types, if any.
+    pub pins: Option<crate::pin::Pins>,
     /// The files to check, in order.
     pub sources: Vec<MarkupSource>,
 }

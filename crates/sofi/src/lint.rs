@@ -31,8 +31,16 @@ impl Linter {
     /// A linter for the elements of `generated`.
     #[must_use]
     pub fn new(generated: &GeneratedModule) -> Self {
-        let elements: BTreeMap<String, ElementSchema> =
-            generated.elements().iter().map(element_schema).collect();
+        Self::from_modules([generated])
+    }
+
+    /// A linter for the combined elements of `modules`.
+    #[must_use]
+    pub fn from_modules<'a>(modules: impl IntoIterator<Item = &'a GeneratedModule>) -> Self {
+        let elements: BTreeMap<String, ElementSchema> = modules
+            .into_iter()
+            .flat_map(|generated| generated.elements().iter().map(element_schema))
+            .collect();
         let prefixes = elements
             .keys()
             .filter_map(|tag| tag.get(..=tag.find('-')?))

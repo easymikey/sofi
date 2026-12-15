@@ -44,7 +44,19 @@ impl UsedMentions {
     /// `skip_vendor_dir`.
     #[must_use]
     pub fn scan_project(root: &Path, skip_vendor_dir: Option<&Path>) -> Self {
-        let files = crate::files::read::project_sources(root, skip_vendor_dir);
+        Self::scan_project_paths(root, skip_vendor_dir, &[])
+    }
+
+    /// Scans project files under `root` using custom `scan` relative paths/globs
+    /// when non-empty, or the default layout (`src/**/*.rs`, `templates/**/*`,
+    /// `*.html`) when empty.
+    #[must_use]
+    pub fn scan_project_paths(
+        root: &Path,
+        skip_vendor_dir: Option<&Path>,
+        scan: &[String],
+    ) -> Self {
+        let files = crate::files::read::project_sources_with_scan(root, skip_vendor_dir, scan);
         Self::scan(&files)
     }
 
