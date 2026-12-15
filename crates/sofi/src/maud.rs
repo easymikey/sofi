@@ -142,16 +142,16 @@ impl backend::Generator for TypedMaud {
             #render
             impl #ty {
                 #[doc(hidden)]
-                pub(crate) fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
+                pub fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
                     if is_name(name) { self.0.set_flag(name, flag); }
                     self
                 }
                 #[doc(hidden)]
-                pub(crate) fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
+                pub fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
                     match value { Some(value) => self.attr(name, value), None => self }
                 }
                 #[doc(hidden)]
-                pub(crate) fn __sofi_children(mut self, children: impl maud::Render) -> Self {
+                pub fn __sofi_children(mut self, children: impl maud::Render) -> Self {
                     self.0.set_children(maud::Render::render(&children).0);
                     self
                 }
@@ -167,16 +167,42 @@ impl backend::Generator for TypedMaud {
     }
 }
 
-fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
-    let fouc_css = elements
+/// Returns `(fouc_css, when_defined_guard_js)` for the given custom element tags,
+/// or `None` when `tags` is empty.
+#[cfg(any(feature = "maud", feature = "build"))]
+pub(crate) fn fouc_guard_parts<'a>(
+    tags: impl IntoIterator<Item = &'a str>,
+) -> Option<(String, String)> {
+    let tags: Vec<&str> = tags.into_iter().collect();
+    if tags.is_empty() {
+        return None;
+    }
+    let css = tags
         .iter()
-        .map(|code| {
-            let selector = code.element.tag.as_str().replace('.', "\\.");
-            format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+        .map(|tag| {
+            let selector = tag.replace('.', "\\.");
+            format!(
+                "html:not([data-sofi-ready]) {selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}"
+            )
         })
         .collect::<Vec<_>>()
         .concat();
-    let style = (!fouc_css.is_empty()).then(|| quote! { style { (maud::PreEscaped(#fouc_css)) } });
+    let quoted_tags = tags.iter().map(|tag| format!("\"{tag}\"")).collect::<Vec<_>>().join(",");
+    let js = format!(
+        "(()=>{{const r=document.documentElement,d=()=>r.setAttribute(\"data-sofi-ready\",\"\"),t=setTimeout(d,120);if(!window.customElements){{d();return}}Promise.all([{quoted_tags}].map(n=>customElements.whenDefined(n))).then(()=>{{clearTimeout(t);d()}})}})()"
+    );
+    Some((css, js))
+}
+
+fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
+    let guard = fouc_guard_parts(elements.iter().map(|code| code.element.tag.as_str())).map(
+        |(fouc_css, guard_js)| {
+            quote! {
+                style { (maud::PreEscaped(#fouc_css)) }
+                script { (maud::PreEscaped(#guard_js)) }
+            }
+        },
+    );
     quote! {
         /// Loads the self-contained module produced by `sofi sync --bundle`.
         /// Call once in the document head, not in individual fragments.
@@ -189,7 +215,7 @@ fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2:
         pub fn bundle_head_markup() -> maud::Markup {
             maud::html! {
                 link rel="modulepreload" href=(#url);
-                #style
+                #guard
                 script type="module" src=(#url) {}
             }
         }
@@ -234,16 +260,23 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
 
 #[cfg(feature = "maud-macro")]
 fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
-    let rows = elements.iter().map(schema_row);
+    let rows: Vec<_> = elements.iter().map(schema_row).collect();
+    let hash = rows.iter().fold(0xcbf2_9ce4_8422_2325_u64, |acc, row| {
+        row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+    });
+    let export_name = quote::format_ident!("__sofi_schema_{hash:016x}");
     quote! {
+        #[doc(hidden)]
+        #[macro_export]
         #[allow(unused_macros, reason = "templates are optional")]
-        macro_rules! __sofi_schema {
+        macro_rules! #export_name {
             ($sofi:ident, $kit:path; $($markup:tt)*) => {
                 $sofi::lower_maud! { $kit; [#(#rows)*] $($markup)* }
             };
         }
+        #[doc(hidden)]
         #[allow(unused_imports, reason = "templates are optional")]
-        pub(crate) use __sofi_schema;
+        pub use #export_name as __sofi_schema;
     }
 }
 
@@ -301,6 +334,9 @@ mod tests {
             generated.contains(r#"script type = "module" src = ("/assets/bundle.abc.js")"#),
             "{generated}"
         );
+        assert!(generated.contains("customElements.whenDefined"), "{generated}");
+        assert!(generated.contains("setTimeout(d,120)"), "{generated}");
+        assert!(generated.contains("data-sofi-ready"), "{generated}");
     }
 
     #[cfg(feature = "tooling")]
@@ -309,5 +345,6 @@ mod tests {
         let generated = super::bundle_head("/assets/bundle.abc.js", &[]).to_string();
         assert!(generated.contains("modulepreload"));
         assert!(!generated.contains("style"));
+        assert!(!generated.contains("whenDefined"));
     }
 }

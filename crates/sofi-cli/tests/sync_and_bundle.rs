@@ -304,15 +304,20 @@ fn main() {
         assert!(page.status.success(), "{}", stderr(&page));
         let expected_css = tags
             .iter()
-            .map(|tag| format!("{tag}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}"))
+            .map(|tag| format!("html:not([data-sofi-ready]) {tag}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}"))
             .collect::<Vec<_>>()
             .concat();
+        let quoted_tags = tags.iter().map(|tag| format!("\"{tag}\"")).collect::<Vec<_>>().join(",");
+        let expected_js = format!(
+            "(()=>{{const r=document.documentElement,d=()=>r.setAttribute(\"data-sofi-ready\",\"\"),t=setTimeout(d,120);if(!window.customElements){{d();return}}Promise.all([{quoted_tags}].map(n=>customElements.whenDefined(n))).then(()=>{{clearTimeout(t);d()}})}})()"
+        );
         assert_eq!(
             stdout(&page),
             maud::html! {
                 head {
                     link rel="modulepreload" href=(url);
                     style { (maud::PreEscaped(expected_css)) }
+                    script { (maud::PreEscaped(expected_js)) }
                     script type="module" src=(url) {}
                 }
             }

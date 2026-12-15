@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Component {
-    tag: TagName,
+    pub(super) tag: TagName,
     original: TagName,
     builder: Option<String>,
     variant: String,

@@ -32,13 +32,17 @@ pub(super) struct Head<'a> {
     pub backend: Backend,
     pub prefix: &'a str,
     pub styles: &'a [String],
+    pub tags: &'a [&'a str],
 }
 
 pub(super) fn helpers(config: Head<'_>, assets: &[(&str, String)], filename: &str) -> TokenStream {
-    let Head { mode, backend, prefix, styles } = config;
+    let Head { mode, backend, prefix, styles, tags } = config;
+    let guard = crate::maud::fouc_guard_parts(tags.iter().copied())
+        .map(|(css, js)| format!("<style>{css}</style><script>{js}</script>"));
     let head: String = styles
         .iter()
         .map(|name| format!("<link rel=\"stylesheet\" href=\"{prefix}/{name}\">"))
+        .chain(guard)
         .chain([format!("<script type=\"module\" src=\"{prefix}/{filename}\"></script>")])
         .collect();
     let (ty, expr) = match backend {
@@ -166,7 +170,7 @@ mod tests {
         #[values(OutputMode::Plain, OutputMode::Axum)] mode: OutputMode,
     ) {
         let file = syn::parse2::<syn::File>(helpers(
-            Head { mode, backend, prefix: "/vendor", styles: &[] },
+            Head { mode, backend, prefix: "/vendor", styles: &[], tags: &[] },
             &[("theme.css", "\"hash\"".into())],
             "bundle.js",
         ))
