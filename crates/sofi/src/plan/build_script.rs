@@ -21,9 +21,10 @@ pub(super) fn run_in(
     stdout: &mut impl Write,
 ) -> Result<(), Errors> {
     #[cfg(feature = "pretty")]
-    let placements = plan.generate_placements(|dir| Link::Include(dir));
+    let placements =
+        plan.generate_placements(crate::codegen::HeaderFormat::Included, |dir| Link::Include(dir));
     #[cfg(not(feature = "pretty"))]
-    let placements = plan.generate_placements();
+    let placements = plan.generate_placements(crate::codegen::HeaderFormat::Included);
     let manifests = placements.manifests.clone();
     let root = out.as_ref().ok().cloned();
     let write_plan = match placements.plan_writes(out) {

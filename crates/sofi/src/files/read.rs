@@ -27,6 +27,8 @@ use crate::{
 
 /// What [`Elements::generate`](crate::Elements::generate) reads.
 pub(crate) struct Inputs {
+    /// Portable label for the manifest in generated file headers.
+    pub(crate) source: String,
     /// The manifest parsed once, or why it is malformed, which generation
     /// reports.
     pub(crate) manifest: Result<ManifestInputs, Error>,
@@ -80,6 +82,12 @@ pub(crate) fn read(
     let absolute_manifest_dir = absolute(&manifest_dir)?;
     // One package.json and one set of pins serve both the import map and the types.
     let library_package_json = owning_package_json(manifest);
+    let source_label = portable_source(
+        manifest,
+        #[cfg(feature = "packages")]
+        cache.as_ref(),
+        library_package_json.as_ref(),
+    );
     // The types sit relative to a package.json next to the manifest only.
     let adjacent = library_package_json
         .as_ref()
@@ -136,18 +144,7 @@ pub(crate) fn read(
             Ok::<_, Error>(PackageJson { path: paths.project_path(&path), value, imports })
         })
         .transpose()?;
-    let adjacent_path = manifest.with_file_name("package.json");
-    let absent = manifest_inputs
-        .iter()
-        .flat_map(|inputs| inputs.declarations.absent_files().cloned())
-        .chain(std::fs::metadata(&adjacent_path).is_err().then_some(adjacent_path))
-        .chain(
-            config
-                .iter()
-                .filter(|(path, _)| path.ends_with("Cargo.toml"))
-                .map(|(path, _)| path.with_file_name("sofi.toml")),
-        )
-        .map(|path| Input::Absent { path });
+    let absent = absent_inputs(manifest, manifest_inputs.as_ref().ok(), config.as_ref());
     let tokens_css = tokens
         .iter()
         .map(|path| {
@@ -166,7 +163,129 @@ pub(crate) fn read(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    Ok(Inputs { manifest: manifest_inputs, package_json, tokens_css, tracked })
+    Ok(Inputs {
+        source: source_label,
+        manifest: manifest_inputs,
+        package_json,
+        tokens_css,
+        tracked,
+    })
+}
+
+fn absent_inputs<'a>(
+    manifest: &Path,
+    manifest_inputs: Option<&'a ManifestInputs>,
+    config: Option<&'a (PathBuf, Pins)>,
+) -> impl Iterator<Item = Input> + 'a {
+    let adjacent_path = manifest.with_file_name("package.json");
+    manifest_inputs
+        .into_iter()
+        .flat_map(|inputs| inputs.declarations.absent_files().cloned())
+        .chain(std::fs::metadata(&adjacent_path).is_err().then_some(adjacent_path))
+        .chain(
+            config
+                .into_iter()
+                .filter(|(path, _)| path.ends_with("Cargo.toml"))
+                .map(|(path, _)| path.with_file_name("sofi.toml")),
+        )
+        .map(|path| Input::Absent { path })
+}
+
+/// Replaces a machine-specific cache path with a portable `<pkg>@<ver>/<rel>` label.
+fn portable_source(
+    manifest: &Path,
+    #[cfg(feature = "packages")] cache: Option<&Cache>,
+    package_json: Option<&(PathBuf, serde_json::Result<serde_json::Value>)>,
+) -> String {
+    let Some(rel) = cached_manifest_rel(
+        manifest,
+        #[cfg(feature = "packages")]
+        cache,
+    ) else {
+        return manifest.display().to_string();
+    };
+    let pkg = package_json.and_then(|(_, res)| res.as_ref().ok());
+    let name = pkg.and_then(|v| v.get("name")?.as_str()).filter(|s| !s.is_empty());
+    let version = pkg.and_then(|v| v.get("version")?.as_str()).filter(|s| !s.is_empty());
+    let label = match (name, version) {
+        (Some(name), Some(version)) => Some(format!("{name}@{version}")),
+        (Some(name), None) => Some(name.to_owned()),
+        (None, _) => None,
+    };
+    match (label, rel.is_empty()) {
+        (Some(label), false) => format!("{label}/{rel}"),
+        (Some(label), true) => label,
+        (None, false) => rel,
+        (None, true) => manifest
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "custom-elements.json".to_owned()),
+    }
+}
+
+fn cached_manifest_rel(
+    manifest: &Path,
+    #[cfg(feature = "packages")] cache: Option<&Cache>,
+) -> Option<String> {
+    if manifest.is_relative() {
+        return None;
+    }
+    #[cfg(feature = "packages")]
+    {
+        cache
+            .and_then(|cache| npm_cache_rel(manifest, &cache.npm()))
+            .or_else(|| npm_layout_rel(manifest))
+    }
+    #[cfg(not(feature = "packages"))]
+    {
+        npm_layout_rel(manifest)
+    }
+}
+
+#[cfg(feature = "packages")]
+fn npm_cache_rel(manifest: &Path, npm_dir: &Path) -> Option<String> {
+    let under = manifest.strip_prefix(npm_dir).ok().map(Path::to_path_buf).or_else(|| {
+        let real_manifest = std::fs::canonicalize(manifest).ok()?;
+        let real_npm = std::fs::canonicalize(npm_dir).ok()?;
+        real_manifest.strip_prefix(real_npm).ok().map(Path::to_path_buf)
+    })?;
+    let mut parts = under.components();
+    let _alg = parts.next()?;
+    let _hex = parts.next()?;
+    Some(slashed_components(parts))
+}
+
+fn npm_layout_rel(manifest: &Path) -> Option<String> {
+    let parts: Vec<_> = manifest.components().collect();
+    let idx = parts.windows(3).position(is_npm_cache_triple)?;
+    Some(slashed_components(parts.get(idx + 3..)?.iter().copied()))
+}
+
+fn is_npm_cache_triple(window: &[std::path::Component<'_>]) -> bool {
+    let [
+        std::path::Component::Normal(npm),
+        std::path::Component::Normal(alg),
+        std::path::Component::Normal(hex),
+    ] = window
+    else {
+        return false;
+    };
+    let is_alg = alg.to_str().is_some_and(|s| matches!(s, "sha512" | "sha256" | "sha384" | "sha1"));
+    let is_hex =
+        hex.to_str().is_some_and(|s| s.len() >= 32 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    *npm == "npm" && is_alg && is_hex
+}
+
+fn slashed_components<'a>(parts: impl Iterator<Item = std::path::Component<'a>>) -> String {
+    parts.filter_map(normal_segment).collect::<Vec<_>>().join("/")
+}
+
+fn normal_segment(part: std::path::Component<'_>) -> Option<&str> {
+    let std::path::Component::Normal(seg) = part else {
+        return None;
+    };
+    seg.to_str()
 }
 
 /// How a run names the files it read, so its report holds no path of the
@@ -704,6 +823,20 @@ mod tests {
         let tmp = library(&integrity(b"evil")).unwrap();
         let map = imports(tmp.path()).with_library(&serde_json::json!({}), [].into_iter()).json();
         assert_eq!(map, r#"{"imports":{"lit/":"/vendor/lit@3.3.1/"}}"#);
+    }
+
+    #[test]
+    fn cached_manifest_uses_portable_package_source_label() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path().join("cache"));
+        let dir = cache.package(&integrity(b"shoelace")).path().to_path_buf();
+        std::fs::create_dir_all(dir.join("dist")).unwrap();
+        let manifest = dir.join("dist/custom-elements.json");
+        std::fs::write(&manifest, r#"{"schemaVersion":"1.0.0","modules":[]}"#).unwrap();
+        let pkg = serde_json::json!({"name": "@shoelace-style/shoelace", "version": "2.20.1"});
+        let label =
+            portable_source(&manifest, Some(&cache), Some(&(dir.join("package.json"), Ok(pkg))));
+        assert_eq!(label, "@shoelace-style/shoelace@2.20.1/dist/custom-elements.json");
     }
 }
 

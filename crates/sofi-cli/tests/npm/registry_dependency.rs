@@ -116,6 +116,15 @@ mod tests {
         assert!(fetched.status.success(), "{}", stderr(&fetched));
         assert!(generated.status.success(), "{}", stderr(&generated));
         assert!(flagged.status.success(), "{}", stderr(&flagged));
+        let generated_ui = std::fs::read_to_string(project.path().join("src/ui.rs")).unwrap();
+        let mut lines = generated_ui.lines();
+        let header = lines.next().unwrap();
+        let second = lines.next().unwrap();
+        assert!(header.contains(&format!("{KIT}@1.1.0")), "{header}");
+        assert!(!header.contains("sha512"), "{header}");
+        assert!(!header.contains(&project.path().display().to_string()), "{header}");
+        assert_eq!(second, "#![cfg_attr(rustfmt, rustfmt::skip)]");
+
         let (registry_body, disk_body) = (body(project.path()), body(by_flag.path()));
         let first = registry_body.iter().zip(&disk_body).find(|(a, b)| a != b);
         assert_eq!(first, None);
