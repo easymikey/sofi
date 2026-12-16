@@ -4,6 +4,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
     path::Path,
     rc::Rc,
 };
@@ -12,11 +13,12 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey, TSConditionalType,
     TSImportType, TSImportTypeQualifier, TSIndexSignature, TSIndexedAccessType, TSInferType,
-    TSInterfaceHeritage, TSLiteral, TSMappedType, TSMappedTypeModifierOperator,
+    TSInterfaceHeritage, TSLiteral, TSMappedType, TSMappedTypeModifierOperator, TSOptionalType,
     TSPropertySignature, TSSignature, TSTemplateLiteralType, TSTupleElement, TSType, TSTypeName,
-    TSTypeOperator, TSTypeOperatorOperator, TSTypeParameter, TSTypeQuery, TSTypeQueryExprName,
-    TSTypeReference, TemplateElement, UnaryOperator,
+    TSTypeOperator, TSTypeOperatorOperator, TSTypeParameter, TSTypeParameterDeclaration,
+    TSTypeQuery, TSTypeQueryExprName, TSTypeReference, TemplateElement, UnaryOperator,
 };
+use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
 use super::{
@@ -4538,13 +4540,25 @@ fn split_prop_nullish(val: EvalType<'_>) -> Option<(Nullish, EvalType<'_>)> {
     (!matches!(rest.as_slice(), [EvalType::Function(_)])).then(|| (nullish, make_union(rest)))
 }
 
-/// Formats a `TSType<'a>` for `Unknown` / `HostValue` / `instance_name`, substituting
-/// bound type parameters directly from the arena AST without byte-offset splicing.
+/// Copy source spelling except at free type references identified by Oxc.
 fn format_ts_type(ty: &TSType<'_>, source: &str, scope: EvalScope<'_, '_, '_>) -> String {
-    if scope.env.is_none() || !contains_bound_param(ty, scope.env.as_ref()) {
-        return ty.span().source_text(source).to_owned();
-    }
-    format_node(ty, source, scope)
+    let span = ty.span();
+    let Some(env) = scope.env.as_ref() else {
+        return span.source_text(source).to_owned();
+    };
+    let mut printer = TypePrinter {
+        source,
+        env,
+        cursor: span.start,
+        output: String::new(),
+        context: Precedence::Loose,
+        shadowed: Vec::new(),
+        inferred: Vec::new(),
+    };
+    printer.visit_ts_type(ty);
+    let tail = Span::new(printer.cursor, span.end).source_text(source);
+    let () = write!(printer.output, "{tail}").unwrap_or(());
+    printer.output
 }
 
 fn format_union_arms<'a>(
@@ -4555,146 +4569,151 @@ fn format_union_arms<'a>(
     arms.iter().map(|arm| format_ts_type(arm, source, scope)).collect::<Vec<_>>().join(" | ")
 }
 
-fn contains_bound_param<'a>(ty: &TSType<'a>, env: Option<&Rc<EnvFrame<'a>>>) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "leaf TS AST variants contain no type parameter references"
-    )]
-    match ty {
-        TSType::TSTypeReference(r) => ref_contains_bound_param(r, env),
-        TSType::TSArrayType(a) => contains_bound_param(&a.element_type, env),
-        TSType::TSParenthesizedType(p) => contains_bound_param(&p.type_annotation, env),
-        TSType::TSTypeOperatorType(o) => contains_bound_param(&o.type_annotation, env),
-        TSType::TSUnionType(u) => u.types.iter().any(|t| contains_bound_param(t, env)),
-        TSType::TSIntersectionType(i) => i.types.iter().any(|t| contains_bound_param(t, env)),
-        TSType::TSTupleType(t) => t.element_types.iter().any(|e| tuple_elem_contains_param(e, env)),
-        TSType::TSConditionalType(c) => {
-            contains_bound_param(&c.check_type, env)
-                || contains_bound_param(&c.extends_type, env)
-                || contains_bound_param(&c.true_type, env)
-                || contains_bound_param(&c.false_type, env)
-        }
-        TSType::TSIndexedAccessType(a) => {
-            contains_bound_param(&a.object_type, env) || contains_bound_param(&a.index_type, env)
-        }
-        TSType::TSTypeLiteral(_) | TSType::TSMappedType(_) | TSType::TSTemplateLiteralType(_) => {
-            true
-        }
-        _ => false,
+struct TypePrinter<'s, 'a, 'env> {
+    source: &'s str,
+    env: &'s Rc<EnvFrame<'env>>,
+    cursor: u32,
+    output: String,
+    context: Precedence,
+    shadowed: Vec<&'a str>,
+    inferred: Vec<&'a str>,
+}
+
+impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
+    fn visit_ts_type(&mut self, it: &TSType<'a>) {
+        let depth = self.shadowed.len();
+        let outer = self.context;
+        self.context = type_context(it, outer);
+        walk::walk_ts_type(self, it);
+        self.context = outer;
+        self.shadowed.truncate(depth);
+    }
+
+    fn visit_ts_type_reference(&mut self, it: &TSTypeReference<'a>) {
+        substitute_reference(self, it);
+    }
+
+    fn visit_ts_signature(&mut self, it: &TSSignature<'a>) {
+        let depth = self.shadowed.len();
+        walk::walk_ts_signature(self, it);
+        self.shadowed.truncate(depth);
+    }
+
+    fn visit_ts_optional_type(&mut self, it: &TSOptionalType<'a>) {
+        let outer = self.context;
+        self.context = Precedence::Postfix;
+        walk::walk_ts_optional_type(self, it);
+        self.context = outer;
+    }
+
+    fn visit_ts_indexed_access_type(&mut self, it: &TSIndexedAccessType<'a>) {
+        self.context = Precedence::Postfix;
+        self.visit_ts_type(&it.object_type);
+        self.context = Precedence::Loose;
+        self.visit_ts_type(&it.index_type);
+    }
+
+    fn visit_ts_type_parameter_declaration(&mut self, it: &TSTypeParameterDeclaration<'a>) {
+        self.shadowed = self
+            .shadowed
+            .iter()
+            .copied()
+            .chain(it.params.iter().map(|p| p.name.name.as_str()))
+            .collect();
+        walk::walk_ts_type_parameter_declaration(self, it);
+    }
+
+    fn visit_ts_mapped_type(&mut self, it: &TSMappedType<'a>) {
+        self.visit_ts_type(&it.constraint);
+        self.shadowed = self.shadowed.iter().copied().chain([it.key.name.as_str()]).collect();
+        visit_mapped_body(self, it);
+    }
+
+    fn visit_ts_infer_type(&mut self, it: &TSInferType<'a>) {
+        self.inferred =
+            self.inferred.iter().copied().chain([it.type_parameter.name.name.as_str()]).collect();
+        walk::walk_ts_infer_type(self, it);
+    }
+
+    fn visit_ts_conditional_type(&mut self, it: &TSConditionalType<'a>) {
+        self.context = Precedence::Union;
+        self.visit_ts_type(&it.check_type);
+        // `infer` declarations in the pattern bind only in the true branch.
+        let start = self.inferred.len();
+        self.visit_ts_type(&it.extends_type);
+        self.context = Precedence::Loose;
+        let depth = self.shadowed.len();
+        self.shadowed = self.shadowed.iter().copied().chain(self.inferred.drain(start..)).collect();
+        self.visit_ts_type(&it.true_type);
+        self.shadowed.truncate(depth);
+        self.visit_ts_type(&it.false_type);
     }
 }
 
-fn ref_contains_bound_param<'a>(r: &TSTypeReference<'a>, env: Option<&Rc<EnvFrame<'a>>>) -> bool {
-    let empty_args = r.type_arguments.as_deref().is_none_or(|tp| tp.params.is_empty());
-    if empty_args
-        && let TSTypeName::IdentifierReference(id) = &r.type_name
-        && env_lookup(env, id.name.as_str()).is_some()
+fn visit_mapped_body<'a>(printer: &mut TypePrinter<'_, 'a, '_>, mapped: &TSMappedType<'a>) {
+    for ty in mapped.name_type.iter().chain(&mapped.type_annotation) {
+        printer.visit_ts_type(ty);
+    }
+}
+
+fn substitute_reference<'a>(
+    printer: &mut TypePrinter<'_, 'a, '_>,
+    reference: &TSTypeReference<'a>,
+) {
+    if reference.type_arguments.is_some() {
+        walk::walk_ts_type_reference(printer, reference);
+        return;
+    }
+    let TSTypeName::IdentifierReference(id) = &reference.type_name else { return };
+    let name = id.name.as_str();
+    let Some(bound) = env_lookup(Some(printer.env), name) else { return };
+    if printer.shadowed.contains(&name) || bound.text.is_empty() {
+        return;
+    }
+    let before = Span::new(printer.cursor, id.span.start).source_text(printer.source);
+    let (open, close) =
+        if needs_grouping(printer.context, &bound.text) { ("(", ")") } else { ("", "") };
+    let () = write!(printer.output, "{before}{open}{}{close}", bound.text).unwrap_or(());
+    printer.cursor = id.span.end;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Precedence {
+    Loose,
+    Union,
+    Intersection,
+    Operator,
+    Postfix,
+}
+
+fn type_context(ty: &TSType<'_>, outer: Precedence) -> Precedence {
+    if let TSType::TSTypeReference(reference) = ty
+        && reference.type_arguments.is_none()
     {
-        return true;
+        return outer;
     }
-    r.type_arguments
-        .as_deref()
-        .is_some_and(|tp| tp.params.iter().any(|p| contains_bound_param(p, env)))
-}
-
-fn tuple_elem_contains_param<'a>(
-    elem: &TSTupleElement<'a>,
-    env: Option<&Rc<EnvFrame<'a>>>,
-) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "remaining tuple element kinds unwrap via as_ts_type"
-    )]
-    match elem {
-        TSTupleElement::TSOptionalType(o) => contains_bound_param(&o.type_annotation, env),
-        TSTupleElement::TSRestType(r) => contains_bound_param(&r.type_annotation, env),
-        other => other.as_ts_type().is_some_and(|inner| contains_bound_param(inner, env)),
+    if matches!(ty, TSType::TSArrayType(_)) {
+        Precedence::Postfix
+    } else if matches!(ty, TSType::TSTypeOperatorType(_)) {
+        Precedence::Operator
+    } else if matches!(ty, TSType::TSIntersectionType(_)) {
+        Precedence::Intersection
+    } else if matches!(ty, TSType::TSUnionType(_)) {
+        Precedence::Union
+    } else {
+        Precedence::Loose
     }
 }
 
-fn format_node(ty: &TSType<'_>, source: &str, scope: EvalScope<'_, '_, '_>) -> String {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "remaining TS AST nodes format verbatim from their source span"
-    )]
-    match ty {
-        TSType::TSTypeReference(r) => format_type_ref(r, source, scope),
-        TSType::TSParenthesizedType(p) => {
-            format!("({})", format_node(&p.type_annotation, source, scope))
-        }
-        TSType::TSArrayType(a) => format_array_node(a, source, scope),
-        TSType::TSTypeOperatorType(o) => {
-            let kw = o.operator.to_str();
-            format!("{kw} {}", format_node(&o.type_annotation, source, scope))
-        }
-        TSType::TSUnionType(u) => {
-            u.types.iter().map(|t| format_node(t, source, scope)).collect::<Vec<_>>().join(" | ")
-        }
-        TSType::TSIntersectionType(i) => {
-            i.types.iter().map(|t| format_node(t, source, scope)).collect::<Vec<_>>().join(" & ")
-        }
-        TSType::TSTupleType(t) => {
-            let parts: Vec<String> =
-                t.element_types.iter().map(|e| format_tuple_elem(e, source, scope)).collect();
-            format!("[{}]", parts.join(", "))
-        }
-        other => other.span().source_text(source).to_owned(),
+fn needs_grouping(context: Precedence, text: &str) -> bool {
+    if context == Precedence::Loose {
+        return false;
     }
-}
-
-fn format_array_node(
-    a: &oxc_ast::ast::TSArrayType<'_>,
-    source: &str,
-    scope: EvalScope<'_, '_, '_>,
-) -> String {
-    let inner = format_node(&a.element_type, source, scope);
-    let parens = matches!(
-        unparen_only(&a.element_type),
-        TSType::TSUnionType(_) | TSType::TSIntersectionType(_) | TSType::TSFunctionType(_)
-    );
-    if parens { format!("({inner})[]") } else { format!("{inner}[]") }
-}
-
-fn format_tuple_elem(
-    elem: &TSTupleElement<'_>,
-    source: &str,
-    scope: EvalScope<'_, '_, '_>,
-) -> String {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "remaining tuple elements format via as_ts_type or source span"
-    )]
-    match elem {
-        TSTupleElement::TSOptionalType(o) => {
-            format!("{}?", format_node(&o.type_annotation, source, scope))
-        }
-        TSTupleElement::TSRestType(r) => {
-            format!("...{}", format_node(&r.type_annotation, source, scope))
-        }
-        other => other
-            .as_ts_type()
-            .map(|inner| format_node(inner, source, scope))
-            .unwrap_or_else(|| other.span().source_text(source).to_owned()),
-    }
-}
-
-fn format_type_ref<'a>(
-    r: &TSTypeReference<'a>,
-    source: &str,
-    scope: EvalScope<'_, '_, 'a>,
-) -> String {
-    let empty_args = r.type_arguments.as_deref().is_none_or(|tp| tp.params.is_empty());
-    if empty_args
-        && let TSTypeName::IdentifierReference(id) = &r.type_name
-        && let Some(bound) = env_lookup(scope.env.as_ref(), id.name.as_str())
-        && !bound.text.is_empty()
-    {
-        return bound.text.clone();
-    }
-    let head = r.type_name.span().source_text(source);
-    let Some(tp) = r.type_arguments.as_deref() else {
-        return head.to_owned();
-    };
-    let args: Vec<String> = tp.params.iter().map(|p| format_node(p, source, scope)).collect();
-    format!("{head}<{}>", args.join(", "))
+    let allocator = Allocator::default();
+    let Some((ty, _)) = parse_type_in_arena(&allocator, text) else { return true };
+    let precedence = type_context(ty, Precedence::Loose);
+    matches!(
+        ty,
+        TSType::TSConditionalType(_) | TSType::TSFunctionType(_) | TSType::TSConstructorType(_)
+    ) || (precedence != Precedence::Loose && precedence < context)
 }

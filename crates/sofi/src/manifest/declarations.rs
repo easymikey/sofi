@@ -1,10 +1,9 @@
 //! Named types (`type X = …`, `enum X { … }`) from a package's `.d.ts` files,
-//! parsed into an Oxc bump arena on demand with zero `unsafe` and zero string splicing.
+//! parsed into an Oxc bump arena during import discovery with zero `unsafe` and zero string splicing.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use oxc_allocator::Allocator;
@@ -99,11 +98,12 @@ fn same_chain_step(step: &Chain<'_>, target: (&Path, &str, Namespace)) -> bool {
     step.file == target.0 && step.name == target.1 && step.namespace == target.2
 }
 
-/// The names one `.d.ts` file declares or brings in, plus its raw source text.
+/// The names one `.d.ts` file declares or brings in.
 #[derive(Debug, Default)]
 pub(crate) struct DeclarationFile {
-    /// Shared file source for on-demand Oxc arena parsing.
-    source: Option<Arc<str>>,
+    /// Synthetic test inputs built without a caller-owned arena.
+    #[cfg(test)]
+    source: Option<String>,
     /// Lexical type bindings, kept separate from exported spellings.
     names: BTreeMap<String, BindingKind>,
     /// Value bindings (`declare const X: ...` or `const X = ... as const`) used by `typeof X`.
@@ -240,6 +240,69 @@ pub(crate) enum ArenaTarget<'a> {
     Cutoff,
 }
 
+/// The package graph and the ASTs used to discover its edges.
+pub(crate) struct LoadedDeclarations<'a> {
+    pub(crate) graph: Declarations,
+    pub(crate) modules: BTreeMap<PathBuf, ArenaModule<'a>>,
+}
+
+/// Evaluation borrows the package index; standalone test fixtures can instead
+/// supply source text to parse in the evaluation allocator.
+pub(crate) trait DeclarationSource {
+    fn arena<'a>(&'a self, allocator: &'a Allocator) -> ArenaDeclarations<'a>;
+
+    #[cfg(test)]
+    fn lookup(&self, file: &Path, name: &str) -> Option<ResolvedType> {
+        let allocator = Allocator::default();
+        let arena = self.arena(&allocator);
+        model::lookup_resolved(
+            &allocator,
+            &arena,
+            &Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical },
+            &model::TypeLookup::new(arena.declarations(), file, &[]),
+        )
+    }
+}
+
+impl DeclarationSource for LoadedDeclarations<'_> {
+    fn arena<'a>(&'a self, _allocator: &'a Allocator) -> ArenaDeclarations<'a> {
+        ArenaDeclarations { declarations: &self.graph, modules: ModuleIndex::Loaded(&self.modules) }
+    }
+}
+
+#[cfg(test)]
+impl DeclarationSource for Declarations {
+    fn arena<'a>(&'a self, allocator: &'a Allocator) -> ArenaDeclarations<'a> {
+        let modules = self
+            .modules
+            .iter()
+            .filter_map(|(path, file)| Some((path.as_path(), file.source.as_deref()?)))
+            .filter_map(|(path, source)| Some((path, parse_module(allocator, source)?)))
+            .collect();
+        ArenaDeclarations { declarations: self, modules: ModuleIndex::Fixture(modules) }
+    }
+}
+
+enum ModuleIndex<'a> {
+    Loaded(&'a BTreeMap<PathBuf, ArenaModule<'a>>),
+    #[cfg(test)]
+    Fixture(BTreeMap<&'a Path, ArenaModule<'a>>),
+}
+
+impl<'a> ModuleIndex<'a> {
+    fn get_key_value(&self, path: &Path) -> Option<(&'a Path, &ArenaModule<'a>)> {
+        match self {
+            Self::Loaded(m) => m.get_key_value(path).map(|(k, v)| (k.as_path(), v)),
+            #[cfg(test)]
+            Self::Fixture(m) => m.get_key_value(path).map(|(k, v)| (*k, v)),
+        }
+    }
+
+    fn get(&self, path: &Path) -> Option<&ArenaModule<'a>> {
+        self.get_key_value(path).map(|(_, module)| module)
+    }
+}
+
 /// One parsed `.d.ts` module inside an evaluation pass's Oxc arena.
 pub(crate) struct ArenaModule<'a> {
     pub(crate) source: &'a str,
@@ -255,7 +318,7 @@ pub(crate) struct ArenaModule<'a> {
 /// [`oxc_allocator::Allocator`] with zero `unsafe`.
 pub(crate) struct ArenaDeclarations<'a> {
     declarations: &'a Declarations,
-    modules: BTreeMap<&'a Path, ArenaModule<'a>>,
+    modules: ModuleIndex<'a>,
 }
 
 /// One step of an in-arena lookup chain for cycle/package-depth termination.
@@ -356,16 +419,6 @@ impl Declarations {
         self.entry_fallbacks.get(&preferred).cloned().unwrap_or(preferred)
     }
 
-    /// Parses every loaded `.d.ts` file once into `allocator` for an evaluation pass.
-    pub(crate) fn parse_arena<'a>(&'a self, allocator: &'a Allocator) -> ArenaDeclarations<'a> {
-        let modules = self
-            .modules
-            .iter()
-            .filter_map(|(path, file)| parse_arena_entry(allocator, path, file))
-            .collect();
-        ArenaDeclarations { declarations: self, modules }
-    }
-
     /// Resolves `specifier` imported inside `file` to its declaration path, if known.
     pub(crate) fn resolve_import(&self, file: &Path, specifier: &str) -> Option<&Path> {
         self.modules.get(file)?.resolved.get(specifier).map(PathBuf::as_path)
@@ -398,18 +451,6 @@ impl Declarations {
         found.filter(|resolved| resolved != file)
     }
 
-    /// Looks the name of `link` up in its file, following imports and re-exports.
-    #[cfg(test)]
-    pub(crate) fn lookup(
-        &self,
-        link: &Chain<'_>,
-        caller: &model::TypeLookup<'_>,
-    ) -> Option<ResolvedType> {
-        let allocator = Allocator::default();
-        let arena = self.parse_arena(&allocator);
-        model::lookup_resolved(&allocator, &arena, link, caller)
-    }
-
     /// Looks the name of `link` up in its file, returning full analysis.
     #[cfg(test)]
     pub(crate) fn lookup_analysis(
@@ -418,7 +459,7 @@ impl Declarations {
         caller: &model::TypeLookup<'_>,
     ) -> LookupOutcome {
         let allocator = Allocator::default();
-        let arena = self.parse_arena(&allocator);
+        let arena = self.arena(&allocator);
         model::lookup_analysis_in(&allocator, &arena, link, caller)
     }
 
@@ -490,7 +531,7 @@ impl<'a> ArenaDeclarations<'a> {
     }
 
     pub(crate) fn path_key(&self, path: &Path) -> Option<&'a Path> {
-        self.modules.get_key_value(path).map(|(key, _)| *key)
+        self.modules.get_key_value(path).map(|(key, _)| key)
     }
 
     pub(crate) fn class_type_scope(
@@ -506,9 +547,9 @@ impl<'a> ArenaDeclarations<'a> {
             namespace: Namespace::Lexical,
         };
         let resolved_file = lookup_binding(self.declarations, &link, &opaque_path)?;
-        let (key_path, module) = self.modules.get_key_value(resolved_file?.as_path())?;
+        let (key_path, module) = self.modules.get_key_value(&resolved_file?)?;
         let params = module.class_params.get(class).copied()?;
-        Some((*key_path, params, module.source))
+        Some((key_path, params, module.source))
     }
 
     pub(crate) fn resolve_type_target(
@@ -580,15 +621,6 @@ fn find_single_owner<'d>(
     owners.next().is_none().then_some(first)
 }
 
-fn parse_arena_entry<'a>(
-    allocator: &'a Allocator,
-    path: &'a Path,
-    file: &'a DeclarationFile,
-) -> Option<(&'a Path, ArenaModule<'a>)> {
-    let source = file.source.as_deref()?;
-    Some((path, parse_arena_module(allocator, source)))
-}
-
 fn opaque_path(resolved_file: Option<&Path>, target: BindingTarget) -> Option<PathBuf> {
     resolved_file.filter(|_| matches!(target, BindingTarget::Opaque)).map(Path::to_path_buf)
 }
@@ -657,7 +689,7 @@ fn resolve_arena_type<'a>(
     {
         return Some(ArenaTarget::Cutoff);
     }
-    let (&file, module) = ctx.arena.modules.get_key_value(link.file)?;
+    let (file, module) = ctx.arena.modules.get_key_value(link.file)?;
     let map = match link.namespace {
         Namespace::Lexical => &module.types,
         Namespace::Exported => &module.exports,
@@ -768,7 +800,7 @@ fn resolve_arena_value<'a>(
     {
         return Some(ArenaTarget::Cutoff);
     }
-    let (&file, module) = ctx.arena.modules.get_key_value(link.file)?;
+    let (file, module) = ctx.arena.modules.get_key_value(link.file)?;
     if link.namespace == Namespace::ValueExported {
         return resolve_arena_value_exported(ctx, file, module, link);
     }
@@ -1065,16 +1097,28 @@ const MAX_CHAIN_DEPTH: usize = 64;
 /// How many distinct instantiations of the same `(file, name, namespace)` may nest before cutting off growth cycles.
 const MAX_SELF_RECURSION: usize = 8;
 
-/// The names `source` declares; `resolve` says where each specifier it
-/// imports leads.
-pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -> DeclarationFile {
+/// Parse and index in the caller's arena before the loader drops its read buffer.
+pub(crate) fn parse_in<'a>(
+    allocator: &'a Allocator,
+    source: &str,
+    resolve: impl FnMut(&str) -> Resolution,
+) -> (DeclarationFile, Option<ArenaModule<'a>>) {
+    let module = parse_module(allocator, allocator.alloc_str(source));
+    let file = module.as_ref().map(|module| bindings(module, resolve)).unwrap_or_default();
+    (file, module)
+}
+
+#[cfg(test)]
+pub(crate) fn parse(source: &str, resolve: impl FnMut(&str) -> Resolution) -> DeclarationFile {
     let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, source, SourceType::d_ts()).parse();
-    if ret.fatal_error {
-        return DeclarationFile::default();
-    }
-    let program = allocator.alloc(ret.program);
-    let arena_mod = build_arena_module(program, source);
+    let Some(module) = parse_module(&allocator, source) else { return DeclarationFile::default() };
+    DeclarationFile { source: Some(source.to_owned()), ..bindings(&module, resolve) }
+}
+
+fn bindings(
+    arena_mod: &ArenaModule<'_>,
+    mut resolve: impl FnMut(&str) -> Resolution,
+) -> DeclarationFile {
     let names: BTreeMap<String, BindingKind> =
         arena_mod.types.iter().map(|(k, v)| ((*k).to_owned(), type_def_kind(v))).collect();
     let values: BTreeMap<String, BindingKind> =
@@ -1086,7 +1130,8 @@ pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -
     let (resolved, missing, absent) =
         resolve_specifiers((&names, &values, &exports, &stars), &mut resolve);
     DeclarationFile {
-        source: Some(Arc::from(source)),
+        #[cfg(test)]
+        source: None,
         names,
         values,
         exports,
@@ -1167,21 +1212,12 @@ fn resolve_specifiers(
     (resolved, missing, absent)
 }
 
-fn parse_arena_module<'a>(allocator: &'a Allocator, source: &'a str) -> ArenaModule<'a> {
+fn parse_module<'a>(allocator: &'a Allocator, source: &'a str) -> Option<ArenaModule<'a>> {
     let ret = Parser::new(allocator, source, SourceType::d_ts()).parse();
     if ret.fatal_error {
-        return ArenaModule {
-            source,
-            types: BTreeMap::new(),
-            values: BTreeMap::new(),
-            exports: BTreeMap::new(),
-            class_params: BTreeMap::new(),
-            declared: BTreeSet::new(),
-            stars: Vec::new(),
-        };
+        return None;
     }
-    let program = allocator.alloc(ret.program);
-    build_arena_module(program, source)
+    Some(build_arena_module(allocator.alloc(ret.program), source))
 }
 
 fn build_arena_module<'a>(
@@ -1517,12 +1553,12 @@ mod tests {
     }
 
     #[cfg(feature = "packages")]
-    fn load(root: &str, modules: &[&str]) -> Declarations {
+    fn load<'a>(allocator: &'a Allocator, root: &str, modules: &[&str]) -> LoadedDeclarations<'a> {
         let root = Path::new(root);
         let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
         crate::packages::exports::declarations(
-            root,
-            root,
+            allocator,
+            crate::packages::exports::PackageRoots { types: root, manifest: root },
             modules.iter().map(|module| preferred_entry(root, module)),
             &fixture_scope(&pins, &cache),
         )
@@ -1553,20 +1589,14 @@ mod tests {
         DeclarationSources { library: None, pins: Some(pins), cache: Some(cache) }
     }
 
-    fn lookup(declarations: &Declarations, file: &Path, name: &str) -> Option<ResolvedType> {
-        declarations.lookup(
-            &Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical },
-            &model::TypeLookup::new(declarations, file, &[]),
-        )
-    }
-
     #[cfg(feature = "packages")]
     #[test]
     fn follows_dependency_packages_recursively() {
         let root = "../../tests/fixtures/lion/dist-types";
-        let declarations = load(root, &["components/input-tel/src/LionInputTel.js"]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, root, &["components/input-tel/src/LionInputTel.js"]);
         let tel = preferred_entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
-        assert!(lookup(&declarations, &tel, "RegionCode").is_some());
+        assert!(declarations.lookup(&tel, "RegionCode").is_some());
         assert!(reaches(
             &declarations,
             "npm/sha512/01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts"
@@ -1574,10 +1604,10 @@ mod tests {
     }
 
     #[cfg(feature = "packages")]
-    fn reaches(declarations: &Declarations, suffix: &str) -> bool {
-        let files = declarations.read_files();
+    fn reaches(declarations: &LoadedDeclarations<'_>, suffix: &str) -> bool {
+        let files = declarations.graph.read_files();
         let file = files.iter().find(|file| file.ends_with(suffix));
-        let resolves = |name| file.and_then(|file| lookup(declarations, file, name));
+        let resolves = |name| file.and_then(|file| declarations.lookup(file, name));
         resolves("Deeper").or_else(|| resolves("RegionCode")).is_some()
     }
 
@@ -1588,28 +1618,31 @@ mod tests {
             "../../tests/fixtures/cache/npm/sha512/02000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts",
         );
         let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
+        let allocator = Allocator::default();
+        let root = Path::new("../../tests/fixtures/lion/dist-types");
         let declarations = crate::packages::exports::declarations(
-            Path::new("../../tests/fixtures/lion/dist-types"),
-            Path::new("../../tests/fixtures/lion/dist-types"),
+            &allocator,
+            crate::packages::exports::PackageRoots { types: root, manifest: root },
             [cycle.to_path_buf()],
             &fixture_scope(&pins, &cache),
         )
         .0;
-        assert!(lookup(&declarations, cycle, "Missing").is_none());
-        assert!(lookup(&declarations, cycle, "Found").is_some());
+        assert!(declarations.lookup(cycle, "Missing").is_none());
+        assert!(declarations.lookup(cycle, "Found").is_some());
     }
 
     #[cfg(feature = "packages")]
     #[test]
     fn generic_defaults_fill_missing_arguments() {
-        let declarations = load("../../tests/fixtures/named", &["components/a.js"]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, "../../tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
-        let found = lookup(&declarations, file, "Defaulted");
+        let found = declarations.lookup(file, "Defaulted");
         assert_eq!(
             found.map(|(name, ty)| (name, ty.kind)),
             Some(("Defaulted".to_owned(), union_of(&["on", "auto"])))
         );
-        assert!(lookup(&declarations, file, "Choice").is_none());
+        assert!(declarations.lookup(file, "Choice").is_none());
     }
 
     #[test]
@@ -1703,10 +1736,11 @@ mod tests {
     #[cfg(feature = "packages")]
     #[test]
     fn nested_unions_flatten() {
-        let declarations = load("../../tests/fixtures/named", &["components/a.js"]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, "../../tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
         let kinds = ["Nested", "UnionDefault"]
-            .map(|name| lookup(&declarations, file, name).map(|(_, ty)| ty.kind));
+            .map(|name| declarations.lookup(file, name).map(|(_, ty)| ty.kind));
         assert_eq!(
             kinds,
             [Some(union_of(&["a", "b", "auto"])), Some(union_of(&["a", "b", "auto"]))]
@@ -1716,11 +1750,12 @@ mod tests {
     #[cfg(feature = "packages")]
     #[test]
     fn unloaded_files_declare_nothing() {
-        let declarations = load("../../tests/fixtures/named", &[]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, "../../tests/fixtures/named", &[]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
-        assert!(lookup(&declarations, file, "Defaulted").is_none());
-        assert!(!declarations.declares(file, "Defaulted", None));
-        assert_eq!(declarations.read_files(), Vec::<PathBuf>::new());
+        assert!(declarations.lookup(file, "Defaulted").is_none());
+        assert!(!declarations.graph.declares(file, "Defaulted", None));
+        assert_eq!(declarations.graph.read_files(), Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -1754,10 +1789,10 @@ mod tests {
             .collect();
         let declarations = Declarations::new(PathBuf::new(), modules, None, None);
         let entry = Path::new("f0.d.ts");
-        assert!(lookup(&declarations, entry, "Deep").is_none());
+        assert!(declarations.lookup(entry, "Deep").is_none());
         assert!(!declarations.declares(entry, "Deep", None));
         let local = Path::new("local.d.ts");
-        assert!(lookup(&declarations, local, "LocalOpaque").is_none());
+        assert!(declarations.lookup(local, "LocalOpaque").is_none());
         assert!(declarations.declares(local, "LocalOpaque", None));
         assert!(matches!(
             declarations.lookup_analysis(

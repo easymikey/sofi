@@ -445,6 +445,50 @@ mod tests {
         parse_in(expr, Some(&scope))
     }
 
+    #[test]
+    fn preserves_host_spelling_without_free_type_references() {
+        let text = "Promise<  { T: 'T'; fn<T>(x: T): T; q: ns.T } /* T */ >";
+        let dts = format!("type Wrapped<T> = {text};");
+        assert_eq!(
+            parse_dts("a.d.ts", &dts, "Wrapped<string>").kind,
+            ValueKind::JsOnly(HostValue { kind: HostKind::Opaque, text: text.to_owned() })
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::references_only(
+        "(T: { T: T; 'T': 'T'; fn<T>(x: T): T; after: T }) => `T-${T}`",
+        "number",
+        "(T: { T: number; 'T': 'T'; fn<T>(x: T): T; after: number }) => `T-${number}`"
+    )]
+    #[case::shadowing(
+        "(f: <T>(x: T) => T, m: { [T in keyof T]: T }) => T extends Promise<infer T> ? T : T",
+        "string",
+        "(f: <T>(x: T) => T, m: { [T in keyof string]: T }) => string extends Promise<infer T> ? T : string"
+    )]
+    #[case::precedence(
+        "(xs: T[], key: keyof T) => [T['x'], T & U, (T)[], T?, ...T[]]",
+        "A | B",
+        "(xs: (A | B)[], key: keyof (A | B)) => [(A | B)['x'], (A | B) & U, (A | B)[], (A | B)?, ...(A | B)[]]"
+    )]
+    #[case::callback_argument(
+        "(x: T | null) => Promise<T>",
+        "() => number",
+        "(x: (() => number) | null) => Promise<() => number>"
+    )]
+    fn substitutes_free_type_references_in_callbacks(
+        #[case] body: &str,
+        #[case] argument: &str,
+        #[case] expected: &str,
+    ) {
+        let dts = format!("type Callback<T> = {body};");
+        let actual = parse_dts("a.d.ts", &dts, &format!("Callback<{argument}>"));
+        assert_eq!(
+            actual.kind,
+            ValueKind::JsOnly(HostValue { kind: HostKind::Function, text: expected.to_owned() })
+        );
+    }
+
     #[rstest::rstest]
     #[case::scalar("true", ValueKind::Boolean)]
     #[case::union("false | number", ValueKind::Union(vec![UnionMember::Boolean, UnionMember::Number]))]

@@ -11,6 +11,8 @@ use oxc_parser::Parser;
 use oxc_span::{SourceType, Span};
 
 use super::{Nullish, TypeCertainty, ValueKind, ValueType, eval};
+#[cfg(test)]
+use crate::manifest::declarations::DeclarationSource;
 use crate::manifest::{
     cem,
     declarations::{self, ArenaDeclarations},
@@ -223,7 +225,7 @@ pub(crate) fn parse_type(text: &str) -> ValueType {
 #[cfg(test)]
 pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> ValueType {
     let allocator = Allocator::default();
-    let arena = scope.map(|s| s.declarations.parse_arena(&allocator));
+    let arena = scope.map(|s| s.declarations.arena(&allocator));
     eval::analyze_type_in_arena(&allocator, arena.as_ref(), text, scope).ty
 }
 
@@ -307,7 +309,7 @@ mod tests {
     use crate::{
         manifest::{
             cem,
-            declarations::{self, Declarations},
+            declarations::{self, DeclarationSource, Declarations},
         },
         model::{Nullish, TypeLookup},
     };
@@ -342,7 +344,7 @@ mod tests {
         let package =
             Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
         let allocator = Allocator::default();
-        let arena = package.parse_arena(&allocator);
+        let arena = package.arena(&allocator);
         let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
         let ty = cem::TypeText {
             text: text.to_owned(),

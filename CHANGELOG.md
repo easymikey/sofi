@@ -3,6 +3,12 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Fixes
+
+- **build:** Preserve dynamic import options and phases at runtime
+- **types:** Respect generic shadowing and precedence in TypeScript type text
+- **types:** Resolve JSX and TSX declaration imports and watch missing mapped declarations inside package boundaries
+
 ## [0.5.0] - 2026-12-10
 
 ### Features

@@ -330,8 +330,9 @@ impl<B: Backend + Default> Elements<B> {
             pins: self.pins.as_ref(),
         };
         let import_base = (self.loader == Loader::ImportMap).then_some(&self.import_base);
+        let allocator = oxc_allocator::Allocator::default();
         let inputs = read::read(
-            &self.manifest,
+            (&allocator, &self.manifest),
             (self.types.as_deref(), &self.tokens),
             import_base,
             packages,
@@ -712,7 +713,7 @@ struct Generation<'a> {
 /// an invalid renamed tag and a malformed manifest are all reported
 /// together.
 fn generate_core(
-    inputs: read::Inputs,
+    inputs: read::Inputs<'_>,
     generation: &Generation<'_>,
 ) -> Result<GeneratedSource, Errors> {
     let Generation {

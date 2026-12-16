@@ -93,10 +93,10 @@ fn is_public(privacy: Option<cem::Privacy>) -> bool {
 
 pub(crate) fn elements(
     manifest: &Manifest,
-    declarations: Option<&declarations::Declarations>,
+    declarations: Option<&dyn declarations::DeclarationSource>,
 ) -> (Vec<Element>, Vec<crate::Diagnostic>) {
     let allocator = Allocator::default();
-    let arena = declarations.map(|decls| decls.parse_arena(&allocator));
+    let arena = declarations.map(|decls| decls.arena(&allocator));
     let eval_env = EvalEnv {
         declarations: arena.as_ref().map(ArenaDeclarations::declarations),
         allocator: &allocator,

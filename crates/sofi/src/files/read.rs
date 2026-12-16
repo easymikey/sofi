@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oxc_allocator::Allocator;
 use sofi_types::pin::Pins;
 #[cfg(feature = "packages")]
 use sofi_types::{
@@ -20,18 +21,18 @@ use crate::plan::import_map::CachedPackage;
 use crate::{
     Diagnostic, Error, ImportBase, Input,
     manifest::cem::Manifest,
-    manifest::declarations::{self, Declarations},
+    manifest::declarations::{self, LoadedDeclarations},
     packages::exports::{self, DeclarationSources, Library, Packages, dir_or_here},
     plan::import_map::Imports,
 };
 
 /// What [`Elements::generate`](crate::Elements::generate) reads.
-pub(crate) struct Inputs {
+pub(crate) struct Inputs<'a> {
     /// Portable label for the manifest in generated file headers.
     pub(crate) source: String,
     /// The manifest parsed once, or why it is malformed, which generation
     /// reports.
-    pub(crate) manifest: Result<ManifestInputs, Error>,
+    pub(crate) manifest: Result<ManifestInputs<'a>, Error>,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PackageJson>,
     /// CSS source files read for `pub mod tokens`.
@@ -41,10 +42,10 @@ pub(crate) struct Inputs {
 }
 
 /// A manifest that parsed, with what depends on it.
-pub(crate) struct ManifestInputs {
+pub(crate) struct ManifestInputs<'a> {
     pub(crate) manifest: Manifest,
     /// The `.d.ts` files the manifest's types come from.
-    pub(crate) declarations: Declarations,
+    pub(crate) declarations: LoadedDeclarations<'a>,
     /// Locked packages the cache lacks, reported once generation ran.
     pub(crate) cache_diagnostics: Vec<Diagnostic>,
 }
@@ -62,12 +63,12 @@ pub(crate) struct PackageJson {
 
 /// The manifest, the package.json next to it (when readable) and the
 /// directory of `.d.ts` files.
-pub(crate) fn read(
-    manifest: &Path,
+pub(crate) fn read<'a>(
+    (allocator, manifest): (&'a Allocator, &Path),
     (types, tokens): (Option<&Path>, &[PathBuf]),
     import_base: Option<&ImportBase>,
     packages: Packages<'_>,
-) -> Result<Inputs, Error> {
+) -> Result<Inputs<'a>, Error> {
     #[cfg(feature = "packages")]
     let cache = packages.cache.cloned().or_else(Cache::user);
     let text = std::fs::read_to_string(manifest)
@@ -127,8 +128,8 @@ pub(crate) fn read(
     let manifest_inputs = serde_json::from_str(&text)
         .map(|cem: Manifest| {
             let (declarations, cache_diagnostics) = exports::declarations(
-                &types_dir,
-                &absolute_manifest_dir,
+                allocator,
+                exports::PackageRoots { types: &types_dir, manifest: &absolute_manifest_dir },
                 declarations::entries(&types_dir, &cem),
                 &scope,
             );
@@ -154,7 +155,7 @@ pub(crate) fn read(
         .collect::<Result<Vec<_>, _>>()?;
     let tracked = manifest_inputs
         .iter()
-        .flat_map(|inputs| inputs.declarations.read_files())
+        .flat_map(|inputs| inputs.declarations.graph.read_files())
         .chain(config.iter().map(|(path, _)| path.clone()))
         .chain(package_json.iter().flat_map(|package| package.imports.read_files.iter().cloned()))
         .map(|file| paths.input(&file))
@@ -174,13 +175,13 @@ pub(crate) fn read(
 
 fn absent_inputs<'a>(
     manifest: &Path,
-    manifest_inputs: Option<&'a ManifestInputs>,
+    manifest_inputs: Option<&'a ManifestInputs<'_>>,
     config: Option<&'a (PathBuf, Pins)>,
 ) -> impl Iterator<Item = Input> + 'a {
     let adjacent_path = manifest.with_file_name("package.json");
     manifest_inputs
         .into_iter()
-        .flat_map(|inputs| inputs.declarations.absent_files().cloned())
+        .flat_map(|inputs| inputs.declarations.graph.absent_files().cloned())
         .chain(std::fs::metadata(&adjacent_path).is_err().then_some(adjacent_path))
         .chain(
             config
@@ -796,7 +797,10 @@ mod tests {
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
         let cache = Cache::new(tmp.path().join("cache"));
         let packages = Packages { cache: Some(&cache), pins: Some(&pins) };
-        let inputs = read(&manifest, (None, &[]), Some(&ImportBase::default()), packages).unwrap();
+        let allocator = Allocator::default();
+        let inputs =
+            read((&allocator, &manifest), (None, &[]), Some(&ImportBase::default()), packages)
+                .unwrap();
         let absent = inputs
             .tracked
             .into_iter()

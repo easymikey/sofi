@@ -9,8 +9,10 @@ use std::{
     sync::Arc,
 };
 
+use oxc_allocator::Allocator;
 use oxc_resolver::{
-    FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric,
+    FileMetadata, FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions,
+    ResolverGeneric,
 };
 #[cfg(test)]
 use sofi_types::exports::is_package_target;
@@ -25,7 +27,10 @@ use super::Cache;
 use crate::Error;
 use crate::{
     Diagnostic,
-    manifest::declarations::{self, DeclarationFile, Declarations, Resolution, UncachedPackage},
+    manifest::declarations::{
+        self, ArenaModule, DeclarationFile, Declarations, LoadedDeclarations, Resolution,
+        UncachedPackage,
+    },
 };
 
 /// Filesystem operations needed to discover and read `.d.ts` packages.
@@ -267,27 +272,22 @@ pub(crate) struct PackageRoots<'a> {
 /// file that cannot be read, or is outside the [`Boundary`] of `types_dir` and
 /// `manifest_dir`, declares nothing. The diagnostics name the locked packages
 /// a specifier led to that the cache lacks.
-pub(crate) fn declarations(
-    types_dir: &Path,
-    manifest_dir: &Path,
-    entries: impl IntoIterator<Item = PathBuf>,
-    scope: &DeclarationSources<'_>,
-) -> (Declarations, Vec<Diagnostic>) {
-    declarations_with_fs(
-        PackageRoots { types: types_dir, manifest: manifest_dir },
-        entries,
-        scope,
-        &mut RealPackageFs::default(),
-    )
-}
-
-/// Like [`declarations`], backed by a caller-supplied [`PackageFs`].
-pub(crate) fn declarations_with_fs<F: PackageFs>(
+pub(crate) fn declarations<'a>(
+    allocator: &'a Allocator,
     roots: PackageRoots<'_>,
     entries: impl IntoIterator<Item = PathBuf>,
     scope: &DeclarationSources<'_>,
-    fs: &mut F,
-) -> (Declarations, Vec<Diagnostic>) {
+) -> (LoadedDeclarations<'a>, Vec<Diagnostic>) {
+    declarations_with_fs(allocator, roots, entries, (scope, &mut RealPackageFs::default()))
+}
+
+/// Like [`declarations`], backed by a caller-supplied [`PackageFs`].
+pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
+    allocator: &'a Allocator,
+    roots: PackageRoots<'_>,
+    entries: impl IntoIterator<Item = PathBuf>,
+    (scope, fs): (&DeclarationSources<'_>, &mut F),
+) -> (LoadedDeclarations<'a>, Vec<Diagnostic>) {
     let boundary = Boundary::new(roots, scope.cache_npm(fs), fs);
     let resolver = build_dts_resolver(fs.resolver_fs());
     let mut loader = Loader { scope, boundary: &boundary, resolver: &resolver, fs };
@@ -303,12 +303,21 @@ pub(crate) fn declarations_with_fs<F: PackageFs>(
         .map(|file| entry_fallbacks.get(&file).cloned().unwrap_or(file))
         .chain(package_entry.clone())
         .collect();
-    let files = collect_imports(&mut loader, BTreeMap::new(), frontier);
+    let files = collect_imports(allocator, &mut loader, BTreeMap::new(), frontier);
+    let (graph, modules): (BTreeMap<_, _>, Vec<_>) = files
+        .into_iter()
+        .filter_map(|(path, file)| {
+            let (bindings, module) = file?;
+            let parsed = module.map(|module| (path.clone(), module));
+            Some(((path, bindings), parsed))
+        })
+        .unzip();
+    let modules = modules.into_iter().flatten().collect();
     let uncached_packages: BTreeSet<UncachedPackage> =
-        files.values().flatten().flat_map(DeclarationFile::missing).cloned().collect();
+        graph.values().flat_map(DeclarationFile::missing).cloned().collect();
     let declarations = Declarations::new(
         roots.types.to_path_buf(),
-        files.into_iter().filter_map(|(file, module)| Some((file, module?))).collect(),
+        graph,
         scope.cache_npm(fs),
         fs.canonicalize(roots.types),
     )
@@ -321,11 +330,11 @@ pub(crate) fn declarations_with_fs<F: PackageFs>(
             version,
         })
         .collect();
-    (declarations, cache_diagnostics)
+    (LoadedDeclarations { graph: declarations, modules }, cache_diagnostics)
 }
 
 /// Modules by file; `None` for a file that could not be read.
-type DeclarationFiles = BTreeMap<PathBuf, Option<DeclarationFile>>;
+type DeclarationFiles<'a> = BTreeMap<PathBuf, Option<(DeclarationFile, Option<ArenaModule<'a>>)>>;
 
 fn ts_fallback(file: &Path) -> Option<PathBuf> {
     matches!(file.extension().and_then(|ext| ext.to_str()), Some("mts" | "cts"))
@@ -437,13 +446,15 @@ struct Loader<'a, 's, F> {
 
 /// `files` and the modules of `frontier` and, round by round, of the files
 /// they link to. `None` marks a file that was tried and could not be read.
-fn collect_imports<F: PackageFs>(
+fn collect_imports<'a, F: PackageFs>(
+    allocator: &'a Allocator,
     loader: &mut Loader<'_, '_, F>,
-    files: DeclarationFiles,
+    files: DeclarationFiles<'a>,
     frontier: BTreeSet<PathBuf>,
-) -> DeclarationFiles {
-    let done = std::iter::repeat(())
-        .try_fold((files, frontier), |state, ()| read_frontier(loader, state.0, state.1));
+) -> DeclarationFiles<'a> {
+    let done = std::iter::repeat(()).try_fold((files, frontier), |state, ()| {
+        read_frontier(allocator, loader, state.0, state.1)
+    });
     match done {
         ControlFlow::Break(all) | ControlFlow::Continue((all, _)) => all,
     }
@@ -452,25 +463,26 @@ fn collect_imports<F: PackageFs>(
 /// One round of [`collect_imports`]: breaks with the result once `frontier` is empty,
 /// else continues with the files the round links to. Iterative, so a long
 /// chain of imports cannot overflow the stack.
-fn read_frontier<F: PackageFs>(
+fn read_frontier<'a, F: PackageFs>(
+    allocator: &'a Allocator,
     loader: &mut Loader<'_, '_, F>,
-    files: DeclarationFiles,
+    files: DeclarationFiles<'a>,
     frontier: BTreeSet<PathBuf>,
-) -> ControlFlow<DeclarationFiles, (DeclarationFiles, BTreeSet<PathBuf>)> {
+) -> ControlFlow<DeclarationFiles<'a>, (DeclarationFiles<'a>, BTreeSet<PathBuf>)> {
     if frontier.is_empty() {
         return ControlFlow::Break(files);
     }
-    let modules: Vec<(PathBuf, Option<DeclarationFile>)> = frontier
+    let modules: Vec<_> = frontier
         .into_iter()
         .map(|file| {
-            let module = read_module(loader, &file);
+            let module = read_module(allocator, loader, &file);
             (file, module)
         })
         .collect();
     let links: BTreeSet<PathBuf> = modules
         .iter()
         .filter_map(|(_, module)| module.as_ref())
-        .flat_map(DeclarationFile::links)
+        .flat_map(|(file, _)| file.links())
         .cloned()
         .collect();
     let files = modules.into_iter().fold(files, |mut visited, (path, module)| {
@@ -483,14 +495,14 @@ fn read_frontier<F: PackageFs>(
 
 /// The names `file` declares, with its specifiers resolved. The one place a
 /// `.d.ts` is read: a file outside the `boundary` is not.
-fn read_module<F: PackageFs>(
+fn read_module<'a, F: PackageFs>(
+    allocator: &'a Allocator,
     loader: &mut Loader<'_, '_, F>,
     file: &Path,
-) -> Option<DeclarationFile> {
+) -> Option<(DeclarationFile, Option<ArenaModule<'a>>)> {
     let real = loader.fs.real_file(loader.boundary, file)?;
     let source = loader.fs.read_to_string(&real)?;
-    let from = file.parent()?;
-    Some(declarations::parse(&source, |specifier| resolve(loader, from, specifier)))
+    Some(declarations::parse_in(allocator, &source, |specifier| resolve(loader, file, specifier)))
 }
 
 fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
@@ -513,51 +525,114 @@ fn package_entry_file<F: PackageFs>(loader: &Loader<'_, '_, F>) -> Option<PathBu
 
 fn resolve<F: PackageFs>(
     loader: &mut Loader<'_, '_, F>,
-    from: &Path,
+    file: &Path,
     specifier: &str,
 ) -> Resolution {
     if is_relative_specifier(specifier) || specifier.starts_with('#') {
-        let found = abs_dir(loader, from)
-            .and_then(|dir| bounded_resolved(loader, loader.resolver.resolve(&dir, specifier)));
-        return found
-            .map(Resolution::Found)
-            .unwrap_or_else(|| Resolution::Nowhere(best_absent_candidate(from, specifier)));
+        return resolve_local(loader, file, specifier);
     }
     let (name, subpath) = split_bare(specifier);
     if let Some(lib) = loader.scope.library.as_ref()
         && lib.package_json.get("name").and_then(serde_json::Value::as_str) == Some(name)
     {
-        return resolve_package_specifier(loader, lib, specifier, &subpath);
+        return resolve_package_specifier(loader, lib, &subpath);
     }
     match loader.scope.pinned_package_dir(name, loader.fs) {
-        Some(Ok(root)) => resolve_cached_package(loader, &root, specifier, &subpath),
+        Some(Ok(root)) => resolve_cached_package(loader, &root, &subpath),
         Some(Err(uncached)) => Resolution::NotCached(uncached),
         None => Resolution::Nowhere(None),
     }
 }
 
+fn resolve_local<F: PackageFs>(
+    loader: &Loader<'_, '_, F>,
+    file: &Path,
+    specifier: &str,
+) -> Resolution {
+    let Some(from) = file.parent() else { return Resolution::Nowhere(None) };
+    let Some(dir) = abs_dir(loader, from) else { return Resolution::Nowhere(None) };
+    if specifier.starts_with('#') {
+        return resolve_mapped(loader, &dir, specifier);
+    }
+    // Keep declaration-first precedence. Only relative requests may use the
+    // TypeScript fallback: bare names and imports can walk ambient node_modules.
+    let found = bounded_resolved(loader, loader.resolver.resolve(&dir, specifier)).or_else(|| {
+        let containing_file = dir.join(file.file_name()?);
+        bounded_resolved(loader, loader.resolver.resolve_dts(containing_file, specifier))
+    });
+    found.map(Resolution::Found).unwrap_or_else(|| {
+        Resolution::Nowhere(bounded_missing(loader, &first_file_candidate(&from.join(specifier))))
+    })
+}
+
+/// For imports/exports, the missing file is the mapped target, not the specifier.
+fn resolve_mapped<F: PackageFs>(
+    loader: &Loader<'_, '_, F>,
+    dir: &Path,
+    specifier: &str,
+) -> Resolution {
+    let mut context = ResolveContext::default();
+    let result = loader.resolver.resolve_with_context(dir, specifier, None, &mut context);
+    if let Some(path) = bounded_resolved(loader, result) {
+        return Resolution::Found(path);
+    }
+    // Oxc also probes package.json and appends extensions to explicit targets.
+    let probes = &context.missing_dependencies;
+    let missing = probes
+        .iter()
+        .filter(|path| is_typescript(path) && within(&loader.boundary.0, path))
+        .min_by_key(|path| (path.as_os_str().len(), *path))
+        .map(|path| probes.get(&first_file_candidate(path)).unwrap_or(path))
+        .and_then(|path| bounded_missing(loader, path));
+    Resolution::Nowhere(missing)
+}
+
+/// Cargo watches missing inputs too. Check the nearest existing ancestor for symlinks.
+fn bounded_missing<F: PackageFs>(loader: &Loader<'_, '_, F>, path: &Path) -> Option<PathBuf> {
+    let path = sofi_types::paths::normal(path);
+    let real = path.ancestors().find_map(|ancestor| loader.fs.canonicalize(ancestor))?;
+    within(&loader.boundary.0, &real).then_some(path)
+}
+
 fn resolve_cached_package<F: PackageFs>(
     loader: &mut Loader<'_, '_, F>,
     root: &Path,
-    specifier: &str,
     subpath: &str,
 ) -> Resolution {
     let Some(package_json) = loader.fs.package_json(root) else {
         return Resolution::Nowhere(None);
     };
     let lib = Library { root, package_json: &package_json };
-    resolve_package_specifier(loader, &lib, specifier, subpath)
+    resolve_package_specifier(loader, &lib, subpath)
 }
 
 fn resolve_package_specifier<F: PackageFs>(
     loader: &Loader<'_, '_, F>,
     library: &Library<'_>,
-    specifier: &str,
     subpath: &str,
 ) -> Resolution {
-    resolve_package_inner(loader, library, specifier, subpath)
-        .map(Resolution::Found)
-        .unwrap_or_else(|| Resolution::Nowhere(best_package_absent(library, subpath)))
+    let Some(dir) = abs_dir(loader, library.root) else { return Resolution::Nowhere(None) };
+    let has_exports = library.package_json.get("exports").is_some();
+    let mapped = library
+        .package_json
+        .get("name")
+        .filter(|_| has_exports)
+        .and_then(serde_json::Value::as_str)
+        .map(|name| resolve_mapped(loader, &dir, &package_subpath_specifier(name, subpath)))
+        .unwrap_or(Resolution::Nowhere(None));
+    // Only the root may fall back to types/typings when exports missed.
+    if has_exports && subpath != "." {
+        return mapped;
+    }
+    let Resolution::Nowhere(absent) = mapped else { return mapped };
+    if let Some(path) = bounded_resolved(loader, loader.resolver.resolve(&dir, subpath)) {
+        return Resolution::Found(path);
+    }
+    Resolution::Nowhere(absent.or_else(|| {
+        best_package_absent(library, subpath)
+            .as_deref()
+            .and_then(|path| bounded_missing(loader, path))
+    }))
 }
 
 fn resolve_package_subpath<F: PackageFs>(
@@ -565,39 +640,13 @@ fn resolve_package_subpath<F: PackageFs>(
     library: &Library<'_>,
     subpath: &str,
 ) -> Option<PathBuf> {
-    let bare = library
-        .package_json
-        .get("name")
-        .and_then(serde_json::Value::as_str)
-        .map(|name| package_subpath_specifier(name, subpath));
-    let via_name =
-        bare.as_deref().and_then(|spec| resolve_package_inner(loader, library, spec, subpath));
-    via_name.or_else(|| {
-        let dir = abs_dir(loader, library.root)?;
-        bounded_resolved(loader, loader.resolver.resolve(&dir, subpath))
-    })
-}
-
-fn resolve_package_inner<F: PackageFs>(
-    loader: &Loader<'_, '_, F>,
-    library: &Library<'_>,
-    specifier: &str,
-    subpath: &str,
-) -> Option<PathBuf> {
-    let dir = abs_dir(loader, library.root)?;
-    let has_exports = library.package_json.get("exports").is_some();
-    if has_exports
-        && let Some(pkg_name) = library.package_json.get("name").and_then(serde_json::Value::as_str)
-        && let Some(path) = bounded_resolved(
-            loader,
-            loader.resolver.resolve(&dir, &mapped_package_specifier(pkg_name, specifier, subpath)),
-        )
-    {
+    if let Resolution::Found(path) = resolve_package_specifier(loader, library, subpath) {
         return Some(path);
     }
-    if has_exports && subpath != "." {
+    if subpath == "." || library.package_json.get("exports").is_none() {
         return None;
     }
+    let dir = abs_dir(loader, library.root)?;
     bounded_resolved(loader, loader.resolver.resolve(&dir, subpath))
 }
 
@@ -613,19 +662,6 @@ fn package_subpath_specifier(pkg_name: &str, subpath: &str) -> String {
     }
 }
 
-fn mapped_package_specifier(pkg_name: &str, specifier: &str, subpath: &str) -> String {
-    let (spec_name, _) = split_bare(specifier);
-    if spec_name == pkg_name {
-        specifier.to_owned()
-    } else {
-        package_subpath_specifier(pkg_name, subpath)
-    }
-}
-
-fn best_absent_candidate(from: &Path, specifier: &str) -> Option<PathBuf> {
-    is_relative_specifier(specifier).then(|| first_file_candidate(&from.join(specifier)))
-}
-
 fn best_package_absent(library: &Library<'_>, subpath: &str) -> Option<PathBuf> {
     if subpath == "." {
         return ["types", "typings"]
@@ -633,11 +669,7 @@ fn best_package_absent(library: &Library<'_>, subpath: &str) -> Option<PathBuf> 
             .find_map(|key| library.package_json.get(key)?.as_str())
             .map(|t| first_file_candidate(&library.root.join(t.trim_start_matches("./"))));
     }
-    library
-        .package_json
-        .get("exports")
-        .is_none()
-        .then(|| first_file_candidate(&library.root.join(subpath.trim_start_matches("./"))))
+    Some(first_file_candidate(&library.root.join(subpath.trim_start_matches("./"))))
 }
 
 fn first_file_candidate(path: &Path) -> PathBuf {
@@ -703,7 +735,7 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// Maps `.js`, `.mjs`, `.cjs`, and non-declaration `.ts` extensions to their
+/// Maps JS, JSX, TSX and non-declaration `.ts` extensions to their
 /// declaration file without touching non-UTF-8 path bytes.
 fn declaration_of(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.as_encoded_bytes();
@@ -711,7 +743,7 @@ fn declaration_of(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let ext = match path.extension().and_then(OsStr::to_str)? {
-        "js" | "ts" => "d.ts",
+        "js" | "jsx" | "ts" | "tsx" => "d.ts",
         "mjs" => "d.mts",
         "cjs" => "d.cts",
         _ => return None,
@@ -844,6 +876,7 @@ mod tests {
     use super::*;
     #[cfg(feature = "packages")]
     use crate::test_support::integrity;
+    use crate::{manifest::declarations::DeclarationSource, model::ValueKind};
     use rstest::rstest;
     #[cfg(feature = "packages")]
     use sofi_types::pin::Pin;
@@ -924,7 +957,7 @@ mod tests {
         };
         let mut loader =
             Loader { scope: &scope, boundary: &boundary, resolver: &resolver, fs: &mut fs };
-        match resolve(&mut loader, Path::new(from), specifier) {
+        match resolve(&mut loader, &Path::new(from).join("entry.d.ts"), specifier) {
             Resolution::Found(path) => Some(path),
             Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
         }
@@ -1048,6 +1081,47 @@ mod tests {
         assert_eq!(is_package_target(target), expected);
     }
 
+    fn load_snapshot<'a>(
+        allocator: &'a Allocator,
+        reexport: &str,
+        source: &str,
+    ) -> LoadedDeclarations<'a> {
+        let root = Path::new("/lib");
+        let scope = DeclarationSources {
+            library: None,
+            pins: None,
+            #[cfg(feature = "packages")]
+            cache: None,
+        };
+        let mut fs =
+            VirtualPackageFs::new([("/lib/entry.d.ts", reexport), ("/lib/types.d.ts", source)]);
+        declarations_with_fs(
+            allocator,
+            PackageRoots { types: root, manifest: root },
+            [root.join("entry.d.ts")],
+            (&scope, &mut fs),
+        )
+        .0
+    }
+
+    #[rstest]
+    #[case::changed_alias("export type Mode = string;", Some(ValueKind::String))]
+    #[case::removed_alias("export type Other = string;", None)]
+    #[case::invalid_declaration("export type Mode = ;", None)]
+    fn loaded_declarations_keep_their_own_snapshot_after_the_filesystem_is_dropped(
+        #[case] replacement: &str,
+        #[case] expected: Option<ValueKind>,
+        #[values("export { Mode } from './types.js';", "export * from './types.js';")]
+        reexport: &str,
+    ) {
+        let allocator = Allocator::default();
+        let entry = Path::new("/lib/entry.d.ts");
+        let first = load_snapshot(&allocator, reexport, "export type Mode = number;");
+        let second = load_snapshot(&allocator, reexport, replacement);
+        assert_eq!(first.lookup(entry, "Mode").map(|(_, ty)| ty.kind), Some(ValueKind::Number));
+        assert_eq!(second.lookup(entry, "Mode").map(|(_, ty)| ty.kind), expected);
+    }
+
     #[cfg(feature = "packages")]
     #[test]
     fn virtual_package_fs_resolves_multi_file_reexports_boundary_and_uncached_packages() {
@@ -1083,11 +1157,12 @@ mod tests {
             (cached_pkg_dts.as_str(), "export type CachedType = 'ok';\n"),
         ]);
         let scope = DeclarationSources { library: None, pins: Some(&pins), cache: Some(&cache) };
+        let allocator = Allocator::default();
         let (decls, diagnostics) = declarations_with_fs(
+            &allocator,
             PackageRoots { types: Path::new("/lib"), manifest: Path::new("/lib") },
             [PathBuf::from("/lib/entry.d.ts")],
-            &scope,
-            &mut fs,
+            (&scope, &mut fs),
         );
         assert_eq!(
             diagnostics,
@@ -1097,13 +1172,13 @@ mod tests {
             }]
         );
         let entry = Path::new("/lib/entry.d.ts");
-        assert!(decls.declares(entry, "Mode", None));
-        assert!(decls.declares(entry, "CachedType", None));
-        assert!(!decls.declares(entry, "Secret", None));
-        assert!(!decls.declares(entry, "MissingType", None));
-        assert!(lookup_in_entry(&decls, entry, "Mode").is_some());
-        assert!(lookup_in_entry(&decls, entry, "CachedType").is_some());
-        assert!(lookup_in_entry(&decls, entry, "Secret").is_none());
+        assert!(decls.graph.declares(entry, "Mode", None));
+        assert!(decls.graph.declares(entry, "CachedType", None));
+        assert!(!decls.graph.declares(entry, "Secret", None));
+        assert!(!decls.graph.declares(entry, "MissingType", None));
+        assert!(decls.lookup(entry, "Mode").is_some());
+        assert!(decls.lookup(entry, "CachedType").is_some());
+        assert!(decls.lookup(entry, "Secret").is_none());
     }
 
     #[cfg(unix)]
@@ -1113,22 +1188,6 @@ mod tests {
         let js = Path::new(OsStr::from_bytes(b"/lib/\xff/mod_\xfe.js"));
         let found = first_file_candidate(js);
         assert_eq!(found.as_os_str().as_bytes(), b"/lib/\xff/mod_\xfe.d.ts");
-    }
-
-    fn lookup_in_entry(
-        decls: &Declarations,
-        entry: &Path,
-        name: &str,
-    ) -> Option<declarations::ResolvedType> {
-        use declarations::{Chain, Namespace};
-        let chain = Chain {
-            file: entry,
-            name,
-            arguments: &[],
-            parent: None,
-            namespace: Namespace::Lexical,
-        };
-        decls.lookup(&chain, &crate::model::TypeLookup::new(decls, entry, &[]))
     }
 
     #[test]
@@ -1177,27 +1236,28 @@ mod tests {
         }))
         .unwrap();
         let types_dir = Path::new("/pkg/dist");
+        let allocator = Allocator::default();
         let (decls, diagnostics) = declarations_with_fs(
+            &allocator,
             PackageRoots { types: types_dir, manifest: types_dir },
             declarations::entries(types_dir, &manifest),
-            &scope,
-            &mut fs,
+            (&scope, &mut fs),
         );
         assert_eq!(diagnostics, []);
-        let button_entry = decls.entry("dist/components/button.js");
-        let define_entry = decls.entry("dist/components/button/define.js");
-        let badge_entry = decls.entry("dist/components/badge.js");
+        let button_entry = decls.graph.entry("dist/components/button.js");
+        let define_entry = decls.graph.entry("dist/components/button/define.js");
+        let badge_entry = decls.graph.entry("dist/components/badge.js");
         assert_eq!(button_entry, Path::new("/pkg/dist/components/button.d.ts"));
         assert_eq!(define_entry, Path::new("/pkg/dist/components/button/define.d.ts"));
         assert_eq!(badge_entry, Path::new("/pkg/dist/types/badge.d.ts"));
         assert_eq!(
-            decls.declaration_file(&define_entry, "AcmeButton").as_deref(),
+            decls.graph.declaration_file(&define_entry, "AcmeButton").as_deref(),
             Some(Path::new("/pkg/dist/button-chunk-1a2b3c.d.ts"))
         );
-        assert!(lookup_in_entry(&decls, &button_entry, "ButtonColor").is_some());
-        assert!(lookup_in_entry(&decls, &button_entry, "ButtonAppearance").is_some());
-        assert!(lookup_in_entry(&decls, &button_entry, "ButtonSize").is_some());
-        assert!(lookup_in_entry(&decls, &button_entry, "ButtonType").is_some());
-        assert!(lookup_in_entry(&decls, &badge_entry, "BadgeTone").is_some());
+        assert!(decls.lookup(&button_entry, "ButtonColor").is_some());
+        assert!(decls.lookup(&button_entry, "ButtonAppearance").is_some());
+        assert!(decls.lookup(&button_entry, "ButtonSize").is_some());
+        assert!(decls.lookup(&button_entry, "ButtonType").is_some());
+        assert!(decls.lookup(&badge_entry, "BadgeTone").is_some());
     }
 }

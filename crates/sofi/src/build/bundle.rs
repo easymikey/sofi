@@ -453,14 +453,16 @@ fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, Stri
 
 #[derive(Default)]
 struct ModuleAnalysis {
+    has_module_syntax: bool,
+    parse_error: Option<String>,
     wrapper: bool,
     requires: Vec<(Span, String)>,
-    imports: Vec<(Span, String)>,
+    imports: Vec<(Option<Span>, String)>,
 }
 
 fn analyze_module<'a>(
     program: &'a oxc_ast::ast::Program<'a>,
-    esm: bool,
+    has_module_syntax: bool,
     file: &Path,
     dynamic_count: usize,
 ) -> ModuleAnalysis {
@@ -476,7 +478,7 @@ fn analyze_module<'a>(
         })
         .collect();
     let wrapper = file.extension().is_some_and(|ext| ext == "cjs")
-        || (!esm
+        || (!has_module_syntax
             && ["module", "exports", "require"].iter().any(|name| globals.contains_key(*name)));
     let imports = semantic
         .nodes()
@@ -485,12 +487,14 @@ fn analyze_module<'a>(
         .take(dynamic_count)
         .filter_map(literal_import)
         .collect();
-    ModuleAnalysis { wrapper, requires, imports }
+    ModuleAnalysis { has_module_syntax, parse_error: None, wrapper, requires, imports }
 }
 
-fn literal_import(import: &oxc_ast::ast::ImportExpression<'_>) -> Option<(Span, String)> {
+fn literal_import(import: &oxc_ast::ast::ImportExpression<'_>) -> Option<(Option<Span>, String)> {
     let Expression::StringLiteral(spec) = import.source.without_parentheses() else { return None };
-    Some((import.span, spec.value.to_string()))
+    // Trace every literal, but let the runtime evaluate options and handle import phases.
+    let rewrite_span = (import.options.is_none() && import.phase.is_none()).then_some(import.span);
+    Some((rewrite_span, spec.value.to_string()))
 }
 
 fn static_require(parent: AstKind<'_>) -> Option<(Span, String)> {
@@ -518,14 +522,17 @@ fn trace_module_dependencies(
         .iter()
         .filter(|(_, reqs)| reqs.iter().any(|req| !req.is_type))
         .map(|(spec, _)| spec.as_str().to_owned());
-    let analysis = analyze_module(
+    let mut analysis = analyze_module(
         allocator.alloc(ret.program),
         ret.module_record.has_module_syntax,
         file,
         ret.module_record.dynamic_imports.len(),
     );
+    // Vendoring tolerates parser recovery; only bundling rejects invalid JS.
+    analysis.parse_error = ret.diagnostics.first().map(ToString::to_string);
     let specifiers: BTreeSet<String> = static_specs
-        .chain(analysis.imports.iter().chain(&analysis.requires).map(|(_, spec)| spec.clone()))
+        .chain(analysis.imports.iter().map(|(_, spec)| spec.clone()))
+        .chain(analysis.requires.iter().map(|(_, spec)| spec.clone()))
         .collect();
     let deps = specifiers
         .into_iter()
@@ -585,9 +592,7 @@ fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, 
     if module.path.extension().and_then(|e| e.to_str()) == Some("json") {
         return Ok(format!("__ex.default = {};", module.source));
     }
-    let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, &module.source, SourceType::mjs()).parse();
-    if let Some(err) = ret.diagnostics.first() {
+    if let Some(err) = &module.analysis.parse_error {
         return Err(format!("failed to parse {}: {err}", module.path.display()));
     }
     let mut ctx = RewriteCtx {
@@ -601,8 +606,8 @@ fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, 
         },
         next_tmp: 0,
     };
-    for stmt in &ret.program.body {
-        visit_top_statement(&mut ctx, stmt)?;
+    if module.analysis.has_module_syntax {
+        rewrite_module_syntax(&mut ctx)?;
     }
     for (span, spec) in &module.analysis.imports {
         visit_dynamic_import(&mut ctx, *span, spec);
@@ -655,12 +660,21 @@ fn fresh_tmp(ctx: &mut RewriteCtx<'_>, prefix: &str) -> String {
     format!("__{prefix}{id}")
 }
 
-fn visit_dynamic_import(ctx: &mut RewriteCtx<'_>, full_span: Span, spec: &str) {
-    let Some(&dep_id) = ctx.deps.get(spec) else {
+fn visit_dynamic_import(ctx: &mut RewriteCtx<'_>, span: Option<Span>, spec: &str) {
+    let (Some(full_span), Some(&dep_id)) = (span, ctx.deps.get(spec)) else {
         return;
     };
     let (start, end) = span_range(ctx.source, full_span);
     ctx.rewrite.edits.push((start, end, format!("Promise.resolve(__e({dep_id}))")));
+}
+
+fn rewrite_module_syntax(ctx: &mut RewriteCtx<'_>) -> Result<(), String> {
+    let allocator = Allocator::default();
+    let ret = Parser::new(&allocator, ctx.source, SourceType::mjs()).parse();
+    for stmt in &ret.program.body {
+        visit_top_statement(ctx, stmt)?;
+    }
+    Ok(())
 }
 
 fn visit_top_statement(ctx: &mut RewriteCtx<'_>, stmt: &Statement<'_>) -> Result<(), String> {
@@ -1175,6 +1189,45 @@ mod tests {
         let allocator = Allocator::default();
         let parsed = Parser::new(&allocator, &bundle.code, SourceType::mjs()).parse();
         assert_eq!(parsed.module_record.dynamic_imports.len(), 1);
+    }
+
+    #[rstest::rstest]
+    #[case::options("import('./data.json', getOptions());", "data.json", "getOptions()")]
+    #[case::parenthesized("import(('./lazy.js'), getOptions());", "lazy.js", "getOptions()")]
+    #[case::phase("import.defer('./lazy.js');", "lazy.js", "import.defer(")]
+    fn traces_dynamic_imports_but_preserves_options_and_phase_at_runtime(
+        #[case] source: &str,
+        #[case] dependency: &str,
+        #[case] retained: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = canonical_or(tmp.path());
+        std::fs::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        std::fs::write(pkg.join("index.js"), source).unwrap();
+        std::fs::write(pkg.join(dependency), "{}").unwrap();
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        let entries = ["ui/index.js".to_owned()];
+        let files = reachable_package_files(&registry, &entries).unwrap();
+        assert!(files[&pkg].contains(Path::new(dependency)));
+        let js = bundle_esm(&registry, &entries).unwrap().code;
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &js, SourceType::mjs()).parse();
+        assert_eq!(parsed.module_record.dynamic_imports.len(), 1);
+        assert!(js.contains(retained), "{js}");
+    }
+
+    #[test]
+    fn invalid_script_is_traceable_but_fails_bundling_with_its_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = canonical_or(tmp.path());
+        std::fs::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        std::fs::write(pkg.join("broken.js"), "const x = ;").unwrap();
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        let entries = ["ui/broken.js".to_owned()];
+        let files = reachable_package_files(&registry, &entries).unwrap();
+        assert!(files[&pkg].contains(Path::new("broken.js")));
+        let err = bundle_esm(&registry, &entries).unwrap_err();
+        assert!(err.contains("failed to parse") && err.contains("broken.js"), "{err}");
     }
 
     #[test]
