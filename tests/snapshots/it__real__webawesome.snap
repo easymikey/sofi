@@ -536,7 +536,10 @@ pub trait Slottable: core::fmt::Display {
     {
         self.clear_slot();
         let mut html = self.to_string();
-        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        let mut attribute = String::from(" slot=\"");
+        let _ = write_escaped(&mut attribute, slot);
+        let _ = core::fmt::Write::write_char(&mut attribute, '"');
+        html.insert_str(Self::OPEN, &attribute);
         html
     }
 }
@@ -1222,7 +1225,7 @@ impl WaIconStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -1234,7 +1237,7 @@ impl WaIconStyle {
     ///
     /// Default: `0`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_delay(self, value: impl ::core::fmt::Display) -> Self {
@@ -1246,7 +1249,7 @@ impl WaIconStyle {
     ///
     /// Default: `normal`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_direction(self, value: impl ::core::fmt::Display) -> Self {
@@ -1258,7 +1261,7 @@ impl WaIconStyle {
     ///
     /// Default: `1s`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -1270,7 +1273,7 @@ impl WaIconStyle {
     ///
     /// Default: `infinite`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_iteration_count(self, value: impl ::core::fmt::Display) -> Self {
@@ -1280,7 +1283,7 @@ impl WaIconStyle {
     ///
     /// Describes how the animation will progress over one cycle of its duration.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_timing(self, value: impl ::core::fmt::Display) -> Self {
@@ -1290,7 +1293,7 @@ impl WaIconStyle {
     ///
     /// Set lowest opacity value an icon with `beat-fade` animation will fade to and from.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn beat_fade_opacity(self, value: impl ::core::fmt::Display) -> Self {
@@ -1300,7 +1303,7 @@ impl WaIconStyle {
     ///
     /// Set max value that an icon with `beat-fade` animation will scale.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn beat_fade_scale(self, value: impl ::core::fmt::Display) -> Self {
@@ -1310,7 +1313,7 @@ impl WaIconStyle {
     ///
     /// Set the scale multiplier for an icon with `beat` animation. This multiplies the animation's 1.25× base pulse, so the default `1.25` peaks at ~1.56× and `2` roughly doubles the pulse.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn beat_scale(self, value: impl ::core::fmt::Display) -> Self {
@@ -1320,7 +1323,7 @@ impl WaIconStyle {
     ///
     /// Set the max height an icon with `bounce` animation will jump to when bouncing.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -1330,7 +1333,7 @@ impl WaIconStyle {
     ///
     /// Set the icon’s horizontal distortion (“squish”) at the top of the jump.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_jump_scale_x(self, value: impl ::core::fmt::Display) -> Self {
@@ -1340,7 +1343,7 @@ impl WaIconStyle {
     ///
     /// Set the icon’s vertical distortion (“squish”) at the top of the jump.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_jump_scale_y(self, value: impl ::core::fmt::Display) -> Self {
@@ -1350,7 +1353,7 @@ impl WaIconStyle {
     ///
     /// Set the icon’s horizontal distortion (“squish”) when landing after the jump.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_land_scale_x(self, value: impl ::core::fmt::Display) -> Self {
@@ -1360,7 +1363,7 @@ impl WaIconStyle {
     ///
     /// Set the icon’s vertical distortion (“squish”) when landing after the jump.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_land_scale_y(self, value: impl ::core::fmt::Display) -> Self {
@@ -1370,7 +1373,7 @@ impl WaIconStyle {
     ///
     /// Set the amount of rebound an icon with `bounce` animation has when landing after the jump.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_rebound(self, value: impl ::core::fmt::Display) -> Self {
@@ -1380,7 +1383,7 @@ impl WaIconStyle {
     ///
     /// Set the icon’s horizontal distortion (“squish”) when starting to bounce.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_start_scale_x(self, value: impl ::core::fmt::Display) -> Self {
@@ -1390,7 +1393,7 @@ impl WaIconStyle {
     ///
     /// Set the icon’s vertical distortion (“squish”) when starting to bounce.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_start_scale_y(self, value: impl ::core::fmt::Display) -> Self {
@@ -1400,7 +1403,7 @@ impl WaIconStyle {
     ///
     /// Set lowest opacity value an icon with `fade` animation will fade to and from.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn fade_opacity(self, value: impl ::core::fmt::Display) -> Self {
@@ -1410,7 +1413,7 @@ impl WaIconStyle {
     ///
     /// Set rotation angle of flip for an icon with `flip` or `flip-360` animation. A positive angle denotes a clockwise rotation, a negative angle a counter-clockwise one.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn flip_angle(self, value: impl ::core::fmt::Display) -> Self {
@@ -1420,7 +1423,7 @@ impl WaIconStyle {
     ///
     /// Set x-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn flip_x(self, value: impl ::core::fmt::Display) -> Self {
@@ -1430,7 +1433,7 @@ impl WaIconStyle {
     ///
     /// Set y-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn flip_y(self, value: impl ::core::fmt::Display) -> Self {
@@ -1440,7 +1443,7 @@ impl WaIconStyle {
     ///
     /// Set z-coordinate of the vector denoting the axis of rotation (between 0 and 1) for an icon with `flip` or `flip-360` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn flip_z(self, value: impl ::core::fmt::Display) -> Self {
@@ -1450,7 +1453,7 @@ impl WaIconStyle {
     ///
     /// Set the scale of the wind-up before an icon with `flip` or `flip-360` animation rotates.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn flip_anticipation_scale(self, value: impl ::core::fmt::Display) -> Self {
@@ -1460,7 +1463,7 @@ impl WaIconStyle {
     ///
     /// Set how far past the final angle an icon with `flip` or `flip-360` animation rotates before settling.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn flip_overshoot(self, value: impl ::core::fmt::Display) -> Self {
@@ -1470,7 +1473,7 @@ impl WaIconStyle {
     ///
     /// Set the downward squash distance before an icon with `bounce` animation jumps.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn bounce_anticipation(self, value: impl ::core::fmt::Display) -> Self {
@@ -1480,7 +1483,7 @@ impl WaIconStyle {
     ///
     /// Set the horizontal travel of an icon with `buzz` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn buzz_distance(self, value: impl ::core::fmt::Display) -> Self {
@@ -1490,7 +1493,7 @@ impl WaIconStyle {
     ///
     /// Set the peak rotation of an icon with `wag` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn wag_angle(self, value: impl ::core::fmt::Display) -> Self {
@@ -1500,7 +1503,7 @@ impl WaIconStyle {
     ///
     /// Set the peak rotation of an icon with `swing` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn swing_angle(self, value: impl ::core::fmt::Display) -> Self {
@@ -1510,7 +1513,7 @@ impl WaIconStyle {
     ///
     /// Set the horizontal stretch of an icon with `jello` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn jello_scale_x(self, value: impl ::core::fmt::Display) -> Self {
@@ -1520,7 +1523,7 @@ impl WaIconStyle {
     ///
     /// Set the vertical stretch of an icon with `jello` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn jello_scale_y(self, value: impl ::core::fmt::Display) -> Self {
@@ -1530,7 +1533,7 @@ impl WaIconStyle {
     ///
     /// Set the rise height of an icon with `float` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn float_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -1540,7 +1543,7 @@ impl WaIconStyle {
     ///
     /// Set the horizontal drift of an icon with `float` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn float_drift(self, value: impl ::core::fmt::Display) -> Self {
@@ -1550,7 +1553,7 @@ impl WaIconStyle {
     ///
     /// Set the rotation of an icon with `float` animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn float_tilt(self, value: impl ::core::fmt::Display) -> Self {
@@ -1560,7 +1563,7 @@ impl WaIconStyle {
     ///
     /// Set the horizontal squash of an icon with `float` animation at rest.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn float_squash_x(self, value: impl ::core::fmt::Display) -> Self {
@@ -1570,7 +1573,7 @@ impl WaIconStyle {
     ///
     /// Set the vertical squash of an icon with `float` animation at rest.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn float_squash_y(self, value: impl ::core::fmt::Display) -> Self {
@@ -1580,7 +1583,7 @@ impl WaIconStyle {
     ///
     /// Set the horizontal stretch of an icon with `float` animation at its peak.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn float_stretch_x(self, value: impl ::core::fmt::Display) -> Self {
@@ -1590,7 +1593,7 @@ impl WaIconStyle {
     ///
     /// Set the vertical stretch of an icon with `float` animation at its peak.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn float_stretch_y(self, value: impl ::core::fmt::Display) -> Self {
@@ -1602,7 +1605,7 @@ impl WaIconStyle {
     ///
     /// Default: `currentColor`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn primary_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -1614,7 +1617,7 @@ impl WaIconStyle {
     ///
     /// Default: `1`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn primary_opacity(self, value: impl ::core::fmt::Display) -> Self {
@@ -1626,7 +1629,7 @@ impl WaIconStyle {
     ///
     /// Default: `currentColor`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn secondary_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -1638,7 +1641,7 @@ impl WaIconStyle {
     ///
     /// Default: `0.4`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn secondary_opacity(self, value: impl ::core::fmt::Display) -> Self {
@@ -1859,7 +1862,7 @@ impl WaAccordionItemStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -1871,7 +1874,7 @@ impl WaAccordionItemStyle {
     ///
     /// Default: `var(--wa-space-m)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -1883,7 +1886,7 @@ impl WaAccordionItemStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -1895,7 +1898,7 @@ impl WaAccordionItemStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -1907,7 +1910,7 @@ impl WaAccordionItemStyle {
     ///
     /// Default: `var(--wa-transition-easing)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn easing(self, value: impl ::core::fmt::Display) -> Self {
@@ -2035,7 +2038,7 @@ impl WaSpinnerStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -2045,7 +2048,7 @@ impl WaSpinnerStyle {
     ///
     /// The width of the track.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -2055,7 +2058,7 @@ impl WaSpinnerStyle {
     ///
     /// The color of the track.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -2065,7 +2068,7 @@ impl WaSpinnerStyle {
     ///
     /// The color of the spinner's indicator.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indicator_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -2075,7 +2078,7 @@ impl WaSpinnerStyle {
     ///
     /// The time it takes for the spinner to complete one animation cycle.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn speed(self, value: impl ::core::fmt::Display) -> Self {
@@ -2444,7 +2447,7 @@ impl WaStepStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -2454,7 +2457,7 @@ impl WaStepStyle {
     ///
     /// The color of the marker's pulse effect when using `attention="pulse"`. Defaults to the step's accent color.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn pulse_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -2801,7 +2804,7 @@ impl WaCheckboxStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -2811,7 +2814,7 @@ impl WaCheckboxStyle {
     ///
     /// The color of the checked and indeterminate icons.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn checked_icon_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -2821,7 +2824,7 @@ impl WaCheckboxStyle {
     ///
     /// The size of the checked and indeterminate icons relative to the checkbox.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn checked_icon_scale(self, value: impl ::core::fmt::Display) -> Self {
@@ -3104,7 +3107,7 @@ impl WaTreeItemStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -3116,7 +3119,7 @@ impl WaTreeItemStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -3128,7 +3131,7 @@ impl WaTreeItemStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -3251,7 +3254,7 @@ impl WaCarouselItemStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -3261,7 +3264,7 @@ impl WaCarouselItemStyle {
     ///
     /// The slide's aspect ratio. Inherited from the carousel by default.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn aspect_ratio(self, value: impl ::core::fmt::Display) -> Self {
@@ -3765,7 +3768,7 @@ impl WaAnimatedImageStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -3775,7 +3778,7 @@ impl WaAnimatedImageStyle {
     ///
     /// The size of the icon box.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn control_box_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -3785,7 +3788,7 @@ impl WaAnimatedImageStyle {
     ///
     /// The size of the play/pause icons.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn icon_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -4278,7 +4281,7 @@ impl WaAvatarStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -4288,7 +4291,7 @@ impl WaAvatarStyle {
     ///
     /// The size of the avatar.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn size(self, value: impl ::core::fmt::Display) -> Self {
@@ -4642,7 +4645,7 @@ impl WaBadgeStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -4652,7 +4655,7 @@ impl WaBadgeStyle {
     ///
     /// The color of the badge's pulse effect when using `attention="pulse"`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn pulse_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -6600,7 +6603,7 @@ impl WaCardStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -6612,7 +6615,7 @@ impl WaCardStyle {
     ///
     /// Default: `var(--wa-space-l)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -6969,7 +6972,7 @@ impl WaCarouselStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -6981,7 +6984,7 @@ impl WaCarouselStyle {
     ///
     /// Default: `16/9`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn aspect_ratio(self, value: impl ::core::fmt::Display) -> Self {
@@ -6991,7 +6994,7 @@ impl WaCarouselStyle {
     ///
     /// The amount of padding to apply to the scroll area, allowing adjacent slides to become partially visible as a scroll hint.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn scroll_hint(self, value: impl ::core::fmt::Display) -> Self {
@@ -7003,7 +7006,7 @@ impl WaCarouselStyle {
     ///
     /// Default: `var(--wa-space-m)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn slide_gap(self, value: impl ::core::fmt::Display) -> Self {
@@ -7354,7 +7357,7 @@ impl WaCheckboxGroupStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -7366,7 +7369,7 @@ impl WaCheckboxGroupStyle {
     ///
     /// Default: `0.5em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn gap(self, value: impl ::core::fmt::Display) -> Self {
@@ -9042,7 +9045,7 @@ impl WaPopupStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -9054,7 +9057,7 @@ impl WaPopupStyle {
     ///
     /// Default: `6px`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn arrow_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -9064,7 +9067,7 @@ impl WaPopupStyle {
     ///
     /// The width of any custom border applied to the popup. This is used to reposition the arrow to overlap to the inside edge of the popup border.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn popup_border_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -9076,7 +9079,7 @@ impl WaPopupStyle {
     ///
     /// Default: `black`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn arrow_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -9086,7 +9089,7 @@ impl WaPopupStyle {
     ///
     /// A read-only custom property that determines the amount of width the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn auto_size_available_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -9096,7 +9099,7 @@ impl WaPopupStyle {
     ///
     /// A read-only custom property that determines the amount of height the popup can be before overflowing. Useful for positioning child elements that need to overflow. This property is only available when using `auto-size`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn auto_size_available_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -9108,7 +9111,7 @@ impl WaPopupStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -9120,7 +9123,7 @@ impl WaPopupStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -9716,7 +9719,7 @@ impl WaColorPickerStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -9726,7 +9729,7 @@ impl WaColorPickerStyle {
     ///
     /// The width of the color grid.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn grid_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -9736,7 +9739,7 @@ impl WaColorPickerStyle {
     ///
     /// The height of the color grid.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn grid_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -9746,7 +9749,7 @@ impl WaColorPickerStyle {
     ///
     /// The size of the color grid's handle.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn grid_handle_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -9756,7 +9759,7 @@ impl WaColorPickerStyle {
     ///
     /// The height of the hue and alpha sliders.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn slider_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -9766,7 +9769,7 @@ impl WaColorPickerStyle {
     ///
     /// The diameter of the slider's handle.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn slider_handle_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -9998,7 +10001,7 @@ impl WaComparisonStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -10008,7 +10011,7 @@ impl WaComparisonStyle {
     ///
     /// The width of the dividing line.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn divider_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -10018,7 +10021,7 @@ impl WaComparisonStyle {
     ///
     /// The size of the compare handle.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn handle_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -10337,7 +10340,7 @@ impl WaTooltipStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -10347,7 +10350,7 @@ impl WaTooltipStyle {
     ///
     /// The maximum width of the tooltip before its content will wrap.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn max_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -11101,7 +11104,7 @@ impl WaDetailsStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -11111,7 +11114,7 @@ impl WaDetailsStyle {
     ///
     /// The amount of space around and between the details' content. Expects a single value.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -11123,7 +11126,7 @@ impl WaDetailsStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -11135,7 +11138,7 @@ impl WaDetailsStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -11435,7 +11438,7 @@ impl WaDialogStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -11445,7 +11448,7 @@ impl WaDialogStyle {
     ///
     /// The amount of space around and between the dialog's content.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -11455,7 +11458,7 @@ impl WaDialogStyle {
     ///
     /// The preferred width of the dialog. Note that the dialog will shrink to accommodate smaller screens.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn width(self, value: impl ::core::fmt::Display) -> Self {
@@ -11467,7 +11470,7 @@ impl WaDialogStyle {
     ///
     /// Default: `none`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn backdrop_filter(self, value: impl ::core::fmt::Display) -> Self {
@@ -11479,7 +11482,7 @@ impl WaDialogStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -11491,7 +11494,7 @@ impl WaDialogStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -11743,7 +11746,7 @@ impl WaDividerStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -11753,7 +11756,7 @@ impl WaDividerStyle {
     ///
     /// The color of the divider.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn color(self, value: impl ::core::fmt::Display) -> Self {
@@ -11763,7 +11766,7 @@ impl WaDividerStyle {
     ///
     /// The width of the divider.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn width(self, value: impl ::core::fmt::Display) -> Self {
@@ -11773,7 +11776,7 @@ impl WaDividerStyle {
     ///
     /// The spacing of the divider.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -11783,7 +11786,7 @@ impl WaDividerStyle {
     ///
     /// The amount of space between the label and the divider's lines.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn label_spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -11793,7 +11796,7 @@ impl WaDividerStyle {
     ///
     /// The length of the line between the divider's edge and a label placed at the `start` or `end`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn label_offset(self, value: impl ::core::fmt::Display) -> Self {
@@ -12148,7 +12151,7 @@ impl WaDrawerStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -12158,7 +12161,7 @@ impl WaDrawerStyle {
     ///
     /// The amount of space around and between the drawer's content.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -12168,7 +12171,7 @@ impl WaDrawerStyle {
     ///
     /// The preferred size of the drawer. This will be applied to the drawer's width or height depending on its `placement`. Note that the drawer will shrink to accommodate smaller screens.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn size(self, value: impl ::core::fmt::Display) -> Self {
@@ -12180,7 +12183,7 @@ impl WaDrawerStyle {
     ///
     /// Default: `none`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn backdrop_filter(self, value: impl ::core::fmt::Display) -> Self {
@@ -12192,7 +12195,7 @@ impl WaDrawerStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -12204,7 +12207,7 @@ impl WaDrawerStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -12958,7 +12961,7 @@ impl WaDropdownStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -12968,7 +12971,7 @@ impl WaDropdownStyle {
     ///
     /// The duration of the show animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -12978,7 +12981,7 @@ impl WaDropdownStyle {
     ///
     /// The duration of the hide animation.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -16587,7 +16590,7 @@ impl WaSelectStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -16599,7 +16602,7 @@ impl WaSelectStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -16611,7 +16614,7 @@ impl WaSelectStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -16623,7 +16626,7 @@ impl WaSelectStyle {
     ///
     /// Default: `10ch`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn tag_max_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -16843,7 +16846,7 @@ impl WaOptionStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -16853,7 +16856,7 @@ impl WaOptionStyle {
     ///
     /// The text color of the current (highlighted) option, paired with `--wa-form-control-activated-color`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn current_text_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -17426,7 +17429,7 @@ impl WaOtpInputStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -17438,7 +17441,7 @@ impl WaOtpInputStyle {
     ///
     /// Default: `2.5em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn segment_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -17450,7 +17453,7 @@ impl WaOtpInputStyle {
     ///
     /// Default: `var(--wa-space-xs)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn segment_gap(self, value: impl ::core::fmt::Display) -> Self {
@@ -17462,7 +17465,7 @@ impl WaOtpInputStyle {
     ///
     /// Default: `var(--wa-form-control-border-radius)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn segment_border_radius(self, value: impl ::core::fmt::Display) -> Self {
@@ -17474,7 +17477,7 @@ impl WaOtpInputStyle {
     ///
     /// Default: `'•'`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn mask_char(self, value: impl ::core::fmt::Display) -> Self {
@@ -18176,7 +18179,7 @@ impl WaPageStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -18188,7 +18191,7 @@ impl WaPageStyle {
     ///
     /// Default: `auto`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn menu_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -18200,7 +18203,7 @@ impl WaPageStyle {
     ///
     /// Default: `1fr`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn main_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -18212,7 +18215,7 @@ impl WaPageStyle {
     ///
     /// Default: `auto`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn aside_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -18224,7 +18227,7 @@ impl WaPageStyle {
     ///
     /// Default: `0px`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn banner_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -18236,7 +18239,7 @@ impl WaPageStyle {
     ///
     /// Default: `0px`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn header_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -18248,7 +18251,7 @@ impl WaPageStyle {
     ///
     /// Default: `0px`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn subheader_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -18956,7 +18959,7 @@ impl WaPopoverStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -18968,7 +18971,7 @@ impl WaPopoverStyle {
     ///
     /// Default: `0.375rem`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn arrow_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -18980,7 +18983,7 @@ impl WaPopoverStyle {
     ///
     /// Default: `25rem`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn max_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -18992,7 +18995,7 @@ impl WaPopoverStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -19004,7 +19007,7 @@ impl WaPopoverStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -19161,7 +19164,7 @@ impl WaProgressBarStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -19173,7 +19176,7 @@ impl WaProgressBarStyle {
     ///
     /// Default: `1rem`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -19185,7 +19188,7 @@ impl WaProgressBarStyle {
     ///
     /// Default: `var(--wa-color-neutral-fill-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -19197,7 +19200,7 @@ impl WaProgressBarStyle {
     ///
     /// Default: `var(--wa-color-brand-fill-loud)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indicator_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -19350,7 +19353,7 @@ impl WaProgressRingStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -19360,7 +19363,7 @@ impl WaProgressRingStyle {
     ///
     /// The diameter of the progress ring (cannot be a percentage).
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn size(self, value: impl ::core::fmt::Display) -> Self {
@@ -19370,7 +19373,7 @@ impl WaProgressRingStyle {
     ///
     /// The width of the track.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -19380,7 +19383,7 @@ impl WaProgressRingStyle {
     ///
     /// The color of the track.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -19390,7 +19393,7 @@ impl WaProgressRingStyle {
     ///
     /// The width of the indicator. Defaults to the track width.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indicator_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -19400,7 +19403,7 @@ impl WaProgressRingStyle {
     ///
     /// The color of the indicator.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indicator_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -19410,7 +19413,7 @@ impl WaProgressRingStyle {
     ///
     /// The duration of the indicator's transition when the value changes.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indicator_transition_duration(
@@ -19948,7 +19951,7 @@ impl WaRadioStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -19958,7 +19961,7 @@ impl WaRadioStyle {
     ///
     /// The color of the checked icon.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn checked_icon_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -19968,7 +19971,7 @@ impl WaRadioStyle {
     ///
     /// The size of the checked icon relative to the radio.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn checked_icon_scale(self, value: impl ::core::fmt::Display) -> Self {
@@ -20628,7 +20631,7 @@ impl WaRandomContentStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -20638,7 +20641,7 @@ impl WaRandomContentStyle {
     ///
     /// Duration of the entrance animation. Default is `300ms`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -20648,7 +20651,7 @@ impl WaRandomContentStyle {
     ///
     /// Easing function for the entrance animation. Default is `ease`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_easing(self, value: impl ::core::fmt::Display) -> Self {
@@ -20658,7 +20661,7 @@ impl WaRandomContentStyle {
     ///
     /// Translation distance for directional animations (`fade-up`, `fade-down`, `fade-left`, `fade-right`). Default is `0.5em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn animation_translate(self, value: impl ::core::fmt::Display) -> Self {
@@ -20991,7 +20994,7 @@ impl WaRatingStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -21001,7 +21004,7 @@ impl WaRatingStyle {
     ///
     /// The inactive color for symbols.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn symbol_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -21011,7 +21014,7 @@ impl WaRatingStyle {
     ///
     /// The active color for symbols.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn symbol_color_active(self, value: impl ::core::fmt::Display) -> Self {
@@ -21021,7 +21024,7 @@ impl WaRatingStyle {
     ///
     /// The spacing to use around symbols.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn symbol_spacing(self, value: impl ::core::fmt::Display) -> Self {
@@ -21515,7 +21518,7 @@ impl WaScrollerStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -21527,7 +21530,7 @@ impl WaScrollerStyle {
     ///
     /// Default: `var(--wa-color-surface-default)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn shadow_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -21539,7 +21542,7 @@ impl WaScrollerStyle {
     ///
     /// Default: `2rem`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn shadow_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -21716,7 +21719,7 @@ impl WaSkeletonStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -21726,7 +21729,7 @@ impl WaSkeletonStyle {
     ///
     /// The color of the skeleton.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn color(self, value: impl ::core::fmt::Display) -> Self {
@@ -21736,7 +21739,7 @@ impl WaSkeletonStyle {
     ///
     /// The sheen color when the skeleton is in its loading state.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn sheen_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -22330,7 +22333,7 @@ impl WaSliderStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -22342,7 +22345,7 @@ impl WaSliderStyle {
     ///
     /// Default: `0.75em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -22354,7 +22357,7 @@ impl WaSliderStyle {
     ///
     /// Default: `0.1875em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn marker_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -22366,7 +22369,7 @@ impl WaSliderStyle {
     ///
     /// Default: `0.1875em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn marker_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -22378,7 +22381,7 @@ impl WaSliderStyle {
     ///
     /// Default: `1.25em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn thumb_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -22390,7 +22393,7 @@ impl WaSliderStyle {
     ///
     /// Default: `1.25em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn thumb_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -22763,7 +22766,7 @@ impl WaSplitPanelStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -22775,7 +22778,7 @@ impl WaSplitPanelStyle {
     ///
     /// Default: `4px`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn divider_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -22787,7 +22790,7 @@ impl WaSplitPanelStyle {
     ///
     /// Default: `12px`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn divider_hit_area(self, value: impl ::core::fmt::Display) -> Self {
@@ -22799,7 +22802,7 @@ impl WaSplitPanelStyle {
     ///
     /// Default: `0`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn min(self, value: impl ::core::fmt::Display) -> Self {
@@ -22811,7 +22814,7 @@ impl WaSplitPanelStyle {
     ///
     /// Default: `100%`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn max(self, value: impl ::core::fmt::Display) -> Self {
@@ -23074,7 +23077,7 @@ impl WaStepperStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -23086,7 +23089,7 @@ impl WaStepperStyle {
     ///
     /// Default: `var(--wa-space-l)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn gap(self, value: impl ::core::fmt::Display) -> Self {
@@ -23098,7 +23101,7 @@ impl WaStepperStyle {
     ///
     /// Default: `2em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn marker_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -23110,7 +23113,7 @@ impl WaStepperStyle {
     ///
     /// Default: `var(--wa-color-neutral-fill-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn connector_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -23120,7 +23123,7 @@ impl WaStepperStyle {
     ///
     /// The color of the connector line after a completed step. Unset by default, so the line takes the completed marker's fill and follows its `variant`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn connector_color_active(self, value: impl ::core::fmt::Display) -> Self {
@@ -23132,7 +23135,7 @@ impl WaStepperStyle {
     ///
     /// Default: `var(--wa-border-width-m)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn connector_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -23144,7 +23147,7 @@ impl WaStepperStyle {
     ///
     /// Default: `0.35em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn connector_gap(self, value: impl ::core::fmt::Display) -> Self {
@@ -23490,7 +23493,7 @@ impl WaSwitchStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -23500,7 +23503,7 @@ impl WaSwitchStyle {
     ///
     /// The width of the switch.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn width(self, value: impl ::core::fmt::Display) -> Self {
@@ -23510,7 +23513,7 @@ impl WaSwitchStyle {
     ///
     /// The height of the switch.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn height(self, value: impl ::core::fmt::Display) -> Self {
@@ -23520,7 +23523,7 @@ impl WaSwitchStyle {
     ///
     /// The size of the thumb.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn thumb_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -23674,7 +23677,7 @@ impl WaTabPanelStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -23684,7 +23687,7 @@ impl WaTabPanelStyle {
     ///
     /// The tab panel's padding.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn padding(self, value: impl ::core::fmt::Display) -> Self {
@@ -24108,7 +24111,7 @@ impl WaTabGroupStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -24118,7 +24121,7 @@ impl WaTabGroupStyle {
     ///
     /// The color of the active tab indicator.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indicator_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -24128,7 +24131,7 @@ impl WaTabGroupStyle {
     ///
     /// The color of the indicator's track (the line that separates tabs from panels).
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -24138,7 +24141,7 @@ impl WaTabGroupStyle {
     ///
     /// The width of the indicator's track (the line that separates tabs from panels).
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn track_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -26283,7 +26286,7 @@ impl WaTimeInputStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -26295,7 +26298,7 @@ impl WaTimeInputStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -26307,7 +26310,7 @@ impl WaTimeInputStyle {
     ///
     /// Default: `var(--wa-transition-fast)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -26319,7 +26322,7 @@ impl WaTimeInputStyle {
     ///
     /// Default: `2.25em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn column_item_height(self, value: impl ::core::fmt::Display) -> Self {
@@ -26331,7 +26334,7 @@ impl WaTimeInputStyle {
     ///
     /// Default: `3em`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn column_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -26670,7 +26673,7 @@ impl WaToastItemStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -26680,7 +26683,7 @@ impl WaToastItemStyle {
     ///
     /// The width of the accent line. Defaults to 4px.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn accent_width(self, value: impl ::core::fmt::Display) -> Self {
@@ -26690,7 +26693,7 @@ impl WaToastItemStyle {
     ///
     /// The internal spacing of the toast item. Scales with the `size` attribute.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn padding(self, value: impl ::core::fmt::Display) -> Self {
@@ -26702,7 +26705,7 @@ impl WaToastItemStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn show_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -26714,7 +26717,7 @@ impl WaToastItemStyle {
     ///
     /// Default: `var(--wa-transition-normal)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn hide_duration(self, value: impl ::core::fmt::Display) -> Self {
@@ -26907,7 +26910,7 @@ impl WaToastStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -26919,7 +26922,7 @@ impl WaToastStyle {
     ///
     /// Default: `var(--wa-space-s)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn gap(self, value: impl ::core::fmt::Display) -> Self {
@@ -26931,7 +26934,7 @@ impl WaToastStyle {
     ///
     /// Default: `28rem`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn width(self, value: impl ::core::fmt::Display) -> Self {
@@ -27219,7 +27222,7 @@ impl WaTreeStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -27231,7 +27234,7 @@ impl WaTreeStyle {
     ///
     /// Default: `var(--wa-space-m)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indent_size(self, value: impl ::core::fmt::Display) -> Self {
@@ -27243,7 +27246,7 @@ impl WaTreeStyle {
     ///
     /// Default: `var(--wa-color-surface-border)`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indent_guide_color(self, value: impl ::core::fmt::Display) -> Self {
@@ -27255,7 +27258,7 @@ impl WaTreeStyle {
     ///
     /// Default: `0`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indent_guide_offset(self, value: impl ::core::fmt::Display) -> Self {
@@ -27267,7 +27270,7 @@ impl WaTreeStyle {
     ///
     /// Default: `solid`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indent_guide_style(self, value: impl ::core::fmt::Display) -> Self {
@@ -27279,7 +27282,7 @@ impl WaTreeStyle {
     ///
     /// Default: `0`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn indent_guide_width(self, value: impl ::core::fmt::Display) -> Self {

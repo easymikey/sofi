@@ -31,7 +31,7 @@ pub(super) fn style_builder(
                 item.syntax.as_ref().map(|syntax| format!("Syntax: `{}`.", code_text(syntax))),
                 item.default.as_ref().map(|default| format!("Default: `{}`.", code_text(default))),
                 Some(
-                    "A value holding `;`, `{`, `}` or a line break is dropped, so it\n\
+                    "A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it\n\
                      cannot add declarations of its own."
                         .to_owned(),
                 ),
@@ -77,7 +77,7 @@ pub(super) fn style_builder(
             #[must_use]
             fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
                 let value = value.to_string();
-                if !value.contains([';', '{', '}', '\n', '\r']) {
+                if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
                     self.0.retain(|(existing, _)| *existing != name);
                     self.0.push((name, value));
                 }

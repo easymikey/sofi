@@ -62,6 +62,12 @@ mod tests {
     }
 
     #[test]
+    fn style_drops_a_value_escaping_the_declaration_separator() {
+        let style = css::XCssStyle::new().border_radius("red\\").sl_input_height_small("8px");
+        assert_eq!(style.to_string(), "--sl-input-height-small: 8px;");
+    }
+
+    #[test]
     fn state_selector() {
         assert_eq!(XCssState::Loading.selector("x-css"), "x-css:state(loading)");
     }

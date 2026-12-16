@@ -225,6 +225,18 @@ pub(super) struct Members<'m> {
 /// A manifest declaration with the path of the module declaring it.
 type ModuleDeclaration<'m> = (&'m str, &'m cem::Declaration);
 
+// Style builders write these names verbatim, without CSS escaping.
+fn is_custom_property_name(name: &str) -> bool {
+    name.strip_prefix("--")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(css_ident_char))
+}
+
+fn css_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric()
+        || matches!(ch, '-' | '_')
+        || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control())
+}
+
 /// The slots, parts, CSS properties and states along `lineage`, the first of
 /// each name.
 fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
@@ -245,7 +257,7 @@ fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
             lineage
                 .iter()
                 .flat_map(|(_, node)| &node.css_properties)
-                .filter(|item| !item.name.is_empty()),
+                .filter(|item| is_custom_property_name(&item.name)),
             |&item| item.name.as_str(),
         )
         .into_iter()

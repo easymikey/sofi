@@ -225,7 +225,10 @@ pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTyp
             {
                 self.clear_slot();
                 let mut html = self.to_string();
-                html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+                let mut attribute = String::from(" slot=\"");
+                let _ = write_escaped(&mut attribute, slot);
+                let _ = core::fmt::Write::write_char(&mut attribute, '"');
+                html.insert_str(Self::OPEN, &attribute);
                 html
             }
         }

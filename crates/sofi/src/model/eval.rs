@@ -2679,6 +2679,9 @@ fn match_tpl_str<'a>(
     tpl: &'a TSTemplateLiteralType<'a>,
     idx: usize,
 ) -> bool {
+    if !tick_state(m.state) {
+        return false;
+    }
     let Some(quasi) = tpl.quasis.get(idx).map(tpl_quasi_str) else {
         return input.is_empty();
     };
@@ -2704,11 +2707,14 @@ fn match_tpl_hole<'a>(
     if idx + 1 >= tpl.types.len() {
         return rest.strip_suffix(&next_quasi).is_some_and(|head| capture_hole(m, head, hole, idx));
     }
-    rest.match_indices(&next_quasi).any(|(pos, _)| {
-        let head = rest.get(..pos).unwrap_or_default();
-        let tail = rest.get(pos..).unwrap_or_default();
-        capture_hole(m, head, hole, idx) && match_tpl_str(m, tail, tpl, idx + 1)
-    })
+    rest.match_indices(&next_quasi)
+        .find_map(|(pos, _)| {
+            let head = rest.get(..pos).unwrap_or_default();
+            let tail = rest.get(pos..).unwrap_or_default();
+            let matched = capture_hole(m, head, hole, idx) && match_tpl_str(m, tail, tpl, idx + 1);
+            (matched || m.state.steps >= MAX_EVAL_STEPS).then_some(matched)
+        })
+        .unwrap_or(false)
 }
 
 fn capture_hole<'a>(
@@ -2717,6 +2723,9 @@ fn capture_hole<'a>(
     hole: &'a TSType<'a>,
     idx: usize,
 ) -> bool {
+    if !tick_state(m.state) {
+        return false;
+    }
     let TSType::TSInferType(infer) = unparen(hole) else {
         let hole_ty = eval_ts_type(m.scope, hole, m.state);
         return eval_assignable(
@@ -4137,6 +4146,20 @@ fn argument_precedence(text: &str) -> Precedence {
 mod tests {
     use crate::model::{ValueKind, typescript::parse_type};
 
+    #[test]
+    fn template_backtracking_stops_at_the_evaluation_budget() {
+        let allocator = super::Allocator::default();
+        let expr = "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' extends \
+            `${infer A}a${infer B}a${infer C}a${infer D}a${infer E}a${infer F}c` ? 'yes' : 'no'";
+        let (ast, source) = super::parse_type_in_arena(&allocator, expr).unwrap();
+        let (ctx, env, mut state) = super::make_root_eval(None, source, None);
+        let scope = super::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
+        let result = super::eval_ts_type(scope, ast, &mut state);
+        assert!(matches!(result, super::EvalType::Cutoff));
+        // At most one rejected match tick and one rejected branch tick.
+        assert!(state.steps <= super::MAX_EVAL_STEPS + 2);
+    }
+
     #[rstest::rstest]
     #[case::negative("-1")]
     #[case::fractional("0.5")]
@@ -4153,6 +4176,7 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::template_mismatch("'ab' extends `${infer A}a${infer B}c` ? 'yes' : 'no'", "'no'")]
     #[case::template_backtracking(
         "'a-b-2' extends `${infer S}-${infer N extends number}` ? S | N : never",
         "'a-b' | 2"

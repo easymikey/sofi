@@ -11,6 +11,10 @@
 
 ### Fixes
 
+- **build:** Validate JSON modules before bundling and preserve `__proto__` as a data property
+- **codegen:** Ignore invalid CSS custom property names and drop style values ending in a backslash
+- **codegen:** Escape slot names when rendering slotted elements
+- **types:** Limit backtracking when matching TypeScript template literal types
 - **cli:** Show available source labels and locations in text diagnostics
 - **build:** Keep Maud components with spaced, commented or quoted name fragments during `--used` scans
 - **build:** Avoid exponential backtracking in scan patterns with repeated `**` segments

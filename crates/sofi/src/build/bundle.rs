@@ -647,9 +647,29 @@ struct ModuleRewrite {
     edits: Vec<(usize, usize, String)>,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("invalid JSON module {}: {source}", path.display())]
+struct JsonModuleError<'a> {
+    path: &'a Path,
+    source: serde_json::Error,
+}
+
+fn rewrite_json_module<'a>(path: &'a Path, source: &str) -> Result<String, JsonModuleError<'a>> {
+    let invalid = |err| JsonModuleError { path, source: err };
+    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let value = serde_json::from_str::<serde_json::Value>(text).map_err(invalid)?;
+    let canonical = serde_json::to_string(&value)
+        .map_err(invalid)?
+        .replace('\u{2028}', r"\u2028")
+        .replace('\u{2029}', r"\u2029");
+    // JSON.parse keeps __proto__ as an own data property, unlike an object literal.
+    let literal = serde_json::to_string(&canonical).map_err(invalid)?;
+    Ok(format!("__ex.default = JSON.parse({literal});"))
+}
+
 fn rewrite_module(module: &ParsedModule<'_>, graph: &ModuleGraph<'_>) -> Result<String, String> {
     if module.path.extension().and_then(|e| e.to_str()) == Some("json") {
-        return Ok(format!("__ex.default = {};", module.source));
+        return rewrite_json_module(&module.path, module.source).map_err(|err| err.to_string());
     }
     if let Some(err) = &module.analysis.parse_error {
         return Err(format!("failed to parse {}: {err}", module.path.display()));
@@ -1323,6 +1343,43 @@ mod tests {
         let parsed = Parser::new(&allocator, &js, SourceType::mjs()).parse();
         assert_eq!(parsed.module_record.dynamic_imports.len(), 1);
         assert!(js.contains(retained), "{js}");
+    }
+
+    fn bundle_json_module(pkg: &Path, source: &str) -> Result<BundledJs, String> {
+        std::fs::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        std::fs::write(
+            pkg.join("index.js"),
+            "import data from './data.json'; globalThis.data = data;",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("data.json"), source).unwrap();
+        let registry = PackageRegistry::new(&[], &[pkg.to_owned()]).unwrap();
+        bundle_esm(&registry, &["ui/index.js".to_owned()])
+    }
+
+    #[rstest::rstest]
+    #[case::expression(r#"(1, {"ok": true})"#)]
+    #[case::comment("{} // comment")]
+    #[case::empty("")]
+    fn invalid_json_module_reports_dependency_path(#[case] source: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = canonical_or(tmp.path());
+        let err = bundle_json_module(&pkg, source).unwrap_err();
+        assert!(err.contains("JSON"), "{err}");
+        assert!(err.contains(&pkg.join("data.json").display().to_string()), "{err}");
+    }
+
+    #[test]
+    fn json_module_preserves_data_through_minification() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = "\u{feff}{\"__proto__\": [true, null, 2], \"text\": \"a\u{2028}b\u{2029}c\"}";
+        let code = bundle_json_module(tmp.path(), source).unwrap().code;
+        assert!(!code.contains(['\u{feff}', '\u{2028}', '\u{2029}']), "{code}");
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &code, SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        assert!(code.contains("JSON.parse(") && code.contains("__proto__"), "{code}");
+        assert!(code.contains(r"\\u2028") && code.contains(r"\\u2029"), "{code}");
     }
 
     #[test]

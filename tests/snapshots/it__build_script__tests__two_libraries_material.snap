@@ -300,7 +300,10 @@ pub trait Slottable: core::fmt::Display {
     {
         self.clear_slot();
         let mut html = self.to_string();
-        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        let mut attribute = String::from(" slot=\"");
+        let _ = write_escaped(&mut attribute, slot);
+        let _ = core::fmt::Write::write_char(&mut attribute, '"');
+        html.insert_str(Self::OPEN, &attribute);
         html
     }
 }
@@ -470,7 +473,7 @@ impl XCssStyle {
     #[must_use]
     fn set(mut self, name: &'static str, value: impl ::core::fmt::Display) -> Self {
         let value = value.to_string();
-        if !value.contains([';', '{', '}', '\n', '\r']) {
+        if !value.contains([';', '{', '}', '\n', '\r']) && !value.ends_with('\\') {
             self.0.retain(|(existing, _)| *existing != name);
             self.0.push((name, value));
         }
@@ -480,7 +483,7 @@ impl XCssStyle {
     ///
     /// Corner radius.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn border_radius(self, value: impl ::core::fmt::Display) -> Self {
@@ -494,7 +497,7 @@ impl XCssStyle {
     ///
     /// Default: `1.875rem`.
     ///
-    /// A value holding `;`, `{`, `}` or a line break is dropped, so it
+    /// A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it
     /// cannot add declarations of its own.
     #[must_use]
     pub fn sl_input_height_small(self, value: impl ::core::fmt::Display) -> Self {
