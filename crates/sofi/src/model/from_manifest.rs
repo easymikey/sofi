@@ -657,7 +657,7 @@ fn custom_event_argument<'a>(member: &'a TSType<'a>) -> Option<&'a TSType<'a>> {
     let TSType::TSTypeReference(reference) = unparen(member) else {
         return None;
     };
-    match (&reference.type_name, type_arguments(reference).as_slice()) {
+    match (&reference.type_name, type_arguments(reference)) {
         (TSTypeName::IdentifierReference(id), [detail]) if id.name == "CustomEvent" => Some(detail),
         _ => None,
     }

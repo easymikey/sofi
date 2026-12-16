@@ -62,13 +62,12 @@ pub(super) fn host_reference<'a>(
     if scope.is_some_and(|scope| scope.declares(name)) {
         return None;
     }
-    let params = type_arguments(reference);
-    host_name_kind(name, &params, scope)
+    host_name_kind(name, type_arguments(reference), scope)
 }
 
 pub(super) fn host_name_kind<'a>(
     name: &str,
-    params: &[&'a TSType<'a>],
+    params: &'a [TSType<'a>],
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<HostKind> {
     match (name, params) {

@@ -10,12 +10,12 @@ use crate::{PackageId, PackageName};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, ModuleDeclaration,
-    ModuleExportName, Statement,
+    ExportDefaultDeclarationKind, Expression, ModuleDeclaration, ModuleExportName, Statement,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
+use oxc_ecmascript::BoundNames as _;
 use oxc_minifier::{Minifier, MinifierOptions};
 use oxc_parser::Parser;
 use oxc_resolver::{EnforceExtension, ResolveOptions, Resolver};
@@ -359,7 +359,7 @@ fn minify_esm(source: &str) -> Result<String, String> {
 struct ParsedModule {
     path: PathBuf,
     source: String,
-    commonjs: CommonJs,
+    analysis: ModuleAnalysis,
     deps: BTreeMap<String, usize>,
 }
 
@@ -440,28 +440,30 @@ fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, Stri
     tracer.modules.push(ParsedModule {
         path: canonical.clone(),
         source: source.clone(),
-        commonjs: CommonJs::default(),
+        analysis: ModuleAnalysis::default(),
         deps: BTreeMap::new(),
     });
-    let (deps, commonjs) = trace_module_dependencies(tracer, &canonical, &source)?;
+    let (deps, analysis) = trace_module_dependencies(tracer, &canonical, &source)?;
     if let Some(module) = tracer.modules.get_mut(id) {
         module.deps = deps;
-        module.commonjs = commonjs;
+        module.analysis = analysis;
     }
     Ok(id)
 }
 
 #[derive(Default)]
-struct CommonJs {
+struct ModuleAnalysis {
     wrapper: bool,
     requires: Vec<(Span, String)>,
+    imports: Vec<(Span, String)>,
 }
 
-fn analyze_commonjs<'a>(
+fn analyze_module<'a>(
     program: &'a oxc_ast::ast::Program<'a>,
     esm: bool,
     file: &Path,
-) -> CommonJs {
+    dynamic_count: usize,
+) -> ModuleAnalysis {
     let semantic = SemanticBuilder::new().with_build_nodes(true).build(program).semantic;
     let scoping = semantic.scoping();
     let globals = scoping.root_unresolved_references();
@@ -476,7 +478,19 @@ fn analyze_commonjs<'a>(
     let wrapper = file.extension().is_some_and(|ext| ext == "cjs")
         || (!esm
             && ["module", "exports", "require"].iter().any(|name| globals.contains_key(*name)));
-    CommonJs { wrapper, requires }
+    let imports = semantic
+        .nodes()
+        .iter()
+        .filter_map(|node| node.kind().as_import_expression())
+        .take(dynamic_count)
+        .filter_map(literal_import)
+        .collect();
+    ModuleAnalysis { wrapper, requires, imports }
+}
+
+fn literal_import(import: &oxc_ast::ast::ImportExpression<'_>) -> Option<(Span, String)> {
+    let Expression::StringLiteral(spec) = import.source.without_parentheses() else { return None };
+    Some((import.span, spec.value.to_string()))
 }
 
 fn static_require(parent: AstKind<'_>) -> Option<(Span, String)> {
@@ -492,9 +506,9 @@ fn trace_module_dependencies(
     tracer: &mut Tracer<'_>,
     file: &Path,
     source: &str,
-) -> Result<(BTreeMap<String, usize>, CommonJs), String> {
+) -> Result<(BTreeMap<String, usize>, ModuleAnalysis), String> {
     if file.extension().and_then(|e| e.to_str()) == Some("json") {
-        return Ok((BTreeMap::new(), CommonJs::default()));
+        return Ok((BTreeMap::new(), ModuleAnalysis::default()));
     }
     let allocator = Allocator::default();
     let ret = Parser::new(&allocator, source, SourceType::mjs()).parse();
@@ -504,16 +518,14 @@ fn trace_module_dependencies(
         .iter()
         .filter(|(_, reqs)| reqs.iter().any(|req| !req.is_type))
         .map(|(spec, _)| spec.as_str().to_owned());
-    let dynamic_specs = ret
-        .module_record
-        .dynamic_imports
-        .iter()
-        .filter_map(|dyn_import| extract_string_literal(source, dyn_import.module_request));
-    let commonjs =
-        analyze_commonjs(allocator.alloc(ret.program), ret.module_record.has_module_syntax, file);
+    let analysis = analyze_module(
+        allocator.alloc(ret.program),
+        ret.module_record.has_module_syntax,
+        file,
+        ret.module_record.dynamic_imports.len(),
+    );
     let specifiers: BTreeSet<String> = static_specs
-        .chain(dynamic_specs)
-        .chain(commonjs.requires.iter().map(|(_, spec)| spec.clone()))
+        .chain(analysis.imports.iter().chain(&analysis.requires).map(|(_, spec)| spec.clone()))
         .collect();
     let deps = specifiers
         .into_iter()
@@ -529,7 +541,7 @@ fn trace_module_dependencies(
             Ok((spec, visit_module_path(tracer, &target)?))
         })
         .collect::<Result<_, String>>()?;
-    Ok((deps, commonjs))
+    Ok((deps, analysis))
 }
 
 fn assemble_bundle(graph: &ModuleGraph) -> Result<String, String> {
@@ -592,14 +604,14 @@ fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, 
     for stmt in &ret.program.body {
         visit_top_statement(&mut ctx, stmt)?;
     }
-    for dyn_import in &ret.module_record.dynamic_imports {
-        visit_dynamic_import(&mut ctx, dyn_import.span, dyn_import.module_request);
+    for (span, spec) in &module.analysis.imports {
+        visit_dynamic_import(&mut ctx, *span, spec);
     }
-    for (span, spec) in &module.commonjs.requires {
+    for (span, spec) in &module.analysis.requires {
         rewrite_require(&mut ctx, graph, *span, spec)?;
     }
     let body = apply_edits(&module.source, ctx.rewrite);
-    if module.commonjs.wrapper {
+    if module.analysis.wrapper {
         // Install the getter before evaluation: a cyclic require sees the current module.exports.
         Ok(format!(
             "const __module = {{exports: {{}}}}; Object.defineProperty(__ex, 'default', {{enumerable:true,get:()=>__module.exports}}); (function(module,exports){{\n{body}\n}}).call(__module.exports,__module,__module.exports); __star(__ex,__module.exports ?? {{}});"
@@ -617,7 +629,7 @@ fn rewrite_require(
 ) -> Result<(), String> {
     let &id = ctx.deps.get(spec).ok_or_else(|| unresolved_spec_error(ctx.path, spec))?;
     let raw = graph.modules.get(id).is_some_and(|target| {
-        target.commonjs.wrapper || target.path.extension().is_some_and(|ext| ext == "json")
+        target.analysis.wrapper || target.path.extension().is_some_and(|ext| ext == "json")
     });
     let expr = if raw { format!("(0,__e({id}).default)") } else { format!("__e({id})") };
     let (start, end) = span_range(ctx.source, span);
@@ -643,11 +655,8 @@ fn fresh_tmp(ctx: &mut RewriteCtx<'_>, prefix: &str) -> String {
     format!("__{prefix}{id}")
 }
 
-fn visit_dynamic_import(ctx: &mut RewriteCtx<'_>, full_span: Span, module_request: Span) {
-    let Some(spec) = extract_string_literal(ctx.source, module_request) else {
-        return;
-    };
-    let Some(&dep_id) = ctx.deps.get(&spec) else {
+fn visit_dynamic_import(ctx: &mut RewriteCtx<'_>, full_span: Span, spec: &str) {
+    let Some(&dep_id) = ctx.deps.get(spec) else {
         return;
     };
     let (start, end) = span_range(ctx.source, full_span);
@@ -733,7 +742,7 @@ fn push_import_binding(
             hoisted.push(format!("const {local} = {mod_var};"));
         }
         ImportSpecifier(s) if !s.import_kind.is_type() => {
-            let key = js_string_literal(module_export_name(&s.imported));
+            let key = js_string_literal(s.imported.name().as_str());
             hoisted.push(format!("const {} = {mod_var}[{key}];", s.local.name.as_str()));
         }
         ImportSpecifier(_) => {}
@@ -746,11 +755,10 @@ fn rewrite_export_decl(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportDecl
     if inner_start > outer_start {
         ctx.rewrite.edits.push((outer_start, inner_start, String::new()));
     }
-    let mut names = Vec::new();
-    collect_declaration_names(&decl.declaration, &mut names);
-    for name in names {
-        ctx.rewrite.hoisted_exports.push(export_getter(&name, &name));
-    }
+    decl.declaration.bound_names(&mut |id| {
+        let name = id.name.as_str();
+        ctx.rewrite.hoisted_exports.push(export_getter(name, name));
+    });
 }
 
 fn rewrite_export_named(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportNamedDeclaration<'_>) {
@@ -760,9 +768,10 @@ fn rewrite_export_named(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportNam
         return;
     }
     ctx.rewrite.hoisted_exports.extend(
-        decl.specifiers.iter().filter(|spec| !spec.export_kind.is_type()).map(|spec| {
-            export_getter(module_export_name(&spec.exported), module_export_name(&spec.local))
-        }),
+        decl.specifiers
+            .iter()
+            .filter(|spec| !spec.export_kind.is_type())
+            .map(|spec| export_getter(spec.exported.name().as_str(), spec.local.name().as_str())),
     );
 }
 
@@ -802,8 +811,8 @@ fn rewrite_export_from(
 }
 
 fn reexport_prop(tmp: &str, spec: &oxc_ast::ast::ExportSpecifier<'_>) -> String {
-    let exported = js_string_literal(module_export_name(&spec.exported));
-    let local = js_string_literal(module_export_name(&spec.local));
+    let exported = js_string_literal(spec.exported.name().as_str());
+    let local = js_string_literal(spec.local.name().as_str());
     format!("{exported}: {{ enumerable: true, get: () => {tmp}[{local}] }}")
 }
 
@@ -882,7 +891,7 @@ fn export_all_replacement(
         return format!("__star(__ex, __e({dep_id}));");
     };
     let tmp = fresh_tmp(ctx, "ns");
-    let key = js_string_literal(module_export_name(name));
+    let key = js_string_literal(name.name().as_str());
     format!(
         "const {tmp} = __e({dep_id}); \
          Object.defineProperty(__ex, {key}, {{ enumerable: true, get: () => {tmp} }});"
@@ -892,54 +901,6 @@ fn export_all_replacement(
 fn export_getter(exported: &str, local: &str) -> String {
     let key = js_string_literal(exported);
     format!("Object.defineProperty(__ex, {key}, {{ enumerable: true, get: () => {local} }});")
-}
-
-fn collect_declaration_names(decl: &Declaration<'_>, out: &mut Vec<String>) {
-    match decl {
-        Declaration::VariableDeclaration(var_decl) => {
-            var_decl.declarations.iter().for_each(|d| collect_pattern_names(&d.id, out));
-        }
-        Declaration::FunctionDeclaration(func) => {
-            out.extend(func.id.as_ref().map(|id| id.name.as_str().to_owned()));
-        }
-        Declaration::ClassDeclaration(cls) => {
-            out.extend(cls.id.as_ref().map(|id| id.name.as_str().to_owned()));
-        }
-        Declaration::TSTypeAliasDeclaration(_)
-        | Declaration::TSInterfaceDeclaration(_)
-        | Declaration::TSEnumDeclaration(_)
-        | Declaration::TSExternalModuleDeclaration(_)
-        | Declaration::TSNamespaceDeclaration(_)
-        | Declaration::TSImportEqualsDeclaration(_)
-        | Declaration::TSGlobalDeclaration(_) => {}
-    }
-}
-
-fn collect_pattern_names(pattern: &BindingPattern<'_>, out: &mut Vec<String>) {
-    match pattern {
-        BindingPattern::BindingIdentifier(id) => out.push(id.name.as_str().to_owned()),
-        BindingPattern::ObjectPattern(obj) => collect_object_pattern_names(obj, out),
-        BindingPattern::ArrayPattern(arr) => collect_array_pattern_names(arr, out),
-        BindingPattern::AssignmentPattern(assign) => collect_pattern_names(&assign.left, out),
-    }
-}
-
-fn collect_object_pattern_names(obj: &oxc_ast::ast::ObjectPattern<'_>, out: &mut Vec<String>) {
-    for prop in &obj.properties {
-        collect_pattern_names(&prop.value, out);
-    }
-    if let Some(rest) = &obj.rest {
-        collect_pattern_names(&rest.argument, out);
-    }
-}
-
-fn collect_array_pattern_names(arr: &oxc_ast::ast::ArrayPattern<'_>, out: &mut Vec<String>) {
-    for elem in arr.elements.iter().flatten() {
-        collect_pattern_names(elem, out);
-    }
-    if let Some(rest) = &arr.rest {
-        collect_pattern_names(&rest.argument, out);
-    }
 }
 
 fn apply_edits(source: &str, mut rewrite: ModuleRewrite) -> String {
@@ -982,24 +943,8 @@ fn span_range(source: &str, span: Span) -> (usize, usize) {
     (start, end.max(start))
 }
 
-fn module_export_name<'a>(name: &'a ModuleExportName<'a>) -> &'a str {
-    match name {
-        ModuleExportName::IdentifierName(id) => id.name.as_str(),
-        ModuleExportName::IdentifierReference(id) => id.name.as_str(),
-        ModuleExportName::StringLiteral(s) => s.value.as_str(),
-    }
-}
-
 fn js_string_literal(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned())
-}
-
-fn extract_string_literal(source: &str, span: Span) -> Option<String> {
-    let (start, end) = span_range(source, span);
-    let raw = source.get(start..end)?.trim();
-    let quote = raw.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
-    let inner = raw.strip_prefix(quote)?.strip_suffix(quote)?;
-    (!inner.contains(['\\', '\n', '\r'])).then(|| inner.to_owned())
 }
 
 fn read_package_dir(root: &Path) -> Option<PackageDir> {
@@ -1205,6 +1150,31 @@ mod tests {
         assert_eq!(js.matches("process.env.NODE_ENV").count(), 3, "{js}");
         assert!(js.contains("production"), "{js}");
         assert!(js.contains("process.env[key()]"), "{js}");
+    }
+
+    #[test]
+    fn dynamic_imports_decode_literals_and_leave_expressions_at_runtime() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = canonical_or(tmp.path());
+        std::fs::write(pkg.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#).unwrap();
+        std::fs::write(
+            pkg.join("index.js"),
+            r"
+            export const load = () => import('./\x6cazy.js');
+            export const computed = name => import('./' + name + '.js');
+        ",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("lazy.js"), "export const value = 'LAZY_MARKER';").unwrap();
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        let entries = ["ui/index.js".to_owned()];
+        let files = reachable_package_files(&registry, &entries).unwrap();
+        assert!(files[&pkg].contains(&PathBuf::from("lazy.js")));
+        let bundle = bundle_esm(&registry, &entries).unwrap();
+        assert!(bundle.code.contains("LAZY_MARKER"));
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &bundle.code, SourceType::mjs()).parse();
+        assert_eq!(parsed.module_record.dynamic_imports.len(), 1);
     }
 
     #[test]

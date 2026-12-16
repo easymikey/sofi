@@ -294,8 +294,8 @@ pub(super) fn union_members<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
 
 pub(super) fn type_arguments<'a>(
     reference: &'a oxc_ast::ast::TSTypeReference<'a>,
-) -> Vec<&'a TSType<'a>> {
-    reference.type_arguments.iter().flat_map(|arguments| &arguments.params).collect()
+) -> &'a [TSType<'a>] {
+    reference.type_arguments.as_deref().map(|args| args.params.as_slice()).unwrap_or_default()
 }
 
 #[cfg(test)]

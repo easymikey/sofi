@@ -10,12 +10,11 @@ use std::{
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     BindingPattern, Class, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
-    ModuleExportName, Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
+    Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
     TSImportTypeQualifier, TSInterfaceDeclaration, TSInterfaceHeritage, TSSignature, TSType,
     TSTypeAliasDeclaration, TSTypeParameter, UnaryOperator, VariableDeclarator,
 };
 use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 
 #[cfg(test)]
@@ -1075,7 +1074,6 @@ pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -
         return DeclarationFile::default();
     }
     let program = allocator.alloc(ret.program);
-    let _semantic = SemanticBuilder::new().build(program);
     let arena_mod = build_arena_module(program, source);
     let names: BTreeMap<String, BindingKind> =
         arena_mod.types.iter().map(|(k, v)| ((*k).to_owned(), type_def_kind(v))).collect();
@@ -1244,8 +1242,8 @@ fn index_one_named_export<'a>(
     spec: &'a oxc_ast::ast::ExportSpecifier<'a>,
     module: &mut ArenaModule<'a>,
 ) {
-    let local = module_export_name_str(&spec.local);
-    let exported = module_export_name_str(&spec.exported);
+    let local = spec.local.name().as_str();
+    let exported = spec.exported.name().as_str();
     if local != exported {
         module.exports.insert(exported, ArenaTypeDef::Import { from: None, name: local });
     }
@@ -1261,8 +1259,8 @@ fn index_from_exports<'a>(
 ) {
     let from = export.source.value.as_str();
     for spec in &export.specifiers {
-        let local = module_export_name_str(&spec.local);
-        let exported = module_export_name_str(&spec.exported);
+        let local = spec.local.name().as_str();
+        let exported = spec.exported.name().as_str();
         module.exports.insert(exported, ArenaTypeDef::Import { from: Some(from), name: local });
     }
 }
@@ -1358,7 +1356,7 @@ fn index_import_specifier<'a>(
     match spec {
         ImportDeclarationSpecifier::ImportSpecifier(named) => {
             let local = named.local.name.as_str();
-            let imported = module_export_name_str(&named.imported);
+            let imported = named.imported.name().as_str();
             module.types.insert(local, ArenaTypeDef::Import { from: Some(from), name: imported });
         }
         ImportDeclarationSpecifier::ImportDefaultSpecifier(def) => {
@@ -1461,13 +1459,10 @@ fn index_enum<'a>(en: &'a TSEnumDeclaration<'a>, module: &mut ArenaModule<'a>) {
 }
 
 fn enum_member(member: &TSEnumMember<'_>, next: &mut Option<f64>) -> Option<UnionMember> {
-    let label = match &member.id {
-        TSEnumMemberName::Identifier(id) => id.name.as_str().to_owned(),
-        TSEnumMemberName::String(s) | TSEnumMemberName::ComputedString(s) => {
-            s.value.as_str().to_owned()
-        }
-        TSEnumMemberName::ComputedTemplateString(_) => return None,
-    };
+    if matches!(member.id, TSEnumMemberName::ComputedTemplateString(_)) {
+        return None;
+    }
+    let label = member.id.static_name().as_str().to_owned();
     let value = match member.initializer.as_ref() {
         Some(Expression::StringLiteral(s)) => {
             *next = None;
@@ -1498,14 +1493,6 @@ fn signed_number(unary: &oxc_ast::ast::UnaryExpression<'_>) -> Option<f64> {
         | UnaryOperator::Typeof
         | UnaryOperator::Void
         | UnaryOperator::Delete => None,
-    }
-}
-
-fn module_export_name_str<'a>(name: &ModuleExportName<'a>) -> &'a str {
-    match name {
-        ModuleExportName::IdentifierName(id) => id.name.as_str(),
-        ModuleExportName::IdentifierReference(id) => id.name.as_str(),
-        ModuleExportName::StringLiteral(s) => s.value.as_str(),
     }
 }
 

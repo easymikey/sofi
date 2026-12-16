@@ -22,7 +22,9 @@ use oxc_span::{GetSpan, Span};
 use super::{
     Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
     UnionMember, ValueKind, ValueType,
-    typescript::{TypeLookup, parse_type_in_arena, unparen, unparen_only, unparsed_analysis},
+    typescript::{
+        TypeLookup, parse_type_in_arena, type_arguments, unparen, unparen_only, unparsed_analysis,
+    },
     value_type::host_name_kind,
 };
 use crate::manifest::declarations::{
@@ -1132,8 +1134,7 @@ fn eval_members<'ar, 'a>(
     if has_index {
         return eval_mixed_lit_members(scope, (members, span_id), state);
     }
-    let fields: Vec<AstField<'a>> =
-        members.iter().filter_map(|m| ast_field_from_member(m, scope.ctx.source)).collect();
+    let fields: Vec<AstField<'a>> = members.iter().filter_map(ast_field_from_member).collect();
     let index = fields.iter().enumerate().map(|(i, f)| (f.key.name.clone(), i)).collect();
     let layer = ObjectLayer::Literal {
         chain: scope.chain.cloned(),
@@ -1190,8 +1191,7 @@ fn literal_layer<'a>(
     members: &'a [TSSignature<'a>],
     span_id: (u32, u32),
 ) -> Option<ObjectLayer<'a>> {
-    let fields: Vec<AstField<'a>> =
-        members.iter().filter_map(|m| ast_field_from_member(m, scope.ctx.source)).collect();
+    let fields: Vec<AstField<'a>> = members.iter().filter_map(ast_field_from_member).collect();
     if fields.is_empty() {
         return None;
     }
@@ -1208,11 +1208,11 @@ fn literal_layer<'a>(
     })
 }
 
-fn ast_field_from_member<'a>(member: &'a TSSignature<'a>, source: &str) -> Option<AstField<'a>> {
+fn ast_field_from_member<'a>(member: &'a TSSignature<'a>) -> Option<AstField<'a>> {
     match member {
         TSSignature::TSPropertySignature(prop) => ast_prop_sig(prop),
         TSSignature::TSMethodSignature(method) => {
-            let key = prop_key(&method.key, method.computed, source)?;
+            let key = prop_key(&method.key, method.computed)?;
             Some(AstField { key, optional: false, body: FieldBody::Method })
         }
         TSSignature::TSIndexSignature(_)
@@ -1222,24 +1222,19 @@ fn ast_field_from_member<'a>(member: &'a TSSignature<'a>, source: &str) -> Optio
 }
 
 fn ast_prop_sig<'a>(prop: &'a TSPropertySignature<'a>) -> Option<AstField<'a>> {
-    let key = prop_key(&prop.key, prop.computed, "")?;
+    let key = prop_key(&prop.key, prop.computed)?;
     let body = &prop.type_annotation.as_ref()?.type_annotation;
     Some(AstField { key, optional: prop.optional, body: FieldBody::Type(body) })
 }
 
-fn prop_key(key: &PropertyKey<'_>, computed: bool, _source: &str) -> Option<PropKey> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "computed/private property keys cannot statically name JSON fields"
-    )]
-    match key {
-        PropertyKey::StaticIdentifier(id) if !computed => {
-            Some(prop_key_string(id.name.as_str().to_owned()))
-        }
-        PropertyKey::StringLiteral(s) => Some(prop_key_string(s.value.as_str().to_owned())),
-        PropertyKey::NumericLiteral(n) => Some(prop_key_numeric(format_js_lit_num(n.value))),
-        _ => None,
+fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey> {
+    if let PropertyKey::NumericLiteral(n) = key {
+        return Some(prop_key_numeric(format_js_lit_num(n.value)));
     }
+    if !computed || matches!(key, PropertyKey::StringLiteral(_)) {
+        return Some(prop_key_string(key.static_name()?.into_owned()));
+    }
+    None
 }
 
 fn eval_type_ref<'ar, 'a>(
@@ -1248,7 +1243,7 @@ fn eval_type_ref<'ar, 'a>(
     full_ty: &'a TSType<'a>,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let args = reference.type_arguments.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
+    let args = type_arguments(reference);
     let TSTypeName::IdentifierReference(id) = &reference.type_name else {
         return EvalType::Unresolved;
     };
@@ -1299,8 +1294,7 @@ fn eval_host_ref<'ar, 'a>(
     {
         return eval_host_array_elem(scope, elem, full_ty, state);
     }
-    let arg_refs: Vec<&'a TSType<'a>> = raw_args.iter().collect();
-    let kind = host_name_kind(name, &arg_refs, None)?;
+    let kind = host_name_kind(name, raw_args, None)?;
     if kind == HostKind::Function {
         return Some(EvalType::Function(format_ts_type(full_ty, scope.ctx.source, scope)));
     }
@@ -2171,7 +2165,7 @@ fn eval_const_obj_prop<'ar, 'a>(
     let ObjectPropertyKind::ObjectProperty(kv) = prop else {
         return None;
     };
-    let key = prop_key(&kv.key, kv.computed, scope.ctx.source)?;
+    let key = prop_key(&kv.key, kv.computed)?;
     let value = eval_const_expr(scope, &kv.value, state);
     Some(ComputedField { key, optional: false, value })
 }
@@ -4630,11 +4624,7 @@ fn format_node(ty: &TSType<'_>, source: &str, scope: EvalScope<'_, '_, '_>) -> S
         }
         TSType::TSArrayType(a) => format_array_node(a, source, scope),
         TSType::TSTypeOperatorType(o) => {
-            let kw = match o.operator {
-                TSTypeOperatorOperator::Readonly => "readonly",
-                TSTypeOperatorOperator::Keyof => "keyof",
-                TSTypeOperatorOperator::Unique => "unique",
-            };
+            let kw = o.operator.to_str();
             format!("{kw} {}", format_node(&o.type_annotation, source, scope))
         }
         TSType::TSUnionType(u) => {

@@ -4304,6 +4304,7 @@ dependencies = [
  "oxc_ast",
  "oxc_ast_visit",
  "oxc_codegen",
+ "oxc_ecmascript",
  "oxc_minifier",
  "oxc_parser",
  "oxc_resolver",
