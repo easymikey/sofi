@@ -43,7 +43,7 @@ pub struct UsedMentions {
 
 #[derive(Default)]
 struct Scan {
-    tags: crate::Seen<String>,
+    quoted: crate::Seen<String>,
     markup: crate::Seen<String>,
     idents: crate::Seen<String>,
     incomplete: bool,
@@ -80,7 +80,7 @@ impl UsedMentions {
     pub fn scan(files: &[SourceFile]) -> Self {
         let scan = files.iter().filter(|f| !is_generated(&f.text)).fold(Scan::default(), scan_file);
         Self {
-            tags: scan.tags.into_keys().collect(),
+            tags: scan.quoted.into_keys().chain(scan.markup.iter().cloned()).collect(),
             markup: scan.markup.into_keys().collect(),
             idents: scan.idents.into_keys().collect(),
             incomplete: scan.incomplete,
@@ -105,12 +105,14 @@ impl UsedMentions {
         &self.idents
     }
 
+    fn matches_name(&self, tag: &str, struct_name: &str) -> bool {
+        self.incomplete || self.tags.contains(tag) || self.idents.contains(struct_name)
+    }
+
     /// Retains components mentioned by tag, struct or variant, or all if scanning was incomplete.
+    #[cfg(any(feature = "build", test))]
     pub(crate) fn matches(&self, tag: &str, struct_name: &str, variant_name: &str) -> bool {
-        self.incomplete
-            || self.tags.contains(tag)
-            || self.idents.contains(struct_name)
-            || self.idents.contains(variant_name)
+        self.matches_name(tag, struct_name) || self.idents.contains(variant_name)
     }
 }
 
@@ -122,34 +124,38 @@ pub(crate) fn reachable_tags<'a>(
     struct_names: &[String],
     mentions: &UsedMentions,
 ) -> BTreeSet<String> {
-    let by_tag: BTreeMap<&str, usize> =
-        elements.iter().enumerate().map(|(idx, el)| (el.tag.as_str(), idx)).collect();
-    let seeds: BTreeSet<usize> = elements
+    let mut frontier: BTreeSet<usize> = elements
         .iter()
         .zip(renamed_tags)
         .zip(struct_names)
         .enumerate()
         .filter(|(_, ((el, renamed_tag), struct_name))| {
-            let variant = codegen::pascal(el.manifest_tag.as_str());
-            mentions.matches(renamed_tag, struct_name, &variant)
-                || mentions.matches(el.manifest_tag.as_str(), struct_name, &variant)
+            let original = el.manifest_tag.as_str();
+            mentions.matches_name(renamed_tag, struct_name)
+                || (original != *renamed_tag && mentions.tags.contains(original))
+                || (!mentions.idents.is_empty()
+                    && mentions.idents.contains(&codegen::pascal(original)))
         })
         .map(|(idx, _)| idx)
         .collect();
-    let mut visited: crate::Seen<_> = seeds.iter().copied().collect();
-    drop(
-        core::iter::successors(Some(seeds).filter(|f| !f.is_empty()), |current| {
-            let next: BTreeSet<usize> = current
-                .iter()
-                .filter_map(|&idx| elements.get(idx))
-                .flat_map(|el| el.dependency_tags.iter())
-                .filter_map(|dep| by_tag.get(dep.as_str()).copied())
-                .filter(|&dep_idx| visited.record(dep_idx))
-                .collect();
-            (!next.is_empty()).then_some(next)
-        })
-        .last(),
-    );
+    let mut visited: crate::Seen<_> = frontier.iter().copied().collect();
+    let index = || {
+        elements
+            .iter()
+            .enumerate()
+            .map(|(idx, el)| (el.tag.as_str(), idx))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let mut by_tag = None;
+    while !frontier.is_empty() {
+        frontier = frontier
+            .iter()
+            .filter_map(|&idx| elements.get(idx))
+            .flat_map(|el| el.dependency_tags.iter())
+            .filter_map(|dep| by_tag.get_or_insert_with(index).get(dep.as_str()).copied())
+            .filter(|&idx| visited.record(idx))
+            .collect();
+    }
     visited.into_keys().filter_map(|idx| elements.get(idx).map(|el| el.tag.to_string())).collect()
 }
 
@@ -167,8 +173,7 @@ fn scan_file(mut mentions: Scan, file: &SourceFile) -> Scan {
 
 fn record_markup(mentions: &mut Scan, tags: impl IntoIterator<Item = lint::StartTag>) {
     tags.into_iter().map(|tag| tag.name).filter(|name| is_custom_tag(name)).for_each(|tag| {
-        mentions.markup.record(tag.clone());
-        mentions.tags.record(tag);
+        mentions.markup.record(tag);
     });
 }
 
@@ -209,7 +214,7 @@ fn collect_literal(literal: proc_macro2::Literal, mentions: &mut Scan) {
     let text = literal.value();
     record_markup(mentions, lint::html_tags(&text));
     if is_custom_tag(&text) {
-        mentions.tags.record(text);
+        mentions.quoted.record(text);
     }
 }
 
@@ -257,6 +262,47 @@ mod tests {
             UsedMentions::scan(&[SourceFile { kind: SourceKind::Rust, text: source.to_owned() }]);
         assert_eq!(mentions.idents(), &idents.iter().copied().map(String::from).collect());
         assert_eq!(mentions.tags(), &tags.iter().copied().map(String::from).collect());
+    }
+
+    #[rstest::rstest]
+    #[case::original("<x-a>", SourceKind::Html)]
+    #[case::renamed("<ui-a>", SourceKind::Html)]
+    #[case::builder("First", SourceKind::Rust)]
+    #[case::variant("XA", SourceKind::Rust)]
+    fn pruning_closes_each_kind_of_seed_over_cycles(
+        #[case] source: &str,
+        #[case] kind: SourceKind,
+    ) {
+        let manifest = serde_json::from_str(
+            r#"{"modules":[{"path":"a.js","declarations":[
+            {"name":"First","customElement":true,"tagName":"x-a","dependencies":["x-b"]},
+            {"name":"Second","customElement":true,"tagName":"x-b","dependencies":["x-a"]},
+            {"name":"Other","customElement":true,"tagName":"x-c"}
+        ]}]}"#,
+        )
+        .unwrap();
+        let (elements, _) = crate::model::elements(&manifest, None);
+        let mentions = UsedMentions::scan(&[SourceFile { kind, text: source.into() }]);
+        let kept = reachable_tags(
+            &elements,
+            ["ui-a", "ui-b", "ui-c"].into_iter(),
+            &["First", "Second", "Other"].map(String::from),
+            &mentions,
+        );
+        assert_eq!(kept, BTreeSet::from(["x-a".into(), "x-b".into()]));
+    }
+
+    #[test]
+    fn incomplete_rust_disables_pruning_but_keeps_mentions_from_other_files() {
+        let files = [
+            SourceFile { kind: SourceKind::Rust, text: "SlFirst".into() },
+            SourceFile { kind: SourceKind::Rust, text: "fn unfinished(".into() },
+            SourceFile { kind: SourceKind::Html, text: "<sl-next><sl-next>".into() },
+        ];
+        let mentions = UsedMentions::scan(&files);
+        assert_eq!(mentions.idents(), &BTreeSet::from(["SlFirst".into()]));
+        assert_eq!(mentions.tags(), &BTreeSet::from(["sl-next".into()]));
+        assert!(mentions.matches("x-other", "XOther", "Other"));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use super::template::{TemplatePattern, matches_concrete_pattern};
 use super::{EnvFrame, EvalChain, EvalScope};
 use crate::model::value_type::write_separated;
-use crate::model::{HostKind, HostValue, UnionMember};
+use crate::model::{HostKind, HostValue, Presence, UnionMember};
 use core::fmt::{self, Write as _};
 use oxc_ast::ast::TSType;
 use oxc_ecmascript::StringToNumber as _;
@@ -210,8 +210,13 @@ fn layer_is_empty(layer: &ObjectLayer<'_>) -> bool {
 #[derive(Clone, Debug)]
 pub(super) struct EvalTupleElem<'a> {
     pub(super) ty: EvalType<'a>,
-    pub(super) optional: bool,
-    pub(super) rest: bool,
+    pub(super) kind: TupleKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TupleKind {
+    Fixed(Presence),
+    Rest,
 }
 
 #[derive(Clone, Debug)]
@@ -309,7 +314,11 @@ fn write_eval_key(out: &mut String, ty: &EvalType<'_>, depth: usize) -> fmt::Res
 fn write_tuple_key(out: &mut String, elems: &[EvalTupleElem<'_>], depth: usize) -> fmt::Result {
     out.write_str("P(")?;
     write_separated(out, elems, ",", |out, elem| {
-        write!(out, "{}:{}:", elem.optional, elem.rest)?;
+        out.write_str(match elem.kind {
+            TupleKind::Fixed(Presence::Required) => "false:false:",
+            TupleKind::Fixed(Presence::Optional) => "true:false:",
+            TupleKind::Rest => "false:true:",
+        })?;
         write_eval_key(out, &elem.ty, depth + 1)
     })?;
     out.write_char(')')

@@ -144,14 +144,14 @@ type FilePart = (Vec<syn::Item>, Vec<Ident>, BTreeSet<String>);
 
 type NamedItem = (Option<String>, BTreeSet<String>, syn::Item);
 
-fn part_of(mine: Vec<NamedItem>) -> FilePart {
+fn part_of(mut mine: Vec<NamedItem>) -> FilePart {
     let exported = mine
         .iter()
         .filter(|(_, _, item)| !attached(item) && public(item))
         .filter_map(|(key, ..)| key.as_ref())
         .map(|key| format_ident!("{key}"))
         .collect();
-    let needed = mine.iter().flat_map(|(_, names, _)| names.iter().cloned()).collect();
+    let needed = mine.iter_mut().flat_map(|(_, names, _)| std::mem::take(names)).collect();
     let mine = mine.into_iter().map(|(_, _, item)| item).collect();
     (mine, exported, needed)
 }
@@ -651,21 +651,15 @@ fn defines_macro(item: &syn::Item) -> bool {
 
 /// The name and visibility of an item that has both.
 fn named(item: &syn::Item) -> Option<(&Ident, &syn::Visibility)> {
-    // `syn::Item` is non-exhaustive, so the kinds with a name are tried one by one.
-    if let syn::Item::Struct(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Enum(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Fn(item) = item {
-        Some((&item.sig.ident, &item.vis))
-    } else if let syn::Item::Const(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Static(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Type(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Trait(item) = item {
-        Some((&item.ident, &item.vis))
+    if let syn::Item::Struct(syn::ItemStruct { ident, vis, .. })
+    | syn::Item::Enum(syn::ItemEnum { ident, vis, .. })
+    | syn::Item::Fn(syn::ItemFn { sig: syn::Signature { ident, .. }, vis, .. })
+    | syn::Item::Const(syn::ItemConst { ident, vis, .. })
+    | syn::Item::Static(syn::ItemStatic { ident, vis, .. })
+    | syn::Item::Type(syn::ItemType { ident, vis, .. })
+    | syn::Item::Trait(syn::ItemTrait { ident, vis, .. }) = item
+    {
+        Some((ident, vis))
     } else {
         None
     }
@@ -761,7 +755,7 @@ struct RenderMeta<'a> {
 fn text(meta: RenderMeta<'_>, attrs: Vec<syn::Attribute>, items: Vec<syn::Item>) -> String {
     let file = syn::File { shebang: None, attrs, items };
     let header = ModuleHeader { source: meta.source, note: meta.header_note };
-    render_module(header, meta.bodies, prettyplease::unparse(&file))
+    render_module(header, meta.bodies, &prettyplease::unparse(&file))
 }
 
 #[cfg(test)]

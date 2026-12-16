@@ -942,10 +942,10 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| {
-                if let syn::Item::Enum(def) = item {
-                    Some(def.ident.to_string())
-                } else if let syn::Item::Struct(def) = item {
-                    Some(def.ident.to_string())
+                if let syn::Item::Enum(syn::ItemEnum { ident, .. })
+                | syn::Item::Struct(syn::ItemStruct { ident, .. }) = item
+                {
+                    Some(ident.to_string())
                 } else {
                     None
                 }

@@ -138,19 +138,18 @@ pub fn link_under(root: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> 
     if relative.components().any(|part| !matches!(part, Component::CurDir | Component::Normal(_))) {
         return Err(outside());
     }
+    let mut candidate = root.to_path_buf();
     relative
         .components()
         .filter(|part| matches!(part, Component::Normal(_)))
-        .scan(root.to_path_buf(), |parent, part| {
-            parent.push(part);
-            Some(parent.clone())
+        .find_map(|part| {
+            candidate.push(part);
+            match sofi_io::symlink_metadata(&candidate) {
+                Ok(found) => found.is_symlink().then(|| Ok(candidate.clone())),
+                Err(source) if source.kind() == ErrorKind::NotFound => None,
+                Err(source) => Some(Err(source)),
+            }
         })
-        .map(|candidate| match sofi_io::symlink_metadata(&candidate) {
-            Ok(found) => Ok(found.is_symlink().then_some(candidate)),
-            Err(source) if source.kind() == ErrorKind::NotFound => Ok(None),
-            Err(source) => Err(source),
-        })
-        .find_map(Result::transpose)
         .transpose()
 }
 

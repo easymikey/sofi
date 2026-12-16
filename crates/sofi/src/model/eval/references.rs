@@ -3,7 +3,10 @@
 use super::builtin::eval_builtin_type;
 use super::expression::{enum_object, eval_array, eval_const_expr, eval_ts_type};
 use super::index::index_by_key;
-use super::ir::{EvalType, eval_key, from_union_members, make_intersection, prop_key_string};
+use super::ir::{
+    EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
+    prop_key_string,
+};
 #[cfg(test)]
 use super::lower::to_type_analysis;
 use super::object::eval_members;
@@ -26,6 +29,7 @@ use crate::model::typescript::{type_arguments, unparen};
 use crate::model::value_type::host_name_kind;
 #[cfg(test)]
 use crate::model::{Nullish, TypeAnalysis, TypeCertainty, ValueKind, ValueType};
+use core::ops::ControlFlow;
 #[cfg(test)]
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -58,9 +62,42 @@ pub(super) fn single_named_ref_hint<'a>(
 ) -> Option<String> {
     let mut present = arms.iter().copied().filter(|arm| !is_ast_nullish_or_never(arm));
     let (Some(single), None) = (present.next(), present.next()) else { return None };
-    let TSType::TSTypeReference(reference) = unparen(single) else {
-        return None;
-    };
+    let TSType::TSTypeReference(reference) = unparen(single) else { return None };
+    named_ref_hint(scope, reference)
+}
+
+pub(super) fn single_nested_ref_hint<'a>(
+    scope: EvalScope<'_, '_, 'a>,
+    ty: &'a TSType<'a>,
+) -> Option<String> {
+    let single = unique_reference(None, ty).continue_value()??;
+    named_ref_hint(scope, single)
+}
+
+// Only the unsplit AST path flattens nested unions. A non-reference or a second
+// present arm rules out a hint without visiting the remaining subtrees.
+fn unique_reference<'a>(
+    found: Option<&'a TSTypeReference<'a>>,
+    ty: &'a TSType<'a>,
+) -> ControlFlow<(), Option<&'a TSTypeReference<'a>>> {
+    let arm = unparen(ty);
+    if let TSType::TSUnionType(union) = arm {
+        return union.types.iter().try_fold(found, unique_reference);
+    }
+    if is_ast_nullish_or_never(arm) {
+        return ControlFlow::Continue(found);
+    }
+    if let (None, TSType::TSTypeReference(reference)) = (found, arm) {
+        ControlFlow::Continue(Some(reference))
+    } else {
+        ControlFlow::Break(())
+    }
+}
+
+fn named_ref_hint<'a>(
+    scope: EvalScope<'_, '_, 'a>,
+    reference: &'a TSTypeReference<'a>,
+) -> Option<String> {
     let TSTypeName::IdentifierReference(id) = &reference.type_name else {
         return None;
     };
@@ -444,14 +481,10 @@ pub(super) fn stamp_alias_name<'a>(
     name: &str,
     arg_texts: &[String],
 ) -> EvalType<'a> {
-    if let EvalType::Object(ref mut obj) = val
-        && obj.name.is_none()
+    if let EvalType::Object(EvalObject { name: slot, .. })
+    | EvalType::Union(EvalUnion { name: slot, .. }) = &mut val
     {
-        obj.name = Some(instance_name(name, arg_texts));
-    } else if let EvalType::Union(ref mut u) = val
-        && u.name.is_none()
-    {
-        u.name = Some(instance_name(name, arg_texts));
+        slot.get_or_insert_with(|| instance_name(name, arg_texts));
     }
     val
 }
@@ -752,7 +785,7 @@ pub(crate) fn lookup_analysis_in<'a>(
     }
     let is_alias = matches!(target, ArenaTarget::Alias { .. });
     let val = eval_resolved_target(root_scope, target, &[], &mut state);
-    let mut analysis = to_type_analysis(val, resolved_name, None, &mut state);
+    let mut analysis = to_type_analysis(val, || resolved_name.to_owned(), None, &mut state);
     if is_alias && let ValueKind::Alias { members, .. } = analysis.ty.kind {
         analysis.ty.kind = ValueKind::Union(members);
     }

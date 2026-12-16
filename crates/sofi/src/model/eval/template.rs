@@ -26,7 +26,7 @@ pub(super) fn eval_tpl_lit<'ar, 'a>(
     tpl: &'a TSTemplateLiteralType<'a>,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let quasis: Vec<String> = tpl.quasis.iter().map(tpl_quasi_str).collect();
+    // Evaluate every slot before applying precedence: each one charges the budget.
     let slots: Vec<EvalType<'a>> =
         tpl.types.iter().map(|t| eval_ts_type(scope, t, state)).collect();
     if slots.iter().any(|s| matches!(s, EvalType::Never)) {
@@ -38,56 +38,75 @@ pub(super) fn eval_tpl_lit<'ar, 'a>(
     if slots.iter().any(|s| matches!(s, EvalType::Unresolved)) {
         return EvalType::Unresolved;
     }
-    fold_tpl_patterns(&quasis, &slots).unwrap_or_else(|| coarse_tpl_pattern(quasis, &slots))
+    fold_tpl_patterns(&tpl.quasis, &slots)
+        .unwrap_or_else(|| coarse_tpl_pattern(&tpl.quasis, &slots))
 }
 
-fn coarse_tpl_pattern<'a>(quasis: Vec<String>, slots: &[EvalType<'a>]) -> EvalType<'a> {
+fn coarse_tpl_pattern<'a>(quasis: &[TemplateElement<'_>], slots: &[EvalType<'a>]) -> EvalType<'a> {
+    let quasis = quasis.iter().map(|elem| tpl_quasi_str(elem).to_owned()).collect();
     let holes = slots.iter().map(HoleKind::from).collect();
     EvalType::TemplatePattern(TemplatePattern { quasis, holes })
 }
 
-fn fold_tpl_patterns<'a>(quasis: &[String], slots: &[EvalType<'a>]) -> Option<EvalType<'a>> {
-    let initial = TemplatePattern { quasis: vec![quasis.first()?.clone()], holes: Vec::new() };
+fn fold_tpl_patterns<'a>(
+    quasis: &[TemplateElement<'_>],
+    slots: &[EvalType<'a>],
+) -> Option<EvalType<'a>> {
+    let initial = TemplatePattern {
+        quasis: vec![tpl_quasi_str(quasis.first()?).to_owned()],
+        holes: Vec::new(),
+    };
     let patterns = slots.iter().enumerate().try_fold(vec![initial], |acc, (i, slot)| {
-        step_tpl_patterns(&acc, slot, quasis.get(i + 1)?)
+        step_tpl_patterns(acc, slot, tpl_quasi_str(quasis.get(i + 1)?))
     })?;
     Some(make_union(patterns.into_iter().map(EvalType::from)))
 }
 
 fn step_tpl_patterns(
-    acc: &[TemplatePattern],
+    acc: Vec<TemplatePattern>,
     slot: &EvalType<'_>,
     suffix: &str,
 ) -> Option<Vec<TemplatePattern>> {
     if let Some(strings) = tpl_slot_strings(slot) {
         return combine_tpl_strings(acc, &strings, suffix);
     }
+    // Never was handled before folding, and make_union removes Never arms.
     let arms = if let EvalType::Union(union) = slot {
         union.items.as_slice()
-    } else if matches!(slot, EvalType::Never) {
-        &[]
     } else {
         core::slice::from_ref(slot)
     };
     if acc.len().saturating_mul(arms.len()) > MAX_UNION_VARIANTS {
         return None;
     }
-    Some(arms.iter().flat_map(|arm| append_slot_arm(acc, arm, suffix)).collect())
+    Some(arms.iter().flat_map(|arm| append_slot_arm(&acc, arm, suffix)).collect())
 }
 
 fn combine_tpl_strings(
-    acc: &[TemplatePattern],
-    strings: &[String],
+    mut acc: Vec<TemplatePattern>,
+    strings: &[&str],
     suffix: &str,
 ) -> Option<Vec<TemplatePattern>> {
     if acc.len().saturating_mul(strings.len()) > MAX_UNION_VARIANTS {
         return None;
+    }
+    // With no fan-out, keep the prefix buffers across consecutive literal slots.
+    if let [mid] = strings {
+        acc.iter_mut().try_for_each(|pat| extend_literal(pat, mid, suffix))?;
+        return Some(acc);
     }
     Some(
         acc.iter()
             .flat_map(|pat| strings.iter().map(move |s| append_tpl_str(pat, s, suffix)))
             .collect(),
     )
+}
+
+fn extend_literal(pat: &mut TemplatePattern, mid: &str, suffix: &str) -> Option<()> {
+    let last = pat.quasis.last_mut()?;
+    *last += mid;
+    *last += suffix;
+    Some(())
 }
 
 fn append_slot_arm(
@@ -141,11 +160,14 @@ fn splice_tpl_pattern(
         return append_tpl_str(pat, "", suffix);
     };
     let merged_prefix = append_tpl_str(pat, inner_first, "");
-    let joined = TemplatePattern {
+    let mut joined = TemplatePattern {
         quasis: merged_prefix.quasis.into_iter().chain(inner_rest.iter().cloned()).collect(),
         holes: merged_prefix.holes.into_iter().chain(inner.holes.iter().copied()).collect(),
     };
-    append_tpl_str(&joined, "", suffix)
+    if let Some(last) = joined.quasis.last_mut() {
+        *last += suffix;
+    }
+    joined
 }
 
 impl From<TemplatePattern> for EvalType<'_> {
@@ -160,12 +182,8 @@ impl From<TemplatePattern> for EvalType<'_> {
     }
 }
 
-pub(super) fn tpl_quasi_str(elem: &TemplateElement<'_>) -> String {
-    elem.value
-        .cooked
-        .as_ref()
-        .map(|w| w.as_str().to_owned())
-        .unwrap_or_else(|| elem.value.raw.as_str().to_owned())
+pub(super) fn tpl_quasi_str<'a>(elem: &TemplateElement<'a>) -> &'a str {
+    elem.value.cooked.as_ref().unwrap_or(&elem.value.raw).as_str()
 }
 
 impl From<&EvalType<'_>> for HoleKind {
@@ -196,15 +214,15 @@ impl From<&EvalType<'_>> for HoleKind {
     }
 }
 
-fn tpl_slot_strings(ty: &EvalType<'_>) -> Option<Vec<String>> {
+fn tpl_slot_strings<'s>(ty: &'s EvalType<'_>) -> Option<Vec<&'s str>> {
     match ty {
-        EvalType::StringLit { value, .. } => Some(vec![value.clone()]),
-        EvalType::NumberLit { text, .. } => Some(vec![text.clone()]),
-        EvalType::Boolean => Some(vec!["true".to_owned(), "false".to_owned()]),
-        EvalType::BooleanLit(true) => Some(vec!["true".to_owned()]),
-        EvalType::BooleanLit(false) => Some(vec!["false".to_owned()]),
-        EvalType::Null => Some(vec!["null".to_owned()]),
-        EvalType::Undefined => Some(vec!["undefined".to_owned()]),
+        EvalType::StringLit { value, .. } => Some(vec![value]),
+        EvalType::NumberLit { text, .. } => Some(vec![text]),
+        EvalType::Boolean => Some(vec!["true", "false"]),
+        EvalType::BooleanLit(true) => Some(vec!["true"]),
+        EvalType::BooleanLit(false) => Some(vec!["false"]),
+        EvalType::Null => Some(vec!["null"]),
+        EvalType::Undefined => Some(vec!["undefined"]),
         EvalType::Union(u) => {
             let expanded = u.items.iter().map(tpl_slot_strings).collect::<Option<Vec<_>>>()?;
             Some(expanded.into_iter().flatten().collect())

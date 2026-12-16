@@ -1,7 +1,9 @@
 //! Lower evaluated values to host types, JSON shapes and certainty.
 
 use super::index::{IndexKey, index_key};
-use super::ir::{EvalObject, EvalTupleElem, EvalType, ObjectLayer, flatten_eval_union, make_union};
+use super::ir::{
+    EvalObject, EvalTupleElem, EvalType, ObjectLayer, TupleKind, flatten_eval_union, make_union,
+};
 use super::object::{contains_index_sig, obj_props};
 use super::{EvalState, MAX_EVAL_DEPTH};
 use crate::model::{
@@ -11,7 +13,7 @@ use crate::model::{
 
 pub(super) fn to_type_analysis<'a>(
     value: EvalType<'a>,
-    fallback: &str,
+    fallback: impl FnOnce() -> String,
     alias_hint: Option<String>,
     state: &mut EvalState<'_, 'a>,
 ) -> TypeAnalysis {
@@ -37,11 +39,13 @@ pub(super) fn to_type_analysis<'a>(
         };
     }
     let lattice = present_certainty(&present);
-    let kind = lattice
-        .is_strictly_concrete()
-        .then(|| concrete_kind(present, fallback, alias_hint, state))
-        .flatten()
-        .unwrap_or_else(|| ValueKind::Unknown(fallback.to_owned()));
+    let kind = if !lattice.is_strictly_concrete() {
+        ValueKind::Unknown(fallback())
+    } else if present.iter().all(|x| matches!(x, EvalType::Host(..) | EvalType::Function(_))) {
+        ValueKind::JsOnly(lower_host(&present, fallback))
+    } else {
+        concrete_kind(present, alias_hint, state).unwrap_or_else(|| ValueKind::Unknown(fallback()))
+    };
     let is_fn_type = matches!(kind, ValueKind::JsOnly(HostValue { kind: HostKind::Function, .. }));
     TypeAnalysis { ty: ValueType { kind, nullish }, lattice, is_fn_type, is_never: false }
 }
@@ -87,13 +91,9 @@ const fn is_eval_opaque(ty: &EvalType<'_>) -> bool {
 
 fn concrete_kind<'a>(
     present: Vec<EvalType<'a>>,
-    fallback: &str,
     alias_hint: Option<String>,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<ValueKind> {
-    if present.iter().all(|x| matches!(x, EvalType::Host(..) | EvalType::Function(_))) {
-        return Some(ValueKind::JsOnly(lower_host(&present, fallback)));
-    }
     let items = collapse_bool_literals(present);
     match items.as_slice() {
         [EvalType::String | EvalType::TemplatePattern(_)] => Some(ValueKind::String),
@@ -106,13 +106,13 @@ fn concrete_kind<'a>(
     }
 }
 
-fn lower_host(present: &[EvalType<'_>], fallback: &str) -> HostValue {
+fn lower_host(present: &[EvalType<'_>], fallback: impl FnOnce() -> String) -> HostValue {
     let (kind, text) = match present {
         [EvalType::Function(text)] => (HostKind::Function, text.as_str()),
         [EvalType::Host(kind, text)] => (*kind, text.as_str()),
-        _ => (HostKind::Opaque, fallback),
+        _ => return HostValue { kind: HostKind::Opaque, text: fallback() },
     };
-    HostValue { kind, text: if text.is_empty() { fallback } else { text }.to_owned() }
+    HostValue { kind, text: if text.is_empty() { fallback() } else { text.to_owned() } }
 }
 
 fn collapse_bool_literals(items: Vec<EvalType<'_>>) -> Vec<EvalType<'_>> {
@@ -259,40 +259,41 @@ fn tuple_to_shape<'a>(
     elems: &[EvalTupleElem<'a>],
     state: &mut EvalState<'_, 'a>,
 ) -> Option<JsonShape> {
-    if elems.is_empty() {
-        return None;
+    use TupleKind::{Fixed, Rest};
+
+    match elems {
+        [] => None,
+        [EvalTupleElem { kind: Rest, ty }] => {
+            Some(JsonShape::Array(Box::new(eval_to_shape(ty, state)?)))
+        }
+        [
+            EvalTupleElem { kind: Fixed(Presence::Required), ty: first },
+            EvalTupleElem { kind: Rest, ty: rest },
+        ] => Some(JsonShape::Rest {
+            first: Box::new(eval_to_shape(first, state)?),
+            rest: Box::new(eval_to_shape(rest, state)?),
+        }),
+        _ => {
+            let mut previous = Presence::Required;
+            elems
+                .iter()
+                .map(|elem| tuple_elem_shape(elem, &mut previous, state))
+                .collect::<Option<_>>()
+                .map(JsonShape::Tuple)
+        }
     }
-    if let [single] = elems
-        && single.rest
-    {
-        return Some(JsonShape::Array(Box::new(eval_to_shape(&single.ty, state)?)));
-    }
-    if let [first, last] = elems
-        && !first.optional
-        && !first.rest
-        && last.rest
-    {
-        return Some(JsonShape::Rest {
-            first: Box::new(eval_to_shape(&first.ty, state)?),
-            rest: Box::new(eval_to_shape(&last.ty, state)?),
-        });
-    }
-    let mut seen_opt = false;
-    let items: Option<Vec<(JsonShape, Presence)>> =
-        elems.iter().map(|elem| tuple_elem_shape(elem, &mut seen_opt, state)).collect();
-    items.map(JsonShape::Tuple)
 }
 
 fn tuple_elem_shape<'a>(
     elem: &EvalTupleElem<'a>,
-    seen_opt: &mut bool,
+    previous: &mut Presence,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<(JsonShape, Presence)> {
-    if elem.rest || (*seen_opt && !elem.optional) {
+    let TupleKind::Fixed(presence) = elem.kind else { return None };
+    if *previous == Presence::Optional && presence == Presence::Required {
         return None;
     }
-    *seen_opt |= elem.optional;
-    let presence = if elem.optional { Presence::Optional } else { Presence::Required };
+    *previous = presence;
     Some((eval_to_shape(&elem.ty, state)?, presence))
 }
 

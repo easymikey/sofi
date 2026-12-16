@@ -604,23 +604,21 @@ fn scan_entry(
         let skip = vendor_under(&target, vendor);
         return scan_target(&target, skip.as_deref());
     }
-    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
-    let prefix_len = segments.iter().take_while(|seg| !seg.contains(['*', '?'])).count();
-    let (prefix_segs, _) = segments.split_at_checked(prefix_len).unwrap_or((&[], &[]));
-    let base_dir = prefix_segs.iter().fold(root.to_path_buf(), |path, seg| path.join(seg));
+    // The literal prefix is already matched by construction of the traversal root.
+    let mut segments = trimmed.split('/').filter(|s| !s.is_empty()).peekable();
+    let prefix = std::iter::from_fn(|| segments.next_if(|seg| !seg.contains(['*', '?'])));
+    let base_dir: PathBuf = std::iter::once(root).chain(prefix.map(Path::new)).collect();
     let skip = vendor_under(&base_dir, vendor);
     if skip.as_deref() == Some(&base_dir) {
         return Vec::new();
     }
-    let prefix_rel = prefix_segs.join("/");
     let compiled: Vec<_> = segments
-        .into_iter()
         .map(|segment| match segment {
             "**" => GlobSegment::Recursive,
             name => GlobSegment::Name(wildmatch::WildMatch::new(name)),
         })
         .collect();
-    scan_glob_dir(&base_dir, &prefix_rel, &compiled, skip.as_deref())
+    scan_glob_dir(&base_dir, &[], &compiled, skip.as_deref())
 }
 
 #[cfg(feature = "tooling")]
@@ -676,7 +674,7 @@ enum GlobSegment {
 #[cfg(feature = "tooling")]
 fn scan_glob_dir(
     dir: &Path,
-    rel: &str,
+    rel: &[&str],
     pat: &[GlobSegment],
     skip: Option<&Path>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
@@ -691,7 +689,7 @@ fn scan_glob_dir(
 #[cfg(feature = "tooling")]
 fn scan_glob_entry(
     entry: &sofi_io::DirEntry,
-    rel: &str,
+    rel: &[&str],
     pat: &[GlobSegment],
     skip: Option<&Path>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
@@ -699,16 +697,16 @@ fn scan_glob_entry(
     let Ok(file_type) = sofi_io::file_type(entry) else {
         return Vec::new();
     };
-    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+    if file_type.is_dir() && should_skip_source_dir(&path, skip) {
         return Vec::new();
-    };
-    let entry_rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-    let entry_segs: Vec<&str> = entry_rel.split('/').collect();
+    }
+    let file_name = entry.file_name();
+    let Some(name) = file_name.to_str() else { return Vec::new() };
+    let entry_segs: Vec<_> = rel.iter().copied().chain([name]).collect();
     let matched = match_glob_segments(pat, &entry_segs);
     match (file_type.is_dir(), file_type.is_file()) {
-        (true, _) if should_skip_source_dir(&path, skip) => Vec::new(),
         (true, _) if matched => scan_dir(&path, skip),
-        (true, _) => scan_glob_dir(&path, &entry_rel, pat, skip),
+        (true, _) => scan_glob_dir(&path, &entry_segs, pat, skip),
         (_, true) if matched => {
             scan_file_kind(&path).map(|kind| (path, kind)).into_iter().collect()
         }
@@ -784,15 +782,13 @@ fn visit_source_entry(
 fn source_kind(root: &Path, path: &Path) -> Option<crate::used::SourceKind> {
     use crate::used::SourceKind;
     let rel = path.strip_prefix(root).ok()?;
-    let ext = path.extension().and_then(|e| e.to_str());
     if rel.starts_with("templates") {
-        scan_file_kind(rel)
-    } else if ext == Some("html") {
-        Some(SourceKind::Html)
-    } else if rel.starts_with("src") && ext == Some("rs") {
-        Some(SourceKind::Rust)
-    } else {
-        None
+        return scan_file_kind(rel);
+    }
+    match rel.extension()?.to_str()? {
+        "html" => Some(SourceKind::Html),
+        "rs" if rel.starts_with("src") => Some(SourceKind::Rust),
+        _ => None,
     }
 }
 
@@ -1058,6 +1054,27 @@ mod scan_tests {
                 text: "keep".to_owned()
             }]
         );
+    }
+
+    #[test]
+    fn default_layout_keeps_template_rust_and_sorts_overlapping_scans() {
+        use crate::used::SourceKind::{Html, Rust};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        sofi_io::create_dir_all(root.join("templates")).unwrap();
+        sofi_io::create_dir_all(root.join("src")).unwrap();
+        sofi_io::fixtures::write(root.join("templates/z.rs"), "last").unwrap();
+        sofi_io::fixtures::write(root.join("templates/a.txt"), "middle").unwrap();
+        sofi_io::fixtures::write(root.join("src/b.rs"), "first").unwrap();
+        sofi_io::fixtures::write(root.join("src/a.txt"), "ignored").unwrap();
+        sofi_io::fixtures::write(root.join("outside.rs"), "ignored").unwrap();
+        let defaults = super::project_sources_with_scan(root, None, &[]).unwrap();
+        assert_eq!(
+            defaults.iter().map(|f| (f.kind, f.text.as_str())).collect::<Vec<_>>(),
+            [(Rust, "first"), (Html, "middle"), (Rust, "last")]
+        );
+        let patterns = ["templates/**", "src/*.rs", "templates/z.rs"].map(String::from);
+        assert_eq!(super::project_sources_with_scan(root, None, &patterns).unwrap(), defaults);
     }
 
     #[test]

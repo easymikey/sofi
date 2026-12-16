@@ -258,6 +258,18 @@ fn style_enums(
         .collect()
 }
 
+fn property_entries(id: Option<&Ident>, properties: &[CssCustomProperty]) -> TokenStream {
+    let entries = properties.iter().map(|item| {
+        let (name, description) = (&item.name, &item.description);
+        let syntax = optional(item.syntax.as_deref());
+        let default = optional(item.default.as_deref());
+        quote! {
+            #id { name: #name, description: #description, syntax: #syntax, default: #default }
+        }
+    });
+    quote! { &[#(#entries),*] }
+}
+
 /// `SLOTS`, `PARTS`, `CSS_PROPERTIES`, `STATES` of `element` and the enums of
 /// the last three (when `meta` is enabled), plus the `*Style` CSS builder;
 /// nothing for an empty list.
@@ -276,18 +288,6 @@ pub(super) fn style(
             (taken, opt_str),
         );
     }
-    let css_id = types.css_property.as_ref();
-    let css_entries = style.css_custom_properties.iter().map(|item| {
-        let (item_name, description) = (&item.name, &item.description);
-        let syntax = optional(item.syntax.as_deref());
-        let default = optional(item.default.as_deref());
-        quote! {
-            #css_id { name: #item_name, description: #description, syntax: #syntax, default: #default }
-        }
-    });
-    let css_entries = quote! { &[#(#css_entries),*] };
-    let property_names =
-        style.css_custom_properties.iter().map(|item| (item.name.as_str(), None)).collect();
     let (consts, groups): (Vec<TokenStream>, Vec<Vec<TokenStream>>) = [
         (!style.slots.is_empty()).then(|| {
             (
@@ -307,13 +307,17 @@ pub(super) fn style(
                 Some((StyleNameKind::Part, names(&style.parts))),
             )
         }),
-        (!style.css_custom_properties.is_empty()).then_some((
-            css_id,
-            css_entries,
-            "CSS_PROPERTIES",
-            " CSS custom properties, own and inherited.",
-            Some((StyleNameKind::CssCustomProperty, property_names)),
-        )),
+        (!style.css_custom_properties.is_empty()).then(|| {
+            let property_names =
+                style.css_custom_properties.iter().map(|item| (item.name.as_str(), None)).collect();
+            (
+                types.css_property.as_ref(),
+                property_entries(types.css_property.as_ref(), &style.css_custom_properties),
+                "CSS_PROPERTIES",
+                " CSS custom properties, own and inherited.",
+                Some((StyleNameKind::CssCustomProperty, property_names)),
+            )
+        }),
         (!style.states.is_empty()).then(|| {
             (
                 types.state.as_ref(),
@@ -428,12 +432,10 @@ fn token_const_name(token: &str, strip_prefix: Option<&str>) -> String {
         prefix.and_then(|p| raw.strip_prefix(p)).filter(|rest| !rest.is_empty()).unwrap_or(raw);
     let ascii = deunicode::deunicode_with_tofu(trimmed, "_");
     let shouty = ascii.to_shouty_snake_case();
-    if shouty.is_empty() {
-        "TOKEN".to_owned()
-    } else if shouty.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
-        format!("_{shouty}")
-    } else {
-        shouty
+    match shouty.as_bytes().first() {
+        None => "TOKEN".to_owned(),
+        Some(b'0'..=b'9') => format!("_{shouty}"),
+        Some(_) => shouty,
     }
 }
 

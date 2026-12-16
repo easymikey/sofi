@@ -24,7 +24,9 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::TSType;
 use oxc_span::Span;
 use printer::{format_ts_type, format_union_arms};
-use references::{AliasCacheKey, EvalChain, package_fallback, single_named_ref_hint};
+use references::{
+    AliasCacheKey, EvalChain, package_fallback, single_named_ref_hint, single_nested_ref_hint,
+};
 #[cfg(test)]
 pub(crate) use references::{lookup_analysis_in, lookup_resolved};
 use std::collections::BTreeMap;
@@ -132,11 +134,12 @@ pub(crate) fn analyze_arms_in_arena<'a>(
     let eval_scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
     let values = arms.iter().map(|member| eval_ts_type(eval_scope, member, &mut state));
     let combined = make_union(values);
-    let non_nullish: Vec<&TSType<'a>> =
-        arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
-    let fallback = format_union_arms(&non_nullish, eval_scope);
+    let fallback = || {
+        let non_nullish: Vec<_> = arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
+        format_union_arms(&non_nullish, eval_scope)
+    };
     let alias_hint = single_named_ref_hint(eval_scope, arms);
-    to_type_analysis(combined, &fallback, alias_hint, &mut state)
+    to_type_analysis(combined, fallback, alias_hint, &mut state)
 }
 
 fn make_root_eval<'ar, 'a>(
@@ -229,25 +232,18 @@ fn run_eval_single<'ar, 'a>(
     let (ctx, env, mut state) = make_root_eval(arena, source, scope);
     let eval_scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
     let value = eval_ts_type(eval_scope, ty, &mut state);
-    let top_arms = super::typescript::union_members(ty);
-    let non_nullish: Vec<&TSType<'a>> =
-        top_arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
-    let fallback = if non_nullish.len() == top_arms.len() {
-        format_ts_type(ty, eval_scope)
-    } else {
-        format_union_arms(&non_nullish, eval_scope)
-    };
-    let arms = flatten_ast_union(ty);
-    let alias_hint = single_named_ref_hint(eval_scope, &arms);
-    to_type_analysis(value, &fallback, alias_hint, &mut state)
+    let alias_hint = single_nested_ref_hint(eval_scope, ty);
+    to_type_analysis(value, || format_fallback(ty, eval_scope), alias_hint, &mut state)
 }
 
-fn flatten_ast_union<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
-    let unwrapped = unparen(ty);
-    let TSType::TSUnionType(u) = unwrapped else {
-        return vec![unwrapped];
-    };
-    u.types.iter().flat_map(flatten_ast_union).collect()
+fn format_fallback<'a>(ty: &'a TSType<'a>, scope: EvalScope<'_, '_, 'a>) -> String {
+    let top_arms = super::typescript::union_members(ty);
+    let non_nullish: Vec<_> = top_arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
+    if non_nullish.len() == top_arms.len() {
+        format_ts_type(ty, scope)
+    } else {
+        format_union_arms(&non_nullish, scope)
+    }
 }
 
 fn is_ast_nullish(ty: &TSType<'_>) -> bool {
@@ -291,7 +287,35 @@ mod tests {
         assert_eq!(parse_type("[string, ...number[]][4294967296]").kind, ValueKind::Number);
     }
 
+    #[test]
+    fn long_literal_run_preserves_both_prefixes() {
+        let slots = "${'x'}".repeat(256);
+        let suffix = "x".repeat(256);
+        assert_eq!(
+            parse_type(&format!("`${{'z' | 'a'}}{slots}`")),
+            parse_type(&format!("'z{suffix}' | 'a{suffix}'"))
+        );
+    }
+
     #[rstest::rstest]
+    #[case::nested_alias(
+        "(never | (ReferrerPolicy | null)) | undefined",
+        "ReferrerPolicy | null | undefined"
+    )]
+    #[case::literal_suffix_after_branch(
+        "`${'z' | 'a'}-${42}${true}${'!'}-${boolean}`",
+        "'z-42true!-true' | 'z-42true!-false' | 'a-42true!-true' | 'a-42true!-false'"
+    )]
+    #[case::nested_pattern(
+        "'id:12-x!' extends `id:${`${number}-${'x'}`}${'!'}` ? 'yes' : 'no'",
+        "'yes'"
+    )]
+    #[case::never_beats_unresolved("`${Missing}${never}`", "never")]
+    #[case::never_object("never[any]", "never")]
+    #[case::never_index("any[never]", "never")]
+    #[case::optional_source("[string?] extends [string] ? 'yes' : 'no'", "'no'")]
+    #[case::optional_target("[string] extends [string?] ? 'yes' : 'no'", "'yes'")]
+    #[case::rest_target("[string] extends [...string[]] ? 'yes' : 'no'", "'no'")]
     #[case::template_mismatch("'ab' extends `${infer A}a${infer B}c` ? 'yes' : 'no'", "'no'")]
     #[case::template_backtracking(
         "'a-b-2' extends `${infer S}-${infer N extends number}` ? S | N : never",

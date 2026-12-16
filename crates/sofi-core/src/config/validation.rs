@@ -215,10 +215,8 @@ impl RawDependency {
         let name =
             key.parse::<PackageName>().map_err(|cause| NonEmptyVec::from(Error::from(cause)));
         let output_only_key = self.output_only_key();
-        let has_version = self.version.is_some();
+        let registry = parse_entry_registry(&self, name.as_ref().ok());
         let source = Source::read(self.path, self.version.as_deref()).map_err(NonEmptyVec::from);
-        let registry =
-            parse_entry_registry(name.as_ref().ok(), has_version, self.registry.as_deref());
         let delivery = parse_delivery(self.bundle, self.loader, self.assets);
         let import_base = self
             .import_base
@@ -401,14 +399,17 @@ fn parse_vendor(raw: Option<RawVendor>) -> Validated<Option<VendorConfig>, Probl
 }
 
 fn validate_vendor_scan(patterns: Vec<String>) -> Validated<Vec<String>, Problem> {
-    collect_validated(patterns.into_iter().map(|pattern| {
-        let valid = !pattern.trim().is_empty()
-            && !pattern.starts_with(['/', '\\'])
-            && !Path::new(&pattern).is_absolute();
-        valid
-            .then_some(pattern.clone())
-            .ok_or_else(|| NonEmptyVec::from(Problem::File(Error::InvalidVendorScan { pattern })))
-    }))
+    collect_validated(patterns.into_iter().map(validate_scan_pattern))
+}
+
+fn validate_scan_pattern(pattern: String) -> Validated<String, Problem> {
+    if pattern.trim().is_empty()
+        || pattern.starts_with(['/', '\\'])
+        || Path::new(&pattern).is_absolute()
+    {
+        return Err(NonEmptyVec::from(Problem::File(Error::InvalidVendorScan { pattern })));
+    }
+    Ok(pattern)
 }
 
 type CheckedMaps = (BTreeMap<PackageName, Dependency>, Assets, BTreeMap<PackageName, AssetPath>);
@@ -472,7 +473,8 @@ fn scope_routes(
         entry.scopes.iter().map(|scope| (entry.name.as_str(), scope.as_str(), &entry.url))
     });
     let inline = entries.iter().filter_map(|entry| {
-        Some((entry.name.as_str(), entry.name.scope()?, entry.registry.as_ref()?))
+        let registry = entry.registry.as_ref()?;
+        Some((entry.name.as_str(), entry.name.scope()?, registry))
     });
     let mut routes = BTreeMap::new();
     let problems = inline.chain(declared).filter_map(|(name, scope, registry)| {
@@ -521,21 +523,21 @@ fn tls_policies_by_url(named: &[NamedRegistry]) -> Validated<BTreeMap<RegistryUr
     }
 }
 
+// A written version still calls for URL validation when Source::read rejects
+// the range or the simultaneous presence of a path.
 fn parse_entry_registry(
+    raw: &RawDependency,
     name: Option<&PackageName>,
-    has_version: bool,
-    registry: Option<&str>,
 ) -> Validated<Option<RegistryUrl>, Error> {
-    match (registry, has_version) {
-        (None, _) => Ok(None),
-        (Some(_), false) => Err(NonEmptyVec::from(Error::RegistryWithoutScope)),
-        (Some(url), true) => match name {
-            Some(pkg) => checked_registry(pkg, url).map(Some).map_err(NonEmptyVec::from),
-            None => RegistryUrl::try_from(url)
-                .map(|_| None)
-                .map_err(|e| NonEmptyVec::from(Error::RegistryUrl(e))),
-        },
+    match (raw.registry.as_deref(), &raw.version, name) {
+        (None, _, _) => Ok(None),
+        (Some(_), None, _) => Err(Error::RegistryWithoutScope),
+        (Some(url), Some(_), Some(pkg)) => checked_registry(pkg, url).map(Some),
+        (Some(url), Some(_), None) => {
+            RegistryUrl::try_from(url).map(|_| None).map_err(Error::RegistryUrl)
+        }
     }
+    .map_err(NonEmptyVec::from)
 }
 
 fn parse_delivery(

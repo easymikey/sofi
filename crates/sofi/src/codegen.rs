@@ -32,10 +32,10 @@ use content::{
     ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types, write_escaped,
 };
 use css::{StyleTypes, style, style_types, tokens_module};
+#[cfg(feature = "pretty")]
+use docs::allow_generated;
 #[cfg(not(feature = "pretty"))]
 use docs::allow_items;
-#[cfg(feature = "pretty")]
-use docs::{allow_dead_code, allow_deprecated};
 pub(crate) use docs::{code_text, docs};
 use docs::{deprecation, element_docs, prose_text, touches_deprecated};
 use element::{
@@ -144,11 +144,11 @@ impl ModuleSource {
         #[cfg(not(feature = "pretty"))]
         let text = self.tokens.to_string();
         let header = ModuleHeader { source: &self.source, note: self.header_note };
-        render_module(header, &self.bodies, text)
+        render_module(header, &self.bodies, &text)
     }
 }
 
-pub(crate) fn render_module(header: ModuleHeader<'_>, bodies: &Bodies, text: String) -> String {
+pub(crate) fn render_module(header: ModuleHeader<'_>, bodies: &Bodies, text: &str) -> String {
     let code = bodies.apply(text);
     format!(
         "{GENERATED_HEADER} from {}. Do not edit.{}\n\n{code}",
@@ -483,7 +483,7 @@ fn build_module_source(
 ) -> Result<ModuleSource, Error> {
     bodies.verify(&tokens)?;
     #[cfg(feature = "pretty")]
-    let file = allow_dead_code(allow_deprecated(syn::parse2(tokens).map_err(crate::error::emit)?));
+    let file = allow_generated(syn::parse2(tokens).map_err(crate::error::emit)?);
     #[cfg(not(feature = "pretty"))]
     let tokens = allow_items(tokens);
     Ok(ModuleSource {

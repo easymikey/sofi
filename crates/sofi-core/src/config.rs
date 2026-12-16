@@ -1421,6 +1421,69 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
     }
 
     #[test]
+    fn registry_checks_follow_written_version_even_when_source_or_name_is_invalid() {
+        let text = r#"[dependencies]
+"@a/one" = { path = "app", version = "1", registry = "bad" }
+"@a/two" = { path = "app", registry = "bad" }
+"bad/name" = { version = "latest", registry = "bad" }
+"plain" = { version = "1", registry = "bad" }
+"#;
+        let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
+        let causes: Vec<_> = problems
+            .iter()
+            .map(|problem| match problem {
+                Problem::Entry { cause, .. } | Problem::File(cause) => cause,
+            })
+            .collect();
+        assert!(
+            matches!(
+                causes.as_slice(),
+                [
+                    ConfigError::TwoSources,
+                    ConfigError::RegistryUrl(_),
+                    ConfigError::RegistryWithoutScope,
+                    ConfigError::Range(_),
+                    ConfigError::Range(_),
+                    ConfigError::RegistryUrl(_),
+                    ConfigError::RegistryWithoutScope,
+                ]
+            ),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn moving_duplicate_scopes_keeps_comments_and_uses_the_first_alias() -> Outcome {
+        let text = "[registries.old]
+url = 'https://old.example/'
+scopes = [
+  '@keep', # keep
+  '@move', # remove
+  # middle
+  '@move', # remove again
+  '@other', # other
+  '@move', # end
+]
+[registries.first]
+url = 'https://new.example/'
+scopes = ['@first']
+[registries.second]
+url = 'https://new.example'
+scopes = ['@second']
+";
+        let doc = ConfigDocument::parse(Path::new("sofi.toml"), text)?;
+        let url = RegistryUrl::try_from("https://new.example/")?;
+        let edited = doc.with_scope_registry("@move", &url, false)?.text();
+        let expected = text
+            .replace("  '@move', # remove\n", "")
+            .replace("  '@move', # remove again\n", "")
+            .replace("  '@move', # end\n", "")
+            .replace("['@first']", "['@first', \"@move\"]");
+        assert_eq!(edited, expected);
+        Ok(())
+    }
+
+    #[test]
     fn duplicate_scope_routes_report_all_conflicts_deterministically() {
         let text = r#"
 [registries.first]

@@ -13,8 +13,7 @@ pub(super) fn name(input: ParseStream<'_>) -> Result<(String, TokenStream)> {
     }
     let first = input.parse::<TokenTree>()?;
     let tail = std::iter::from_fn(|| {
-        (input.peek(Token![-]) || input.peek(Token![:]) || input.peek(Token![::]))
-            .then(|| name_tail(input))
+        (input.peek(Token![-]) || input.peek(Token![:])).then(|| name_tail(input))
     })
     .collect::<Result<TokenStream>>()?;
     let tokens = quote! { #first #tail };
@@ -68,9 +67,12 @@ fn raw(key: &str) -> bool {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))
 }
 fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> String {
+    const LIMIT: usize = 2;
+    let length = name.chars().count();
     candidates
+        .filter(|candidate| length.abs_diff(candidate.chars().count()) <= LIMIT)
         .map(|candidate| (strsim::osa_distance(name, candidate), candidate))
-        .filter(|(distance, _)| *distance <= 2)
+        .filter(|(distance, _)| *distance <= LIMIT)
         .min()
         .map(|(_, closest)| format!("; did you mean `{closest}`?"))
         .unwrap_or_default()
@@ -88,7 +90,7 @@ pub(super) fn element(
     let mut shorthand_id = false;
     let attrs = std::iter::from_fn(|| {
         (!input.peek(token::Brace) && !input.peek(Token![;]))
-            .then(|| attribute(input, schema, tag, &mut shorthand_id))
+            .then(|| attribute(input, (kit, schema), tag, &mut shorthand_id))
     })
     .collect::<Result<TokenStream>>()?;
     let children = if input.peek(token::Brace) {
@@ -117,17 +119,18 @@ fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> R
 }
 fn attribute(
     input: ParseStream<'_>,
-    schema: &Element,
+    (kit, schema): (&Kit, &Element),
     tag: &str,
     shorthand_id: &mut bool,
 ) -> Result<TokenStream> {
     if input.peek(Token![.]) {
         return class(input);
     }
-    if input.peek(Token![#]) && core::mem::replace(shorthand_id, true) {
+    let is_id = input.peek(Token![#]);
+    if is_id && core::mem::replace(shorthand_id, true) {
         return Err(input.error("duplicate shorthand id on custom element"));
     }
-    if input.peek(Token![#]) {
+    if is_id {
         input.parse::<Token![#]>()?;
         let (id, tokens) = name(input)?;
         let span = tokens.span();
@@ -139,20 +142,19 @@ fn attribute(
     if !has_value && input.peek(Token![?]) && input.peek2(token::Bracket) {
         input.parse::<Token![?]>()?;
     }
-    let bracketed = input.peek(token::Bracket);
-    let setter = schema.attrs.get(&key);
+    let setter = schema.setter(kit, &key);
     if setter.is_none() && raw(&key) {
         return raw_attribute(input, &tokens, &key, has_value);
     }
     let parse::Attr { mut method, flag } = setter.cloned().ok_or_else(|| {
-        let hint = suggestion(&key, schema.attrs.keys());
+        let hint = suggestion(&key, schema.names(kit));
         Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`{hint}"))
     })?;
     method.set_span(span);
     if !has_value && !flag {
         return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
     }
-    let arg = if bracketed {
+    let arg = if input.peek(token::Bracket) {
         typed_bracket(input, has_value, flag)?
     } else if has_value {
         value(input)?

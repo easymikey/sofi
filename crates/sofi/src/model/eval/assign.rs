@@ -1,9 +1,12 @@
 //! Three-valued structural assignability for `extends` and utility types.
 
-use super::ir::{EvalObject, EvalTupleElem, EvalType, ObjectLayer, PropKey, object_is_empty};
+use super::ir::{
+    EvalObject, EvalTupleElem, EvalType, ObjectLayer, PropKey, TupleKind, object_is_empty,
+};
 use super::object::{lookup_object_prop, obj_keys};
 use super::template::matches_concrete_pattern;
 use super::{EvalState, tick_state};
+use crate::model::Presence;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Extends {
@@ -272,8 +275,12 @@ fn tuple_pair_assignable<'a>(
     b: &EvalTupleElem<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    if (a.optional && !b.optional) || (a.rest != b.rest) {
-        return Extends::Never;
+    match (a.kind, b.kind) {
+        (TupleKind::Fixed(Presence::Optional), TupleKind::Fixed(Presence::Required))
+        | (TupleKind::Rest, TupleKind::Fixed(_))
+        | (TupleKind::Fixed(_), TupleKind::Rest) => Extends::Never,
+        (TupleKind::Fixed(_), TupleKind::Fixed(_)) | (TupleKind::Rest, TupleKind::Rest) => {
+            eval_assignable(&a.ty, &b.ty, state)
+        }
     }
-    eval_assignable(&a.ty, &b.ty, state)
 }

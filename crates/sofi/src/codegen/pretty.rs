@@ -67,8 +67,8 @@ impl Bodies {
     /// `code`, the printed module or a file of it, with each
     /// `{ placeholder }` replaced by its body, indented one level deeper than
     /// the placeholder's line. A placeholder `code` lacks is skipped.
-    pub(super) fn apply(&self, code: String) -> String {
-        apply_bodies(&self.entries, code)
+    pub(super) fn apply<'a>(&'a self, code: &'a str) -> impl fmt::Display + 'a {
+        fmt::from_fn(move |f| write_bodies(f, &self.entries, code))
     }
 
     /// The tokens of the body behind `placeholder`; none for any other name,
@@ -85,20 +85,18 @@ impl Bodies {
 }
 
 fn verify_bodies(bodies: &Bodies, tokens: &TokenStream) -> Result<(), GenerationError> {
-    if bodies.entries.is_empty() && bodies.first_duplicate.is_none() {
+    if let Some(duplicate) = &bodies.first_duplicate {
+        return Err(GenerationError::DuplicateBody(duplicate.clone()));
+    }
+    if bodies.entries.is_empty() {
         return Ok(());
     }
     let scan = scan_tokens(tokens, &bodies.entries);
-    let duplicate = bodies
-        .first_duplicate
-        .as_ref()
-        .map(|placeholder| GenerationError::DuplicateBody(placeholder.clone()));
-    let in_body = find_body_placeholder(&bodies.entries);
-    let in_text = [scan.placeholder_in_literal, in_body]
-        .into_iter()
-        .flatten()
-        .min()
-        .map(GenerationError::PlaceholderInText);
+    let in_bodies =
+        bodies.entries.values().filter_map(|body| placeholder_in(&bodies.entries, body));
+    if let Some(hit) = in_bodies.chain(scan.placeholder_in_literal.as_ref()).min() {
+        return Err(GenerationError::PlaceholderInText(hit.clone()));
+    }
     let unmatched = bodies
         .entries
         .keys()
@@ -106,7 +104,7 @@ fn verify_bodies(bodies: &Bodies, tokens: &TokenStream) -> Result<(), Generation
         .or_else(|| scan.ident_counts.keys().find(|ident| !bodies.entries.contains_key(*ident)))
         .cloned()
         .map(GenerationError::UnmatchedPlaceholder);
-    duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
+    unmatched.map(Err).unwrap_or(Ok(()))
 }
 
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
@@ -123,19 +121,12 @@ fn insert_entry(mut bodies: Bodies, (key, body): (String, String)) -> Bodies {
     bodies
 }
 
-fn find_body_placeholder(entries: &BTreeMap<String, String>) -> Option<String> {
-    entries.keys().find(|placeholder| any_body_contains(entries, placeholder)).cloned()
-}
-
-fn any_body_contains(entries: &BTreeMap<String, String>, placeholder: &str) -> bool {
-    entries.values().any(|body| body.contains(PREFIX) && body.contains(placeholder))
-}
-
-fn apply_bodies(entries: &BTreeMap<String, String>, code: String) -> String {
-    if entries.is_empty() {
-        return code;
+// Most bodies and literals contain no prefix. Check that once per text, not once per key.
+fn placeholder_in<'a>(entries: &'a BTreeMap<String, String>, text: &str) -> Option<&'a String> {
+    if !text.contains(PREFIX) {
+        return None;
     }
-    fmt::from_fn(|f| write_bodies(f, entries, &code)).to_string()
+    entries.keys().find(|placeholder| text.contains(placeholder.as_str()))
 }
 
 fn write_bodies(
@@ -143,6 +134,9 @@ fn write_bodies(
     entries: &BTreeMap<String, String>,
     code: &str,
 ) -> fmt::Result {
+    if entries.is_empty() {
+        return f.write_str(code);
+    }
     let mut cursor = 0;
     let mut matches = code.match_indices(PREFIX);
     while let Some((open, close, body)) =
@@ -218,10 +212,7 @@ fn record_ident(scan: &mut Scan, ident: &Ident) {
 }
 
 fn record_literal(scan: &mut Scan, entries: &BTreeMap<String, String>, text: &str) {
-    if !text.contains(PREFIX) {
-        return;
-    }
-    let Some(hit) = entries.keys().find(|placeholder| text.contains(placeholder.as_str())) else {
+    let Some(hit) = placeholder_in(entries, text) else {
         return;
     };
     if scan.placeholder_in_literal.as_ref().is_none_or(|prev| hit < prev) {
@@ -372,7 +363,7 @@ mod tests {
         let tokens: TokenStream = code.parse().unwrap_or_default();
         bodies
             .verify(&quote! { #extra #tokens })
-            .map(|()| bodies.apply(code.to_owned()))
+            .map(|()| bodies.apply(code).to_string())
             .unwrap_or_else(|error| error.source().map(ToString::to_string).unwrap_or_default())
     }
 
@@ -472,6 +463,14 @@ mod tests {
         view(&name("One")),
         IN_TEXT
     )]
+    #[case::smallest_embedded_placeholder_across_bodies_and_literals(
+        Bodies::default()
+            .with(&name("One"), "view", "__sofi_body_Two_view".to_owned())
+            .with(&name("Two"), "view", "x__sofi_body_One_view_suffix".to_owned()),
+        quote! { "__sofi_body_Two_view" },
+        String::new(),
+        IN_TEXT
+    )]
     #[case::multiline_body_preserves_blank_lines(
         Bodies::default().with(&name("One"), "view", "first\n\n    last\n".to_owned()),
         quote! {},
@@ -522,7 +521,7 @@ fn b() {
     }
 }
 ";
-        assert_eq!(merged.apply(code), expected);
+        assert_eq!(merged.apply(&code).to_string(), expected);
         assert_eq!(
             merged.tokens(&Bodies::placeholder(&name("Beta"), "rsx").to_string()).to_string(),
             quote!(rsx!(div {})).to_string()

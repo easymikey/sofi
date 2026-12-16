@@ -20,23 +20,31 @@ pub(crate) fn check_project_edit(
     let matches = match (condition, original) {
         (Expected::Missing, File::Found { .. }) => false,
         (Expected::OriginalRead, File::Found { .. }) => read_file(path)? == *original,
-        (_, File::Missing { path: expected }) => match std::fs::symlink_metadata(path) {
-            Ok(_) => false,
-            Err(error) if error.kind() == ErrorKind::NotFound => path == expected,
-            Err(error) => {
-                return Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&error) });
-            }
-        },
+        (Expected::Missing | Expected::OriginalRead, File::Missing { path: expected }) => {
+            vacant(path)? && path == expected
+        }
     };
     matches.then_some(()).ok_or_else(|| FileError::ConfigChanged { path: path.to_owned() })
+}
+
+fn vacant(path: &Path) -> Result<bool, FileError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&error) }),
+    }
 }
 
 /// Stages a project edit beside its target and publishes it only against the original read.
 pub(crate) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool, FileError> {
     use std::io::Write as _;
 
-    let (path, expected) = match original {
-        File::Found { path, bytes: held, .. } => (path, Some(held.as_slice())),
+    let (path, resolved) = match original {
+        File::Found { path, bytes: held, .. } if held == bytes => {
+            check_project_edit(path, Expected::OriginalRead, original)?;
+            return Ok(false);
+        }
+        File::Found { path, .. } => (path, std::fs::canonicalize(path).ok()),
         File::Missing { path } => (path, None),
     };
     let changed = || FileError::ConfigChanged { path: path.clone() };
@@ -45,14 +53,8 @@ pub(crate) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool
     let conflict = |error: io::Error, kind| {
         (error.kind() == kind).then(changed).unwrap_or_else(|| failed(error))
     };
-    if expected == Some(bytes) {
-        return (read_file(path)? == *original).then_some(false).ok_or_else(changed);
-    }
 
-    let target = match expected {
-        None => path.clone(),
-        Some(_) => std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()),
-    };
+    let target = resolved.as_ref().unwrap_or(path);
     let parent =
         target.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).map_err(failed)?;
@@ -66,21 +68,22 @@ pub(crate) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool
             held if held.kind() == ErrorKind::AlreadyExists => FileError::ConfigLocked { lock },
             other => failed(other),
         })?;
-    if expected.is_some() {
+    if let File::Found { .. } = original {
         let metadata =
-            std::fs::metadata(&target).map_err(|error| conflict(error, ErrorKind::NotFound))?;
+            std::fs::metadata(target).map_err(|error| conflict(error, ErrorKind::NotFound))?;
         staged.as_file().set_permissions(metadata.permissions()).map_err(failed)?;
     }
     staged.as_file().write_all(bytes).and_then(|()| staged.as_file().sync_all()).map_err(failed)?;
-    if expected.is_some() && read_file(path)? != *original {
-        return Err(changed());
-    }
-    if expected.is_some() {
-        staged.persist(target).map_err(|error| failed(error.error))?;
-    } else {
-        staged
-            .persist_noclobber(target)
-            .map_err(|error| conflict(error.error, ErrorKind::AlreadyExists))?;
+    match original {
+        File::Found { .. } => {
+            check_project_edit(path, Expected::OriginalRead, original)?;
+            staged.persist(target).map_err(|error| failed(error.error))?;
+        }
+        File::Missing { .. } => {
+            staged
+                .persist_noclobber(target)
+                .map_err(|error| conflict(error.error, ErrorKind::AlreadyExists))?;
+        }
     }
     Ok(true)
 }
@@ -294,6 +297,23 @@ mod tests {
             Err(FileError::ConfigChanged { path: path.clone() })
         );
         assert_eq!(std::fs::read(path).unwrap(), b"# first\n");
+    }
+
+    #[rstest::rstest]
+    #[case::noop(b"old")]
+    #[case::rewrite(b"new")]
+    fn stale_bytes_reject_an_edit_without_leaving_a_lock(#[case] bytes: &[u8]) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sofi.toml");
+        std::fs::write(&path, "old").unwrap();
+        let original = read_file(&path).unwrap();
+        std::fs::write(&path, "now").unwrap();
+        assert_eq!(
+            replace_project_file(&original, bytes),
+            Err(FileError::ConfigChanged { path: path.clone() })
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"now");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

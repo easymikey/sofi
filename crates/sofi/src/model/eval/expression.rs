@@ -3,7 +3,7 @@
 use super::conditional::eval_conditional;
 use super::index::{eval_indexed_access, eval_operator};
 use super::ir::{
-    ComputedField, EvalObject, EvalTupleElem, EvalType, make_intersection, make_union,
+    ComputedField, EvalObject, EvalTupleElem, EvalType, TupleKind, make_intersection, make_union,
     number_literal, prop_key_string,
 };
 use super::object::{eval_mapped, eval_members, prop_key};
@@ -12,7 +12,7 @@ use super::references::{eval_import_common, eval_type_query, eval_type_ref};
 use super::template::{eval_tpl_lit, tpl_quasi_str};
 use super::{EvalScope, EvalState, record_cutoff, span_pair, tick_state};
 use crate::model::typescript::unparen;
-use crate::model::{HostKind, UnionMember};
+use crate::model::{HostKind, Presence, UnionMember};
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ObjectPropertyKind, TSLiteral, TSTupleElement, TSType,
 };
@@ -83,7 +83,7 @@ fn eval_lit<'a>(lit: &TSLiteral<'a>) -> EvalType<'a> {
             EvalType::StringLit { value: bi.value.as_str().to_owned(), label: None }
         }
         TSLiteral::TemplateLiteral(tpl) => {
-            let value = tpl.quasis.first().map(tpl_quasi_str).unwrap_or_default();
+            let value = tpl.quasis.first().map(tpl_quasi_str).unwrap_or_default().to_owned();
             EvalType::StringLit { value, label: None }
         }
         TSLiteral::UnaryExpression(u) => {
@@ -124,8 +124,7 @@ fn eval_tuple_elem<'ar, 'a>(
     if let TSTupleElement::TSOptionalType(opt) = item {
         return vec![EvalTupleElem {
             ty: eval_ts_type(scope, &opt.type_annotation, state),
-            optional: true,
-            rest: false,
+            kind: TupleKind::Fixed(Presence::Optional),
         }];
     }
     if let TSTupleElement::TSRestType(rest) = item {
@@ -134,8 +133,7 @@ fn eval_tuple_elem<'ar, 'a>(
     item.as_ts_type()
         .map(|ts_ty| EvalTupleElem {
             ty: eval_ts_type(scope, unparen(ts_ty), state),
-            optional: false,
-            rest: false,
+            kind: TupleKind::Fixed(Presence::Required),
         })
         .into_iter()
         .collect()
@@ -146,7 +144,7 @@ fn tuple_rest(ty: EvalType<'_>) -> Vec<EvalTupleElem<'_>> {
         return items;
     }
     let ty = if let EvalType::Array(elem) = ty { *elem } else { ty };
-    vec![EvalTupleElem { ty, optional: false, rest: true }]
+    vec![EvalTupleElem { ty, kind: TupleKind::Rest }]
 }
 
 pub(super) fn eval_const_expr<'ar, 'a>(
@@ -230,7 +228,10 @@ fn eval_const_array_elem<'ar, 'a>(
     state: &mut EvalState<'ar, 'a>,
 ) -> Option<EvalTupleElem<'a>> {
     let expr = elem.as_expression()?;
-    Some(EvalTupleElem { ty: eval_const_expr(scope, expr, state), optional: false, rest: false })
+    Some(EvalTupleElem {
+        ty: eval_const_expr(scope, expr, state),
+        kind: TupleKind::Fixed(Presence::Required),
+    })
 }
 
 fn eval_const_object<'ar, 'a>(

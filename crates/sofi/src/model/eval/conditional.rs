@@ -311,7 +311,7 @@ fn match_tpl_str<'a>(
     let Some(quasi) = tpl.quasis.get(idx).map(tpl_quasi_str) else {
         return input.is_empty();
     };
-    let Some(rest) = input.strip_prefix(&quasi) else {
+    let Some(rest) = input.strip_prefix(quasi) else {
         return false;
     };
     match_tpl_hole(m, rest, tpl, idx)
@@ -331,9 +331,9 @@ fn match_tpl_hole<'a>(
         return capture_hole(m, rest, hole, idx);
     }
     if idx + 1 >= tpl.types.len() {
-        return rest.strip_suffix(&next_quasi).is_some_and(|head| capture_hole(m, head, hole, idx));
+        return rest.strip_suffix(next_quasi).is_some_and(|head| capture_hole(m, head, hole, idx));
     }
-    rest.match_indices(&next_quasi)
+    rest.match_indices(next_quasi)
         .find_map(|(pos, _)| {
             let head = rest.get(..pos).unwrap_or_default();
             let tail = rest.get(pos..).unwrap_or_default();

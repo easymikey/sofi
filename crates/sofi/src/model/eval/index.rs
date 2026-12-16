@@ -2,12 +2,13 @@
 
 use super::expression::eval_ts_type;
 use super::ir::{
-    EvalObject, EvalTupleElem, EvalType, NumKey, ObjectLayer, PropKey, eval_key, make_union,
-    number_literal, union_items,
+    EvalObject, EvalTupleElem, EvalType, NumKey, ObjectLayer, PropKey, TupleKind, eval_key,
+    make_union, number_literal, union_items,
 };
 use super::object::{lookup_object_prop, obj_keys};
 use super::template::TemplatePattern;
 use super::{EvalScope, EvalState, record_cutoff, tick_state};
+use crate::model::Presence;
 use oxc_ast::ast::{TSIndexedAccessType, TSTypeOperator, TSTypeOperatorOperator};
 use oxc_ecmascript::ToUint32 as _;
 use std::collections::BTreeSet;
@@ -44,19 +45,15 @@ fn index_non_union<'a>(
     idx: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    if matches!(idx, EvalType::Never) || matches!(obj, EvalType::Never) {
-        return EvalType::Never;
+    use EvalType::{Any, Cutoff, Never, Unresolved};
+
+    match (obj, idx) {
+        (Never, _) | (_, Never) => Never,
+        (Cutoff, _) | (_, Cutoff) => Cutoff,
+        (Unresolved, _) | (_, Unresolved) => Unresolved,
+        (Any, _) | (_, Any) => Any,
+        (object, index) => index_concrete(object, index, state),
     }
-    if matches!(obj, EvalType::Cutoff) || matches!(idx, EvalType::Cutoff) {
-        return EvalType::Cutoff;
-    }
-    if matches!(obj, EvalType::Unresolved) || matches!(idx, EvalType::Unresolved) {
-        return EvalType::Unresolved;
-    }
-    if matches!(obj, EvalType::Any) || matches!(idx, EvalType::Any) {
-        return EvalType::Any;
-    }
-    index_concrete(obj, idx, state)
 }
 
 fn index_concrete<'a>(
@@ -114,7 +111,11 @@ pub(super) fn index_tuple_by_number<'a>(elems: &[EvalTupleElem<'a>]) -> EvalType
 }
 
 fn tuple_elem_value<'a>(elem: &EvalTupleElem<'a>) -> EvalType<'a> {
-    if elem.optional { make_union([elem.ty.clone(), EvalType::Undefined]) } else { elem.ty.clone() }
+    if elem.kind == TupleKind::Fixed(Presence::Optional) {
+        make_union([elem.ty.clone(), EvalType::Undefined])
+    } else {
+        elem.ty.clone()
+    }
 }
 
 fn index_tuple_lit<'a>(elems: &[EvalTupleElem<'a>], index: f64) -> EvalType<'a> {
@@ -129,18 +130,18 @@ fn index_tuple_lit<'a>(elems: &[EvalTupleElem<'a>], index: f64) -> EvalType<'a> 
     };
 
     if let Some(elem) = elems.get(pos)
-        && !elem.rest
+        && elem.kind != TupleKind::Rest
     {
         return tuple_elem_value(elem);
     }
     match elems.last() {
-        Some(last) if last.rest => last.ty.clone(),
+        Some(EvalTupleElem { kind: TupleKind::Rest, ty }) => ty.clone(),
         Some(_) | None => EvalType::Unresolved,
     }
 }
 
 fn tuple_length_type<'a>(elems: &[EvalTupleElem<'a>]) -> EvalType<'a> {
-    if elems.iter().any(|e| e.optional || e.rest) {
+    if elems.iter().any(|e| e.kind != TupleKind::Fixed(Presence::Required)) {
         return EvalType::Number;
     }
     i32::try_from(elems.len()).ok().map(f64::from).map(number_literal).unwrap_or(EvalType::Number)

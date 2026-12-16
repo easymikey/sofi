@@ -60,16 +60,24 @@ impl FromStr for AssetPath {
     type Err = AssetPathError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let path = Path::new(text);
-        let outside = path
+        let kept = Path::new(text)
             .components()
-            .find(|part| !matches!(part, Component::Normal(_) | Component::CurDir));
-        let kept: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
-        match outside {
-            Some(Component::ParentDir) => Err(AssetPathError::Parent { path: text.to_owned() }),
-            Some(_) => Err(AssetPathError::Absolute { path: text.to_owned() }),
-            None if kept.as_os_str().is_empty() => Err(AssetPathError::Empty),
-            None => Ok(Self(kept)),
+            .filter_map(|part| asset_component(part, text))
+            .collect::<Result<PathBuf, _>>()?;
+        (!kept.as_os_str().is_empty()).then_some(Self(kept)).ok_or(AssetPathError::Empty)
+    }
+}
+
+fn asset_component<'a>(
+    part: Component<'a>,
+    text: &str,
+) -> Option<Result<Component<'a>, AssetPathError>> {
+    match part {
+        Component::CurDir => None,
+        Component::Normal(_) => Some(Ok(part)),
+        Component::ParentDir => Some(Err(AssetPathError::Parent { path: text.to_owned() })),
+        Component::Prefix(_) | Component::RootDir => {
+            Some(Err(AssetPathError::Absolute { path: text.to_owned() }))
         }
     }
 }
