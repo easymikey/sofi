@@ -8,7 +8,7 @@ use std::{
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Statement, TSType, TSTypeOperatorOperator};
 use oxc_parser::Parser;
-use oxc_span::{SourceType, Span};
+use oxc_span::SourceType;
 
 use super::{Nullish, TypeCertainty, ValueKind, ValueType, eval};
 #[cfg(test)]
@@ -142,38 +142,14 @@ impl<'p> TypeLookup<'p> {
 }
 
 /// Unwraps parentheses and `readonly` type operators.
-pub(super) fn unparen<'a>(mut ty: &'a TSType<'a>) -> &'a TSType<'a> {
-    while let Some(next) = step_unparen(ty) {
-        ty = next;
+pub(super) fn unparen<'a>(ty: &'a TSType<'a>) -> &'a TSType<'a> {
+    let mut inner = ty.without_parenthesized();
+    while let TSType::TSTypeOperatorType(op) = inner
+        && op.operator == TSTypeOperatorOperator::Readonly
+    {
+        inner = op.type_annotation.without_parenthesized();
     }
-    ty
-}
-
-fn step_unparen<'a>(ty: &'a TSType<'a>) -> Option<&'a TSType<'a>> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-paren and non-readonly AST variants stop unwrapping"
-    )]
-    match ty {
-        TSType::TSParenthesizedType(inner) => Some(&inner.type_annotation),
-        TSType::TSTypeOperatorType(op) if op.operator == TSTypeOperatorOperator::Readonly => {
-            Some(&op.type_annotation)
-        }
-        _ => None,
-    }
-}
-
-/// Unwraps only parentheses (preserving `readonly`).
-pub(super) fn unparen_only<'a>(mut ty: &'a TSType<'a>) -> &'a TSType<'a> {
-    while let TSType::TSParenthesizedType(inner) = ty {
-        ty = &inner.type_annotation;
-    }
-    ty
-}
-
-/// The source text covered by `span` in `source`.
-pub(crate) fn text_of(span: Span, source: &str) -> &str {
-    span.source_text(source)
+    inner
 }
 
 /// Parses inline CEM `type.text` into `allocator` via `type __Sofi = (\n{text}\n);`.

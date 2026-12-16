@@ -75,12 +75,14 @@ mod tests {
     #[rstest]
     #[case::relative("../view.jsx")]
     #[case::symlink("./link/view.tsx")]
+    #[case::dangling_symlink("./dangling/view.tsx")]
     #[case::mapped("#view")]
     fn missing_declarations_outside_the_package_are_not_watched(#[case] specifier: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("pkg");
         std::fs::create_dir(&root).unwrap();
         std::os::unix::fs::symlink(tmp.path(), root.join("link")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("absent"), root.join("dangling")).unwrap();
         let manifest = root.join("custom-elements.json");
         std::fs::copy("fixtures/exports/missing.json", &manifest).unwrap();
         std::fs::write(root.join("package.json"), r##"{"imports":{"#view":"./link/view.js"}}"##)

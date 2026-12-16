@@ -2,9 +2,7 @@
 
 use proc_macro2::{TokenStream, TokenTree};
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    ops::Range,
     path::Path,
 };
 
@@ -144,21 +142,17 @@ fn is_generated(text: &str) -> bool {
 
 fn scan_file(mut mentions: UsedMentions, file: &SourceFile) -> UsedMentions {
     match file.kind {
-        SourceKind::Html => record_markup(&mut mentions, html_custom_tags(&file.text)),
+        SourceKind::Html => record_markup(&mut mentions, lint::html_tags(&file.text)),
         SourceKind::Rust => scan_rust(&file.text, &mut mentions),
     }
     mentions
 }
 
-fn record_markup(mentions: &mut UsedMentions, names: impl Iterator<Item = String>) {
-    for tag in names {
+fn record_markup(mentions: &mut UsedMentions, tags: Vec<lint::StartTag>) {
+    for tag in tags.into_iter().map(|tag| tag.name).filter(|name| is_custom_tag(name)) {
         crate::claim(&mut mentions.markup, tag.clone());
         crate::claim(&mut mentions.tags, tag);
     }
-}
-
-fn html_custom_tags(text: &str) -> impl Iterator<Item = String> {
-    lint::html_tags(text).into_iter().map(|tag| tag.name).filter(|name| is_custom_tag(name))
 }
 
 fn is_custom_tag(name: &str) -> bool {
@@ -171,76 +165,39 @@ fn scan_rust(text: &str, mentions: &mut UsedMentions) {
         mentions.incomplete = true;
         return;
     };
-    let mut source = Cow::Borrowed(text);
-    scan_tokens(stream.clone(), &mut source, 0..text.len(), mentions);
-    let maud = lint::maud_tags_in_stream(&source, stream)
-        .into_iter()
-        .map(|tag| tag.name)
-        .filter(|name| is_custom_tag(name));
-    record_markup(mentions, maud);
+    scan_tokens(stream.clone(), text, mentions);
+    record_markup(mentions, lint::maud_tags_in_stream(text, stream));
 }
 
-fn scan_tokens(
-    stream: TokenStream,
-    source: &mut Cow<'_, str>,
-    bounds: Range<usize>,
-    mentions: &mut UsedMentions,
-) {
-    let (end, _) = stream.into_iter().fold((bounds.start, false), |previous, token| {
-        scan_token(token, previous, source, mentions)
-    });
-    mask_comments(source, end..bounds.end);
-}
-
-fn scan_token(
-    token: TokenTree,
-    (end, lifetime): (usize, bool),
-    source: &mut Cow<'_, str>,
-    mentions: &mut UsedMentions,
-) -> (usize, bool) {
-    let span = token.span().byte_range();
-    // proc_macro2 expands doc comments into #[doc = "..."] with the comment's span.
-    if source.get(span.clone()).is_some_and(|s| s.starts_with("//") || s.starts_with("/*")) {
-        return (end, false);
+fn scan_tokens(stream: TokenStream, source: &str, mentions: &mut UsedMentions) {
+    let mut lifetime = false;
+    for token in stream.into_iter().filter(|t| !lint::is_doc_comment(source, t)) {
+        lifetime = scan_token(token, lifetime, source, mentions);
     }
-    mask_comments(source, end..span.start);
+}
+
+// A tick marks the next identifier as a lifetime or label, not a component.
+fn scan_token(token: TokenTree, lifetime: bool, source: &str, mentions: &mut UsedMentions) -> bool {
     match token {
-        TokenTree::Group(group) => scan_tokens(
-            group.stream(),
-            source,
-            group.span_open().byte_range().end..group.span_close().byte_range().start,
-            mentions,
-        ),
+        TokenTree::Group(group) => scan_tokens(group.stream(), source, mentions),
         TokenTree::Ident(ident) if !lifetime => {
             let name = ident.to_string();
             let name = name.strip_prefix("r#").map(str::to_owned).unwrap_or(name);
             crate::claim(&mut mentions.idents, name);
         }
         TokenTree::Ident(_) => {}
-        TokenTree::Literal(_) => collect_literal(token, mentions),
-        TokenTree::Punct(punct) => return (span.end, punct.as_char() == '\''),
+        TokenTree::Literal(literal) => collect_literal(literal, mentions),
+        TokenTree::Punct(punct) => return punct.as_char() == '\'',
     }
-    (span.end, false)
+    false
 }
 
-// Maud reads original source slices. Blank comment gaps without shifting token byte offsets.
-fn mask_comments(source: &mut Cow<'_, str>, gap: Range<usize>) {
-    if source.get(gap.clone()).is_some_and(|s| s.contains('/')) {
-        let spaces = " ".repeat(gap.len());
-        source.to_mut().replace_range(gap, &spaces);
-    }
-}
-
-fn collect_literal(token: TokenTree, mentions: &mut UsedMentions) {
-    if let Ok(literal) = syn::parse2::<syn::LitStr>(token.into()) {
-        collect_string_tags(&literal.value(), mentions);
-    }
-}
-
-fn collect_string_tags(text: &str, mentions: &mut UsedMentions) {
-    record_markup(mentions, html_custom_tags(text));
-    if is_custom_tag(text) {
-        crate::claim(&mut mentions.tags, text.to_owned());
+fn collect_literal(literal: proc_macro2::Literal, mentions: &mut UsedMentions) {
+    let syn::Lit::Str(literal) = syn::Lit::new(literal) else { return };
+    let text = literal.value();
+    record_markup(mentions, lint::html_tags(&text));
+    if is_custom_tag(&text) {
+        crate::claim(&mut mentions.tags, text);
     }
 }
 
@@ -260,6 +217,10 @@ mod tests {
     #[case::docs_and_lifetimes(
         "//! <sl-inner>\n/// <sl-outer>\n/** <sl-block> */ &'SlFake SlReal",
         &["SlReal"], &[]
+    )]
+    #[case::quoted_attribute_and_splice(
+        r#"html! { sl-panel "style"=[style] { (value) } }"#,
+        &["html", "sl", "panel", "style", "value"], &["sl-panel"]
     )]
     #[case::maud_comments(
         "/* é */ html! { /// sl-doc {}\n // sl-fake {}\n /* /* 🦀 */ sl-other {} */ sl-real {} }",

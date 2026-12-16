@@ -581,8 +581,7 @@ fn load_config(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let (file, registries) = zip_stop(read_config(shell, path), shell.registries(dir))?;
     match file.into_text() {
-        Ok((found, text)) => Config::read(&found, &text, registries)
-            .map_err(|problems| error::Error::Config { problems }.into()),
+        Ok((found, text)) => Config::read(&found, &text, registries).map_err(Stop::from),
         Err(file::Error::Missing { path: missing }) => {
             Err(Stop::Unconfigured { path: missing, registries })
         }

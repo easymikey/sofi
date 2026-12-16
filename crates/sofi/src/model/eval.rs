@@ -26,9 +26,7 @@ use oxc_syntax::number::ToJsString as _;
 use super::{
     Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
     UnionMember, ValueKind, ValueType,
-    typescript::{
-        TypeLookup, parse_type_in_arena, type_arguments, unparen, unparen_only, unparsed_analysis,
-    },
+    typescript::{TypeLookup, parse_type_in_arena, type_arguments, unparen, unparsed_analysis},
     value_type::host_name_kind,
 };
 use crate::manifest::declarations::{
@@ -165,30 +163,20 @@ struct MappedGroup<'a> {
 #[derive(Clone, Debug)]
 enum ObjectLayer<'a> {
     Literal {
-        chain: Option<Rc<EvalChain<'a>>>,
+        ctx: LayerCtx<'a>,
         fields: Vec<AstField<'a>>,
         index: BTreeMap<String, usize>,
-        span_id: (u32, u32),
-        file: Option<&'a Path>,
-        source: &'a str,
-        env: Option<Rc<EnvFrame<'a>>>,
-        packages: Vec<&'a Path>,
     },
     Computed {
         fields: Vec<ComputedField<'a>>,
         index: BTreeMap<String, usize>,
     },
     Mapped {
-        chain: Option<Rc<EvalChain<'a>>>,
+        ctx: LayerCtx<'a>,
         groups: Vec<MappedGroup<'a>>,
         index: BTreeMap<String, usize>,
         param: &'a str,
         body: Option<&'a TSType<'a>>,
-        span_id: (u32, u32),
-        file: Option<&'a Path>,
-        source: &'a str,
-        env: Option<Rc<EnvFrame<'a>>>,
-        packages: Vec<&'a Path>,
     },
     IndexSig {
         key: Box<EvalType<'a>>,
@@ -197,15 +185,32 @@ enum ObjectLayer<'a> {
 }
 
 #[derive(Clone, Debug)]
-enum LazyValue<'a> {
-    Ast {
-        chain: Option<Rc<EvalChain<'a>>>,
-        body: &'a TSType<'a>,
-        file: Option<&'a Path>,
-        source: &'a str,
-        env: Option<Rc<EnvFrame<'a>>>,
-        packages: Vec<&'a Path>,
-    },
+struct LayerCtx<'a> {
+    span_id: (u32, u32),
+    chain: Option<Rc<EvalChain<'a>>>,
+    file: Option<&'a Path>,
+    source: &'a str,
+    env: Option<Rc<EnvFrame<'a>>>,
+    packages: Vec<&'a Path>,
+}
+
+impl<'a> LayerCtx<'a> {
+    fn capture(scope: EvalScope<'_, '_, 'a>, span_id: (u32, u32)) -> Self {
+        Self {
+            span_id,
+            chain: scope.chain.cloned(),
+            file: scope.ctx.file,
+            source: scope.ctx.source,
+            env: scope.env.cloned(),
+            packages: scope.ctx.packages.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct LazyValue<'a> {
+    ctx: LayerCtx<'a>,
+    body: &'a TSType<'a>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -296,11 +301,9 @@ struct EnvFrame<'a> {
 }
 
 fn env_lookup<'e, 'a>(env: Option<&'e Rc<EnvFrame<'a>>>, name: &str) -> Option<&'e BoundParam<'a>> {
-    let frame = env?;
-    if let Some((_, bound)) = frame.bindings.iter().rfind(|(n, _)| n == name) {
-        return Some(bound);
-    }
-    env_lookup(frame.parent.as_ref(), name)
+    core::iter::successors(env, |frame| frame.parent.as_ref())
+        .find_map(|frame| frame.bindings.iter().rfind(|(n, _)| n == name))
+        .map(|(_, bound)| bound)
 }
 
 fn push_frame<'a>(
@@ -310,6 +313,7 @@ fn push_frame<'a>(
     Rc::new(EnvFrame { bindings, parent: parent.cloned() })
 }
 
+#[derive(Default)]
 struct EvalCtx<'ar, 'a> {
     arena: Option<&'ar ArenaDeclarations<'a>>,
     declarations: Option<&'a Declarations>,
@@ -324,7 +328,7 @@ struct EvalCtx<'ar, 'a> {
 #[derive(Clone, Copy)]
 struct EvalScope<'r, 'ar, 'a> {
     ctx: &'r EvalCtx<'ar, 'a>,
-    env: &'r Option<Rc<EnvFrame<'a>>>,
+    env: Option<&'r Rc<EnvFrame<'a>>>,
     chain: Option<&'r Rc<EvalChain<'a>>>,
 }
 
@@ -416,14 +420,14 @@ pub(crate) fn analyze_arms_in_arena<'a>(
     scope: Option<&TypeLookup<'_>>,
 ) -> TypeAnalysis {
     let (ctx, env, mut state) = make_root_eval(arena, source, scope);
-    let eval_scope = EvalScope { ctx: &ctx, env: &env, chain: None };
+    let eval_scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
     let values = arms.iter().map(|member| eval_ts_type(eval_scope, member, &mut state));
     let combined = make_union(values);
     let non_nullish: Vec<&TSType<'a>> =
         arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
-    let fallback = format_union_arms(&non_nullish, source, eval_scope);
-    let alias_hint = single_named_ref_hint(eval_scope, arms, &mut state);
-    to_type_analysis(&combined, &fallback, alias_hint, &mut state)
+    let fallback = format_union_arms(&non_nullish, eval_scope);
+    let alias_hint = single_named_ref_hint(eval_scope, arms);
+    to_type_analysis(combined, &fallback, alias_hint, &mut state)
 }
 
 #[cfg(test)]
@@ -453,7 +457,7 @@ pub(crate) fn lookup_analysis_in<'a>(
     let Some(link_file) = arena.path_key(link.file) else {
         return LookupOutcome::Unresolved;
     };
-    let Some(target) = arena.resolve_type_target(
+    let Some(target) = arena.resolve_target(
         TargetQuery { file: link_file, name: link.name, namespace: link.namespace },
         &[],
     ) else {
@@ -462,79 +466,35 @@ pub(crate) fn lookup_analysis_in<'a>(
     let mut state =
         EvalState { arena: Some(arena), declarations: Some(declarations), ..EvalState::default() };
     let empty_ctx = root_eval_ctx(Some(arena), "", caller.file(), caller);
-    let empty_env = None;
-    let root_scope = EvalScope { ctx: &empty_ctx, env: &empty_env, chain: None };
-    match target {
-        ArenaTarget::Opaque | ArenaTarget::Cutoff => LookupOutcome::OpaqueOrCutoff,
-        ArenaTarget::Enum { resolved_name, members } => LookupOutcome::Resolved {
-            name: link.arguments.is_empty().then(|| resolved_name.to_owned()),
-            analysis: TypeAnalysis {
-                ty: ValueType { kind: ValueKind::Union(members), nullish: Nullish::Neither },
-                lattice: TypeCertainty::CONCRETE,
-                is_fn_type: false,
-                is_never: false,
-            },
-        },
-        ArenaTarget::Alias { file, resolved_name, params, body, source, packages } => {
-            lookup_alias_outcome(
-                root_scope,
-                link,
-                AliasDef { file, name: resolved_name, params, body, source, packages },
-                &mut state,
-            )
+    let root_scope = EvalScope { ctx: &empty_ctx, env: None, chain: None };
+    let (resolved_name, params) = match target {
+        ArenaTarget::Opaque | ArenaTarget::Cutoff => return LookupOutcome::OpaqueOrCutoff,
+        ArenaTarget::Enum { resolved_name, members } => {
+            return LookupOutcome::Resolved {
+                name: link.arguments.is_empty().then(|| resolved_name.to_owned()),
+                analysis: TypeAnalysis {
+                    ty: ValueType { kind: ValueKind::Union(members), nullish: Nullish::Neither },
+                    lattice: TypeCertainty::CONCRETE,
+                    is_fn_type: false,
+                    is_never: false,
+                },
+            };
         }
-        ArenaTarget::Interface {
-            file,
-            resolved_name,
-            params,
-            extends,
-            members,
-            source,
-            packages,
-        } => lookup_interface_outcome(
-            root_scope,
-            link,
-            &InterfaceDef { file, name: resolved_name, params, extends, members, source, packages },
-            &mut state,
-        ),
-        ArenaTarget::ValueType { .. } | ArenaTarget::ValueExpr { .. } => LookupOutcome::Unresolved,
-    }
-}
-
-#[cfg(test)]
-fn lookup_alias_outcome<'a>(
-    root_scope: EvalScope<'_, 'a, 'a>,
-    link: &Chain<'_>,
-    def: AliasDef<'a>,
-    state: &mut EvalState<'a, 'a>,
-) -> LookupOutcome {
-    if !link.arguments.is_empty() || def.params.iter().any(|p| p.default.is_none()) {
+        ArenaTarget::Alias { resolved_name, params, .. }
+        | ArenaTarget::Interface { resolved_name, params, .. } => (resolved_name, params),
+        ArenaTarget::ValueType { .. } | ArenaTarget::ValueExpr { .. } => {
+            return LookupOutcome::Unresolved;
+        }
+    };
+    if !link.arguments.is_empty() || params.iter().any(|p| p.default.is_none()) {
         return LookupOutcome::OpaqueOrCutoff;
     }
-    let resolved_name = def.name;
-    let val = eval_alias_call(root_scope, def, Vec::new(), state);
-    let mut analysis = to_type_analysis(&val, resolved_name, None, state);
-    if let ValueKind::Alias { members, .. } = analysis.ty.kind {
+    let is_alias = matches!(target, ArenaTarget::Alias { .. });
+    let val = eval_resolved_target(root_scope, target, &[], &mut state);
+    let mut analysis = to_type_analysis(val, resolved_name, None, &mut state);
+    if is_alias && let ValueKind::Alias { members, .. } = analysis.ty.kind {
         analysis.ty.kind = ValueKind::Union(members);
     }
-    let name = (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither)
-        .then(|| resolved_name.to_owned());
-    LookupOutcome::Resolved { name, analysis }
-}
-
-#[cfg(test)]
-fn lookup_interface_outcome<'a>(
-    root_scope: EvalScope<'_, 'a, 'a>,
-    link: &Chain<'_>,
-    def: &InterfaceDef<'a>,
-    state: &mut EvalState<'a, 'a>,
-) -> LookupOutcome {
-    if !link.arguments.is_empty() || def.params.iter().any(|p| p.default.is_none()) {
-        return LookupOutcome::OpaqueOrCutoff;
-    }
-    let resolved_name = def.name;
-    let val = eval_interface_call(root_scope, def, Vec::new(), state);
-    let analysis = to_type_analysis(&val, resolved_name, None, state);
     let name = (!analysis.ty.kind.is_unknown() || analysis.ty.nullish != Nullish::Neither)
         .then(|| resolved_name.to_owned());
     LookupOutcome::Resolved { name, analysis }
@@ -553,19 +513,7 @@ fn make_root_eval<'ar, 'a>(
             let env = bind_class_defaults(arena, &ctx, lookup.class_name(), &mut state);
             (ctx, env)
         }
-        _ => (
-            EvalCtx {
-                arena,
-                declarations,
-                references: &[],
-                declaration_file: None,
-                source,
-                file: None,
-                package_range: false,
-                packages: Vec::new(),
-            },
-            None,
-        ),
+        _ => (EvalCtx { arena, declarations, source, ..EvalCtx::default() }, None),
     };
     (ctx, env, state)
 }
@@ -615,20 +563,17 @@ fn bind_class_defaults<'ar, 'a>(
     let decl_ctx = EvalCtx {
         arena: Some(arena),
         declarations: Some(arena.declarations()),
-        references: &[],
-        declaration_file: None,
         source: decl_source,
         file: Some(decl_file),
-        package_range: false,
-        packages: Vec::new(),
+        ..EvalCtx::default()
     };
     params.iter().fold(None, |env, param| {
         let name = param.name.name.as_str().to_owned();
-        let scope = EvalScope { ctx: &decl_ctx, env: &env, chain: None };
+        let scope = EvalScope { ctx: &decl_ctx, env: env.as_ref(), chain: None };
         let bound = match param.default.as_ref() {
             Some(default) => BoundParam {
                 val: eval_ts_type(scope, default, state),
-                text: format_ts_type(default, decl_source, scope),
+                text: format_ts_type(default, scope),
             },
             None => BoundParam { val: EvalType::Unknown, text: "unknown".to_owned() },
         };
@@ -643,19 +588,19 @@ fn run_eval_single<'ar, 'a>(
     scope: Option<&'ar TypeLookup<'_>>,
 ) -> TypeAnalysis {
     let (ctx, env, mut state) = make_root_eval(arena, source, scope);
-    let eval_scope = EvalScope { ctx: &ctx, env: &env, chain: None };
+    let eval_scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
     let value = eval_ts_type(eval_scope, ty, &mut state);
     let top_arms = super::typescript::union_members(ty);
     let non_nullish: Vec<&TSType<'a>> =
         top_arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
     let fallback = if non_nullish.len() == top_arms.len() {
-        format_ts_type(ty, source, eval_scope)
+        format_ts_type(ty, eval_scope)
     } else {
-        format_union_arms(&non_nullish, source, eval_scope)
+        format_union_arms(&non_nullish, eval_scope)
     };
     let arms = flatten_ast_union(ty);
-    let alias_hint = single_named_ref_hint(eval_scope, &arms, &mut state);
-    to_type_analysis(&value, &fallback, alias_hint, &mut state)
+    let alias_hint = single_named_ref_hint(eval_scope, &arms);
+    to_type_analysis(value, &fallback, alias_hint, &mut state)
 }
 
 fn flatten_ast_union<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
@@ -666,16 +611,12 @@ fn flatten_ast_union<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
     u.types.iter().flat_map(flatten_ast_union).collect()
 }
 
-fn single_named_ref_hint<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
+fn single_named_ref_hint<'a>(
+    scope: EvalScope<'_, '_, 'a>,
     arms: &[&'a TSType<'a>],
-    _state: &mut EvalState<'ar, 'a>,
 ) -> Option<String> {
-    let non_nullish: Vec<&TSType<'a>> =
-        arms.iter().copied().filter(|arm| !is_ast_nullish_or_never(arm)).collect();
-    let [single] = non_nullish.as_slice() else {
-        return None;
-    };
+    let mut present = arms.iter().copied().filter(|arm| !is_ast_nullish_or_never(arm));
+    let (Some(single), None) = (present.next(), present.next()) else { return None };
     let TSType::TSTypeReference(reference) = unparen(single) else {
         return None;
     };
@@ -683,8 +624,8 @@ fn single_named_ref_hint<'ar, 'a>(
         return None;
     };
     let name = id.name.as_str();
-    let args = reference.type_arguments.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
-    if args.is_empty() && env_lookup(scope.env.as_ref(), name).is_some() {
+    let args = type_arguments(reference);
+    if args.is_empty() && env_lookup(scope.env, name).is_some() {
         return None;
     }
     if matches!(name, "String" | "Number" | "Boolean" | "Array" | "ReadonlyArray") {
@@ -694,8 +635,7 @@ fn single_named_ref_hint<'ar, 'a>(
         return (name == "ReferrerPolicy" && args.is_empty()).then(|| "ReferrerPolicy".to_owned());
     };
     let resolved_name = resolve_alias_display_name(arena, scope.ctx, name, None)?;
-    let arg_texts: Vec<String> =
-        args.iter().map(|arg| format_ts_type(arg, scope.ctx.source, scope)).collect();
+    let arg_texts: Vec<String> = args.iter().map(|arg| format_ts_type(arg, scope)).collect();
     Some(instance_name(&resolved_name, &arg_texts))
 }
 
@@ -719,61 +659,46 @@ struct DisplayVisit<'p, 'a> {
 fn resolve_alias_display_name<'ar, 'a>(
     arena: &'ar ArenaDeclarations<'a>,
     ctx: &EvalCtx<'ar, 'a>,
-    name: &str,
+    requested: &str,
     visited: Option<&DisplayVisit<'_, 'a>>,
 ) -> Option<String> {
     if core::iter::successors(visited, |v| v.parent).take(MAX_EVAL_DEPTH).count() >= MAX_EVAL_DEPTH
     {
         return None;
     }
-    let Some(target) = resolve_target_in_ctx(arena, ctx, name, false) else {
-        return (name == "ReferrerPolicy").then(|| "ReferrerPolicy".to_owned());
+    let Some(target) = resolve_target_in_ctx(arena, ctx, requested, false) else {
+        return (requested == "ReferrerPolicy").then(|| "ReferrerPolicy".to_owned());
     };
-    match target {
+    let (file, name, params, body, source, packages) = match target {
         ArenaTarget::Enum { resolved_name, .. } | ArenaTarget::Interface { resolved_name, .. } => {
-            Some(resolved_name.to_owned())
+            return Some(resolved_name.to_owned());
         }
         ArenaTarget::Alias { file, resolved_name, params, body, source, packages } => {
-            follow_alias_display(
-                arena,
-                AliasDef { file, name: resolved_name, params, body, source, packages },
-                visited,
-            )
+            (file, resolved_name, params, body, source, packages)
         }
         ArenaTarget::Opaque
         | ArenaTarget::Cutoff
         | ArenaTarget::ValueType { .. }
-        | ArenaTarget::ValueExpr { .. } => None,
-    }
-}
-
-fn follow_alias_display<'a>(
-    arena: &ArenaDeclarations<'a>,
-    def: AliasDef<'a>,
-    visited: Option<&DisplayVisit<'_, 'a>>,
-) -> Option<String> {
-    let seen = core::iter::successors(visited, |v| v.parent)
-        .any(|v| v.file == def.file && v.name == def.name);
-    if seen {
+        | ArenaTarget::ValueExpr { .. } => return None,
+    };
+    if core::iter::successors(visited, |v| v.parent).any(|v| v.file == file && v.name == name) {
         return None;
     }
-    if let Some(target_name) = unparameterized_ident_ref(def.params, def.body) {
-        let next_ctx = EvalCtx {
-            arena: Some(arena),
-            declarations: Some(arena.declarations()),
-            references: &[],
-            declaration_file: None,
-            source: def.source,
-            file: Some(def.file),
-            package_range: false,
-            packages: def.packages,
-        };
-        let next_visit = DisplayVisit { file: def.file, name: def.name, parent: visited };
-        let forwarded =
-            resolve_alias_display_name(arena, &next_ctx, target_name, Some(&next_visit));
-        return forwarded.or_else(|| Some(def.name.to_owned()));
-    }
-    Some(def.name.to_owned())
+    let target_name = unparameterized_ident_ref(params, body);
+    let next_ctx = EvalCtx {
+        arena: Some(arena),
+        declarations: Some(arena.declarations()),
+        source,
+        file: Some(file),
+        packages,
+        ..EvalCtx::default()
+    };
+    let next_visit = DisplayVisit { file, name, parent: visited };
+    target_name
+        .and_then(|forwarded| {
+            resolve_alias_display_name(arena, &next_ctx, forwarded, Some(&next_visit))
+        })
+        .or_else(|| Some(name.to_owned()))
 }
 
 fn unparameterized_ident_ref<'a>(
@@ -783,7 +708,7 @@ fn unparameterized_ident_ref<'a>(
     if !params.is_empty() {
         return None;
     }
-    let TSType::TSTypeReference(inner) = unparen_only(body) else {
+    let TSType::TSTypeReference(inner) = body.without_parenthesized() else {
         return None;
     };
     if inner.type_arguments.is_some() {
@@ -796,7 +721,7 @@ fn unparameterized_ident_ref<'a>(
 }
 
 /// Standard DOM `ReferrerPolicy` literal union when not shadowed by the package.
-pub(super) fn referrer_policy_analysis() -> TypeAnalysis {
+fn referrer_policy<'a>() -> EvalType<'a> {
     const VALUES: &[&str] = &[
         "",
         "no-referrer",
@@ -808,16 +733,9 @@ pub(super) fn referrer_policy_analysis() -> TypeAnalysis {
         "strict-origin-when-cross-origin",
         "unsafe-url",
     ];
-    let members = VALUES
-        .iter()
-        .map(|value| UnionMember::StringLiteral { value: (*value).to_owned(), label: None })
-        .collect();
-    TypeAnalysis {
-        ty: ValueType { kind: ValueKind::Union(members), nullish: Nullish::Neither },
-        lattice: TypeCertainty::CONCRETE,
-        is_fn_type: false,
-        is_never: false,
-    }
+    let members =
+        VALUES.iter().map(|value| EvalType::StringLit { value: (*value).to_owned(), label: None });
+    stamp_alias_name(make_union(members), "ReferrerPolicy", &[])
 }
 
 fn instance_name(name: &str, arguments: &[String]) -> String {
@@ -840,15 +758,10 @@ fn chain_hits_cycle(
     name: &str,
     arg_keys: &[String],
 ) -> bool {
-    let same = |node: &&Rc<EvalChain<'_>>| node.file == file && node.name == name;
-    let exact = core::iter::successors(chain, |node| node.parent.as_ref())
-        .filter(same)
-        .any(|node| node.arg_keys == arg_keys);
-    let capped = core::iter::successors(chain, |node| node.parent.as_ref())
-        .filter(same)
-        .nth(MAX_SELF_RECURSION)
-        .is_some();
-    exact || capped
+    core::iter::successors(chain, |node| node.parent.as_ref())
+        .filter(|node| node.file == file && node.name == name)
+        .enumerate()
+        .any(|(depth, node)| depth >= MAX_SELF_RECURSION || node.arg_keys == arg_keys)
 }
 
 fn eval_key(ty: &EvalType<'_>, depth: usize) -> String {
@@ -925,30 +838,16 @@ fn object_key(obj: &EvalObject<'_>, depth: usize) -> String {
     format!("Obj({})", parts.join("+"))
 }
 
-struct LayerKeyMeta<'l, 'a> {
-    span_id: (u32, u32),
-    file: Option<&'a Path>,
-    env: Option<&'l Rc<EnvFrame<'a>>>,
-}
-
 fn layer_key(layer: &ObjectLayer<'_>, depth: usize) -> String {
     match layer {
-        ObjectLayer::Literal { fields, span_id, file, env, .. } => literal_layer_key(
-            fields,
-            &LayerKeyMeta { span_id: *span_id, file: *file, env: env.as_ref() },
-            depth,
-        ),
+        ObjectLayer::Literal { fields, ctx, .. } => literal_layer_key(fields, ctx, depth),
         ObjectLayer::Computed { fields, .. } => computed_layer_key(fields, depth),
-        ObjectLayer::Mapped { groups, span_id, file, env, .. } => mapped_layer_key(
-            groups,
-            &LayerKeyMeta { span_id: *span_id, file: *file, env: env.as_ref() },
-            depth,
-        ),
+        ObjectLayer::Mapped { groups, ctx, .. } => mapped_layer_key(groups, ctx, depth),
         ObjectLayer::IndexSig { key, value } => index_sig_layer_key(key, value, depth),
     }
 }
 
-fn literal_layer_key(fields: &[AstField<'_>], meta: &LayerKeyMeta<'_, '_>, depth: usize) -> String {
+fn literal_layer_key(fields: &[AstField<'_>], meta: &LayerCtx<'_>, depth: usize) -> String {
     let names: Vec<String> =
         fields.iter().map(|f| format!("{}:{}", f.optional, f.key.name)).collect();
     format!(
@@ -956,7 +855,7 @@ fn literal_layer_key(fields: &[AstField<'_>], meta: &LayerKeyMeta<'_, '_>, depth
         file_key(meta.file),
         meta.span_id.0,
         meta.span_id.1,
-        env_key(meta.env, depth),
+        env_key(meta.env.as_ref(), depth),
         names.join(",")
     )
 }
@@ -969,18 +868,14 @@ fn computed_layer_key(fields: &[ComputedField<'_>], depth: usize) -> String {
     format!("C({}:{})", fields.len(), parts.join(","))
 }
 
-fn mapped_layer_key(
-    groups: &[MappedGroup<'_>],
-    meta: &LayerKeyMeta<'_, '_>,
-    depth: usize,
-) -> String {
+fn mapped_layer_key(groups: &[MappedGroup<'_>], meta: &LayerCtx<'_>, depth: usize) -> String {
     let parts: Vec<String> = groups.iter().map(|g| mapped_group_key(g, depth)).collect();
     format!(
         "G({},{},{},{}:{}:{})",
         file_key(meta.file),
         meta.span_id.0,
         meta.span_id.1,
-        env_key(meta.env, depth),
+        env_key(meta.env.as_ref(), depth),
         groups.len(),
         parts.join(",")
     )
@@ -992,15 +887,14 @@ fn mapped_group_key(group: &MappedGroup<'_>, depth: usize) -> String {
 }
 
 fn index_sig_layer_key(key: &EvalType<'_>, value: &LazyValue<'_>, depth: usize) -> String {
-    let LazyValue::Ast { body, file, env, .. } = value;
-    let span = body.span();
+    let ctx = &value.ctx;
     format!(
         "I({},{},{},{},{})",
         eval_key(key, depth + 1),
-        file_key(*file),
-        span.start,
-        span.end,
-        env_key(env.as_ref(), depth),
+        file_key(ctx.file),
+        ctx.span_id.0,
+        ctx.span_id.1,
+        env_key(ctx.env.as_ref(), depth),
     )
 }
 
@@ -1035,7 +929,7 @@ fn eval_ts_type<'ar, 'a>(
             EvalType::Object(eval_members(scope, &lit.members, span_pair(lit.span), state))
         }
         TSType::TSFunctionType(_) | TSType::TSConstructorType(_) => {
-            EvalType::Function(format_ts_type(ty, scope.ctx.source, scope))
+            EvalType::Function(format_ts_type(ty, scope))
         }
         TSType::TSUnionType(u) => {
             let items = u.types.iter().map(|t| eval_ts_type(scope, t, state));
@@ -1051,8 +945,7 @@ fn eval_ts_type<'ar, 'a>(
         TSType::TSTypeOperatorType(op) => eval_operator(scope, op, state),
         TSType::TSMappedType(mapped) => eval_mapped(scope, mapped, state),
         TSType::TSConditionalType(cond) => eval_conditional(scope, cond, state),
-        TSType::TSImportType(imp) => eval_import_type(scope, imp, state),
-        TSType::TSParenthesizedType(p) => eval_ts_type(scope, &p.type_annotation, state),
+        TSType::TSImportType(imp) => eval_import_common(scope, imp, false, state),
         _ => EvalType::Opaque,
     }
 }
@@ -1089,7 +982,7 @@ fn eval_array<'ar, 'a>(
 ) -> EvalType<'a> {
     let inner = eval_ts_type(scope, elem_ty, state);
     if matches!(inner, EvalType::Host(..)) {
-        return EvalType::Host(HostKind::Opaque, format_ts_type(array_ty, scope.ctx.source, scope));
+        return EvalType::Host(HostKind::Opaque, format_ts_type(array_ty, scope));
     }
     EvalType::Array(Box::new(inner))
 }
@@ -1144,85 +1037,27 @@ fn eval_members<'ar, 'a>(
     span_id: (u32, u32),
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalObject<'a> {
-    if let [TSSignature::TSIndexSignature(index)] = members {
-        return eval_index_sig_object(scope, index, state);
-    }
-    let has_index = members.iter().any(|m| matches!(m, TSSignature::TSIndexSignature(_)));
-    if has_index {
-        return eval_mixed_lit_members(scope, (members, span_id), state);
-    }
-    let fields: Vec<AstField<'a>> = members.iter().filter_map(ast_field_from_member).collect();
-    let index = fields.iter().enumerate().map(|(i, f)| (f.key.name.clone(), i)).collect();
-    let layer = ObjectLayer::Literal {
-        chain: scope.chain.cloned(),
-        fields,
-        index,
-        span_id,
-        file: scope.ctx.file,
-        source: scope.ctx.source,
-        env: scope.env.clone(),
-        packages: scope.ctx.packages.clone(),
-    };
-    EvalObject { name: None, layers: vec![layer] }
-}
-
-fn eval_index_sig_object<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    index: &'a TSIndexSignature<'a>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalObject<'a> {
-    let key = eval_ts_type(scope, &index.parameter.type_annotation.type_annotation, state);
-    let value = LazyValue::Ast {
-        chain: scope.chain.cloned(),
-        body: &index.type_annotation.type_annotation,
-        file: scope.ctx.file,
-        source: scope.ctx.source,
-        env: scope.env.clone(),
-        packages: scope.ctx.packages.clone(),
-    };
-    object_with_index_sig(key, value)
-}
-
-fn eval_mixed_lit_members<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    (members, span_id): (&'a [TSSignature<'a>], (u32, u32)),
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalObject<'a> {
-    let lit_layer = literal_layer(scope, members, span_id);
-    let sig_layers = members
+    let fields: Vec<_> = members.iter().filter_map(ast_field_from_member).collect();
+    let mut signatures = members
         .iter()
-        .filter_map(index_sig_member)
-        .flat_map(|ix| eval_index_sig_object(scope, ix, state).layers);
-    EvalObject { name: None, layers: lit_layer.into_iter().chain(sig_layers).collect() }
+        .filter_map(index_signature)
+        .map(|index| {
+            let key = eval_ts_type(scope, &index.parameter.type_annotation.type_annotation, state);
+            let value = LazyValue::new(scope, &index.type_annotation.type_annotation);
+            ObjectLayer::IndexSig { key: Box::new(key), value }
+        })
+        .peekable();
+    // Keep an empty literal layer for `{}`, but not alongside index signatures.
+    let literal = (!fields.is_empty() || signatures.peek().is_none()).then(|| {
+        let index = fields.iter().enumerate().map(|(i, f)| (f.key.name.clone(), i)).collect();
+        ObjectLayer::Literal { ctx: LayerCtx::capture(scope, span_id), fields, index }
+    });
+    EvalObject { name: None, layers: literal.into_iter().chain(signatures).collect() }
 }
 
-fn index_sig_member<'a>(m: &'a TSSignature<'a>) -> Option<&'a TSIndexSignature<'a>> {
-    let TSSignature::TSIndexSignature(ix) = m else {
-        return None;
-    };
-    Some(ix)
-}
-
-fn literal_layer<'a>(
-    scope: EvalScope<'_, '_, 'a>,
-    members: &'a [TSSignature<'a>],
-    span_id: (u32, u32),
-) -> Option<ObjectLayer<'a>> {
-    let fields: Vec<AstField<'a>> = members.iter().filter_map(ast_field_from_member).collect();
-    if fields.is_empty() {
-        return None;
-    }
-    let index = fields.iter().enumerate().map(|(i, f)| (f.key.name.clone(), i)).collect();
-    Some(ObjectLayer::Literal {
-        chain: scope.chain.cloned(),
-        fields,
-        index,
-        span_id,
-        file: scope.ctx.file,
-        source: scope.ctx.source,
-        env: scope.env.clone(),
-        packages: scope.ctx.packages.clone(),
-    })
+fn index_signature<'a>(member: &'a TSSignature<'a>) -> Option<&'a TSIndexSignature<'a>> {
+    let TSSignature::TSIndexSignature(index) = member else { return None };
+    Some(index)
 }
 
 fn ast_field_from_member<'a>(member: &'a TSSignature<'a>) -> Option<AstField<'a>> {
@@ -1266,24 +1101,12 @@ fn eval_type_ref<'ar, 'a>(
     };
     let name = id.name.as_str();
     if args.is_empty()
-        && let Some(bound) = env_lookup(scope.env.as_ref(), name)
+        && let Some(bound) = env_lookup(scope.env, name)
     {
         return bound.val.clone();
     }
-    eval_named_type(scope, name, (args, full_ty), state)
-}
-
-fn eval_named_type<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    name: &'a str,
-    (raw_args, full_ty): (&'a [TSType<'a>], &'a TSType<'a>),
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
     let declared = is_declared_in_ctx(scope.ctx, name);
-    if !declared && let Some(host) = eval_host_ref(scope, name, (raw_args, full_ty), state) {
-        return host;
-    }
-    match (name, raw_args) {
+    match (name, args) {
         ("String", []) => return EvalType::String,
         ("Number", []) => return EvalType::Number,
         ("Boolean", []) => return EvalType::Boolean,
@@ -1292,41 +1115,24 @@ fn eval_named_type<'ar, 'a>(
         }
         _ => {}
     }
+    if !declared && let Some(kind) = host_name_kind(name, args, None) {
+        return EvalType::from(HostValue { kind, text: format_ts_type(full_ty, scope) });
+    }
+    eval_declared_or_builtin(scope, name, args, state)
+}
+
+fn eval_declared_or_builtin<'ar, 'a>(
+    scope: EvalScope<'_, 'ar, 'a>,
+    name: &str,
+    raw_args: &'a [TSType<'a>],
+    state: &mut EvalState<'ar, 'a>,
+) -> EvalType<'a> {
     if let Some(arena) = scope.ctx.arena
         && let Some(target) = resolve_target_in_ctx(arena, scope.ctx, name, false)
     {
         return eval_resolved_target(scope, target, raw_args, state);
     }
     eval_builtin_type(scope, name, raw_args, state)
-}
-
-fn eval_host_ref<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    name: &str,
-    (raw_args, full_ty): (&'a [TSType<'a>], &'a TSType<'a>),
-    state: &mut EvalState<'ar, 'a>,
-) -> Option<EvalType<'a>> {
-    if matches!(name, "Array" | "ReadonlyArray")
-        && let [elem] = raw_args
-    {
-        return eval_host_array_elem(scope, elem, full_ty, state);
-    }
-    let kind = host_name_kind(name, raw_args, None)?;
-    if kind == HostKind::Function {
-        return Some(EvalType::Function(format_ts_type(full_ty, scope.ctx.source, scope)));
-    }
-    Some(EvalType::Host(kind, format_ts_type(full_ty, scope.ctx.source, scope)))
-}
-
-fn eval_host_array_elem<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    elem: &'a TSType<'a>,
-    full_ty: &'a TSType<'a>,
-    state: &mut EvalState<'ar, 'a>,
-) -> Option<EvalType<'a>> {
-    let inner = eval_ts_type(scope, elem, state);
-    matches!(inner, EvalType::Host(..))
-        .then(|| EvalType::Host(HostKind::Opaque, format_ts_type(full_ty, scope.ctx.source, scope)))
 }
 
 fn package_fallback<'a>(ctx: &EvalCtx<'_, 'a>) -> Option<&'a Path> {
@@ -1394,15 +1200,7 @@ fn resolve_in_file<'a>(
 ) -> Option<ArenaTarget<'a>> {
     let file_key = arena.path_key(file)?;
     let query = TargetQuery { file: file_key, name, namespace };
-    if is_value_ns(namespace) {
-        arena.resolve_value_target(query, packages)
-    } else {
-        arena.resolve_type_target(query, packages)
-    }
-}
-
-const fn is_value_ns(ns: Namespace) -> bool {
-    matches!(ns, Namespace::ValueLexical | Namespace::ValueExported)
+    arena.resolve_target(query, packages)
 }
 
 fn eval_resolved_target<'ar, 'a>(
@@ -1411,21 +1209,17 @@ fn eval_resolved_target<'ar, 'a>(
     raw_args: &'a [TSType<'a>],
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    match target {
-        ArenaTarget::Enum { resolved_name, members } => from_union_members(
-            members,
-            (!resolved_name.is_empty()).then(|| resolved_name.to_owned()),
-        ),
-        ArenaTarget::Opaque => EvalType::Opaque,
-        ArenaTarget::Cutoff => record_cutoff(state),
+    let (file, name, params, body, source, packages) = match target {
+        ArenaTarget::Enum { resolved_name, members } => {
+            return from_union_members(
+                members,
+                (!resolved_name.is_empty()).then(|| resolved_name.to_owned()),
+            );
+        }
+        ArenaTarget::Opaque => return EvalType::Opaque,
+        ArenaTarget::Cutoff => return record_cutoff(state),
         ArenaTarget::Alias { file, resolved_name, params, body, source, packages } => {
-            let evaluated_args = eval_call_args(scope, raw_args, state);
-            eval_alias_call(
-                scope,
-                AliasDef { file, name: resolved_name, params, body, source, packages },
-                evaluated_args,
-                state,
-            )
+            (file, resolved_name, params, TypeBody::Alias(body), source, packages)
         }
         ArenaTarget::Interface {
             file,
@@ -1435,25 +1229,82 @@ fn eval_resolved_target<'ar, 'a>(
             members,
             source,
             packages,
-        } => {
-            let evaluated_args = eval_call_args(scope, raw_args, state);
-            eval_interface_call(
-                scope,
-                &InterfaceDef {
-                    file,
-                    name: resolved_name,
-                    params,
-                    extends,
-                    members,
-                    source,
-                    packages,
-                },
-                evaluated_args,
-                state,
-            )
+        } => (
+            file,
+            resolved_name,
+            params,
+            TypeBody::Interface { extends, members },
+            source,
+            packages,
+        ),
+        ArenaTarget::ValueType { .. } | ArenaTarget::ValueExpr { .. } => {
+            return EvalType::Unresolved;
         }
-        ArenaTarget::ValueType { .. } | ArenaTarget::ValueExpr { .. } => EvalType::Unresolved,
+    };
+    let args = eval_call_args(scope, raw_args, state);
+    let Some(declarations) = scope.ctx.declarations else { return EvalType::Unresolved };
+    if args.len() > params.len() || declarations.exceeds_package_depth(file, &scope.ctx.packages) {
+        return record_cutoff(state);
     }
+    let arg_keys: Vec<_> = args.iter().map(|a| eval_key(&a.val, 0)).collect();
+    if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
+        || chain_hits_cycle(scope.chain, Some(file), name, &arg_keys)
+    {
+        return record_cutoff(state);
+    }
+    let packages = merge_packages(&scope.ctx.packages, &packages, declarations, Some(file));
+    let arg_texts: Vec<_> = args.iter().map(|a| a.text.clone()).collect();
+    let (cache_key, interface_args) = match body {
+        TypeBody::Alias(_) => (
+            Some(AliasCacheKey {
+                file,
+                name,
+                arg_keys: arg_keys.clone(),
+                arg_texts,
+                packages: packages.clone(),
+            }),
+            Vec::new(),
+        ),
+        TypeBody::Interface { .. } => (None, arg_texts),
+    };
+    if let Some(cached) = cache_key.as_ref().and_then(|key| state.alias_cache.get(key)) {
+        return cached.clone();
+    }
+    let ctx = EvalCtx {
+        arena: scope.ctx.arena,
+        declarations: Some(declarations),
+        source,
+        file: Some(file),
+        packages,
+        ..EvalCtx::default()
+    };
+    let chain =
+        Rc::new(EvalChain { file: Some(file), name, arg_keys, parent: scope.chain.cloned() });
+    let base_scope = EvalScope { ctx: &ctx, env: None, chain: Some(&chain) };
+    let BoundEnv::Ok(bound_env) = bind_alias_params(base_scope, params, args, state) else {
+        return record_cutoff(state);
+    };
+    let before_cutoffs = state.cutoff_hits;
+    let body_scope = EvalScope { env: bound_env.as_ref(), ..base_scope };
+    let result = match body {
+        TypeBody::Alias(ty) => eval_ts_type(body_scope, ty, state),
+        TypeBody::Interface { extends, members } => {
+            eval_interface(body_scope, extends, members, state)
+        }
+    };
+    let texts = cache_key.as_ref().map(|key| &key.arg_texts).unwrap_or(&interface_args);
+    let result = stamp_alias_name(result, name, texts);
+    if state.cutoff_hits == before_cutoffs
+        && let Some(key) = cache_key
+    {
+        state.alias_cache.entry(key).or_insert_with(|| result.clone());
+    }
+    result
+}
+
+enum TypeBody<'a> {
+    Alias(&'a TSType<'a>),
+    Interface { extends: &'a [TSInterfaceHeritage<'a>], members: &'a [TSSignature<'a>] },
 }
 
 fn eval_call_args<'ar, 'a>(
@@ -1465,61 +1316,9 @@ fn eval_call_args<'ar, 'a>(
         .iter()
         .map(|arg| BoundParam {
             val: eval_ts_type(scope, arg, state),
-            text: format_ts_type(arg, scope.ctx.source, scope),
+            text: format_ts_type(arg, scope),
         })
         .collect()
-}
-
-struct AliasDef<'a> {
-    file: &'a Path,
-    name: &'a str,
-    params: &'a [TSTypeParameter<'a>],
-    body: &'a TSType<'a>,
-    source: &'a str,
-    packages: Vec<&'a Path>,
-}
-
-struct AliasCall<'a> {
-    args: Vec<BoundParam<'a>>,
-    arg_keys: Vec<String>,
-    cache_key: AliasCacheKey<'a>,
-}
-
-fn eval_alias_call<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    mut def: AliasDef<'a>,
-    args: Vec<BoundParam<'a>>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    let Some(declarations) = scope.ctx.declarations else {
-        return EvalType::Unresolved;
-    };
-    if args.len() > def.params.len()
-        || declarations.exceeds_package_depth(def.file, &scope.ctx.packages)
-    {
-        return record_cutoff(state);
-    }
-    let arg_texts: Vec<String> = args.iter().map(|a| a.text.clone()).collect();
-    let arg_keys: Vec<String> = args.iter().map(|a| eval_key(&a.val, 0)).collect();
-    if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
-        || chain_hits_cycle(scope.chain, Some(def.file), def.name, &arg_keys)
-    {
-        return record_cutoff(state);
-    }
-    let next_packages =
-        merge_packages(&scope.ctx.packages, &def.packages, declarations, Some(def.file));
-    let cache_key = AliasCacheKey {
-        file: def.file,
-        name: def.name,
-        arg_keys: arg_keys.clone(),
-        arg_texts,
-        packages: next_packages.clone(),
-    };
-    if let Some(cached) = state.alias_cache.get(&cache_key) {
-        return cached.clone();
-    }
-    def.packages = next_packages;
-    eval_uncached_alias(scope, def, AliasCall { args, arg_keys, cache_key }, state)
 }
 
 fn stamp_alias_name<'a>(mut val: EvalType<'a>, name: &str, arg_texts: &[String]) -> EvalType<'a> {
@@ -1535,109 +1334,20 @@ fn stamp_alias_name<'a>(mut val: EvalType<'a>, name: &str, arg_texts: &[String])
     val
 }
 
-fn eval_uncached_alias<'ar, 'a>(
+fn eval_interface<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
-    def: AliasDef<'a>,
-    call: AliasCall<'a>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    let next_ctx = EvalCtx {
-        arena: scope.ctx.arena,
-        declarations: scope.ctx.declarations,
-        references: &[],
-        declaration_file: None,
-        source: def.source,
-        file: Some(def.file),
-        package_range: false,
-        packages: def.packages,
-    };
-    let next_chain = Rc::new(EvalChain {
-        file: Some(def.file),
-        name: def.name,
-        arg_keys: call.arg_keys,
-        parent: scope.chain.cloned(),
-    });
-    let empty_env = None;
-    let base_scope = EvalScope { ctx: &next_ctx, env: &empty_env, chain: Some(&next_chain) };
-    let BoundEnv::Ok(bound_env) = bind_alias_params(base_scope, def.params, call.args, state)
-    else {
-        return record_cutoff(state);
-    };
-    let before_cutoffs = state.cutoff_hits;
-    let body_scope = EvalScope { ctx: &next_ctx, env: &bound_env, chain: Some(&next_chain) };
-    let result = eval_ts_type(body_scope, def.body, state);
-    let result = stamp_alias_name(result, def.name, &call.cache_key.arg_texts);
-    if state.cutoff_hits == before_cutoffs {
-        state.alias_cache.entry(call.cache_key).or_insert_with(|| result.clone());
-    }
-    result
-}
-
-struct InterfaceDef<'a> {
-    file: &'a Path,
-    name: &'a str,
-    params: &'a [TSTypeParameter<'a>],
     extends: &'a [TSInterfaceHeritage<'a>],
     members: &'a [TSSignature<'a>],
-    source: &'a str,
-    packages: Vec<&'a Path>,
-}
-
-fn eval_interface_call<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    def: &InterfaceDef<'a>,
-    args: Vec<BoundParam<'a>>,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let Some(declarations) = scope.ctx.declarations else {
-        return EvalType::Unresolved;
-    };
-    if args.len() > def.params.len()
-        || declarations.exceeds_package_depth(def.file, &scope.ctx.packages)
-    {
-        return record_cutoff(state);
-    }
-    let arg_texts: Vec<String> = args.iter().map(|a| a.text.clone()).collect();
-    let arg_keys: Vec<String> = args.iter().map(|a| eval_key(&a.val, 0)).collect();
-    if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
-        || chain_hits_cycle(scope.chain, Some(def.file), def.name, &arg_keys)
-    {
-        return record_cutoff(state);
-    }
-    let next_packages =
-        merge_packages(&scope.ctx.packages, &def.packages, declarations, Some(def.file));
-    let next_ctx = EvalCtx {
-        arena: scope.ctx.arena,
-        declarations: Some(declarations),
-        references: &[],
-        declaration_file: None,
-        source: def.source,
-        file: Some(def.file),
-        package_range: false,
-        packages: next_packages,
-    };
-    let next_chain = Rc::new(EvalChain {
-        file: Some(def.file),
-        name: def.name,
-        arg_keys,
-        parent: scope.chain.cloned(),
-    });
-    let empty_env = None;
-    let base_scope = EvalScope { ctx: &next_ctx, env: &empty_env, chain: Some(&next_chain) };
-    let BoundEnv::Ok(bound_env) = bind_alias_params(base_scope, def.params, args, state) else {
-        return record_cutoff(state);
-    };
-    let body_scope = EvalScope { ctx: &next_ctx, env: &bound_env, chain: Some(&next_chain) };
-    let base_vals: Vec<EvalType<'a>> =
-        def.extends.iter().map(|ext| eval_heritage(body_scope, ext, state)).collect();
-    let own = if def.members.is_empty() && !base_vals.is_empty() {
+    let bases: Vec<_> = extends.iter().map(|ext| eval_heritage(scope, ext, state)).collect();
+    let own = if members.is_empty() && !bases.is_empty() {
         None
     } else {
-        let span = def.members.first().map(|m| span_pair(m.span())).unwrap_or((0, 0));
-        Some(EvalType::Object(eval_members(body_scope, def.members, span, state)))
+        let span = members.first().map(|m| span_pair(m.span())).unwrap_or((0, 0));
+        Some(EvalType::Object(eval_members(scope, members, span, state)))
     };
-    let combined = make_intersection(base_vals.into_iter().chain(own));
-    stamp_alias_name(combined, def.name, &arg_texts)
+    make_intersection(bases.into_iter().chain(own))
 }
 
 fn eval_heritage<'ar, 'a>(
@@ -1651,16 +1361,11 @@ fn eval_heritage<'ar, 'a>(
     let args = ext.type_arguments.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
     let name = id.name.as_str();
     if args.is_empty()
-        && let Some(bound) = env_lookup(scope.env.as_ref(), name)
+        && let Some(bound) = env_lookup(scope.env, name)
     {
         return bound.val.clone();
     }
-    if let Some(arena) = scope.ctx.arena
-        && let Some(target) = resolve_target_in_ctx(arena, scope.ctx, name, false)
-    {
-        return eval_resolved_target(scope, target, args, state);
-    }
-    eval_builtin_type(scope, name, args, state)
+    eval_declared_or_builtin(scope, name, args, state)
 }
 
 enum BoundEnv<'a> {
@@ -1678,7 +1383,7 @@ fn bind_alias_params<'ar, 'a>(
     params
         .iter()
         .try_fold(None, |env: Option<Rc<EnvFrame<'a>>>, param| {
-            let step_scope = EvalScope { ctx: base_scope.ctx, env: &env, chain: base_scope.chain };
+            let step_scope = EvalScope { env: env.as_ref(), ..base_scope };
             let bound = next_param_value(step_scope, &mut iter, param, state)?;
             Some(Some(push_frame(env.as_ref(), vec![(param.name.name.as_str().to_owned(), bound)])))
         })
@@ -1698,7 +1403,7 @@ fn next_param_value<'ar, 'a>(
     let default = param.default.as_ref()?;
     Some(BoundParam {
         val: eval_ts_type(scope, default, state),
-        text: format_ts_type(default, scope.ctx.source, scope),
+        text: format_ts_type(default, scope),
     })
 }
 
@@ -1708,53 +1413,47 @@ fn eval_builtin_type<'ar, 'a>(
     raw_args: &'a [TSType<'a>],
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    match (name, raw_args.len()) {
-        ("ReferrerPolicy", 0) => {
-            stamp_alias_name(EvalType::from(referrer_policy_analysis()), "ReferrerPolicy", &[])
+    match (name, raw_args) {
+        ("ReferrerPolicy", []) => referrer_policy(),
+        ("NoInfer" | "Readonly", [arg]) => eval_ts_type(scope, arg, state),
+        ("Partial" | "Required", [arg]) => {
+            eval_partial_or_required(eval_ts_type(scope, arg, state), name == "Partial", state)
         }
-        ("NoInfer" | "Readonly", 1) => {
-            eval_unary_arg(scope, raw_args, state).unwrap_or(EvalType::Unresolved)
+        ("NonNullable", [arg]) => eval_non_nullable(eval_ts_type(scope, arg, state)),
+        ("Exclude" | "Extract", [a, b]) => {
+            let lhs = eval_ts_type(scope, a, state);
+            let rhs = eval_ts_type(scope, b, state);
+            eval_filter(lhs, &rhs, name == "Extract", state)
         }
-        ("Partial", 1) => {
-            eval_partial_or_required(eval_unary_arg(scope, raw_args, state), true, state)
+        ("Pick", [a, b]) => {
+            eval_pick(eval_ts_type(scope, a, state), eval_ts_type(scope, b, state), state)
         }
-        ("Required", 1) => {
-            eval_partial_or_required(eval_unary_arg(scope, raw_args, state), false, state)
+        ("Omit", [a, b]) => {
+            eval_omit(eval_ts_type(scope, a, state), eval_ts_type(scope, b, state), state)
         }
-        ("NonNullable", 1) => eval_non_nullable(eval_unary_arg(scope, raw_args, state)),
-        ("Exclude", 2) => eval_exclude(scope, raw_args, state),
-        ("Extract", 2) => eval_extract(scope, raw_args, state),
-        ("Pick", 2) => eval_pick(scope, raw_args, state),
-        ("Omit", 2) => eval_omit(scope, raw_args, state),
-        ("Record", 2) => eval_record(scope, raw_args, state),
-        ("Uppercase" | "Lowercase" | "Capitalize" | "Uncapitalize", 1) => {
-            eval_intrinsic_str(name, eval_unary_arg(scope, raw_args, state))
+        ("Record", [key, body]) => {
+            let key = eval_ts_type(scope, key, state);
+            EvalType::Object(object_with_index_sig(key, LazyValue::new(scope, body)))
+        }
+        ("Uppercase" | "Lowercase" | "Capitalize" | "Uncapitalize", [arg]) => {
+            eval_intrinsic_str(name, eval_ts_type(scope, arg, state))
         }
         _ => EvalType::Unresolved,
     }
 }
 
-fn eval_unary_arg<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    raw_args: &'a [TSType<'a>],
-    state: &mut EvalState<'ar, 'a>,
-) -> Option<EvalType<'a>> {
-    raw_args.first().map(|ty| eval_ts_type(scope, ty, state))
-}
-
 fn eval_partial_or_required<'a>(
-    arg: Option<EvalType<'a>>,
+    target: EvalType<'a>,
     make_optional: bool,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    let Some(target) = arg else { return EvalType::Unresolved };
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "Partial/Required leaves non-object/non-union types unchanged"
     )]
     match target {
         EvalType::Union(u) => make_union(
-            u.items.into_iter().map(|i| eval_partial_or_required(Some(i), make_optional, state)),
+            u.items.into_iter().map(|i| eval_partial_or_required(i, make_optional, state)),
         ),
         EvalType::Object(obj) => partial_or_required_object(&obj, make_optional, state),
         other => other,
@@ -1776,75 +1475,30 @@ fn partial_or_required_object<'a>(
     EvalType::Object(fields)
 }
 
-fn eval_non_nullable(arg: Option<EvalType<'_>>) -> EvalType<'_> {
-    let Some(target) = arg else { return EvalType::Unresolved };
+fn eval_non_nullable(target: EvalType<'_>) -> EvalType<'_> {
     let arms =
         union_items(target).filter(|arm| !matches!(arm, EvalType::Null | EvalType::Undefined));
     make_union(arms)
 }
 
-fn eval_exclude<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    raw_args: &'a [TSType<'a>],
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    let (Some(a), Some(b)) = (raw_args.first(), raw_args.get(1)) else {
-        return EvalType::Unresolved;
-    };
-    let lhs = eval_ts_type(scope, a, state);
-    let rhs = eval_ts_type(scope, b, state);
-    let kept = union_items(lhs).filter_map(|arm| exclude_arm(arm, &rhs, state));
-    make_union(kept)
-}
-
-fn exclude_arm<'a>(
-    arm: EvalType<'a>,
+fn eval_filter<'a>(
+    lhs: EvalType<'a>,
     rhs: &EvalType<'a>,
+    extract: bool,
     state: &mut EvalState<'_, 'a>,
-) -> Option<EvalType<'a>> {
-    match eval_assignable(&arm, rhs, state) {
-        Extends::Always => None,
-        Extends::Never => Some(arm),
-        Extends::Unknown => Some(EvalType::Unresolved),
-    }
-}
-
-fn eval_extract<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    raw_args: &'a [TSType<'a>],
-    state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let (Some(a), Some(b)) = (raw_args.first(), raw_args.get(1)) else {
-        return EvalType::Unresolved;
-    };
-    let lhs = eval_ts_type(scope, a, state);
-    let rhs = eval_ts_type(scope, b, state);
-    let kept = union_items(lhs).filter_map(|arm| extract_arm(arm, &rhs, state));
-    make_union(kept)
+    make_union(union_items(lhs).filter_map(|arm| match eval_assignable(&arm, rhs, state) {
+        Extends::Always => extract.then_some(arm),
+        Extends::Never => (!extract).then_some(arm),
+        Extends::Unknown => Some(EvalType::Unresolved),
+    }))
 }
 
-fn extract_arm<'a>(
-    arm: EvalType<'a>,
-    rhs: &EvalType<'a>,
+fn eval_pick<'a>(
+    target: EvalType<'a>,
+    key_val: EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
-) -> Option<EvalType<'a>> {
-    match eval_assignable(&arm, rhs, state) {
-        Extends::Always => Some(arm),
-        Extends::Never => None,
-        Extends::Unknown => Some(EvalType::Unresolved),
-    }
-}
-
-fn eval_pick<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    raw_args: &'a [TSType<'a>],
-    state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let (Some(a), Some(b)) = (raw_args.first(), raw_args.get(1)) else {
-        return EvalType::Unresolved;
-    };
-    let target = eval_ts_type(scope, a, state);
-    let key_val = eval_ts_type(scope, b, state);
     let Ok(wanted) =
         flatten_eval_union(key_val).iter().map(PropKey::try_from).collect::<Result<Vec<_>, _>>()
     else {
@@ -1876,16 +1530,11 @@ fn pick_one_field<'a>(
     Some(ComputedField { key, optional, value: found })
 }
 
-fn eval_omit<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    raw_args: &'a [TSType<'a>],
-    state: &mut EvalState<'ar, 'a>,
+fn eval_omit<'a>(
+    target: EvalType<'a>,
+    key_val: EvalType<'a>,
+    state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    let (Some(a), Some(b)) = (raw_args.first(), raw_args.get(1)) else {
-        return EvalType::Unresolved;
-    };
-    let target = eval_ts_type(scope, a, state);
-    let key_val = eval_ts_type(scope, b, state);
     let omitted: BTreeSet<String> = flatten_eval_union(key_val)
         .iter()
         .filter_map(|ty| PropKey::try_from(ty).ok())
@@ -1914,28 +1563,7 @@ fn omit_arm<'a>(
     EvalType::Object(fields)
 }
 
-fn eval_record<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    raw_args: &'a [TSType<'a>],
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    let (Some(a), Some(b)) = (raw_args.first(), raw_args.get(1)) else {
-        return EvalType::Unresolved;
-    };
-    let key_ty = eval_ts_type(scope, a, state);
-    let val = LazyValue::Ast {
-        chain: scope.chain.cloned(),
-        body: b,
-        file: scope.ctx.file,
-        source: scope.ctx.source,
-        env: scope.env.clone(),
-        packages: scope.ctx.packages.clone(),
-    };
-    EvalType::Object(object_with_index_sig(key_ty, val))
-}
-
-fn eval_intrinsic_str<'a>(op: &str, arg: Option<EvalType<'a>>) -> EvalType<'a> {
-    let Some(target) = arg else { return EvalType::Unresolved };
+fn eval_intrinsic_str<'a>(op: &str, target: EvalType<'a>) -> EvalType<'a> {
     let arms = union_items(target).map(|arm| transform_str_arm(op, arm));
     make_union(arms)
 }
@@ -1982,17 +1610,14 @@ fn eval_type_query<'ar, 'a>(
     query: &'a TSTypeQuery<'a>,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    match &query.expr_name {
-        TSTypeQueryExprName::IdentifierReference(id) => {
-            eval_value_ident(scope, id.name.as_str(), state)
-        }
-        TSTypeQueryExprName::QualifiedName(qual) => {
-            let base = eval_value_type_name(scope, &qual.left, state);
-            index_by_key(&base, &prop_key_string(qual.right.name.as_str().to_owned()), state)
-        }
-        TSTypeQueryExprName::TSImportType(imp) => eval_import_common(scope, imp, true, state),
-        TSTypeQueryExprName::ThisExpression(_) => EvalType::Opaque,
+    if let TSTypeQueryExprName::TSImportType(imp) = &query.expr_name {
+        return eval_import_common(scope, imp, true, state);
     }
+    query
+        .expr_name
+        .as_ts_type_name()
+        .map(|name| eval_value_type_name(scope, name, state))
+        .unwrap_or(EvalType::Opaque)
 }
 
 fn eval_value_type_name<'ar, 'a>(
@@ -2030,66 +1655,40 @@ fn eval_value_target<'ar, 'a>(
     target: ArenaTarget<'a>,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    match target {
-        ArenaTarget::Enum { members, .. } => enum_object(&members),
-        ArenaTarget::Opaque => EvalType::Opaque,
-        ArenaTarget::Cutoff => record_cutoff(state),
+    let (file, source, packages, value) = match target {
+        ArenaTarget::Enum { members, .. } => return enum_object(members),
+        ArenaTarget::Opaque => return EvalType::Opaque,
+        ArenaTarget::Cutoff => return record_cutoff(state),
         ArenaTarget::ValueType { file, body, source, packages } => {
-            eval_value_in_file((scope, declarations), (file, source, packages), body, state)
+            (file, source, packages, ValueBody::Type(body))
         }
         ArenaTarget::ValueExpr { file, expr, source, packages } => {
-            eval_value_in_file_expr((scope, declarations), (file, source, packages), expr, state)
+            (file, source, packages, ValueBody::Expr(expr))
         }
-        ArenaTarget::Alias { .. } | ArenaTarget::Interface { .. } => EvalType::Unresolved,
-    }
-}
-
-fn eval_value_in_file<'ar, 'a>(
-    (scope, declarations): (EvalScope<'_, 'ar, 'a>, &'a Declarations),
-    (file, source, packages): (&'a Path, &'a str, Vec<&'a Path>),
-    body: &'a TSType<'a>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
+        ArenaTarget::Alias { .. } | ArenaTarget::Interface { .. } => return EvalType::Unresolved,
+    };
     if declarations.exceeds_package_depth(file, &scope.ctx.packages) {
         return record_cutoff(state);
     }
-    let next_ctx = EvalCtx {
+    let packages = merge_packages(&scope.ctx.packages, &packages, declarations, Some(file));
+    let ctx = EvalCtx {
         arena: scope.ctx.arena,
         declarations: Some(declarations),
-        references: &[],
-        declaration_file: None,
         source,
         file: Some(file),
-        package_range: false,
-        packages: merge_packages(&scope.ctx.packages, &packages, declarations, Some(file)),
+        packages,
+        ..EvalCtx::default()
     };
-    let env = None;
-    let body_scope = EvalScope { ctx: &next_ctx, env: &env, chain: scope.chain };
-    eval_ts_type(body_scope, body, state)
+    let body_scope = EvalScope { ctx: &ctx, env: None, chain: scope.chain };
+    match value {
+        ValueBody::Type(body) => eval_ts_type(body_scope, body, state),
+        ValueBody::Expr(expr) => eval_const_expr(body_scope, expr, state),
+    }
 }
 
-fn eval_value_in_file_expr<'ar, 'a>(
-    (scope, declarations): (EvalScope<'_, 'ar, 'a>, &'a Declarations),
-    (file, source, packages): (&'a Path, &'a str, Vec<&'a Path>),
-    expr: &'a Expression<'a>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    if declarations.exceeds_package_depth(file, &scope.ctx.packages) {
-        return record_cutoff(state);
-    }
-    let next_ctx = EvalCtx {
-        arena: scope.ctx.arena,
-        declarations: Some(declarations),
-        references: &[],
-        declaration_file: None,
-        source,
-        file: Some(file),
-        package_range: false,
-        packages: merge_packages(&scope.ctx.packages, &packages, declarations, Some(file)),
-    };
-    let env = None;
-    let body_scope = EvalScope { ctx: &next_ctx, env: &env, chain: scope.chain };
-    eval_const_expr(body_scope, expr, state)
+enum ValueBody<'a> {
+    Type(&'a TSType<'a>),
+    Expr(&'a Expression<'a>),
 }
 
 fn eval_const_expr<'ar, 'a>(
@@ -2101,8 +1700,7 @@ fn eval_const_expr<'ar, 'a>(
         clippy::wildcard_enum_match_arm,
         reason = "non-constant JS expressions cannot be evaluated statically"
     )]
-    match expr {
-        Expression::ParenthesizedExpression(p) => eval_const_expr(scope, &p.expression, state),
+    match expr.without_parentheses() {
         Expression::TSSatisfiesExpression(s) => eval_const_expr(scope, &s.expression, state),
         Expression::TSAsExpression(a) if is_const_assertion(&a.type_annotation) => {
             eval_const_expr(scope, &a.expression, state)
@@ -2126,12 +1724,7 @@ fn eval_const_expr<'ar, 'a>(
 }
 
 fn is_const_assertion(ty: &TSType<'_>) -> bool {
-    matches!(
-        ty,
-        TSType::TSTypeReference(r)
-            if r.type_arguments.is_none()
-                && matches!(&r.type_name, TSTypeName::IdentifierReference(id) if id.name == "const")
-    )
+    matches!(ty, TSType::TSTypeReference(r) if r.type_arguments.is_none() && r.type_name.is_const())
 }
 
 fn eval_const_array<'ar, 'a>(
@@ -2149,10 +1742,6 @@ fn eval_const_array_elem<'ar, 'a>(
     elem: &'a ArrayExpressionElement<'a>,
     state: &mut EvalState<'ar, 'a>,
 ) -> Option<EvalTupleElem<'a>> {
-    if matches!(elem, ArrayExpressionElement::SpreadElement(_) | ArrayExpressionElement::Elision(_))
-    {
-        return None;
-    }
     let expr = elem.as_expression()?;
     Some(EvalTupleElem { ty: eval_const_expr(scope, expr, state), optional: false, rest: false })
 }
@@ -2180,43 +1769,19 @@ fn eval_const_obj_prop<'ar, 'a>(
     Some(ComputedField { key, optional: false, value })
 }
 
-fn enum_object<'a>(members: &[UnionMember]) -> EvalType<'a> {
-    EvalType::Object(members.iter().filter_map(enum_member_field).collect())
+fn enum_object<'a>(members: Vec<UnionMember>) -> EvalType<'a> {
+    EvalType::Object(
+        members.into_iter().map(EvalType::from).filter_map(enum_member_field).collect(),
+    )
 }
 
-fn enum_member_field<'a>(member: &UnionMember) -> Option<ComputedField<'a>> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-literal enum member values cannot be statically evaluated"
-    )]
-    match member {
-        UnionMember::StringLiteral { value, label: Some(label) } => Some(ComputedField {
-            key: prop_key_string(label.clone()),
-            optional: false,
-            value: EvalType::StringLit { value: value.clone(), label: Some(label.clone()) },
-        }),
-        UnionMember::NumberLiteral { text, label: Some(label) } => {
-            let num = finite_number(text)?;
-            Some(ComputedField {
-                key: prop_key_string(label.clone()),
-                optional: false,
-                value: EvalType::NumberLit {
-                    text: text.clone(),
-                    key: NumKey::from(num),
-                    label: Some(label.clone()),
-                },
-            })
-        }
-        _ => None,
-    }
-}
-
-fn eval_import_type<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    imp: &'a TSImportType<'a>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    eval_import_common(scope, imp, false, state)
+fn enum_member_field(value: EvalType<'_>) -> Option<ComputedField<'_>> {
+    let (EvalType::StringLit { label: Some(label), .. }
+    | EvalType::NumberLit { label: Some(label), .. }) = &value
+    else {
+        return None;
+    };
+    Some(ComputedField { key: prop_key_string(label.clone()), optional: false, value })
 }
 
 fn eval_import_common<'ar, 'a>(
@@ -2271,46 +1836,16 @@ fn eval_imported_ident<'ar, 'a>(
     (name, raw_args): (&'a str, &'a [TSType<'a>]),
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    let Some(target_key) = arena.path_key(file) else {
+    let namespace = if is_value { Namespace::ValueExported } else { Namespace::Exported };
+    let Some(target) = resolve_in_file(arena, file, (name, namespace), &scope.ctx.packages) else {
         return EvalType::Unresolved;
     };
-    let resolved = if is_value {
-        arena.resolve_value_target(
-            TargetQuery { file: target_key, name, namespace: Namespace::ValueExported },
-            &scope.ctx.packages,
-        )
+    if matches!(target, ArenaTarget::ValueType { .. } | ArenaTarget::ValueExpr { .. })
+        || (is_value && matches!(target, ArenaTarget::Enum { .. }))
+    {
+        eval_value_target(scope, arena.declarations(), target, state)
     } else {
-        arena.resolve_type_target(
-            TargetQuery { file: target_key, name, namespace: Namespace::Exported },
-            &scope.ctx.packages,
-        )
-    };
-    let Some(found) = resolved else { return EvalType::Unresolved };
-    match found {
-        ArenaTarget::Enum { members, .. } if is_value => enum_object(&members),
-        ArenaTarget::Enum { resolved_name, members } => from_union_members(
-            members,
-            (!resolved_name.is_empty()).then(|| resolved_name.to_owned()),
-        ),
-        ArenaTarget::Opaque => EvalType::Opaque,
-        ArenaTarget::Cutoff => record_cutoff(state),
-        other @ (ArenaTarget::Alias { .. } | ArenaTarget::Interface { .. }) => {
-            eval_resolved_target(scope, other, raw_args, state)
-        }
-        ArenaTarget::ValueType { file: target_file, body, source, packages } => eval_value_in_file(
-            (scope, arena.declarations()),
-            (target_file, source, packages),
-            body,
-            state,
-        ),
-        ArenaTarget::ValueExpr { file: target_file, expr, source, packages } => {
-            eval_value_in_file_expr(
-                (scope, arena.declarations()),
-                (target_file, source, packages),
-                expr,
-                state,
-            )
-        }
+        eval_resolved_target(scope, target, raw_args, state)
     }
 }
 
@@ -2661,17 +2196,7 @@ fn eval_open_mapped<'a>(
     let Some(body) = mapped.type_annotation.as_ref() else {
         return EvalType::Object(EvalObject::default());
     };
-    EvalType::Object(object_with_index_sig(
-        key,
-        LazyValue::Ast {
-            chain: scope.chain.cloned(),
-            body,
-            file: scope.ctx.file,
-            source: scope.ctx.source,
-            env: scope.env.clone(),
-            packages: scope.ctx.packages.clone(),
-        },
-    ))
+    EvalType::Object(object_with_index_sig(key, LazyValue::new(scope, body)))
 }
 
 fn homomorphic_source_obj<'ar, 'a>(
@@ -2706,16 +2231,11 @@ fn build_mapped_object<'ar, 'a>(
     let groups = group_mapped_entries(entries);
     let index = groups.iter().enumerate().map(|(i, g)| (g.key.name.clone(), i)).collect();
     let layer = ObjectLayer::Mapped {
-        chain: scope.chain.cloned(),
+        ctx: LayerCtx::capture(scope, span_pair(mapped.span)),
         groups,
         index,
         param: param_name,
         body: mapped.type_annotation.as_ref(),
-        span_id: span_pair(mapped.span),
-        file: scope.ctx.file,
-        source: scope.ctx.source,
-        env: scope.env.clone(),
-        packages: scope.ctx.packages.clone(),
     };
     EvalType::Object(EvalObject { name: None, layers: vec![layer] })
 }
@@ -2736,8 +2256,8 @@ fn map_one_key<'ar, 'a>(
         return Some(PropKey::try_from(&orig_k).map(|k| (k, opt, orig_k)).into_iter().collect());
     };
     let bound = BoundParam { val: orig_k.clone(), text: String::new() };
-    let inner_env = Some(push_frame(scope.env.as_ref(), vec![(param_name.to_owned(), bound)]));
-    let inner_scope = EvalScope { ctx: scope.ctx, env: &inner_env, chain: scope.chain };
+    let inner_env = push_frame(scope.env, vec![(param_name.to_owned(), bound)]);
+    let inner_scope = EvalScope { env: Some(&inner_env), ..scope };
     let new_names = eval_ts_type(inner_scope, name_ast, state);
     let slots = union_items(new_names)
         .map(|name_ty| classify_remapped_key(&name_ty, opt, &orig_k))
@@ -2814,12 +2334,12 @@ fn eval_conditional<'ar, 'a>(
     if let TSType::TSTypeReference(reference) = unparen(&cond.check_type)
         && reference.type_arguments.is_none()
         && let TSTypeName::IdentifierReference(id) = &reference.type_name
-        && let Some(bound) = env_lookup(scope.env.as_ref(), id.name.as_str())
+        && let Some(bound) = env_lookup(scope.env, id.name.as_str())
     {
         return distribute_cond(scope, cond, (id.name.as_str(), bound.val.clone()), state);
     }
     let check_val = eval_ts_type(scope, &cond.check_type, state);
-    eval_non_distributive_cond(scope, cond, &check_val, state)
+    eval_cond_arm(scope, cond, (None, &check_val), state)
 }
 
 fn distribute_cond<'ar, 'a>(
@@ -2832,7 +2352,7 @@ fn distribute_cond<'ar, 'a>(
         return eval_any_cond(scope, cond, state);
     }
     let results =
-        union_items(bound).map(|arm| eval_cond_arm_with_param((scope, cond), param, &arm, state));
+        union_items(bound).map(|arm| eval_cond_arm(scope, cond, (Some(param), &arm), state));
     make_union(results)
 }
 
@@ -2846,72 +2366,26 @@ fn eval_any_cond<'ar, 'a>(
     make_union([t, f])
 }
 
-fn eval_cond_arm_with_param<'ar, 'a>(
-    (scope, cond): (EvalScope<'_, 'ar, 'a>, &'a TSConditionalType<'a>),
-    param: &str,
-    arm: &EvalType<'a>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    let arm_bound = BoundParam { val: arm.clone(), text: String::new() };
-    match check_extends_with_infer(scope, arm, &cond.extends_type, state) {
-        ExtendsOutcome::Always(inferred) => {
-            eval_cond_true_branch((scope, &cond.true_type), param, (arm_bound, inferred), state)
-        }
-        ExtendsOutcome::Never => {
-            let next_env =
-                Some(push_frame(scope.env.as_ref(), vec![(param.to_owned(), arm_bound)]));
-            let next_scope = EvalScope { ctx: scope.ctx, env: &next_env, chain: scope.chain };
-            eval_ts_type(next_scope, &cond.false_type, state)
-        }
-        ExtendsOutcome::Unknown => {
-            let next_env =
-                Some(push_frame(scope.env.as_ref(), vec![(param.to_owned(), arm_bound)]));
-            let next_scope = EvalScope { ctx: scope.ctx, env: &next_env, chain: scope.chain };
-            eval_unknown_branches(next_scope, cond, arm, state)
-        }
-    }
-}
-
-fn eval_cond_true_branch<'ar, 'a>(
-    (scope, true_type): (EvalScope<'_, 'ar, 'a>, &'a TSType<'a>),
-    param: &str,
-    (arm_bound, inferred): (BoundParam<'a>, Vec<(String, BoundParam<'a>)>),
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    let bindings = core::iter::once((param.to_owned(), arm_bound)).chain(inferred).collect();
-    let next_env = Some(push_frame(scope.env.as_ref(), bindings));
-    let next_scope = EvalScope { ctx: scope.ctx, env: &next_env, chain: scope.chain };
-    eval_ts_type(next_scope, true_type, state)
-}
-
-fn eval_non_distributive_cond<'ar, 'a>(
+fn eval_cond_arm<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     cond: &'a TSConditionalType<'a>,
-    check_val: &EvalType<'a>,
+    (param, arm): (Option<&str>, &EvalType<'a>),
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    match check_extends_with_infer(scope, check_val, &cond.extends_type, state) {
-        ExtendsOutcome::Always(inferred) => {
-            eval_inferred_true(scope, &cond.true_type, inferred, state)
-        }
-        ExtendsOutcome::Never => eval_ts_type(scope, &cond.false_type, state),
-        ExtendsOutcome::Unknown => eval_unknown_branches(scope, cond, check_val, state),
-    }
-}
-
-fn eval_inferred_true<'ar, 'a>(
-    scope: EvalScope<'_, 'ar, 'a>,
-    true_type: &'a TSType<'a>,
-    inferred: Vec<(String, BoundParam<'a>)>,
-    state: &mut EvalState<'ar, 'a>,
-) -> EvalType<'a> {
-    let next_env = if inferred.is_empty() {
-        scope.env.clone()
-    } else {
-        Some(push_frame(scope.env.as_ref(), inferred))
+    let (branch, inferred) = match check_extends_with_infer(scope, arm, &cond.extends_type, state) {
+        ExtendsOutcome::Always(bindings) => (Some(&cond.true_type), bindings),
+        ExtendsOutcome::Never => (Some(&cond.false_type), Vec::new()),
+        ExtendsOutcome::Unknown => (None, Vec::new()),
     };
-    let next_scope = EvalScope { ctx: scope.ctx, env: &next_env, chain: scope.chain };
-    eval_ts_type(next_scope, true_type, state)
+    let binding =
+        param.map(|name| (name.to_owned(), BoundParam { val: arm.clone(), text: String::new() }));
+    let frame = (binding.is_some() || !inferred.is_empty())
+        .then(|| push_frame(scope.env, binding.into_iter().chain(inferred).collect()));
+    let next = EvalScope { env: frame.as_ref().or(scope.env), ..scope };
+    match branch {
+        Some(ty) => eval_ts_type(next, ty, state),
+        None => eval_unknown_branches(next, cond, arm, state),
+    }
 }
 
 fn eval_unknown_branches<'ar, 'a>(
@@ -3087,7 +2561,7 @@ fn match_ref_infer<'a>(
     lhs: &EvalType<'a>,
     reference: &'a TSTypeReference<'a>,
 ) -> Extends {
-    let args = reference.type_arguments.as_deref().map(|p| p.params.as_slice()).unwrap_or(&[]);
+    let args = type_arguments(reference);
     if let (TSTypeName::IdentifierReference(id), [elem]) = (&reference.type_name, args)
         && matches!(id.name.as_str(), "Array" | "ReadonlyArray")
     {
@@ -3905,15 +3379,8 @@ fn lookup_layer_prop<'a>(
     state: &mut EvalState<'_, 'a>,
 ) -> Option<(EvalType<'a>, bool)> {
     match layer {
-        ObjectLayer::Literal { fields, index, file, source, env, packages, chain, .. } => {
+        ObjectLayer::Literal { fields, index, ctx } => {
             let field = fields.get(*index.get(&key.name)?)?;
-            let ctx = LayerCtx {
-                file: *file,
-                source,
-                env: env.as_ref(),
-                packages,
-                chain: chain.as_ref(),
-            };
             let val = eval_field_body(field.body, ctx, state);
             Some((val, field.optional))
         }
@@ -3921,26 +3388,8 @@ fn lookup_layer_prop<'a>(
             let field = fields.get(*index.get(&key.name)?)?;
             Some((field.value.clone(), field.optional))
         }
-        ObjectLayer::Mapped {
-            groups,
-            index,
-            param,
-            body,
-            file,
-            source,
-            env,
-            packages,
-            chain,
-            ..
-        } => {
+        ObjectLayer::Mapped { groups, index, param, body, ctx } => {
             let group = groups.get(*index.get(&key.name)?)?;
-            let ctx = LayerCtx {
-                file: *file,
-                source,
-                env: env.as_ref(),
-                packages,
-                chain: chain.as_ref(),
-            };
             let val =
                 eval_mapped_group(ctx, MappedEval { param, body: (*body)? }, &group.inputs, state);
             Some((val, group.optional))
@@ -3958,67 +3407,55 @@ struct MappedEval<'m, 'a> {
 }
 
 fn eval_mapped_group<'a>(
-    ctx: LayerCtx<'_, 'a>,
+    ctx: &LayerCtx<'a>,
     mapped: MappedEval<'_, 'a>,
     inputs: &[EvalType<'a>],
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
     let vals = inputs.iter().map(|orig_k| {
         let bound = BoundParam { val: orig_k.clone(), text: String::new() };
-        let next_env = push_frame(ctx.env, vec![(mapped.param.to_owned(), bound)]);
-        eval_in_layer(LayerCtx { env: Some(&next_env), ..ctx }, mapped.body, state)
+        let next_env = push_frame(ctx.env.as_ref(), vec![(mapped.param.to_owned(), bound)]);
+        eval_in_layer(ctx, Some(&next_env), mapped.body, state)
     });
     make_union(vals)
 }
 
 fn eval_field_body<'a>(
     body: FieldBody<'a>,
-    ctx: LayerCtx<'_, 'a>,
+    ctx: &LayerCtx<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
     match body {
-        FieldBody::Type(ty) => eval_in_layer(ctx, ty, state),
+        FieldBody::Type(ty) => eval_in_layer(ctx, ctx.env.as_ref(), ty, state),
         FieldBody::Method => EvalType::Function(String::new()),
     }
 }
 
-#[derive(Clone, Copy)]
-struct LayerCtx<'l, 'a> {
-    chain: Option<&'l Rc<EvalChain<'a>>>,
-    file: Option<&'a Path>,
-    source: &'a str,
-    env: Option<&'l Rc<EnvFrame<'a>>>,
-    packages: &'l [&'a Path],
-}
-
 fn eval_in_layer<'a>(
-    layer: LayerCtx<'_, 'a>,
+    layer: &LayerCtx<'a>,
+    env: Option<&Rc<EnvFrame<'a>>>,
     body: &'a TSType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
     let ctx = EvalCtx {
         arena: state.arena,
         declarations: state.declarations,
-        references: &[],
-        declaration_file: None,
         source: layer.source,
         file: layer.file,
-        package_range: false,
-        packages: layer.packages.to_vec(),
+        packages: layer.packages.clone(),
+        ..EvalCtx::default()
     };
-    let env_opt = layer.env.cloned();
-    let scope = EvalScope { ctx: &ctx, env: &env_opt, chain: layer.chain };
+    let scope = EvalScope { ctx: &ctx, env, chain: layer.chain.as_ref() };
     eval_ts_type(scope, body, state)
 }
 
 impl<'a> LazyValue<'a> {
+    fn new(scope: EvalScope<'_, '_, 'a>, body: &'a TSType<'a>) -> Self {
+        Self { ctx: LayerCtx::capture(scope, span_pair(body.span())), body }
+    }
+
     fn eval(&self, state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
-        let Self::Ast { body, file, source, env, packages, chain } = self;
-        eval_in_layer(
-            LayerCtx { file: *file, source, env: env.as_ref(), packages, chain: chain.as_ref() },
-            body,
-            state,
-        )
+        eval_in_layer(&self.ctx, self.ctx.env.as_ref(), self.body, state)
     }
 }
 
@@ -4051,22 +3488,6 @@ impl From<UnionMember> for EvalType<'_> {
     }
 }
 
-impl From<TypeAnalysis> for EvalType<'_> {
-    fn from(analysis: TypeAnalysis) -> Self {
-        let base = match (analysis.is_never, analysis.ty.kind) {
-            (true, _) => return Self::Never,
-            (false, ValueKind::String) => Self::String,
-            (false, ValueKind::Number) => Self::Number,
-            (false, ValueKind::Boolean) => Self::Boolean,
-            (false, ValueKind::Union(members)) => from_union_members(members, None),
-            (false, ValueKind::Alias { name, members }) => from_union_members(members, Some(name)),
-            (false, ValueKind::JsOnly(host)) => Self::from(host),
-            (false, ValueKind::Json(_) | ValueKind::Unknown(_)) => Self::Unknown,
-        };
-        with_nullish_type(base, analysis.ty.nullish)
-    }
-}
-
 impl From<HostValue> for EvalType<'_> {
     fn from(host: HostValue) -> Self {
         use HostKind::{Date, Element, Function, Opaque};
@@ -4078,25 +3499,8 @@ impl From<HostValue> for EvalType<'_> {
     }
 }
 
-fn with_nullish_type(base: EvalType<'_>, nullish: Nullish) -> EvalType<'_> {
-    let present = (!matches!(base, EvalType::Never)).then_some(base);
-    let extra = match nullish {
-        Nullish::Neither => [None, None],
-        Nullish::Null => [Some(EvalType::Null), None],
-        Nullish::Undefined => [Some(EvalType::Undefined), None],
-        Nullish::Both => [Some(EvalType::Null), Some(EvalType::Undefined)],
-    };
-    make_union(present.into_iter().chain(extra.into_iter().flatten()))
-}
-
-struct LowerContext<'a> {
-    nullish: Nullish,
-    fallback: &'a str,
-    alias_hint: Option<String>,
-}
-
 fn to_type_analysis<'a>(
-    value: &EvalType<'a>,
+    value: EvalType<'a>,
     fallback: &str,
     alias_hint: Option<String>,
     state: &mut EvalState<'_, 'a>,
@@ -4112,7 +3516,7 @@ fn to_type_analysis<'a>(
             is_never: true,
         };
     }
-    let flat = flatten_eval_union(value.clone());
+    let flat = flatten_eval_union(value);
     let (nullish, present) = partition_nullish(flat);
     if present.is_empty() {
         return TypeAnalysis {
@@ -4122,7 +3526,14 @@ fn to_type_analysis<'a>(
             is_never: false,
         };
     }
-    lower_present_eval(&present, LowerContext { nullish, fallback, alias_hint }, state)
+    let lattice = present_certainty(&present);
+    let kind = lattice
+        .is_strictly_concrete()
+        .then(|| concrete_kind(present, fallback, alias_hint, state))
+        .flatten()
+        .unwrap_or_else(|| ValueKind::Unknown(fallback.to_owned()));
+    let is_fn_type = matches!(kind, ValueKind::JsOnly(HostValue { kind: HostKind::Function, .. }));
+    TypeAnalysis { ty: ValueType { kind, nullish }, lattice, is_fn_type, is_never: false }
 }
 
 fn nullish_step(acc: Nullish, item: &EvalType<'_>) -> Nullish {
@@ -4144,32 +3555,12 @@ fn partition_nullish(items: Vec<EvalType<'_>>) -> (Nullish, Vec<EvalType<'_>>) {
     (nullish, present)
 }
 
-fn lower_present_eval<'a>(
-    present: &[EvalType<'a>],
-    ctx: LowerContext<'_>,
-    state: &mut EvalState<'_, 'a>,
-) -> TypeAnalysis {
+fn present_certainty(present: &[EvalType<'_>]) -> TypeCertainty {
     let has_unresolved = present.iter().any(|x| matches!(x, EvalType::Unresolved));
     let has_opaque = present.iter().any(is_eval_opaque);
     let has_concrete =
         present.iter().any(|x| !matches!(x, EvalType::Unresolved) && !is_eval_opaque(x));
-    let lattice = TypeCertainty { has_concrete, has_unresolved, has_opaque_or_any: has_opaque };
-    let nullish = ctx.nullish;
-    let fallback = ctx.fallback;
-    if has_unresolved || has_opaque {
-        return TypeAnalysis {
-            ty: ValueType { kind: ValueKind::Unknown(fallback.to_owned()), nullish },
-            lattice,
-            is_fn_type: false,
-            is_never: false,
-        };
-    }
-    lower_concrete_present(present, ctx, state).unwrap_or_else(|| TypeAnalysis {
-        ty: ValueType { kind: ValueKind::Unknown(fallback.to_owned()), nullish },
-        lattice,
-        is_fn_type: false,
-        is_never: false,
-    })
+    TypeCertainty { has_concrete, has_unresolved, has_opaque_or_any: has_opaque }
 }
 
 const fn is_eval_opaque(ty: &EvalType<'_>) -> bool {
@@ -4184,83 +3575,45 @@ const fn is_eval_opaque(ty: &EvalType<'_>) -> bool {
     )
 }
 
-fn lower_concrete_present<'a>(
-    present: &[EvalType<'a>],
-    ctx: LowerContext<'_>,
+fn concrete_kind<'a>(
+    present: Vec<EvalType<'a>>,
+    fallback: &str,
+    alias_hint: Option<String>,
     state: &mut EvalState<'_, 'a>,
-) -> Option<TypeAnalysis> {
+) -> Option<ValueKind> {
     if present.iter().all(|x| matches!(x, EvalType::Host(..) | EvalType::Function(_))) {
-        return Some(lower_host_present(present, ctx.nullish, ctx.fallback));
+        return Some(ValueKind::JsOnly(lower_host(&present, fallback)));
     }
-    let normalized = collapse_bool_literals(present);
-    if let [single] = normalized.as_slice() {
-        return lower_single_concrete(single, ctx, state);
-    }
-    if let [a, b] = normalized.as_slice()
-        && let (Some(sa), Some(sb)) = (eval_to_shape(a, state), eval_to_shape(b, state))
-        && let Some(one_or_many) = one_or_many_shape(sa, sb)
-    {
-        return Some(TypeAnalysis {
-            ty: ValueType { kind: ValueKind::Json(one_or_many), nullish: ctx.nullish },
-            lattice: TypeCertainty::CONCRETE,
-            is_fn_type: false,
-            is_never: false,
-        });
-    }
-    lower_eval_union(normalized, ctx.nullish, ctx.alias_hint)
-}
-
-fn lower_host_present(present: &[EvalType<'_>], nullish: Nullish, fallback: &str) -> TypeAnalysis {
-    match present {
-        [EvalType::Function(text)] => TypeAnalysis {
-            ty: ValueType {
-                kind: ValueKind::JsOnly(HostValue {
-                    kind: HostKind::Function,
-                    text: if text.is_empty() { fallback.to_owned() } else { text.clone() },
-                }),
-                nullish,
-            },
-            lattice: TypeCertainty::CONCRETE,
-            is_fn_type: true,
-            is_never: false,
-        },
-        [EvalType::Host(kind, text)] => TypeAnalysis {
-            ty: ValueType {
-                kind: ValueKind::JsOnly(HostValue {
-                    kind: *kind,
-                    text: if text.is_empty() { fallback.to_owned() } else { text.clone() },
-                }),
-                nullish,
-            },
-            lattice: TypeCertainty::CONCRETE,
-            is_fn_type: false,
-            is_never: false,
-        },
-        _ => TypeAnalysis {
-            ty: ValueType {
-                kind: ValueKind::JsOnly(HostValue {
-                    kind: HostKind::Opaque,
-                    text: fallback.to_owned(),
-                }),
-                nullish,
-            },
-            lattice: TypeCertainty::CONCRETE,
-            is_fn_type: false,
-            is_never: false,
-        },
+    let items = collapse_bool_literals(present);
+    match items.as_slice() {
+        [EvalType::String | EvalType::TemplatePattern(_)] => Some(ValueKind::String),
+        [EvalType::Number] => Some(ValueKind::Number),
+        [EvalType::Boolean | EvalType::BooleanLit(_)] => Some(ValueKind::Boolean),
+        [single @ (EvalType::Array(_) | EvalType::Tuple(_) | EvalType::Object(_))] => {
+            eval_to_shape(single, state).map(ValueKind::Json)
+        }
+        _ => lower_eval_union(items, alias_hint, state),
     }
 }
 
-fn collapse_bool_literals<'a>(items: &[EvalType<'a>]) -> Vec<EvalType<'a>> {
+fn lower_host(present: &[EvalType<'_>], fallback: &str) -> HostValue {
+    let (kind, text) = match present {
+        [EvalType::Function(text)] => (HostKind::Function, text.as_str()),
+        [EvalType::Host(kind, text)] => (*kind, text.as_str()),
+        _ => (HostKind::Opaque, fallback),
+    };
+    HostValue { kind, text: if text.is_empty() { fallback } else { text }.to_owned() }
+}
+
+fn collapse_bool_literals(items: Vec<EvalType<'_>>) -> Vec<EvalType<'_>> {
     let has_t = items.iter().any(|x| matches!(x, EvalType::BooleanLit(true)));
     let has_f = items.iter().any(|x| matches!(x, EvalType::BooleanLit(false)));
     if !has_t || !has_f {
-        return items.to_vec();
+        return items;
     }
     items
-        .iter()
+        .into_iter()
         .filter(|x| !matches!(x, EvalType::BooleanLit(_)))
-        .cloned()
         .chain(core::iter::once(EvalType::Boolean))
         .collect()
 }
@@ -4274,65 +3627,6 @@ fn one_or_many_shape(a: JsonShape, b: JsonShape) -> Option<JsonShape> {
     }
 }
 
-fn lower_single_concrete<'a>(
-    single: &EvalType<'a>,
-    ctx: LowerContext<'_>,
-    state: &mut EvalState<'_, 'a>,
-) -> Option<TypeAnalysis> {
-    let (kind, is_fn_type) = single_concrete_kind(single, ctx.fallback, ctx.alias_hint, state)?;
-    Some(TypeAnalysis {
-        ty: ValueType { kind, nullish: ctx.nullish },
-        lattice: TypeCertainty::CONCRETE,
-        is_fn_type,
-        is_never: false,
-    })
-}
-
-fn single_concrete_kind<'a>(
-    single: &EvalType<'a>,
-    fallback: &str,
-    alias_hint: Option<String>,
-    state: &mut EvalState<'_, 'a>,
-) -> Option<(ValueKind, bool)> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-literal enum member values cannot be statically evaluated"
-    )]
-    match single {
-        EvalType::String | EvalType::TemplatePattern(_) => Some((ValueKind::String, false)),
-        EvalType::Number => Some((ValueKind::Number, false)),
-        EvalType::Boolean | EvalType::BooleanLit(_) => Some((ValueKind::Boolean, false)),
-        EvalType::StringLit { value, label } => {
-            let members =
-                vec![UnionMember::StringLiteral { value: value.clone(), label: label.clone() }];
-            Some((wrap_alias_kind(alias_hint, members), false))
-        }
-        EvalType::NumberLit { text, label, .. } => {
-            let members =
-                vec![UnionMember::NumberLiteral { text: text.clone(), label: label.clone() }];
-            Some((wrap_alias_kind(alias_hint, members), false))
-        }
-        EvalType::Function(text) => Some((
-            ValueKind::JsOnly(HostValue {
-                kind: HostKind::Function,
-                text: if text.is_empty() { fallback.to_owned() } else { text.clone() },
-            }),
-            true,
-        )),
-        EvalType::Host(kind, text) => Some((
-            ValueKind::JsOnly(HostValue {
-                kind: *kind,
-                text: if text.is_empty() { fallback.to_owned() } else { text.clone() },
-            }),
-            false,
-        )),
-        EvalType::Array(_) | EvalType::Tuple(_) | EvalType::Object(_) => {
-            Some((ValueKind::Json(eval_to_shape(single, state)?), false))
-        }
-        _ => None,
-    }
-}
-
 fn wrap_alias_kind(alias_hint: Option<String>, members: Vec<UnionMember>) -> ValueKind {
     match alias_hint {
         Some(name) => ValueKind::Alias { name, members },
@@ -4340,11 +3634,21 @@ fn wrap_alias_kind(alias_hint: Option<String>, members: Vec<UnionMember>) -> Val
     }
 }
 
-fn lower_eval_union(
-    items: Vec<EvalType<'_>>,
-    nullish: Nullish,
+fn lower_eval_union<'a>(
+    items: Vec<EvalType<'a>>,
     alias_hint: Option<String>,
-) -> Option<TypeAnalysis> {
+    state: &mut EvalState<'_, 'a>,
+) -> Option<ValueKind> {
+    if let [a, b] = items.as_slice()
+        && let (Some(sa), Some(sb)) = (eval_to_shape(a, state), eval_to_shape(b, state))
+        && let Some(shape) = one_or_many_shape(sa, sb)
+    {
+        return Some(ValueKind::Json(shape));
+    }
+    if items.len() == 1 {
+        let member = UnionMember::try_from(items.into_iter().next()?).ok()?;
+        return Some(wrap_alias_kind(alias_hint, vec![member]));
+    }
     let mut seen = BTreeSet::new();
     let members = items
         .into_iter()
@@ -4355,12 +3659,7 @@ fn lower_eval_union(
         })
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    (!members.is_empty()).then_some(TypeAnalysis {
-        ty: ValueType { kind: wrap_alias_kind(alias_hint, members), nullish },
-        lattice: TypeCertainty::CONCRETE,
-        is_fn_type: false,
-        is_never: false,
-    })
+    (!members.is_empty()).then(|| wrap_alias_kind(alias_hint, members))
 }
 
 #[derive(Debug)]
@@ -4416,39 +3715,19 @@ fn shape_at_depth<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Optio
         EvalType::String | EvalType::TemplatePattern(_) => Some(JsonShape::String),
         EvalType::Number => Some(JsonShape::Number),
         EvalType::Boolean | EvalType::BooleanLit(_) => Some(JsonShape::Boolean),
-        EvalType::StringLit { value, label } => Some(JsonShape::Union {
+        EvalType::StringLit { .. } | EvalType::NumberLit { .. } => Some(JsonShape::Union {
             name: None,
-            members: vec![UnionMember::StringLiteral {
-                value: value.clone(),
-                label: label.clone(),
-            }],
-        }),
-        EvalType::NumberLit { text, label, .. } => Some(JsonShape::Union {
-            name: None,
-            members: vec![UnionMember::NumberLiteral { text: text.clone(), label: label.clone() }],
+            members: vec![UnionMember::try_from(ty.clone()).ok()?],
         }),
         EvalType::Array(inner) => Some(JsonShape::Array(Box::new(eval_to_shape(inner, state)?))),
         EvalType::Tuple(elems) => tuple_to_shape(elems, state),
         EvalType::Object(obj) => object_to_shape(obj, state),
-        EvalType::Union(u) => union_to_shape(u.name.clone(), &u.items, state),
+        EvalType::Union(u) => {
+            lower_eval_union(collapse_bool_literals(u.items.clone()), u.name.clone(), state)?
+                .into_shape(None)
+        }
         _ => None,
     }
-}
-
-fn union_to_shape<'a>(
-    name: Option<String>,
-    items: &[EvalType<'a>],
-    state: &mut EvalState<'_, 'a>,
-) -> Option<JsonShape> {
-    let norm = collapse_bool_literals(items);
-    if let [a, b] = norm.as_slice()
-        && let (Some(sa), Some(sb)) = (eval_to_shape(a, state), eval_to_shape(b, state))
-        && let Some(om) = one_or_many_shape(sa, sb)
-    {
-        return Some(om);
-    }
-    let analysis = lower_eval_union(norm, Nullish::Neither, name)?;
-    analysis.ty.kind.into_shape(None)
 }
 
 fn is_json_map_key(key: &EvalType<'_>) -> bool {
@@ -4573,9 +3852,10 @@ fn split_prop_nullish(val: EvalType<'_>) -> Option<(Nullish, EvalType<'_>)> {
 }
 
 /// Copy source spelling except at free type references identified by Oxc.
-fn format_ts_type(ty: &TSType<'_>, source: &str, scope: EvalScope<'_, '_, '_>) -> String {
+fn format_ts_type(ty: &TSType<'_>, scope: EvalScope<'_, '_, '_>) -> String {
+    let source = scope.ctx.source;
     let span = ty.span();
-    let Some(env) = scope.env.as_ref() else {
+    let Some(env) = scope.env else {
         return span.source_text(source).to_owned();
     };
     let mut printer = TypePrinter {
@@ -4594,12 +3874,8 @@ fn format_ts_type(ty: &TSType<'_>, source: &str, scope: EvalScope<'_, '_, '_>) -
     printer.output
 }
 
-fn format_union_arms<'a>(
-    arms: &[&'a TSType<'a>],
-    source: &str,
-    scope: EvalScope<'_, '_, 'a>,
-) -> String {
-    arms.iter().map(|arm| format_ts_type(arm, source, scope)).collect::<Vec<_>>().join(" | ")
+fn format_union_arms<'a>(arms: &[&'a TSType<'a>], scope: EvalScope<'_, '_, 'a>) -> String {
+    arms.iter().map(|arm| format_ts_type(arm, scope)).collect::<Vec<_>>().join(" | ")
 }
 
 struct TypePrinter<'s, 'a, 'env> {

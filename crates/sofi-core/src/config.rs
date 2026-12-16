@@ -616,10 +616,17 @@ fn table<T: serde::de::DeserializeOwned>(
     path: &Path,
     text: &str,
 ) -> Result<Option<T>, toml_edit::de::Error> {
-    match ConfigLocation::of(path) {
-        ConfigLocation::SofiToml => toml_edit::de::from_str(text).map(Some),
+    deserialize_table(ConfigLocation::of(path), toml_edit::de::Deserializer::parse(text)?)
+}
+
+fn deserialize_table<T: serde::de::DeserializeOwned>(
+    location: ConfigLocation,
+    source: toml_edit::de::Deserializer<impl AsRef<str>>,
+) -> Result<Option<T>, toml_edit::de::Error> {
+    match location {
+        ConfigLocation::SofiToml => T::deserialize(source).map(Some),
         ConfigLocation::CargoToml => {
-            toml_edit::de::from_str::<CargoToml<T>>(text).map(CargoToml::into_table)
+            serde::Deserialize::deserialize(source).map(CargoToml::into_table)
         }
     }
 }
@@ -720,11 +727,14 @@ impl ConfigEntries {
 /// # Ok::<(), String>(())
 /// ```
 pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, ConfigEntries), Vec<Problem>> {
-    read_file_validated(path, text).map_err(NonEmptyVec::into_vec)
+    validate_file(path, table(path, text)).map_err(NonEmptyVec::into_vec)
 }
 
-fn read_file_validated(path: &Path, text: &str) -> Validated<(PathBuf, ConfigEntries), Problem> {
-    let raw_config = table::<RawConfig>(path, text).map_err(|source| {
+fn validate_file(
+    path: &Path,
+    parsed: Result<Option<RawConfig>, toml_edit::de::Error>,
+) -> Validated<(PathBuf, ConfigEntries), Problem> {
+    let raw_config = parsed.map_err(|source| {
         NonEmptyVec::from(Problem::File(Error::Toml {
             path: path.to_path_buf(),
             source: Box::new(source),
@@ -1051,10 +1061,7 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
     let libraries = file
         .dependencies
         .into_iter()
-        .filter_map(|(name, dependency)| match dependency.into_source() {
-            Source::Path(library) => Some((name, dir.join(library))),
-            Source::Registry(_) => None,
-        })
+        .filter_map(|(name, dependency)| Some((name, dependency.into_source().path_in(&dir)?)))
         .collect();
     Ok(FetchEntries {
         libraries,
@@ -1141,6 +1148,10 @@ impl Config {
     /// ```
     pub fn read(path: &Path, text: &str, registries: Registries) -> Result<Self, Vec<Problem>> {
         let (dir, file) = read_file(path, text)?;
+        Ok(Self::from_entries(dir, file, registries))
+    }
+
+    pub(crate) fn from_entries(dir: PathBuf, file: ConfigEntries, registries: Registries) -> Self {
         let requirements = file
             .dependencies
             .into_iter()
@@ -1149,7 +1160,7 @@ impl Config {
             .collect();
         let preferred_versions = file.pins.versions();
         let registries = registries.with_routes(&file.routes);
-        Ok(Self { dir, requirements, preferred_versions, registries, routes: file.routes })
+        Self { dir, requirements, preferred_versions, registries, routes: file.routes }
     }
 
     pub(crate) fn check_scope_route(
@@ -1237,6 +1248,13 @@ pub enum Source {
 }
 
 impl Source {
+    pub(crate) fn path_in(&self, dir: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Path(path) => Some(dir.join(path)),
+            Self::Registry(_) => None,
+        }
+    }
+
     /// The source of an entry with the keys `path` and `version`: exactly one
     /// of them, the version an npm range. Both readers of the config file
     /// decide through this.
@@ -1345,6 +1363,53 @@ impl ConfigDocument {
         Ok(Self { doc, pins, path: path.to_path_buf(), location })
     }
 
+    /// Deserialize the parsed document. Only a TOML error needs the original
+    /// text again: `DocumentMut` no longer carries line and column spans.
+    pub(crate) fn entries_for_resolution(
+        &self,
+        original: Option<&str>,
+    ) -> Result<(PathBuf, ConfigEntries), Vec<Problem>> {
+        let raw =
+            deserialize_table(self.location, toml_edit::de::Deserializer::from(self.doc.clone()));
+        let raw = raw.or_else(|_| match original {
+            Some(text) => table(&self.path, text),
+            None => table(&self.path, &self.text()),
+        });
+        validate_file(&self.path, raw).map_err(NonEmptyVec::into_vec)
+    }
+
+    pub(crate) fn empty_config(&self, registries: Registries) -> Config {
+        Config::empty(self.path.parent().map(Path::to_owned).unwrap_or_default(), registries)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn into_edit(self) -> (PathBuf, String) {
+        (self.path, self.doc.to_string())
+    }
+
+    fn dependency(&self, name: &str) -> Option<&Item> {
+        self.settings()?.get(DEPENDENCIES)?.as_table_like()?.get(name)
+    }
+
+    pub(crate) fn contains_dependency(&self, name: &str) -> bool {
+        self.dependency(name).is_some()
+    }
+
+    /// A broken source is allowed here: add is about to replace it.
+    pub(crate) fn range_of(&self, name: &PackageName) -> Option<Range> {
+        match source_in(self.dependency(name.as_str())?).ok()? {
+            Source::Registry(range) => Some(range),
+            Source::Path(_) => None,
+        }
+    }
+
+    pub(crate) fn stored_pins(&self) -> &Pins {
+        &self.pins
+    }
+
     /// The `[dependencies]` entries, by name, each with its source, chosen as
     /// `sofi gen` chooses it; every entry without exactly one is a problem. A
     /// `path` or `version` of the wrong type is a problem here, a TOML type
@@ -1375,17 +1440,11 @@ impl ConfigDocument {
     /// The `output` of the entry `name`.
     #[must_use]
     pub fn output_of(&self, name: &str) -> Option<String> {
-        let entry =
-            self.settings()?.get(DEPENDENCIES)?.as_table_like()?.get(name)?.as_table_like()?;
-        Some(entry.get(OUTPUT)?.as_str()?.to_owned())
+        Some(self.dependency(name)?.as_table_like()?.get(OUTPUT)?.as_str()?.to_owned())
     }
 
     pub(crate) fn registry_of(&self, name: &PackageName) -> Result<Option<RegistryUrl>, Error> {
-        let entry = self
-            .settings()
-            .and_then(|root| root.get(DEPENDENCIES))
-            .and_then(Item::as_table_like)
-            .and_then(|entries| entries.get(name.as_str()));
+        let entry = self.dependency(name.as_str());
         let url = entry.map(|entry| text_of(entry, REGISTRY)).transpose()?.flatten();
         url.map(|url| checked_registry(name, url)).transpose()
     }
@@ -1525,7 +1584,7 @@ fn registry_table<'a>(
 ) -> Result<&'a mut dyn TableLike, Error> {
     entries
         .entry(name)
-        .or_insert(toml_edit::table())
+        .or_insert_with(toml_edit::table)
         .as_table_like_mut()
         .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "registries" })
 }
@@ -1565,7 +1624,7 @@ fn set_build_backend(
 ) -> Result<(), Error> {
     let build = table
         .entry("build")
-        .or_insert(toml_edit::table())
+        .or_insert_with(toml_edit::table)
         .as_table_like_mut()
         .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "build" })?;
     set(build, "backend", backend.name());
@@ -1579,7 +1638,7 @@ fn set_vendor_dir(
     let text = dir.to_str().ok_or_else(|| Error::VendorDirNotUtf8 { path: dir.to_owned() })?;
     let vendor_table = settings
         .entry(VENDOR)
-        .or_insert(toml_edit::table())
+        .or_insert_with(toml_edit::table)
         .as_table_like_mut()
         .ok_or_else(|| Error::VendorNotATable { path: path.to_owned() })?;
     set(vendor_table, "dir", text);
@@ -1593,7 +1652,7 @@ fn set_dependency(
 ) -> Result<(), Error> {
     let entries = settings
         .entry(DEPENDENCIES)
-        .or_insert(toml_edit::table())
+        .or_insert_with(toml_edit::table)
         .as_table_like_mut()
         .ok_or_else(|| Error::DependenciesNotATable { path: path.to_owned() })?;
     let state = entries.get(edit.name.as_str()).map(Entry::of).unwrap_or(Entry::Missing);

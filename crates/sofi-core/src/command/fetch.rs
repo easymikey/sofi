@@ -10,7 +10,6 @@ use crate::{
     fetch::{FetchStatus, Package, Packages},
     file::{self, File, Paths},
     npmrc::{Registries, Routes},
-    package_name::PackageName,
     pin::Pins,
     plan::{
         Plan, Project, Resolvable,
@@ -37,19 +36,13 @@ pub struct Fetch {
 
 impl Command for Fetch {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        match &self.manifest {
+        let fetched = match &self.manifest {
             Some(manifest) => resolve_manifest_dependencies(project, manifest)
-                .map(FetchList::from_manifest) //    pure:   the pins -> the packages to put into the cache
-                .fetch() //                          effect: tarballs into the cache
-                .map(FetchList::report_downloads) // pure:   Fetched<FetchList> -> the lines
-                .report(), //                        pure:   the lines -> Report
-            None => config_packages(project, self)
-                .read() //                           effect: .npmrc beside the config file
-                .map(FetchList::from_config) //      pure:   the registries -> the packages to put into the cache
-                .fetch() //                          effect: tarballs into the cache
-                .map(FetchList::report_downloads) // pure:   Fetched<FetchList> -> the lines
-                .report(), //                        pure:   the lines -> Report
-        }
+                .map(FetchList::from_manifest)
+                .fetch(),
+            None => config_packages(project, self).read().map(FetchList::from_config).fetch(),
+        };
+        fetched.map(|result| FetchList::report_downloads(&result)).report()
     }
 }
 
@@ -70,12 +63,12 @@ pub(super) fn config_packages(
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 pub(super) struct ProjectPackages {
-    dir: PathBuf,
-    libraries: Vec<PathBuf>,
-    assets: config::Assets,
-    bundles: config::Bundles,
-    vendor: Option<config::VendorConfig>,
-    pins: Pins,
+    pub(super) dir: PathBuf,
+    pub(super) libraries: Vec<PathBuf>,
+    pub(super) assets: config::Assets,
+    pub(super) bundles: config::Bundles,
+    pub(super) vendor: Option<config::VendorConfig>,
+    pub(super) pins: Pins,
     routes: Routes,
 }
 
@@ -90,35 +83,6 @@ impl ProjectPackages {
             pins,
             routes: Routes::default(),
         }
-    }
-
-    /// The directory of the config file (or manifest).
-    pub(super) fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    /// Optional `[vendor]` config from `sofi.toml`.
-    pub(super) const fn vendor(&self) -> Option<&config::VendorConfig> {
-        self.vendor.as_ref()
-    }
-
-    /// The paths the entries list to copy as they are.
-    pub(super) const fn assets(&self) -> &config::Assets {
-        &self.assets
-    }
-
-    pub(super) const fn bundles(&self) -> &config::Bundles {
-        &self.bundles
-    }
-
-    /// The folders of the libraries whose files go with the packages.
-    pub(super) fn libraries(&self) -> &[PathBuf] {
-        &self.libraries
-    }
-
-    /// The packages, in the order of their names.
-    pub(super) fn pins(&self) -> &Pins {
-        &self.pins
     }
 }
 
@@ -288,28 +252,21 @@ impl Fetch {
         let (command, config, _, _) = read.into_config_parts();
         let (path, text) =
             config.ok_or(file::Error::Missing { path: command.config })?.into_text()?;
-        let config::FetchEntries { libraries, assets, bundles, vendor, pins, routes } =
-            config::fetch_entries(&path, &text)
-                .map_err(|problems| error::Error::Config { problems })?;
-        Ok(Libraries { config: path, entries: libraries, assets, bundles, vendor, pins, routes })
+        let entries = config::fetch_entries(&path, &text)?;
+        Ok(Libraries { config: path, entries })
     }
 }
 
-/// The path libraries of a config file, to check, its `assets`, and its pins.
+/// The selected file and its entries before checking path libraries.
 #[derive(Debug)]
 struct Libraries {
     config: PathBuf,
-    entries: Vec<(PackageName, PathBuf)>,
-    assets: config::Assets,
-    bundles: config::Bundles,
-    vendor: Option<config::VendorConfig>,
-    pins: Pins,
-    routes: Routes,
+    entries: config::FetchEntries,
 }
 
 impl Paths for Libraries {
     fn paths(&self) -> Vec<PathBuf> {
-        self.entries.iter().map(|(_, dir)| dir.join("package.json")).collect()
+        self.entries.libraries.iter().map(|(_, dir)| dir.join("package.json")).collect()
     }
 }
 
@@ -323,9 +280,9 @@ impl Entry {
 
 /// The package.json of every library read: each names the entry it is under.
 fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
-    let (Libraries { config, entries, assets, bundles, vendor, pins, routes }, files) =
-        read.into_parts();
-    let problems: Vec<Entry> = entries
+    let (Libraries { config, entries }, files) = read.into_parts();
+    let config::FetchEntries { libraries, assets, bundles, vendor, pins, routes } = entries;
+    let problems: Vec<Entry> = libraries
         .iter()
         .zip(files)
         .filter_map(|((name, _), file)| {
@@ -333,7 +290,7 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
         })
         .collect();
     let dir = config.parent().map(Path::to_path_buf).unwrap_or_default();
-    let libraries = entries.into_iter().map(|(_, library)| library).collect();
+    let libraries = libraries.into_iter().map(|(_, library)| library).collect();
     problems
         .is_empty()
         .then_some(ProjectPackages { dir, libraries, assets, bundles, vendor, pins, routes })
@@ -370,7 +327,7 @@ impl FetchList {
     /// The `.npmrc` read: each package with the registry that serves it.
     pub(super) fn from_config(read: Read<ProjectPackages>) -> Self {
         let (pinned, _, registries) = read.into_parts_with_registries();
-        let packages = add::packages(pinned.pins(), &registries.with_routes(&pinned.routes));
+        let packages = add::packages(&pinned.pins, &registries.with_routes(&pinned.routes));
         Self { package_json_path: None, packages }
     }
 
@@ -384,14 +341,11 @@ impl FetchList {
     /// The packages are in the cache: a line for each one downloaded, then the
     /// summary: `[pins]: 1 fetched, 2 already cached`, none for no pins; for a
     /// library folder, the path of its package.json.
-    fn report_downloads(fetched: Fetched<Self>) -> Report {
-        let cache_outcomes: Vec<FetchStatus> =
-            fetched.outcomes().iter().map(|(_, package)| package.status).collect();
-        let Self { package_json_path, packages } = fetched.into_value();
-        let (downloaded, cached): (Vec<_>, Vec<_>) = packages
-            .iter()
-            .zip(cache_outcomes)
-            .partition(|(_, status)| *status == FetchStatus::Downloaded);
+    fn report_downloads(fetched: &Fetched<Self>) -> Report {
+        let Self { package_json_path, packages } = fetched.value();
+        let outcomes = packages.iter().zip(fetched.outcomes());
+        let (downloaded, cached): (Vec<_>, Vec<_>) =
+            outcomes.partition(|(_, (_, outcome))| outcome.status == FetchStatus::Downloaded);
         let summary = format!("{} fetched, {} already cached", downloaded.len(), cached.len());
         let line = match package_json_path {
             None => (!packages.is_empty()).then(|| format!("[pins]: {summary}")),
@@ -456,7 +410,7 @@ mod tests {
             Vec::new(),
             [("kit".parse()?, pin)].into_iter().collect(),
         );
-        assert_eq!(pinned.pins().iter().count(), 1);
+        assert_eq!(pinned.pins.iter().count(), 1);
         Ok(())
     }
 }

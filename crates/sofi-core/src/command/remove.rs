@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     command::{Command, PathLibraries, ProjectRoots, prune::pruned_line},
     config::{Config, ConfigDocument, Problem, Section},
-    error, file,
+    error,
     package_name::PackageName,
     pin::Pins,
     plan::{Plan, Project, answer::Read, stage},
@@ -81,9 +81,7 @@ fn require_entry(name: &str, path: &Path, entry_names: Vec<String>) -> Result<()
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Removal {
-    path: PathBuf,
     doc: ConfigDocument,
-    stored_pins: Pins,
     /// The output file of the removed entry.
     output: Option<String>,
     /// What is wrong with the entries that are left: the pins stay.
@@ -94,24 +92,20 @@ impl Removal {
     /// The file read: the entry must be in it. The entries that are left are
     /// the search's; none when `config_problems` is not empty.
     fn of(read: Read<Remove>) -> Result<(Self, ProjectRoots<(), PathLibraries>), error::Error> {
-        let (Remove { config: asked, name, .. }, config_file, _, registries) =
-            read.into_config_parts();
-        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text)?;
-        require_entry(&name, &path, doc.names())?;
+        let (Remove { name, .. }, _, doc, registries) = super::document(read)?;
+        require_entry(&name, doc.path(), doc.names())?;
         let output = doc.output_of(&name);
-        let stored_pins = doc.pins();
         let doc = doc.without_dependency(&name)?;
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let remaining_config = Config::read(&path, &doc.text(), registries.clone());
+        let remaining_config = crate::config::read_file(doc.path(), &doc.text());
         let (config, libraries, config_problems) = match remaining_config {
-            Ok(rest) => (rest, PathLibraries::from_config(&doc)?, Vec::new()),
-            Err(problems) => (Config::empty(dir, registries), PathLibraries::default(), problems),
+            Ok((dir, file)) => (
+                Config::from_entries(dir, file, registries),
+                PathLibraries::from_config(&doc)?,
+                Vec::new(),
+            ),
+            Err(problems) => (doc.empty_config(registries), PathLibraries::default(), problems),
         };
-        Ok((
-            Self { path, doc, stored_pins, output, config_problems },
-            ProjectRoots::new(config, libraries, ()),
-        ))
+        Ok((Self { doc, output, config_problems }, ProjectRoots::new(config, libraries, ())))
     }
 
     fn read_remaining(
@@ -129,10 +123,11 @@ impl Removal {
 
     /// The config edit and report lines after resolving the remaining dependencies.
     fn report(self, resolved_pins: Result<Pins, PruneWarning>, format: Format) -> Report {
-        let Self { path, doc, stored_pins, output, config_problems } = self;
+        let Self { doc, output, config_problems } = self;
         let entry_warnings =
             config_problems.into_iter().map(PruneWarning::Entry).collect::<Vec<_>>();
-        let pruned = resolved_pins.and_then(|found| prune_unused_pins(&stored_pins, found, format));
+        let pruned =
+            resolved_pins.and_then(|found| prune_unused_pins(doc.stored_pins(), found, format));
         let (doc, lines, warnings) = match (entry_warnings.is_empty(), pruned) {
             (true, Ok((retained, lines))) => (doc.with_pins(&retained), lines, Vec::new()),
             (true, Err(warning)) => (doc, Vec::new(), vec![warning]),
@@ -144,10 +139,11 @@ impl Removal {
             Format::Json => (Vec::new(), warnings),
         };
         let unused = output.as_deref().and_then(|file| UnusedOutput { path: file }.line(format));
+        let (path, text) = doc.into_edit();
         Report {
             lines: lines.into_iter().chain(stdout).chain(unused).collect(),
             stderr,
-            ..Report::config_edit(path, doc.text())
+            ..Report::config_edit(path, text)
         }
     }
 }
@@ -265,7 +261,7 @@ mod tests {
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Requests, Responses},
-        file::File,
+        file::{self, File},
         registry_url::RegistryUrl,
         secret::Text,
     };

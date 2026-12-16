@@ -175,6 +175,6 @@ fn plan_registry_edit<C: Paths>(
     };
     let document = ConfigDocument::parse(&path, &original)?;
     let text = edit(document, &flags)?.text();
-    read_file(&path, &text).map_err(|problems| error::Error::Config { problems })?;
+    read_file(&path, &text)?;
     Ok(Report::config_edit(path, text))
 }

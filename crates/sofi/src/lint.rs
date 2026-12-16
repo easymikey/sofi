@@ -162,34 +162,11 @@ fn literals(kind: &model::ValueKind) -> Option<Vec<String>> {
 
 /// Attributes every HTML element accepts.
 fn is_global_attribute(name: &str) -> bool {
-    const GLOBAL: &[&str] = &[
-        "id",
-        "class",
-        "style",
-        "slot",
-        "role",
-        "title",
-        "hidden",
-        "inert",
-        "lang",
-        "dir",
-        "tabindex",
-        "autofocus",
-        "part",
-        "exportparts",
-        "is",
-        "nonce",
-        "popover",
-        "draggable",
-        "contenteditable",
-        "spellcheck",
-        "translate",
-        "accesskey",
-        "inputmode",
-        "enterkeyhint",
-        "autocapitalize",
-    ];
-    GLOBAL.contains(&name)
+    crate::codegen::has_global_attribute(name)
+        || matches!(
+            name,
+            "is" | "nonce" | "accesskey" | "inputmode" | "enterkeyhint" | "autocapitalize"
+        )
         || name.starts_with("aria-")
         || name.starts_with("data-")
         || name.starts_with("on")
@@ -268,88 +245,9 @@ impl<'s> Cursor<'s> {
     fn skip_space(self) -> Self {
         self.take_while(char::is_whitespace).1
     }
-
-    /// Reads a string quoted with the next char, with `\` escapes when
-    /// `escapes` is `Backslash`.
-    fn quoted(self, escapes: Escapes) -> (String, Self) {
-        let quote = self.peek();
-        let body = self.bump();
-        // `Err` is the offset of the closing quote; `Ok` means it never closes.
-        let closing = body
-            .rest
-            .char_indices()
-            .try_fold(false, |escaped, (at, c)| match (escaped, c) {
-                (false, '\\') if escapes == Escapes::Backslash => Ok(true),
-                (false, c) if Some(c) == quote => Err(at),
-                _ => Ok(false),
-            })
-            .err();
-        let text_end = closing.unwrap_or(body.rest.len());
-        let text = unescape(body.rest.get(..text_end).unwrap_or_default(), escapes);
-        let used =
-            closing.map(|at| at + quote.map(char::len_utf8).unwrap_or(0)).unwrap_or(text_end);
-        (text, body.advance(used))
-    }
 }
 
-/// How a quoted string treats `\`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Escapes {
-    /// `\` escapes the next char and is dropped.
-    Backslash,
-    /// `\` is a plain char.
-    None,
-}
-
-/// `text` without its `\` escape chars when `escapes` is `Backslash`.
-fn unescape(text: &str, escapes: Escapes) -> String {
-    text.chars()
-        .scan(false, |escaped, c| {
-            let skipped = escapes == Escapes::Backslash && !*escaped && c == '\\';
-            *escaped = skipped;
-            Some((!skipped).then_some(c))
-        })
-        .flatten()
-        .collect()
-}
-
-/// An attribute name and its value, if it has one.
 type Attribute = (String, Option<String>);
-
-/// One step of a scan: what it found, where the cursor is and whether the
-/// scan ends here.
-struct Step<'s, T> {
-    output: T,
-    cursor: Cursor<'s>,
-    done: bool,
-}
-
-fn step_flow<T>(done: bool, state: T) -> core::ops::ControlFlow<T, T> {
-    if done {
-        core::ops::ControlFlow::Break(state)
-    } else {
-        core::ops::ControlFlow::Continue(state)
-    }
-}
-
-fn unwrap_flow<T>(flow: core::ops::ControlFlow<T, T>) -> T {
-    match flow {
-        core::ops::ControlFlow::Break(done) | core::ops::ControlFlow::Continue(done) => done,
-    }
-}
-
-/// Threads `acc` and `cursor` across scan steps without allocating a `Vec<Step>`.
-fn fold_steps<'s, T, A>(
-    cursor: Cursor<'s>,
-    acc: A,
-    next: impl Fn(Cursor<'s>) -> Step<'s, T>,
-    mut combine: impl FnMut(A, T) -> A,
-) -> (A, Cursor<'s>) {
-    unwrap_flow(core::iter::repeat(()).try_fold((acc, cursor), |(acc, cursor), ()| {
-        let step = next(cursor);
-        step_flow(step.done, (combine(acc, step.output), step.cursor))
-    }))
-}
 
 pub(crate) fn html_tags(source: &str) -> Vec<StartTag> {
     std::iter::successors(Some((None, Cursor::new(source), Vec::new())), |(_, cursor, open)| {
@@ -399,260 +297,52 @@ fn html_tag<'s>(
     Some((Some(tag), cursor, open))
 }
 
-/// What one step through a start tag found: an attribute, and whether a `/`
-/// was seen.
-type HtmlAttributeToken = (Option<Attribute>, bool);
-
-/// The attributes of a start tag from after its name, whether it ends in
-/// `/`, and the cursor at its `>`.
-fn html_attributes(cursor: Cursor<'_>) -> (Vec<Attribute>, bool, Cursor<'_>) {
-    let ((attributes, self_closing), end) =
-        fold_steps(cursor, (Vec::new(), false), html_attribute, |(mut attrs, _), (attr, slash)| {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "accumulate HTML attributes directly during zero-step-alloc fold_steps"
-            )]
-            attrs.extend(attr);
-            (attrs, slash)
-        });
-    (attributes, self_closing, end.skip_space())
+/// Stops at `>` without consuming it. Only a final slash closes the tag.
+fn html_attributes(mut cursor: Cursor<'_>) -> (Vec<Attribute>, bool, Cursor<'_>) {
+    let mut self_closing = false;
+    let attributes = std::iter::from_fn(|| {
+        cursor = cursor.skip_space();
+        let c = cursor.peek().filter(|c| *c != '>')?;
+        self_closing = c == '/';
+        let (attr, next) = html_attribute(cursor);
+        cursor = next;
+        Some(attr)
+    })
+    .flatten()
+    .collect();
+    (attributes, self_closing, cursor)
 }
 
-/// One step through a start tag: an attribute, or a `/` or stray character
-/// skipped; done at `>` or the end.
-fn html_attribute(cursor: Cursor<'_>) -> Step<'_, HtmlAttributeToken> {
-    let cursor = cursor.skip_space();
-    let skipped =
-        |next, self_closing| Step { output: (None, self_closing), cursor: next, done: false };
-    match cursor.peek() {
-        None | Some('>') => Step { output: (None, false), cursor, done: true },
-        Some('/') => skipped(cursor.bump(), true),
-        _ => html_named_attribute(cursor),
+fn html_attribute(cursor: Cursor<'_>) -> (Option<Attribute>, Cursor<'_>) {
+    let (name, cursor) = cursor.take_while(|c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'));
+    if name.is_empty() {
+        return (None, cursor.bump());
     }
-}
-
-/// An attribute name and its optional `=` value, or a stray character
-/// skipped when no name starts here.
-fn html_named_attribute(cursor: Cursor<'_>) -> Step<'_, HtmlAttributeToken> {
-    let (attribute, cursor) =
-        cursor.take_while(|c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'));
-    if attribute.is_empty() {
-        return Step { output: (None, false), cursor: cursor.bump(), done: false };
-    }
-    let attribute = attribute.to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
     let cursor = cursor.skip_space();
-    let (value, cursor) = if cursor.peek() == Some('=') {
-        let (value, cursor) = html_value(cursor.bump().skip_space());
-        (Some(value), cursor)
-    } else {
-        (None, cursor)
+    if cursor.peek() != Some('=') {
+        return (Some((name, None)), cursor);
+    }
+    let cursor = cursor.bump().skip_space();
+    let (value, cursor) = match cursor.peek() {
+        Some(quote @ ('"' | '\'')) => {
+            let (value, end) = cursor.bump().take_while(|c| c != quote);
+            (value, end.bump())
+        }
+        _ => cursor.take_while(|c| !c.is_whitespace() && c != '>'),
     };
-    Step { output: (Some((attribute, value)), false), cursor, done: false }
-}
-
-/// The value after `=`: quoted, or up to whitespace or `>`.
-fn html_value(cursor: Cursor<'_>) -> (String, Cursor<'_>) {
-    if matches!(cursor.peek(), Some('"' | '\'')) {
-        cursor.quoted(Escapes::None)
-    } else {
-        let (value, cursor) = cursor.take_while(|c| !c.is_whitespace() && c != '>');
-        (value.to_owned(), cursor)
-    }
+    (Some((name, Some(value.to_owned()))), cursor)
 }
 
 mod maud_invocations;
 pub(crate) use maud_invocations::{maud_tags, walk as maud_tags_in_stream};
 
-/// Skips a bracketed group starting at the cursor, strings inside included.
-fn skip_group(cursor: Cursor<'_>) -> Cursor<'_> {
-    if cursor.peek() == Some('"') {
-        cursor.quoted(Escapes::Backslash).1
-    } else {
-        skip_depth(cursor)
-    }
-}
-
-/// Skips to just past the bracket that closes the group the cursor is in, or
-/// to the end.
-fn skip_depth(cursor: Cursor<'_>) -> Cursor<'_> {
-    std::iter::successors(Some((cursor, 0usize, false)), |&(cursor, depth, done)| {
-        (!done).then(|| depth_step(cursor, depth))
-    })
-    .last()
-    .map(|(cursor, ..)| cursor)
-    .unwrap_or(cursor)
-}
-
-/// The cursor and depth after one character at `depth`, and whether the group
-/// ended there.
-fn depth_step(cursor: Cursor<'_>, depth: usize) -> (Cursor<'_>, usize, bool) {
-    match cursor.peek() {
-        None => (cursor, depth, true),
-        Some('"') => (cursor.quoted(Escapes::Backslash).1, depth, false),
-        Some('(' | '[' | '{') => (cursor.bump(), depth + 1, false),
-        Some(')' | ']' | '}') => (cursor.bump(), depth.saturating_sub(1), depth <= 1),
-        Some(_) => (cursor.bump(), depth, false),
-    }
-}
-
-/// Skips `@if …`, `@for …` or `@let …;` up to the block or past the `;`.
-fn skip_statement(cursor: Cursor<'_>) -> Cursor<'_> {
-    std::iter::successors(Some((cursor, false)), |&(cursor, done)| {
-        (!done).then(|| statement_step(cursor))
-    })
-    .last()
-    .map(|(cursor, _)| cursor)
-    .unwrap_or(cursor)
-}
-
-/// The cursor after one part of a statement, and whether the statement ended.
-fn statement_step(cursor: Cursor<'_>) -> (Cursor<'_>, bool) {
-    match cursor.peek() {
-        None | Some('{' | '}') => (cursor, true),
-        Some(';') => (cursor.bump(), true),
-        Some('(' | '[' | '"') => (skip_group(cursor), false),
-        Some(_) => (cursor.bump(), false),
-    }
-}
-
-/// Reads maud markup up to the `}` closing the block of `parent`; returns the
-/// tags and the cursor after the `}`.
-fn maud_block<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<StartTag>, Cursor<'s>) {
-    fold_steps(
-        cursor,
-        Vec::new(),
-        |cursor| maud_item(cursor, parent),
-        |mut tags, item| {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "accumulate maud tags directly during zero-step-alloc fold_steps"
-            )]
-            tags.extend(item);
-            tags
-        },
-    )
-}
-
-/// One item of a maud block: markup, or something skipped; done at the `}`.
-fn maud_item<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> Step<'s, Vec<StartTag>> {
-    let cursor = cursor.skip_space();
-    let step = |output, next| Step { output, cursor: next, done: false };
-    if cursor.rest.starts_with("//") {
-        return step(vec![], cursor.skip_past("\n"));
-    }
-    match cursor.peek() {
-        None => Step { output: vec![], cursor, done: true },
-        Some('}' | ')' | ']') => Step { output: vec![], cursor: cursor.bump(), done: true },
-        Some('{') => {
-            let (tags, cursor) = maud_block(cursor.bump(), parent);
-            step(tags, cursor)
-        }
-        // `@if …`, `@for …`, `@let …;`: children stay the parent's.
-        Some('@') => step(vec![], skip_statement(cursor.bump())),
-        Some('(' | '[' | '"') => step(vec![], skip_group(cursor)),
-        Some(c) if is_name(c) => {
-            let (tags, cursor) = maud_element(cursor, parent);
-            step(tags, cursor)
-        }
-        Some(_) => step(vec![], cursor.bump()),
-    }
-}
-
-/// Reads one maud element from its name through its `;` or block.
-fn maud_element<'s>(cursor: Cursor<'s>, parent: Option<&str>) -> (Vec<StartTag>, Cursor<'s>) {
-    let line = cursor.line;
-    let (name, cursor) = cursor.take_while(is_name);
-    let parent = parent.map(str::to_owned);
-    maud_attributes(cursor, StartTag { name: name.to_owned(), line, parent, attributes: vec![] })
-}
-
-/// Reads the attributes and classes after an element name into `element`.
-fn maud_attributes(cursor: Cursor<'_>, element: StartTag) -> (Vec<StartTag>, Cursor<'_>) {
-    let (attributes, end) = fold_steps(cursor, Vec::new(), maud_attribute, |mut attrs, attr| {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "accumulate maud attributes directly during zero-step-alloc fold_steps"
-        )]
-        attrs.extend(attr);
-        attrs
-    });
-    let element = StartTag { attributes, ..element };
-    match end.peek() {
-        None => (vec![element], end),
-        Some(';') => (vec![element], end.bump()),
-        Some('{') => {
-            let (children, after) = maud_block(end.bump(), Some(&element.name));
-            (std::iter::once(element).chain(children).collect(), after)
-        }
-        // A bare string or splice: `name` was text, not an element.
-        Some(_) => (vec![], end),
-    }
-}
-
-/// One step through the attributes of a maud element: an attribute, or a
-/// class or id skipped; done at the first other character.
-fn maud_attribute(cursor: Cursor<'_>) -> Step<'_, Option<Attribute>> {
-    let cursor = cursor.skip_space();
-    match cursor.peek() {
-        Some('.' | '#') => {
-            Step { output: None, cursor: skip_shorthand(cursor.bump()), done: false }
-        }
-        Some(c) if is_name(c) => {
-            let (attribute, cursor) = cursor.take_while(is_name);
-            let cursor = cursor.skip_space();
-            let (value, cursor) = attribute_value(cursor);
-            Step { output: Some((attribute.to_owned(), value)), cursor, done: false }
-        }
-        _ => Step { output: None, cursor, done: true },
-    }
-}
-
-fn attribute_value(cursor: Cursor<'_>) -> (Option<String>, Cursor<'_>) {
-    match cursor.peek() {
-        Some('=') => maud_value(cursor.bump().skip_space()),
-        Some('?') if cursor.bump().skip_space().peek() == Some('[') => {
-            (None, skip_group(cursor.bump().skip_space()))
-        }
-        Some('[') => (None, skip_group(cursor)),
-        _ => (None, cursor),
-    }
-}
-
-/// Skips a class or id name after `.` or `#` and its optional `[toggle]`.
-fn skip_shorthand(cursor: Cursor<'_>) -> Cursor<'_> {
-    let cursor = match cursor.peek() {
-        Some('(' | '"') => skip_group(cursor),
-        _ => cursor.take_while(is_name).1,
-    };
-    if cursor.peek() == Some('[') { skip_group(cursor) } else { cursor }
-}
-
-fn skip_directive_value(cursor: Cursor<'_>) -> Cursor<'_> {
-    let first = skip_branch(cursor);
-    std::iter::successors(Some(first), |next| {
-        (next.peek() == Some('@') && next.bump().skip_space().take_while(is_name).0 == "else")
-            .then(|| skip_branch(*next))
-    })
-    .last()
-    .unwrap_or(first)
-}
-
-fn skip_branch(at: Cursor<'_>) -> Cursor<'_> {
-    let block = skip_statement(at.bump());
-    if block.peek() == Some('{') { skip_group(block).skip_space() } else { block }
-}
-
-/// The value after `=`: a string is kept, anything else skipped.
-fn maud_value(cursor: Cursor<'_>) -> (Option<String>, Cursor<'_>) {
-    match cursor.peek() {
-        Some('"') => {
-            let (value, cursor) = cursor.quoted(Escapes::Backslash);
-            (Some(value), cursor)
-        }
-        Some('(' | '[' | '{') => (None, skip_group(cursor)),
-        Some('@') => (None, skip_directive_value(cursor)),
-        _ => (None, cursor.take_while(|next| is_name(next) || next == '.').1),
-    }
+// Rust expands documentation comments to synthetic #[doc = "..."] tokens sharing
+// the original comment span. An explicit doc attribute is ordinary Rust syntax.
+pub(crate) fn is_doc_comment(source: &str, token: &proc_macro2::TokenTree) -> bool {
+    source
+        .get(token.span().byte_range())
+        .is_some_and(|s| s.starts_with("//") || s.starts_with("/*"))
 }
 
 #[cfg(test)]
@@ -662,6 +352,30 @@ mod tests {
     type ExpectedAttr<'a> = (&'a str, Option<&'a str>);
     type ExpectedTag<'a> = (&'a str, &'a [ExpectedAttr<'a>]);
     type ActualTag<'a> = (&'a str, Vec<ExpectedAttr<'a>>);
+
+    #[rstest::rstest]
+    #[case::unicode_and_doc_comments(
+        "/* 🦀 */ html! { /** sl-fake {} */\n/// sl-buton {}\nsl-button /* 🪶 */ variant=\"oops\"; }",
+        Syntax::Maud, &[3]
+    )]
+    #[case::raw_and_escaped_values(
+        r##"sofi::maud_html!(crate::ui; sl-button variant="pri\u{6d}ary";
+            sl-button variant=r#"invalid"#;)"##,
+        Syntax::Maud, &[2]
+    )]
+    #[case::self_closing_sibling(
+        r#"<sl-button /><span slot="invalid"></span>"#, Syntax::Html, &[]
+    )]
+    fn findings_keep_source_lines(
+        #[case] source: &str,
+        #[case] syntax: Syntax,
+        #[case] expected: &[usize],
+    ) {
+        let generated =
+            crate::html::Elements::new("../../tests/fixtures/button.json").generate().unwrap();
+        let findings = Linter::new(&generated).check(source, syntax);
+        assert_eq!(findings.iter().map(MarkupFinding::line).collect::<Vec<_>>(), expected);
+    }
 
     #[test]
     fn maud_dynamic_attributes_preserve_elements() {

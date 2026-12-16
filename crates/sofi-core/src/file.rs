@@ -160,9 +160,15 @@ impl File {
     pub fn into_text(self) -> Result<(PathBuf, String), Error> {
         match self {
             Self::Missing { path } => Err(Error::Missing { path }),
-            Self::Found { path, bytes, .. } => String::from_utf8(bytes)
-                .map(|text| (path.clone(), text))
-                .map_err(|_| Error::NotText { path }),
+            Self::Found { .. } => self.into_text_or_empty(),
+        }
+    }
+
+    pub(crate) fn into_text_or_empty(self) -> Result<(PathBuf, String), Error> {
+        let (path, bytes) = self.into_bytes_or_empty();
+        match String::from_utf8(bytes) {
+            Ok(text) => Ok((path, text)),
+            Err(_) => Err(Error::NotText { path }),
         }
     }
 

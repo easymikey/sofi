@@ -4,9 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     command::Command,
-    config::ConfigDocument,
     error,
-    file::{self, Paths},
+    file::Paths,
     package_name::PackageName,
     plan::{Plan, Project, answer::Read},
     range::Version,
@@ -55,10 +54,8 @@ struct PinListing {
 impl PinListing {
     /// The config file read: its pins, and nothing else of it.
     fn of(read: Read<Pins>) -> Result<Self, error::Error> {
-        let (Pins { config: asked, .. }, config, _, _) = read.into_config_parts();
-        let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text)?;
-        let versions = doc.pins().versions();
+        let (_, _, doc, _) = super::document(read)?;
+        let versions = doc.stored_pins().versions();
         Ok(Self { versions })
     }
 }

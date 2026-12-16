@@ -3,7 +3,7 @@ mod tests {
     use rstest::rstest;
 
     use crate::support::parsed;
-    use sofi::dioxus::{Codegen, Dioxus, Elements};
+    use sofi::dioxus::{Dioxus, Elements};
 
     #[test]
     fn binding_locals_preserve_manifest_prop_names() {
@@ -77,39 +77,12 @@ mod tests {
         crate::support::code(&Elements::new(format!("fixtures/{name}.json")))
     }
 
-    /// The `pub mod components { .. }` block of `text`, up to its closing brace.
-    fn components(text: &str) -> Option<&str> {
-        let (_, from) = text.split_once("pub mod components {")?;
-        let (inside, _) = from.split_once("\n}\n")?;
-        Some(inside)
-    }
-
-    /// The `components` of the one-file module and of the modules layout
-    /// `mod.rs` of shoelace, else why not.
-    fn one_file_and_modules_components() -> Result<(Option<String>, Option<String>), String> {
-        let manifest = format!("{}/fixtures/shoelace-2.20.1.json", env!("CARGO_MANIFEST_DIR"));
-        let one =
-            Elements::new(&manifest).generate().map_err(|errors| errors.to_string())?.to_string();
-        let output = Codegen::modules("elements", Elements::new(&manifest))
-            .output()
-            .map_err(|errors| errors.to_string())?;
-        let new = output
-            .files
-            .get(std::path::Path::new("elements/mod.rs"))
-            .ok_or_else(|| "no elements/mod.rs".to_owned())?;
-        Ok((components(&one).map(str::to_owned), components(new).map(str::to_owned)))
-    }
-
     /// Both layouts have the same components, snapshotted, with their `rsx!`
     /// bodies on many lines.
     #[test]
     fn modules_layout_keeps_formatted_rsx_bodies() {
-        let both = one_file_and_modules_components();
-        assert_eq!(both.as_ref().map(|(one, modules)| one == modules), Ok(true));
-        insta::assert_snapshot!(
-            "shoelace_components",
-            both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error| error)
-        );
+        let components = crate::support::shoelace_components::<Dioxus>("rsx!");
+        insta::assert_snapshot!("shoelace_components", components);
     }
 
     #[test]

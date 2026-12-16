@@ -5,15 +5,15 @@ use std::path::PathBuf;
 
 use crate::{
     command::{Command, PathLibraries, ProjectRoots},
-    config::{ConfigDocument, Section},
-    error, file,
+    config::Section,
+    error,
     package_name::PackageName,
     plan::{
         Plan, Project,
         answer::{Read, Resolved},
     },
     report::{Format, IntoReport, Report},
-    resolve::Resolution,
+    resolve::{Requirement, Resolution},
 };
 
 /// Says which entries of `[dependencies]` pull a package in, and through whom.
@@ -31,13 +31,7 @@ pub struct Why {
 
 impl Command for Why {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project
-            .ready(self) //                                      pure:   the flags
-            .read() //                                           effect: sofi.toml
-            .try_map(Why::project_roots) //                      pure:   text -> the entries
-            .read() //                                           effect: the package.json of every path library
-            .try_map(ProjectRoots::with_library_requirements) // pure:   what each library asks for
-            .resolve() //                                        effect: packuments of the trees
+        super::resolve_project(project, self, Why::project_roots)
             .try_map(DependencyChains::of) //                    pure:   the search -> the chains to the package
             .report() //                                         pure:   DependencyChains -> Report
     }
@@ -81,44 +75,41 @@ struct WhyQuery {
     names: Vec<String>,
 }
 
+impl super::RootPolicy for WhyQuery {}
+
 impl Why {
     /// The config file read.
     fn project_roots(
         read: Read<Self>,
     ) -> Result<ProjectRoots<WhyQuery, PathLibraries>, error::Error> {
-        let (Why { package, config: asked, .. }, config_file, _, registries) =
-            read.into_config_parts();
-        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text)?;
-        let libraries = PathLibraries::from_config(&doc)?;
-        let config = super::add::config_of(&path, &doc, registries)?;
-        Ok(ProjectRoots::new(config, libraries, WhyQuery { package, path, names: doc.names() }))
+        let (Why { package, .. }, _, doc, registries) = super::document(read)?;
+        let (libraries, config) = PathLibraries::with_config(&doc, registries, None)?;
+        Ok(ProjectRoots::new(
+            config,
+            libraries,
+            WhyQuery { package, path: doc.path().to_owned(), names: doc.names() },
+        ))
     }
 }
 
-/// Where the chains to the package start.
-enum Entry {
-    /// A package of a registry, named by its key.
-    Registry(PackageName),
-    /// A library folder, which asks for these packages.
-    Library { key: String, dependencies: Vec<PackageName> },
-}
-
 /// The shortest chain from this entry to `package`, if one exists.
-fn entry_chain(entry: &Entry, package: &str, resolution: &Resolution) -> Option<Vec<String>> {
-    let (roots, prefix) = match entry {
-        Entry::Registry(name) => (core::slice::from_ref(name), None),
-        Entry::Library { key, .. } if key == package => return Some(vec![key.clone()]),
-        Entry::Library { key, dependencies } => (dependencies.as_slice(), Some(key)),
-    };
-    let mut parents: BTreeMap<_, _> = roots.iter().map(|name| (name.as_str(), None)).collect();
-    let mut level: VecDeque<_> = roots.iter().collect();
+fn entry_chain(
+    prefix: Option<&str>,
+    roots: &[(PackageName, Requirement)],
+    package: &str,
+    resolution: &Resolution,
+) -> Option<Vec<String>> {
+    if prefix == Some(package) {
+        return Some(vec![package.to_owned()]);
+    }
+    let mut parents: BTreeMap<_, _> = roots.iter().map(|(name, _)| (name.as_str(), None)).collect();
+    let mut level: VecDeque<_> = roots.iter().map(|(name, _)| name).collect();
     while !parents.contains_key(package) {
         level.front()?;
         level = next_level(level, resolution, &mut parents);
     }
     let path = core::iter::successors(Some(package), |name| parents.get(name).copied().flatten());
-    let mut chain: Vec<_> = path.map(str::to_owned).chain(prefix.cloned()).collect();
+    let mut chain: Vec<_> = path.chain(prefix).map(str::to_owned).collect();
     chain.reverse();
     Some(chain)
 }
@@ -164,15 +155,14 @@ impl DependencyChains {
         let (ProjectRoots { config, libraries, command_data }, resolution) = resolved.into_parts();
         let WhyQuery { package, path, names: entries } = command_data;
         let registry_roots =
-            config.requirements().iter().map(|(name, _)| Entry::Registry(name.clone()));
+            config.requirements().iter().map(|root| (None, core::slice::from_ref(root)));
         let library_roots = libraries
             .requirements_by_library
-            .into_iter()
-            .map(|(key, roots)| (key, roots.into_iter().map(|(name, _)| name).collect()))
-            .map(|(key, dependencies)| Entry::Library { key, dependencies });
+            .iter()
+            .map(|(key, roots)| (Some(key.as_str()), roots.as_slice()));
         let chains: Vec<_> = registry_roots
             .chain(library_roots)
-            .filter_map(|entry| entry_chain(&entry, &package, &resolution))
+            .filter_map(|(prefix, roots)| entry_chain(prefix, roots, &package, &resolution))
             .collect();
         match (chains.is_empty(), entries.is_empty()) {
             (false, _) => Ok(Self { package, chains }),
@@ -205,7 +195,7 @@ mod tests {
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Requests, Responses},
-        file::File,
+        file::{self, File},
         registry_url::RegistryUrl,
         secret::Text,
     };
@@ -304,6 +294,11 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         "nope",
         CONFIG,
         &["cannot say why the package is there", "nothing in [dependencies] of sofi.toml needs nope"]
+    )]
+    #[case::no_table(
+        "lit",
+        "# first install\n",
+        &["cannot say why the package is there", "nothing in [dependencies] of sofi.toml needs lit"]
     )]
     #[case::no_entries(
         "lit",

@@ -4,15 +4,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     io,
-    ops::ControlFlow,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use oxc_allocator::Allocator;
+#[cfg(test)]
+use oxc_resolver::FileMetadata;
 use oxc_resolver::{
-    FileMetadata, FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions,
-    ResolverGeneric,
+    FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions, ResolverGeneric,
 };
 #[cfg(test)]
 use sofi_types::exports::is_package_target;
@@ -33,211 +33,95 @@ use crate::{
     },
 };
 
-/// Filesystem operations needed to discover and read `.d.ts` packages.
-pub(crate) trait PackageFs {
-    fn canonicalize(&self, path: &Path) -> Option<PathBuf>;
+/// Use the same filesystem for Oxc probes, boundary checks and declaration reads.
+pub(crate) trait PackageFs: FileSystem + Clone + 'static {
     fn is_file(&self, path: &Path) -> bool;
-    fn read_to_string(&self, path: &Path) -> Option<String>;
-    fn package_json(&mut self, root: &Path) -> Option<Arc<serde_json::Value>>;
-    fn resolver_fs(&self) -> PackageResolverFs;
 
     fn real_file(&self, boundary: &Boundary, path: &Path) -> Option<PathBuf> {
-        self.canonicalize(path).filter(|real| is_typescript(real) && within(&boundary.0, real))
-    }
-}
-
-/// [`oxc_resolver::FileSystem`] adapter backed by either the OS filesystem or an
-/// in-memory [`VirtualPackageFs`] snapshot in tests.
-pub(crate) enum PackageResolverFs {
-    Real,
-    #[cfg(test)]
-    Virtual(BTreeMap<PathBuf, String>),
-}
-
-impl FileSystem for PackageResolverFs {
-    fn new() -> Self {
-        Self::Real
+        self.canonicalize(path).ok().filter(|real| is_typescript(real) && within(&boundary.0, real))
     }
 
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        match self {
-            Self::Real => std::fs::read(path),
-            #[cfg(test)]
-            Self::Virtual(files) => files
-                .get(&normalize_virtual_path(path))
-                .map(|text| text.as_bytes().to_vec())
-                .ok_or_else(not_found),
-        }
-    }
-
-    fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        match self {
-            Self::Real => FileSystemOs::read_to_string(path),
-            #[cfg(test)]
-            Self::Virtual(files) => virtual_read_string(files, path),
-        }
-    }
-
-    fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        match self {
-            Self::Real => FileSystemOs::metadata(path),
-            #[cfg(test)]
-            Self::Virtual(files) => virtual_metadata(files, path),
-        }
-    }
-
-    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        match self {
-            Self::Real => FileSystemOs::symlink_metadata(path),
-            #[cfg(test)]
-            Self::Virtual(files) => virtual_metadata(files, path),
-        }
-    }
-
-    fn read_link(&self, path: &Path) -> Result<PathBuf, ResolveError> {
-        match self {
-            Self::Real => FileSystemOs::read_link(path),
-            #[cfg(test)]
-            Self::Virtual(_) => Err(io::Error::from(io::ErrorKind::InvalidInput).into()),
-        }
-    }
-
-    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        match self {
-            Self::Real => std::fs::canonicalize(path),
-            #[cfg(test)]
-            Self::Virtual(files) => virtual_canonicalize(files, path),
-        }
-    }
+    fn package_json(&self, root: &Path) -> Option<serde_json::Value>;
 }
 
-#[cfg(test)]
-fn not_found() -> io::Error {
-    io::Error::from(io::ErrorKind::NotFound)
-}
-
-#[cfg(test)]
-fn virtual_exists(files: &BTreeMap<PathBuf, String>, norm: &Path) -> (bool, bool) {
-    let is_file = files.contains_key(norm);
-    let is_dir = !is_file && (norm == Path::new("/") || files.keys().any(|f| f.starts_with(norm)));
-    (is_file, is_dir)
-}
-
-#[cfg(test)]
-fn virtual_read_string(files: &BTreeMap<PathBuf, String>, path: &Path) -> io::Result<String> {
-    files.get(&normalize_virtual_path(path)).cloned().ok_or_else(not_found)
-}
-
-#[cfg(test)]
-fn virtual_metadata(files: &BTreeMap<PathBuf, String>, path: &Path) -> io::Result<FileMetadata> {
-    let norm = normalize_virtual_path(path);
-    let (is_file, is_dir) = virtual_exists(files, &norm);
-    if is_file || is_dir { Ok(FileMetadata::new(is_file, is_dir, false)) } else { Err(not_found()) }
-}
-
-#[cfg(test)]
-fn virtual_canonicalize(files: &BTreeMap<PathBuf, String>, path: &Path) -> io::Result<PathBuf> {
-    let norm = normalize_virtual_path(path);
-    let (is_file, is_dir) = virtual_exists(files, &norm);
-    (is_file || is_dir).then_some(norm).ok_or_else(not_found)
-}
-
-/// Real filesystem adapter that memoizes `package.json` reads per package root.
-#[derive(Default)]
-pub(crate) struct RealPackageFs {
-    package_jsons: BTreeMap<PathBuf, Option<Arc<serde_json::Value>>>,
-}
-
-impl PackageFs for RealPackageFs {
-    fn canonicalize(&self, path: &Path) -> Option<PathBuf> {
-        std::fs::canonicalize(path).ok()
-    }
-
+impl PackageFs for FileSystemOs {
     fn is_file(&self, path: &Path) -> bool {
         path.is_file()
     }
 
-    fn read_to_string(&self, path: &Path) -> Option<String> {
-        std::fs::read_to_string(path).ok()
-    }
-
-    fn package_json(&mut self, root: &Path) -> Option<Arc<serde_json::Value>> {
-        let path = root.join("package.json");
-        let read = || crate::files::read::read_json(&path).map(Arc::new);
-        self.package_jsons.entry(root.to_path_buf()).or_insert_with(read).as_ref().map(Arc::clone)
-    }
-
-    fn resolver_fs(&self) -> PackageResolverFs {
-        PackageResolverFs::Real
+    fn package_json(&self, root: &Path) -> Option<serde_json::Value> {
+        crate::files::read::read_json(&root.join("package.json"))
     }
 }
 
 #[cfg(test)]
-#[derive(Default)]
-pub(crate) struct VirtualPackageFs {
-    files: BTreeMap<PathBuf, String>,
-    package_jsons: BTreeMap<PathBuf, Option<Arc<serde_json::Value>>>,
-}
+#[derive(Clone, Default)]
+pub(crate) struct VirtualPackageFs(Arc<BTreeMap<PathBuf, String>>);
 
 #[cfg(test)]
 impl VirtualPackageFs {
-    pub(crate) fn new<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+    pub(crate) fn from_files<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        use sofi_types::paths::normal;
         let files = files
             .into_iter()
-            .map(|(path, content)| (normalize_virtual_path(Path::new(path)), content.to_owned()))
+            .map(|(path, text)| (normal(Path::new(path)), text.to_owned()))
             .collect();
-        Self { files, package_jsons: BTreeMap::new() }
+        Self(Arc::new(files))
     }
 }
 
 #[cfg(test)]
 impl PackageFs for VirtualPackageFs {
-    fn canonicalize(&self, path: &Path) -> Option<PathBuf> {
-        let norm = normalize_virtual_path(path);
-        (self.files.contains_key(&norm) || self.files.keys().any(|file| file.starts_with(&norm)))
-            .then_some(norm)
-    }
-
     fn is_file(&self, path: &Path) -> bool {
-        self.files.contains_key(&normalize_virtual_path(path))
+        self.0.contains_key(&sofi_types::paths::normal(path))
     }
 
-    fn read_to_string(&self, path: &Path) -> Option<String> {
-        self.files.get(&normalize_virtual_path(path)).cloned()
-    }
-
-    fn package_json(&mut self, root: &Path) -> Option<Arc<serde_json::Value>> {
-        let key = normalize_virtual_path(root);
-        let files = &self.files;
-        self.package_jsons
-            .entry(key.clone())
-            .or_insert_with(|| load_virtual_package_json(files, &key))
-            .as_ref()
-            .map(Arc::clone)
-    }
-
-    fn resolver_fs(&self) -> PackageResolverFs {
-        PackageResolverFs::Virtual(self.files.clone())
+    fn package_json(&self, root: &Path) -> Option<serde_json::Value> {
+        serde_json::from_str(&self.read_to_string(&root.join("package.json")).ok()?).ok()
     }
 }
 
 #[cfg(test)]
-fn load_virtual_package_json(
-    files: &BTreeMap<PathBuf, String>,
-    key: &Path,
-) -> Option<Arc<serde_json::Value>> {
-    let text = files.get(&key.join("package.json"))?;
-    serde_json::from_str(text).ok().map(Arc::new)
+impl FileSystem for VirtualPackageFs {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.read_to_string(path).map(String::into_bytes)
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.0
+            .get(&sofi_types::paths::normal(path))
+            .cloned()
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        let norm = sofi_types::paths::normal(path);
+        let is_file = self.0.contains_key(&norm);
+        let is_dir =
+            !is_file && (norm == Path::new("/") || self.0.keys().any(|f| f.starts_with(&norm)));
+        (is_file || is_dir)
+            .then_some(FileMetadata::new(is_file, is_dir, false))
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        self.metadata(path)
+    }
+
+    fn read_link(&self, _: &Path) -> Result<PathBuf, ResolveError> {
+        Err(io::Error::from(io::ErrorKind::InvalidInput).into())
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.metadata(path).map(|_| sofi_types::paths::normal(path))
+    }
 }
 
-#[cfg(test)]
-fn normalize_virtual_path(path: &Path) -> PathBuf {
-    sofi_types::paths::normal(path)
-}
-
-type DtsResolver = ResolverGeneric<PackageResolverFs>;
-
-fn build_dts_resolver(fs: PackageResolverFs) -> DtsResolver {
+fn build_dts_resolver<F: PackageFs>(fs: &F) -> ResolverGeneric<F> {
     let options = ResolveOptions {
         condition_names: vec!["types".into(), "import".into(), "default".into()],
         main_fields: vec!["types".into(), "typings".into()],
@@ -258,7 +142,7 @@ fn build_dts_resolver(fs: PackageResolverFs) -> DtsResolver {
         node_path: false,
         ..ResolveOptions::default()
     };
-    ResolverGeneric::new_with_file_system(fs, options)
+    ResolverGeneric::new_with_file_system(fs.clone(), options)
 }
 
 /// The library's type and manifest root directories.
@@ -278,7 +162,7 @@ pub(crate) fn declarations<'a>(
     entries: impl IntoIterator<Item = PathBuf>,
     scope: &DeclarationSources<'_>,
 ) -> (LoadedDeclarations<'a>, Vec<Diagnostic>) {
-    declarations_with_fs(allocator, roots, entries, (scope, &mut RealPackageFs::default()))
+    declarations_with_fs(allocator, roots, entries, (scope, &FileSystemOs))
 }
 
 /// Like [`declarations`], backed by a caller-supplied [`PackageFs`].
@@ -286,15 +170,21 @@ pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
     allocator: &'a Allocator,
     roots: PackageRoots<'_>,
     entries: impl IntoIterator<Item = PathBuf>,
-    (scope, fs): (&DeclarationSources<'_>, &mut F),
+    (scope, fs): (&DeclarationSources<'_>, &F),
 ) -> (LoadedDeclarations<'a>, Vec<Diagnostic>) {
     #[cfg(feature = "packages")]
-    let cache_npm = scope.cache.and_then(|cache| fs.canonicalize(&cache.npm()));
+    let cache_npm = scope.cache.and_then(|cache| fs.canonicalize(&cache.npm()).ok());
     #[cfg(not(feature = "packages"))]
     let cache_npm = None;
     let boundary = Boundary::new(roots, cache_npm.clone(), fs);
-    let resolver = build_dts_resolver(fs.resolver_fs());
-    let mut loader = Loader { scope, boundary: &boundary, resolver: &resolver, fs };
+    let resolver = build_dts_resolver(fs);
+    let mut loader = Loader {
+        scope,
+        boundary: &boundary,
+        resolver: &resolver,
+        fs,
+        package_jsons: BTreeMap::new(),
+    };
     let entries: BTreeSet<_> = entries.into_iter().collect();
     let entry_fallbacks: BTreeMap<_, _> = entries
         .iter()
@@ -307,23 +197,14 @@ pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
         .map(|file| entry_fallbacks.get(&file).cloned().unwrap_or(file))
         .chain(package_entry.clone())
         .collect();
-    let files = collect_imports(allocator, &mut loader, BTreeMap::new(), frontier);
-    let (graph, modules): (BTreeMap<_, _>, Vec<_>) = files
-        .into_iter()
-        .filter_map(|(path, file)| {
-            let (bindings, module) = file?;
-            let parsed = module.map(|module| (path.clone(), module));
-            Some(((path, bindings), parsed))
-        })
-        .unzip();
-    let modules = modules.into_iter().flatten().collect();
+    let (graph, modules) = collect_imports(allocator, &mut loader, frontier);
     let uncached_packages: BTreeSet<UncachedPackage> =
         graph.values().flat_map(DeclarationFile::missing).cloned().collect();
     let declarations = Declarations::new(
         roots.types.to_path_buf(),
         graph,
         cache_npm,
-        fs.canonicalize(roots.types),
+        fs.canonicalize(roots.types).ok(),
     )
     .with_package_entry(package_entry)
     .with_entry_fallbacks(entry_fallbacks);
@@ -336,9 +217,6 @@ pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
         .collect();
     (LoadedDeclarations { graph: declarations, modules }, cache_diagnostics)
 }
-
-/// Modules by file; `None` for a file that could not be read.
-type DeclarationFiles<'a> = BTreeMap<PathBuf, Option<(DeclarationFile, Option<ArenaModule<'a>>)>>;
 
 fn ts_fallback(file: &Path) -> Option<PathBuf> {
     matches!(file.extension().and_then(|ext| ext.to_str()), Some("mts" | "cts"))
@@ -360,8 +238,8 @@ fn relative_types_prefix<F: PackageFs>(
         .ok()
         .map(Path::to_path_buf)
         .or_else(|| {
-            let real_types = fs.canonicalize(types_dir)?;
-            let real_root = fs.canonicalize(library_root)?;
+            let real_types = fs.canonicalize(types_dir).ok()?;
+            let real_root = fs.canonicalize(library_root).ok()?;
             real_types.strip_prefix(&real_root).ok().map(Path::to_path_buf)
         })
         .filter(|prefix| !prefix.as_os_str().is_empty())
@@ -444,57 +322,41 @@ fn fallback_entry<F: PackageFs>(
 struct Loader<'a, 's, F> {
     scope: &'a DeclarationSources<'s>,
     boundary: &'a Boundary,
-    resolver: &'a DtsResolver,
-    fs: &'a mut F,
+    resolver: &'a ResolverGeneric<F>,
+    fs: &'a F,
+    package_jsons: BTreeMap<PathBuf, Option<Arc<serde_json::Value>>>,
 }
 
-/// `files` and the modules of `frontier` and, round by round, of the files
-/// they link to. `None` marks a file that was tried and could not be read.
+/// Visit each path once, including unreadable files and cycles.
 fn collect_imports<'a, F: PackageFs>(
     allocator: &'a Allocator,
     loader: &mut Loader<'_, '_, F>,
-    files: DeclarationFiles<'a>,
-    frontier: BTreeSet<PathBuf>,
-) -> DeclarationFiles<'a> {
-    let done = std::iter::repeat(()).try_fold((files, frontier), |state, ()| {
-        read_frontier(allocator, loader, state.0, state.1)
-    });
-    match done {
-        ControlFlow::Break(all) | ControlFlow::Continue((all, _)) => all,
+    mut pending: BTreeSet<PathBuf>,
+) -> (BTreeMap<PathBuf, DeclarationFile>, BTreeMap<PathBuf, ArenaModule<'a>>) {
+    let mut read = |mut files: BTreeMap<_, _>, path: &PathBuf| {
+        files.entry(path.clone()).or_insert_with(|| read_module(allocator, loader, path));
+        files
+    };
+    let mut visited = BTreeMap::new();
+    while !pending.is_empty() {
+        visited = pending.iter().fold(visited, &mut read);
+        pending = pending
+            .iter()
+            .filter_map(|path| visited.get(path)?.as_ref())
+            .flat_map(|(file, _)| file.links())
+            .filter(|path| !visited.contains_key(*path))
+            .cloned()
+            .collect();
     }
-}
-
-/// One round of [`collect_imports`]: breaks with the result once `frontier` is empty,
-/// else continues with the files the round links to. Iterative, so a long
-/// chain of imports cannot overflow the stack.
-fn read_frontier<'a, F: PackageFs>(
-    allocator: &'a Allocator,
-    loader: &mut Loader<'_, '_, F>,
-    files: DeclarationFiles<'a>,
-    frontier: BTreeSet<PathBuf>,
-) -> ControlFlow<DeclarationFiles<'a>, (DeclarationFiles<'a>, BTreeSet<PathBuf>)> {
-    if frontier.is_empty() {
-        return ControlFlow::Break(files);
-    }
-    let modules: Vec<_> = frontier
+    let (graph, modules): (_, Vec<_>) = visited
         .into_iter()
-        .map(|file| {
-            let module = read_module(allocator, loader, &file);
-            (file, module)
+        .filter_map(|(path, file)| {
+            let (bindings, module) = file?;
+            let parsed = module.map(|module| (path.clone(), module));
+            Some(((path, bindings), parsed))
         })
-        .collect();
-    let links: BTreeSet<PathBuf> = modules
-        .iter()
-        .filter_map(|(_, module)| module.as_ref())
-        .flat_map(|(file, _)| file.links())
-        .cloned()
-        .collect();
-    let files = modules.into_iter().fold(files, |mut visited, (path, module)| {
-        visited.entry(path).or_insert(module);
-        visited
-    });
-    let next = links.into_iter().filter(|file| !files.contains_key(file)).collect();
-    ControlFlow::Continue((files, next))
+        .unzip();
+    (graph, modules.into_iter().flatten().collect())
 }
 
 /// The names `file` declares, with its specifiers resolved. The one place a
@@ -505,12 +367,12 @@ fn read_module<'a, F: PackageFs>(
     file: &Path,
 ) -> Option<(DeclarationFile, Option<ArenaModule<'a>>)> {
     let real = loader.fs.real_file(loader.boundary, file)?;
-    let source = loader.fs.read_to_string(&real)?;
+    let source = loader.fs.read_to_string(&real).ok()?;
     Some(declarations::parse_in(allocator, &source, |specifier| resolve(loader, file, specifier)))
 }
 
 fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
-    loader.fs.canonicalize(dir).or_else(|| std::path::absolute(dir).ok())
+    loader.fs.canonicalize(dir).ok().or_else(|| std::path::absolute(dir).ok())
 }
 
 fn bounded_resolved<F: PackageFs>(
@@ -594,7 +456,11 @@ fn resolve_mapped<F: PackageFs>(
 /// Cargo watches missing inputs too. Check the nearest existing ancestor for symlinks.
 fn bounded_missing<F: PackageFs>(loader: &Loader<'_, '_, F>, path: &Path) -> Option<PathBuf> {
     let path = sofi_types::paths::normal(path);
-    let real = path.ancestors().find_map(|ancestor| loader.fs.canonicalize(ancestor))?;
+    // A dangling link exists but cannot be canonicalized. Never walk past it.
+    let ancestor = path.ancestors().find(|ancestor| {
+        !loader.fs.symlink_metadata(ancestor).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    })?;
+    let real = loader.fs.canonicalize(ancestor).ok()?;
     within(&loader.boundary.0, &real).then_some(path)
 }
 
@@ -603,7 +469,11 @@ fn resolve_cached_package<F: PackageFs>(
     root: &Path,
     subpath: &str,
 ) -> Resolution {
-    let Some(package_json) = loader.fs.package_json(root) else {
+    let cached = loader
+        .package_jsons
+        .entry(root.to_path_buf())
+        .or_insert_with(|| loader.fs.package_json(root).map(Arc::new));
+    let Some(package_json) = cached.clone() else {
         return Resolution::Nowhere(None);
     };
     let lib = Library { root, package_json: &package_json };
@@ -715,6 +585,7 @@ impl DeclarationSources<'_> {
         let dir = self.cache.map(|cache| cache.package(&pin.integrity).path().to_path_buf());
         #[cfg(not(feature = "packages"))]
         let dir: Option<PathBuf> = None;
+        let dir = dir.filter(|path| safe_package_dir(fs, path));
         match dir {
             Some(path) if fs.is_file(&path.join("package.json")) => Some(Ok(path)),
             other => Some(Err(UncachedPackage {
@@ -724,6 +595,15 @@ impl DeclarationSources<'_> {
             })),
         }
     }
+}
+
+// Do not read or watch a different digest through a link below npm/.
+fn safe_package_dir(fs: &impl PackageFs, path: &Path) -> bool {
+    let safe = |part: &Path| match fs.symlink_metadata(part) {
+        Ok(metadata) => !metadata.is_symlink(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    path.parent().is_some_and(safe) && safe(path) && safe(&path.join("package.json"))
 }
 
 /// Appends `suffix` to `path` without UTF-8 conversion.
@@ -790,7 +670,7 @@ impl Boundary {
         Self(
             [roots.types.to_path_buf(), dir.to_path_buf()]
                 .into_iter()
-                .filter_map(|root| fs.canonicalize(&root))
+                .filter_map(|root| fs.canonicalize(&root).ok())
                 .chain(cache_npm)
                 .collect(),
         )
@@ -918,10 +798,10 @@ mod tests {
             version: "3.3.1".to_owned(),
             dir: Some(dir.path().to_path_buf()),
         };
-        assert_eq!(scope.pinned_package_dir("lit", &RealPackageFs::default()), Some(Err(uncached)));
+        assert_eq!(scope.pinned_package_dir("lit", &FileSystemOs), Some(Err(uncached)));
         dir.store(package_json).unwrap();
         assert_eq!(
-            scope.pinned_package_dir("lit", &RealPackageFs::default()),
+            scope.pinned_package_dir("lit", &FileSystemOs),
             Some(Ok(dir.path().to_path_buf()))
         );
     }
@@ -943,8 +823,8 @@ mod tests {
         specifier: &str,
         package_json: Option<&serde_json::Value>,
     ) -> Option<PathBuf> {
-        let mut fs = VirtualPackageFs::new(files.iter().copied());
-        let resolver = build_dts_resolver(fs.resolver_fs());
+        let fs = VirtualPackageFs::from_files(files.iter().copied());
+        let resolver = build_dts_resolver(&fs);
         let boundary = Boundary(vec![PathBuf::from("/lib"), PathBuf::from("/a")]);
         let library = package_json.map(|pj| Library { root: Path::new("/lib"), package_json: pj });
         let scope = DeclarationSources {
@@ -953,8 +833,13 @@ mod tests {
             #[cfg(feature = "packages")]
             cache: None,
         };
-        let mut loader =
-            Loader { scope: &scope, boundary: &boundary, resolver: &resolver, fs: &mut fs };
+        let mut loader = Loader {
+            scope: &scope,
+            boundary: &boundary,
+            resolver: &resolver,
+            fs: &fs,
+            package_jsons: BTreeMap::new(),
+        };
         match resolve(&mut loader, &Path::new(from).join("entry.d.ts"), specifier) {
             Resolution::Found(path) => Some(path),
             Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
@@ -1092,15 +977,31 @@ mod tests {
             #[cfg(feature = "packages")]
             cache: None,
         };
-        let mut fs =
-            VirtualPackageFs::new([("/lib/entry.d.ts", reexport), ("/lib/types.d.ts", source)]);
+        let fs = VirtualPackageFs::from_files([
+            ("/lib/entry.d.ts", reexport),
+            ("/lib/types.d.ts", source),
+        ]);
         declarations_with_fs(
             allocator,
             PackageRoots { types: root, manifest: root },
             [root.join("entry.d.ts")],
-            (&scope, &mut fs),
+            (&scope, &fs),
         )
         .0
+    }
+
+    #[rstest]
+    #[case::type_alias("Choice", ValueKind::String)]
+    #[case::value_query("typeof Choice", ValueKind::Number)]
+    fn renamed_import_preserves_both_namespaces(#[case] query: &str, #[case] expected: ValueKind) {
+        let allocator = Allocator::default();
+        let declarations = load_snapshot(
+            &allocator,
+            &format!("import {{ Public as Choice }} from './types.js'; type Result = {query};"),
+            "type Local = string; declare const Local: number; export { Local as Public };",
+        );
+        let result = declarations.lookup(Path::new("/lib/entry.d.ts"), "Result");
+        assert_eq!(result.map(|(_, ty)| ty.kind), Some(expected));
     }
 
     #[rstest]
@@ -1141,7 +1042,7 @@ mod tests {
             format!("{}/package.json", cache.package(&cached_integrity).path().display());
         let cached_pkg_dts =
             format!("{}/types.d.ts", cache.package(&cached_integrity).path().display());
-        let mut fs = VirtualPackageFs::new([
+        let fs = VirtualPackageFs::from_files([
             (
                 "/lib/entry.d.ts",
                 "export { Mode } from './sub/reexport.js';\n\
@@ -1161,7 +1062,7 @@ mod tests {
             &allocator,
             PackageRoots { types: Path::new("/lib"), manifest: Path::new("/lib") },
             [PathBuf::from("/lib/entry.d.ts")],
-            (&scope, &mut fs),
+            (&scope, &fs),
         );
         assert_eq!(
             diagnostics,
@@ -1191,7 +1092,7 @@ mod tests {
 
     #[test]
     fn chunked_package_dist_root_entries_and_hashed_chunk_reexports_resolve_without_dist_dist() {
-        let mut fs = VirtualPackageFs::new([
+        let fs = VirtualPackageFs::from_files([
             (
                 "/pkg/package.json",
                 include_str!("../../../../tests/fixtures/chunked-package/package.json"),
@@ -1240,7 +1141,7 @@ mod tests {
             &allocator,
             PackageRoots { types: types_dir, manifest: types_dir },
             declarations::entries(types_dir, &manifest),
-            (&scope, &mut fs),
+            (&scope, &fs),
         );
         assert_eq!(diagnostics, []);
         let button_entry = decls.graph.entry("dist/components/button.js");

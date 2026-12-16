@@ -18,17 +18,23 @@ pub(crate) mod update;
 pub(crate) mod vendor;
 pub(crate) mod why;
 
+use alloc::collections::BTreeSet;
+use core::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    config::{Config, ConfigDocument, Source},
+    config::{Config, ConfigDocument, Error::NoDependencies, Problem, Source},
     error,
-    file::{File, Paths},
+    file::{self, File, Paths},
     npmrc::Registries,
     package_name::PackageName,
-    plan::{Plan, Project, Resolvable, answer::Read},
+    plan::{
+        Plan, Project, Resolvable,
+        answer::{Read, Resolved},
+        stage,
+    },
     report::{Format, Report, Write},
-    resolve::{PreferredVersions, Requirement, Requirements},
+    resolve::{self, Packuments, PreferredVersions, Requirement, Requirements},
 };
 
 /// What a command could not do: the head line, with the error of the
@@ -169,6 +175,20 @@ macro_rules! registry_config_paths {
 
 registry_config_paths!(audit::Audit, prune::Prune, remove::Remove, update::Update, why::Why);
 
+/// Commands that require an existing document, including its validated pins.
+fn document<C: Paths>(
+    read: Read<C>,
+) -> Result<(C, String, ConfigDocument, Registries), error::Error> {
+    let (command, file, _, registries) = read.into_config_parts();
+    let (path, text) = file
+        .ok_or_else(|| file::Error::Missing {
+            path: command.config().map(Path::to_owned).unwrap_or_default(),
+        })?
+        .into_text()?;
+    let doc = ConfigDocument::parse(&path, &text)?;
+    Ok((command, text, doc, registries))
+}
+
 /// The keys and directories of the path libraries whose package.json files are needed.
 #[derive(Debug, Default)]
 pub(crate) struct PathLibraries {
@@ -185,8 +205,7 @@ impl PathLibraries {
     /// The path libraries of `doc`.
     pub(crate) fn from_config(doc: &ConfigDocument) -> Result<Self, error::Error> {
         let directories = doc
-            .dependencies()
-            .map_err(|problems| error::Error::Config { problems })?
+            .dependencies()?
             .into_iter()
             .filter_map(|(key, source)| match source {
                 Source::Path(dir) => Some((key, dir)),
@@ -194,6 +213,32 @@ impl PathLibraries {
             })
             .collect();
         Ok(Self { directories })
+    }
+
+    /// Add, why and update accept a config with no dependencies table.
+    fn with_config(
+        doc: &ConfigDocument,
+        registries: Registries,
+        replacing: Option<&str>,
+    ) -> Result<(Self, Config), error::Error> {
+        let removed = replacing
+            .filter(|key| doc.contains_dependency(key))
+            .map(|key| doc.clone().without_dependency(key))
+            .transpose()?;
+        let libraries = Self::from_config(removed.as_ref().unwrap_or(doc))?;
+        // Removing the last dotted key can also remove its implicit table on disk.
+        let entries = match removed {
+            Some(edited) => crate::config::read_file(edited.path(), &edited.text()),
+            None => doc.entries_for_resolution(None),
+        };
+        let config = match entries {
+            Ok((dir, file)) => Config::from_entries(dir, file, registries),
+            Err(problems) => match problems.as_slice() {
+                [Problem::File(NoDependencies { .. })] => doc.empty_config(registries),
+                _ => return Err(problems.into()),
+            },
+        };
+        Ok((libraries, config))
     }
 
     /// The package.json of each library read, in config entry order.
@@ -248,6 +293,17 @@ pub(crate) struct ProjectRoots<T, L = LibraryRequirements> {
 }
 
 impl<T> ProjectRoots<T, PathLibraries> {
+    /// Audit and prune require a complete config before collecting path libraries.
+    fn load<C: Paths>(
+        read: Read<C>,
+        data: impl FnOnce(ConfigDocument) -> T,
+    ) -> Result<Self, error::Error> {
+        let (_, text, doc, registries) = document(read)?;
+        let (dir, entries) = doc.entries_for_resolution(Some(&text))?;
+        let config = Config::from_entries(dir, entries, registries);
+        Ok(Self::new(config, PathLibraries::from_config(&doc)?, data(doc)))
+    }
+
     /// `config`, whose path libraries are `libraries`, with `command_data`.
     pub(crate) const fn new(config: Config, libraries: PathLibraries, command_data: T) -> Self {
         Self { config, libraries, command_data }
@@ -272,13 +328,56 @@ impl<T> Paths for ProjectRoots<T, PathLibraries> {
     }
 }
 
-impl<T> Resolvable for ProjectRoots<T, LibraryRequirements> {
+/// Only add and update change the usual requirements or pin preferences.
+trait RootPolicy {
+    fn additional_requirements(&self) -> &[(PackageName, Requirement)] {
+        &[]
+    }
+
+    fn preferred_versions(&self, config: &Config) -> PreferredVersions {
+        config.preferred_versions().clone()
+    }
+
+    fn preferred_versions_for_tree(
+        &self,
+        config: &Config,
+        _packuments: &Packuments,
+    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
+        ControlFlow::Break(Ok(self.preferred_versions(config)))
+    }
+}
+
+impl RootPolicy for () {}
+impl RootPolicy for ConfigDocument {}
+
+fn resolve_project<C: Paths, T: RootPolicy>(
+    project: Project<'_>,
+    command: C,
+    load: impl FnOnce(Read<C>) -> Result<ProjectRoots<T, PathLibraries>, error::Error>,
+) -> Plan<'_, Resolved<ProjectRoots<T>>, stage::Resolved> {
+    project
+        .ready(command)
+        .read()
+        .try_map(load)
+        .read()
+        .try_map(ProjectRoots::with_library_requirements)
+        .resolve()
+}
+
+impl<T: RootPolicy> Resolvable for ProjectRoots<T> {
     fn requirements(&self) -> Requirements {
-        self.libraries.requirements(&self.config, &[])
+        self.libraries.requirements(&self.config, self.command_data.additional_requirements())
     }
 
     fn preferred_versions(&self) -> PreferredVersions {
-        self.config.preferred_versions().clone()
+        self.command_data.preferred_versions(&self.config)
+    }
+
+    fn preferred_versions_for_tree(
+        &self,
+        packuments: &Packuments,
+    ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
+        self.command_data.preferred_versions_for_tree(&self.config, packuments)
     }
 
     fn registries(&self) -> &Registries {

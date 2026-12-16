@@ -54,6 +54,19 @@ pub(super) enum Global {
     Pairs(&'static str),
 }
 
+/// Pair setters are builder methods, not literal HTML attribute names.
+#[cfg(feature = "tooling")]
+pub(crate) fn has_global_attribute(name: &str) -> bool {
+    SSR_GLOBALS.iter().any(|(key, kind)| *key == name && !matches!(kind, Global::Pairs(_)))
+}
+
+fn setter_names<'a>(
+    picked: &'a [(Ident, Global, &str)],
+    wanted: fn(Global) -> bool,
+) -> impl Iterator<Item = &'a Ident> {
+    picked.iter().filter(move |&&(_, kind, _)| wanted(kind)).map(|(field, _, _)| field)
+}
+
 /// Names an inherent setter would shadow as a trait method or builder helper;
 /// no field takes them, so no setter does.
 pub(super) const RESERVED_METHODS: [&str; 7] =
@@ -156,12 +169,9 @@ pub(super) fn globals(
         })
         .collect();
     let texts = (!texts.is_empty()).then(|| quote! { write_texts(f, &[#(#texts),*])?; });
-    let of = |wanted: fn(Global) -> bool| -> Vec<&Ident> {
-        picked.iter().filter(|&&(_, kind, _)| wanted(kind)).map(|(field, _, _)| field).collect()
-    };
-    let text = of(|kind| matches!(kind, Global::Text));
-    let flag = of(|kind| matches!(kind, Global::Flag));
-    let pair = of(|kind| matches!(kind, Global::Pairs(_)));
+    let text = setter_names(&picked, |kind| matches!(kind, Global::Text));
+    let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
+    let pair = setter_names(&picked, |kind| matches!(kind, Global::Pairs(_)));
     let helpers = if texts.is_some() || !pairs.is_empty() {
         vec![Helper::WriteGlobals, Helper::WriteEscaped]
     } else {
@@ -201,28 +211,13 @@ pub(super) fn ssr_globals_call(
         })
         .map(|&(name, kind)| (field_ident(name), kind, name))
         .collect();
-    let text: Vec<&Ident> = picked
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, Global::Text))
-        .map(|(field, _, _)| field)
-        .collect();
-    let int: Vec<&Ident> = picked
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, Global::Int))
-        .map(|(field, _, _)| field)
-        .collect();
-    let flag: Vec<&Ident> = picked
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, Global::Flag))
-        .map(|(field, _, _)| field)
-        .collect();
-    let pair: Vec<TokenStream> = picked
-        .iter()
-        .filter_map(|(field, kind, _)| match kind {
-            Global::Pairs(prefix) => Some(quote! { #field => #prefix }),
-            Global::Text | Global::Int | Global::Flag => None,
-        })
-        .collect();
+    let text = setter_names(&picked, |kind| matches!(kind, Global::Text));
+    let int = setter_names(&picked, |kind| matches!(kind, Global::Int));
+    let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
+    let pair = picked.iter().filter_map(|(field, kind, _)| match kind {
+        Global::Pairs(prefix) => Some(quote! { #field => #prefix }),
+        Global::Text | Global::Int | Global::Flag => None,
+    });
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
     let schema = SSR_GLOBALS
         .iter()

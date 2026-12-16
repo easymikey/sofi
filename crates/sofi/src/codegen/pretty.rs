@@ -68,19 +68,15 @@ impl Bodies {
     /// under the same name and role is an error when the file is printed.
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
-    pub(crate) fn with(mut self, name: &Ident, role: &str, body: String) -> Self {
-        self.insert_entry(Self::placeholder(name, role).to_string(), body);
-        self
+    pub(crate) fn with(self, name: &Ident, role: &str, body: String) -> Self {
+        insert_entry(self, (Self::placeholder(name, role).to_string(), body))
     }
 
     /// The bodies of both.
     #[must_use]
-    pub(crate) fn merge(self, other: Self) -> Self {
-        merge_bodies(self, other)
-    }
-
-    fn insert_entry(&mut self, key: String, body: String) {
-        insert_entry(&mut self.entries, &mut self.duplicates, key, body);
+    pub(crate) fn merge(mut self, mut other: Self) -> Self {
+        self.duplicates.append(&mut other.duplicates);
+        other.entries.into_iter().fold(self, insert_entry)
     }
 
     /// Checks the printed `tokens` against the bodies.
@@ -139,30 +135,16 @@ impl Bodies {
     }
 }
 
-fn merge_bodies(mut into: Bodies, other: Bodies) -> Bodies {
-    for key in other.duplicates {
-        crate::claim(&mut into.duplicates, key);
-    }
-    for (key, body) in other.entries {
-        into.insert_entry(key, body);
-    }
-    into
-}
-
-fn insert_entry(
-    entries: &mut BTreeMap<String, String>,
-    duplicates: &mut BTreeSet<String>,
-    key: String,
-    body: String,
-) {
-    match entries.entry(key) {
+fn insert_entry(mut bodies: Bodies, (key, body): (String, String)) -> Bodies {
+    match bodies.entries.entry(key) {
         Entry::Vacant(slot) => {
             slot.insert(body);
         }
         Entry::Occupied(slot) => {
-            crate::claim(duplicates, slot.key().clone());
+            crate::claim(&mut bodies.duplicates, slot.key().clone());
         }
     }
+    bodies
 }
 
 fn find_body_placeholder(entries: &BTreeMap<String, String>) -> Option<String> {
@@ -189,7 +171,9 @@ fn next_spliced_chunk(
     matches: &mut std::str::MatchIndices<'_, &str>,
 ) -> Option<String> {
     let at_cursor = (*cursor)?;
-    if let Some((open, close, body)) = next_splice(entries, code, at_cursor, matches) {
+    if let Some((open, close, body)) =
+        matches.find_map(|(at, _)| splice_target(entries, code, at_cursor, at))
+    {
         let prefix = code.get(at_cursor..open).unwrap_or_default();
         let formatted = format_spliced_body(code, open, body);
         *cursor = Some(close + 1);
@@ -199,24 +183,6 @@ fn next_spliced_chunk(
     code.get(at_cursor..).filter(|tail| !tail.is_empty()).map(str::to_owned)
 }
 
-fn next_splice<'a>(
-    entries: &'a BTreeMap<String, String>,
-    code: &str,
-    cursor: usize,
-    matches: &mut std::str::MatchIndices<'_, &str>,
-) -> Option<(usize, usize, &'a str)> {
-    matches.find_map(|(at, _)| splice_at(entries, code, cursor, at))
-}
-
-fn splice_at<'a>(
-    entries: &'a BTreeMap<String, String>,
-    code: &str,
-    cursor: usize,
-    at: usize,
-) -> Option<(usize, usize, &'a str)> {
-    (at >= cursor).then(|| splice_target(entries, code, cursor, at)).flatten()
-}
-
 fn splice_target<'a>(
     entries: &'a BTreeMap<String, String>,
     code: &str,
@@ -224,7 +190,8 @@ fn splice_target<'a>(
     at: usize,
 ) -> Option<(usize, usize, &'a str)> {
     let ident_char = |c: char| c.is_alphanumeric() || c == '_';
-    let before = code.get(..at).and_then(|text| text.chars().next_back());
+    let segment = code.get(cursor..at)?;
+    let before = segment.chars().next_back();
     if before.is_some_and(ident_char) {
         return None;
     }
@@ -232,9 +199,9 @@ fn splice_target<'a>(
     let len = tail.find(|c: char| !ident_char(c)).unwrap_or(tail.len());
     let placeholder = tail.get(..len)?;
     let body = entries.get(placeholder)?;
-    let open = code.get(cursor..at).and_then(|seg| seg.rfind('{')).map(|rel| cursor + rel)?;
+    let open = cursor + segment.rfind('{')?;
     let end = at + len;
-    let close = code.get(end..).and_then(|after| after.find('}')).map(|rel| end + rel)?;
+    let close = end + code.get(end..)?.find('}')?;
     Some((open, close, body.as_str()))
 }
 

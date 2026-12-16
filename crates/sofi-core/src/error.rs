@@ -83,6 +83,12 @@ pub enum Error {
     Command(command::Error),
 }
 
+impl From<Vec<config::Problem>> for Error {
+    fn from(problems: Vec<config::Problem>) -> Self {
+        Self::Config { problems }
+    }
+}
+
 impl From<config::Error> for Error {
     fn from(error: config::Error) -> Self {
         Self::Config { problems: vec![config::Problem::File(error)] }

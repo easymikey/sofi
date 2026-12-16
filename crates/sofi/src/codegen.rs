@@ -19,6 +19,8 @@ mod enums;
 #[cfg(feature = "pretty")]
 mod files;
 mod global_attributes;
+#[cfg(feature = "tooling")]
+pub(crate) use global_attributes::has_global_attribute;
 #[cfg(feature = "maud-macro")]
 pub(crate) use global_attributes::ssr_schema;
 mod idents;
@@ -277,15 +279,9 @@ pub(crate) fn generate_module(
     let ModuleOptions {
         source, imports, import_map, strip_prefix, meta, serde, tokens_css, ..
     } = options;
-    let effective_meta = meta || backend.setters() == Setters::Omitted;
     let json = &mut Json::new(backend.interop(), serde);
-    let property = (effective_meta && elements.iter().any(|el| !el.properties.is_empty()))
-        .then(|| json.taken.fresh("Property"));
-    let event = (effective_meta && elements.iter().any(|el| !el.events.is_empty()))
-        .then(|| json.taken.fresh("Event"));
-    let tag = (imports.is_some() && backend.scripts() == Scripts::Included)
-        .then(|| json.taken.fresh("Tag"));
-    let style_types = style_types(elements, &mut json.taken, effective_meta);
+    let (property, event, tag, style_types) =
+        reserve_metadata(elements, backend, (imports.is_some(), meta), &mut json.taken);
     let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     let refs = alloc_refs(&structs, backend, json);
     let content = backend.content();
@@ -295,9 +291,10 @@ pub(crate) fn generate_module(
     let (buf_name, opt_str, opt_num) = opt_idents(elements, backend.setters(), &mut json.taken);
     let event_enums = event_enum_idents(elements, &structs, &mut json.taken);
     let (enums, alias_items) = attribute_enums(elements, &structs, json);
-    let alias_items: Vec<TokenStream> = alias_items.into_iter().flatten().flatten().collect();
+    let alias_items = alias_items.into_iter().flatten().flatten();
     let tag_variants = tag.as_ref().map(|_| scripts::element_variants(elements));
     let element_ctx = ElementGenContext {
+        elements,
         structs: &structs,
         enums: &enums,
         property: property.as_ref(),
@@ -312,7 +309,7 @@ pub(crate) fn generate_module(
         backend,
         content: &content,
     };
-    let (items, element_fields) = generate_elements(elements, &element_ctx, json);
+    let (items, element_fields) = generate_elements(&element_ctx, json);
     let events = all_events(elements, &structs, (event.as_ref(), &event_enums), json);
     let fields = element::field_codes(elements, &element_fields);
     let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &element_fields);
@@ -331,35 +328,27 @@ pub(crate) fn generate_module(
     {
         crate::claim(&mut json.helpers, Helper::WriteEscaped);
     }
-    let shared = SharedModuleItems {
-        elements,
-        dependencies,
-        structs: &structs,
-        property: property.as_ref(),
-        html,
-        slotted: slotted.as_ref(),
-        event: event.as_ref(),
-        style_types: &style_types,
-        tag: tag.as_ref(),
-        buf_name: buf_name.as_ref(),
-        opt_str: opt_str.as_ref(),
-        opt_num: opt_num.as_ref(),
-        imports,
-        import_map,
-        strip_prefix,
-        tokens_css,
-        backend,
+    let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), json);
+    let import_map_code = imports.map(scripts::import_map);
+    let scripts =
+        tag.as_ref().map(|tag| scripts::items((elements, &structs), dependencies, tag, import_map));
+    let tokens_mod = tokens_module(tokens_css, strip_prefix);
+    let types = json.items.iter();
+    let helpers = json.helpers.iter().map(|helper| helper.item());
+    let tokens = quote! {
+        #prelude
+        #tokens_mod
+        #(#alias_items)*
+        #(#types)*
+        #(#items)*
+        #(#events)*
+        #(#renders)*
+        #handles
+        #import_map_code
+        #scripts
+        #module
+        #(#helpers)*
     };
-    let tokens = assemble_module_tokens(
-        shared,
-        &alias_items,
-        &items,
-        &events,
-        &renders,
-        &handles,
-        &module,
-        json,
-    );
     build_module_source(
         tokens,
         json,
@@ -377,20 +366,26 @@ pub(crate) fn element_struct_names(
     backend: &dyn Erased,
     (imports, strip_prefix, meta): (bool, Option<&str>, bool),
 ) -> Vec<String> {
-    let effective_meta = meta || backend.setters() == Setters::Omitted;
     let json = &mut Json::new(backend.interop(), false);
-    if effective_meta && elements.iter().any(|el| !el.properties.is_empty()) {
-        json.taken.fresh("Property");
-    }
-    if effective_meta && elements.iter().any(|el| !el.events.is_empty()) {
-        json.taken.fresh("Event");
-    }
-    if imports && backend.scripts() == Scripts::Included {
-        json.taken.fresh("Tag");
-    }
-    drop(style_types(elements, &mut json.taken, effective_meta));
+    drop(reserve_metadata(elements, backend, (imports, meta), &mut json.taken));
     let (structs, _) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     structs.into_iter().map(|id| id.to_string()).collect()
+}
+
+// `--used` must reserve exactly the same names, in the same order, as generation.
+fn reserve_metadata(
+    elements: &[Element],
+    backend: &dyn Erased,
+    (imports, meta): (bool, bool),
+    taken: &mut TypeNames,
+) -> (Option<Ident>, Option<Ident>, Option<Ident>, StyleTypes) {
+    let meta = meta || backend.setters() == Setters::Omitted;
+    let property = (meta && elements.iter().any(|el| !el.properties.is_empty()))
+        .then(|| taken.fresh("Property"));
+    let event =
+        (meta && elements.iter().any(|el| !el.events.is_empty())).then(|| taken.fresh("Event"));
+    let tag = (imports && backend.scripts() == Scripts::Included).then(|| taken.fresh("Tag"));
+    (property, event, tag, style_types(elements, taken, meta))
 }
 
 fn opt_idents(
@@ -428,59 +423,19 @@ fn event_enum_idents(
         .collect()
 }
 
-struct SharedModuleItems<'a> {
-    elements: &'a [Element],
-    dependencies: &'a [&'a Element],
-    structs: &'a [Ident],
-    property: Option<&'a Ident>,
-    html: Option<TokenStream>,
-    slotted: Option<&'a SlotTypes>,
-    event: Option<&'a Ident>,
-    style_types: &'a StyleTypes,
-    tag: Option<&'a Ident>,
-    buf_name: Option<&'a Ident>,
-    opt_str: Option<&'a Ident>,
-    opt_num: Option<&'a Ident>,
-    imports: Option<&'a str>,
-    import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
-    strip_prefix: Option<&'a str>,
-    tokens_css: &'a [String],
-    backend: &'a dyn Erased,
-}
-
-#[expect(clippy::too_many_arguments, reason = "internal assembly of module sections")]
-fn assemble_module_tokens(
-    shared: SharedModuleItems<'_>,
-    alias_items: &[TokenStream],
-    items: &[TokenStream],
-    events: &[TokenStream],
-    renders: &[TokenStream],
-    handles: &TokenStream,
-    module: &TokenStream,
+fn module_prelude(
+    ctx: &ElementGenContext<'_>,
+    html: Option<&TokenStream>,
+    event: Option<&Ident>,
     json: &Json,
 ) -> TokenStream {
-    let property = shared.property.map(property_struct);
-    let slot_code = shared.slotted.map(slot_items);
-    let event = shared.event.map(event_struct);
-    let style_structs = shared.style_types.structs();
-    let import_map = shared.imports.map(scripts::import_map);
-    let scripts = shared.tag.map(|tag| {
-        scripts::items(
-            (shared.elements, shared.structs),
-            shared.dependencies,
-            tag,
-            shared.import_map,
-        )
-    });
-    let tokens_mod = tokens_module(shared.tokens_css, shared.strip_prefix);
-    let buf_code =
-        shared.buf_name.map(|b| element_buf(b, json.helpers.contains(&Helper::JsNumber)));
-    let opt_traits_code = shared.opt_str.map(|s| opt_traits(s, shared.opt_num));
-    let types: Vec<_> = json.items.iter().collect();
-    let helpers = json.helpers.iter().map(|helper| helper.item());
-    let globals = (!shared.elements.is_empty() && shared.backend.setters() == Setters::Included)
-        .then(|| globals_macro(shared.elements.iter().any(touches_deprecated)));
-    let html = shared.html;
+    let property = ctx.property.map(property_struct);
+    let slot_code = ctx.slotted.map(slot_items);
+    let event = event.map(event_struct);
+    let style_structs = ctx.style_types.structs();
+    let buf_code = ctx.buf.map(|b| element_buf(b, json.helpers.contains(&Helper::JsNumber)));
+    let opt_traits_code = ctx.opt_str.map(|s| opt_traits(s, ctx.opt_num));
+    let globals = ctx.buf.map(|_| globals_macro(ctx.elements.iter().any(touches_deprecated)));
     quote! {
         #globals
         #buf_code
@@ -490,17 +445,6 @@ fn assemble_module_tokens(
         #slot_code
         #event
         #style_structs
-        #tokens_mod
-        #(#alias_items)*
-        #(#types)*
-        #(#items)*
-        #(#events)*
-        #(#renders)*
-        #handles
-        #import_map
-        #scripts
-        #module
-        #(#helpers)*
     }
 }
 
@@ -544,6 +488,7 @@ fn build_module_source(
 }
 
 struct ElementGenContext<'a> {
+    elements: &'a [Element],
     structs: &'a [Ident],
     enums: &'a [Vec<Option<Ident>>],
     property: Option<&'a Ident>,
@@ -560,11 +505,10 @@ struct ElementGenContext<'a> {
 }
 
 fn generate_elements(
-    elements: &[Element],
     ctx: &ElementGenContext<'_>,
     json: &mut Json,
 ) -> (Vec<TokenStream>, Vec<ElementFields>) {
-    elements
+    ctx.elements
         .iter()
         .zip(ctx.structs)
         .zip(ctx.enums)

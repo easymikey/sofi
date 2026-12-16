@@ -8,8 +8,8 @@ use crate::{
         Command,
         fetch::{self, Fetch, FetchList},
         generate::{
-            self, Generate, GenerationPlan, RunOptions,
-            libraries::{PlannedJobs, generation_jobs_at},
+            self, GenerationPlan, RunOptions,
+            libraries::{JobRequest, PlannedJobs, generation_jobs_at},
             work::{CodegenRequest, CustomDataOutputs, Generations},
         },
         vendor::{self, VendorPlans, VendorRequest},
@@ -67,66 +67,21 @@ impl Command for Sync {
     }
 }
 
-fn plan_sync(args: Sync, project: Project<'_>) -> Plan<'_, Report> {
-    let flags = SyncFlags {
-        config: args.config.clone(),
-        check: args.check,
-        used: args.used,
-        bundle: args.bundle,
-        cache: args.cache.clone(),
-    };
-    if args.offline {
-        let gen_plan = generation_jobs_at(project.ready(flags.as_generate()));
-        return finish_sync_plan(gen_plan, flags);
+fn plan_sync(flags: Sync, project: Project<'_>) -> Plan<'_, Report> {
+    let jobs = JobRequest { config: flags.config.clone(), print_features: false };
+    if flags.offline {
+        return finish_sync_plan(generation_jobs_at(project.ready(jobs)), flags);
     }
-    let fetch_args = Fetch { manifest: None, config: args.config, cache: args.cache };
+    let fetch_args =
+        Fetch { manifest: None, config: flags.config.clone(), cache: flags.cache.clone() };
     let fetched =
         fetch::config_packages(project, fetch_args).read().map(FetchList::from_config).fetch();
-    let gen_flags = flags.as_generate();
-    let gen_plan = generation_jobs_at(fetched.map(move |_| gen_flags));
-    finish_sync_plan(gen_plan, flags)
-}
-
-#[derive(Debug, Clone)]
-struct SyncFlags {
-    config: PathBuf,
-    check: bool,
-    used: bool,
-    bundle: bool,
-    cache: Option<PathBuf>,
-}
-
-impl SyncFlags {
-    fn as_generate(&self) -> Generate {
-        Generate {
-            manifests: Vec::new(),
-            output: None,
-            backend: None,
-            layout: None,
-            loader: None,
-            print_features: false,
-            types: None,
-            meta: false,
-            serde: false,
-            tokens: Vec::new(),
-            only: Vec::new(),
-            except: Vec::new(),
-            rename: Vec::new(),
-            strip_prefix: None,
-            used: self.used,
-            config: self.config.clone(),
-            check: self.check,
-            format: Format::Text,
-            vscode_data: None,
-            css_data: None,
-            cache: self.cache.clone(),
-        }
-    }
+    finish_sync_plan(generation_jobs_at(fetched.map(|_| jobs)), flags)
 }
 
 struct PendingSyncPins {
     planned: PlannedJobs,
-    flags: SyncFlags,
+    flags: Sync,
 }
 
 impl CacheKeys for PendingSyncPins {
@@ -141,7 +96,7 @@ impl CacheKeys for PendingSyncPins {
 
 struct SyncVendorStep {
     planned: PlannedJobs,
-    flags: SyncFlags,
+    flags: Sync,
     vendor_request: Option<VendorRequest>,
 }
 
@@ -164,7 +119,7 @@ impl Generations for SyncGenerateStep {
 
 fn finish_sync_plan<S: stage::Settled + stage::BeforeGenerator + stage::Stage<Settled = S>>(
     plan: Plan<'_, PlannedJobs, S>,
-    flags: SyncFlags,
+    flags: Sync,
 ) -> Plan<'_, Report> {
     plan.map(move |planned| PendingSyncPins { planned, flags })
         .cached()
@@ -236,10 +191,7 @@ fn prepare_generate_step(vendored: Vendored<SyncVendorStep>) -> SyncGenerateStep
 
 fn sync_report(generated: Generated<SyncGenerateStep>) -> Report {
     let (SyncGenerateStep { vendor_report, generation }, gen_response) = generated.into_parts();
-    let gen_report = match gen_response {
-        Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
-        Ok(response) => generation.run.report_response(response),
-    };
+    let gen_report = generation.report(gen_response);
     let mut report =
         generate::merge_report_pair((vendor_report, BTreeSet::new()), gen_report, Format::Text).0;
     if report.status == ExitStatus::Error {

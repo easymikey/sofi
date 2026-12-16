@@ -1,18 +1,15 @@
 //! `sofi prune`: the pins no entry of `[dependencies]` needs any more, out of
 //! `[pins]`.
 
+use core::convert::identity;
 use std::path::PathBuf;
 
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots},
-    config::{Config, ConfigDocument},
-    error, file,
+    command::{Command, ProjectRoots},
+    config::ConfigDocument,
     package_name::PackageName,
     pin::{Pin, PinDiff, Pins},
-    plan::{
-        Plan, Project,
-        answer::{Read, Resolved},
-    },
+    plan::{Plan, Project, answer::Resolved},
     range::Version,
     report::{Format, IntoReport, Report, Write},
 };
@@ -33,13 +30,7 @@ pub struct Prune {
 
 impl Command for Prune {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project
-            .ready(self) //                                      pure:   the flags
-            .read() //                                           effect: sofi.toml
-            .try_map(Prune::project_roots) //                    pure:   text -> Config, its path libraries and its document
-            .read() //                                           effect: the package.json of every path library
-            .try_map(ProjectRoots::with_library_requirements) // pure:   every requirement the search starts from
-            .resolve() //                                        effect: packuments of every entry and library
+        super::resolve_project(project, self, |read| ProjectRoots::load(read, identity))
             .map(prune_pins) //                                  pure:   the search -> the pins it still needs
             .report() //                                         pure:   PruneResult -> Report
     }
@@ -53,20 +44,6 @@ impl Command for Prune {
     }
 }
 
-impl Prune {
-    /// The config file read: its entries and the document to write back.
-    fn project_roots(
-        read: Read<Self>,
-    ) -> Result<ProjectRoots<(ConfigDocument, PathBuf), PathLibraries>, error::Error> {
-        let (Self { config: asked, .. }, config_file, _, registries) = read.into_config_parts();
-        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text)?;
-        let config = Config::read(&path, &text, registries)
-            .map_err(|problems| error::Error::Config { problems })?;
-        Ok(ProjectRoots::new(config, PathLibraries::from_config(&doc)?, (doc, path)))
-    }
-}
-
 /// The config text without the pins the search did not pick, and those it dropped.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
@@ -76,15 +53,14 @@ enum PruneResult {
 }
 
 /// Keep each pin as written when the search still picked its package.
-fn prune_pins(resolved: Resolved<ProjectRoots<(ConfigDocument, PathBuf)>>) -> PruneResult {
-    let (ProjectRoots { command_data: (doc, path), .. }, resolution) = resolved.into_parts();
-    let resolved_pins = Pins::from(&resolution);
+fn prune_pins(resolved: Resolved<ProjectRoots<ConfigDocument>>) -> PruneResult {
+    let (ProjectRoots { command_data: doc, .. }, resolution) = resolved.into_parts();
     let (retained_pins, dropped): (Vec<_>, Vec<_>) =
-        doc.pins().into_iter().partition(|(name, _)| resolved_pins.get(name).is_some());
+        doc.pins().into_iter().partition(|(name, _)| resolution.get(name).is_some());
     if dropped.is_empty() {
         return PruneResult::Unchanged;
     }
-    let text = doc.with_pins(&retained_pins.into_iter().collect()).text();
+    let (path, text) = doc.with_pins(&retained_pins.into_iter().collect()).into_edit();
     PruneResult::Pruned { path, text, dropped: dropped.into_iter().collect() }
 }
 
@@ -156,10 +132,10 @@ impl IntoReport for PruneResult {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_requests, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Requests, Responses},
-        file::File,
+        file::{self, File},
         registry_url::RegistryUrl,
         report::ExitStatus,
         secret::Text,
@@ -238,6 +214,31 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn report(command: Prune, config: &str) -> Result<Report, Box<dyn core::error::Error>> {
         let round = run(command, &responses(config)?, Verbosity::Normal);
         Ok(round_report(round).ok_or("not done")?)
+    }
+
+    #[rstest]
+    #[case::standalone("sofi.toml", "# project\n[dependencies]\nkit = { version = false }\n")]
+    #[case::metadata(
+        "Cargo.toml",
+        "[package]\nname = 'app'\n[package.metadata.sofi.dependencies]\nkit = { version = false }\n"
+    )]
+    fn a_bad_dependency_type_points_into_the_selected_file(
+        #[case] file: &str,
+        #[case] text: &str,
+    ) -> Fallible {
+        let command = Prune { config: file.into(), ..prune(Format::Text, false) };
+        let answers = Responses { read: sofi_toml_only([found(file, text)]), ..responses(text)? };
+        let error = round_error(run(command, &answers, Verbosity::Normal))
+            .ok_or("expected config error")?;
+        let crate::error::Error::Config { problems } = error else { return Err(error.into()) };
+        let [crate::config::Problem::File(crate::config::Error::Toml { path, source })] =
+            problems.as_slice()
+        else {
+            return Err("expected one TOML diagnostic".into());
+        };
+        assert_eq!(path, &PathBuf::from(file));
+        assert_eq!(source.span().and_then(|span| text.get(span)), Some("false"));
+        Ok(())
     }
 
     #[test]

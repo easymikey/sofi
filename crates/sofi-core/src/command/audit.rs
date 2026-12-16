@@ -5,12 +5,10 @@ use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
-    command::{Command, PathLibraries, ProjectRoots},
-    config::{Config, ConfigDocument},
-    error, file,
+    command::{Command, ProjectRoots},
     plan::{
         Plan, Project,
-        answer::{Audited, Read, Resolved},
+        answer::{Audited, Resolved},
     },
     report::{ExitStatus, Format, IntoReport, Report},
 };
@@ -28,31 +26,13 @@ pub struct Audit {
 
 impl Command for Audit {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project
-            .ready(self) //                                      pure:   the flags
-            .read() //                                           effect: sofi.toml
-            .try_map(Audit::project_roots) //                    pure:   text -> Config and its path libraries
-            .read() //                                           effect: the package.json of every path library
-            .try_map(ProjectRoots::with_library_requirements) // pure:   every requirement the search starts from
-            .resolve() //                                        effect: packuments of the pinned trees
+        super::resolve_project(project, self, |read| ProjectRoots::load(read, drop))
             .audit() //                                          effect: advisories of every pin
             .report() //                                         pure:   Audited<Resolved<ProjectRoots>> -> Report
     }
 
     fn format(&self) -> Format {
         self.format
-    }
-}
-
-impl Audit {
-    /// The config file read: its entries and its path libraries.
-    fn project_roots(read: Read<Self>) -> Result<ProjectRoots<(), PathLibraries>, error::Error> {
-        let (Self { config: asked, .. }, config_file, _, registries) = read.into_config_parts();
-        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text)?;
-        let config = Config::read(&path, &text, registries)
-            .map_err(|problems| error::Error::Config { problems })?;
-        Ok(ProjectRoots::new(config, PathLibraries::from_config(&doc)?, ()))
     }
 }
 
@@ -88,7 +68,7 @@ mod tests {
         cli::{pending_requests, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Requests, Responses},
-        file::File,
+        file::{self, File},
         package_name::{PackageId, PackageName},
         range::Version,
         registry_url::RegistryUrl,

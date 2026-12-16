@@ -298,7 +298,7 @@ fn dispatch_vendor_inner<S: Stage<Settled = S> + Settled>(
     paths: (Option<PathBuf>, Option<PathBuf>, PathBuf),
     ((used, bundle), mode): ((bool, bool), VendorMode),
 ) -> Plan<'_, Report> {
-    let use_oxc = used || bundle || packages.vendor().is_some_and(|v| v.used || v.bundle);
+    let use_oxc = used || bundle || packages.vendor.as_ref().is_some_and(|v| v.used || v.bundle);
     let ready = rest.map(move |()| packages);
     if use_oxc {
         plan_vendor_oxc(ready, paths, (used, bundle))
@@ -318,15 +318,15 @@ struct PendingOxcVendor {
 
 impl CacheKeys for PendingOxcVendor {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.project_packages.pins().iter().map(|pin| pin.1.integrity.clone()).collect()
+        self.project_packages.pins.iter().map(|pin| pin.1.integrity.clone()).collect()
     }
 }
 
-struct ReadyOxcVendor(Option<VendorRequest>);
+struct ReadyOxcVendor(VendorRequest);
 
 impl VendorPlans for ReadyOxcVendor {
     fn vendor_request(&self) -> Option<VendorRequest> {
-        self.0.clone()
+        Some(self.0.clone())
     }
 }
 
@@ -349,20 +349,17 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
         .cached()
         .try_map(|cached| -> Result<ReadyOxcVendor, Error> {
             let (pending, found) = cached.into_parts();
-            let packages = collect_cached_packages(pending.project_packages.pins(), found)?;
-            let url_prefix = pending
-                .project_packages
-                .vendor()
+            let project = pending.project_packages;
+            let packages = collect_cached_packages(&project.pins, found)?;
+            let vendor = project.vendor.as_ref();
+            let url_prefix = vendor
                 .and_then(|v| v.url_prefix.as_ref())
                 .map(|b| b.as_str().to_owned())
                 .unwrap_or_else(|| "/vendor".to_owned());
-            let effective_used =
-                pending.used || pending.project_packages.vendor().is_some_and(|v| v.used);
-            let effective_bundle =
-                pending.bundle || pending.project_packages.vendor().is_some_and(|v| v.bundle);
-            let scan =
-                pending.project_packages.vendor().map(|v| v.scan.clone()).unwrap_or_default();
-            Ok(ReadyOxcVendor(Some(VendorRequest {
+            let effective_used = pending.used || vendor.is_some_and(|v| v.used);
+            let effective_bundle = pending.bundle || vendor.is_some_and(|v| v.bundle);
+            let scan = project.vendor.map(|v| v.scan).unwrap_or_default();
+            Ok(ReadyOxcVendor(VendorRequest {
                 config: pending.config,
                 manifest: pending.manifest,
                 dir: pending.out,
@@ -371,18 +368,17 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
                 bundle: effective_bundle,
                 check: false,
                 jobs: Vec::new(),
-                libraries: pending.project_packages.libraries().to_vec(),
+                libraries: project.libraries,
                 packages,
-                assets: pending.project_packages.assets().clone(),
+                assets: project.assets,
                 scan,
-                bundles: pending.project_packages.bundles().clone(),
-            })))
+                bundles: project.bundles,
+            }))
         })
         .vendor()
         .map(|vendored| {
-            let (req, response) = vendored.into_parts();
-            let dir = req.0.map(|r| r.dir);
-            outcome_report(dir.as_deref(), response)
+            let (ReadyOxcVendor(req), response) = vendored.into_parts();
+            outcome_report(Some(&req.dir), response)
         })
         .report()
 }
@@ -482,13 +478,10 @@ fn resolve_vendor_dir(
     out: Option<PathBuf>,
     project_packages: &fetch::ProjectPackages,
 ) -> Result<PathBuf, Error> {
-    match out {
-        Some(dir) => Ok(dir),
-        None => project_packages
-            .vendor()
-            .map(|vendor| project_packages.dir().join(&vendor.dir))
-            .ok_or(Error::MissingDir),
-    }
+    out.or_else(|| {
+        project_packages.vendor.as_ref().map(|vendor| project_packages.dir.join(&vendor.dir))
+    })
+    .ok_or(Error::MissingDir)
 }
 
 /// The packages and libraries to vendor, and where to.
@@ -502,7 +495,7 @@ struct VendorSources {
 
 impl CacheKeys for VendorSources {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.releases().into_iter().map(|(_, integrity)| integrity).collect()
+        self.releases().map(|(_, pin)| pin.integrity.clone()).collect()
     }
 }
 
@@ -545,30 +538,28 @@ struct PackageDirectories {
 }
 
 impl VendorSources {
-    fn releases(&self) -> Vec<(PackageId, Integrity)> {
-        let bundles = self.project_packages.bundles();
+    fn releases(&self) -> impl Iterator<Item = (&PackageName, &crate::pin::Pin)> {
+        let bundles = &self.project_packages.bundles;
         let only_bundles = !bundles.files.is_empty() && bundles.files.len() == bundles.roots.len();
         self.project_packages
-            .pins()
+            .pins
             .iter()
-            .filter(|(name, _)| !only_bundles || bundles.files.contains_key(*name))
-            .map(|pin| (PackageId::from(pin), pin.1.integrity.clone()))
-            .collect()
+            .filter(move |(name, _)| !only_bundles || bundles.files.contains_key(*name))
     }
 
     fn package_directories(cached: Cached<Self>) -> PackageDirectories {
         let (sources, found) = cached.into_parts();
-        let ids = sources.releases().into_iter().map(|(id, _)| id);
-        let Self { project_packages, out, mode } = sources;
+        let ids = sources.releases().map(PackageId::from);
         let (available, unavailable): (Vec<_>, Vec<_>) =
             ids.zip(found).map(in_cache).partition(Result::is_ok);
-        let libraries = project_packages.libraries().iter().cloned().map(FolderOrigin::Library);
+        let Self { project_packages, out, mode } = sources;
+        let libraries = project_packages.libraries.into_iter().map(FolderOrigin::Library);
         PackageDirectories {
             folders: libraries.chain(available.into_iter().filter_map(Result::ok)).collect(),
             unavailable: unavailable.into_iter().filter_map(Result::err).collect(),
-            pinned_packages: project_packages.pins().iter().map(PackageId::from).collect(),
-            assets: project_packages.assets().clone(),
-            bundles: project_packages.bundles().clone(),
+            pinned_packages: project_packages.pins.iter().map(PackageId::from).collect(),
+            assets: project_packages.assets,
+            bundles: project_packages.bundles,
             out,
             mode,
         }

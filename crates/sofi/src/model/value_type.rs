@@ -5,7 +5,7 @@ use oxc_span::GetSpan;
 
 use super::{
     HostKind,
-    typescript::{TypeLookup, text_of, type_arguments, union_members, unparen},
+    typescript::{TypeLookup, type_arguments, union_members, unparen},
 };
 
 /// Partitions a type's top-level union members into `(host_arms, rest_arms)`.
@@ -23,7 +23,7 @@ pub(super) fn has_host_member<'a>(ty: &'a TSType<'a>, scope: Option<&TypeLookup<
 
 /// The source texts of `types` joined as a TS union.
 pub(super) fn union_text<'a>(types: &[&'a TSType<'a>], source: &str) -> String {
-    types.iter().map(|member| text_of(member.span(), source)).collect::<Vec<_>>().join(" | ")
+    types.iter().map(|member| member.span().source_text(source)).collect::<Vec<_>>().join(" | ")
 }
 
 /// Whether `ty` only exists in JS: DOM and built-in objects, promises,
@@ -555,6 +555,8 @@ mod tests {
     #[rstest::rstest]
     #[case::negative("Prev = -1, Current, Next", ["-1", "0", "1"])]
     #[case::flags("Prev = 1 << 0, Current = Prev | 2, Next", ["1", "3", "4"])]
+    #[case::masked_shifts("Prev = -9 >> 33, Current = -1 >>> -1, Next = 3 << 34", ["-5", "1", "12"])]
+    #[case::js_integers("Prev = 4294967299.9 & 7, Current = Prev ^ 6, Next = -7 % 3", ["3", "5", "-1"])]
     #[case::powers("Prev = 2 ** -1, Current = 2 ** 16, Next", ["0.5", "65536", "65537"])]
     #[case::qualified("Prev, Current, Next = ~(Step.Current << 1)", ["0", "1", "-3"])]
     fn enum_counts_from_initializer(#[case] members: &str, #[case] values: [&str; 3]) {
@@ -580,6 +582,8 @@ mod tests {
     #[case::implicit_after_string("A = 'a', B")]
     #[case::forward_reference("A = B | 1, B = 2")]
     #[case::infinite("A = 1 / 0")]
+    #[case::nonfinite_operand("A = (1 / 0) | 2")]
+    #[case::boolean_operand("A = (1 < 2) + 1")]
     #[case::side_effect("A = (f(), 1) + 2")]
     fn enum_rejects_unknown_values(#[case] members: &str) {
         let ty = parse_dts("a.d.ts", &format!("enum Invalid {{ {members} }}"), "Invalid");
@@ -771,15 +775,20 @@ mod tests {
 
     #[test]
     fn lowers_intrinsic_and_shadowed_referrer_policy() {
-        #[expect(
-            clippy::wildcard_enum_match_arm,
-            reason = "test only expects Union for ReferrerPolicy"
-        )]
-        let ref_members = match super::super::eval::referrer_policy_analysis().ty.kind {
-            ValueKind::Union(members) => Some(members),
-            _ => None,
-        }
-        .unwrap();
+        let ref_members = [
+            "",
+            "no-referrer",
+            "no-referrer-when-downgrade",
+            "origin",
+            "origin-when-cross-origin",
+            "same-origin",
+            "strict-origin",
+            "strict-origin-when-cross-origin",
+            "unsafe-url",
+        ]
+        .into_iter()
+        .map(str_lit)
+        .collect();
         assert_eq!(
             parse_dts("a.d.ts", "", "ReferrerPolicy"),
             alias_ty("ReferrerPolicy", ref_members)

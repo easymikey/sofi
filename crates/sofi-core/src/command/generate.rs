@@ -106,7 +106,7 @@ pub struct Generate {
 /// };
 /// assert_eq!(run.report(&changes).lines, ["[features]\n\"a\" = []"]);
 /// ```
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunOptions {
     /// `--check`: nothing is written, the changes are drift.
     pub check: bool,
@@ -166,10 +166,16 @@ impl Command for Generate {
 
 /// The report of what the generator answered.
 pub(crate) fn generation_report(generated: Generated<GenerationPlan>) -> Report {
-    let (GenerationPlan { run, .. }, response) = generated.into_parts();
-    match response {
-        Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
-        Ok(response) => run.report_response(response),
+    let (generation, response) = generated.into_parts();
+    generation.report(response)
+}
+
+impl GenerationPlan {
+    pub(super) fn report(self, response: Result<CodegenResponse, Vec<String>>) -> Report {
+        match response {
+            Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
+            Ok(response) => self.run.report_response(response),
+        }
     }
 }
 

@@ -220,12 +220,26 @@ impl Generate {
     /// libraries' package.json files read, and each pin checked against the
     /// cache.
     pub fn generation_jobs(self, project: Project<'_>) -> Plan<'_, PlannedJobs, stage::Loaded> {
-        generation_jobs_at(project.ready(self))
+        generation_jobs_at(
+            project.ready(JobRequest { config: self.config, print_features: self.print_features }),
+        )
     }
 }
 
-pub(crate) fn generation_jobs_at<S: stage::Settled + stage::Stage<Settled = S>>(
-    plan: Plan<'_, Generate, S>,
+/// Only these flags affect which jobs the config describes.
+pub(in crate::command) struct JobRequest {
+    pub(in crate::command) config: PathBuf,
+    pub(in crate::command) print_features: bool,
+}
+
+impl Paths for JobRequest {
+    fn config(&self) -> Option<&Path> {
+        Some(&self.config)
+    }
+}
+
+pub(in crate::command) fn generation_jobs_at<S: stage::Settled + stage::Stage<Settled = S>>(
+    plan: Plan<'_, JobRequest, S>,
 ) -> Plan<'_, PlannedJobs, S> {
     plan.read() //                             effect: sofi.toml
         .try_map(LibraryJobs::from_config) //  pure:   the entries; each pin and range is checked
@@ -264,41 +278,43 @@ pub struct PlannedJobs {
 
 /// What every entry shares.
 #[derive(Debug)]
-struct ProjectConfig {
-    path: PathBuf,
-    dir: PathBuf,
-    pins: Pins,
+pub(in crate::command) struct LibraryConfig {
+    pub(in crate::command) path: PathBuf,
+    pub(in crate::command) dir: PathBuf,
+    pub(in crate::command) pins: Pins,
+}
+
+#[derive(Debug)]
+pub(in crate::command) struct ProjectConfig {
+    config: LibraryConfig,
     libraries: Vec<PathBuf>,
     assets: crate::config::Assets,
     bundles: crate::config::Bundles,
     vendor: Option<crate::config::VendorConfig>,
-    vendor_used: bool,
-    vendor_dir: Option<PathBuf>,
-    vendor_url_prefix: Option<sofi_types::import_base::ImportBase>,
 }
 
 /// The entries of the config file, each at the same step `P`.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct LibraryJobs<P> {
-    project: ProjectConfig,
-    entries: Vec<LibraryEntry<P>>,
+pub(in crate::command) struct LibraryJobs<P, C = ProjectConfig, L = CodegenSettings> {
+    pub(in crate::command) project: C,
+    pub(in crate::command) entries: Vec<LibraryEntry<P, L>>,
 }
 
 /// An entry at step `P`, or the problem that stopped it.
 #[derive(Debug)]
-struct LibraryEntry<P> {
-    name: String,
-    library: crate::config::LibraryGeneration,
-    state: Result<P, Problem>,
+pub(in crate::command) struct LibraryEntry<P, L = CodegenSettings> {
+    pub(in crate::command) name: String,
+    pub(in crate::command) settings: L,
+    pub(in crate::command) state: Result<P, Problem>,
 }
 
-impl<P> LibraryEntry<P> {
+impl<P, L> LibraryEntry<P, L> {
     /// The entry after `step`, unless it was stopped before.
-    fn then<Q>(self, step: impl FnOnce(&str, P) -> Result<Q, Problem>) -> LibraryEntry<Q> {
-        let Self { name, library, state } = self;
+    fn then<Q>(self, step: impl FnOnce(&str, P) -> Result<Q, Problem>) -> LibraryEntry<Q, L> {
+        let Self { name, settings, state } = self;
         let state = state.and_then(|reached| step(&name, reached));
-        LibraryEntry { name, library, state }
+        LibraryEntry { name, settings, state }
     }
 }
 
@@ -311,7 +327,7 @@ pub(in crate::command) struct Release {
 
 /// Where the library of an entry is to be found.
 #[derive(Debug)]
-enum LibrarySource {
+pub(in crate::command) enum LibrarySource {
     /// A registry dependency: the cache holds it with its pin's digest.
     Registry(Release),
     /// A path dependency: its folder.
@@ -377,19 +393,18 @@ fn pinned(name: &str, config_path: &Path, pins: &Pins) -> Result<Release, Proble
         })
 }
 
-/// The pinned release of the registry dependency `name`, which must satisfy
-/// `range`.
-pub(in crate::command) fn pin_in_range(
+/// The pinned release of the registry dependency `name`, which must satisfy `range`.
+fn pin_in_range(
+    config: &LibraryConfig,
     name: &str,
-    range: &Range,
-    config_path: &Path,
-    pins: &Pins,
-) -> Result<Release, Problem> {
-    let key = pinned(name, config_path, pins)?;
-    range
-        .allows(&key.id.version)
-        .then_some(key.clone())
-        .ok_or(Problem::PinOutsideRange { version: key.id.version, range: range.clone() })
+    range: Range,
+) -> Result<LibrarySource, Problem> {
+    let key = pinned(name, &config.path, &config.pins)?;
+    if range.allows(&key.id.version) {
+        Ok(LibrarySource::Registry(key))
+    } else {
+        Err(Problem::PinOutsideRange { version: key.id.version, range })
+    }
 }
 
 /// `key` is not in the cache.
@@ -411,10 +426,7 @@ impl LibrarySource {
 }
 
 /// The cached folder of `key`, as the cache `found` says.
-pub(in crate::command) fn in_cache(
-    found: Option<&InCache>,
-    key: Release,
-) -> Result<LibraryDirectory, Problem> {
+fn in_cache(found: Option<&InCache>, key: Release) -> Result<LibraryDirectory, Problem> {
     match found {
         Some(InCache::Dir(dir)) => {
             Ok(LibraryDirectory { dir: dir.clone(), origin: Origin::Cache(key) })
@@ -425,29 +437,36 @@ pub(in crate::command) fn in_cache(
 }
 
 impl LibraryDirectory {
-    /// The library's package.json read: its name is the entry's, it has a
-    /// manifest, and a path library says what it depends on.
+    pub(in crate::command) fn package_json(
+        &self,
+        name: &str,
+        files: &BTreeMap<PathBuf, File>,
+    ) -> Result<serde_json::Value, Problem> {
+        let path = self.dir.join("package.json");
+        let json = package_json(&path, &self.origin, files.get(&path))?;
+        let found = json.get("name").and_then(serde_json::Value::as_str);
+        let mismatch = || Problem::NameMismatch {
+            name: name.to_owned(),
+            path,
+            found: found.unwrap_or_default().to_owned(),
+        };
+        (found == Some(name)).then_some(()).ok_or_else(mismatch)?;
+        Ok(json)
+    }
+
+    /// The manifest and the dependencies a path library needs pinned.
     fn read_metadata(
         self,
         name: &str,
         files: &BTreeMap<PathBuf, File>,
         project: &ProjectConfig,
     ) -> Result<LibraryDependencies, Problem> {
-        let path = self.dir.join("package.json");
-        let file =
-            files.get(&path).cloned().unwrap_or_else(|| File::Missing { path: path.clone() });
-        let json = package_json(&path, &self.origin, file)?;
-        let field =
-            |key: &str| json.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
-        let found = field("name");
-        let mismatch = || Problem::NameMismatch {
-            name: name.to_owned(),
-            path: path.clone(),
-            found: found.clone().unwrap_or_default(),
-        };
-        (found.as_deref() == Some(name)).then_some(()).ok_or_else(mismatch)?;
-        let custom_elements = field("customElements")
-            .ok_or_else(|| Problem::NoCustomElements { path: path.clone() })?;
+        let json = self.package_json(name, files)?;
+        let custom_elements = json
+            .get("customElements")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Problem::NoCustomElements { path: self.dir.join("package.json") })?
+            .to_owned();
         let dependencies = match self.origin {
             Origin::Cache(_) => Vec::new(),
             Origin::Path => dependencies(&json, project),
@@ -460,24 +479,24 @@ impl LibraryDirectory {
 }
 
 /// The package.json of a library, with syntax errors located in the original file.
-pub(in crate::command) fn package_json(
+fn package_json(
     path: &Path,
     origin: &Origin,
-    file: File,
+    file: Option<&File>,
 ) -> Result<serde_json::Value, Problem> {
     let unreadable = |cause| Problem::File(file::Error::Read { path: path.to_owned(), cause });
     match (file, origin) {
-        (File::Found { bytes, .. }, _) => String::from_utf8(bytes)
+        (Some(File::Found { bytes, .. }), _) => core::str::from_utf8(bytes)
             .map_err(|_| unreadable(Cause::from(ErrorKind::InvalidData)))
             .and_then(|text| {
-                serde_json::from_str(&text).map_err(|error| Problem::NotJson {
+                serde_json::from_str(text).map_err(|error| Problem::NotJson {
                     path: path.to_owned(),
                     line: error.line(),
                     column: error.column(),
                 })
             }),
-        (File::Missing { .. }, Origin::Cache(key)) => Err(uncached(key)),
-        (File::Missing { .. }, Origin::Path) => Err(unreadable(Cause::NOT_FOUND)),
+        (Some(File::Missing { .. }) | None, Origin::Cache(key)) => Err(uncached(key)),
+        (Some(File::Missing { .. }) | None, Origin::Path) => Err(unreadable(Cause::NOT_FOUND)),
     }
 }
 
@@ -489,7 +508,7 @@ fn dependencies(
 ) -> Vec<Result<Release, Problem>> {
     crate::registry::required_dependencies(json)
         .into_keys()
-        .map(|name| pinned(name, &project.path, &project.pins))
+        .map(|name| pinned(name, &project.config.path, &project.config.pins))
         .collect()
 }
 
@@ -525,40 +544,25 @@ fn check_cached_dependency(
 impl LibraryJobs<LibrarySource> {
     /// The config file read: each entry's library, and the pin of a
     /// registry dependency within its range.
-    fn from_config(read: Read<Generate>) -> Result<Self, error::Error> {
-        let (Generate { config: asked, print_features, .. }, config, _, _) =
-            read.into_config_parts();
+    fn from_config(read: Read<JobRequest>) -> Result<Self, error::Error> {
+        let (JobRequest { config: asked, print_features }, config, _, _) = read.into_config_parts();
         let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let (dir, file) = read_file(&path, &text)
             .map_err(|problems| error::Error::from(Error::Config { problems }))?;
-        let (vendor_used, vendor_dir, vendor_url_prefix) = match &file.vendor {
-            Some(vendor) => (vendor.used, Some(dir.join(&vendor.dir)), vendor.url_prefix.clone()),
-            None => (false, None, None),
-        };
-        let bundles = file.bundles.clone();
-        let libraries: Vec<PathBuf> = file
+        let libraries = file
             .dependencies
             .values()
             .filter_map(|dep| match dep {
-                crate::config::Dependency::WithOutput(lib) => match &lib.source {
-                    Source::Path(p) => Some(dir.join(p)),
-                    Source::Registry(_) => None,
-                },
-                crate::config::Dependency::WithoutOutput(Source::Path(p), _) => Some(dir.join(p)),
-                crate::config::Dependency::WithoutOutput(Source::Registry(_), _) => None,
+                crate::config::Dependency::WithOutput(lib) => lib.source.path_in(&dir),
+                crate::config::Dependency::WithoutOutput(source, _) => source.path_in(&dir),
             })
             .collect();
         let project = ProjectConfig {
-            path,
-            dir,
-            pins: file.pins,
+            config: LibraryConfig { path, dir, pins: file.pins },
             libraries,
             assets: file.assets,
-            bundles,
+            bundles: file.bundles,
             vendor: file.vendor,
-            vendor_used,
-            vendor_dir,
-            vendor_url_prefix,
         };
         let entry_results = file
             .dependencies
@@ -569,9 +573,13 @@ impl LibraryJobs<LibrarySource> {
             .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
         Ok(Self { project, entries })
     }
+}
 
+impl<C, L> LibraryJobs<LibrarySource, C, L> {
     /// The library folders of the entries, once the cache has answered.
-    fn locate_libraries(cached: Cached<Self>) -> LibraryJobs<LibraryDirectory> {
+    pub(in crate::command) fn locate_libraries(
+        cached: Cached<Self>,
+    ) -> LibraryJobs<LibraryDirectory, C, L> {
         let (pending, found) = cached.into_parts();
         let cache_entries: BTreeMap<Integrity, InCache> =
             pending.cache_keys().into_iter().zip(found).collect();
@@ -595,21 +603,30 @@ fn library_entry(
     let layout = library.settings.layout;
     if print_features && layout != Layout::Features {
         return Err(NonEmptyVec::from(Entry {
-            path: project.path.clone(),
+            path: project.config.path.clone(),
             name,
             problem: Problem::PrintFeatures { layout: layout.name() },
         }));
     }
-    let state = match &library.source {
-        Source::Path(path) => Ok(LibrarySource::Directory(project.dir.join(path))),
-        Source::Registry(range) => {
-            pin_in_range(&name, range, &project.path, &project.pins).map(LibrarySource::Registry)
-        }
-    };
-    Ok(LibraryEntry { name, library, state })
+    Ok(project.config.entry(name, library.source, library.settings))
 }
 
-impl CacheKeys for LibraryJobs<LibrarySource> {
+impl LibraryConfig {
+    pub(in crate::command) fn entry<L>(
+        &self,
+        name: String,
+        source: Source,
+        settings: L,
+    ) -> LibraryEntry<LibrarySource, L> {
+        let state = match source {
+            Source::Path(path) => Ok(LibrarySource::Directory(self.dir.join(path))),
+            Source::Registry(range) => pin_in_range(self, &name, range),
+        };
+        LibraryEntry { name, settings, state }
+    }
+}
+
+impl<C, L> CacheKeys for LibraryJobs<LibrarySource, C, L> {
     fn cache_keys(&self) -> Vec<Integrity> {
         self.entries
             .iter()
@@ -621,7 +638,7 @@ impl CacheKeys for LibraryJobs<LibrarySource> {
     }
 }
 
-impl Paths for LibraryJobs<LibraryDirectory> {
+impl<C, L> Paths for LibraryJobs<LibraryDirectory, C, L> {
     fn paths(&self) -> Vec<PathBuf> {
         self.entries
             .iter()
@@ -667,17 +684,20 @@ impl LibraryJobs<LibraryDependencies> {
         let jobs =
             collect_validated(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
                 .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
-        let vendor_scan = project.vendor.as_ref().map(|v| v.scan.clone()).unwrap_or_default();
+        let vendor = project.vendor.as_ref();
+        let vendor_used = vendor.is_some_and(|v| v.used);
+        let vendor_dir = vendor.map(|v| project.config.dir.join(&v.dir));
+        let vendor_scan = vendor.map(|v| v.scan.clone()).unwrap_or_default();
         Ok(PlannedJobs {
             jobs,
-            config_dir: project.dir,
-            pins: project.pins,
+            config_dir: project.config.dir,
+            pins: project.config.pins,
             libraries: project.libraries,
             assets: project.assets,
             bundles: project.bundles,
             vendor: project.vendor,
-            vendor_used: project.vendor_used,
-            vendor_dir: project.vendor_dir,
+            vendor_used,
+            vendor_dir,
             vendor_scan,
         })
     }
@@ -690,14 +710,14 @@ impl LibraryEntry<LibraryDependencies> {
         project: &ProjectConfig,
         cache_entries: &BTreeMap<Integrity, InCache>,
     ) -> Result<GenerationJob, NonEmptyVec<Entry>> {
-        let Self { name, library, state } = self;
-        let output = project.dir.join(&library.settings.output);
-        let placed = |manifest| match layout_problem(&output, library.settings.layout) {
+        let Self { name, settings, state } = self;
+        let output = project.config.dir.join(&settings.output);
+        let placed = |manifest| match layout_problem(&output, settings.layout) {
             Some(layout_problem) => Err(layout_problem),
             None => Ok(manifest),
         };
         let make_entry =
-            |problem| Entry { path: project.path.clone(), name: name.clone(), problem };
+            |problem| Entry { path: project.config.path.clone(), name: name.clone(), problem };
         let manifest = state
             .and_then(|dependencies| dependencies.checked(cache_entries))
             .and_then(placed)
@@ -708,20 +728,18 @@ impl LibraryEntry<LibraryDependencies> {
             custom_elements: manifest.custom_elements,
             settings: CodegenSettings {
                 output,
-                types: library.settings.types.map(|types| project.dir.join(types)),
-                tokens: library
-                    .settings
+                types: settings.types.map(|types| project.config.dir.join(types)),
+                tokens: settings
                     .tokens
                     .into_iter()
-                    .map(|path| project.dir.join(path))
+                    .map(|path| project.config.dir.join(path))
                     .collect(),
-                import_base: library
-                    .settings
+                import_base: settings
                     .import_base
-                    .or_else(|| project.vendor_url_prefix.clone()),
-                ..library.settings
+                    .or_else(|| project.vendor.as_ref()?.url_prefix.clone()),
+                ..settings
             },
-            pins: project.pins.clone(),
+            pins: project.config.pins.clone(),
         })
     }
 }
