@@ -190,7 +190,7 @@ fn document<C: Paths>(
 }
 
 /// The keys and directories of the path libraries whose package.json files are needed.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct PathLibraries {
     directories: Vec<(String, String)>,
 }

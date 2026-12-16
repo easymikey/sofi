@@ -6,7 +6,9 @@ use quote::{ToTokens, format_ident};
 use sofi_types::element::TagName;
 use syn::parse_quote;
 
-use super::{Bodies, ModuleHeader, ModuleSource, Names, field_base, field_ident, render_module};
+use super::{
+    ModuleHeader, ModuleSource, Names, VerifiedBodies, field_base, field_ident, render_module,
+};
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 use crate::backend::{ComponentMemberRole, ComponentModulePlan};
 use crate::{Error, error::GenerationError, model::Element};
@@ -443,7 +445,7 @@ fn helper_users(
     shared: &[NamedItem],
     parts: &[FilePart],
     #[cfg(any(test, feature = "leptos", feature = "dioxus"))] (bodies, components): (
-        &Bodies,
+        &VerifiedBodies,
         Option<&ComponentModulePlan>,
     ),
 ) -> BTreeMap<String, Vec<usize>> {
@@ -697,7 +699,7 @@ fn key(item: &syn::Item) -> Option<String> {
 /// only those of its variants' fields, so a variant named like an element
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
-fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
+fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
     let mut names = crate::Seen::default();
     if let syn::Item::Enum(item) = item {
         item.variants
@@ -748,7 +750,7 @@ fn tree_idents(
 struct RenderMeta<'a> {
     source: &'a str,
     header_note: &'static str,
-    bodies: &'a Bodies,
+    bodies: &'a VerifiedBodies,
 }
 
 /// Renders the split items with the original module header and macro bodies.
@@ -762,6 +764,7 @@ fn text(meta: RenderMeta<'_>, attrs: Vec<syn::Attribute>, items: Vec<syn::Item>)
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use quote::ToTokens as _;
     use syn::parse_quote;
 
     use super::{Gating, Link, ModuleLayout, closure, partition_items, split_with};
@@ -848,19 +851,20 @@ mod tests {
 
     #[test]
     fn features_merge_local_impl_references_with_selected_manifest_dependencies() {
+        let file: syn::File = parse_quote! {
+            pub struct XOne;
+            impl XOne {
+                fn convert(_: external::XFour, _: self::XThree) {}
+            }
+            pub struct XTwo;
+            pub struct XThree;
+            pub struct XFour;
+        };
         let source = ModuleSource {
-            file: parse_quote! {
-                pub struct XOne;
-                impl XOne {
-                    fn convert(_: external::XFour, _: self::XThree) {}
-                }
-                pub struct XTwo;
-                pub struct XThree;
-                pub struct XFour;
-            },
+            bodies: Bodies::default().verify(&file.to_token_stream()).unwrap(),
+            file,
             source: "custom-elements.json".into(),
             header_note: "",
-            bodies: Bodies::default(),
             ref_names: vec![None; 4],
             components: None,
         };
@@ -883,7 +887,7 @@ mod tests {
         #[case] first_has_ref: bool,
         #[case] expected_gate: Option<&'static str>,
     ) {
-        let (file, element_support, member_roles) = if first_has_ref {
+        let (file, element_support, member_roles): (syn::File, _, _) = if first_has_ref {
             (
                 parse_quote! {
                     pub struct XOne;
@@ -929,10 +933,10 @@ mod tests {
             )
         };
         let module_source = ModuleSource {
+            bodies: Bodies::default().verify(&file.to_token_stream()).unwrap(),
             file,
             source: "custom-elements.json".into(),
             header_note: "",
-            bodies: Bodies::default(),
             ref_names: vec![None, None],
             components: Some(ComponentModulePlan { element_support, member_roles }),
         };

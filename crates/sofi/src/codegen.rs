@@ -60,6 +60,7 @@ use json::{
     AliasRef, Json, JsonWriter, Types, alias, js_number, some, typed, write, write_json_str,
 };
 pub(crate) use pretty::Bodies;
+use pretty::VerifiedBodies;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
 
@@ -80,19 +81,19 @@ impl RenderedSource {
 pub(crate) struct ModuleSource {
     /// The syntax tree before printing or splitting.
     #[cfg(feature = "pretty")]
-    pub(crate) file: syn::File,
+    file: syn::File,
     #[cfg(not(feature = "pretty"))]
-    pub(crate) tokens: TokenStream,
-    pub(crate) source: String,
-    pub(crate) header_note: &'static str,
+    tokens: TokenStream,
+    source: String,
+    header_note: &'static str,
     /// The checked bodies behind the placeholders of `file`.
-    pub(crate) bodies: Bodies,
+    bodies: VerifiedBodies,
     /// Allocated DOM handle names in element order.
     #[cfg(feature = "pretty")]
-    pub(crate) ref_names: Vec<Option<String>>,
+    ref_names: Vec<Option<String>>,
     /// Provenance plan for `pub mod components` when emitted.
     #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
-    pub(crate) components: Option<ComponentModulePlan>,
+    components: Option<ComponentModulePlan>,
 }
 
 impl std::fmt::Debug for ModuleSource {
@@ -148,7 +149,7 @@ impl ModuleSource {
     }
 }
 
-pub(crate) fn render_module(header: ModuleHeader<'_>, bodies: &Bodies, text: &str) -> String {
+fn render_module(header: ModuleHeader<'_>, bodies: &VerifiedBodies, text: &str) -> String {
     let code = bodies.apply(text);
     format!(
         "{GENERATED_HEADER} from {}. Do not edit.{}\n\n{code}",
@@ -481,7 +482,7 @@ fn build_module_source(
     #[cfg(feature = "pretty")] refs: Vec<Option<Ident>>,
     #[cfg(any(feature = "leptos", feature = "dioxus"))] components: Option<ComponentModulePlan>,
 ) -> Result<ModuleSource, Error> {
-    bodies.verify(&tokens)?;
+    let bodies = bodies.verify(&tokens)?;
     #[cfg(feature = "pretty")]
     let file = allow_generated(syn::parse2(tokens).map_err(crate::error::emit)?);
     #[cfg(not(feature = "pretty"))]

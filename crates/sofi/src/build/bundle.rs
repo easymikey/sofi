@@ -67,11 +67,6 @@ impl PackageRegistry {
         build_registry(cached, libraries)
     }
 
-    pub(super) fn locked(mut self, files: BTreeMap<String, PathBuf>) -> Self {
-        self.locked_entries = Some(files);
-        self
-    }
-
     /// Resolves a bare module specifier (e.g. `@shoelace-style/shoelace/dist/components/button/button.js`
     /// or `lit/decorators.js`) using the registered packages and `oxc_resolver`.
     fn resolve_bare(
@@ -106,16 +101,25 @@ impl PackageRegistry {
 }
 
 pub(super) fn preloaded(
-    cached: &[(PackageId, PathBuf)],
-    by_name: BTreeMap<PackageName, PackageDir>,
+    cached: Vec<(PackageId, PathBuf)>,
+    mut by_name: BTreeMap<PackageName, PackageDir>,
+    entry_files: BTreeMap<String, PathBuf>,
 ) -> std::io::Result<PackageRegistry> {
-    let transitive = cached
-        .iter()
-        .filter(|(id, _)| !by_name.contains_key(&id.name))
-        .map(|(id, root)| Ok((id.name.clone(), load_package_dir(root)?)))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let by_name = by_name.into_iter().chain(transitive).collect();
-    Ok(PackageRegistry { by_name, locked_entries: None })
+    // Pins are unique by name. Never reopen a configured package through the cache.
+    for (id, root) in cached {
+        load_transitive(by_name.entry(id.name), &root)?;
+    }
+    Ok(PackageRegistry { by_name, locked_entries: Some(entry_files) })
+}
+
+fn load_transitive(
+    entry: std::collections::btree_map::Entry<'_, PackageName, PackageDir>,
+    root: &Path,
+) -> std::io::Result<()> {
+    if let std::collections::btree_map::Entry::Vacant(slot) = entry {
+        slot.insert(load_package_dir(root)?);
+    }
+    Ok(())
 }
 
 fn build_registry(
@@ -291,7 +295,7 @@ pub fn reachable_package_files(
     entry_specifiers: &[String],
 ) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, String> {
     let mut tracer = Tracer::new(registry, None);
-    tracer.trace_entries(entry_specifiers)?;
+    tracer.trace_entries(entry_specifiers.iter().map(String::as_str))?;
     let mut files: Vec<_> = tracer
         .ids
         .into_keys()
@@ -326,6 +330,13 @@ pub struct BundledJs {
 pub fn bundle_esm(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
+) -> Result<BundledJs, String> {
+    bundle_entries(registry, entry_specifiers.iter().map(String::as_str))
+}
+
+pub(super) fn bundle_entries<'s>(
+    registry: &PackageRegistry,
+    entry_specifiers: impl Iterator<Item = &'s str>,
 ) -> Result<BundledJs, String> {
     // Keep source and AST together only through linking, not through minification.
     let unminified = {
@@ -414,10 +425,10 @@ struct ModuleGraph<'a> {
     entries: Vec<usize>,
 }
 
-fn trace_graph<'a>(
+fn trace_graph<'a, 's>(
     arena: &'a Allocator,
     registry: &PackageRegistry,
-    entry_specifiers: &[String],
+    entry_specifiers: impl Iterator<Item = &'s str>,
 ) -> Result<ModuleGraph<'a>, String> {
     let mut tracer = Tracer::new(registry, Some(arena));
     let ids = tracer.trace_entries(entry_specifiers)?;
@@ -448,9 +459,11 @@ impl<'a, 'r> Tracer<'a, 'r> {
         }
     }
 
-    fn trace_entries(&mut self, specs: &[String]) -> Result<Vec<usize>, String> {
-        let entries =
-            specs.iter().filter_map(|spec| visit_entry_spec(self, spec).transpose()).collect();
+    fn trace_entries<'s>(
+        &mut self,
+        specs: impl Iterator<Item = &'s str>,
+    ) -> Result<Vec<usize>, String> {
+        let entries = specs.filter_map(|spec| visit_entry_spec(self, spec).transpose()).collect();
         match self.resolver.oversized.try_recv() {
             Ok(path) => Err(super::at_path(&path, &crate::files::read::too_large()).to_string()),
             Err(_) => entries,
@@ -1543,6 +1556,34 @@ mod tests {
         );
         let code = bundle_esm(&registry, &entries).unwrap().code;
         assert_eq!(code.matches("sharedMarker").count(), 1, "{code}");
+    }
+
+    #[test]
+    fn missing_entries_are_skipped_only_by_the_public_registry() {
+        let entries = ["missing/button.js".to_owned()];
+        let public = PackageRegistry::new(&[], &[]).unwrap();
+        assert!(reachable_package_files(&public, &entries).unwrap().is_empty());
+        assert_eq!(bundle_esm(&public, &entries).unwrap().code, "");
+
+        let locked = preloaded(Vec::new(), BTreeMap::new(), BTreeMap::new()).unwrap();
+        let expected =
+            "component module `missing/button.js` does not resolve in the locked package set";
+        assert_eq!(reachable_package_files(&locked, &entries).unwrap_err(), expected);
+        assert_eq!(bundle_esm(&locked, &entries).unwrap_err(), expected);
+    }
+
+    #[test]
+    fn explicit_entries_are_read_only_when_selected_and_can_be_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("browser.js");
+        let files = BTreeMap::from([("kit".to_owned(), path.clone())]);
+        let registry = preloaded(Vec::new(), BTreeMap::new(), files).unwrap();
+        assert_eq!(bundle_esm(&registry, &[]).unwrap().code, "");
+        let entries = ["kit".to_owned()];
+        let error = bundle_esm(&registry, &entries).unwrap_err();
+        assert!(error.contains("browser.js"), "{error}");
+        sofi_io::fixtures::write(path, "globalThis.loaded();").unwrap();
+        assert!(bundle_esm(&registry, &entries).unwrap().code.contains("loaded"));
     }
 
     #[test]

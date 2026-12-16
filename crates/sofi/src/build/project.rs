@@ -220,10 +220,13 @@ fn add(
     };
     let root = match source {
         Source::Path(path) => fs::canonicalize(project.root.join(path))?,
+        // cached_packages preserves the unique name order of Pins::iter.
         Source::Registry(range) => project
             .cached
-            .iter()
-            .find(|(id, _)| &id.name == name && range.allows(&id.version))
+            .binary_search_by(|(id, _)| id.name.cmp(name))
+            .ok()
+            .and_then(|index| project.cached.get(index))
+            .filter(|(id, _)| range.allows(&id.version))
             .map(|(_, p)| p.clone())
             .ok_or_else(|| {
                 invalid(format!("no matching pin for {name}@{range}; run 'sofi update'"))

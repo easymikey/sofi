@@ -17,6 +17,7 @@ use std::{
 pub(crate) use edit::NamedRegistryEdit;
 pub use edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit};
 use sofi_types::import_base::{ImportBase, ImportBaseProblem};
+pub(crate) use validation::read_validated;
 pub use validation::{read_file, select_config_file};
 pub(crate) use vendor::Bundles;
 pub use vendor::{AssetPath, AssetPathError, Assets};

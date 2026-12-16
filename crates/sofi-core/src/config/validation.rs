@@ -108,7 +108,14 @@ pub fn select_config_file(sofi_toml: File, cargo_toml: File) -> Result<File, fil
 /// # Ok::<(), String>(())
 /// ```
 pub fn read_file(path: &Path, text: &str) -> Result<(PathBuf, ConfigEntries), Vec<Problem>> {
-    validate_file(path, table(path, text)).map_err(NonEmptyVec::into_vec)
+    read_validated(path, text).map_err(NonEmptyVec::into_vec)
+}
+
+pub(crate) fn read_validated(
+    path: &Path,
+    text: &str,
+) -> Validated<(PathBuf, ConfigEntries), Problem> {
+    validate_file(path, table(path, text))
 }
 
 // Only a TOML error needs the original text again: DocumentMut no longer carries spans.

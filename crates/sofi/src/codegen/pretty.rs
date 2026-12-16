@@ -7,9 +7,12 @@ use std::collections::BTreeMap;
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use std::collections::btree_map::Entry;
 
-use proc_macro2::{Ident, TokenStream, TokenTree};
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
+use proc_macro2::Ident;
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use quote::{format_ident, quote};
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use syn::ext::IdentExt as _;
 
 use crate::{Error, error::GenerationError};
@@ -51,19 +54,27 @@ impl Bodies {
 
     /// Checks the printed `tokens` against the bodies.
     ///
-    /// A text occurrence of a placeholder in printed code is then always the
-    /// identifier in the macro: `tokens` has none in a doc or a string, and no
-    /// body has one.
+    /// Each body needs one matching braced macro invocation. Check the whole
+    /// module before splitting it into files with subsets of the bodies.
     ///
     /// # Errors
     ///
     /// [`Error::Internal`] when two bodies share a placeholder, when a doc, a
     /// string or a body contains one, when a body's placeholder is not exactly
     /// one identifier of `tokens` or a placeholder identifier has no body.
-    pub(super) fn verify(&self, tokens: &TokenStream) -> Result<(), Error> {
-        verify_bodies(self, tokens).map_err(Error::from)
+    pub(super) fn verify(self, tokens: &TokenStream) -> Result<VerifiedBodies, Error> {
+        verify_bodies(&self.entries, self.first_duplicate, tokens)?;
+        Ok(VerifiedBodies { entries: self.entries })
     }
+}
 
+/// Bodies verified against the unsplit module's tokens.
+#[derive(Debug)]
+pub(super) struct VerifiedBodies {
+    entries: BTreeMap<String, String>,
+}
+
+impl VerifiedBodies {
     /// `code`, the printed module or a file of it, with each
     /// `{ placeholder }` replaced by its body, indented one level deeper than
     /// the placeholder's line. A placeholder `code` lacks is skipped.
@@ -84,24 +95,26 @@ impl Bodies {
     }
 }
 
-fn verify_bodies(bodies: &Bodies, tokens: &TokenStream) -> Result<(), GenerationError> {
-    if let Some(duplicate) = &bodies.first_duplicate {
-        return Err(GenerationError::DuplicateBody(duplicate.clone()));
+fn verify_bodies(
+    entries: &BTreeMap<String, String>,
+    first_duplicate: Option<String>,
+    tokens: &TokenStream,
+) -> Result<(), GenerationError> {
+    if let Some(duplicate) = first_duplicate {
+        return Err(GenerationError::DuplicateBody(duplicate));
     }
-    if bodies.entries.is_empty() {
+    if entries.is_empty() {
         return Ok(());
     }
-    let scan = scan_tokens(tokens, &bodies.entries);
-    let in_bodies =
-        bodies.entries.values().filter_map(|body| placeholder_in(&bodies.entries, body));
+    let scan = scan_tokens(tokens, entries);
+    let in_bodies = entries.values().filter_map(|body| placeholder_in(entries, body));
     if let Some(hit) = in_bodies.chain(scan.placeholder_in_literal.as_ref()).min() {
         return Err(GenerationError::PlaceholderInText(hit.clone()));
     }
-    let unmatched = bodies
-        .entries
+    let unmatched = entries
         .keys()
-        .find(|placeholder| scan.ident_counts.get(*placeholder).copied().unwrap_or(0) != 1)
-        .or_else(|| scan.ident_counts.keys().find(|ident| !bodies.entries.contains_key(*ident)))
+        .find(|placeholder| scan.occurrences.get(*placeholder) != Some(&Occurrence::Once))
+        .or_else(|| scan.occurrences.keys().find(|ident| !entries.contains_key(*ident)))
         .cloned()
         .map(GenerationError::UnmatchedPlaceholder);
     unmatched.map(Err).unwrap_or(Ok(()))
@@ -155,28 +168,29 @@ fn splice_target<'a>(
     cursor: usize,
     at: usize,
 ) -> Option<(usize, usize, &'a str)> {
-    let ident_char = |c: char| c.is_alphanumeric() || c == '_';
-    let segment = code.get(cursor..at)?;
-    let before = segment.chars().next_back();
-    if before.is_some_and(ident_char) {
-        return None;
-    }
+    let before = code.get(cursor..at)?.trim_end().strip_suffix('{')?;
+    let open = cursor + before.len();
     let tail = code.get(at..)?;
-    let len = tail.find(|c: char| !ident_char(c)).unwrap_or(tail.len());
-    let placeholder = tail.get(..len)?;
-    let body = entries.get(placeholder)?;
-    let open = cursor + segment.rfind('{')?;
-    let end = at + len;
-    let close = end + code.get(end..)?.find('}')?;
+    let len = tail.find(|c: char| c.is_whitespace() || c == '}')?;
+    let body = entries.get(tail.get(..len)?)?;
+    let rest = tail.get(len..)?.trim_start();
+    let close = code.len() - rest.len();
+    rest.strip_prefix('}')?;
     Some((open, close, body.as_str()))
 }
 
-/// What [`Bodies::check`] looks at in the tokens, collected in one streaming
-/// $O(T)$ pass: placeholder identifier counts and the earliest placeholder
-/// found inside a literal (docs are `#[doc = "…"]`).
+#[derive(Debug, PartialEq, Eq)]
+enum Occurrence {
+    Once,
+    Invalid,
+}
+
+/// What [`Bodies::verify`] looks at in the tokens, collected in one streaming
+/// pass: placeholder occurrences and the lexically first placeholder found
+/// inside a literal (docs are `#[doc = "…"]`).
 #[derive(Debug, Default)]
 struct Scan {
-    ident_counts: BTreeMap<String, usize>,
+    occurrences: BTreeMap<String, Occurrence>,
     placeholder_in_literal: Option<String>,
 }
 
@@ -188,7 +202,7 @@ fn scan_tokens(tokens: &TokenStream, entries: &BTreeMap<String, String>) -> Scan
 
 fn scan_tree(
     mut scan: Scan,
-    tree: TokenTree,
+    (tree, role): (TokenTree, Option<&str>),
     entries: &BTreeMap<String, String>,
     text: &mut String,
 ) -> Scan {
@@ -198,17 +212,37 @@ fn scan_tree(
             write!(text, "{literal}").unwrap_or_default();
             record_literal(&mut scan, entries, text);
         }
-        TokenTree::Ident(ident) => record_ident(&mut scan, &ident),
+        TokenTree::Ident(ident) => {
+            text.clear();
+            write!(text, "{ident}").unwrap_or_default();
+            record_ident(&mut scan, entries, text, role);
+        }
         TokenTree::Group(_) | TokenTree::Punct(_) => {}
     }
     scan
 }
 
-fn record_ident(scan: &mut Scan, ident: &Ident) {
-    let name = ident.unraw().to_string();
-    if name.starts_with(PREFIX) {
-        *scan.ident_counts.entry(name).or_insert(0_usize) += 1;
+fn record_ident(
+    scan: &mut Scan,
+    entries: &BTreeMap<String, String>,
+    text: &str,
+    role: Option<&str>,
+) {
+    let name = text.strip_prefix("r#").unwrap_or(text);
+    if !name.starts_with(PREFIX) || (role.is_none() && !entries.contains_key(name)) {
+        return;
     }
+    // A known key anywhere else would make textual replacement ambiguous.
+    let suffix = name.rsplit_once('_').map(|(_, suffix)| suffix);
+    let occurrence = if name == text && role.is_some() && suffix == role {
+        Occurrence::Once
+    } else {
+        Occurrence::Invalid
+    };
+    scan.occurrences
+        .entry(name.to_owned())
+        .and_modify(|seen| *seen = Occurrence::Invalid)
+        .or_insert(occurrence);
 }
 
 fn record_literal(scan: &mut Scan, entries: &BTreeMap<String, String>, text: &str) {
@@ -222,27 +256,68 @@ fn record_literal(scan: &mut Scan, entries: &BTreeMap<String, String>, text: &st
 
 /// Resume the enclosing stream after a group, without recursing or copying siblings.
 struct TokenFrame {
-    tokens: proc_macro2::token_stream::IntoIter,
+    tokens: core::iter::Peekable<proc_macro2::token_stream::IntoIter>,
     parent: Option<Box<Self>>,
 }
 
-fn token_trees(tokens: &TokenStream) -> impl Iterator<Item = TokenTree> {
-    let mut frame = TokenFrame { tokens: tokens.clone().into_iter(), parent: None };
-    core::iter::from_fn(move || next_token_tree(&mut frame))
+// A placeholder must be the sole token of `view! { ... }` or `rsx! { ... }`.
+// A group boundary breaks any partial match in its enclosing stream.
+#[derive(Clone, Copy, Default)]
+enum MacroPrefix {
+    #[default]
+    None,
+    Name(&'static str),
+    Bang(&'static str),
+    Open(&'static str),
 }
 
-fn next_token_tree(frame: &mut TokenFrame) -> Option<TokenTree> {
+type Leaf = (TokenTree, Option<&'static str>);
+
+fn token_trees(tokens: &TokenStream) -> impl Iterator<Item = Leaf> {
+    let mut frame = TokenFrame { tokens: tokens.clone().into_iter().peekable(), parent: None };
+    let mut prefix = MacroPrefix::None;
+    core::iter::from_fn(move || next_token_tree(&mut frame, &mut prefix))
+}
+
+fn next_token_tree(frame: &mut TokenFrame, prefix: &mut MacroPrefix) -> Option<Leaf> {
     loop {
-        match frame.tokens.next() {
+        let previous = *prefix;
+        let next = frame.tokens.next();
+        *prefix = next.as_ref().map(|tree| macro_prefix(previous, tree)).unwrap_or_default();
+        match next {
             Some(TokenTree::Group(group)) => enter_group(frame, &group),
-            Some(tree) => return Some(tree),
+            Some(tree) => return Some((tree, sole_body_role(previous, frame))),
             None => *frame = *frame.parent.take()?,
         }
     }
 }
 
+fn sole_body_role(prefix: MacroPrefix, frame: &mut TokenFrame) -> Option<&'static str> {
+    let MacroPrefix::Open(role) = prefix else { return None };
+    frame.tokens.peek().is_none().then_some(role)
+}
+
+fn macro_prefix(previous: MacroPrefix, tree: &TokenTree) -> MacroPrefix {
+    match (previous, tree) {
+        (_, TokenTree::Ident(name)) if name == "view" => MacroPrefix::Name("view"),
+        (_, TokenTree::Ident(name)) if name == "rsx" => MacroPrefix::Name("rsx"),
+        (MacroPrefix::Name(role), TokenTree::Punct(p)) if p.as_char() == '!' => {
+            MacroPrefix::Bang(role)
+        }
+        (MacroPrefix::Bang(role), TokenTree::Group(group))
+            if group.delimiter() == Delimiter::Brace =>
+        {
+            MacroPrefix::Open(role)
+        }
+        (
+            MacroPrefix::None | MacroPrefix::Name(_) | MacroPrefix::Bang(_) | MacroPrefix::Open(_),
+            _,
+        ) => MacroPrefix::None,
+    }
+}
+
 fn enter_group(frame: &mut TokenFrame, group: &proc_macro2::Group) {
-    let tokens = core::mem::replace(&mut frame.tokens, group.stream().into_iter());
+    let tokens = core::mem::replace(&mut frame.tokens, group.stream().into_iter().peekable());
     frame.parent = Some(Box::new(TokenFrame { tokens, parent: frame.parent.take() }));
 }
 
@@ -325,9 +400,9 @@ mod tests {
     #[test]
     fn deeply_nested_groups_resume_siblings_in_source_order() {
         let deep = (0..8192).fold(quote!(center), |inner, _| quote!({ #inner }));
-        assert_eq!(token_trees(&deep).next().unwrap().to_string(), "center");
+        assert_eq!(token_trees(&deep).next().unwrap().0.to_string(), "center");
         let tokens = quote!(first (second [#deep third] fourth) last);
-        let leaves: TokenStream = token_trees(&tokens).collect();
+        let leaves: TokenStream = token_trees(&tokens).map(|(tree, _)| tree).collect();
         assert_eq!(leaves.to_string(), "first second center third fourth last");
     }
 
@@ -359,11 +434,11 @@ mod tests {
     }
 
     /// `code` spliced, its tokens and `extra` the tokens checked.
-    fn spliced(bodies: &Bodies, extra: &TokenStream, code: &str) -> String {
+    fn spliced(bodies: Bodies, extra: &TokenStream, code: &str) -> String {
         let tokens: TokenStream = code.parse().unwrap_or_default();
         bodies
             .verify(&quote! { #extra #tokens })
-            .map(|()| bodies.apply(code).to_string())
+            .map(|bodies| bodies.apply(code).to_string())
             .unwrap_or_else(|error| error.source().map(ToString::to_string).unwrap_or_default())
     }
 
@@ -388,6 +463,30 @@ mod tests {
         quote! {},
         format!("view! {{ x{} }}", Bodies::placeholder(&name("Sl"), "view")),
         "markup placeholder __sofi_body_Sl_view must occur once in the code, with one body"
+    )]
+    #[case::ordinary_names_and_prefix_text(
+        Bodies::default().with(&name("One"), "view", "body".to_owned()),
+        quote! { #[doc = "__sofi_body_"] fn __sofi_body_Two_view() {} },
+        format!("fn __sofi_body_field() {{ {} }}", view(&name("One"))),
+        "fn __sofi_body_field() { view! {\n    body\n} }"
+    )]
+    #[case::ordinary_identifier_is_not_a_macro_body(
+        Bodies::default().with(&name("One"), "view", "body".to_owned()),
+        quote! {},
+        "fn f() { let __sofi_body_One_view = 1; }".to_owned(),
+        ONCE
+    )]
+    #[case::extra_tokens_in_macro(
+        Bodies::default().with(&name("One"), "view", "body".to_owned()),
+        quote! {},
+        "view! { __sofi_body_One_view other }".to_owned(),
+        ONCE
+    )]
+    #[case::wrong_macro_role(
+        Bodies::default().with(&name("One"), "view", "body".to_owned()),
+        quote! {},
+        "rsx! { __sofi_body_One_view }".to_owned(),
+        ONCE
     )]
     #[case::twice(
         Bodies::default().with(&name("One"), "view", "a".to_owned()),
@@ -489,7 +588,7 @@ mod tests {
         #[case] code: String,
         #[case] expected: &str,
     ) {
-        assert_eq!(spliced(&bodies, &extra, &code), expected);
+        assert_eq!(spliced(bodies, &extra, &code), expected);
     }
 
     #[test]
@@ -521,6 +620,8 @@ fn b() {
     }
 }
 ";
+        let tokens: TokenStream = code.parse().unwrap();
+        let merged = merged.verify(&quote! { #tokens view! { __sofi_body_Unused_view } }).unwrap();
         assert_eq!(merged.apply(&code).to_string(), expected);
         assert_eq!(
             merged.tokens(&Bodies::placeholder(&name("Beta"), "rsx").to_string()).to_string(),
@@ -532,7 +633,7 @@ fn b() {
             .with(&name("One"), "view", "first".to_owned())
             .merge(Bodies::default().with(&name("One"), "view", "second".to_owned()));
         assert_eq!(
-            spliced(&dup, &quote! {}, &view(&name("One"))),
+            spliced(dup, &quote! {}, &view(&name("One"))),
             "two markup bodies for __sofi_body_One_view"
         );
     }
@@ -550,15 +651,12 @@ fn b() {
             String::new(),
         );
         let merged = left.merge(right);
-        assert_eq!(
-            spliced(&merged, &quote! {}, ""),
-            "two markup bodies for __sofi_body_Alpha_view"
-        );
+        assert_eq!(spliced(merged, &quote! {}, ""), "two markup bodies for __sofi_body_Alpha_view");
     }
 
     #[test]
     fn verify_scans_ten_thousand_literals_linearly() {
-        let bodies = Bodies::default().with(&name("One"), "view", "ok".to_owned());
+        let bodies = || Bodies::default().with(&name("One"), "view", "ok".to_owned());
         let placeholder = Bodies::placeholder(&name("One"), "view");
         let literals: TokenStream = (0_usize..10_000)
             .map(|i| format!("item_{i}"))
@@ -570,7 +668,7 @@ fn b() {
                 view! { #placeholder }
             }
         };
-        bodies.verify(&valid).unwrap();
+        bodies().verify(&valid).unwrap();
 
         let invalid = quote! {
             fn f() {
@@ -580,7 +678,7 @@ fn b() {
             }
         };
         assert_eq!(
-            bodies.verify(&invalid).unwrap_err().source().map(ToString::to_string).as_deref(),
+            bodies().verify(&invalid).unwrap_err().source().map(ToString::to_string).as_deref(),
             Some(IN_TEXT)
         );
     }

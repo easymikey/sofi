@@ -303,8 +303,15 @@ impl<B: Backend + Default> Elements<B> {
     /// element ([`Error::NothingSelected`]).
     pub fn generate(&self) -> Result<GeneratedModule, Errors> {
         let source = self.generate_source()?;
-        let rendered = codegen::RenderedSource(source.module_source.code());
-        Ok(source.into_module(rendered))
+        Ok(GeneratedModule {
+            diagnostics: source.diagnostics,
+            inputs: source.inputs,
+            parts: ModuleParts {
+                module_source: codegen::RenderedSource(source.module_source.code()),
+                #[cfg(feature = "tooling")]
+                elements: source.elements,
+            },
+        })
     }
 
     /// Generates the parsed module AST and selection outputs without forcing an unparse.
@@ -503,21 +510,6 @@ pub(crate) struct GeneratedSource {
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) inputs: BTreeSet<crate::Input>,
     pub(crate) package_json: Option<PathBuf>,
-}
-
-impl GeneratedSource {
-    pub(crate) fn into_module(self, module_source: codegen::RenderedSource) -> GeneratedModule {
-        GeneratedModule {
-            diagnostics: self.diagnostics,
-            inputs: self.inputs,
-            parts: ModuleParts::new(
-                module_source,
-                #[cfg(feature = "tooling")]
-                self.elements,
-                self.package_json,
-            ),
-        }
-    }
 }
 
 fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {

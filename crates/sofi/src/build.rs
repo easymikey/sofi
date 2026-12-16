@@ -137,11 +137,17 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
-    let registry = bundle::preloaded(&project.cached, std::mem::take(&mut project.packages))?
-        .locked(project.entry_files.clone());
-    let entries: BTreeSet<_> = selected.iter().map(|entry| entry.module().to_owned()).collect();
-    let js = bundle::bundle_esm(&registry, &entries.into_iter().collect::<Vec<_>>())
-        .map_err(BuildError::Bundle)?;
+    let js = {
+        let registry = bundle::preloaded(
+            std::mem::take(&mut project.cached),
+            std::mem::take(&mut project.packages),
+            std::mem::take(&mut project.entry_files),
+        )?;
+        let mut entries: Vec<_> = selected.iter().map(catalog::Selected::module).collect();
+        entries.sort_unstable();
+        entries.dedup();
+        bundle::bundle_entries(&registry, entries.into_iter()).map_err(BuildError::Bundle)?
+    };
     // A failed publish must not leave the old fingerprint certifying partly replaced files.
     if let Some(old) = &mut previous {
         old.inputs.clear();
@@ -340,6 +346,93 @@ mod warning_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+
+    fn unpack_ui(dir: &Path) -> io::Result<()> {
+        fs::fixtures::write(
+            dir.join("package.json"),
+            r#"{"name":"ui","version":"1.0.0","customElements":"cem.json"}"#,
+        )?;
+        fs::fixtures::write(
+            dir.join("cem.json"),
+            r#"{"modules":[{"path":"button.js","declarations":[
+                    {"name":"Button","customElement":true,"tagName":"x-button"}
+                ]}]}"#,
+        )?;
+        fs::fixtures::write(dir.join("ui.min.js"), "import 'base';")
+    }
+
+    fn unpack_base(dir: &Path) -> io::Result<()> {
+        fs::fixtures::write(dir.join("package.json"), r#"{"name":"base","version":"1.0.0"}"#)
+    }
+
+    #[test]
+    fn selected_explicit_bundle_uses_transitive_pins_and_retries_failed_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        let cache = Cache::new(root.join("cache"));
+        let ui = crate::test_support::integrity(b"ui");
+        let base = crate::test_support::integrity(b"base");
+        cache.package(&ui).store(unpack_ui).unwrap();
+        let package = cache.package(&base);
+        package.store(unpack_base).unwrap();
+        fs::fixtures::write(
+            root.join("sofi.toml"),
+            format!(
+                r#"
+[dependencies]
+ui = {{ version = "^1", bundle = "ui.min.js", loader = "bundle" }}
+[pins]
+ui = {{ version = "1.0.0", integrity = "{ui}" }}
+base = {{ version = "1.0.0", integrity = "{base}" }}
+"#
+            ),
+        )
+        .unwrap();
+        let sync = || sync_used_bundle_to_out_dir(root, &out, Some(&cache));
+        drop(sync().unwrap());
+        fs::fixtures::create_dir(root.join("src")).unwrap();
+        fs::fixtures::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }")
+            .unwrap();
+        let error = sync().unwrap_err();
+        assert!(
+            matches!(&error, BuildError::Bundle(message) if message.contains("index.js")),
+            "{error}"
+        );
+        fs::fixtures::write(package.path().join("index.js"), "globalThis.loaded();").unwrap();
+        drop(sync().unwrap());
+    }
+
+    #[test]
+    fn retrying_original_inputs_repairs_a_partially_published_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        let kit = root.join("kit");
+        fs::fixtures::create_dir(&kit).unwrap();
+        fs::fixtures::write(kit.join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        let config = root.join("sofi.toml");
+        let original = "[dependencies]\nkit={path='kit', assets=['icon.svg']}\n";
+        let source = kit.join("icon.svg");
+        let published = out.join("sofi-assets/kit/icon.svg");
+        let sync = || sync_used_bundle_to_out_dir(root, &out, None);
+        fs::fixtures::write(&config, original).unwrap();
+        fs::fixtures::write(&source, "original").unwrap();
+        let watches = sync().unwrap();
+        assert_eq!(fs::read(&published).unwrap(), b"original");
+
+        // Fail after replacing the asset, leaving every original output present.
+        fs::fixtures::create_dir(out.join("blocked.rs")).unwrap();
+        fs::fixtures::write(&config, format!("{original}[build]\nmodule='blocked.rs'\n")).unwrap();
+        fs::fixtures::write(&source, "replacement").unwrap();
+        assert!(matches!(sync(), Err(BuildError::Io(_))));
+        assert_eq!(fs::read(&published).unwrap(), b"replacement");
+
+        fs::fixtures::write(config, original).unwrap();
+        fs::fixtures::write(source, "original").unwrap();
+        assert_eq!(sync().unwrap(), watches);
+        assert_eq!(fs::read(published).unwrap(), b"original");
+    }
 
     #[cfg(unix)]
     #[test]
