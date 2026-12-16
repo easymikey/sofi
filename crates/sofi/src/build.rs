@@ -262,7 +262,7 @@ fn invalid(message: impl std::fmt::Display) -> io::Error {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 fn cache_inputs(

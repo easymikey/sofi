@@ -432,6 +432,17 @@ mod tests {
         assert_eq!(parse_in(expr, Some(&scope)), expected);
     }
 
+    #[rstest::rstest]
+    #[case::direct("declare const first: typeof first;")]
+    #[case::mutual("declare const first: typeof second; declare const second: typeof first;")]
+    fn cyclic_typeof_is_unknown(#[case] values: &str) {
+        let dts = format!("{values} export type Selection = typeof first;");
+        assert_eq!(
+            parse_dts("a.d.ts", &dts, "Selection").kind,
+            ValueKind::Unknown("Selection".into())
+        );
+    }
+
     fn parse_dts(file: &str, dts: &str, expr: &str) -> ValueType {
         use std::path::Path;
 

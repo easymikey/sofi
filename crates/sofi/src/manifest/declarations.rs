@@ -46,7 +46,7 @@ pub(crate) struct Declarations {
 }
 
 /// The namespace a lookup reads; both share the cumulative package history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Namespace {
     /// Local type declarations and imported bindings used by type bodies.
     Lexical,
@@ -659,7 +659,20 @@ fn lookup_binding<'a>(
     link: &Chain<'_>,
     extra: &[&Path],
 ) -> Option<BindingTarget<'a>> {
-    if Chain::steps(link.parent).take(MAX_CHAIN_DEPTH).count() >= MAX_CHAIN_DEPTH
+    search_binding(declarations, link, extra, &mut BTreeSet::new())
+}
+
+// A shorter path or a different package history can still reach a binding.
+type StarVisits<'a> = BTreeSet<(&'a Path, String, Namespace, usize, BTreeSet<&'a Path>)>;
+
+fn search_binding<'a>(
+    declarations: &'a Declarations,
+    link: &Chain<'_>,
+    extra: &[&Path],
+    visits: &mut StarVisits<'a>,
+) -> Option<BindingTarget<'a>> {
+    let depth = Chain::steps(link.parent).take(MAX_CHAIN_DEPTH).count();
+    if depth >= MAX_CHAIN_DEPTH
         || link.repeats()
         || declarations.dependency_root(link.file).is_some_and(|package| {
             let visited = Chain::steps(link.parent)
@@ -672,19 +685,26 @@ fn lookup_binding<'a>(
     let (file, module) = declarations.modules.get_key_value(link.file)?;
     let lexical = lexical_for(link.namespace);
     let exported = exported_for(link.namespace);
-    let follow = |path, name, namespace| {
+    let packages = || {
+        Chain::steps(Some(link))
+            .filter_map(|step| declarations.dependency_package(step.file))
+            .collect::<BTreeSet<_>>()
+    };
+    if module.stars.len() > 1
+        && !crate::claim(visits, (file, link.name.to_owned(), link.namespace, depth, packages()))
+    {
+        return None;
+    }
+    let mut follow = |path, name, namespace| {
         let next =
             Chain { file: path, name, namespace, parent: Some(link), arguments: link.arguments };
-        lookup_binding(declarations, &next, extra)
+        search_binding(declarations, &next, extra, visits)
     };
     let name = link.name;
     match binding(module, name, link.namespace) {
         Some((name, BindingKind::Local | BindingKind::Enum)) => {
-            let packages: BTreeSet<_> = Chain::steps(Some(link))
-                .filter_map(|step| declarations.dependency_package(step.file))
-                .collect();
             let target = TargetQuery { file, name, namespace: link.namespace };
-            Some(BindingTarget::Local { target, visited: packages.into_iter().collect() })
+            Some(BindingTarget::Local { target, visited: packages().into_iter().collect() })
         }
         Some((_, BindingKind::Import { from: Some(from), name })) => {
             follow(module.resolve(from)?, name, exported)
@@ -695,11 +715,19 @@ fn lookup_binding<'a>(
             follow(file, name, lexical)
         }
         None if link.namespace == lexical && link.parent.is_none() => follow(file, name, exported),
-        None => module
-            .stars
-            .iter()
-            .filter_map(|from| module.resolve(from))
-            .find_map(|target| follow(target, name, exported)),
+        None => {
+            // A cycle in one branch must not hide a sibling's concrete export.
+            let mut candidates = module
+                .stars
+                .iter()
+                .filter_map(|from| follow(module.resolve(from)?, name, exported));
+            match candidates.next()? {
+                BindingTarget::CutOff => candidates
+                    .find(|item| !matches!(item, BindingTarget::CutOff))
+                    .or(Some(BindingTarget::CutOff)),
+                found @ (BindingTarget::Local { .. } | BindingTarget::Opaque(_)) => Some(found),
+            }
+        }
     }
 }
 
@@ -1241,6 +1269,7 @@ mod tests {
                 "export type Mode = 'remote'; export type Pair<T> = Mode | T; export declare const mode: Mode;",
             ),
             ("/lib/extra.d.ts", "export type Local = 'auto';"),
+            ("/lib/cycle.d.ts", "export * from './index.js';"),
             ("/private.d.ts", "export type Secret = string;"),
             (package.path().join("package.json").to_str().unwrap(), r#"{"types":"index.d.ts"}"#),
             (
@@ -1255,6 +1284,16 @@ mod tests {
             (&fixture_scope(&pins, &cache), &fs),
         )
         .0
+    }
+
+    #[cfg(feature = "packages")]
+    #[rstest::rstest]
+    #[case::cycle_first("export * from './cycle.js'; export * from './defs.js';")]
+    #[case::cycle_last("export * from './defs.js'; export * from './cycle.js';")]
+    fn star_export_skips_cycles(#[case] source: &str) {
+        let allocator = Allocator::default();
+        let declarations = load_virtual(&allocator, source);
+        assert!(declarations.lookup(Path::new("/lib/index.d.ts"), "Mode").is_some());
     }
 
     #[cfg(feature = "packages")]
@@ -1327,6 +1366,20 @@ mod tests {
             |path: &str| declarations.dependency_root(Path::new(path)).map(Path::to_path_buf);
         assert_eq!(root("/c/npm/sha512/0a/c/d.d.ts"), Some("/c/npm/sha512/0a".into()));
         assert_eq!(root("/a/b.d.ts"), None);
+    }
+
+    fn star_cycle_file(i: usize) -> (PathBuf, DeclarationFile) {
+        let next = PathBuf::from(format!("f{}.d.ts", (i + 1) % 32));
+        let module =
+            parse("export * from './a'; export * from './b';", |_| Resolution::Found(next.clone()));
+        (PathBuf::from(format!("f{i}.d.ts")), module)
+    }
+
+    #[test]
+    fn converging_star_exports_do_not_retrace_a_cycle_for_every_path() {
+        let modules = (0..32).map(star_cycle_file).collect();
+        let declarations = Declarations::new(PathBuf::new(), modules, None, None);
+        assert!(!declarations.declares_exported(Path::new("f0.d.ts"), "Missing", None));
     }
 
     fn chain_file(i: usize) -> (PathBuf, DeclarationFile) {

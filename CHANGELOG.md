@@ -5,6 +5,10 @@
 
 ### Fixes
 
+- **cli:** Show available source labels and locations in text diagnostics
+- **build:** Keep Maud components with spaced, commented or quoted name fragments during `--used` scans
+- **build:** Avoid exponential backtracking in scan patterns with repeated `**` segments
+- **types:** Stop cyclic `typeof` queries and resolve sibling exports across cyclic `export *` declarations
 - **build:** Recognize escaped tags in Rust strings and keep components when `--used` cannot tokenize a Rust file
 - **types:** Resolve nested TypeScript imports and preserve leading union and intersection separators when substituting type arguments
 - **cli:** Resolve wildcard prereleases consistently, show shortest dependency chains and fetch missing packages during `sync --check` unless offline

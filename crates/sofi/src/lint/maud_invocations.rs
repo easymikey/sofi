@@ -1,6 +1,6 @@
 //! Discover template invocations in Rust token trees. Read markup from its
 //! original source range: string values, hyphens and diagnostic lines matter.
-use super::{Attribute, StartTag, is_doc_comment, is_name};
+use super::{Attribute, StartTag, is_doc_comment};
 use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree, token_stream::IntoIter};
 use std::iter::Peekable;
 
@@ -70,21 +70,20 @@ fn eat(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>, ch: char) -> bool
     tokens.next_if(|t| punct(t, ch)).is_some()
 }
 
-// Whitespace separates names. Keep contiguous hyphens, colons and numeric
-// fragments using the original byte offsets, not TokenStream::to_string().
-fn name<'a>(
-    source: &'a str,
-    tokens: &mut Peekable<impl Iterator<Item = TokenTree>>,
-) -> Option<&'a str> {
-    let mut range = tokens.peek()?.span().byte_range();
-    range.end = range.start;
-    while let Some(token) = tokens.next_if(|token| {
-        let span = token.span().byte_range();
-        span.start == range.end && source.get(span).is_some_and(|s| s.chars().all(is_name))
-    }) {
-        range.end = token.span().byte_range().end;
-    }
-    source.get(range).filter(|s| !s.is_empty())
+// Maud joins fragments around separators even across whitespace and comments.
+fn name(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) -> Option<String> {
+    let fragment = |token: &TokenTree| matches!(token, TokenTree::Ident(_) | TokenTree::Literal(_));
+    let first = tokens.next_if(fragment)?;
+    let tail = std::iter::from_fn(|| {
+        let separator = tokens.next_if(|t| punct(t, '-') || punct(t, ':'))?;
+        Some(std::iter::once(separator).chain(tokens.next_if(fragment)))
+    });
+    Some(
+        std::iter::once(first)
+            .chain(tail.flatten())
+            .map(|token| string_literal(&token).unwrap_or_else(|| token.to_string()))
+            .collect(),
+    )
 }
 
 fn markup_item(
@@ -100,15 +99,18 @@ fn markup_item(
     if let Some(TokenTree::Group(g)) = tokens.next_if(braces) {
         return Some(block(source, g.stream().into_iter(), parent));
     }
-    let Some(name) = name(source, tokens) else {
+    // A standalone literal is text, not the start of an element name.
+    if tokens.next_if(|t| matches!(t, TokenTree::Literal(_))).is_some() {
+        return Some(vec![]);
+    }
+    let Some(name) = name(tokens) else {
         tokens.next()?;
         return Some(vec![]);
     };
-    let attributes = std::iter::from_fn(|| attribute(source, tokens)).collect();
-    let tag =
-        StartTag { name: name.to_owned(), line, parent: parent.map(str::to_owned), attributes };
+    let attributes = std::iter::from_fn(|| attribute(tokens)).collect();
+    let tag = StartTag { name, line, parent: parent.map(str::to_owned), attributes };
     if let Some(TokenTree::Group(g)) = tokens.next_if(braces) {
-        let children = block(source, g.stream().into_iter(), Some(name));
+        let children = block(source, g.stream().into_iter(), Some(&tag.name));
         Some(std::iter::once(tag).chain(children).collect())
     } else if eat(tokens, ';') || tokens.peek().is_none() {
         Some(vec![tag])
@@ -123,16 +125,11 @@ fn statement(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {
     eat(tokens, ';');
 }
 
-fn attribute(
-    source: &str,
-    tokens: &mut Peekable<impl Iterator<Item = TokenTree>>,
-) -> Option<Attribute> {
+fn attribute(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) -> Option<Attribute> {
     while eat(tokens, '.') || eat(tokens, '#') {
-        skip_shorthand(source, tokens);
+        skip_shorthand(tokens);
     }
-    let name = name(source, tokens)
-        .map(str::to_owned)
-        .or_else(|| string_literal(tokens.next_if(|t| matches!(t, TokenTree::Literal(_)))?))?;
+    let name = name(tokens)?;
     let value = if eat(tokens, '=') {
         value(tokens)
     } else {
@@ -143,8 +140,8 @@ fn attribute(
     Some((name, value))
 }
 
-fn skip_shorthand(source: &str, tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {
-    if name(source, tokens).is_none() {
+fn skip_shorthand(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {
+    if name(tokens).is_none() {
         drop(tokens.next_if(|t| !braces(t) && !punct(t, ';')));
     }
     drop(tokens.next_if(brackets));
@@ -156,12 +153,12 @@ fn value(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) -> Option<Strin
         skip_branches(tokens);
         return None;
     }
-    string_literal(token)
+    string_literal(&token)
 }
 
-fn string_literal(token: TokenTree) -> Option<String> {
+fn string_literal(token: &TokenTree) -> Option<String> {
     let TokenTree::Literal(literal) = token else { return None };
-    let syn::Lit::Str(value) = syn::Lit::new(literal) else { return None };
+    let syn::Lit::Str(value) = syn::Lit::new(literal.clone()) else { return None };
     Some(value.value())
 }
 

@@ -334,8 +334,8 @@ struct EvalScope<'r, 'ar, 'a> {
 
 #[derive(Debug)]
 struct EvalChain<'a> {
-    file: Option<&'a Path>,
-    name: &'a str,
+    file: &'a Path,
+    binding: EvalBinding<'a>,
     arg_keys: Vec<String>,
     parent: Option<Rc<EvalChain<'a>>>,
 }
@@ -752,14 +752,20 @@ fn chain_depth(chain: Option<&Rc<EvalChain<'_>>>) -> usize {
     core::iter::successors(chain, |node| node.parent.as_ref()).take(MAX_EVAL_DEPTH).count()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EvalBinding<'a> {
+    Type(&'a str),
+    Value(Span),
+}
+
 fn chain_hits_cycle(
     chain: Option<&Rc<EvalChain<'_>>>,
-    file: Option<&Path>,
-    name: &str,
+    file: &Path,
+    binding: EvalBinding<'_>,
     arg_keys: &[String],
 ) -> bool {
     core::iter::successors(chain, |node| node.parent.as_ref())
-        .filter(|node| node.file == file && node.name == name)
+        .filter(|node| node.file == file && node.binding == binding)
         .enumerate()
         .any(|(depth, node)| depth >= MAX_SELF_RECURSION || node.arg_keys == arg_keys)
 }
@@ -1247,8 +1253,9 @@ fn eval_resolved_target<'ar, 'a>(
         return record_cutoff(state);
     }
     let arg_keys: Vec<_> = args.iter().map(|a| eval_key(&a.val, 0)).collect();
+    let binding = EvalBinding::Type(name);
     if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
-        || chain_hits_cycle(scope.chain, Some(file), name, &arg_keys)
+        || chain_hits_cycle(scope.chain, file, binding, &arg_keys)
     {
         return record_cutoff(state);
     }
@@ -1278,8 +1285,7 @@ fn eval_resolved_target<'ar, 'a>(
         packages,
         ..EvalCtx::default()
     };
-    let chain =
-        Rc::new(EvalChain { file: Some(file), name, arg_keys, parent: scope.chain.cloned() });
+    let chain = Rc::new(EvalChain { file, binding, arg_keys, parent: scope.chain.cloned() });
     let base_scope = EvalScope { ctx: &ctx, env: None, chain: Some(&chain) };
     let BoundEnv::Ok(bound_env) = bind_alias_params(base_scope, params, args, state) else {
         return record_cutoff(state);
@@ -1679,7 +1685,18 @@ fn eval_value_target<'ar, 'a>(
         packages,
         ..EvalCtx::default()
     };
-    let body_scope = EvalScope { ctx: &ctx, env: None, chain: scope.chain };
+    let binding = EvalBinding::Value(match value {
+        ValueBody::Type(body) => body.span(),
+        ValueBody::Expr(expr) => expr.span(),
+    });
+    if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
+        || chain_hits_cycle(scope.chain, file, binding, &[])
+    {
+        return record_cutoff(state);
+    }
+    let chain =
+        Rc::new(EvalChain { file, binding, arg_keys: Vec::new(), parent: scope.chain.cloned() });
+    let body_scope = EvalScope { ctx: &ctx, env: None, chain: Some(&chain) };
     match value {
         ValueBody::Type(body) => eval_ts_type(body_scope, body, state),
         ValueBody::Expr(expr) => eval_const_expr(body_scope, expr, state),

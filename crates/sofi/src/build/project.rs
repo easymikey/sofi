@@ -406,7 +406,7 @@ fn fingerprint(
     for (_, path) in &project.cached {
         hash.update(digest(path.as_os_str().as_encoded_bytes()));
     }
-    format!("{:x}", hash.finalize())
+    data_encoding::HEXLOWER.encode(&hash.finalize())
 }
 
 pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {

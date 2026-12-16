@@ -222,6 +222,12 @@ mod tests {
         r#"html! { sl-panel "style"=[style] { (value) } }"#,
         &["html", "sl", "panel", "style", "value"], &["sl-panel"]
     )]
+    #[case::quoted_fragment(
+        r#"html! { "text" sl - /* gap */ "but\x74on" data-"id"="ok" {} }"#,
+        &["html", "sl", "data"], &["sl-button"]
+    )]
+    #[case::spaced_tag("html! { sl - button {} }", &["html", "sl", "button"], &["sl-button"])]
+    #[case::commented_tag("html! { sl-/* gap */button {} }", &["html", "sl", "button"], &["sl-button"])]
     #[case::maud_comments(
         "/* é */ html! { /// sl-doc {}\n // sl-fake {}\n /* /* 🦀 */ sl-other {} */ sl-real {} }",
         &["html", "sl", "real"], &["sl-real"]

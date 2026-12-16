@@ -26,7 +26,7 @@ pre-release-replacements = [
 ]
 
 [features]
-build = ["packages", "pretty", "tooling", "maud", "askama", "leptos", "dioxus", "dep:sofi-core", "dep:oxc_codegen", "dep:oxc_minifier", "dep:oxc_semantic", "dep:sha2", "dep:mime_guess"]
+build = ["packages", "pretty", "tooling", "maud", "askama", "leptos", "dioxus", "dep:sofi-core", "dep:oxc_codegen", "dep:oxc_minifier", "dep:oxc_semantic", "dep:data-encoding", "dep:sha2", "dep:mime_guess"]
 axum = ["build"]
 default = ["pretty", "packages"]
 maud = []
@@ -40,6 +40,7 @@ tooling = ["dep:strsim", "proc-macro2/span-locations"]
 
 [dependencies]
 css-tokenize.workspace = true
+data-encoding = { workspace = true, optional = true }
 deunicode.workspace = true
 heck.workspace = true
 mime_guess = { workspace = true, optional = true }

@@ -21,7 +21,6 @@ use oxc_parser::Parser;
 use oxc_resolver::{EnforceExtension, ResolveOptions, Resolver};
 use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::{GetSpan as _, SourceType, Span};
-use sha2::{Digest as _, Sha256};
 use sofi_core::{
     exports::{BROWSER, browser_entry, export_target},
     file,
@@ -282,15 +281,9 @@ pub fn bundle_esm(
     let unminified =
         if graph.modules.is_empty() { String::new() } else { assemble_bundle(&graph)? };
     let code = if unminified.is_empty() { String::new() } else { minify_esm(&unminified)? };
-    let hex = short_sha256_hex(code.as_bytes());
-    Ok(BundledJs { hash: hex, code })
-}
-
-fn short_sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().take(6).fold(String::with_capacity(12), |mut out, byte| {
-        let () = write!(out, "{byte:02x}").unwrap_or(());
-        out
-    })
+    let mut hash = super::digest(code.as_bytes());
+    hash.truncate(12);
+    Ok(BundledJs { hash, code })
 }
 
 // Native bundles are always minified browser assets; their mode does not depend on
@@ -1049,6 +1042,7 @@ pub fn canonical_or(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest as _, Sha256};
 
     #[test]
     fn bundles_and_minifies_reachable_esm_and_prunes_unused() {
@@ -1106,7 +1100,8 @@ mod tests {
         assert!(files[&pkg_b].contains(&PathBuf::from("sub/ok.js")));
 
         let bundled = bundle_esm(&registry, &entries).unwrap();
-        assert_eq!(bundled.hash.len(), 12);
+        let full = format!("{:x}", Sha256::digest(&bundled.code));
+        assert_eq!(Some(bundled.hash.as_str()), full.get(..12));
         assert!(bundled.code.contains("UiButton"));
         assert!(!bundled.code.contains("UNUSED_MARKER"));
 

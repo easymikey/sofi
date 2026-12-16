@@ -617,20 +617,20 @@ fn scan_glob_entry(
 }
 
 #[cfg(feature = "tooling")]
-fn match_glob_segments(pat: &[&str], path: &[&str]) -> bool {
-    match (pat.split_first(), path.split_first()) {
-        (None, None) => true,
-        (Some((&"**", rest_pat)), _) => {
-            match_glob_segments(rest_pat, path)
-                || path
-                    .split_first()
-                    .is_some_and(|(_, rest_path)| match_glob_segments(pat, rest_path))
-        }
-        (Some((&p, rest_pat)), Some((&s, rest_path))) => {
-            wildmatch::WildMatch::new(p).matches(s) && match_glob_segments(rest_pat, rest_path)
-        }
-        (Some(_), None) | (None, Some(_)) => false,
+fn match_glob_segments(mut pat: &[&str], mut path: &[&str]) -> bool {
+    use wildmatch::WildMatch;
+
+    let mut retry = None;
+    while let [name, tail @ ..] = path {
+        (pat, path, retry) = match (pat, retry) {
+            // Only the latest ** needs to grow: it can absorb any earlier shift.
+            (["**", rest @ ..], _) => (rest, path, Some((pat, tail))),
+            ([p, rest @ ..], _) if WildMatch::new(p).matches(name) => (rest, tail, retry),
+            (_, Some((star, next))) => (star, next, None),
+            (_, None) => return false,
+        };
     }
+    pat.iter().all(|segment| *segment == "**")
 }
 
 #[cfg(feature = "tooling")]
@@ -850,6 +850,30 @@ mod scan_tests {
     use std::path::Path;
 
     use crate::used::UsedMentions;
+
+    #[rstest::rstest]
+    #[case::zero_segments("src/**/lib.rs", "src/lib.rs", true)]
+    #[case::adjacent_globstars("**/**/lib.rs", "a/b/lib.rs", true)]
+    #[case::trailing_globstars("*.rs/**/**", "lib.rs", true)]
+    #[case::retry_partial_match("**/a/b.rs", "a/a/b.rs", true)]
+    #[case::multiple_globstars("**/a/**/b.rs", "x/a/y/z/b.rs", true)]
+    #[case::single_segment("*/lib.rs", "a/b/lib.rs", false)]
+    #[case::embedded_stars("a**/lib.rs", "a/b/lib.rs", false)]
+    #[case::single_unicode_character("**/x?.rs", "a/x界.rs", true)]
+    #[case::not_two_characters("**/x?.rs", "a/x12.rs", false)]
+    #[case::long_near_miss(
+        &format!("{}missing.rs", "**/a/".repeat(32)),
+        &format!("{}lib.rs", "a/".repeat(64)),
+        false
+    )]
+    fn scan_glob(#[case] pattern: &str, #[case] file: &str, #[case] matched: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+        let files = super::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()]);
+        assert_eq!(!files.is_empty(), matched);
+    }
 
     #[test]
     fn scan_project_paths_reads_custom_directories_and_globs_and_keeps_default_when_empty() {

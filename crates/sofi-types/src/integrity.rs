@@ -209,10 +209,7 @@ impl Integrity {
     /// ```
     #[must_use]
     pub fn cache_path(&self) -> PathBuf {
-        let hex = (self.digest.iter())
-            .flat_map(|byte| [byte >> 4, byte & 15])
-            .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
-            .collect::<String>();
+        let hex = data_encoding::HEXLOWER.encode(&self.digest);
         PathBuf::from(self.algorithm.to_string()).join(hex)
     }
 }
@@ -286,14 +283,19 @@ mod tests {
         assert!(error.ends_with(&format!("has a {digest_length}")), "{error}");
     }
 
-    #[test]
-    fn a_cache_path_is_the_algorithm_and_the_hex_of_the_digest() {
-        let sri = "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==";
-        assert_eq!(
-            sri.parse::<Integrity>().unwrap().cache_path(),
-            std::path::Path::new(
-                "sha512/ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
-            )
-        );
+    #[rstest]
+    #[case::sha256_leading_zeros(
+        "sha256-AAoJ/wAKCf8ACgn/AAoJ/wAKCf8ACgn/AAoJ/wAKCf8=",
+        "sha256/000a09ff000a09ff000a09ff000a09ff000a09ff000a09ff000a09ff000a09ff"
+    )]
+    #[case::sha512(
+        "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==",
+        "sha512/ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+    )]
+    fn a_cache_path_is_the_algorithm_and_the_hex_of_the_digest(
+        #[case] sri: &str,
+        #[case] path: &str,
+    ) {
+        assert_eq!(sri.parse::<Integrity>().unwrap().cache_path(), std::path::Path::new(path));
     }
 }

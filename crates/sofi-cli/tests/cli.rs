@@ -1533,6 +1533,29 @@ mod tests {
         );
     }
 
+    #[rstest::rstest]
+    #[case::standalone("sofi.toml", "[dependencies]")]
+    #[case::metadata("Cargo.toml", "[package.metadata.sofi.dependencies]")]
+    fn config_errors_show_only_the_offending_line(#[case] file: &str, #[case] table: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let text = format!("{table}\n# private\nkit = {{ bogus = true }}\n");
+        std::fs::write(tmp.path().join(file), text).unwrap();
+        let output = bin()
+            .args(["gen", "--config", file])
+            .env("NO_COLOR", "")
+            .current_dir(tmp.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let error = stderr(&output);
+        assert!(error.contains(file), "{error}");
+        assert!(error.contains("kit = { bogus = true }"), "{error}");
+        assert!(error.contains("unknown field `bogus`"), "{error}");
+        assert!(!error.contains("private"));
+        assert!(!error.contains('\x1b'));
+    }
+
     /// Reads one compact error record from stderr and checks the output streams.
     fn json_error(output: &Output) -> serde_json::Value {
         let line = stderr(output);
