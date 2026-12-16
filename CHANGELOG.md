@@ -11,6 +11,8 @@
 
 ### Fixes
 
+- **cache:** Treat symlinks at the algorithm directory, digest directory or `package.json` as cache misses across type resolution, import maps, builds and CLI commands
+- **build:** Limit individual text inputs to 64 MiB and skip binary assets when scanning templates. Oversized scan inputs disable CLI `--used` pruning and fail Cargo builds with the file path
 - **build:** Validate JSON modules before bundling and preserve `__proto__` as a data property
 - **codegen:** Ignore invalid CSS custom property names and drop style values ending in a backslash
 - **codegen:** Escape slot names when rendering slotted elements

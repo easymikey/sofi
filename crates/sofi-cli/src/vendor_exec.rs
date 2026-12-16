@@ -95,7 +95,7 @@ fn collect_entry_specifiers(
 }
 
 fn jobs_from_config(request: &VendorRequest) -> Result<Vec<GenerationJob>, Vec<String>> {
-    let Ok(text) = std::fs::read_to_string(&request.config) else {
+    let Ok(text) = shell::read_text(&request.config) else {
         return Ok(Vec::new());
     };
     let (dir, entries) = sofi_core::config::read_file(&request.config, &text)
@@ -139,7 +139,7 @@ fn config_dep_job(
 }
 
 fn read_custom_elements(pkg_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(pkg_dir.join("package.json")).ok()?;
+    let text = shell::read_text(pkg_dir.join("package.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     json.get("customElements").and_then(serde_json::Value::as_str).map(str::to_owned)
 }
@@ -165,7 +165,7 @@ fn package_entry_specifiers(
     if generated_roots.contains(&bundle::canonical_or(pkg_dir)) {
         return Ok(Vec::new());
     }
-    let Ok(text) = std::fs::read_to_string(pkg_dir.join("package.json")) else {
+    let Ok(text) = shell::read_text(pkg_dir.join("package.json")) else {
         return Ok(Vec::new());
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -225,7 +225,7 @@ fn collect_package_targets(request: &VendorRequest) -> Result<Vec<PackageTarget>
 
 fn library_target(root: &Path) -> Result<Option<PackageTarget>, String> {
     let pkg_json_path = root.join("package.json");
-    let Ok(text) = std::fs::read_to_string(&pkg_json_path) else {
+    let Ok(text) = shell::read_text(&pkg_json_path) else {
         return Ok(None);
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -375,7 +375,7 @@ fn select_target_files(
     }
     let all_files = shell::list_package_files(&target.root, Some(&request.dir), None)
         .map_err(|err| vec![err.to_string()])?;
-    let Ok(text) = std::fs::read_to_string(target.root.join("package.json")) else {
+    let Ok(text) = shell::read_text(target.root.join("package.json")) else {
         return Ok(Vec::new());
     };
     let browser: PackageJson = serde_json::from_str(&text).unwrap_or_default();

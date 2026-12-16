@@ -52,15 +52,17 @@ impl UsedMentions {
 
     /// Scans project files under `root` using custom `scan` relative paths/globs
     /// when non-empty, or the default layout (`src/**/*.rs`, `templates/**/*`,
-    /// `*.html`) when empty.
+    /// `*.html`) when empty. A file larger than 64 MiB disables pruning.
     #[must_use]
     pub fn scan_project_paths(
         root: &Path,
         skip_vendor_dir: Option<&Path>,
         scan: &[String],
     ) -> Self {
-        let files = crate::files::read::project_sources_with_scan(root, skip_vendor_dir, scan);
-        Self::scan(&files)
+        match crate::files::read::project_sources_with_scan(root, skip_vendor_dir, scan) {
+            Ok(files) => Self::scan(&files),
+            Err(_) => Self { incomplete: true, ..Self::default() },
+        }
     }
 
     /// Scans `files`, skipping any generated file whose first line begins with

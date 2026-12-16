@@ -347,7 +347,7 @@ fn css_data<'a>(
 pub(crate) fn read_module_name(manifest: &Path) -> String {
     module_name(
         manifest,
-        std::fs::read_to_string(manifest.with_file_name("package.json")).ok().as_deref(),
+        crate::shell::read_text(manifest.with_file_name("package.json")).ok().as_deref(),
     )
 }
 

@@ -352,7 +352,7 @@ fn create_temporary(target: &Path) -> std::io::Result<(File, PathBuf)> {
 
 /// The entry at `path`, or `None` when it does not exist.
 fn read_disk_entry(path: &Path) -> Result<Option<DiskEntry>, Error> {
-    match std::fs::read(path) {
+    match super::read::text_bytes(path) {
         Ok(bytes) => {
             Ok(Some(String::from_utf8(bytes).map(DiskEntry::Utf8).unwrap_or(DiskEntry::NonUtf8)))
         }

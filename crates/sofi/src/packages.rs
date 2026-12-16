@@ -10,6 +10,8 @@ use std::{
 };
 
 #[cfg(feature = "packages")]
+use oxc_resolver::{FileMetadata, FileSystem, FileSystemOs};
+#[cfg(feature = "packages")]
 use serde::{Deserialize, de::IgnoredAny};
 #[cfg(all(test, feature = "packages"))]
 use sofi_types::package_name::PackageName;
@@ -149,8 +151,8 @@ impl PackageDir {
         &self.0
     }
 
-    /// Whether the package is there: a directory that exists was placed
-    /// whole, after the tarball matched the digest that names it.
+    /// Whether the algorithm and digest are real directories and `package.json`
+    /// is a regular file. A symlink at any of these levels is a cache miss.
     ///
     /// # Examples
     ///
@@ -163,7 +165,26 @@ impl PackageDir {
     /// ```
     #[must_use]
     pub fn exists(&self) -> bool {
-        self.0.is_dir()
+        self.check(&FileSystemOs).is_ok()
+    }
+
+    // Preserve NotFound for Cargo watches, but never watch through a link.
+    fn check(&self, fs: &impl FileSystem) -> io::Result<()> {
+        let parent = self.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
+        Self::require(fs, parent, FileMetadata::is_dir)?;
+        Self::require(fs, self.path(), FileMetadata::is_dir)?;
+        Self::require(fs, &self.path().join("package.json"), FileMetadata::is_file)
+    }
+
+    fn require(
+        fs: &impl FileSystem,
+        path: &Path,
+        kind: fn(FileMetadata) -> bool,
+    ) -> io::Result<()> {
+        let metadata = fs.symlink_metadata(path)?;
+        (!metadata.is_symlink() && kind(metadata))
+            .then_some(())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "unsafe cache entry"))
     }
 
     /// Puts the files `unpack` writes into the directory it is given in place of
@@ -196,6 +217,7 @@ impl PackageDir {
     fn place(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let parent = self.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
         std::fs::create_dir_all(parent)?;
+        Self::require(&FileSystemOs, parent, FileMetadata::is_dir)?;
         let staging = tempfile::tempdir_in(parent)?;
         unpack(staging.path())?;
         std::fs::rename(staging.path(), self.path())?;
@@ -216,7 +238,7 @@ struct PinsOnly {
 /// The bytes of the file `path`; none when there is no such file.
 #[cfg(feature = "packages")]
 fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
-    match std::fs::read(path) {
+    match crate::files::read::text_bytes(path) {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
         Ok(bytes) => Ok(Some(bytes)),
@@ -371,6 +393,29 @@ mod tests {
     fn writes_then_fails(dir: &Path) -> io::Result<()> {
         std::fs::write(dir.join("package.json"), "{}")?;
         Err(io::ErrorKind::Other.into())
+    }
+
+    #[test]
+    fn cache_links_require_a_regular_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let package = Cache::new(tmp.path()).package(&integrity(b"tiny"));
+        std::fs::create_dir_all(package.path()).unwrap();
+        assert!(!package.exists());
+        std::fs::create_dir(package.path().join("package.json")).unwrap();
+        assert!(!package.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_links_cannot_redirect_a_fresh_download() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let package = cache.package(&integrity(b"tiny"));
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir(cache.npm()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), package.path().parent().unwrap()).unwrap();
+        assert!(package.store(|dir| std::fs::write(dir.join("package.json"), "{}")).is_err());
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     #[test]

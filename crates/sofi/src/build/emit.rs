@@ -9,6 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn asset_bytes(name: &str, path: &Path, styles: &BTreeSet<&str>) -> io::Result<Vec<u8>> {
+    if styles.contains(name) { super::text_bytes(path) } else { fs::read(path) }
+}
+
 pub(super) fn write(
     out: &Path,
     project: &Project,
@@ -20,15 +24,15 @@ pub(super) fn write(
     let bundle = asset_dir.join(&filename);
     write_changed(&safe_destination(out, &bundle)?, js.code.as_bytes())?;
     let mut styles = Vec::new();
-    let style_names: BTreeSet<_> = project.styles.iter().collect();
+    let style_names: BTreeSet<_> = project.styles.iter().map(String::as_str).collect();
     let mut assets = Vec::new();
     for (name, source) in &project.assets {
-        let bytes = fs::read(source)?;
+        let bytes = asset_bytes(name, source, &style_names)?;
         write_changed(&safe_destination(out, &asset_dir.join(name))?, &bytes)?;
         assets.push((name.as_str(), format!("\"{}\"", super::digest(&bytes))));
         styles.extend(
             style_names
-                .contains(name)
+                .contains(name.as_str())
                 .then(|| String::from_utf8(bytes))
                 .transpose()
                 .map_err(super::invalid)?,

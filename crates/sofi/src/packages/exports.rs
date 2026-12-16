@@ -5,11 +5,10 @@ use std::{
     ffi::OsStr,
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, mpsc},
 };
 
 use oxc_allocator::Allocator;
-#[cfg(test)]
 use oxc_resolver::FileMetadata;
 use oxc_resolver::{
     FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions, ResolverGeneric,
@@ -23,7 +22,6 @@ use sofi_types::{
 
 #[cfg(feature = "packages")]
 use super::Cache;
-#[cfg(feature = "packages")]
 use crate::Error;
 use crate::{
     Diagnostic,
@@ -41,16 +39,63 @@ pub(crate) trait PackageFs: FileSystem + Clone + 'static {
         self.canonicalize(path).ok().filter(|real| is_typescript(real) && within(&boundary.0, real))
     }
 
-    fn package_json(&self, root: &Path) -> Option<serde_json::Value>;
+    fn package_json(&self, root: &Path) -> Option<serde_json::Value> {
+        serde_json::from_slice(&self.read(&root.join("package.json")).ok()?).ok()
+    }
 }
 
-impl PackageFs for FileSystemOs {
+// Oxc and optional declaration probes can treat a read error as a missing file.
+// Keep the first size violation across resolver clones for the caller to report.
+#[derive(Clone)]
+pub(crate) struct ResolverFs(mpsc::SyncSender<PathBuf>);
+
+impl ResolverFs {
+    pub(crate) fn reporting() -> (Self, mpsc::Receiver<PathBuf>) {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        (Self(sender), receiver)
+    }
+}
+
+fn report_oversize(sender: &mpsc::SyncSender<PathBuf>, path: &Path, err: &io::Error) {
+    if err.kind() == io::ErrorKind::FileTooLarge {
+        // Only the first error matters; never block waiting for the resolver to return.
+        drop(sender.try_send(path.to_owned()));
+    }
+}
+
+impl PackageFs for ResolverFs {
     fn is_file(&self, path: &Path) -> bool {
         path.is_file()
     }
+}
 
-    fn package_json(&self, root: &Path) -> Option<serde_json::Value> {
-        crate::files::read::read_json(&root.join("package.json"))
+impl FileSystem for ResolverFs {
+    fn new() -> Self {
+        Self::reporting().0
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        crate::files::read::text_bytes(path).inspect_err(|err| report_oversize(&self.0, path, err))
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        FileSystemOs::validate_string(self.read(path)?)
+    }
+
+    fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        FileSystemOs::metadata(path)
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        FileSystemOs::symlink_metadata(path)
+    }
+
+    fn read_link(&self, path: &Path) -> Result<PathBuf, ResolveError> {
+        FileSystemOs::read_link(path)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        FileSystemOs::canonicalize(path)
     }
 }
 
@@ -74,10 +119,6 @@ impl VirtualPackageFs {
 impl PackageFs for VirtualPackageFs {
     fn is_file(&self, path: &Path) -> bool {
         self.0.contains_key(&sofi_types::paths::normal(path))
-    }
-
-    fn package_json(&self, root: &Path) -> Option<serde_json::Value> {
-        serde_json::from_str(&self.read_to_string(&root.join("package.json")).ok()?).ok()
     }
 }
 
@@ -161,8 +202,13 @@ pub(crate) fn declarations<'a>(
     roots: PackageRoots<'_>,
     entries: impl IntoIterator<Item = PathBuf>,
     scope: &DeclarationSources<'_>,
-) -> (LoadedDeclarations<'a>, Vec<Diagnostic>) {
-    declarations_with_fs(allocator, roots, entries, (scope, &FileSystemOs))
+) -> Result<(LoadedDeclarations<'a>, Vec<Diagnostic>), Error> {
+    let (fs, oversized) = ResolverFs::reporting();
+    let loaded = declarations_with_fs(allocator, roots, entries, (scope, &fs));
+    if let Ok(path) = oversized.try_recv() {
+        return Err(Error::Read { path, source: crate::files::read::too_large() });
+    }
+    Ok(loaded)
 }
 
 /// Like [`declarations`], backed by a caller-supplied [`PackageFs`].
@@ -599,32 +645,23 @@ impl DeclarationSources<'_> {
     fn pinned_package_dir<F: PackageFs>(
         &self,
         name: &str,
-        fs: &F,
+        #[cfg(feature = "packages")] fs: &F,
+        #[cfg(not(feature = "packages"))] _: &F,
     ) -> Option<Result<PathBuf, UncachedPackage>> {
         let pin = self.pins?.get(name)?;
         #[cfg(feature = "packages")]
-        let dir = self.cache.map(|cache| cache.package(&pin.integrity).path().to_path_buf());
+        let dir = match self.cache.map(|cache| cache.package(&pin.integrity)) {
+            Some(package) => match package.check(fs) {
+                Ok(()) => return Some(Ok(package.0)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Some(package.0),
+                Err(_) => None,
+            },
+            None => None,
+        };
         #[cfg(not(feature = "packages"))]
-        let dir: Option<PathBuf> = None;
-        let dir = dir.filter(|path| safe_package_dir(fs, path));
-        match dir {
-            Some(path) if fs.is_file(&path.join("package.json")) => Some(Ok(path)),
-            other => Some(Err(UncachedPackage {
-                name: name.to_owned(),
-                version: pin.version.to_string(),
-                dir: other,
-            })),
-        }
+        let dir = None;
+        Some(Err(UncachedPackage { name: name.to_owned(), version: pin.version.to_string(), dir }))
     }
-}
-
-// Do not read or watch a different digest through a link below npm/.
-fn safe_package_dir(fs: &impl PackageFs, path: &Path) -> bool {
-    let safe = |part: &Path| match fs.symlink_metadata(part) {
-        Ok(metadata) => !metadata.is_symlink(),
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
-    };
-    path.parent().is_some_and(safe) && safe(path) && safe(&path.join("package.json"))
 }
 
 /// Appends `suffix` to `path` without UTF-8 conversion.
@@ -813,10 +850,10 @@ mod tests {
             version: "3.3.1".to_owned(),
             dir: Some(dir.path().to_path_buf()),
         };
-        assert_eq!(scope.pinned_package_dir("lit", &FileSystemOs), Some(Err(uncached)));
+        assert_eq!(scope.pinned_package_dir("lit", &ResolverFs::new()), Some(Err(uncached)));
         dir.store(package_json).unwrap();
         assert_eq!(
-            scope.pinned_package_dir("lit", &FileSystemOs),
+            scope.pinned_package_dir("lit", &ResolverFs::new()),
             Some(Ok(dir.path().to_path_buf()))
         );
     }

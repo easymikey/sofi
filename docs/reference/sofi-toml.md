@@ -66,7 +66,11 @@ Configure default vendoring, `--used` source scanning, and ESM bundling for `sof
 | `url-prefix` | string | `"/vendor"` | URL prefix for serving vendored files and bundles |
 | `used` | boolean | `false` | Tree-shake generated Rust bindings and vendored JS to components used in project sources |
 | `bundle` | boolean | `false` | Bundle and minify reachable ESM modules into `<dir>/bundle.<hash>.js` |
-| `scan` | list of strings | `[]` (default layout) | Relative directories, files, or glob patterns (`*`, `**`, `?`) scanned for `--used` components (e.g. `["src", "crates/*/src", "templates"]`); when empty, scans `src/**/*.rs`, `templates/**/*`, and `**/*.html` |
+| `scan` | list of strings | `[]` (default layout) | Relative directories, files, or glob patterns (`*`, `**`, `?`) scanned for `--used` components (e.g. `["src", "crates/*/src", "templates"]`); when empty, scans Rust under `src/` and templates under `templates/`. The CLI also scans `**/*.html` |
+
+Sofi recognizes `.rs` as Rust and `.html`, `.htm`, `.askama`, `.jinja`, `.jinja2`, `.j2` and `.tera` as markup in scan paths. Under `templates/` it also scans `.txt`, `.md`, `.xml`, `.tmpl`, `.tpl`, `.hbs`, `.handlebars`, `.mustache`, `.liquid` and `.twig` as markup. Other extensions and extensionless files are skipped, even when matched by a glob.
+
+Each scanned source can be at most 64 MiB. If a source exceeds this limit, CLI `--used` keeps all otherwise selected components rather than pruning based on an incomplete scan. Cargo builds instead report an error naming the file.
 
 ## Notes
 

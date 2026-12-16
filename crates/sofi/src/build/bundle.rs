@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     PackageId, PackageName,
-    packages::exports::{is_relative_or_internal, split_bare},
+    packages::exports::{ResolverFs, is_relative_or_internal, split_bare},
 };
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
@@ -22,13 +22,10 @@ use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_ecmascript::BoundNames as _;
 use oxc_minifier::{Minifier, MinifierOptions};
 use oxc_parser::Parser;
-use oxc_resolver::{EnforceExtension, ResolveOptions, Resolver};
+use oxc_resolver::{EnforceExtension, ResolveOptions, ResolverGeneric};
 use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::{GetSpan as _, SourceType, Span};
-use sofi_core::{
-    exports::{BROWSER, browser_entry, export_target},
-    file,
-};
+use sofi_core::exports::{BROWSER, browser_entry, export_target};
 
 /// A resolved ESM package directory (canonicalized when available on disk).
 #[derive(Debug, Clone)]
@@ -65,7 +62,7 @@ impl PackageRegistry {
     /// Builds a package registry from cached packages and local path library roots.
     ///
     /// # Errors
-    /// Returns an error for an invalid local package name.
+    /// Returns an error for an invalid local package name or a package manifest over 64 MiB.
     pub fn new(cached: &[(PackageId, PathBuf)], libraries: &[PathBuf]) -> Result<Self, String> {
         build_registry(cached, libraries)
     }
@@ -118,21 +115,16 @@ fn build_registry(
     cached: &[(PackageId, PathBuf)],
     libraries: &[PathBuf],
 ) -> Result<PackageRegistry, String> {
-    let cached_entries = cached
-        .iter()
-        .filter_map(|(id, root)| read_package_dir(root).map(|dir| (id.name.clone(), dir)));
-    let lib_entries = libraries
-        .iter()
-        .filter_map(|root| read_library_entry(root).transpose())
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(PackageRegistry {
-        by_name: cached_entries.chain(lib_entries).collect(),
-        locked_entries: None,
-    })
+    let cached_entries = cached.iter().filter_map(|(id, root)| {
+        read_package_dir(root).map(|dir| dir.map(|dir| (id.name.clone(), dir))).transpose()
+    });
+    let lib_entries = libraries.iter().filter_map(|root| read_library_entry(root).transpose());
+    let by_name = cached_entries.chain(lib_entries).collect::<Result<_, String>>()?;
+    Ok(PackageRegistry { by_name, locked_entries: None })
 }
 
 fn read_library_entry(root: &Path) -> Result<Option<(PackageName, PackageDir)>, String> {
-    let Some(entry) = read_package_dir(root) else {
+    let Some(entry) = read_package_dir(root)? else {
         return Ok(None);
     };
     let Some(raw_name) = entry.name.as_deref() else {
@@ -239,7 +231,10 @@ fn package_relative_in(
     })
 }
 
+type Resolver = ResolverGeneric<ResolverFs>;
+
 struct BrowserResolver {
+    oversized: std::sync::mpsc::Receiver<PathBuf>,
     local: Resolver,
     aliases: Option<Resolver>,
 }
@@ -272,18 +267,22 @@ fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
 }
 
 fn browser_resolver() -> BrowserResolver {
-    let local = Resolver::new(ResolveOptions {
-        condition_names: vec!["browser".to_owned(), "import".to_owned(), "default".to_owned()],
-        extensions: vec![".js".to_owned(), ".mjs".to_owned(), ".json".to_owned()],
-        main_fields: vec!["browser".to_owned(), "module".to_owned(), "main".to_owned()],
-        exports_fields: vec![vec!["exports".to_owned()]],
-        imports_fields: vec![vec!["imports".to_owned()]],
-        modules: Vec::new(),
-        node_path: false,
-        enforce_extension: EnforceExtension::Disabled,
-        ..ResolveOptions::default()
-    });
-    BrowserResolver { local, aliases: None }
+    let (fs, oversized) = ResolverFs::reporting();
+    let local = Resolver::new_with_file_system(
+        fs,
+        ResolveOptions {
+            condition_names: vec!["browser".to_owned(), "import".to_owned(), "default".to_owned()],
+            extensions: vec![".js".to_owned(), ".mjs".to_owned(), ".json".to_owned()],
+            main_fields: vec!["browser".to_owned(), "module".to_owned(), "main".to_owned()],
+            exports_fields: vec![vec!["exports".to_owned()]],
+            imports_fields: vec![vec!["imports".to_owned()]],
+            modules: Vec::new(),
+            node_path: false,
+            enforce_extension: EnforceExtension::Disabled,
+            ..ResolveOptions::default()
+        },
+    );
+    BrowserResolver { oversized, local, aliases: None }
 }
 
 /// Traces all files reachable from `entry_specifiers` across `registry`, returning
@@ -429,8 +428,11 @@ fn trace_graph<'a>(
         Tracer { arena, registry, resolver: &resolver, ids: BTreeMap::new(), modules: Vec::new() };
     let entries = entry_specifiers
         .iter()
-        .try_fold(Vec::new(), |entries, spec| push_entry(&mut tracer, entries, spec))?;
-    Ok(ModuleGraph { modules: tracer.modules, entries })
+        .try_fold(Vec::new(), |entries, spec| push_entry(&mut tracer, entries, spec));
+    if let Ok(path) = resolver.oversized.try_recv() {
+        return Err(super::at_path(&path, &crate::files::read::too_large()).to_string());
+    }
+    Ok(ModuleGraph { modules: tracer.modules, entries: entries? })
 }
 
 fn push_entry(
@@ -480,10 +482,8 @@ fn visit_module_path(tracer: &mut Tracer<'_, '_>, path: &Path) -> Result<usize, 
     }
     let id = tracer.modules.len();
     let _: Option<usize> = tracer.ids.insert(canonical.clone(), id);
-    let source = std::fs::read_to_string(&canonical).map_err(|err| {
-        let cause = file::Cause::from(&err);
-        format!("cannot read JS module {}: {cause}", canonical.display())
-    })?;
+    let source = crate::files::read::text(&canonical)
+        .map_err(|err| format!("cannot read JS module {}: {err}", canonical.display()))?;
     let text = tracer.arena.alloc_str(&source);
     drop(source);
     tracer.modules.push(ParsedModule {
@@ -1033,14 +1033,16 @@ fn js_string_literal(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned())
 }
 
-fn read_package_dir(root: &Path) -> Option<PackageDir> {
-    load_package_dir(root).ok()
+fn read_package_dir(root: &Path) -> Result<Option<PackageDir>, String> {
+    match load_package_dir(root) {
+        Err(err) if err.kind() == std::io::ErrorKind::FileTooLarge => Err(err.to_string()),
+        result => Ok(result.ok()),
+    }
 }
 
 fn load_package_dir(root: &Path) -> std::io::Result<PackageDir> {
     let path = root.join("package.json");
-    let read = std::fs::read(&path)
-        .map_err(|err| std::io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
+    let read = super::text_bytes(&path)?;
     let mut json: serde_json::Value = serde_json::from_slice(&read)
         .map_err(|err| super::invalid(format!("{}: {err}", path.display())))?;
     Ok(PackageDir {
@@ -1343,6 +1345,26 @@ mod tests {
         let parsed = Parser::new(&allocator, &js, SourceType::mjs()).parse();
         assert_eq!(parsed.module_record.dynamic_imports.len(), 1);
         assert!(js.contains(retained), "{js}");
+    }
+
+    #[rstest::rstest]
+    #[case::entry("index.js")]
+    #[case::manifest("package.json")]
+    #[case::resolver_probe("sub/package.json")]
+    fn oversized_text_in_bundle_reports_path(#[case] input: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical_or(tmp.path());
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        std::fs::write(root.join("index.js"), "import './sub';").unwrap();
+        std::fs::write(root.join("sub/index.js"), "").unwrap();
+        let oversized = root.join(input);
+        std::fs::File::create(&oversized).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
+        let err = PackageRegistry::new(&[], &[root])
+            .and_then(|registry| bundle_esm(&registry, &["ui/index.js".into()]))
+            .unwrap_err();
+        assert!(err.contains(&oversized.display().to_string()), "{err}");
+        assert!(err.contains("64 MiB"), "{err}");
     }
 
     fn bundle_json_module(pkg: &Path, source: &str) -> Result<BundledJs, String> {

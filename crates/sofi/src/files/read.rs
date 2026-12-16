@@ -3,6 +3,7 @@
 #![expect(clippy::disallowed_methods, reason = "the files module reads the disk and env")]
 use std::{
     collections::BTreeSet,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -25,6 +26,48 @@ use crate::{
     packages::exports::{self, DeclarationSources, Library, Packages, dir_or_here},
     plan::import_map::Imports,
 };
+
+const MAX_TEXT_FILE_BYTES: u32 = 64 * 1024 * 1024;
+
+pub(crate) fn too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::FileTooLarge, "text file exceeds 64 MiB")
+}
+
+// Metadata is only an early rejection: streams and growing files must obey the same limit.
+pub(crate) fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    file_bytes(std::fs::File::open(path)?)
+}
+
+pub(crate) fn file_bytes(file: std::fs::File) -> io::Result<Vec<u8>> {
+    if file.metadata().is_ok_and(|meta| meta.len() > u64::from(MAX_TEXT_FILE_BYTES)) {
+        return Err(too_large());
+    }
+    bounded_bytes(file, MAX_TEXT_FILE_BYTES)
+}
+
+fn bounded_bytes(reader: impl Read, limit: u32) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut limited = reader.take(u64::from(limit) + 1);
+    limited.read_to_end(&mut bytes)?;
+    if limited.limit() == 0 {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn text(path: &Path) -> io::Result<String> {
+    oxc_resolver::FileSystemOs::validate_string(text_bytes(path)?)
+}
+
+// Best-effort probes still tolerate unreadable files, but size violations are fatal.
+fn optional_text(path: &Path) -> Result<Option<String>, Error> {
+    match text(path) {
+        Err(source) if source.kind() == io::ErrorKind::FileTooLarge => {
+            Err(Error::Read { path: path.to_owned(), source })
+        }
+        result => Ok(result.ok()),
+    }
+}
 
 /// What [`Elements::generate`](crate::Elements::generate) reads.
 pub(crate) struct Inputs<'a> {
@@ -71,8 +114,8 @@ pub(crate) fn read<'a>(
 ) -> Result<Inputs<'a>, Error> {
     #[cfg(feature = "packages")]
     let cache = packages.cache.cloned().or_else(Cache::user);
-    let text = std::fs::read_to_string(manifest)
-        .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
+    let manifest_text =
+        text(manifest).map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
     let manifest_dir = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
     // A leading `..` of a relative path is not a place on its own, so the paths
     // that reach it are absolute.
@@ -82,7 +125,7 @@ pub(crate) fn read<'a>(
     };
     let absolute_manifest_dir = absolute(&manifest_dir)?;
     // One package.json and one set of pins serve both the import map and the types.
-    let library_package_json = owning_package_json(manifest);
+    let library_package_json = owning_package_json(manifest)?;
     let source_label = portable_source(
         manifest,
         #[cfg(feature = "packages")]
@@ -125,17 +168,18 @@ pub(crate) fn read<'a>(
         #[cfg(feature = "packages")]
         cache: cache.as_ref(),
     };
-    let manifest_inputs = serde_json::from_str(&text)
-        .map(|cem: Manifest| {
+    let manifest_inputs = match serde_json::from_str::<Manifest>(&manifest_text) {
+        Ok(cem) => {
             let (declarations, cache_diagnostics) = exports::declarations(
                 allocator,
                 exports::PackageRoots { types: &types_dir, manifest: &absolute_manifest_dir },
                 declarations::entries(&types_dir, &cem),
                 &scope,
-            );
-            ManifestInputs { manifest: cem, declarations, cache_diagnostics }
-        })
-        .map_err(|source| Error::Json { path: manifest.to_path_buf(), source });
+            )?;
+            Ok(ManifestInputs { manifest: cem, declarations, cache_diagnostics })
+        }
+        Err(source) => Err(Error::Json { path: manifest.to_path_buf(), source }),
+    };
     let package_json = library_package_json
         .map(|(path, value)| {
             #[cfg(feature = "packages")]
@@ -148,10 +192,7 @@ pub(crate) fn read<'a>(
     let absent = absent_inputs(manifest, manifest_inputs.as_ref().ok(), config.as_ref());
     let tokens_css = tokens
         .iter()
-        .map(|path| {
-            std::fs::read_to_string(path)
-                .map_err(|source| Error::Read { path: path.clone(), source })
-        })
+        .map(|path| text(path).map_err(|source| Error::Read { path: path.clone(), source }))
         .collect::<Result<Vec<_>, _>>()?;
     let tracked = manifest_inputs
         .iter()
@@ -196,7 +237,7 @@ fn absent_inputs<'a>(
 fn portable_source(
     manifest: &Path,
     #[cfg(feature = "packages")] cache: Option<&Cache>,
-    package_json: Option<&(PathBuf, serde_json::Result<serde_json::Value>)>,
+    package_json: Option<&PackageDocument>,
 ) -> String {
     let Some(rel) = cached_manifest_rel(
         manifest,
@@ -352,7 +393,11 @@ impl InputPaths {
 /// it is there.
 #[cfg(feature = "packages")]
 fn cached_input(cache: &Cache, (name, pin): (&PackageName, &Pin)) -> Option<(PathBuf, Input)> {
-    let dir = std::fs::canonicalize(cache.package(&pin.integrity).path()).ok()?;
+    let package = cache.package(&pin.integrity);
+    if !package.exists() {
+        return None;
+    }
+    let dir = std::fs::canonicalize(package.path()).ok()?;
     Some((dir, Input::Cached { id: PackageId::from((name, pin)) }))
 }
 
@@ -365,29 +410,30 @@ fn relative(dir: &Path, file: &Path) -> Option<PathBuf> {
     })
 }
 
+type PackageDocument = (PathBuf, serde_json::Result<serde_json::Value>);
+
 /// The package.json of the library `manifest` belongs to: the one next to it,
 /// or the nearest above whose `customElements` names the manifest.
-fn owning_package_json(
-    manifest: &Path,
-) -> Option<(PathBuf, serde_json::Result<serde_json::Value>)> {
+fn owning_package_json(manifest: &Path) -> Result<Option<PackageDocument>, Error> {
     let next_to = manifest.with_file_name("package.json");
-    std::fs::read_to_string(&next_to)
-        .ok()
-        .map(|text| (next_to, serde_json::from_str(&text)))
-        .or_else(|| declaring_package_json(manifest).map(|(path, value)| (path, Ok(value))))
-}
-
-/// The nearest package.json above the directory of `manifest` whose
-/// `customElements` names it.
-fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, serde_json::Value)> {
-    let absolute = std::path::absolute(manifest).ok()?;
-    absolute.ancestors().skip(2).find_map(|dir| {
-        let path = dir.join("package.json");
-        let text = std::fs::read_to_string(&path).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-        let declared = value.get("customElements")?.as_str()?;
-        (dir.join(declared.trim_start_matches("./")) == absolute).then_some((path, value))
-    })
+    if let Some(text) = optional_text(&next_to)? {
+        return Ok(Some((next_to, serde_json::from_str(&text))));
+    }
+    let Ok(absolute) = std::path::absolute(manifest) else { return Ok(None) };
+    absolute
+        .ancestors()
+        .skip(2)
+        .find_map(|dir| {
+            let path = dir.join("package.json");
+            let value = match read_json(&path).transpose()? {
+                Ok(value) => value,
+                Err(error) => return Some(Err(error)),
+            };
+            let declared = value.get("customElements")?.as_str()?;
+            (dir.join(declared.trim_start_matches("./")) == absolute)
+                .then_some(Ok((path, Ok(value))))
+        })
+        .transpose()
 }
 
 /// The import map entries of the packages `pins` names, with the package.json
@@ -428,8 +474,8 @@ fn pins_imports(pins: Option<&Pins>, base: &ImportBase) -> Result<Imports, Error
 }
 
 /// The JSON document at `path`, when it reads and parses.
-pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+fn read_json(path: &Path) -> Result<Option<serde_json::Value>, Error> {
+    Ok(optional_text(path)?.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
 /// The package.json of `pin` in the `cache` and the files beside it, when the
@@ -438,8 +484,11 @@ pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
 #[cfg(feature = "packages")]
 fn cached(cache: &Cache, pin: &Pin) -> Result<Option<CachedPackage>, Error> {
     let dir = cache.package(&pin.integrity);
+    if !dir.exists() {
+        return Ok(None);
+    }
     let package_json = dir.path().join("package.json");
-    read_json(&package_json)
+    read_json(&package_json)?
         .map(|json| {
             let files = exports::files_in(dir.path())?;
             Ok(CachedPackage { package_json, json, files })
@@ -476,7 +525,7 @@ pub(crate) fn project_sources_with_scan(
     root: &Path,
     skip_vendor_dir: Option<&Path>,
     scan: &[String],
-) -> Vec<crate::used::SourceFile> {
+) -> io::Result<Vec<crate::used::SourceFile>> {
     use crate::used::{SourceFile, SourceKind};
     let canonical_skip = skip_vendor_dir.and_then(|dir| std::fs::canonicalize(dir).ok());
     let raw_skip = skip_vendor_dir
@@ -491,9 +540,12 @@ pub(crate) fn project_sources_with_scan(
     };
     collected
         .into_iter()
-        .filter_map(|(path, kind)| {
-            let text = std::fs::read_to_string(&path).ok()?;
-            Some(SourceFile { kind, text })
+        .filter_map(|(path, kind)| match text(&path) {
+            Ok(text) => Some(Ok(SourceFile { kind, text })),
+            Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
+                Some(Err(io::Error::new(err.kind(), format!("{}: {err}", path.display()))))
+            }
+            Err(_) => None,
         })
         .collect()
 }
@@ -645,14 +697,17 @@ fn match_glob_segments(mut pat: &[GlobSegment], mut path: &[&str]) -> bool {
 }
 
 #[cfg(feature = "tooling")]
-fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
+pub(crate) fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
     use crate::used::SourceKind;
     match path.extension().and_then(std::ffi::OsStr::to_str) {
         Some("rs") => Some(SourceKind::Rust),
         Some("html" | "htm" | "askama" | "jinja" | "jinja2" | "j2" | "tera") => {
             Some(SourceKind::Html)
         }
-        _ if path.components().any(|part| part.as_os_str() == "templates") => {
+        Some(
+            "txt" | "md" | "xml" | "tmpl" | "tpl" | "hbs" | "handlebars" | "mustache" | "liquid"
+            | "twig",
+        ) if path.components().any(|part| part.as_os_str() == "templates") => {
             Some(SourceKind::Html)
         }
         _ => None,
@@ -702,7 +757,9 @@ fn source_kind(root: &Path, path: &Path) -> Option<crate::used::SourceKind> {
     use crate::used::SourceKind;
     let rel = path.strip_prefix(root).ok()?;
     let ext = path.extension().and_then(|e| e.to_str());
-    if rel.starts_with("templates") || ext == Some("html") {
+    if rel.starts_with("templates") {
+        scan_file_kind(rel)
+    } else if ext == Some("html") {
         Some(SourceKind::Html)
     } else if rel.starts_with("src") && ext == Some("rs") {
         Some(SourceKind::Rust)
@@ -736,7 +793,7 @@ mod tests {
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
     /// integrity of its tarball `lit 3.3.1`, and a cache that holds a package
     /// under the integrity `cached_integrity`.
-    fn library(cached_integrity: &Integrity) -> std::io::Result<tempfile::TempDir> {
+    fn library(cached_integrity: &Integrity) -> io::Result<tempfile::TempDir> {
         let tmp = tempfile::tempdir()?;
         let pinned_integrity = integrity(b"lit 3.3.1");
         std::fs::write(
@@ -749,6 +806,39 @@ mod tests {
         let dir = Cache::new(tmp.path().join("cache")).package(cached_integrity);
         dir.store(|into| std::fs::write(into.join("package.json"), package_json))?;
         Ok(tmp)
+    }
+
+    #[rstest::rstest]
+    #[case::manifest("custom-elements.json")]
+    #[case::adjacent("package.json")]
+    #[case::declaration("x.d.ts")]
+    #[case::css("tokens.css")]
+    fn oversized_text_reports_path_before_parsing(#[case] input: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let manifest = root.join("custom-elements.json");
+        let css = root.join("tokens.css");
+        std::fs::write(
+            &manifest,
+            r#"{"schemaVersion":"1.0.0","modules":[{"kind":"javascript-module","path":"x.js"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(&css, "").unwrap();
+        let oversized = root.join(input);
+        std::fs::File::create(&oversized).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
+        let allocator = Allocator::default();
+        let packages = Packages { cache: None, pins: None };
+        let result = read((&allocator, &manifest), (None, &[css]), None, packages);
+        assert!(matches!(result, Err(Error::Read { path, source })
+            if path == oversized && source.kind() == io::ErrorKind::FileTooLarge));
+    }
+
+    #[test]
+    fn oversized_text_stream_reads_only_one_extra_byte() {
+        let mut bytes = &b"abcde"[..];
+        assert_eq!(bounded_bytes(&mut bytes, 3).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        assert_eq!(bytes, b"e");
+        assert_eq!(bounded_bytes(bytes, 1).unwrap(), b"e");
     }
 
     fn imports(dir: &Path) -> Imports {
@@ -833,6 +923,27 @@ mod tests {
         assert_eq!(absent, [Input::Absent { path: tmp.path().join("y.d.ts") }]);
     }
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::algorithm(2)]
+    #[case::digest(1)]
+    #[case::manifest(0)]
+    fn import_map_rejects_cache_links(#[case] level: usize) {
+        let digest = integrity(b"lit 3.3.1");
+        let tmp = library(&digest).unwrap();
+        let package = Cache::new(tmp.path().join("cache")).package(&digest);
+        assert_eq!(imports(tmp.path()).read_files, [package.path().join("package.json")]);
+        let manifest = package.path().join("package.json");
+        let link = manifest.ancestors().nth(level).unwrap();
+        let target = tmp.path().join("other");
+        std::fs::rename(link, &target).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
+        let imports = imports(tmp.path());
+        assert_eq!(imports.read_files, Vec::<PathBuf>::new());
+        let map = imports.with_library(&serde_json::json!({}), [].into_iter()).json();
+        assert_eq!(map, r#"{"imports":{"lit/":"/vendor/lit@3.3.1/"}}"#);
+    }
+
     #[test]
     fn a_cached_package_with_another_integrity_has_no_entry_file() {
         let tmp = library(&integrity(b"evil")).unwrap();
@@ -882,8 +993,51 @@ mod scan_tests {
         let path = tmp.path().join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
-        let files = super::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()]);
+        let files =
+            super::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()]).unwrap();
         assert_eq!(!files.is_empty(), matched);
+    }
+
+    #[rstest::rstest]
+    #[case::default_layout(&[])]
+    #[case::directory(&["templates"])]
+    #[case::glob(&["templates/**/*"])]
+    fn scan_templates_excludes_assets(#[case] patterns: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("templates/partials");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("logo.png"), [0xff, 0xfe]).unwrap();
+        std::fs::write(dir.join("font.woff2"), "<sl-asset></sl-asset>").unwrap();
+        std::fs::write(dir.join("card.j2"), "<sl-card></sl-card>").unwrap();
+        std::fs::write(dir.join("notice.txt"), "<sl-notice></sl-notice>").unwrap();
+        let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
+        let mentions = UsedMentions::scan_project_paths(tmp.path(), None, &scan);
+        assert_eq!(
+            mentions.tags(),
+            &std::collections::BTreeSet::from(["sl-card".to_owned(), "sl-notice".to_owned()])
+        );
+    }
+
+    #[test]
+    fn scan_templates_excludes_explicit_binary_before_reading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("templates");
+        std::fs::create_dir(&dir).unwrap();
+        let logo = dir.join("logo.png");
+        std::fs::write(&logo, [0xff, 0xfe]).unwrap();
+        assert_eq!(super::scan_target(&logo, (None, None)), []);
+    }
+
+    #[test]
+    fn oversized_text_scan_reports_path_and_disables_pruning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("page.html");
+        std::fs::File::create(&path).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
+        let err =
+            super::project_sources_with_scan(tmp.path(), None, &["*.html".into()]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
+        assert!(err.to_string().contains(&path.display().to_string()));
+        assert!(UsedMentions::scan_project(tmp.path(), None).matches("x-tag", "XTag", "Tag"));
     }
 
     #[test]

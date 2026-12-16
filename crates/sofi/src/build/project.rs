@@ -47,7 +47,7 @@ pub(super) struct Fingerprint {
 }
 
 fn file_at(path: PathBuf) -> io::Result<File> {
-    match fs::read(&path) {
+    match super::text_bytes(&path) {
         Ok(bytes) => Ok(File::Found { path, bytes, mode: None }),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(File::Missing { path }),
         Err(err) => Err(err),
@@ -205,7 +205,7 @@ fn add(
             })?,
     };
     let package: PackageJson =
-        serde_json::from_slice(&fs::read(root.join("package.json"))?).map_err(invalid)?;
+        serde_json::from_slice(&super::text_bytes(&root.join("package.json"))?).map_err(invalid)?;
     if package.name.as_ref() != Some(name) {
         return Err(invalid(format!("package.json at {} does not name {name}", root.display())));
     }
@@ -383,7 +383,7 @@ fn collect_inputs(
     let facts = files
         .into_iter()
         .map(|path| {
-            let content = index.hash(&path, |p| fs::read(p))?;
+            let content = index.hash(&path, |p| fs::File::open(p))?;
             Ok((path, content))
         })
         .collect::<io::Result<_>>()?;
@@ -428,7 +428,9 @@ fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
 
 pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
     if !project.scan.is_empty() {
-        return Ok(UsedMentions::scan_project_paths(&project.root, None, &project.scan));
+        let files =
+            crate::files::read::project_sources_with_scan(&project.root, None, &project.scan)?;
+        return Ok(UsedMentions::scan(&files));
     }
     let files = [
         (project.root.join("src"), SourceKind::Rust),
@@ -468,9 +470,16 @@ fn read_sources(dir: &Path, kind: SourceKind, files: &mut Vec<SourceFile>) -> io
     walk(dir, &mut |p| read_source(p, kind, files))
 }
 
-fn read_source(path: &Path, kind: SourceKind, files: &mut Vec<SourceFile>) -> io::Result<()> {
-    if kind == SourceKind::Html || path.extension().is_some_and(|ext| ext == "rs") {
-        files.push(SourceFile { kind, text: fs::read_to_string(path)? });
+fn read_source(path: &Path, layout: SourceKind, files: &mut Vec<SourceFile>) -> io::Result<()> {
+    let source = match layout {
+        SourceKind::Html => crate::files::read::scan_file_kind(path),
+        SourceKind::Rust => path.extension().is_some_and(|ext| ext == "rs").then_some(layout),
+    };
+    if let Some(kind) = source {
+        files.push(SourceFile {
+            kind,
+            text: crate::files::read::text(path).map_err(|err| super::at_path(path, &err))?,
+        });
     }
     Ok(())
 }
@@ -497,7 +506,7 @@ fn cached_packages(
             let id = PackageId::from(entry);
             let path = cache
                 .map(|c| c.package(&entry.1.integrity))
-                .filter(|dir| dir.path().join("package.json").is_file())
+                .filter(crate::PackageDir::exists)
                 .ok_or_else(|| BuildError::MissingPackage(id.clone()))?;
             Ok((id, path.path().into()))
         })

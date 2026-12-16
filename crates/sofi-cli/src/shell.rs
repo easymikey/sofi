@@ -109,7 +109,7 @@ fn resolve_manifest<'c>(
         return Err(uncached());
     };
     let package_json = library.join("package.json");
-    let text = std::fs::read_to_string(&package_json).map_err(|error| {
+    let text = read_text(&package_json).map_err(|error| {
         unreadable(FileError::Read { path: package_json.clone(), cause: Cause::from(&error) })
     })?;
     let path = serde_json::from_str::<PackageJson>(&text)
@@ -203,8 +203,7 @@ pub(crate) fn lint_markup(
         .collect())
 }
 
-/// Where `cache` keeps the package with the digest `integrity`: a directory
-/// that is there was placed after the tarball matched the digest.
+/// Only a complete, non-symlinked package counts as a cache hit.
 pub(crate) fn in_cache(cache: Option<&Cache>, integrity: &Integrity) -> InCache {
     match cache.map(|cache| cache.package(integrity)) {
         None => InCache::NoCache,
@@ -223,7 +222,7 @@ pub(crate) fn fetch(
 ) -> Result<fetch::FetchOutcome, fetch::Error> {
     let (dir, status) =
         cache_package(http, cache.ok_or(fetch::Error::NoCache)?, package, packuments)?;
-    let manifest_path = std::fs::read_to_string(dir.path().join("package.json"))
+    let manifest_path = read_text(dir.path().join("package.json"))
         .ok()
         .and_then(|json| serde_json::from_str::<PackageJson>(&json).ok())
         .and_then(|package_json| package_json.custom_elements);
@@ -506,10 +505,15 @@ pub(crate) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool
     Ok(true)
 }
 
+pub(crate) fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
+    String::from_utf8(sofi::build::read_text_bytes(path.as_ref())?)
+        .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
+}
+
 /// The file at `path` as the plan asks for it; a missing file is an answer,
 /// not an error.
 pub(crate) fn read_file(path: &Path) -> Result<File, FileError> {
-    match std::fs::read(path) {
+    match sofi::build::read_text_bytes(path) {
         Ok(bytes) => Ok(File::Found { path: path.to_owned(), bytes, mode: mode_of(path) }),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             Ok(File::Missing { path: path.to_owned() })
@@ -795,7 +799,7 @@ fn entry_files(
 /// The text of the `.npmrc` in `dir`; a missing file is an empty one.
 fn npmrc_file(dir: &Path) -> Result<String, FileError> {
     let path = dir.join(".npmrc");
-    match std::fs::read_to_string(&path) {
+    match read_text(&path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
         Err(error) => Err(FileError::Read { path, cause: Cause::from(&error) }),
@@ -1286,6 +1290,37 @@ strict-ssl = false"#,
         #[case] matches: bool,
     ) {
         assert_eq!(matches_integrity(bytes, &integrity.parse::<Integrity>().unwrap()), matches);
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::algorithm(2)]
+    #[case::digest(1)]
+    #[case::manifest(0)]
+    fn cli_rejects_cache_links(#[case] level: usize) {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let integrity = TINY_INTEGRITY.parse::<Integrity>().unwrap();
+        let package = cache.package(&integrity);
+        package.store(|dir| std::fs::write(dir.join("package.json"), "{}")).unwrap();
+        assert_eq!(in_cache(Some(&cache), &integrity), InCache::Dir(package.path().into()));
+        let manifest = package.path().join("package.json");
+        let target = manifest.ancestors().nth(level).unwrap();
+        let other = tmp.path().join("other");
+        let link = other.join(target.strip_prefix(tmp.path()).unwrap());
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
+        let linked = Cache::new(other);
+        assert_eq!(in_cache(Some(&linked), &integrity), InCache::Absent);
+        assert!(!linked.package(&integrity).exists());
+    }
+
+    #[test]
+    fn cli_rejects_oversized_package_metadata() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        tmp.as_file().set_len(64 * 1024 * 1024 + 1).unwrap();
+        assert!(matches!(read_file(tmp.path()), Err(FileError::Read { path, cause })
+            if path == tmp.path() && cause == Cause::from(ErrorKind::FileTooLarge)));
     }
 
     #[test]

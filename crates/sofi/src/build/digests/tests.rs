@@ -5,7 +5,7 @@ fn measure(out: &Path, files: &[std::path::PathBuf]) -> io::Result<(Vec<String>,
     let mut reads = 0;
     let mut counted = |p: &Path| {
         reads += 1;
-        fs::read(p)
+        fs::File::open(p)
     };
     let hashes =
         files.iter().map(|file| index.hash(file, &mut counted)).collect::<io::Result<_>>()?;

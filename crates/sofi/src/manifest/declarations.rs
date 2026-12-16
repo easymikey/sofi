@@ -1082,6 +1082,7 @@ mod tests {
             modules.iter().map(|module| preferred_entry(root, module)),
             &fixture_scope(&pins, &cache),
         )
+        .unwrap()
         .0
     }
 
@@ -1146,6 +1147,7 @@ mod tests {
             [cycle.to_path_buf()],
             &fixture_scope(&pins, &cache),
         )
+        .unwrap()
         .0;
         assert!(declarations.lookup(cycle, "Missing").is_none());
         assert!(declarations.lookup(cycle, "Found").is_some());

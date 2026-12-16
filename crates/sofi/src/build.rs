@@ -126,8 +126,9 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
     let mentions = project::mentions(&project)?;
     let state_path = out.join("sofi-fingerprint.txt");
-    let mut previous: Option<State> =
-        fs::read(&state_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let mut previous: Option<State> = crate::files::read::text_bytes(&state_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
     let inputs = PlanInputs {
         key: &fingerprint.key,
         module: Path::new(&project.module),
@@ -241,8 +242,43 @@ fn safe_destination(out: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(destination)
 }
 
+fn at_path(path: &Path, err: &io::Error) -> io::Error {
+    io::Error::new(err.kind(), format!("{}: {err}", path.display()))
+}
+
+/// Reads a text input as bytes before decoding or parsing it.
+///
+/// # Errors
+/// Returns an I/O error if the file is unreadable or larger than 64 MiB.
+///
+/// # Examples
+/// ```
+/// let bytes = sofi::build::read_text_bytes(std::path::Path::new("Cargo.toml"))?;
+/// assert!(!bytes.is_empty());
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn read_text_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    crate::files::read::text_bytes(path)
+}
+
+fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    read_text_bytes(path).map_err(|err| at_path(path, &err))
+}
+
+fn unchanged(path: &Path, bytes: &[u8]) -> io::Result<bool> {
+    use io::Read as _;
+    let mut file = fs::File::open(path)?;
+    let mut buffer = [0; 8192];
+    let equal = bytes.chunks(buffer.len()).all(|chunk| {
+        buffer
+            .get_mut(..chunk.len())
+            .is_some_and(|part| file.read_exact(part).is_ok() && part == chunk)
+    });
+    Ok(equal && file.read(&mut buffer)? == 0)
+}
+
 fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if fs::read(path).is_ok_and(|old| old == bytes) {
+    if unchanged(path, bytes).unwrap_or(false) {
         return Ok(());
     }
     let parent = path.parent().ok_or_else(|| invalid("output has no directory"))?;

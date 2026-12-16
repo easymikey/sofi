@@ -2,6 +2,7 @@
 //! never filesystem timestamps. Unknown metadata means read the file, not cache it.
 use super::{digest, safe_destination, write_changed};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -59,7 +60,7 @@ impl Index {
     pub(super) fn hash(
         &mut self,
         path: &Path,
-        read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
+        open: impl FnOnce(&Path) -> io::Result<fs::File>,
     ) -> io::Result<String> {
         let key = digest(path.as_os_str().as_encoded_bytes());
         let before = stamp(&fs::metadata(path)?);
@@ -68,7 +69,7 @@ impl Index {
         self.recertify |= matching.is_some() && !reusable;
         let (after, hash) = match matching {
             Some((s, h)) if reusable => (Some(s), h),
-            _ => read_verified(path, before.as_ref(), read)?,
+            _ => read_verified(path, before.as_ref(), open)?,
         };
         self.current.extend(after.map(|s| (key, (s, hash.clone()))));
         Ok(hash)
@@ -94,7 +95,10 @@ fn read_index(file: fs::File) -> Index {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos());
     Index {
-        previous: serde_json::from_reader(io::BufReader::new(file)).unwrap_or_default(),
+        previous: crate::files::read::file_bytes(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default(),
         certified_at,
         ..Index::default()
     }
@@ -109,9 +113,12 @@ fn settled(stamp: &Stamp, certified_at: Option<u128>) -> bool {
 fn read_verified(
     path: &Path,
     before: Option<&Stamp>,
-    read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
+    open: impl FnOnce(&Path) -> io::Result<fs::File>,
 ) -> io::Result<(Option<Stamp>, String)> {
-    let hash = digest(&read(path)?);
+    // These inputs include both source files and arbitrary binary assets.
+    let mut hash = Sha256::new();
+    io::copy(&mut open(path)?, &mut hash)?;
+    let hash = data_encoding::HEXLOWER.encode(&hash.finalize());
     let after = stamp(&fs::metadata(path)?).filter(|s| Some(s) == before);
     Ok((after, hash))
 }

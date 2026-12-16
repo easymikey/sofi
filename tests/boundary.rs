@@ -65,27 +65,22 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
-    #[case::digest(false)]
-    #[case::manifest(true)]
-    fn cached_links_cannot_substitute_another_pin(#[case] link_manifest: bool) {
+    #[case::algorithm(2)]
+    #[case::digest(1)]
+    #[case::manifest(0)]
+    fn cached_links_cannot_substitute_another_pin(#[case] level: usize) {
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
         let pins = dep();
         let package = cache.package(&pins.get("dep").unwrap().integrity);
-        let target = package.path().with_file_name("other");
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::write(target.join("package.json"), r#"{"name":"dep","types":"index.d.ts"}"#)
-            .unwrap();
-        if link_manifest {
-            std::fs::create_dir(package.path()).unwrap();
-            std::os::unix::fs::symlink(
-                target.join("package.json"),
-                package.path().join("package.json"),
-            )
-            .unwrap();
-        } else {
-            std::os::unix::fs::symlink(target, package.path()).unwrap();
-        }
+        let manifest = package.path().join("package.json");
+        std::fs::create_dir_all(package.path()).unwrap();
+        std::fs::write(&manifest, r#"{"name":"dep","types":"index.d.ts"}"#).unwrap();
+        std::fs::write(package.path().join("index.d.ts"), "export type Mode = 'linked';").unwrap();
+        let link = manifest.ancestors().nth(level).unwrap();
+        let target = tmp.path().join("other");
+        std::fs::rename(link, &target).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
         let generated = Elements::new("fixtures/boundary/inside-ok/custom-elements.json")
             .cache(cache)
             .pins(pins)
