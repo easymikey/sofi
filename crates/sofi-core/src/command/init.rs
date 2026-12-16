@@ -275,11 +275,11 @@ impl GenerationSetup {
 
 fn typed_binding_hint(name: &str) -> String {
     let name = name.trim_start_matches('@');
-    let module = crate::config::rust_name(name);
+    let module = crate::config::rust_name(&format!("lib_{name}"));
     format!(
         "For typed Maud templates, enable `maud-macro` on both the normal and build sofi dependencies \
          and add `maud = \"0.27\"` to [dependencies]. Inside mod ui add \
-         `sofi::bind_maud!(crate::ui::lib_{module});`, then render with `ui::html!`."
+         `sofi::bind_maud!(crate::ui::{module});`, then render with `ui::html!`."
     )
 }
 
@@ -381,6 +381,11 @@ mod tests {
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
     const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
+
+    #[test]
+    fn build_script_hint_keeps_an_already_prefixed_module_valid() {
+        assert!(typed_binding_hint("type").contains("crate::ui::lib_type"));
+    }
 
     fn init(spec: &str) -> Result<Init, ParseError> {
         Ok(Init {

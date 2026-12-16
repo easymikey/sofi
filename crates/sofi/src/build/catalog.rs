@@ -106,8 +106,8 @@ pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Gener
             Backend::Leptos => library::<crate::leptos::Leptos>(lib, project, cache),
             Backend::Dioxus => library::<crate::dioxus::Dioxus>(lib, project, cache),
         }?;
-        let name = sofi_core::config::rust_name(lib.name.as_str().trim_start_matches('@'));
-        let name = format!("lib_{name}");
+        let package = lib.name.as_str().trim_start_matches('@');
+        let name = sofi_core::config::rust_name(&format!("lib_{package}"));
         let conflict =
             || BuildError::InvalidInput(format!("conflicting library module name {name}"));
         generated

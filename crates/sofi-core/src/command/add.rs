@@ -52,7 +52,7 @@ impl Spec {
 /// is not a scope's; the range is optional. A text without a range that is no
 /// package name, such as `libs/kit`, is a path too.
 pub(crate) fn parse_spec(text: &str) -> Result<Spec, ParseError> {
-    if text.starts_with(['.', '/', '~']) {
+    if text.starts_with(['.', '/', '~']) || (!text.starts_with('@') && text.contains(['/', '\\'])) {
         return Ok(Spec::Path(text.into()));
     }
     let (name, range) = text
@@ -974,6 +974,24 @@ mod tests {
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()
         })
+    }
+
+    #[rstest]
+    #[case::home("~/ui-kit")]
+    #[case::workspace("packages/@acme/ui-kit")]
+    #[case::at_in_folder("packages/ui@next")]
+    fn local_spec_keeps_the_whole_path(#[case] path: &str) -> Fallible {
+        assert_eq!(parse_spec(path)?, Spec::Path(path.to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_scoped_package_can_still_request_a_range() -> Fallible {
+        assert_eq!(
+            parse_spec("@acme/ui@^3")?,
+            Spec::Registry("@acme/ui".parse()?, Some("^3".parse()?))
+        );
+        Ok(())
     }
 
     #[test]

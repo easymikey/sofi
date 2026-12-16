@@ -83,6 +83,16 @@ pub enum Problem {
     #[error(transparent)]
     #[diagnostic(transparent)]
     File(#[from] file::Error),
+    /// The package.json is malformed.
+    #[error("{} is not JSON at line {line} column {column}", path.display())]
+    NotJson {
+        /// The package.json.
+        path: PathBuf,
+        /// The line where the JSON breaks.
+        line: usize,
+        /// The column where the JSON breaks.
+        column: usize,
+    },
     /// The dependency key is not the package.json `name`.
     #[error("{} names {found}, not {name}", path.display())]
     NameMismatch {
@@ -449,8 +459,7 @@ impl LibraryDirectory {
     }
 }
 
-/// The package.json of a library, as the JSON it is, or `null` for text that
-/// is not JSON (its name is then none, which the caller reports).
+/// The package.json of a library, with syntax errors located in the original file.
 pub(in crate::command) fn package_json(
     path: &Path,
     origin: &Origin,
@@ -459,8 +468,14 @@ pub(in crate::command) fn package_json(
     let unreadable = |cause| Problem::File(file::Error::Read { path: path.to_owned(), cause });
     match (file, origin) {
         (File::Found { bytes, .. }, _) => String::from_utf8(bytes)
-            .map(|text| serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
-            .map_err(|_| unreadable(Cause::from(ErrorKind::InvalidData))),
+            .map_err(|_| unreadable(Cause::from(ErrorKind::InvalidData)))
+            .and_then(|text| {
+                serde_json::from_str(&text).map_err(|error| Problem::NotJson {
+                    path: path.to_owned(),
+                    line: error.line(),
+                    column: error.column(),
+                })
+            }),
         (File::Missing { .. }, Origin::Cache(key)) => Err(uncached(key)),
         (File::Missing { .. }, Origin::Path) => Err(unreadable(Cause::NOT_FOUND)),
     }
@@ -952,6 +967,12 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[rstest]
+    #[case::malformed_json(
+        responses(PATH, &[("app/a/package.json", "{\n!")]),
+        InCache::Absent,
+        false,
+        expected_diagnostic("a", &["app/a/package.json is not JSON at line 2 column 1"], None)
+    )]
     #[case::path_dependency_unfetched(
         responses(PATH, &[("app/a/package.json", A_JSON)]),
         InCache::Absent,

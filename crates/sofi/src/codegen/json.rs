@@ -10,6 +10,7 @@ use super::{
 /// digits, exponent form outside `1e-6..1e21` with a signed exponent, `-0` as
 /// `0`, `NaN` and `Infinity` like JS `String(n)`.
 pub(super) fn js_number() -> TokenStream {
+    // These tokens run in standalone consumers, without Oxc or dragonbox_ecma.
     quote! {
         fn js_number(value: f64) -> String {
             let mut out = String::new();

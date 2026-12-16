@@ -1,6 +1,7 @@
 //! Text that must not be shown. A token prints as `<token>`; the pure side
 //! never needs its text, so only the world calls [`Bearer::expose`].
 
+use alloc::collections::BTreeMap;
 use core::fmt;
 
 /// The text of `.npmrc` files as the world read them: it may hold tokens, so
@@ -15,19 +16,48 @@ use core::fmt;
 /// assert_eq!(text.as_str(), "//h/:_authToken=s3cret\n");
 /// ```
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Text(String);
+pub struct Text {
+    raw: String,
+    variables: BTreeMap<String, String>,
+}
 
 impl Text {
     /// The text as read.
     #[must_use]
     pub const fn new(text: String) -> Self {
-        Self(text)
+        Self { raw: text, variables: BTreeMap::new() }
+    }
+
+    /// Capture only the variables mentioned in the file. Keep their contents
+    /// separate so a token cannot introduce more variables or config lines.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_core::secret::Text;
+    /// let text = Text::with_env("//h/:_authToken=${TOKEN}".into(), |_| Some("secret".into()));
+    /// assert_eq!(format!("{text:?}"), "Text(<hidden>)");
+    /// ```
+    #[must_use]
+    pub fn with_env(raw: String, env: impl Fn(&str) -> Option<String>) -> Self {
+        let variables = raw
+            .lines()
+            .flat_map(|line| line.split("${").skip(1))
+            .filter_map(|part| part.split_once('}'))
+            .filter(|(name, _)| !name.contains('\0'))
+            .filter_map(|(name, _)| env(name).map(|value| (name.to_owned(), value)))
+            .collect();
+        Self { raw, variables }
+    }
+
+    pub(crate) fn variable(&self, name: &str) -> Option<&str> {
+        self.variables.get(name).map(String::as_str)
     }
 
     /// The text, for `Registries::read`, which keeps its tokens sealed.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.raw
     }
 }
 

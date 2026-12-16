@@ -25,7 +25,6 @@ use sofi_core::{
     fetch::{self, RegistryError},
     file::{Cause, CopyPair, CopyStatus, Error as FileError, File},
     integrity::{Algorithm, Integrity},
-    npmrc::interpolate,
     package_json::PackageJson,
     package_name::{PackageId, PackageName},
     registry::Packument,
@@ -821,19 +820,14 @@ fn npmrc_file(dir: &Path) -> Result<String, FileError> {
 }
 
 /// The `.npmrc` of the project in `dir` over the one of the home directory,
-/// with each `${NAME}` the environment has filled in; one it has not stays,
-/// and the plan names it when a line it routes by uses it.
+/// with the environment values the plan needs to resolve active settings.
 pub(crate) fn npmrc_beside(dir: &Path) -> Result<Text, FileError> {
     let home = std::env::var_os("HOME")
         .map(|home| npmrc_file(Path::new(&home)))
         .transpose()?
         .unwrap_or_default();
     let text = format!("{home}\n{}", npmrc_file(dir)?);
-    // The lookup always answers, so `interpolate` has no error to give.
-    let filled = interpolate(&text, &|name| {
-        Some(std::env::var(name).unwrap_or_else(|_| format!("${{{name}}}")))
-    });
-    Ok(Text::new(filled.unwrap_or(text)))
+    Ok(Text::with_env(text, |name| std::env::var(name).ok()))
 }
 
 /// The packument of `name` as the registry sends it.

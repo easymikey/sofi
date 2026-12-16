@@ -532,16 +532,21 @@ mod tests {
         assert_eq!(parse_dts("a.d.ts", dts, "Child"), expected);
     }
 
-    #[test]
-    fn enum_counts_from_negative_initializer() {
-        let dts = "enum Step { Prev = -1, Current, Next }";
+    #[rstest::rstest]
+    #[case::negative("Prev = -1, Current, Next", ["-1", "0", "1"])]
+    #[case::flags("Prev = 1 << 0, Current = Prev | 2, Next", ["1", "3", "4"])]
+    #[case::powers("Prev = 2 ** -1, Current = 2 ** 16, Next", ["0.5", "65536", "65537"])]
+    #[case::qualified("Prev, Current, Next = ~(Step.Current << 1)", ["0", "1", "-3"])]
+    fn enum_counts_from_initializer(#[case] members: &str, #[case] values: [&str; 3]) {
+        let dts = &format!("enum Step {{ {members} }}");
         let actual = parse_dts("a.d.ts", dts, "Step");
         assert_eq!(
             actual,
             alias_ty(
                 "Step",
-                [("Prev", "-1"), ("Current", "0"), ("Next", "1")]
+                ["Prev", "Current", "Next"]
                     .into_iter()
+                    .zip(values)
                     .map(|(label, text)| UnionMember::NumberLiteral {
                         text: text.into(),
                         label: Some(label.into())
@@ -551,17 +556,47 @@ mod tests {
         );
     }
 
-    #[test]
-    fn enum_rejects_implicit_member_after_string() {
-        let ty = parse_dts("a.d.ts", "enum Invalid { A = 'a', B }", "Invalid");
+    #[rstest::rstest]
+    #[case::implicit_after_string("A = 'a', B")]
+    #[case::forward_reference("A = B | 1, B = 2")]
+    #[case::infinite("A = 1 / 0")]
+    #[case::side_effect("A = (f(), 1) + 2")]
+    fn enum_rejects_unknown_values(#[case] members: &str) {
+        let ty = parse_dts("a.d.ts", &format!("enum Invalid {{ {members} }}"), "Invalid");
         assert_eq!(ty.kind, ValueKind::Unknown("Invalid".into()));
     }
 
     #[rstest::rstest]
+    #[case::radix("'0x10' extends `${number}` ? boolean : string")]
+    #[case::whitespace("'\u{feff}0b10 ' extends `${infer N extends number}` ? boolean : string")]
+    #[case::radix_sign("'0x+1' extends `${number}` ? string : boolean")]
+    #[case::empty("'' extends `${number}` ? string : boolean")]
+    #[case::exponent("`${1e21}` extends '1e+21' ? boolean : string")]
     #[case::pattern("'inf' extends `${number}` ? string : boolean")]
     #[case::inferred("'NaN' extends `${infer N extends number}` ? string : boolean")]
-    fn non_finite_template_numbers_are_rejected(#[case] expr: &str) {
+    fn template_number_semantics(#[case] expr: &str) {
         assert_eq!(parse_type(expr).kind, ValueKind::Boolean);
+    }
+
+    #[test]
+    fn noncanonical_number_capture_widens() {
+        let ty = parse_type("'0o10' extends `${infer N extends number}` ? N : never");
+        assert_eq!(ty.kind, ValueKind::Number);
+    }
+
+    #[test]
+    fn const_numbers_use_js_arithmetic_and_keys() {
+        let dts = "const obj = { 1e21: 1 << 31, ['x']: -1 >>> 0 } as const; type Values = (typeof obj)[1e21 | 'x'];";
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "Values"),
+            alias_ty("Values", vec![num_lit("-2147483648"), num_lit("4294967295")])
+        );
+    }
+
+    #[test]
+    fn computed_identifier_is_not_a_literal_key() {
+        let dts = "const obj = { [key]: 1 } as const; type Keys = keyof typeof obj;";
+        assert_eq!(parse_dts("a.d.ts", dts, "Keys").kind, ValueKind::Unknown("Keys".into()));
     }
 
     fn str_lit(value: &str) -> UnionMember {

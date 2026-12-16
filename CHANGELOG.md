@@ -5,6 +5,10 @@
 
 ### Fixes
 
+- **cli:** Resolve wildcard prereleases consistently, show shortest dependency chains and fetch missing packages during `sync --check` unless offline
+- **cli:** Expand `.npmrc` variables once, preserve local package paths and report malformed `package.json` files
+- **cli:** Avoid invalid Rust output names and remove generation options when switching to `build.rs`
+- **types:** Use JavaScript number semantics for template types, property keys and numeric constants in enums and `as const`
 - **build:** Preserve dynamic import options and phases at runtime
 - **types:** Respect generic shadowing and precedence in TypeScript type text
 - **types:** Resolve JSX and TSX declaration imports and watch missing mapped declarations inside package boundaries

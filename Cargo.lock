@@ -4310,6 +4310,7 @@ dependencies = [
  "oxc_resolver",
  "oxc_semantic",
  "oxc_span",
+ "oxc_syntax",
  "prettyplease 0.2.37",
  "proc-macro2",
  "quote",

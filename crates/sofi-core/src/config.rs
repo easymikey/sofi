@@ -41,9 +41,28 @@ use crate::{
 /// ```
 #[must_use]
 pub fn rust_name(name: &str) -> String {
-    name.chars()
+    const RESERVED: &[&str] = &[
+        "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate",
+        "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
+        "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub",
+        "ref", "return", "self", "static", "struct", "super", "trait", "true", "try", "type",
+        "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+    ];
+    let module: String = name
+        .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
-        .collect()
+        .collect();
+    if module.is_empty() {
+        return "__".to_owned();
+    }
+    if matches!(module.as_str(), "_" | "lib" | "main")
+        || module.starts_with(|c: char| c.is_ascii_digit())
+        || RESERVED.contains(&module.as_str())
+    {
+        format!("_{module}")
+    } else {
+        module
+    }
 }
 
 /// The `output` a new entry of the package `name` gets.
@@ -1787,9 +1806,20 @@ fn apply_dependency_edit(
         DependencyKind::Library { backend, output } => (backend, output),
         DependencyKind::BuildScript => {
             drop(entry.get("bundle").is_none().then(|| entry.remove("loader")));
-            [OUTPUT, BACKEND, "types", "layout", "only", "except", "rename", "strip-prefix"]
-                .into_iter()
-                .fold((), |(), key| drop(entry.remove(key)));
+            [
+                OUTPUT,
+                BACKEND,
+                "types",
+                "layout",
+                "only",
+                "except",
+                "rename",
+                "strip-prefix",
+                "used",
+                "import-base",
+            ]
+            .into_iter()
+            .fold((), |(), key| drop(entry.remove(key)));
             return Ok(());
         }
         DependencyKind::Script => return Ok(()),
@@ -1830,6 +1860,19 @@ mod tests {
     use super::{Error as ConfigError, *};
 
     type Outcome = Result<(), Box<dyn Error>>;
+
+    #[rstest]
+    #[case::digit("3d-viewer", "_3d_viewer")]
+    #[case::keyword("@acme/type", "_type")]
+    #[case::edition_2024("gen", "_gen")]
+    #[case::library_root("@acme/lib", "_lib")]
+    #[case::binary_root("main", "_main")]
+    #[case::punctuation("-", "__")]
+    #[case::ordinary("@acme/ui-kit", "ui_kit")]
+    fn package_output_uses_a_safe_module_name(#[case] name: &str, #[case] module: &str) -> Outcome {
+        assert_eq!(default_output(&name.parse()?), PathBuf::from(format!("src/{module}.rs")));
+        Ok(())
+    }
 
     #[test]
     fn named_registry_tls_policy_follows_the_exact_endpoint() {
@@ -2148,7 +2191,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     fn a_built_entry_drops_the_keys_of_generated_code() -> Outcome {
         let doc = ConfigDocument::parse(
             Path::new("sofi.toml"),
-            "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", loader = \"bundle\", only = [\"x-*\"], strip-prefix = \"x-\" }\n",
+            "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", loader = \"bundle\", only = [\"x-*\"], used = true, import-base = \"/ui\", strip-prefix = \"x-\" }\n",
         )?;
         let edit = DependencyEdit {
             name: "lit".parse::<PackageName>()?,

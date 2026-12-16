@@ -53,7 +53,7 @@ pub struct Sync {
 pub enum Error {
     /// `--bundle` requires `[vendor]` with `dir` in `sofi.toml`.
     #[error("`--bundle` requires `[vendor]` with `dir` configured in sofi.toml")]
-    #[diagnostic(help("add `[vendor]\\ndir = \"public/vendor\"` to sofi.toml"))]
+    #[diagnostic(help("add `[vendor]\ndir = \"public/vendor\"` to sofi.toml"))]
     MissingVendor,
     /// Vendor step failure during sync.
     #[error(transparent)]
@@ -75,7 +75,7 @@ fn plan_sync(args: Sync, project: Project<'_>) -> Plan<'_, Report> {
         bundle: args.bundle,
         cache: args.cache.clone(),
     };
-    if args.check || args.offline {
+    if args.offline {
         let gen_plan = generation_jobs_at(project.ready(flags.as_generate()));
         return finish_sync_plan(gen_plan, flags);
     }
@@ -252,73 +252,85 @@ fn sync_report(generated: Generated<SyncGenerateStep>) -> Report {
 mod tests {
     use super::*;
     use crate::{
-        cli::{pending_requests, round_error, run},
+        cli::{pending_requests, round_error, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::File,
+        secret::Text,
     };
+    use rstest::{fixture, rstest};
 
-    #[test]
-    fn sync_offline_skips_fetch_and_checks_cache_directly() {
-        let toml = "[vendor]\ndir = \"vendor\"\n[dependencies]\n\"@acme/ui\" = { version = \"^1\", output = \"src/ui.rs\" }\n[pins]\n\"@acme/ui\" = { version = \"1.0.0\", integrity = \"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
-        let answers = Responses {
-            read: [
-                (
-                    PathBuf::from("sofi.toml"),
-                    Ok(File::Found {
-                        path: "sofi.toml".into(),
-                        bytes: toml.as_bytes().to_vec(),
-                        mode: None,
-                    }),
-                ),
-                (PathBuf::from("Cargo.toml"), Ok(File::Missing { path: "Cargo.toml".into() })),
-            ]
-            .into_iter()
-            .collect(),
+    const DIGEST: &str = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+
+    #[fixture]
+    fn answers() -> Responses {
+        let toml = format!(
+            r#"[vendor]
+dir = "vendor"
+[dependencies]
+"@acme/ui" = {{ version = "^1", output = "src/ui.rs" }}
+[pins]
+"@acme/ui" = {{ version = "1.0.0", integrity = "{DIGEST}" }}
+"#
+        );
+        let path = PathBuf::from("sofi.toml");
+        Responses {
+            read: sofi_toml_only([(
+                path.clone(),
+                Ok(File::Found { path, bytes: toml.into_bytes(), mode: None }),
+            )]),
+            npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             ..Responses::default()
-        };
+        }
+    }
 
-        let offline = Sync {
+    #[fixture]
+    fn offline() -> Sync {
+        Sync {
             config: "sofi.toml".into(),
             check: false,
             used: false,
             bundle: false,
             offline: true,
             cache: Some("custom-cache".into()),
-        };
-        let round = run(offline, &answers, Verbosity::Normal);
-        let requests = pending_requests(round).map(|(reqs, _)| reqs);
-        let expected_integrity: Integrity =
-            "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
-                .parse()
-                .unwrap();
-        assert_eq!(requests, Some(Requests::from([Request::Cached(expected_integrity)])));
+        }
+    }
 
-        // When offline and absent from cache, sync fails without making any network requests.
+    #[test]
+    fn missing_vendor_help_shows_a_multiline_table() {
+        let help = miette::Diagnostic::help(&Error::MissingVendor).unwrap().to_string();
+        assert!(help.contains("[vendor]\ndir = \"public/vendor\""));
+    }
+
+    #[rstest]
+    fn check_fetches_pinned_packages(answers: Responses, offline: Sync) {
+        let check = Sync { check: true, offline: false, ..offline };
+        let (requests, _) = pending_requests(run(check, &answers, Verbosity::Normal)).unwrap();
+        assert!(
+            matches!(requests.first(), Some(Request::Fetch { package, .. }) if package.id.name.as_str() == "@acme/ui")
+        );
+    }
+
+    #[rstest]
+    #[case::offline(false)]
+    #[case::offline_check(true)]
+    fn sync_offline_skips_fetch_and_checks_cache_directly(
+        answers: Responses,
+        offline: Sync,
+        #[case] check: bool,
+    ) {
+        let offline = Sync { check, ..offline };
+        let round = run(offline.clone(), &answers, Verbosity::Normal);
+        let requests = pending_requests(round).map(|(reqs, _)| reqs);
+        let digest: Integrity = DIGEST.parse().unwrap();
+        assert_eq!(requests, Some(Requests::from([Request::Cached(digest.clone())])));
+
         let absent = Responses {
-            cached: [(
-                "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
-                    .parse()
-                    .unwrap(),
-                crate::exchange::InCache::Absent,
-            )]
-            .into_iter()
-            .collect(),
+            cached: [(digest, crate::exchange::InCache::Absent)].into_iter().collect(),
             ..answers
         };
-        let offline_err = round_error(run(
-            Sync {
-                config: "sofi.toml".into(),
-                check: false,
-                used: false,
-                bundle: false,
-                offline: true,
-                cache: Some("custom-cache".into()),
-            },
-            &absent,
-            Verbosity::Normal,
-        ))
-        .expect("uncached package should fail offline");
+        let offline_err = round_error(run(offline, &absent, Verbosity::Normal))
+            .expect("uncached package should fail offline");
         assert!(offline_err.to_string().contains("cannot generate"), "{offline_err}");
     }
 }

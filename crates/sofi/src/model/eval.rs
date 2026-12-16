@@ -16,10 +16,12 @@ use oxc_ast::ast::{
     TSInterfaceHeritage, TSLiteral, TSMappedType, TSMappedTypeModifierOperator, TSOptionalType,
     TSPropertySignature, TSSignature, TSTemplateLiteralType, TSTupleElement, TSType, TSTypeName,
     TSTypeOperator, TSTypeOperatorOperator, TSTypeParameter, TSTypeParameterDeclaration,
-    TSTypeQuery, TSTypeQueryExprName, TSTypeReference, TemplateElement, UnaryOperator,
+    TSTypeQuery, TSTypeQueryExprName, TSTypeReference, TemplateElement,
 };
 use oxc_ast_visit::{Visit, walk};
+use oxc_ecmascript::{PropName as _, StringToNumber as _};
 use oxc_span::{GetSpan, Span};
+use oxc_syntax::number::ToJsString as _;
 
 use super::{
     Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
@@ -44,8 +46,11 @@ const MAX_UNION_VARIANTS: usize = 4096;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 struct NumKey(u64);
 
-fn format_js_lit_num(value: f64) -> String {
-    if value == 0.0 { "0".to_owned() } else { format!("{value}") }
+fn number_literal<'a>(value: f64) -> EvalType<'a> {
+    if !value.is_finite() {
+        return EvalType::Unknown;
+    }
+    EvalType::NumberLit { text: value.to_js_string(), key: num_key_from_f64(value), label: None }
 }
 
 fn num_key_from_f64(value: f64) -> NumKey {
@@ -79,7 +84,7 @@ fn prop_key_from_eval(ty: &EvalType<'_>) -> Option<PropKey> {
 
 fn prop_key_to_eval<'a>(key: &PropKey) -> EvalType<'a> {
     if key.is_numeric
-        && let Ok(num) = key.name.parse::<f64>()
+        && let Some(num) = finite_number(&key.name)
     {
         return EvalType::NumberLit {
             text: key.name.clone(),
@@ -1036,11 +1041,7 @@ fn eval_lit<'a>(lit: &TSLiteral<'a>) -> EvalType<'a> {
         TSLiteral::StringLiteral(s) => {
             EvalType::StringLit { value: s.value.as_str().to_owned(), label: None }
         }
-        TSLiteral::NumericLiteral(n) => EvalType::NumberLit {
-            text: format_js_lit_num(n.value),
-            key: num_key_from_f64(n.value),
-            label: None,
-        },
+        TSLiteral::NumericLiteral(n) => number_literal(n.value),
         TSLiteral::BooleanLiteral(b) => EvalType::BooleanLit(b.value),
         TSLiteral::BigIntLiteral(bi) => {
             EvalType::StringLit { value: bi.value.as_str().to_owned(), label: None }
@@ -1049,21 +1050,10 @@ fn eval_lit<'a>(lit: &TSLiteral<'a>) -> EvalType<'a> {
             let value = tpl.quasis.first().map(tpl_quasi_str).unwrap_or_default();
             EvalType::StringLit { value, label: None }
         }
-        TSLiteral::UnaryExpression(u) => eval_unary_lit(u),
+        TSLiteral::UnaryExpression(u) => {
+            crate::numbers::unary(u).map(number_literal).unwrap_or(EvalType::Unknown)
+        }
     }
-}
-
-fn eval_unary_lit<'a>(u: &oxc_ast::ast::UnaryExpression<'a>) -> EvalType<'a> {
-    let Expression::NumericLiteral(n) = &u.argument else {
-        return EvalType::Unknown;
-    };
-    #[expect(clippy::wildcard_enum_match_arm, reason = "only unary + and - yield numeric literals")]
-    let val = match u.operator {
-        UnaryOperator::UnaryNegation => -n.value,
-        UnaryOperator::UnaryPlus => n.value,
-        _ => return EvalType::Unknown,
-    };
-    EvalType::NumberLit { text: format_js_lit_num(val), key: num_key_from_f64(val), label: None }
 }
 
 fn eval_array<'ar, 'a>(
@@ -1231,10 +1221,10 @@ fn ast_prop_sig<'a>(prop: &'a TSPropertySignature<'a>) -> Option<AstField<'a>> {
 
 fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey> {
     if let PropertyKey::NumericLiteral(n) = key {
-        return Some(prop_key_numeric(format_js_lit_num(n.value)));
+        return n.value.is_finite().then(|| prop_key_numeric(n.value.to_js_string()));
     }
     if !computed || matches!(key, PropertyKey::StringLiteral(_)) {
-        return Some(prop_key_string(key.static_name()?.into_owned()));
+        return key.prop_name().map(|(name, _)| prop_key_string(name.to_owned()));
     }
     None
 }
@@ -2103,14 +2093,14 @@ fn eval_const_expr<'ar, 'a>(
         Expression::StringLiteral(s) => {
             EvalType::StringLit { value: s.value.as_str().to_owned(), label: None }
         }
-        Expression::NumericLiteral(n) => EvalType::NumberLit {
-            text: format_js_lit_num(n.value),
-            key: num_key_from_f64(n.value),
-            label: None,
-        },
+        Expression::NumericLiteral(n) => number_literal(n.value),
         Expression::BooleanLiteral(b) => EvalType::BooleanLit(b.value),
         Expression::NullLiteral(_) => EvalType::Null,
-        Expression::UnaryExpression(u) => eval_unary_lit(u),
+        Expression::UnaryExpression(_) | Expression::BinaryExpression(_) => {
+            crate::numbers::constant(expr, |_| None)
+                .map(number_literal)
+                .unwrap_or(EvalType::Unresolved)
+        }
         Expression::ArrayExpression(arr) => eval_const_array(scope, arr, state),
         Expression::ObjectExpression(obj) => eval_const_object(scope, obj, state),
         _ => EvalType::Unresolved,
@@ -2189,7 +2179,7 @@ fn enum_member_field<'a>(member: &UnionMember) -> Option<ComputedField<'a>> {
             value: EvalType::StringLit { value: value.clone(), label: Some(label.clone()) },
         }),
         UnionMember::NumberLiteral { text, label: Some(label) } => {
-            let num = text.parse::<f64>().unwrap_or(0.0);
+            let num = finite_number(text)?;
             Some(ComputedField {
                 key: prop_key_string(label.clone()),
                 optional: false,
@@ -3199,7 +3189,28 @@ fn capture_infer_hole<'a>(
 }
 
 fn finite_number(text: &str) -> Option<f64> {
-    text.parse::<f64>().ok().filter(|n| n.is_finite())
+    // TS excludes the empty template capture even though Number("") is zero.
+    // Oxc 0.152 also accepts a leading '+' after a radix prefix via from_str_radix.
+    if text.is_empty()
+        || text
+            .split_once('+')
+            .is_some_and(|(prefix, _)| prefix.ends_with(['x', 'X', 'b', 'B', 'o', 'O']))
+    {
+        return None;
+    }
+    let value = text.string_to_number();
+    value.is_finite().then_some(value)
+}
+
+fn inferred_number<'a>(sub: &str) -> Option<EvalType<'a>> {
+    let n = finite_number(sub)?;
+    // TypeScript only infers a literal when it round-trips through Number.
+    let text = n.to_js_string();
+    Some(if text == sub {
+        EvalType::NumberLit { text, key: num_key_from_f64(n), label: None }
+    } else {
+        EvalType::Number
+    })
 }
 
 fn coerce_inferred_str<'a>(
@@ -3212,11 +3223,7 @@ fn coerce_inferred_str<'a>(
     };
     let c_ty = eval_ts_type(m.scope, c_ast, m.state);
     let candidate = if matches!(c_ty, EvalType::Number) {
-        finite_number(sub).map(|n| EvalType::NumberLit {
-            text: sub.to_owned(),
-            key: num_key_from_f64(n),
-            label: None,
-        })?
+        inferred_number(sub)?
     } else {
         EvalType::StringLit { value: sub.to_owned(), label: None }
     };
@@ -4023,14 +4030,13 @@ fn union_member_to_eval<'a>(member: &UnionMember) -> EvalType<'a> {
         UnionMember::StringLiteral { value, label } => {
             EvalType::StringLit { value: value.clone(), label: label.clone() }
         }
-        UnionMember::NumberLiteral { text, label } => {
-            let n = text.parse::<f64>().unwrap_or(0.0);
-            EvalType::NumberLit {
+        UnionMember::NumberLiteral { text, label } => finite_number(text)
+            .map(|n| EvalType::NumberLit {
                 text: text.clone(),
                 key: num_key_from_f64(n),
                 label: label.clone(),
-            }
-        }
+            })
+            .unwrap_or(EvalType::Unknown),
         UnionMember::String => EvalType::String,
         UnionMember::Number => EvalType::Number,
         UnionMember::Boolean => EvalType::Boolean,

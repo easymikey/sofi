@@ -558,15 +558,20 @@ fn first_conflict(
     state: &SearchState,
     pushed_asks: &[PackageName],
 ) -> Option<Conflict> {
-    let violated = pushed_asks.iter().find_map(|dep| violated_for(state, dep));
+    let violated = pushed_asks.iter().find_map(|dep| violated_for(inputs, state, dep));
     violated.or_else(|| pushed_asks.iter().find_map(|dep| wipeout_for(inputs, state, dep)))
 }
 
-fn violated_for(state: &SearchState, dep: &PackageName) -> Option<Conflict> {
+fn violated_for(
+    inputs: &ResolverInputs<'_>,
+    state: &SearchState,
+    dep: &PackageName,
+) -> Option<Conflict> {
     let picked = state.chosen.get(dep)?;
     let asks = state.requirements_by_package.get(dep)?;
-    let latest_ask = asks.last()?;
-    (!latest_ask.range.allows(&picked.version)).then(|| Conflict {
+    let new_ask = core::slice::from_ref(asks.last()?);
+    let latest = inputs.packuments.0.get(dep)?.latest.as_ref();
+    (!fits_published(&picked.version, new_ask, latest)).then(|| Conflict {
         depth: state.chosen.len(),
         name: dep.clone(),
         requirements: asks.clone(),
@@ -685,6 +690,9 @@ mod tests {
         ("b", &[("1.0.0", &[("c", "^1")])], "1.0.0"),
         ("c", &[("1.0.0", &[]), ("2.0.0", &[])], "2.0.0"),
         ("next", &[("0.9.0", &[]), ("1.0.0-rc.3", &[])], "1.0.0-rc.3"),
+        ("foo", &[("0.9.0", &[]), ("1.0.0-rc.3", &[])], "1.0.0-rc.3"),
+        ("zoo", &[("1.0.0", &[("foo", "*")])], "1.0.0"),
+        ("bar", &[("1.0.0", &[("foo", "*")])], "1.0.0"),
         ("odd", &[("1.0.0", &[("lib", "banana")])], "1.0.0"),
         ("ws", &[("1.0.0", &[("lib", "^1")]), ("2.0.0", &[("x", "workspace:*")])], "1.0.0"),
     ];
@@ -866,6 +874,8 @@ mod tests {
     #[case::latest_does_not_satisfy(&[("lib", "^2")], &[], &[("lib", "2.0.0")])]
     #[case::highest_remaining(&[("lib", "1.0.0 || 2.0.0")], &[], &[("lib", "2.0.0")])]
     #[case::prerelease_latest(&[("next", "*")], &[], &[("next", "1.0.0-rc.3")])]
+    #[case::wildcard_after_foo(&[("foo", "*"), ("zoo", "*")], &[], &[("foo", "1.0.0-rc.3"), ("zoo", "1.0.0")])]
+    #[case::wildcard_before_foo(&[("foo", "*"), ("bar", "*")], &[], &[("foo", "1.0.0-rc.3"), ("bar", "1.0.0")])]
     #[case::preferred_prerelease_latest(&[("next", "*")], &[("next", "1.0.0-rc.3")], &[("next", "1.0.0-rc.3")])]
     #[case::prerelease_range(&[("next", "^0.9")], &[], &[("next", "0.9.0")])]
     #[case::asked_twice(&[("lib", "^1"), ("lib", "<1.2.0")], &[], &[("lib", "1.0.0")])]

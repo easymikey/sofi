@@ -556,9 +556,12 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::single_file("out/mod.rs")]
-    #[case::file_per_manifest("out")]
-    fn file_layout_leaves_adjacent_generated_files_alone(#[case] target: &str) {
+    #[case::single_file("out/mod.rs", "out/mod.rs")]
+    #[case::file_per_manifest("out", "out/_mod.rs")]
+    fn file_layout_leaves_adjacent_generated_files_alone(
+        #[case] target: &str,
+        #[case] generated: &str,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         library(dir, "mod", &fixture("button.json")).unwrap();
@@ -582,7 +585,7 @@ mod tests {
             let output = run(manifest, target, extra).unwrap();
             assert!(output.status.success(), "{}", stderr(&output));
             assert_eq!(std::fs::read(&neighbor).unwrap(), expected);
-            assert!(dir.join("out/mod.rs").is_file());
+            assert!(dir.join(generated).is_file());
         }
     }
 

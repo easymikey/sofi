@@ -1,6 +1,6 @@
 //! `sofi why`: the entries of `[dependencies]` that pull a package in.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, VecDeque, btree_map};
 use std::path::PathBuf;
 
 use crate::{
@@ -104,79 +104,49 @@ enum Entry {
     Library { key: String, dependencies: Vec<PackageName> },
 }
 
-impl Entry {
-    /// The key of the entry, then the packages down to `package`, each asked
-    /// for by the one before; none when the entry does not lead there.
-    fn chain(&self, package: &str, resolution: &Resolution) -> Option<Vec<String>> {
-        entry_chain(self, package, resolution)
-    }
-}
-
+/// The shortest chain from this entry to `package`, if one exists.
 fn entry_chain(entry: &Entry, package: &str, resolution: &Resolution) -> Option<Vec<String>> {
-    match entry {
-        Entry::Registry(name) => find_chain(name, package, resolution),
-        Entry::Library { key, .. } if key == package => Some(vec![key.clone()]),
-        Entry::Library { key, dependencies } => {
-            library_chain(key, dependencies, package, resolution)
-        }
+    let (roots, prefix) = match entry {
+        Entry::Registry(name) => (core::slice::from_ref(name), None),
+        Entry::Library { key, .. } if key == package => return Some(vec![key.clone()]),
+        Entry::Library { key, dependencies } => (dependencies.as_slice(), Some(key)),
+    };
+    let mut parents: BTreeMap<_, _> = roots.iter().map(|name| (name.as_str(), None)).collect();
+    let mut level: VecDeque<_> = roots.iter().collect();
+    while !parents.contains_key(package) {
+        level.front()?;
+        level = next_level(level, resolution, &mut parents);
     }
+    let path = core::iter::successors(Some(package), |name| parents.get(name).copied().flatten());
+    let mut chain: Vec<_> = path.map(str::to_owned).chain(prefix.cloned()).collect();
+    chain.reverse();
+    Some(chain)
 }
 
-fn library_chain(
-    key: &str,
-    dependencies: &[PackageName],
-    package: &str,
-    resolution: &Resolution,
-) -> Option<Vec<String>> {
-    let rest =
-        dependencies.iter().find_map(|dependency| find_chain(dependency, package, resolution))?;
-    Some(core::iter::once(key.to_owned()).chain(rest).collect())
-}
-
-fn find_chain(from: &PackageName, to: &str, resolution: &Resolution) -> Option<Vec<String>> {
-    let mut seen = BTreeSet::new();
-    let mut path = trace_chain(from, to, resolution, &mut seen)?;
-    path.reverse();
-    Some(path.into_iter().map(ToString::to_string).collect())
-}
-
-/// The packages from `from` down to `to` in reverse order, each asked for by
-/// the one before.
-///
-/// `seen` is the active trail on the way here, inserted on entry and removed on
-/// unwind so a cycle ends the branch without per-hop set cloning.
-fn trace_chain<'a>(
-    from: &'a PackageName,
-    to: &str,
+/// Record only the first route to each name, including when several parents share it.
+fn next_level<'a>(
+    level: VecDeque<&'a PackageName>,
     resolution: &'a Resolution,
-    seen: &mut BTreeSet<&'a PackageName>,
-) -> Option<Vec<&'a PackageName>> {
-    if from.as_str() == to {
-        return Some(vec![from]);
-    }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "FBIP cycle-guard trail inserts on entry and removes on unwind to avoid per-hop BTreeSet clones"
-    )]
-    if !seen.insert(from) {
-        return None;
-    }
-    let found = resolution.get(from).and_then(|resolved| {
-        resolved
-            .release
-            .dependencies
-            .iter()
-            .find_map(|(next, _)| trace_chain(next, to, resolution, seen))
-    });
-    seen.remove(from);
-    found.map(|mut reversed| {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "FBIP reverse-unwind builder pushes in O(1) per hop and reverses once at the root"
-        )]
-        reversed.push(from);
-        reversed
-    })
+    parents: &mut BTreeMap<&'a str, Option<&'a str>>,
+) -> VecDeque<&'a PackageName> {
+    level
+        .into_iter()
+        .filter_map(|name| resolution.get(name).map(|resolved| (name, resolved)))
+        .flat_map(|(name, resolved)| {
+            resolved.release.dependencies.iter().map(move |(next, _)| (name, next))
+        })
+        .filter_map(|(name, next)| discover(parents, name, next))
+        .collect()
+}
+
+fn discover<'a>(
+    parents: &mut BTreeMap<&'a str, Option<&'a str>>,
+    name: &'a PackageName,
+    next: &'a PackageName,
+) -> Option<&'a PackageName> {
+    let btree_map::Entry::Vacant(slot) = parents.entry(next.as_str()) else { return None };
+    slot.insert(Some(name.as_str()));
+    Some(next)
 }
 
 /// Every way the package is pulled in, an entry first.
@@ -202,7 +172,7 @@ impl DependencyChains {
             .map(|(key, dependencies)| Entry::Library { key, dependencies });
         let chains: Vec<_> = registry_roots
             .chain(library_roots)
-            .filter_map(|entry| entry.chain(&package, &resolution))
+            .filter_map(|entry| entry_chain(&entry, &package, &resolution))
             .collect();
         match (chains.is_empty(), entries.is_empty()) {
             (false, _) => Ok(Self { package, chains }),
@@ -375,7 +345,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
 
     fn dep_packument(deps: &[(&str, &str)]) -> String {
         let integrity = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
-        let deps_map: alloc::collections::BTreeMap<_, _> = deps.iter().copied().collect();
+        let deps_map: BTreeMap<_, _> = deps.iter().copied().collect();
         serde_json::json!({
             "versions": {
                 "1.0.0": {
@@ -387,12 +357,17 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         .to_string()
     }
 
-    #[test]
-    fn deep_chain_terminates_dead_cycles_and_preserves_order() -> Fallible {
+    #[rstest]
+    #[case::dead_cycle(&[("dead", "^1"), ("mid1", "^1")], "root > mid1 > mid2 > mid3 > target")]
+    #[case::shorter_path_last(&[("mid1", "^1"), ("mid3", "^1")], "root > mid3 > target")]
+    fn shortest_chain_preserves_order(
+        #[case] roots: &[(&str, &str)],
+        #[case] expected: &str,
+    ) -> Fallible {
         let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [
-            ("root", dep_packument(&[("dead", "^1"), ("mid1", "^1")])),
+            ("root", dep_packument(roots)),
             ("dead", dep_packument(&[("cycle", "^1")])),
             ("cycle", dep_packument(&[("dead", "^1")])),
             ("mid1", dep_packument(&[("mid2", "^1")])),
@@ -403,16 +378,20 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         .into_iter()
         .map(|(name, text)| Ok((key(name)?, Ok(text))))
         .collect::<Result<_, crate::range::ParseError>>()?;
-        let config = "[dependencies]\nroot = \"^1\"\n";
+        let config = r#"[dependencies]
+root = "^1"
+ui = { path = "ui", output = "ui.rs" }
+"#;
+        let ui = r#"{"dependencies":{"root":"^1","target":"^1"}}"#;
         let responses = Responses {
-            read: sofi_toml_only([found("sofi.toml", config)]),
+            read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", ui)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument,
             ..Responses::default()
         };
         let round = run(why("target", Format::Text), &responses, Verbosity::Normal);
         let report = round_report(round).ok_or("not done")?;
-        assert_eq!(report.lines, ["root > mid1 > mid2 > mid3 > target"]);
+        assert_eq!(report.lines, [expected, "ui > target"]);
         Ok(())
     }
 }

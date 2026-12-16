@@ -66,6 +66,7 @@ mod manifest;
 #[cfg(feature = "maud")]
 pub mod maud;
 mod model;
+mod numbers;
 mod packages;
 mod plan;
 #[cfg(test)]

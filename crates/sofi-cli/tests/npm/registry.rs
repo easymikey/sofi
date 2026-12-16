@@ -329,7 +329,8 @@ local = {{ path = "local" }}
         // given a private registry for @acme that wants a token, a public one for
         // the rest, and the token in the environment
         let public = MiniRegistry::start(None).unwrap();
-        let private = MiniRegistry::start(Some("s3cret")).unwrap();
+        let token = "s3cret${LITERAL}";
+        let private = MiniRegistry::start(Some(token)).unwrap();
         let npmrc = format!(
             "registry={}\n@acme:registry={}\n//{}/:_authToken=${{ACME_TOKEN}}\n",
             public.url,
@@ -338,16 +339,28 @@ local = {{ path = "local" }}
         );
 
         // when the kit and, through it, its icons and lit are added
-        let output = add(&npmrc, "", &[("ACME_TOKEN", "s3cret")], &["@acme/ui-kit@^1"]).unwrap();
+        let output = add(&npmrc, "", &[("ACME_TOKEN", token)], &["@acme/ui-kit@^1"]).unwrap();
 
         // then the three packages are pinned, the private registry was asked with
         // the token, and the public one, asked for lit only, never saw the token
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(added_pins(&output), ["@acme/icons@1.2.0", "@acme/ui-kit@1.1.0", "lit@3.3.1"]);
-        let bearer = Some("Bearer s3cret".to_owned());
+        let bearer = Some(format!("Bearer {token}"));
         let (asked_private, asked_public) = (private.authorizations(), public.authorizations());
         assert!(!asked_private.is_empty() && asked_private.iter().all(|seen| *seen == bearer));
         assert!(!asked_public.is_empty() && asked_public.iter().all(Option::is_none));
+    }
+
+    #[rstest]
+    #[case::value("registry=${TOKEN}", "not a registry URL")]
+    #[case::key("@${TOKEN}:registry=invalid", "not a registry URL")]
+    #[case::unclosed("//h/:_authToken=${TOKEN", "unclosed variable")]
+    #[case::nul("//h/:_authToken=${A\0B}", "is not set")]
+    fn malformed_npmrc_reports_no_secret(#[case] text: &str, #[case] message: &str) {
+        let output = add(text, "", &[("TOKEN", "s3cret")], &["lit"]).unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(stderr(&output).contains(message), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("s3cret"));
     }
 
     #[test]

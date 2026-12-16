@@ -11,10 +11,11 @@ use oxc_ast::ast::{
     BindingPattern, Class, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
     Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
     TSImportTypeQualifier, TSInterfaceDeclaration, TSInterfaceHeritage, TSSignature, TSType,
-    TSTypeAliasDeclaration, TSTypeParameter, UnaryOperator, VariableDeclarator,
+    TSTypeAliasDeclaration, TSTypeParameter, VariableDeclarator,
 };
 use oxc_parser::Parser;
 use oxc_span::SourceType;
+use oxc_syntax::number::ToJsString as _;
 
 #[cfg(test)]
 use crate::model::{self, TypeAnalysis, ValueType};
@@ -1486,7 +1487,9 @@ fn index_enum<'a>(en: &'a TSEnumDeclaration<'a>, module: &mut ArenaModule<'a>) {
         .body
         .members
         .iter()
-        .scan(Some(0.0), |next, member| Some(enum_member(member, next)))
+        .scan((Some(0.0), BTreeMap::new()), |(next, prior), member| {
+            Some(enum_member(member, name, next, prior))
+        })
         .collect();
     if let Some(members) = members {
         module.types.insert(name, ArenaTypeDef::Enum(members.clone()));
@@ -1494,42 +1497,40 @@ fn index_enum<'a>(en: &'a TSEnumDeclaration<'a>, module: &mut ArenaModule<'a>) {
     }
 }
 
-fn enum_member(member: &TSEnumMember<'_>, next: &mut Option<f64>) -> Option<UnionMember> {
+fn enum_reference<'a>(expr: &Expression<'a>, name: &str) -> Option<&'a str> {
+    if let Expression::Identifier(id) = expr {
+        return Some(id.name.as_str());
+    }
+    let Expression::StaticMemberExpression(access) = expr else { return None };
+    (!access.optional && access.object.is_specific_id(name)).then(|| access.property.name.as_str())
+}
+
+fn enum_member<'a>(
+    member: &TSEnumMember<'a>,
+    name: &str,
+    next: &mut Option<f64>,
+    prior: &mut BTreeMap<&'a str, f64>,
+) -> Option<UnionMember> {
     if matches!(member.id, TSEnumMemberName::ComputedTemplateString(_)) {
         return None;
     }
-    let label = member.id.static_name().as_str().to_owned();
-    let value = match member.initializer.as_ref() {
+    let label = member.id.static_name().as_str();
+    let value = match member.initializer.as_ref().map(Expression::without_parentheses) {
         Some(Expression::StringLiteral(s)) => {
             *next = None;
             return Some(UnionMember::StringLiteral {
                 value: s.value.as_str().to_owned(),
-                label: Some(label),
+                label: Some(label.to_owned()),
             });
         }
-        Some(Expression::NumericLiteral(n)) => n.value,
-        Some(Expression::UnaryExpression(unary)) => signed_number(unary)?,
+        Some(expr) => crate::numbers::constant(expr, |reference| {
+            prior.get(enum_reference(reference, name)?).copied()
+        })?,
         None => (*next)?,
-        Some(_) => return None,
     };
-    if !value.is_finite() {
-        return None;
-    }
+    prior.entry(label).or_insert(value);
     *next = Some(value + 1.0);
-    Some(UnionMember::NumberLiteral { text: value.to_string(), label: Some(label) })
-}
-
-fn signed_number(unary: &oxc_ast::ast::UnaryExpression<'_>) -> Option<f64> {
-    let Expression::NumericLiteral(n) = &unary.argument else { return None };
-    match unary.operator {
-        UnaryOperator::UnaryNegation => Some(-n.value),
-        UnaryOperator::UnaryPlus => Some(n.value),
-        UnaryOperator::LogicalNot
-        | UnaryOperator::BitwiseNot
-        | UnaryOperator::Typeof
-        | UnaryOperator::Void
-        | UnaryOperator::Delete => None,
-    }
+    Some(UnionMember::NumberLiteral { text: value.to_js_string(), label: Some(label.to_owned()) })
 }
 
 #[cfg(test)]
