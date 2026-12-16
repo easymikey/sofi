@@ -184,8 +184,8 @@ pub struct LibraryGeneration {
 
 // Even a name or scope can contain a misplaced registry URL. Keep the
 // original fields for callers while omitting credentials from the display.
-fn displayed_value(text: &str) -> alloc::borrow::Cow<'_, str> {
-    if text.contains(":/") || text.starts_with("//") {
+pub(crate) fn displayed_value(text: &str) -> alloc::borrow::Cow<'_, str> {
+    if text.contains(":/") || text.contains("//") || (text.contains(':') && text.contains('@')) {
         crate::registry_url::RedactedUrl::from(text).to_string().into()
     } else {
         text.into()

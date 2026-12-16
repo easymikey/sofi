@@ -261,6 +261,9 @@ mod tests {
                 "  × cannot use the entry a of sofi.toml".into(),
                 "  ╰─▶   × lib/a/package.json has no customElements field inside the package"
                     .into(),
+                "        help: Set customElements in package.json to a manifest inside the package."
+                    .into(),
+                "              Run `sofi explain SOFI0528` for details.".into(),
                 String::new(),
             ])
         );
@@ -276,6 +279,7 @@ mod tests {
             Some(vec![
                 "  × the entries a and b both write out.rs".into(),
                 "  help: give each entry its own output".into(),
+                "        Run `sofi explain SOFI0517` for details.".into(),
             ])
         );
     }

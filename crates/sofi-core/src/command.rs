@@ -18,6 +18,8 @@ pub(crate) mod update;
 pub(crate) mod vendor;
 pub(crate) mod why;
 
+pub use vendor::Error as VendorError;
+
 use alloc::collections::BTreeSet;
 use core::ops::ControlFlow;
 use std::path::{Path, PathBuf};

@@ -141,9 +141,13 @@ fn read_library_entry(root: &Path) -> Result<Option<(PackageName, PackageDir)>, 
     let Some(raw_name) = entry.name.as_deref() else {
         return Ok(None);
     };
-    let name: PackageName = raw_name
-        .parse()
-        .map_err(|err| format!("invalid package name `{raw_name}` in {}: {err}", root.display()))?;
+    let name: PackageName = raw_name.parse().map_err(|err| {
+        let redacted = (raw_name.contains(':') || raw_name.contains("//"))
+            .then(|| sofi_core::registry_url::RedactedUrl::from(raw_name));
+        let shown =
+            redacted.as_ref().map(sofi_core::registry_url::RedactedUrl::as_str).unwrap_or(raw_name);
+        format!("invalid package name `{shown}` in {}: {err}", root.display())
+    })?;
     Ok(Some((name, entry)))
 }
 

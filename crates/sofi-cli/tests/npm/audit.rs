@@ -56,8 +56,8 @@ mod tests {
     #[case::an_advisory_of_a_pinned_package_is_a_line_and_exit_status_1(
         KIT,
         1,
-        &["lit 3.3.1: GHSA-lit1 prototype pollution"],
-        &[r#"{"kind":"advisory","name":"lit","version":"3.3.1","id":"GHSA-lit1","title":"prototype pollution"}"#]
+        &["lit 3.3.1: GHSA-lit1 prototype pollution (sofi explain SOFI0411)"],
+        &[r#"{"kind":"advisory","name":"lit","version":"3.3.1","id":"GHSA-lit1","title":"prototype pollution","code":"SOFI0411","help":"Read the advisory and update the affected dependency to a verified fixed version."}"#]
     )]
     #[case::packages_without_advisories_are_clean_and_silent(ICONS, 0, &[], &[])]
     fn audit_tells_the_advisories_in_text_and_json_and_writes_nothing(
@@ -101,9 +101,9 @@ mod tests {
         assert_eq!(
             lines(&output.stdout).unwrap(),
             [
-                "@acme/icons 1.2.0: 2 first warning",
-                "@acme/icons 1.2.0: 1 second",
-                "lit 3.3.1: 3 last package",
+                "@acme/icons 1.2.0: 2 first warning (sofi explain SOFI0411)",
+                "@acme/icons 1.2.0: 1 second (sofi explain SOFI0411)",
+                "lit 3.3.1: 3 last package (sofi explain SOFI0411)",
             ]
         );
     }

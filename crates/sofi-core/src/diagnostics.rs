@@ -1,6 +1,9 @@
 //! Stable diagnostic codes and their explanations for the CLI and reference pages.
 
+mod cli;
+mod commands;
 mod config;
+mod delivery;
 mod findings;
 mod general;
 mod generation;
@@ -38,6 +41,18 @@ pub struct Entry {
     pub related: &'static [&'static str],
 }
 
+// The allocation tests enforce strict ordering across section boundaries.
+static SECTIONS: &[&[Entry]] = &[
+    general::ENTRIES,
+    config::ENTRIES,
+    registry::ENTRIES,
+    generation::ENTRIES,
+    findings::ENTRIES,
+    delivery::ENTRIES,
+    commands::ENTRIES,
+    cli::ENTRIES,
+];
+
 /// Lists active diagnostics in ascending code order.
 ///
 /// # Examples
@@ -48,9 +63,7 @@ pub struct Entry {
 /// assert!(codes.is_sorted());
 /// ```
 pub fn entries() -> impl Iterator<Item = &'static Entry> {
-    [general::ENTRIES, config::ENTRIES, registry::ENTRIES, generation::ENTRIES, findings::ENTRIES]
-        .into_iter()
-        .flatten()
+    SECTIONS.iter().copied().flatten()
 }
 
 /// Finds an exact, case-sensitive code or returns `None` for an unknown or retired code.
@@ -64,7 +77,25 @@ pub fn entries() -> impl Iterator<Item = &'static Entry> {
 /// ```
 #[must_use]
 pub fn lookup(code: &str) -> Option<&'static Entry> {
-    entries().find(|entry| entry.code == code)
+    let section =
+        SECTIONS.partition_point(|entries| entries.last().is_none_or(|last| last.code < code));
+    let entries = SECTIONS.get(section)?;
+    entries.get(entries.binary_search_by(|entry| entry.code.cmp(code)).ok()?)
+}
+
+/// Finds the first registered diagnostic on an error or its diagnostic sources.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::{diagnostics, file};
+/// let error = file::Error::Missing { path: "sofi.toml".into() };
+/// assert_eq!(diagnostics::for_error(&error).map(|entry| entry.code), Some("SOFI0105"));
+/// ```
+#[must_use]
+pub fn for_error(error: &dyn miette::Diagnostic) -> Option<&'static Entry> {
+    core::iter::successors(Some(error), |cause| cause.diagnostic_source())
+        .find_map(|cause| lookup(&cause.code()?.to_string()))
 }
 
 /// Short help for records emitted directly by commands rather than the CLI renderer.

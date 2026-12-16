@@ -318,3 +318,6 @@ mod tests {
         assert!(violations.is_empty(), "core modules import crate::command: {violations:?}");
     }
 }
+
+#[cfg(test)]
+mod diagnostics;

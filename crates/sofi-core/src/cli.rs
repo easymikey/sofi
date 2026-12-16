@@ -61,15 +61,32 @@ impl TypedValueParser for RegistryValueParser {
             Ok(url) => return Ok(url),
             Err(error) => error,
         };
-        let help = miette::Diagnostic::help(&error)
-            .map(|help| help.to_string())
-            .unwrap_or_else(|| "provide an absolute registry URL".to_owned());
-        let label = arg.map(ToString::to_string).unwrap_or_else(|| "--registry <URL>".to_owned());
-        Err(cmd.clone().error(
-            clap::error::ErrorKind::ValueValidation,
-            format!("invalid value for '{label}': {help}"),
-        ))
+        Err(registry_error(cmd, arg, &error))
     }
+}
+
+fn registry_error(
+    cmd: &clap::Command,
+    arg: Option<&clap::Arg>,
+    error: &dyn miette::Diagnostic,
+) -> clap::Error {
+    let help = error
+        .help()
+        .map(|help| help.to_string())
+        .unwrap_or_else(|| "provide an absolute registry URL".to_owned());
+    let label = arg.map(ToString::to_string).unwrap_or_else(|| "--registry <URL>".to_owned());
+    // A preformatted clap error carries no source. Keep just the typed code,
+    // never the rejected URL, alongside the redacted usage message.
+    let mut failure = cmd.clone().error(
+        clap::error::ErrorKind::ValueValidation,
+        format!("invalid value for '{label}': {help}"),
+    );
+    let Some(code) = error.code() else { return failure };
+    failure.insert(
+        clap::error::ContextKind::Custom,
+        clap::error::ContextValue::String(code.to_string()),
+    );
+    failure
 }
 
 /// Colours of the help, as cargo's.

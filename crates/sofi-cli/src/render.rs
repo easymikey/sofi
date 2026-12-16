@@ -91,7 +91,7 @@ impl<'a> TextNode<'a> {
             entry: registered(original),
             cause,
             source,
-            related: original.related().into_iter().flatten().map(Self::new).collect(),
+            related: own_related(original).map(Self::new).collect(),
         }
     }
 }
@@ -108,6 +108,67 @@ struct TextCause {
 impl TextCause {
     fn new(error: &(dyn Error + 'static)) -> Self {
         Self { message: cause_message(error), source: error.source().map(Self::new).map(Box::new) }
+    }
+}
+
+// A build script returns an owned report rather than printing via TextNode.
+// Keep normal core diagnostics downcastable, but never give the default
+// miette handler a raw TOML source or the unredacted Display of sofi::Errors.
+#[derive(Debug, thiserror::Error, Diagnostic)]
+#[error("{detail}")]
+#[diagnostic(forward(detail))]
+struct BuildDiagnostic {
+    detail: miette::MietteDiagnostic,
+    source: Option<TextCause>,
+    #[related]
+    related: Vec<Self>,
+}
+
+impl BuildDiagnostic {
+    fn new(error: &dyn Diagnostic) -> Self {
+        let chain = || successors(Some(error), |node| node.diagnostic_source());
+        let entry = chain().find_map(registered);
+        let mut detail = miette::MietteDiagnostic::new(error.to_string());
+        detail.code = entry.map(|item| item.code.to_owned());
+        detail.help = chain()
+            .find_map(Diagnostic::help)
+            .map(|help| help.to_string())
+            .or_else(|| entry.map(|item| item.help.to_owned()));
+        Self {
+            detail,
+            source: error.source().map(TextCause::new),
+            related: related_chain(error).map(Self::new).collect(),
+        }
+    }
+}
+
+fn has_toml_source(error: &dyn Diagnostic) -> bool {
+    successors(error.source(), |source| (*source).source()).any(|source| {
+        cause_ref::<toml_edit::de::Error>(source).is_some()
+            || cause_ref::<toml_edit::TomlError>(source).is_some()
+    }) || related_chain(error).any(has_toml_source)
+}
+
+pub(crate) fn build_report(error: sofi_core::error::Error) -> miette::Report {
+    if has_toml_source(&error) {
+        miette::Report::new(BuildDiagnostic::new(&error))
+    } else {
+        miette::Report::new(error)
+    }
+}
+
+#[derive(Debug, thiserror::Error, Diagnostic)]
+#[error("multiple generation errors")]
+#[diagnostic(code(SOFI0959))]
+struct BuildErrors(#[related] Vec<BuildDiagnostic>);
+
+pub(crate) fn generation_report(errors: &sofi::Errors) -> miette::Report {
+    let mut items = errors.iter().map(|error| BuildDiagnostic::new(&GenerationError(error)));
+    match (items.next(), items.next()) {
+        (Some(only), None) => miette::Report::new(only),
+        (first, second) => {
+            miette::Report::new(BuildErrors(first.into_iter().chain(second).chain(items).collect()))
+        }
     }
 }
 
@@ -196,6 +257,26 @@ fn registered(error: &dyn Diagnostic) -> Option<&'static diagnostics::Entry> {
     diagnostics::lookup(&error.code()?.to_string())
 }
 
+// A miette `forward` wrapper exposes its source's related items too. Visit
+// those on the source, not twice. Distinct siblings can share a code.
+fn own_related(error: &dyn Diagnostic) -> impl Iterator<Item = &dyn Diagnostic> {
+    let cause = error.diagnostic_source();
+    let forwarded = cause.is_some_and(|inner| {
+        error.related().into_iter().flatten().map(std::ptr::from_ref).eq(inner
+            .related()
+            .into_iter()
+            .flatten()
+            .map(std::ptr::from_ref))
+    });
+    error.related().into_iter().flatten().filter(move |_| !forwarded)
+}
+
+// JSON flattens diagnostic sources into cause strings. Retain the related
+// diagnostics of each nested aggregate alongside those strings.
+fn related_chain(error: &dyn Diagnostic) -> impl Iterator<Item = &dyn Diagnostic> {
+    successors(Some(error), |node| node.diagnostic_source()).flat_map(own_related)
+}
+
 fn theme() -> GraphicalTheme {
     use std::io::IsTerminal as _;
     if !cfg!(test) && std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
@@ -263,8 +344,7 @@ fn json_report(
             None => json!({ "span": span }),
         }
     });
-    let related =
-        error.related().into_iter().flatten().map(|item| json_report(item, source, false));
+    let related = related_chain(error).map(|item| json_report(item, source, false));
     let fields = [
         ("message", Some(error.to_string().into())),
         ("code", code),
@@ -360,6 +440,48 @@ mod tests {
         assert!(!json.contains("private-marker"));
         let record: Value = serde_json::from_str(json).unwrap();
         assert_eq!(record["causes"], json!(["invalid TOML configuration"]));
+    }
+
+    #[test]
+    fn a_build_reports_one_leaf_or_each_related_failure_in_order() {
+        let source = toml_edit::de::from_str::<String>(INVALID_TOML).unwrap_err();
+        let errors = sofi::Errors::from(sofi::Error::Pins {
+            path: "sofi.toml".into(),
+            source: Box::new(source),
+        });
+        let single = super::generation_report(&errors);
+        assert_eq!(single.code().unwrap().to_string(), "SOFI0501");
+        assert!(!format!("{single:?}").contains("private-marker"));
+        let combined = super::generation_report(&errors.combine(sofi::Error::OutDir.into()));
+        assert_eq!(combined.code().unwrap().to_string(), "SOFI0959");
+        let codes: Vec<_> =
+            combined.related().unwrap().map(|item| item.code().unwrap().to_string()).collect();
+        assert_eq!(codes, ["SOFI0501", "SOFI0507"]);
+        assert!(!format!("{combined:?}").contains("private-marker"));
+    }
+
+    #[derive(Debug, thiserror::Error, Diagnostic)]
+    #[error("cannot use the project")]
+    #[diagnostic(forward(source))]
+    struct ProjectFailure {
+        #[diagnostic_source]
+        source: sofi_core::error::Error,
+    }
+
+    #[test]
+    fn forwarding_an_aggregate_preserves_distinct_siblings_without_repeating_them() {
+        let config = "[dependencies]\na = {}\nb = {}";
+        let problems =
+            sofi_core::config::read_file(std::path::Path::new("sofi.toml"), config).unwrap_err();
+        let error = ProjectFailure { source: problems.into() };
+        let text = render(&error, Format::Text).join("\n");
+        assert_eq!(text.matches("SOFI0221").count(), 1, "{text}");
+        assert_eq!(text.matches("SOFI0211").count(), 2, "{text}");
+        let record: Value = serde_json::from_str(&render(&error, Format::Json)[0]).unwrap();
+        assert_eq!(record["code"], "SOFI0221");
+        assert_eq!(record["related"].as_array().unwrap().len(), 2);
+        assert_eq!(record["related"][0]["code"], "SOFI0211");
+        assert_eq!(record["related"][1]["code"], "SOFI0211");
     }
 
     #[test]

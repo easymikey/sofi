@@ -9,7 +9,7 @@ use crate::{
         Command,
         fetch::{self, Fetch},
     },
-    config::{Assets, Bundles},
+    config::{Assets, Bundles, displayed_value},
     exchange::{CacheKeys, InCache},
     file::{self, CopyPair, CopyPairs, CopyStatus, Dir, Dirs, File, Paths},
     integrity::Integrity,
@@ -137,7 +137,7 @@ pub struct Vendor {
 pub enum Error {
     /// Neither `<DIR>` nor `[vendor] dir` was provided.
     #[error("no vendor directory given")]
-    #[diagnostic(help("pass <DIR> or set [vendor] dir = \"...\" in sofi.toml"))]
+    #[diagnostic(code(SOFI0800), help("{}", crate::diagnostics::native_help(self)))]
     MissingDir,
     /// A file to copy is gone, or cannot be used.
     #[error(transparent)]
@@ -145,20 +145,23 @@ pub enum Error {
     File(#[from] file::Error),
     /// A package is pinned and there is no cache directory to find it in.
     #[error("there is no cache directory")]
-    #[diagnostic(help("set XDG_CACHE_HOME or HOME"))]
+    #[diagnostic(code(SOFI0322), help("{}", crate::diagnostics::native_help(self)))]
     NoCache,
     /// The name of the library's package.json, which names its vendor
     /// directory, is not a package name.
     #[error("cannot vendor the library at {}", path.display())]
+    #[diagnostic(forward(source))]
     Library {
         /// The library folder.
         path: PathBuf,
         /// Why the name is not one.
         #[source]
+        #[diagnostic_source]
         source: ParseError,
     },
     /// The `version` of a package.json is not a version.
-    #[error("{text} in {} is not a version", path.display())]
+    #[error("{} in {} is not a version", displayed_value(.text), path.display())]
+    #[diagnostic(code(SOFI0801))]
     NotAVersion {
         /// The package.json.
         path: PathBuf,
@@ -167,6 +170,7 @@ pub enum Error {
     },
     /// An entry lists an asset the package does not have.
     #[error("{name} lists the asset {} and the package has no such file", path.display())]
+    #[diagnostic(code(SOFI0802))]
     NoAsset {
         /// The entry.
         name: PackageName,
@@ -175,9 +179,11 @@ pub enum Error {
     },
     /// Strict vendoring cannot identify the requested library and version.
     #[error("cannot locate the package or version for bundle {0}")]
+    #[diagnostic(code(SOFI0803))]
     BundlePackage(PackageName),
     /// The package does not contain its configured bundle as a regular file.
     #[error("{name} does not contain the configured bundle {}", path.display())]
+    #[diagnostic(code(SOFI0804))]
     MissingBundle {
         /// The configured dependency.
         name: PackageName,
@@ -186,15 +192,14 @@ pub enum Error {
     },
     /// An earlier publication or a user file would remain beside a strict bundle.
     #[error("unexpected existing vendor file {}", path.display())]
-    #[diagnostic(help(
-        "choose a fresh vendor directory or move the existing file before retrying"
-    ))]
+    #[diagnostic(code(SOFI0805), help("{}", crate::diagnostics::native_help(self)))]
     Stale {
         /// The existing file.
         path: PathBuf,
     },
     /// Another package needs the original modules from a bundle-only dependency.
     #[error("{from} needs modules from {bundle}, which is configured to publish only its bundle")]
+    #[diagnostic(code(SOFI0806))]
     BundleRequired {
         /// The ordinary module package.
         from: PackageName,
@@ -203,6 +208,7 @@ pub enum Error {
     },
     /// An ordinary package lacks readable metadata for selecting its dependencies.
     #[error("cannot read dependencies from {}", path.display())]
+    #[diagnostic(code(SOFI0807))]
     DependencyMetadata {
         /// The package manifest.
         path: PathBuf,
@@ -216,7 +222,7 @@ pub enum Error {
         first.display(),
         second.display()
     )]
-    #[diagnostic(help("remove or rename one of the colliding files before vendoring"))]
+    #[diagnostic(code(SOFI0808), help("{}", crate::diagnostics::native_help(self)))]
     CaseCollision {
         /// The first destination path.
         first: PathBuf,
@@ -1225,6 +1231,7 @@ mod tests {
         .unwrap();
         let bundles = Bundles { roots: BTreeSet::from([name]), ..Bundles::default() };
         let error = required_packages(&mut [package], &bundles).unwrap_err();
+        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), "SOFI0807");
         let source = core::error::Error::source(&error).unwrap();
         assert!(source.downcast_ref::<serde_json::Error>().unwrap().is_eof());
     }
@@ -1399,19 +1406,31 @@ mod tests {
     #[rstest]
     #[case::version_not_one(
         r#"{"name": "ui", "version": "one"}"#,
-        "one in ui/package.json is not a version"
+        "one in ui/package.json is not a version",
+        "SOFI0801"
+    )]
+    #[case::version_with_credentials(
+        r#"{"name":"ui","version":"https://user:private@example.com/kit?token=private"}"#,
+        "https://example.com/kit in ui/package.json is not a version",
+        "SOFI0801"
     )]
     #[case::name_not_one(
         r#"{"name": "a/b/c", "version": "1.0.0"}"#,
-        "cannot vendor the library at ui"
+        "cannot vendor the library at ui",
+        "SOFI0250"
     )]
-    fn a_library_that_is_not_one_is_not_vendored(#[case] text: &str, #[case] expected: &str) {
+    fn a_library_that_is_not_one_is_not_vendored(
+        #[case] text: &str,
+        #[case] expected: &str,
+        #[case] code: &str,
+    ) {
         let json = found("ui/package.json", text, None).1.unwrap();
 
         let error =
             library_label(parse_package_json(&json).ok().as_ref(), Path::new("ui")).unwrap_err();
 
         assert_eq!(error.to_string(), expected);
+        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), code);
     }
 
     #[test]

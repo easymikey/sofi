@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::{
     command::{Command, PathLibraries, ProjectRoots, prune::pruned_line},
-    config::{Config, ConfigDocument, Problem, Section},
+    config::{Config, ConfigDocument, Problem, Section, displayed_value},
     error,
     package_name::PackageName,
     pin::Pins,
@@ -48,8 +48,8 @@ impl Command for Remove {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The config file has entries, and not this one.
-    #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(help("the entries are {}", .entry_names.join(", ")))]
+    #[error("{} is not in {} of {}", displayed_value(.name), Section::Dependencies.in_file(path), path.display())]
+    #[diagnostic(code(SOFI0909), help("the entries are {}", displayed_names(.entry_names)))]
     NotAnEntry {
         /// The name asked for.
         name: String,
@@ -59,14 +59,19 @@ pub enum Error {
         entry_names: Vec<String>,
     },
     /// The config file has no entry at all.
-    #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(help("run sofi add <package> to add a library"))]
+    #[error("{} is not in {} of {}", displayed_value(.name), Section::Dependencies.in_file(path), path.display())]
+    #[diagnostic(code(SOFI0907), help("{}", crate::diagnostics::native_help(self)))]
     NoEntries {
         /// The name asked for.
         name: String,
         /// The config file.
         path: PathBuf,
     },
+}
+
+// Removal can repair an invalid config, so these keys are not validated package names.
+fn displayed_names(names: &[String]) -> String {
+    names.iter().map(|name| displayed_value(name)).collect::<Vec<_>>().join(", ")
 }
 
 fn require_entry(name: &str, doc: &ConfigDocument) -> Result<(), Error> {
@@ -182,12 +187,12 @@ fn finish(
             .map(|search| {
                 search
                     .map(|resolved| Pins::from(&resolved.into_parts().1))
-                    .map_err(|(_, error)| PruneWarning::Cause(error.to_string()))
+                    .map_err(|(_, error)| PruneWarning::Cause(Box::new(error.into())))
             })
             .map(|pins| removal.prune(pins, format))
             .report(),
         Err(error) => plan
-            .map(|()| removal.report(Err(once(PruneWarning::from_read_error(&error))), format))
+            .map(|()| removal.report(Err(once(PruneWarning::Cause(Box::new(error)))), format))
             .report(),
     }
 }
@@ -216,7 +221,7 @@ fn prune_unused_pins(
 #[derive(Debug)]
 enum PruneWarning {
     /// A remaining library could not be read or its dependencies resolved.
-    Cause(String),
+    Cause(Box<error::Error>),
     /// The remaining tree needs a release that is absent from the stored pins.
     UnpinnedVersion(PackageName, Version),
     /// An entry of the config file is broken; `sofi update` fails on it too.
@@ -224,28 +229,38 @@ enum PruneWarning {
 }
 
 impl PruneWarning {
-    fn from_read_error(error: &error::Error) -> Self {
-        use core::error::Error as _;
-        Self::Cause(error.source().map(ToString::to_string).unwrap_or_else(|| error.to_string()))
-    }
-
     fn lines(&self, format: Format) -> Vec<String> {
+        use core::error::Error as _;
         let message = "cannot prune the pins";
-        let (cause, help) = match self {
-            Self::Cause(cause) => (cause.clone(), "run sofi update"),
-            Self::UnpinnedVersion(name, version) => (
-                format!("the remaining dependencies need {name}@{version}, which is not pinned"),
+        let fix_entry = "fix the entry, then run sofi update";
+        let unpinned = "SOFI0912";
+        let (cause, code, help) = match self {
+            Self::Cause(error) => (
+                error.source().map(ToString::to_string).unwrap_or_else(|| error.to_string()),
+                warning_code(error.as_ref()),
                 "run sofi update",
             ),
-            Self::Entry(problem) => (problem.to_string(), "fix the entry, then run sofi update"),
+            Self::UnpinnedVersion(name, version) => (
+                format!("the remaining dependencies need {name}@{version}, which is not pinned"),
+                Some(unpinned.to_owned()),
+                crate::diagnostics::help(unpinned),
+            ),
+            Self::Entry(problem) => (problem.to_string(), warning_code(problem), fix_entry),
         };
         match format {
-            Format::Text => vec![format!("warning: {message}: {cause}"), format!("help: {help}")],
+            Format::Text => vec![
+                format!("warning: {message}: {cause}"),
+                match code {
+                    Some(code) => format!("help: {help} (sofi explain {code})"),
+                    None => format!("help: {help}"),
+                },
+            ],
             Format::Json => vec![
                 serde_json::json!({
                     "kind": "warning",
                     "message": message,
                     "severity": "warning",
+                    "code": code,
                     "causes": [cause],
                     "labels": [],
                     "related": [],
@@ -255,6 +270,12 @@ impl PruneWarning {
             ],
         }
     }
+}
+
+// A context-only wrapper may carry the message while its typed cause has the code.
+fn warning_code(error: &dyn miette::Diagnostic) -> Option<String> {
+    core::iter::successors(Some(error), |cause| cause.diagnostic_source())
+        .find_map(|cause| cause.code().map(|code| code.to_string()))
 }
 
 #[derive(serde::Serialize)]
@@ -441,7 +462,7 @@ remote = "^2""#,
 
     fn entry_warning(name: &str) -> String {
         serde_json::json!({
-            "kind": "warning", "message": "cannot prune the pins", "severity": "warning",
+            "kind": "warning", "message": "cannot prune the pins", "severity": "warning", "code": "SOFI0213",
             "causes": [format!("sofi.toml: the entry {name} cannot be used")],
             "labels": [], "related": [], "help": "fix the entry, then run sofi update",
         })
@@ -456,7 +477,7 @@ remote = "^2""#,
             report.lines,
             [
                 "warning: cannot prune the pins: sofi.toml has no [dependencies] table",
-                "help: fix the entry, then run sofi update",
+                "help: fix the entry, then run sofi update (sofi explain SOFI0202)",
             ]
         );
         Ok(())
@@ -478,7 +499,7 @@ remote = "^2""#,
             report.lines,
             [
                 "warning: cannot prune the pins: z/package.json is not JSON at line 1 column 1",
-                "help: run sofi update",
+                "help: run sofi update (sofi explain SOFI0526)",
                 "kit.rs is no longer generated; delete it if unused",
             ]
         );
@@ -515,6 +536,7 @@ remote = "^2""#,
         assert_eq!(report.lines, [r#"{"kind":"unused_output","path":"kit.rs"}"#]);
         let warning: serde_json::Value = serde_json::from_str(&report.stderr.join("\n"))?;
         assert_eq!(warning["kind"], "warning");
+        assert_eq!(warning["code"], "SOFI0912");
         assert_eq!(warning["help"], "run sofi update");
         Ok(())
     }

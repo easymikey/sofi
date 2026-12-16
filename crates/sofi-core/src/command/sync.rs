@@ -59,7 +59,7 @@ pub struct SyncAssets {
 pub enum Error {
     /// `--bundle` requires `[vendor]` with `dir` in `sofi.toml`.
     #[error("`--bundle` requires `[vendor]` with `dir` configured in sofi.toml")]
-    #[diagnostic(help("add `[vendor]\ndir = \"public/vendor\"` to sofi.toml"))]
+    #[diagnostic(code(SOFI0809), help("{}", crate::diagnostics::native_help(self)))]
     MissingVendor,
     /// Vendor step failure during sync.
     #[error(transparent)]
@@ -254,6 +254,10 @@ dir = "vendor"
 
     #[test]
     fn missing_vendor_help_shows_a_multiline_table() {
+        assert_eq!(
+            miette::Diagnostic::code(&Error::MissingVendor).unwrap().to_string(),
+            "SOFI0809"
+        );
         let help = miette::Diagnostic::help(&Error::MissingVendor).unwrap().to_string();
         assert!(help.contains("[vendor]\ndir = \"public/vendor\""));
     }

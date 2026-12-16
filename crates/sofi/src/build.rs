@@ -75,7 +75,7 @@ pub fn sync_used_bundle() -> Result<(), BuildError> {
     inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;
     if let Some(warning) = result.warning {
-        writeln!(cargo, "cargo:warning={warning}")?;
+        writeln!(cargo, "cargo:warning=[SOFI0701] {warning}")?;
     }
     result.watches.into_iter().try_for_each(|path| {
         let value = path
@@ -395,6 +395,7 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
         fs::fixtures::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }")
             .unwrap();
         let error = sync().unwrap_err();
+        assert!(format!("{error:?}").contains("SOFI0822"));
         assert!(
             matches!(&error, BuildError::Bundle(message) if message.contains("index.js")),
             "{error}"

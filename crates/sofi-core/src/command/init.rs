@@ -59,9 +59,30 @@ pub struct Init {
 /// Why `sofi init` cannot go on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
-    /// The project manifest cannot safely be scaffolded.
-    #[error("cannot scaffold build.rs: {0}")]
-    Scaffold(String),
+    /// The existing Cargo manifest is not TOML.
+    #[error("cannot scaffold build.rs: invalid TOML in Cargo.toml")]
+    #[diagnostic(code(SOFI0913))]
+    Manifest(#[source] Box<toml_edit::TomlError>),
+    /// A scalar or array blocks the build dependencies table.
+    #[error("cannot scaffold build.rs: build-dependencies is not a table")]
+    #[diagnostic(code(SOFI0914))]
+    BuildDependencies,
+    /// The build dependency is neither a string nor a table.
+    #[error("cannot scaffold build.rs: build-dependencies.sofi is not a dependency")]
+    #[diagnostic(code(SOFI0915))]
+    Dependency,
+    /// Another package uses the name required by the generated build script.
+    #[error("cannot scaffold build.rs: build-dependencies.sofi names another package")]
+    #[diagnostic(code(SOFI0916))]
+    Alias,
+    /// The build feature cannot be appended to the existing settings.
+    #[error("cannot scaffold build.rs: dependency features is not an array")]
+    #[diagnostic(code(SOFI0917))]
+    Features,
+    /// The generated build script would not discover this configuration.
+    #[error("cannot scaffold build.rs: use Cargo.toml or sofi.toml beside build.rs")]
+    #[diagnostic(code(SOFI0918))]
+    ConfigName,
 }
 
 /// What `sofi init` says last: the command that follows.
@@ -228,7 +249,7 @@ impl GenerationSetup {
             Some("sofi.toml" | "Cargo.toml")
         )
         .then_some(())
-        .ok_or_else(|| Error::Scaffold("use Cargo.toml or sofi.toml beside build.rs".to_owned()))?;
+        .ok_or(Error::ConfigName)?;
         let cargo = match files.next() {
             Some(file @ File::Found { .. }) => Some(file.into_text()?),
             Some(File::Missing { .. }) | None => None,
@@ -490,6 +511,15 @@ mod tests {
 
         let report = round_report(round).ok_or("asked or failed")?;
         assert!(report.lines.contains(&"Run `sofi gen` to write src/acme_ui.rs.".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn build_script_rejects_an_undiscoverable_config_before_adding() -> Fallible {
+        let flags = Init { build_rs: true, config: "ui.toml".into(), ..init("lit@^3")? };
+        let answers = responses(PackageKind::Library, &[("build.rs", "")])?;
+        let error = round_error(run(flags, &answers, Verbosity::Normal)).ok_or("did not fail")?;
+        assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), "SOFI0918");
         Ok(())
     }
 

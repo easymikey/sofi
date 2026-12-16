@@ -207,6 +207,7 @@ pub(crate) enum Problem {
     Package(#[from] add::Error),
     /// The dependency key is not the package.json `name`.
     #[error("{} names {found}, not {name}", path.display())]
+    #[diagnostic(code(SOFI0527))]
     NameMismatch {
         /// The dependency key.
         name: String,
@@ -233,6 +234,7 @@ pub struct Entry {
 pub enum Error {
     /// Path libraries that are not what their entries say.
     #[error("cannot use the path libraries of the config file")]
+    #[diagnostic(code(SOFI0906))]
     Libraries {
         /// Every library that is wrong.
         #[related]
@@ -388,6 +390,27 @@ mod tests {
     ) {
         let problem = check_library("kit", false, package_json(json)).err();
         assert_eq!(problem.map(|error| error.to_string()).as_deref(), expected);
+    }
+
+    #[test]
+    fn path_library_errors_keep_their_own_codes_under_the_fetch_summary() {
+        use miette::Diagnostic as _;
+        let problems = [
+            r#"{"name":"other","customElements":"c.json"}"#,
+            r#"{"customElements":"c.json"}"#,
+            "{}",
+            "!",
+        ]
+        .map(|text| Entry::of(Path::new("sofi.toml"), "kit", false, package_json(text)).unwrap());
+        let error = error::Error::from(Error::Libraries { problems: problems.into() });
+        assert_eq!(error.code().unwrap().to_string(), "SOFI0906");
+        assert!(error.related().unwrap().all(|entry| entry.code().is_none()));
+        let codes = error
+            .related()
+            .unwrap()
+            .map(|entry| entry.diagnostic_source().unwrap().code().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["SOFI0527", "SOFI0902", "SOFI0528", "SOFI0526"]);
     }
 
     #[test]

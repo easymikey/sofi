@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::{
     command::{Command, PathLibraries, ProjectRoots, add, diff, prune::pin_change_json},
-    config::{Config, ConfigDocument, Section},
+    config::{Config, ConfigDocument, Section, displayed_value},
     elements::{Manifest, ManifestComparison, ManifestComparisons},
     error,
     fetch::{self, Package, Packages, TarballChangePolicy},
@@ -60,11 +60,13 @@ impl Command for Update {
 pub enum Error {
     /// A name that is no entry and no pin; it may be no package name either.
     #[error(
-        "{name} is not in {} or {} of {}",
+        "{} is not in {} or {} of {}",
+        displayed_value(.name),
         Section::Dependencies.in_file(path),
         Section::Pins.in_file(path),
         path.display()
     )]
+    #[diagnostic(code(SOFI0911))]
     UnknownPackage {
         /// The name, as written.
         name: String,
@@ -391,16 +393,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unknown_name(&["nope"], &[], "nope is not in [dependencies] or [pins] of sofi.toml")]
+    #[case::unknown_name(&["nope"], &[], "nope is not in [dependencies] or [pins] of sofi.toml", "SOFI0911")]
     #[case::changed_tarball(
         &[],
         &[("sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="), ("^3", "~3.0.0")],
-        "the registry changed the tarball of lit@3.0.0"
+        "the registry changed the tarball of lit@3.0.0", "SOFI0323"
     )]
     fn an_update_that_cannot_go_on_is_refused(
         #[case] names: &[&str],
         #[case] replacements: &[(&str, &str)],
         #[case] expected: &str,
+        #[case] code: &str,
     ) -> Fallible {
         let config =
             replacements.iter().fold(CONFIG.to_owned(), |text, (from, to)| text.replace(from, to));
@@ -409,6 +412,7 @@ mod tests {
         let error = round_error(round).ok_or("did not fail")?;
 
         assert_eq!(error.to_string(), expected);
+        assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), code);
         Ok(())
     }
 

@@ -25,6 +25,7 @@ When a diagnostic includes a `code`, use it instead of matching the message text
 | `gen` (stdout) | `{"kind":"write","path","diff"}`, `{"kind":"remove","path"}`, `{"kind":"keep","path","code","help"}`, `{"kind":"warn","manifest","diagnostic":{...},"code","help"}` |
 | `gen --print-features` (stdout) | `{"kind":"features","features":{"sl-button":[...]}}` |
 | `add` / `update` (stdout) | `{"kind":"added"\|"repacked"\|"pruned","name","version"}`, `{"kind":"updated","name","from","to"}`; `update` also prints `change` records with `package` |
+| `audit` (stdout) | `{"kind":"advisory","name","version","id","title","code","help"}` |
 | `remove` / `prune` (stdout) | `{"kind":"pruned","name","version"}`; `remove` adds `{"kind":"unused_output","path"}`; `prune` prints `{"kind":"nothing_to_prune"}` when empty |
 | `diff` (stdout) | `{"kind":"change","magnitude":"major"\|"minor","tag","change"}` |
 | `lint` (stdout) | `{"kind":"finding","file","line","tag","message","code","help"}` |

@@ -175,6 +175,7 @@ fn conflicting_path(
 /// Two [`FileChanges`] plans scheduled differing operations for the same path.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 #[error("conflicting file effect at {}", path.display())]
+#[diagnostic(code(SOFI0520))]
 pub struct EffectConflict {
     /// The path with colliding operations.
     pub path: PathBuf,

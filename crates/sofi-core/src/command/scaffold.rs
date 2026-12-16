@@ -6,30 +6,27 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 type Edit = (PathBuf, String);
 
 fn build_dependency(text: &str) -> Result<String, Error> {
-    let mut doc: DocumentMut =
-        text.parse().map_err(|e: toml_edit::TomlError| Error::Scaffold(e.to_string()))?;
+    let mut doc: DocumentMut = text.parse().map_err(|source| Error::Manifest(Box::new(source)))?;
     let deps = doc
         .entry("build-dependencies")
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_like_mut()
-        .ok_or_else(|| Error::Scaffold("build-dependencies is not a table".into()))?;
+        .ok_or(Error::BuildDependencies)?;
     let dep = deps.entry("sofi").or_insert_with(|| toml_edit::value(env!("CARGO_PKG_VERSION")));
     if let Some(version) = dep.as_str() {
         let mut table = InlineTable::new();
         table.insert("version", Value::from(version));
         *dep = Item::Value(Value::InlineTable(table));
     }
-    let dep = dep
-        .as_table_like_mut()
-        .ok_or_else(|| Error::Scaffold("build-dependencies.sofi is not a dependency".into()))?;
+    let dep = dep.as_table_like_mut().ok_or(Error::Dependency)?;
     if dep.get("package").and_then(Item::as_str).is_some_and(|p| p != "sofi") {
-        return Err(Error::Scaffold("build-dependencies.sofi names another package".into()));
+        return Err(Error::Alias);
     }
     let features = dep
         .entry("features")
         .or_insert_with(|| toml_edit::value(Array::new()))
         .as_array_mut()
-        .ok_or_else(|| Error::Scaffold("dependency features is not an array".into()))?;
+        .ok_or(Error::Features)?;
     if !features.iter().any(|f| f.as_str() == Some("build")) {
         features.push("build");
     }
@@ -46,4 +43,24 @@ pub(super) fn edits(config: Edit, manifest: Option<Edit>) -> Result<(Edit, Optio
     }
     let edited = build_dependency(&original)?;
     Ok((config, (edited != original).then_some((path, edited))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use miette::Diagnostic as _;
+
+    #[rstest::rstest]
+    #[case::toml("token = 'private' ???", "SOFI0913")]
+    #[case::table("build-dependencies = 1", "SOFI0914")]
+    #[case::dependency("build-dependencies.sofi = 1", "SOFI0915")]
+    #[case::alias("build-dependencies.sofi.package = 'other'", "SOFI0916")]
+    #[case::features("build-dependencies.sofi.features = 'build'", "SOFI0917")]
+    fn scaffold_failures_are_distinct_and_hide_raw_toml(#[case] text: &str, #[case] code: &str) {
+        let error =
+            edits(("sofi.toml".into(), String::new()), Some(("Cargo.toml".into(), text.into())))
+                .unwrap_err();
+        assert!(!error.to_string().contains("private"));
+        assert_eq!(error.code().unwrap().to_string(), code);
+    }
 }

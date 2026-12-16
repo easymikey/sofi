@@ -199,12 +199,16 @@ fn custom_data_report(files: Vec<(PathBuf, String)>) -> Report {
 }
 
 fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
+    let code = "SOFI0520";
+    let help = diagnostics::help(code);
     match format {
-        Format::Text => conflict.to_string(),
+        Format::Text => format!("{conflict}  {help} (sofi explain {code})"),
         Format::Json => serde_json::json!({
             "kind": "error",
             "severity": "error",
             "message": conflict.to_string(),
+            "code": code,
+            "help": help,
             "causes": [],
             "labels": [],
             "related": [],
@@ -535,6 +539,18 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_outputs_have_an_actionable_json_error() {
+        let reports =
+            ["first", "second"].map(|text| Report::config_edit("sofi.toml".into(), text.into()));
+        let merged = combine_reports(reports, Format::Json);
+        assert_eq!(merged.status, ExitStatus::Error);
+        let json: serde_json::Value = serde_json::from_str(&merged.stderr.join("\n")).unwrap();
+        assert_eq!(json["code"], "SOFI0520");
+        assert_eq!(json["help"], diagnostics::help("SOFI0520"));
+        assert_eq!(json["message"], "conflicting file effect at sofi.toml");
+    }
+
+    #[test]
     fn merge_reports_preserves_guarded_project_and_rejects_path_collisions() {
         use crate::report::{Expected, WritePolicy};
 
@@ -569,7 +585,13 @@ mod tests {
         );
 
         assert_eq!(merged.status, ExitStatus::Error);
-        assert_eq!(merged.stderr, ["conflicting file effect at out/a.rs"]);
+        assert_eq!(
+            merged.stderr,
+            [format!(
+                "conflicting file effect at out/a.rs  {} (sofi explain SOFI0520)",
+                diagnostics::help("SOFI0520")
+            )]
+        );
         assert_eq!(
             merged.effects.get(Path::new("sofi.toml")),
             Some(&FileOp::Write {

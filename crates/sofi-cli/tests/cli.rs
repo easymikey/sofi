@@ -270,6 +270,8 @@ mod tests {
                     "  ╰─▶   × the output {} is one file but 2 manifests are given",
                     target.display()
                 ),
+                "        help: Use a directory output or pass only one manifest.".to_owned(),
+                "              Run `sofi explain SOFI0952` for details.".to_owned(),
                 String::new(),
             ]
         );
@@ -671,6 +673,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("  help: give each entry its own output"), "{text}");
+        assert_eq!(text.matches("SOFI0517").count(), 1, "{text}");
         assert!(!dir.join("src/out.rs").exists());
         let inside = gen_config(
             dir,
@@ -750,6 +753,7 @@ mod tests {
         ).unwrap();
         assert_eq!(config.status.code(), Some(2), "{}", stderr(&config));
         assert!(stderr(&config).contains("overlaps a"), "{}", stderr(&config));
+        assert!(stderr(&explicit).contains("SOFI0956") && stderr(&config).contains("SOFI0956"));
         assert_eq!(std::fs::read_to_string(module).unwrap(), saved);
         let untouched = ["other.rs", "ui.rs", "modules", "src/ui.rs", "src/gen/button.rs"];
         assert!(untouched.iter().all(|name| !dir.join(name).exists()));
@@ -818,6 +822,7 @@ mod tests {
         assert_eq!(flags.status.code(), Some(2));
         let text = stderr(&flags);
         assert!(text.contains("--backend") && text.contains("--only"), "{text}");
+        assert_eq!(text.matches("SOFI0957").count(), 2, "{text}");
         let output =
             gen_config(dir, entries, &["-o".as_ref(), dir.join("x.rs").as_os_str()]).unwrap();
         assert_eq!(output.status.code(), Some(2));
@@ -1191,7 +1196,7 @@ mod tests {
         let text = stderr(&output);
         let heads = text.lines().filter(|line| *line == "  × cannot generate from the flags given");
         let causes = text.lines().filter(|line| line.starts_with("  ╰─▶ "));
-        assert_eq!((heads.count(), causes.count(), text.lines().count()), (2, 2, 6), "{text}");
+        assert_eq!((heads.count(), causes.count(), text.lines().count()), (2, 2, 10), "{text}");
     }
 
     #[test]
@@ -1470,7 +1475,11 @@ mod tests {
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(stdout(&output), "");
         let text = stderr(&output);
-        assert!(text.contains("--registry <URL>") && text.contains("SOFI0001"));
+        assert!(text.contains("--registry <URL>") && text.contains("SOFI0259"));
+        assert!(
+            text.contains("Usage: sofi add") && text.contains("put a token in .npmrc"),
+            "{text}"
+        );
         assert!(!text.contains("secret"));
     }
 
@@ -1504,7 +1513,7 @@ mod tests {
         let output = bin().args(["new", "https://user:secret@example.com"]).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
         let text = stderr(&output);
-        assert!(text.contains("SOFI0003") && !text.contains("secret"), "{text}");
+        assert!(text.contains("SOFI0958") && !text.contains("secret"), "{text}");
     }
 
     #[test]
@@ -1630,50 +1639,137 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::rename(&["gen", "--rename", "https://user:private-marker@example.com"], "SOFI0618")]
+    #[case::glob(&["gen", "--only", "https://host/?private-marker"], "SOFI0616")]
+    #[case::range(&["add", "kit@not-a-range"], "SOFI0251")]
+    #[case::registry(&["add", "kit", "--registry", "https://example.com/?token=private-marker"], "SOFI0258")]
+    #[case::name(&["init", "@invalid"], "SOFI0250")]
+    fn typed_argument_errors_keep_safe_explain_codes(#[case] args: &[&str], #[case] code: &str) {
+        let output = bin().args(args).output().unwrap();
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        assert!(!text.contains("private-marker"), "{text}");
+        assert_eq!(text.matches(code).count(), 1, "{text}");
+        assert!(!text.contains("SOFI0001"), "{text}");
+    }
+
+    #[test]
+    fn typed_build_reports_keep_the_code_and_redact_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("sofi.toml"),
+            "[dependencies]\nui = { backend = 'private-marker' }",
+        )
+        .unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--nocapture", "build_report_in_project"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let text = stderr(&output);
+        assert!(output.status.success(), "{text}");
+        assert!(!text.contains("private-marker"), "{text}");
+        assert!(text.contains("SOFI0200"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "invoked in a temporary project by typed_build_reports_keep_the_code_and_redact_toml"]
+    fn build_report_in_project() {
+        let report = sofi_cli::build().unwrap_err();
+        io::Write::write_all(&mut io::stderr(), format!("{report:?}").as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn typed_generation_errors_keep_each_leaf_and_its_context() {
+        let output = bin()
+            .args([
+                "gen",
+                "--manifest",
+                "a.json",
+                "b.json",
+                "-o",
+                "x.rs",
+                "--layout",
+                "modules",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let records: Vec<serde_json::Value> =
+            stderr(&output).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(
+            records.iter().map(|record| &record["code"]).collect::<Vec<_>>(),
+            ["SOFI0952", "SOFI0530"]
+        );
+        assert!(
+            records
+                .iter()
+                .all(|record| record["message"] == "cannot generate from the flags given"
+                    && record["causes"].as_array().unwrap().len() == 1
+                    && record["help"].is_string())
+        );
+    }
+
+    #[rstest::rstest]
     #[case::diff_glob(
         &["diff", "a.json", "b.json", "--only", "X-Button"],
-        "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has an upper-case letter, did you mean \"x-button\"?\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has an upper-case letter, did you mean \"x-button\"?\n\nFor more information, try '--help'.\n",
+        "SOFI0617"
     )]
     #[case::gen_glob(
         &["gen", "--manifest", "missing.json", "--except", "x-*,X Y"],
-        "error: invalid value 'X Y' for '--except <GLOBS>...': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'X Y' for '--except <GLOBS>...': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n",
+        "SOFI0616"
     )]
     #[case::rename_pattern(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--rename", "sl-*=a-*-*"],
-        "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>...': a pattern has more than one `*`\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>...': a pattern has more than one `*`\n\nFor more information, try '--help'.\n",
+        "SOFI0619"
     )]
     #[case::lint_rename_without_to(
         &["lint", "--manifest", "button.json", "--rename", "foo", "page.html"],
-        "error: invalid value 'foo' for '--rename <FROM=TO>': foo is not FROM=TO\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'foo' for '--rename <FROM=TO>': foo is not FROM=TO\n\nFor more information, try '--help'.\n",
+        "SOFI0618"
     )]
     #[case::removed_watch_flag(
         &["gen", "--watch"],
-        "error: unexpected argument '--watch' found\n\n  tip: a similar argument exists: '--cache'\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n"
+        "error: unexpected argument '--watch' found\n\n  tip: a similar argument exists: '--cache'\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
     #[case::positional_manifest(
         &["gen", "a.json", "-o", "x.rs"],
-        "error: unexpected argument 'a.json' found\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n"
+        "error: unexpected argument 'a.json' found\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
     #[case::backend_core(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "core"],
-        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
     #[case::backend_react(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "react"],
-        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
-    fn invalid_arguments_preserve_clap_messages(#[case] args: &[&str], #[case] expected: &str) {
+    fn invalid_arguments_preserve_clap_messages(
+        #[case] args: &[&str],
+        #[case] expected: &str,
+        #[case] code: &str,
+    ) {
         let output = bin().args(args).output().unwrap();
         assert_eq!(
             (output.status.code(), stderr(&output)),
-            (Some(2), format!("{expected}{SYNTAX_HINT}"))
+            (Some(2), format!("{expected}Run `sofi explain {code}` for more information.\n"))
         );
     }
 
     #[rstest::rstest]
     #[case::print_features_without_the_layout(
         &["gen", "--manifest", "missing.json", "-o", "x.rs", "--print-features"],
-        "  × cannot generate from the flags given\n  ╰─▶   × print-features needs the features layout, not file\n\n"
+        "  × cannot generate from the flags given\n  ╰─▶   × print-features needs the features layout, not file\n        help: Use the features layout for every job or omit --print-features.\n              Run `sofi explain SOFI0529` for details.\n\n"
     )]
     fn a_bad_command_line_is_rejected_before_any_file_is_read(
         #[case] args: &[&str],
@@ -1792,6 +1888,8 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::asset("[dependencies]\nkit = { assets = ['//user:private-marker@site'] }", "SOFI0200")]
+    #[case::rename("[dependencies]\nkit = { rename = ['//user:private-marker@site'] }", "SOFI0200")]
     #[case::scheme_relative("registry = '//user:private-marker@site'", "SOFI0255")]
     #[case::range("[dependencies]\nkit = 'https://user:private-marker@site'", "SOFI0251")]
     #[case::name("[dependencies]\n'https://user:private-marker@site' = '^1'", "SOFI0250")]
@@ -1853,6 +1951,54 @@ mod tests {
         assert_eq!(object["help"], sofi_core::diagnostics::lookup(code).unwrap().help);
     }
 
+    #[rstest::rstest]
+    #[case::why("why", "SOFI0907")]
+    #[case::remove("remove", "SOFI0907")]
+    #[case::update("update", "SOFI0911")]
+    fn package_errors_redact_misplaced_registry_urls(
+        #[case] command: &str,
+        #[case] code: &str,
+        #[values("text", "json")] format: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("sofi.toml"), "[dependencies]\n").unwrap();
+        let url = "https://user:private-marker@example.com/?token=private-marker";
+        let output = bin()
+            .current_dir(tmp.path())
+            .args([command, url, "--format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(!text.contains("private-marker"));
+        assert!(text.contains("https://example.com"));
+        if format == "json" {
+            assert_eq!(json_error(&output)["code"], code);
+        } else {
+            assert!(text.contains(&format!("Run `sofi explain {code}` for details.")));
+        }
+    }
+
+    #[test]
+    fn remove_redacts_invalid_dependency_keys_in_dynamic_help() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("sofi.toml"),
+            "[dependencies]\n'https://u:private-marker@example.com/' = '1'\nkit = '1'",
+        )
+        .unwrap();
+        let output = bin()
+            .current_dir(tmp.path())
+            .args(["remove", "missing", "--format", "json"])
+            .output()
+            .unwrap();
+        let record = json_error(&output);
+        assert_eq!(record["code"], "SOFI0909");
+        assert_eq!(record["help"], "the entries are https://example.com/, kit");
+        assert!(!stderr(&output).contains("private-marker"));
+    }
+
     #[test]
     fn why_json_error_includes_help_from_its_cause() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1869,6 +2015,7 @@ mod tests {
             json_error(&output),
             serde_json::json!({
                 "message": "cannot say why the package is there",
+                "code": "SOFI0910",
                 "severity": "error",
                 "causes": ["nothing in [dependencies] of sofi.toml needs missing"],
                 "labels": [],
@@ -2040,7 +2187,7 @@ mod tests {
         assert_eq!(
             stdout(&output),
             format!(
-                "warning: cannot prune the pins: {path}: the entry kit cannot be used\nhelp: fix the entry, then run sofi update\ni.rs is no longer generated; delete it if unused\n",
+                "warning: cannot prune the pins: {path}: the entry kit cannot be used\nhelp: fix the entry, then run sofi update (sofi explain SOFI0213)\ni.rs is no longer generated; delete it if unused\n",
                 path = config.display()
             )
         );

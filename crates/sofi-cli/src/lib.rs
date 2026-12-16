@@ -104,15 +104,14 @@ pub fn command() -> ExitCode {
 /// # }
 /// ```
 pub fn build() -> miette::Result<()> {
-    use miette::IntoDiagnostic as _;
-    let cli = Cli::try_parse_from(["sofi", "gen"]).into_diagnostic()?;
+    let cli = Cli::try_parse_from(["sofi", "gen"]).map_err(error::BuildArguments)?;
     let cache = cache_of(&cli);
     let http = shell::HttpPool::new();
     let env = ShellEnv { cli: &cli, cache: cache.as_ref(), http: &http };
     std::iter::repeat(())
         .try_fold(Responses::default(), |responses, ()| build_round(env, responses))
         .break_value()
-        .unwrap_or_else(|| Err(miette::miette!("generation stopped")))
+        .unwrap_or_else(|| Err(miette::miette!(code = "SOFI0003", "generation stopped")))
 }
 
 fn generate_only(requests: &Requests) -> Option<&sofi_core::exchange::CodegenRequest> {
@@ -145,9 +144,10 @@ fn build_round(
             None => ControlFlow::Continue(fulfil(requests, env, responses)),
         },
         Some(Round::Done { result: Err(error), .. }) => {
-            ControlFlow::Break(Err(miette::Report::new(*error)))
+            ControlFlow::Break(Err(render::build_report(*error)))
         }
         Some(Round::Done { result: Ok(_), .. }) | None => ControlFlow::Break(Err(miette::miette!(
+            code = "SOFI0003",
             "the configuration produced no generation request"
         ))),
     }
@@ -178,23 +178,23 @@ fn build_jobs(
     cache: Option<&Cache>,
     responses: &Responses,
 ) -> miette::Result<()> {
-    use miette::IntoDiagnostic as _;
     let mut stdout = std::io::stdout().lock(); // mut: Write takes a mutable receiver.
     ["XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"]
         .into_iter()
         .try_for_each(|name| writeln!(stdout, "cargo::rerun-if-env-changed={name}"))
-        .into_diagnostic()?;
-    let out = std::env::var_os("OUT_DIR").ok_or_else(|| miette::miette!("OUT_DIR is not set"))?;
+        .map_err(error::BuildOutput)?;
+    let out = std::env::var_os("OUT_DIR")
+        .ok_or_else(|| miette::miette!(code = "SOFI0507", "OUT_DIR is not set"))?;
     responses
         .read
         .values()
         .try_for_each(|input| watch_config_input(input, Path::new(&out), &mut stdout))
-        .into_diagnostic()?;
+        .map_err(error::BuildOutput)?;
     drop(stdout);
     let jobs = generate::configured::jobs(request, cache).map_err(error::JobErrors)?;
     let plan: sofi::Codegen =
         jobs.iter().map(|(_, job)| job.plan_at(job.output().root())).collect();
-    plan.run().into_diagnostic()
+    plan.run().map_err(|errors| render::generation_report(&errors))
 }
 
 fn run_generate(cli: &Cli, args: &sofi_core::cli::Generate) -> ExitStatus {
@@ -234,16 +234,65 @@ fn redact_url(error: &mut clap::Error, key: clap::error::ContextKind) {
 
     let Some(ContextValue::String(value)) = error.get(key) else { return };
     let safe = safe_argument(value);
-    if safe != value {
-        drop(error.insert(key, ContextValue::String(safe.to_owned())));
-        // Clap can also repeat the rejected option in a preformatted tip.
-        drop(error.remove(clap::error::ContextKind::Suggested));
+    if safe == value {
+        return;
     }
+    let safe = safe.to_owned();
+    // Clap also prints the source, which can independently echo the value
+    // (for example RuleError::NotARule). Keep the context but not that source.
+    if std::error::Error::source(error).is_some() && key == clap::error::ContextKind::InvalidValue {
+        let mut sanitized = clap::Error::new(error.kind()).with_cmd(&binary_command());
+        error.context().for_each(|(kind, context)| drop(sanitized.insert(kind, context.clone())));
+        *error = sanitized;
+    }
+    drop(error.insert(key, ContextValue::String(safe)));
+    // Clap can also repeat the rejected option in a preformatted tip.
+    drop(error.remove(clap::error::ContextKind::Suggested));
+}
+
+// Clap preserves FromStr failures as sources. Custom parsers that must hide the
+// original input instead attach the code to their preformatted error.
+fn clap_code(error: &clap::Error) -> String {
+    use clap::error::{ContextKind, ContextValue};
+    if let Some(ContextValue::String(code)) = error.get(ContextKind::Custom)
+        && let Some(entry) = sofi_core::diagnostics::lookup(code)
+    {
+        return entry.code.to_owned();
+    }
+    if let Some(code) = std::error::Error::source(error).and_then(argument_code) {
+        return code;
+    }
+    if matches!(error.kind(), ErrorKind::Io | ErrorKind::Format) {
+        "SOFI0003".to_owned()
+    } else {
+        "SOFI0001".to_owned()
+    }
+}
+
+fn argument_code(source: &(dyn std::error::Error + 'static)) -> Option<String> {
+    use sofi_core::{
+        codegen::{GlobProblem, RuleError},
+        config::AssetPathError,
+        range::ParseError,
+    };
+
+    if let Some(problem) = source.downcast_ref::<GlobProblem>() {
+        return Some(problem.diagnostic_code().to_owned());
+    }
+    if let Some(problem) = source.downcast_ref::<RuleError>() {
+        return Some(problem.diagnostic_code().to_owned());
+    }
+    source
+        .downcast_ref::<ParseError>()
+        .and_then(miette::Diagnostic::code)
+        .or_else(|| source.downcast_ref::<AssetPathError>().and_then(miette::Diagnostic::code))
+        .map(|code| code.to_string())
 }
 
 fn print_clap(mut error: clap::Error) -> ExitCode {
     use clap::error::ContextKind;
 
+    let code = clap_code(&error);
     // Misplaced registry URLs can reach clap before the registry validator.
     let rejected =
         [ContextKind::InvalidArg, ContextKind::InvalidValue, ContextKind::InvalidSubcommand];
@@ -254,11 +303,6 @@ fn print_clap(mut error: clap::Error) -> ExitCode {
     if !error.use_stderr() {
         return ExitCode::SUCCESS;
     }
-    let code = if matches!(error.kind(), ErrorKind::Io | ErrorKind::Format) {
-        "SOFI0003"
-    } else {
-        "SOFI0001"
-    };
     drop(writeln!(std::io::stderr(), "Run `sofi explain {code}` for more information."));
     ExitCode::from(2)
 }
@@ -976,6 +1020,16 @@ fn report_write(path: PathBuf, verbosity: Verbosity) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clap_preserves_the_typed_asset_path_failure() {
+        let parser = clap::value_parser!(sofi_core::config::AssetPath);
+        let error = clap::Command::new("sofi")
+            .arg(clap::Arg::new("asset").value_parser(parser))
+            .try_get_matches_from(["sofi", "../outside"])
+            .unwrap_err();
+        assert_eq!(clap_code(&error), "SOFI0232");
+    }
 
     #[test]
     fn build_preserves_the_config_diagnostic() {

@@ -8,6 +8,7 @@ use std::{
 
 use sofi::{Cache, PackageName, used::UsedMentions};
 use sofi_core::{
+    command::VendorError,
     config::{Dependency, Source},
     exchange::{
         CodegenRequest, CustomDataOutputs, GenerationJob, VENDORED_FILE_MODE, VendorOutcome,
@@ -21,16 +22,43 @@ use sofi_core::{
 use crate::{
     bundle::{self, PackageRegistry},
     generate::{configured, report},
+    render::GenerationError,
     shell,
 };
+
+// The shell exchange carries rendered stderr lines. Resolve typed diagnostics here,
+// before returning those lines to either vendor or sync.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+enum PlanningError {
+    #[error("{0}")]
+    #[diagnostic(code(SOFI0810))]
+    Registry(String),
+    #[error("{0}")]
+    #[diagnostic(code(SOFI0811))]
+    Trace(String),
+    #[error(transparent)]
+    #[diagnostic(code(SOFI0812))]
+    Destination(std::io::Error),
+    #[error("{0}")]
+    #[diagnostic(code(SOFI0822))]
+    Bundle(String),
+}
+
+fn lines(error: impl miette::Diagnostic) -> Vec<String> {
+    report::render_errors([error], Format::Text).stderr
+}
+
+fn generator_lines(errors: sofi::Errors) -> Vec<String> {
+    errors.into_iter().flat_map(|error| lines(GenerationError(&error))).collect()
+}
 
 /// Plans vendoring or bundling for `request`, reading manifests/ESM graphs from disk and `cache`.
 pub(crate) fn plan(
     request: &VendorRequest,
     cache: Option<&Cache>,
 ) -> Result<VendorOutcome, Vec<String>> {
-    let registry =
-        PackageRegistry::new(&request.packages, &request.libraries).map_err(|err| vec![err])?;
+    let registry = PackageRegistry::new(&request.packages, &request.libraries)
+        .map_err(|err| lines(PlanningError::Registry(err)))?;
     let entry_specifiers = collect_entry_specifiers(request, cache)?;
     let targets = collect_package_targets(request)?;
     let stale = stale_bundles(&request.dir);
@@ -57,7 +85,7 @@ fn collect_entry_specifiers(
             .cache(cache.cloned())
             .used_in(request.used.then(scan))
             .selected_module_specifiers()
-            .map_err(|err| vec![err.to_string()]);
+            .map_err(generator_lines);
     }
     let jobs =
         if request.jobs.is_empty() { jobs_from_config(request)? } else { request.jobs.clone() };
@@ -71,7 +99,8 @@ fn collect_entry_specifiers(
         used: request.used,
         // An explicit CLI output is relative to the process, not the config directory.
         skip_vendor_dir: Some(
-            sofi_io::absolute(&request.dir).map_err(|err| vec![err.to_string()])?,
+            sofi_io::absolute(&request.dir)
+                .map_err(|err| lines(PlanningError::Destination(err)))?,
         ),
         scan: request.scan.clone(),
         bundle_url: None,
@@ -81,7 +110,7 @@ fn collect_entry_specifiers(
     let job_specifiers = prepared
         .iter()
         .flat_map(|(_, job)| job.vendor_elements())
-        .map(|elements| elements.selected_module_specifiers().map_err(|err| vec![err.to_string()]))
+        .map(|elements| elements.selected_module_specifiers().map_err(generator_lines))
         .collect::<Result<Vec<_>, _>>()?;
     let vendor_only = (!request.used)
         .then(|| vendor_only_specifiers(request, &generated_roots))
@@ -102,7 +131,7 @@ fn jobs_from_config(request: &VendorRequest) -> Result<Vec<GenerationJob>, Vec<S
         return Ok(Vec::new());
     };
     let (dir, entries) = sofi_core::config::read_file(&request.config, &text)
-        .map_err(|problems| problems.into_iter().map(|err| err.to_string()).collect::<Vec<_>>())?;
+        .map_err(|problems| report::render_errors(problems, Format::Text).stderr)?;
     let cached_by_name: BTreeMap<&PackageName, &PathBuf> =
         request.packages.iter().map(|(id, path)| (&id.name, path)).collect();
     Ok(entries
@@ -184,7 +213,7 @@ fn package_entry_specifiers(
         return match raw_cem.parse::<sofi::PackagePath>() {
             Ok(target) => sofi::html::Elements::new(target.join_under(pkg_dir))
                 .selected_module_specifiers()
-                .map_err(|err| vec![err.to_string()]),
+                .map_err(generator_lines),
             Err(_) => Ok(Vec::new()),
         };
     }
@@ -221,12 +250,12 @@ fn collect_package_targets(request: &VendorRequest) -> Result<Vec<PackageTarget>
         .libraries
         .iter()
         .filter_map(|root| library_target(root).transpose())
-        .collect::<Result<Vec<_>, String>>()
-        .map_err(|err| vec![err])?;
+        .collect::<Result<Vec<_>, VendorError>>()
+        .map_err(lines)?;
     Ok(cached.chain(lib_targets).collect())
 }
 
-fn library_target(root: &Path) -> Result<Option<PackageTarget>, String> {
+fn library_target(root: &Path) -> Result<Option<PackageTarget>, VendorError> {
     let pkg_json_path = root.join("package.json");
     let Ok(text) = shell::read_text(&pkg_json_path) else {
         return Ok(None);
@@ -239,13 +268,17 @@ fn library_target(root: &Path) -> Result<Option<PackageTarget>, String> {
     };
     let name: PackageName = raw_name
         .parse()
-        .map_err(|err| format!("cannot vendor the library at {}: {err}", root.display()))?;
-    let subdir = match json.get("version").and_then(serde_json::Value::as_str) {
-        Some(ver) => {
-            let version = sofi_core::range::Version::parse(ver)
-                .map_err(|_| format!("{ver} in {} is not a version", pkg_json_path.display()))?;
-            PathBuf::from(format!("{name}@{version}"))
-        }
+        .map_err(|err| VendorError::Library { path: root.to_owned(), source: err })?;
+    let version = json
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .map(|ver| {
+            sofi_core::range::Version::parse(ver)
+                .map_err(|_| VendorError::NotAVersion { text: ver.to_owned(), path: pkg_json_path })
+        })
+        .transpose()?;
+    let subdir = match version {
+        Some(version) => PathBuf::from(format!("{name}@{version}")),
         None => PathBuf::from(name.as_str()),
     };
     Ok(Some(PackageTarget { name: Some(name), root: root.to_path_buf(), dest_subdir: subdir }))
@@ -257,7 +290,8 @@ fn plan_bundled(
     entry_specifiers: &[String],
     (targets, stale): (&[PackageTarget], Vec<PathBuf>),
 ) -> Result<VendorOutcome, Vec<String>> {
-    let bundled = bundle::bundle_esm(registry, entry_specifiers).map_err(|err| vec![err])?;
+    let bundled = bundle::bundle_esm(registry, entry_specifiers)
+        .map_err(|err| lines(PlanningError::Bundle(err)))?;
     let file_name = format!("bundle.{}.js", bundled.hash);
     let dest = request.dir.join(&file_name);
     let url_prefix = request.url_prefix.trim_end_matches('/');
@@ -272,7 +306,7 @@ fn plan_bundled(
 
     let bundle_matches = crate::check_link(&request.dir, &dest)
         .and_then(|()| shell::output_matches(&dest, bundled.code.as_bytes()))
-        .map_err(|error| vec![error.to_string()])?;
+        .map_err(lines)?;
     if request.check {
         return bundled_check_outcome(bundle_url, dest, bundle_matches, (removals, &asset_pairs));
     }
@@ -317,7 +351,10 @@ fn plan_unbundled(
     (targets, stale): (&[PackageTarget], Vec<PathBuf>),
 ) -> Result<VendorOutcome, Vec<String>> {
     let reachable = if request.used {
-        Some(bundle::reachable_package_files(registry, entry_specifiers).map_err(|err| vec![err])?)
+        Some(
+            bundle::reachable_package_files(registry, entry_specifiers)
+                .map_err(|err| lines(PlanningError::Trace(err)))?,
+        )
     } else {
         None
     };
@@ -377,8 +414,8 @@ fn select_target_files(
     {
         return verify_bundle_file(request, target, name, bundle_path);
     }
-    let all_files = shell::list_package_files(&target.root, Some(&request.dir), None)
-        .map_err(|err| vec![err.to_string()])?;
+    let all_files =
+        shell::list_package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
     let Ok(text) = shell::read_text(target.root.join("package.json")) else {
         return Ok(Vec::new());
     };
@@ -403,12 +440,12 @@ fn verify_bundle_file(
 ) -> Result<Vec<PathBuf>, Vec<String>> {
     let selected = vec![bundle_path.to_path_buf()];
     let listed = shell::list_package_files(&target.root, Some(&request.dir), Some(&selected))
-        .map_err(|err| vec![err.to_string()])?;
+        .map_err(lines)?;
     if !listed.iter().any(|file| file == bundle_path) {
-        return Err(vec![format!(
-            "{name} does not contain the configured bundle {}",
-            bundle_path.display()
-        )]);
+        return Err(lines(VendorError::MissingBundle {
+            name: name.clone(),
+            path: bundle_path.to_owned(),
+        }));
     }
     Ok(selected)
 }
@@ -434,8 +471,8 @@ fn target_asset_pairs(
     let Some(assets) = request.assets.get(name).filter(|list| !list.is_empty()) else {
         return Ok(Vec::new());
     };
-    let all_files = shell::list_package_files(&target.root, Some(&request.dir), None)
-        .map_err(|err| vec![err.to_string()])?;
+    let all_files =
+        shell::list_package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
     let ordinary: Vec<&PathBuf> = all_files
         .iter()
         .filter(|file| sofi_core::package_json::ordinary_package_file(file))
@@ -460,10 +497,10 @@ fn matched_asset_pairs(
         })
         .collect();
     if matched.is_empty() {
-        return Err(vec![format!(
-            "{name} lists the asset {} and the package has no such file",
-            asset_path.display()
-        )]);
+        return Err(lines(VendorError::NoAsset {
+            name: name.clone(),
+            path: asset_path.to_owned(),
+        }));
     }
     Ok(matched)
 }
@@ -484,7 +521,7 @@ fn changed_copy_pairs(pairs: &[CopyPair]) -> Result<Vec<&CopyPair>, Vec<String>>
         .filter_map(|pair| match shell::check_copy_as(pair, |_| VENDORED_FILE_MODE) {
             Ok(CopyStatus::Unchanged) => None,
             Ok(CopyStatus::Copy { .. }) => Some(Ok(pair)),
-            Err(err) => Some(Err(vec![err.to_string()])),
+            Err(err) => Some(Err(lines(err))),
         })
         .collect()
 }
@@ -535,6 +572,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registry_error_does_not_repeat_raw_credentials_from_an_invalid_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"name":"https://user:do-not-print@example.com/kit?token=do-not-print"}"#,
+        )
+        .unwrap();
+        let error = PackageRegistry::new(&[], &[dir.path().to_owned()]).unwrap_err();
+        let output = lines(PlanningError::Registry(error)).join("\n");
+        assert!(output.contains("SOFI0810"));
+        assert!(!output.contains("do-not-print"));
+    }
+
+    #[test]
     fn library_target_rejects_traversal_version() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -543,6 +594,7 @@ mod tests {
         )
         .unwrap();
         let err = library_target(dir.path()).unwrap_err();
-        assert!(err.contains("is not a version"), "{err}");
+        assert!(err.to_string().contains("is not a version"), "{err}");
+        assert!(lines(err).join("\n").contains("SOFI0801"));
     }
 }

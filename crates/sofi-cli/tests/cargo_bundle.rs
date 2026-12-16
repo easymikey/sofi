@@ -199,7 +199,7 @@ mod tests {
         assert!(
             matches!(&error, sofi::build::BuildError::MissingPackage(id) if id.to_string() == "lit@3.3.1")
         );
-        assert_eq!(format!("{error:?}"), error.to_string());
+        assert_eq!(format!("{error:?}"), format!("[SOFI0109] {error}"));
         assert_eq!(error.to_string(), "Package lit@3.3.1 not in cache; run 'sofi fetch'");
     }
 }

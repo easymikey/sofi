@@ -163,20 +163,21 @@ impl Command for Add {
 pub enum Error {
     /// `--registry` with a folder.
     #[error("--registry routes a registry package, not the path {dir}")]
-    #[diagnostic(help("drop --registry to add a library folder"))]
+    #[diagnostic(code(SOFI0900), help("{}", crate::diagnostics::native_help(self)))]
     RegistryWithPath {
         /// The folder.
         dir: String,
     },
     /// `--registry` with a package that has no scope to registry.
     #[error("--registry routes a scope, and {name} has none")]
-    #[diagnostic(help("give a scoped name such as @scope/name"))]
+    #[diagnostic(code(SOFI0901), help("{}", crate::diagnostics::native_help(self)))]
     NoScope {
         /// The package.
         name: PackageName,
     },
     /// The library's package.json is not JSON.
     #[error("{} is not JSON at line {line} column {column}", path.display())]
+    #[diagnostic(code(SOFI0526))]
     NotJson {
         /// The package.json.
         path: PathBuf,
@@ -187,34 +188,35 @@ pub enum Error {
     },
     /// The package.json has no `name`.
     #[error("{} has no name field", path.display())]
+    #[diagnostic(code(SOFI0902))]
     NoName {
         /// The package.json.
         path: PathBuf,
     },
     /// The package.json has no `customElements` field.
     #[error("{} has no customElements field inside the package", path.display())]
+    #[diagnostic(code(SOFI0528))]
     NoCustomElements {
         /// The package.json.
         path: PathBuf,
     },
     /// A script given `--backend` or `--output`.
     #[error("{name} has no customElements so there is no Rust to generate")]
-    #[diagnostic(help("drop --backend and --output to vendor it"))]
+    #[diagnostic(code(SOFI0903), help("{}", crate::diagnostics::native_help(self)))]
     ScriptWithCode {
         /// The package.
         name: PackageName,
     },
     /// A script whose entry keeps the `output` of the library it was.
     #[error("{name} has no customElements so there is no Rust to generate")]
-    #[diagnostic(help(
-        "remove `output` from its entry in the config file to vendor it, or add the old version that has customElements"
-    ))]
+    #[diagnostic(code(SOFI0904), help("{}", crate::diagnostics::native_help(self)))]
     ScriptWithOutput {
         /// The package.
         name: PackageName,
     },
     /// The search picked no version of the package asked for.
     #[error("the search picked no version of {name}")]
+    #[diagnostic(code(SOFI0905))]
     Unpicked {
         /// The package.
         name: PackageName,
@@ -968,6 +970,12 @@ mod tests {
 
         let error = round_error(round).ok_or("did not fail")?;
 
+        let diagnostic = miette::Diagnostic::diagnostic_source(&error).ok_or("missing cause")?;
+        assert_eq!(diagnostic.code().ok_or("missing code")?.to_string(), "SOFI0903");
+        assert_eq!(
+            diagnostic.help().ok_or("missing help")?.to_string(),
+            "drop --backend and --output to vendor it"
+        );
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());
         assert_eq!(

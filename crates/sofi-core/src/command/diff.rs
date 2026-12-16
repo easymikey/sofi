@@ -21,7 +21,7 @@ use crate::{
 pub enum Error {
     /// `--only` and `--except` keep no element of either manifest.
     #[error("no element of {} or {} is kept", old.display(), new.display())]
-    #[diagnostic(help("check --only and --except"))]
+    #[diagnostic(code(SOFI0511), help("check --only and --except"))]
     NothingKept {
         /// The manifest before the change.
         old: PathBuf,
@@ -238,6 +238,7 @@ mod tests {
         let round = run(diff(&["typo-*"]), &responses, Verbosity::Normal);
         let error = round_error(round).ok_or("did not fail")?;
         assert_eq!(error.to_string(), "no element of old.json or new.json is kept");
+        assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), "SOFI0511");
         let help = miette::Diagnostic::help(&error).map(|help| help.to_string());
         assert_eq!(help.as_deref(), Some("check --only and --except"));
         Ok(())

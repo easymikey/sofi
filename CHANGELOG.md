@@ -11,9 +11,17 @@
 
 ### Features
 
-- **cli:** Look up `SOFI0001`, `SOFI0002` and `SOFI0003` offline with `sofi explain CODE` or list available diagnostics with `sofi explain --list`. Both support `--format json`
+- **cli:** Look up stable `SOFIxxxx` codes offline with `sofi explain CODE` or list available diagnostics with `sofi explain --list`. Both support `--format json`. The [diagnostic index](docs/diagnostics/index.md) includes examples and suggested fixes.
+
+### Performance
+
+- **sofi:** Index element dependencies, avoid rebuilding template prefixes and move generated files into the output without duplicating their contents.
+- **sofi-core:** Accumulate validation errors in one pass and remove duplicate registry routes without repeatedly shifting the array.
 
 ### Fixes
+
+- **sofi:** Do not cache truncated alias defaults. Enforce the template expansion limit for mixed boolean unions and traverse deeply nested union hints iteratively.
+- **cli:** Report invalid vendor-only configuration instead of treating it as empty. Keep TOML locations without printing rejected credentials.
 
 - **cache:** Reject archives without a regular `package.json` before publishing them so a failed download cannot block retries
 - **cache:** Treat symlinks at the algorithm directory, digest directory or `package.json` as cache misses across type resolution, import maps, builds and CLI commands

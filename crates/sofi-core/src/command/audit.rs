@@ -39,14 +39,17 @@ impl Command for Audit {
 /// A line per advisory, and drift when there is one: nothing is written.
 impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
     fn report(self, format: Format) -> Report {
-        let line = |Advisory { package, id, title }: &Advisory| match format {
-            Format::Text => format!("{} {}: {id} {title}", package.name, package.version),
+        let code = "SOFI0411";
+        let line = |advisory @ Advisory { package, id, title }: &Advisory| match format {
+            Format::Text => format!("{advisory} (sofi explain {code})"),
             Format::Json => serde_json::json!({
                 "kind": "advisory",
                 "name": package.name.as_str(),
                 "version": package.version,
                 "id": id,
                 "title": title,
+                "code": code,
+                "help": crate::diagnostics::help(code),
             })
             .to_string(),
         };
@@ -178,13 +181,16 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let text = report(&[("GHSA-1", "prototype pollution")], Format::Text)?;
         let json = report(&[("GHSA-1", "prototype pollution")], Format::Json)?;
 
-        assert_eq!(text.lines, ["kit 1.0.0: GHSA-1 prototype pollution"]);
+        assert_eq!(text.lines, ["kit 1.0.0: GHSA-1 prototype pollution (sofi explain SOFI0411)"]);
         assert_eq!(text.status, ExitStatus::Failure);
+        assert_eq!(json.status, ExitStatus::Failure);
+        let record: serde_json::Value = serde_json::from_str(&json.lines.join("\n"))?;
         assert_eq!(
-            json.lines,
-            [
-                r#"{"kind":"advisory","name":"kit","version":"1.0.0","id":"GHSA-1","title":"prototype pollution"}"#
-            ]
+            record,
+            serde_json::json!({
+                "kind":"advisory", "name":"kit", "version":"1.0.0", "id":"GHSA-1",
+                "title":"prototype pollution", "code":"SOFI0411", "help":crate::diagnostics::help("SOFI0411"),
+            })
         );
         assert!(json.effects.is_empty());
         Ok(())
@@ -196,7 +202,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
         let report = round_report(round).ok_or("not done")?;
 
-        assert_eq!(report.lines, ["lit 3.0.0: GHSA-2 xss"]);
+        assert_eq!(report.lines, ["lit 3.0.0: GHSA-2 xss (sofi explain SOFI0411)"]);
         Ok(())
     }
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::{
     command::{Command, PathLibraries, ProjectRoots},
-    config::Section,
+    config::{Section, displayed_value},
     error,
     package_name::PackageName,
     plan::{
@@ -45,8 +45,8 @@ impl Command for Why {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The config file has entries, and none leads to the package.
-    #[error("nothing in {} of {} needs {package}", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(help("the entries are {}", .entries.join(", ")))]
+    #[error("nothing in {} of {} needs {}", Section::Dependencies.in_file(path), path.display(), displayed_value(.package))]
+    #[diagnostic(code(SOFI0910), help("the entries are {}", .entries.join(", ")))]
     Unneeded {
         /// The name asked for.
         package: String,
@@ -56,8 +56,8 @@ pub enum Error {
         entries: Vec<String>,
     },
     /// The config file has no entry at all.
-    #[error("nothing in {} of {} needs {package}", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(help("run sofi add <package> to add a library"))]
+    #[error("nothing in {} of {} needs {}", Section::Dependencies.in_file(path), path.display(), displayed_value(.package))]
+    #[diagnostic(code(SOFI0907), help("{}", crate::diagnostics::native_help(self)))]
     NoEntries {
         /// The name asked for.
         package: String,
@@ -327,14 +327,19 @@ ui = { path = \"ui\", output = \"ui.rs\" }
             path: "sofi.toml".into(),
             entries: vec!["kit".to_owned(), "lit".to_owned(), "ui".to_owned()],
         },
-        "the entries are kit, lit, ui"
+        "the entries are kit, lit, ui", "SOFI0910"
     )]
     #[case::no_entries(
         Error::NoEntries { package: "lit".to_owned(), path: "sofi.toml".into() },
-        "run sofi add <package> to add a library"
+        "run sofi add <package> to add a library", "SOFI0907"
     )]
-    fn a_refusal_has_a_help(#[case] error: Error, #[case] help: &str) {
-        let help_text = miette::Diagnostic::help(&error).map(|text| text.to_string());
+    fn a_refusal_has_a_help(#[case] error: Error, #[case] help: &str, #[case] code: &str) {
+        use miette::Diagnostic as _;
+        let failure = error::Error::from(error);
+        assert!(failure.code().is_none());
+        let cause = failure.diagnostic_source().unwrap();
+        assert_eq!(cause.code().unwrap().to_string(), code);
+        let help_text = cause.help().map(|text| text.to_string());
         assert_eq!(help_text.as_deref(), Some(help));
     }
 

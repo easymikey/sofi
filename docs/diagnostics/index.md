@@ -142,3 +142,52 @@ For process exit codes and JSON records, see [Exit codes and JSON output](../ref
 | [SOFI0703](SOFI0703.md) | Invalid attribute value |
 | [SOFI0704](SOFI0704.md) | Unknown element slot |
 | [SOFI0705](SOFI0705.md) | No element libraries to lint |
+| [SOFI0800](SOFI0800.md) | Vendor destination missing |
+| [SOFI0801](SOFI0801.md) | Invalid vendor package version |
+| [SOFI0802](SOFI0802.md) | Vendor asset not found |
+| [SOFI0803](SOFI0803.md) | Bundle package identity missing |
+| [SOFI0804](SOFI0804.md) | Configured vendor bundle missing |
+| [SOFI0805](SOFI0805.md) | Unexpected file in vendor destination |
+| [SOFI0806](SOFI0806.md) | Module dependency configured as bundle only |
+| [SOFI0807](SOFI0807.md) | Vendor dependency metadata unavailable |
+| [SOFI0808](SOFI0808.md) | Vendor paths differ only in case |
+| [SOFI0809](SOFI0809.md) | Sync bundle destination missing |
+| [SOFI0810](SOFI0810.md) | Browser package registry construction failed |
+| [SOFI0811](SOFI0811.md) | Browser module tracing failed |
+| [SOFI0812](SOFI0812.md) | Vendor destination cannot be resolved |
+| [SOFI0820](SOFI0820.md) | Cargo build environment missing |
+| [SOFI0821](SOFI0821.md) | Build library cannot be loaded |
+| [SOFI0822](SOFI0822.md) | Browser module bundling failed |
+| [SOFI0823](SOFI0823.md) | Invalid bundle build inputs |
+| [SOFI0824](SOFI0824.md) | Bundle build path inaccessible |
+| [SOFI0825](SOFI0825.md) | Bundle build I/O failed |
+| [SOFI0826](SOFI0826.md) | Bundle fingerprint serialization failed |
+| [SOFI0900](SOFI0900.md) | Registry override for a local folder |
+| [SOFI0901](SOFI0901.md) | Registry override for an unscoped package |
+| [SOFI0902](SOFI0902.md) | Missing library package name |
+| [SOFI0903](SOFI0903.md) | Generation flags for a script package |
+| [SOFI0904](SOFI0904.md) | Stored output for a script package |
+| [SOFI0905](SOFI0905.md) | Added package absent from the resolution |
+| [SOFI0906](SOFI0906.md) | Path libraries failed validation before fetch |
+| [SOFI0907](SOFI0907.md) | No dependency entries to query or remove |
+| [SOFI0908](SOFI0908.md) | No registry dependencies to check for updates |
+| [SOFI0909](SOFI0909.md) | Removal target is not a dependency entry |
+| [SOFI0910](SOFI0910.md) | Package not reachable from project dependencies |
+| [SOFI0911](SOFI0911.md) | Update target is neither a dependency nor a pin |
+| [SOFI0912](SOFI0912.md) | Remaining dependencies need an unpinned release |
+| [SOFI0913](SOFI0913.md) | Invalid Cargo manifest during build script setup |
+| [SOFI0914](SOFI0914.md) | Cargo build dependencies are not a table |
+| [SOFI0915](SOFI0915.md) | Invalid Sofi build dependency declaration |
+| [SOFI0916](SOFI0916.md) | Sofi build dependency name already in use |
+| [SOFI0917](SOFI0917.md) | Sofi build dependency features are not an array |
+| [SOFI0918](SOFI0918.md) | Unsupported config filename for build script setup |
+| [SOFI0950](SOFI0950.md) | Generation job has no manifests |
+| [SOFI0951](SOFI0951.md) | Missing generation output |
+| [SOFI0952](SOFI0952.md) | Several manifests target one Rust file |
+| [SOFI0953](SOFI0953.md) | Several manifests target one module directory |
+| [SOFI0954](SOFI0954.md) | Manifest filename is not UTF-8 |
+| [SOFI0955](SOFI0955.md) | Unresolvable symbolic link in output |
+| [SOFI0956](SOFI0956.md) | Editor data overlaps another output |
+| [SOFI0957](SOFI0957.md) | Generation flag requires explicit manifests |
+| [SOFI0958](SOFI0958.md) | Invalid starter package name |
+| [SOFI0959](SOFI0959.md) | Multiple build generation failures |

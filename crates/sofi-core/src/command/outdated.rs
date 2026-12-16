@@ -46,7 +46,7 @@ impl Command for Outdated {
 pub enum Error {
     /// The config file has no entry that a registry serves.
     #[error("{} has no registry entries under {}", path.display(), Section::Dependencies.in_file(path))]
-    #[diagnostic(help("run sofi add <package> to add a library"))]
+    #[diagnostic(code(SOFI0908), help("{}", crate::diagnostics::native_help(self)))]
     NoEntries {
         /// The config file.
         path: PathBuf,

@@ -138,10 +138,60 @@ const ALLOCATIONS: &[(&str, Option<&str>)] = &[
     ("SOFI0703", Some("Invalid attribute value")),
     ("SOFI0704", Some("Unknown element slot")),
     ("SOFI0705", Some("No element libraries to lint")),
+    ("SOFI0800", Some("Vendor destination missing")),
+    ("SOFI0801", Some("Invalid vendor package version")),
+    ("SOFI0802", Some("Vendor asset not found")),
+    ("SOFI0803", Some("Bundle package identity missing")),
+    ("SOFI0804", Some("Configured vendor bundle missing")),
+    ("SOFI0805", Some("Unexpected file in vendor destination")),
+    ("SOFI0806", Some("Module dependency configured as bundle only")),
+    ("SOFI0807", Some("Vendor dependency metadata unavailable")),
+    ("SOFI0808", Some("Vendor paths differ only in case")),
+    ("SOFI0809", Some("Sync bundle destination missing")),
+    ("SOFI0810", Some("Browser package registry construction failed")),
+    ("SOFI0811", Some("Browser module tracing failed")),
+    ("SOFI0812", Some("Vendor destination cannot be resolved")),
+    ("SOFI0820", Some("Cargo build environment missing")),
+    ("SOFI0821", Some("Build library cannot be loaded")),
+    ("SOFI0822", Some("Browser module bundling failed")),
+    ("SOFI0823", Some("Invalid bundle build inputs")),
+    ("SOFI0824", Some("Bundle build path inaccessible")),
+    ("SOFI0825", Some("Bundle build I/O failed")),
+    ("SOFI0826", Some("Bundle fingerprint serialization failed")),
+    ("SOFI0900", Some("Registry override for a local folder")),
+    ("SOFI0901", Some("Registry override for an unscoped package")),
+    ("SOFI0902", Some("Missing library package name")),
+    ("SOFI0903", Some("Generation flags for a script package")),
+    ("SOFI0904", Some("Stored output for a script package")),
+    ("SOFI0905", Some("Added package absent from the resolution")),
+    ("SOFI0906", Some("Path libraries failed validation before fetch")),
+    ("SOFI0907", Some("No dependency entries to query or remove")),
+    ("SOFI0908", Some("No registry dependencies to check for updates")),
+    ("SOFI0909", Some("Removal target is not a dependency entry")),
+    ("SOFI0910", Some("Package not reachable from project dependencies")),
+    ("SOFI0911", Some("Update target is neither a dependency nor a pin")),
+    ("SOFI0912", Some("Remaining dependencies need an unpinned release")),
+    ("SOFI0913", Some("Invalid Cargo manifest during build script setup")),
+    ("SOFI0914", Some("Cargo build dependencies are not a table")),
+    ("SOFI0915", Some("Invalid Sofi build dependency declaration")),
+    ("SOFI0916", Some("Sofi build dependency name already in use")),
+    ("SOFI0917", Some("Sofi build dependency features are not an array")),
+    ("SOFI0918", Some("Unsupported config filename for build script setup")),
+    ("SOFI0950", Some("Generation job has no manifests")),
+    ("SOFI0951", Some("Missing generation output")),
+    ("SOFI0952", Some("Several manifests target one Rust file")),
+    ("SOFI0953", Some("Several manifests target one module directory")),
+    ("SOFI0954", Some("Manifest filename is not UTF-8")),
+    ("SOFI0955", Some("Unresolvable symbolic link in output")),
+    ("SOFI0956", Some("Editor data overlaps another output")),
+    ("SOFI0957", Some("Generation flag requires explicit manifests")),
+    ("SOFI0958", Some("Invalid starter package name")),
+    ("SOFI0959", Some("Multiple build generation failures")),
 ];
 
 #[test]
 fn allocations_are_unique_sorted_and_never_reused() {
+    assert!(super::SECTIONS.iter().all(|section| !section.is_empty()));
     assert!(ALLOCATIONS.iter().is_sorted_by(|a, b| a.0 < b.0));
     for &(code, title) in ALLOCATIONS {
         let digits = code.strip_prefix("SOFI").unwrap();
@@ -174,7 +224,7 @@ fn file_and_config_errors_keep_native_help(#[case] error: impl miette::Diagnosti
 
 #[test]
 fn lookup_does_not_normalize_input() {
-    for code in ["sofi0001", "SOFI1", "SOFI0001 ", "SOFI00010", ""] {
+    for code in ["sofi0001", "SOFI1", "SOFI0001 ", "SOFI00010", "SOFI0000", "SOFI9999", ""] {
         assert!(lookup(code).is_none(), "{code}");
     }
 }

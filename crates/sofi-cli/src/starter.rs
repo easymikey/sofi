@@ -4,9 +4,39 @@ use std::{
     path::Path,
 };
 
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("expected a lowercase package name, not a path or reserved target name")]
+#[diagnostic(code(SOFI0958))]
+struct InvalidName;
+
+fn invalid_name(name: &str) -> clap::Error {
+    let name = super::safe_argument(name);
+    let mut failure = clap::Error::raw(
+        clap::error::ErrorKind::Io,
+        format!("cannot create {name:?}: {InvalidName}\n"),
+    );
+    if let Some(code) = miette::Diagnostic::code(&InvalidName) {
+        failure.insert(
+            clap::error::ContextKind::Custom,
+            clap::error::ContextValue::String(code.to_string()),
+        );
+    }
+    failure
+}
+
 pub(super) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
+    if !name.starts_with(|c: char| c.is_ascii_lowercase())
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+        || matches!(
+            name,
+            "test" | "build" | "deps" | "examples" | "incremental" | "build-script-build"
+        )
+    {
+        return Err(invalid_name(name));
+    }
     create(name).map_err(|error| {
-        let name = super::safe_argument(name);
         clap::Error::raw(clap::error::ErrorKind::Io, format!("cannot create {name:?}: {error}\n"))
     })?;
     Ok(if quiet {
@@ -17,20 +47,6 @@ pub(super) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
 }
 
 fn create(name: &str) -> io::Result<()> {
-    if !name.starts_with(|c: char| c.is_ascii_lowercase())
-        || !name
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
-        || matches!(
-            name,
-            "test" | "build" | "deps" | "examples" | "incremental" | "build-script-build"
-        )
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "expected a lowercase package name, not a path or reserved target name",
-        ));
-    }
     let root = Path::new(name);
     fs::create_dir(root)?;
     fs::create_dir(root.join("src"))?;
