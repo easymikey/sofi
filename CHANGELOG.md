@@ -3,6 +3,12 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Breaking
+
+- **codegen:** Generated `aria`, `data` and `extra` pair fields now hold boxed slices. Use `Some(pairs.into_boxed_slice())` instead of `Some(Box::new(pairs))` for a `Vec` of pairs
+- **sofi-core:** Use `Arc<Release>` instead of `Rc<Release>` with `Packument` and `ResolvedRelease`. Remove `Responses::packument_memo` initializers and supply `Ok(PackumentResponse::from(json.as_str()))` instead of raw JSON in `Responses::packument`
+- **sofi-core:** Move `Generate` fields `meta` and `serde` into `bindings: BindingOptions`, and `Sync` fields `used` and `bundle` into `assets: SyncAssets`. CLI flags are unchanged
+
 ### Fixes
 
 - **cli:** Show available source labels and locations in text diagnostics

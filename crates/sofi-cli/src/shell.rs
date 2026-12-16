@@ -7,8 +7,6 @@
 )]
 
 use std::{
-    borrow::Cow,
-    collections::BTreeMap,
     io::{self, ErrorKind, Read},
     path::{Component, Path, PathBuf},
     time::Duration,
@@ -21,20 +19,16 @@ use sofi_core::{
     elements::{
         self, FileFinding, Kept, LintRequest, Manifest, ManifestComparison, ManifestDiff, Selection,
     },
-    exchange::{InCache, Registry},
+    exchange::{InCache, PackumentMap, PackumentResponse, Registry},
     fetch::{self, RegistryError},
     file::{Cause, CopyPair, CopyStatus, Error as FileError, File},
     integrity::{Algorithm, Integrity},
     package_json::PackageJson,
     package_name::{PackageId, PackageName},
-    registry::Packument,
     registry_url::TarballUrl,
     report::Expected,
     secret::Text,
 };
-
-/// Packument responses keyed by `(package, registry)` shared across a resolution/fetch run.
-pub(crate) type PackumentCache = BTreeMap<(PackageName, Registry), Result<String, RegistryError>>;
 
 /// Keep-alive HTTP connection pools for verified TLS and per-registry strict-ssl opt-outs.
 pub(crate) struct HttpPool {
@@ -229,7 +223,7 @@ pub(crate) fn fetch(
     http: &HttpPool,
     cache: Option<&Cache>,
     package: &fetch::Package,
-    packuments: &PackumentCache,
+    packuments: &PackumentMap,
 ) -> Result<fetch::FetchOutcome, fetch::Error> {
     let (dir, status) =
         cache_package(http, cache.ok_or(fetch::Error::NoCache)?, package, packuments)?;
@@ -254,48 +248,44 @@ fn unpack_error(package: &fetch::Package, path: &Path, error: &io::Error) -> fet
     let (kind, cause) = (error.kind(), Cause::from(error));
     let unreadable =
         matches!(kind, ErrorKind::InvalidInput | ErrorKind::InvalidData | ErrorKind::UnexpectedEof);
-    // A one-field tuple: `match_bool` refuses a `bool` match, and `if` is a nested block.
-    match (unreadable,) {
-        (true,) => {
-            download_error(package, RegistryError::Archive { name: package.id.name.clone(), cause })
-        }
-        (false,) => fetch::Error::Store { path: path.to_path_buf(), cause },
+    if unreadable {
+        download_error(package, RegistryError::Archive { name: package.id.name.clone(), cause })
+    } else {
+        fetch::Error::Store { path: path.to_path_buf(), cause }
     }
 }
 
-/// Looks up already-downloaded packument text or fetches it over `http`.
-fn cached_or_fetched_packument<'a>(
+/// Reuses a parsed answer or fetches one for a pinned package.
+fn cached_or_fetched_packument(
     http: &HttpPool,
     package: &fetch::Package,
-    packuments: &'a PackumentCache,
-) -> Result<Cow<'a, str>, fetch::Error> {
+    packuments: &PackumentMap,
+) -> Result<PackumentResponse, fetch::Error> {
     let key = (package.id.name.clone(), package.registry.clone());
-    match packuments.get(&key) {
-        Some(Ok(text)) => Ok(Cow::Borrowed(text)),
-        Some(Err(err)) => Err(download_error(package, err.clone())),
-        None => packument_text(http, &package.id.name, &package.registry)
-            .map(Cow::Owned)
-            .map_err(|err| download_error(package, err)),
-    }
+    packuments
+        .get(&key)
+        .cloned()
+        .unwrap_or_else(|| fetch_packument(http, &key.0, &key.1))
+        .map_err(|err| download_error(package, err))
 }
 
 /// Where the tarball of `package` is served: the cached packument or the registry says.
 fn resolve_tarball_url(
     http: &HttpPool,
     package: &fetch::Package,
-    packuments: &PackumentCache,
+    packuments: &PackumentMap,
 ) -> Result<TarballUrl, fetch::Error> {
     let registry = &package.registry.url;
-    let text = cached_or_fetched_packument(http, package, packuments)?;
-    let packument: Packument = text.parse().map_err(|_| {
-        download_error(
-            package,
-            RegistryError::NotPackument {
-                name: package.id.name.clone(),
-                registry: registry.clone(),
-            },
-        )
-    })?;
+    let packument =
+        cached_or_fetched_packument(http, package, packuments)?.parsed().map_err(|_| {
+            download_error(
+                package,
+                RegistryError::NotPackument {
+                    name: package.id.name.clone(),
+                    registry: registry.clone(),
+                },
+            )
+        })?;
     if let Some(release) = packument.releases().get(&package.id.version) {
         return Ok(release.tarball.clone());
     }
@@ -313,7 +303,7 @@ fn cache_package(
     http: &HttpPool,
     cache: &Cache,
     package: &fetch::Package,
-    packuments: &PackumentCache,
+    packuments: &PackumentMap,
 ) -> Result<(PackageDir, fetch::FetchStatus), fetch::Error> {
     let integrity = &package.integrity;
     // The digest is known, so a cached package needs no registry.
@@ -544,7 +534,7 @@ pub(crate) fn check_copy_as(
     written_mode: fn(u32) -> u32,
 ) -> Result<CopyStatus, FileError> {
     let (from_file, from_meta) = open_regular(&pair.from)?;
-    let source_mode = mode_of_meta(&from_meta);
+    let source_mode = mode_of_meta(Some(&from_meta));
     let dest = match open_regular(&pair.to) {
         Ok(dest) => dest,
         Err(FileError::Missing { .. }) => return Ok(CopyStatus::Copy { source_mode }),
@@ -552,7 +542,7 @@ pub(crate) fn check_copy_as(
     };
     let (to_file, to_meta) = dest;
     let expected_mode = source_mode.map(written_mode);
-    let actual_mode = mode_of_meta(&to_meta);
+    let actual_mode = mode_of_meta(Some(&to_meta));
     let same_meta = expected_mode.is_none_or(|mode| Some(mode) == actual_mode)
         && from_meta.len() == to_meta.len();
     if same_meta
@@ -644,26 +634,23 @@ fn compare_chunk(to: &mut FileCursor<'_>, from_slice: &[u8]) -> Result<Option<bo
     }
 }
 
-/// The Unix permission bits of `meta`; none on a system without them.
-#[cfg(unix)]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "matches Option<u32> return type shared with non-Unix platforms"
-)]
-fn mode_of_meta(meta: &std::fs::Metadata) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt as _;
-    Some(meta.permissions().mode() & 0o7777)
-}
-
-/// The Unix permission bits of `meta`; none on a system without them.
-#[cfg(not(unix))]
-const fn mode_of_meta(_: &std::fs::Metadata) -> Option<u32> {
-    None
+/// The Unix permission bits, absent when metadata or Unix modes are unavailable.
+fn mode_of_meta(meta: Option<&std::fs::Metadata>) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        meta.map(|file| file.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _: Option<&std::fs::Metadata> = meta;
+        None
+    }
 }
 
 /// The Unix permission bits of `path`; none on a system without them.
 fn mode_of(path: &Path) -> Option<u32> {
-    std::fs::metadata(path).ok().and_then(|meta| mode_of_meta(&meta))
+    mode_of_meta(std::fs::metadata(path).ok().as_ref())
 }
 
 /// Gives `path` the permission bits `mode`, where the system has them.
@@ -830,12 +817,12 @@ pub(crate) fn npmrc_beside(dir: &Path) -> Result<Text, FileError> {
     Ok(Text::with_env(text, |name| std::env::var(name).ok()))
 }
 
-/// The packument of `name` as the registry sends it.
-pub(crate) fn packument_text(
+/// Fetch and parse the packument of `name`.
+pub(crate) fn fetch_packument(
     http: &HttpPool,
     name: &PackageName,
     registry: &Registry,
-) -> Result<String, RegistryError> {
+) -> Result<PackumentResponse, RegistryError> {
     let url = registry.url.packument_url(name);
     let request =
         http.agent_for(url.as_str(), registry).get(url.as_str()).header("Accept", PACKUMENT_ACCEPT);
@@ -844,6 +831,7 @@ pub(crate) fn packument_text(
         .with_config()
         .limit(MAX_REGISTRY_JSON)
         .read_to_string()
+        .map(|text| PackumentResponse::from(text.as_str()))
         .map_err(|error| no_answer(name, registry, kind_of(&error)))
 }
 
@@ -1545,9 +1533,9 @@ strict-ssl = false"#,
             }
         })
         .to_string();
-        let packuments = PackumentCache::from([(
+        let packuments = PackumentMap::from([(
             (package.id.name.clone(), package.registry.clone()),
-            Ok(packument_json),
+            Ok(packument_json.as_str().into()),
         )]);
         assert_eq!(resolve_tarball_url(&HttpPool::new(), &package, &packuments), Ok(expected));
     }

@@ -5,7 +5,7 @@
 
 use alloc::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    rc::Rc,
+    sync::Arc,
 };
 use core::{fmt, ops::ControlFlow};
 use std::path::PathBuf;
@@ -143,18 +143,17 @@ pub enum Error {
 /// # }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Packuments(BTreeMap<PackageName, Rc<Packument>>);
+pub struct Packuments(BTreeMap<PackageName, Arc<Packument>>);
 
 impl Packuments {
     /// The memo with the packument of `name` added.
     #[must_use]
-    #[expect(clippy::disallowed_methods, reason = "reuse the memo across packument requests")]
     pub fn with(mut self, name: PackageName, packument: Packument) -> Self {
-        drop(self.0.insert(name, Rc::new(packument)));
+        self.0.entry(name).insert_entry(Arc::new(packument));
         self
     }
 
-    pub(crate) fn with_missing(mut self, name: PackageName, packument: Rc<Packument>) -> Self {
+    pub(crate) fn with_missing(mut self, name: PackageName, packument: Arc<Packument>) -> Self {
         self.0.entry(name).or_insert(packument);
         self
     }
@@ -166,7 +165,7 @@ pub struct ResolvedRelease {
     /// The version picked.
     pub version: Version,
     /// That version's release.
-    pub release: Rc<Release>,
+    pub release: Arc<Release>,
 }
 
 impl ResolvedRelease {
@@ -301,7 +300,10 @@ fn push_asks(
 ) -> Vec<PackageName> {
     dependencies
         .into_iter()
-        .map(|(dep, ask)| push_one_ask(requirements_by_package, dep, ask))
+        .map(|(dep, ask)| {
+            push_one_ask(requirements_by_package, dep.clone(), ask);
+            dep
+        })
         .collect()
 }
 
@@ -313,15 +315,12 @@ fn push_one_ask(
     requirements_by_package: &mut RequirementsByPackage,
     dep: PackageName,
     ask: Requirement,
-) -> PackageName {
-    requirements_by_package.entry(dep.clone()).or_default().push(ask);
-    dep
+) {
+    requirements_by_package.entry(dep).or_default().push(ask);
 }
 
 fn undo_asks(requirements_by_package: &mut RequirementsByPackage, pushed_asks: Vec<PackageName>) {
-    for dep in pushed_asks.into_iter().rev() {
-        pop_ask(requirements_by_package, &dep);
-    }
+    pushed_asks.into_iter().rev().for_each(|dep| pop_ask(requirements_by_package, &dep));
 }
 
 fn pop_ask(requirements_by_package: &mut RequirementsByPackage, dep: &PackageName) {
@@ -366,7 +365,7 @@ fn resolve_wave_within(
     let inputs = ResolverInputs { packuments, preferred_versions };
     let mut state = SearchState {
         chosen: BTreeMap::new(),
-        requirements_by_package: merge_requirements(BTreeMap::new(), requirements.iter().cloned()),
+        requirements_by_package: group_requirements(requirements.iter().cloned()),
         remaining_steps,
     };
     match search(&inputs, &mut state) {
@@ -494,7 +493,7 @@ fn candidates<'a>(
     requirements: &'a [Requirement],
     packument: &'a Packument,
     preferred: Option<&'a Version>,
-) -> impl Iterator<Item = (&'a Version, &'a Rc<Release>)> {
+) -> impl Iterator<Item = (&'a Version, &'a Arc<Release>)> {
     let fits = move |version: &&Version| requirements.iter().all(|ask| ask.range.allows(version));
     let preferred = preferred.filter(fits);
     let latest = packument.latest.as_ref();
@@ -513,7 +512,7 @@ fn attempt(
     choice: &ChoiceContext<'_>,
     state: &mut SearchState,
     best: Conflict,
-    candidate: (&Version, &Rc<Release>),
+    candidate: (&Version, &Arc<Release>),
 ) -> ControlFlow<Result<Outcome, Stop>, Conflict> {
     match state.remaining_steps.checked_sub(1) {
         Some(left) => {
@@ -528,9 +527,9 @@ fn descend(
     choice: &ChoiceContext<'_>,
     state: &mut SearchState,
     best: Conflict,
-    (version, release): (&Version, &Rc<Release>),
+    (version, release): (&Version, &Arc<Release>),
 ) -> ControlFlow<Result<Outcome, Stop>, Conflict> {
-    let picked = ResolvedRelease { version: version.clone(), release: Rc::clone(release) };
+    let picked = ResolvedRelease { version: version.clone(), release: Arc::clone(release) };
     let dependencies = match dependency_requirements(choice.name, &picked) {
         Ok(dependencies) => dependencies,
         Err(error) => return ControlFlow::Break(Err(Stop::Failed(error))),
@@ -622,16 +621,14 @@ fn dependency_requirements(
         .collect()
 }
 
-/// `requirements_by_package` with `more` added, each package's asks in the order they were made.
-#[expect(clippy::disallowed_methods, reason = "append each ask once in discovery order")]
-fn merge_requirements(
-    mut requirements_by_package: RequirementsByPackage,
-    more: impl IntoIterator<Item = (PackageName, Requirement)>,
+/// Seed the search trail in discovery order, including repeated root requirements.
+fn group_requirements(
+    roots: impl IntoIterator<Item = (PackageName, Requirement)>,
 ) -> RequirementsByPackage {
-    for (name, ask) in more {
-        requirements_by_package.entry(name).or_default().push(ask);
-    }
-    requirements_by_package
+    roots.into_iter().fold(BTreeMap::new(), |mut asks, (name, ask)| {
+        push_one_ask(&mut asks, name, ask);
+        asks
+    })
 }
 
 /// The conflict reached after more choices; `first` when they tie.
@@ -664,10 +661,10 @@ mod tests {
     }
 
     /// The release `version` of a test package with `dependencies`.
-    fn release(version: &str, dependencies: &[(&str, &str)]) -> Fallible<(Version, Rc<Release>)> {
+    fn release(version: &str, dependencies: &[(&str, &str)]) -> Fallible<(Version, Arc<Release>)> {
         Ok((
             Version::parse(version)?,
-            Rc::new(Release {
+            Arc::new(Release {
                 dependencies: dependencies
                     .iter()
                     .map(|&(package, range)| Ok((name(package)?, range.parse::<Range>())))
@@ -798,12 +795,12 @@ mod tests {
         let package = name("lib")?;
         let (version, release) = release("1.0.0", &[])?;
         let registry =
-            Packument::new([(version, Rc::clone(&release))].into(), BTreeSet::new(), None);
+            Packument::new([(version, Arc::clone(&release))].into(), BTreeSet::new(), None);
         let packages = Packuments::default().with(package.clone(), registry);
         let roots = requirements(&[("lib", "^1")])?;
         let tree =
             resolve_wave(&roots, &PreferredVersions::new(), &packages).break_value().unwrap()?;
-        assert!(Rc::ptr_eq(&tree.get(&package).unwrap().release, &release));
+        assert!(Arc::ptr_eq(&tree.get(&package).unwrap().release, &release));
         Ok(())
     }
 
@@ -1222,7 +1219,7 @@ mod tests {
             preferred_versions(&[("a", "1.0.0"), ("c", "1.0.0"), ("k", "1.0.0"), ("y", "1.0.0")])?
         );
 
-        let initial = merge_requirements(BTreeMap::new(), roots);
+        let initial = group_requirements(roots);
         let mut state = SearchState {
             chosen: BTreeMap::new(),
             requirements_by_package: initial.clone(),

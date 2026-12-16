@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident};
+use sofi_types::element::TagName;
 use syn::parse_quote;
 
 use super::{Bodies, ModuleHeader, ModuleSource, Names, field_base, field_ident, render_module};
@@ -286,36 +287,83 @@ fn feature_table(
     elements: &[Element],
     structs: &[String],
 ) -> BTreeMap<String, Vec<String>> {
-    let names: Vec<BTreeSet<String>> = structs
+    let tags: BTreeMap<&str, &str> = structs
         .iter()
-        .map(|name| {
-            items
-                .iter()
-                .filter(|(key, ..)| key.as_ref() == Some(name))
-                .flat_map(|(_, refs, _)| refs.iter().cloned())
-                .collect()
-        })
+        .zip(elements)
+        .map(|(name, element)| (name.as_str(), element.tag.as_str()))
         .collect();
+    let selected: BTreeSet<&str> = tags.values().copied().collect();
+    let deps = dependencies(items, |name| tags.contains_key(name));
     elements
         .iter()
-        .zip(&names)
         .zip(structs)
-        .map(|((element, names), own)| {
-            let needs: BTreeSet<String> = elements
+        .map(|(element, own)| {
+            let tag = element.tag.as_str();
+            let manifest = element
+                .dependency_tags
                 .iter()
-                .zip(structs)
-                .filter(|(other, name)| *name != own && needs_element(element, names, other, name))
-                .map(|(other, _)| other.tag.to_string())
-                .collect();
-            (element.tag.to_string(), needs.into_iter().collect())
+                .map(TagName::as_str)
+                .filter(|&dep| dep != tag && selected.contains(dep));
+            let referenced = deps
+                .get(own.as_str())
+                .into_iter()
+                .flatten()
+                .filter_map(|&name| tags.get(name).copied());
+            let needs: BTreeSet<_> = manifest.chain(referenced).collect();
+            (tag.to_owned(), needs.into_iter().map(str::to_owned).collect())
         })
         .collect()
 }
 
-/// Whether `element`, whose items name `names`, needs `other` with the
-/// struct `name`: a manifest dependency or a named struct.
-fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, name: &str) -> bool {
-    element.dependency_tags.iter().any(|d| d.as_str() == other.tag.as_str()) || names.contains(name)
+/// Merge references from a definition and all its attached items in one pass.
+fn dependencies(
+    items: &[NamedItem],
+    included: impl Fn(&str) -> bool,
+) -> BTreeMap<&str, BTreeSet<&str>> {
+    let mut deps = BTreeMap::new();
+    let keyed = items.iter().filter_map(|(key, names, _)| Some((key.as_deref()?, names)));
+    for (key, names) in keyed.filter(|(key, _)| included(key)) {
+        let refs = deps.entry(key).or_default();
+        let local = names.iter().map(String::as_str).filter(|&name| name != key && included(name));
+        add_references(refs, local);
+    }
+    deps
+}
+
+fn add_references<'a>(refs: &mut BTreeSet<&'a str>, names: impl Iterator<Item = &'a str>) {
+    names.for_each(|name| {
+        crate::claim(refs, name);
+    });
+}
+
+/// A second distinct element reaching a helper makes it shared. Several roots
+/// (the element and its handle) can belong to the same element.
+fn reached_by<'a>(
+    deps: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+    roots: &BTreeMap<String, usize>,
+) -> BTreeMap<&'a str, Option<usize>> {
+    roots
+        .iter()
+        .filter_map(|(name, &index)| {
+            let (&start, direct) = deps.get_key_value(name.as_str())?;
+            let seen = closure(
+                deps,
+                |dep| !roots.contains_key(dep),
+                BTreeSet::from([start]),
+                direct.iter().copied(),
+            );
+            Some((index, seen))
+        })
+        .flat_map(|(index, seen)| seen.into_iter().map(move |name| (index, name)))
+        .fold(BTreeMap::new(), |mut owners, (index, name)| {
+            let owner = owners.entry(name).or_insert(Some(index));
+            *owner = owner.filter(|&current| current == index);
+            owners
+        })
+}
+
+fn prefix_owner(key: &str, roots: &BTreeMap<String, usize>) -> Option<usize> {
+    key.char_indices().rev().find_map(|(end, _)| roots.get(key.get(..end)?).copied())
 }
 
 /// Where each item goes: `Some(index)` for the file of element `index`,
@@ -324,58 +372,17 @@ fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, n
 /// unless a shared item names it too.
 fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usize>> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
-    let deps: BTreeMap<&str, BTreeSet<&str>> = keys
-        .iter()
-        .map(|&key| {
-            let names = items
-                .iter()
-                .filter(|(own, ..)| own.as_deref() == Some(key))
-                .flat_map(|(_, names, _)| names.iter().map(String::as_str))
-                .filter(|name| *name != key && keys.contains(name))
-                .collect();
-            (key, names)
-        })
-        .collect();
-    let reachable_items: Vec<(usize, BTreeSet<&str>)> = roots
-        .iter()
-        .filter_map(|(name, &index)| {
-            let &start = keys.get(name.as_str())?;
-            let seen = closure(
-                &deps,
-                |dep| !roots.contains_key(dep),
-                BTreeSet::from([start]),
-                deps.get(start).into_iter().flatten().copied(),
-            );
-            Some((index, seen))
-        })
-        .collect();
-    let owner: BTreeMap<&str, Option<usize>> = keys
-        .iter()
-        .map(|&key| {
-            let reached: BTreeSet<usize> = reachable_items
-                .iter()
-                .filter(|(_, reach)| reach.contains(key))
-                .map(|&(index, _)| index)
-                .collect();
-            let only = match reached.len() {
-                1 => reached.first().copied(),
-                0 => roots
-                    .iter()
-                    .filter(|(root, _)| key.starts_with(root.as_str()))
-                    .max_by_key(|(root, _)| root.len())
-                    .map(|(_, &index)| index),
-                _ => None,
-            };
-            (key, roots.get(key).copied().or(only))
-        })
-        .collect();
-    let shared: Vec<&str> = items
+    let deps = dependencies(items, |name| keys.contains(name));
+    let mut owner = reached_by(&deps, roots);
+    for key in keys {
+        owner.entry(key).or_insert_with(|| prefix_owner(key, roots));
+    }
+    let shared = items
         .iter()
         .filter(|(key, ..)| {
             key.as_deref().is_none_or(|key| owner.get(key).copied().flatten().is_none())
         })
-        .flat_map(|(_, names, _)| names.iter().map(String::as_str))
-        .collect();
+        .flat_map(|(_, names, _)| names.iter().map(String::as_str));
     let dropped = closure(
         &deps,
         |name| !roots.contains_key(name) && owner.get(name).copied().flatten().is_some(),
@@ -663,39 +670,52 @@ fn key(item: &syn::Item) -> Option<String> {
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
 fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
-    let names: BTreeSet<String> = if let syn::Item::Enum(item) = item {
-        item.variants.iter().flat_map(|variant| idents(variant.fields.to_token_stream())).collect()
+    let mut names = BTreeSet::new();
+    if let syn::Item::Enum(item) = item {
+        item.variants
+            .iter()
+            .for_each(|variant| collect_idents(variant.fields.to_token_stream(), &mut names));
     } else {
-        idents(item.to_token_stream())
-    };
-    let in_bodies: BTreeSet<String> =
-        names.iter().flat_map(|name| idents(bodies.tokens(name))).collect();
-    names.union(&in_bodies).cloned().collect()
+        collect_idents(item.to_token_stream(), &mut names);
+    }
+    let mut in_bodies = BTreeSet::new();
+    for name in &names {
+        collect_idents(bodies.tokens(name), &mut in_bodies);
+    }
+    if !in_bodies.is_empty() {
+        names.append(&mut in_bodies);
+    }
+    names
 }
 
 /// Identifiers that are unqualified or follow `self::`.
 pub(crate) fn idents(tokens: TokenStream) -> BTreeSet<String> {
-    tokens
-        .into_iter()
-        .scan((0_u8, false), |prefix, tree| Some(tree_idents(prefix, tree)))
-        .flatten()
-        .collect()
+    let mut names = BTreeSet::new();
+    collect_idents(tokens, &mut names);
+    names
+}
+
+fn collect_idents(tokens: TokenStream, names: &mut BTreeSet<String>) {
+    tokens.into_iter().fold((0, false), |prefix, tree| tree_idents(prefix, tree, names));
 }
 
 /// Tracks path separators so only local names contribute dependencies.
-fn tree_idents(prefix: &mut (u8, bool), tree: TokenTree) -> BTreeSet<String> {
-    let (colons, after_self) = std::mem::take(prefix);
+fn tree_idents(
+    (colons, after_self): (usize, bool),
+    tree: TokenTree,
+    names: &mut BTreeSet<String>,
+) -> (usize, bool) {
     match tree {
         TokenTree::Ident(ident) if colons < 2 || after_self => {
-            *prefix = (0, ident == "self");
-            BTreeSet::from([ident.to_string()])
+            crate::claim(names, ident.to_string());
+            (0, ident == "self")
         }
-        TokenTree::Group(group) => idents(group.stream()),
-        TokenTree::Punct(punct) if punct.as_char() == ':' => {
-            *prefix = (colons + 1, after_self);
-            BTreeSet::new()
+        TokenTree::Group(group) => {
+            collect_idents(group.stream(), names);
+            (0, false)
         }
-        TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => BTreeSet::new(),
+        TokenTree::Punct(punct) if punct.as_char() == ':' => (colons + 1, after_self),
+        TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => (0, false),
     }
 }
 
@@ -799,6 +819,33 @@ mod tests {
         let (items, homes): (Vec<_>, Vec<_>) = assigned.into_iter().unzip();
         let (shared, per_elem) = partition_items(items, homes, elem_count);
         assert_eq!((shared, per_elem), expected);
+    }
+
+    #[test]
+    fn features_merge_local_impl_references_with_selected_manifest_dependencies() {
+        let source = ModuleSource {
+            file: parse_quote! {
+                pub struct XOne;
+                impl XOne {
+                    fn convert(_: external::XFour, _: self::XThree) {}
+                }
+                pub struct XTwo;
+                pub struct XThree;
+                pub struct XFour;
+            },
+            source: "custom-elements.json".into(),
+            header_note: "",
+            bodies: Bodies::default(),
+            ref_names: vec![None; 4],
+            components: None,
+        };
+        let mut elements = ["x-one", "x-two", "x-three", "x-four"].map(synthetic_element);
+        elements[0].dependency_tags =
+            ["x-two", "x-one", "x-missing", "x-two"].map(|tag| tag.parse().unwrap()).into();
+        let structs = ["XOne", "XTwo", "XThree", "XFour"].map(str::to_owned);
+        let layout = ModuleLayout { link: Link::Mod, gating: Gating::PerFeature };
+        let output = split_with(source, &elements, &structs, layout).unwrap();
+        assert_eq!(output.features.unwrap()["x-one"], ["x-three", "x-two"]);
     }
 
     #[rstest::rstest]

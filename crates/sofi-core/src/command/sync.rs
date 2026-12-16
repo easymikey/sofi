@@ -1,6 +1,5 @@
 //! `sofi sync`: unified fetch -> `--used` scan -> vendor/bundle -> `sofi gen` command.
 
-use alloc::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::{
@@ -26,7 +25,6 @@ use crate::{
 
 /// Fetches packages, runs `--used` tree-shaking, vendors or bundles JS assets, and generates Rust bindings.
 #[derive(Debug, Clone, clap::Args)]
-#[expect(clippy::struct_excessive_bools, reason = "clap CLI flags map directly to Sync booleans")]
 pub struct Sync {
     /// Path to `sofi.toml`
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
@@ -34,18 +32,26 @@ pub struct Sync {
     /// Write nothing; exit 1 with drift if vendored outputs or generated Rust files differ
     #[arg(long)]
     pub check: bool,
-    /// Tree-shake generated Rust bindings and vendored JS to components used in project sources
-    #[arg(long)]
-    pub used: bool,
-    /// Bundle and minify reachable ESM modules into `<vendor.dir>/bundle.<hash>.js`
-    #[arg(long)]
-    pub bundle: bool,
+    /// Asset selection and bundling for `sofi sync`.
+    #[command(flatten)]
+    pub assets: SyncAssets,
     /// Skip fetching packages from the network and use only the local cache
     #[arg(long)]
     pub offline: bool,
     /// The package cache to read/fill; for tests
     #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
+}
+
+/// Asset selection and bundling for `sofi sync`.
+#[derive(Debug, Clone, Copy, Default, clap::Args)]
+pub struct SyncAssets {
+    /// Tree-shake generated Rust bindings and vendored JS to components used in project sources
+    #[arg(long)]
+    pub used: bool,
+    /// Bundle and minify reachable ESM modules into `<vendor.dir>/bundle.<hash>.js`
+    #[arg(long)]
+    pub bundle: bool,
 }
 
 /// Why `sofi sync` cannot proceed.
@@ -134,7 +140,7 @@ fn finish_sync_plan<S: stage::Settled + stage::BeforeGenerator + stage::Stage<Se
 fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep, Error> {
     let (PendingSyncPins { planned, flags }, found) = cached.into_parts();
     let Some(vendor) = &planned.vendor else {
-        return (!flags.bundle)
+        return (!flags.assets.bundle)
             .then_some(SyncVendorStep { planned, flags, vendor_request: None })
             .ok_or(Error::MissingVendor);
     };
@@ -145,8 +151,8 @@ fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep
         .as_ref()
         .map(|b| b.as_str().to_owned())
         .unwrap_or_else(|| "/vendor".to_owned());
-    let used = flags.used || vendor.used;
-    let bundle = flags.bundle || vendor.bundle;
+    let used = flags.assets.used || vendor.used;
+    let bundle = flags.assets.bundle || vendor.bundle;
     let vendor_request = VendorRequest {
         config: flags.config.clone(),
         manifest: None,
@@ -179,7 +185,7 @@ fn prepare_generate_step(vendored: Vendored<SyncVendorStep>) -> SyncGenerateStep
             jobs: planned.jobs,
             custom_data: CustomDataOutputs::default(),
             format: Format::Text,
-            used: flags.used || planned.vendor_used,
+            used: flags.assets.used || planned.vendor_used,
             skip_vendor_dir: planned.vendor_dir,
             scan: planned.vendor_scan,
             bundle_url,
@@ -192,8 +198,7 @@ fn prepare_generate_step(vendored: Vendored<SyncVendorStep>) -> SyncGenerateStep
 fn sync_report(generated: Generated<SyncGenerateStep>) -> Report {
     let (SyncGenerateStep { vendor_report, generation }, gen_response) = generated.into_parts();
     let gen_report = generation.report(gen_response);
-    let mut report =
-        generate::merge_report_pair((vendor_report, BTreeSet::new()), gen_report, Format::Text).0;
+    let mut report = generate::combine_reports([vendor_report, gen_report], Format::Text);
     if report.status == ExitStatus::Error {
         report.effects = crate::report::FileChanges::new();
     }
@@ -241,8 +246,7 @@ dir = "vendor"
         Sync {
             config: "sofi.toml".into(),
             check: false,
-            used: false,
-            bundle: false,
+            assets: SyncAssets::default(),
             offline: true,
             cache: Some("custom-cache".into()),
         }

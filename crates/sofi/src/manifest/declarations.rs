@@ -807,9 +807,7 @@ fn bindings<'a>(
         BindingKind::Local | BindingKind::Enum | BindingKind::Opaque => None,
     });
     let mut imports = ImportResolver { resolve, resolutions: BTreeMap::new() };
-    for specifier in sources.chain(&stars) {
-        imports.resolve_once(specifier);
-    }
+    sources.chain(&stars).for_each(|specifier| imports.resolve_once(specifier));
     imports.visit_program(program);
     DeclarationFile {
         #[cfg(test)]

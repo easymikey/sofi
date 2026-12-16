@@ -414,7 +414,7 @@ mod tests {
         Ok(Responses {
             read: sofi_toml_only([missing].into_iter().chain(found)),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, registry), Ok(LIT.to_owned()))].into_iter().collect(),
+            packument: [((name, registry), Ok(LIT.into()))].into_iter().collect(),
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()
         })

@@ -242,9 +242,7 @@ fn shell_wave<'w, Q: Query + 'w>(
     let requested: Vec<Q> = queries.into_iter().collect();
     let unique: BTreeSet<Q> = requested.iter().cloned().collect();
     let table = Q::table(shell.responses);
-    for event in unique.iter().filter_map(Query::event) {
-        shell.emit(event);
-    }
+    unique.iter().filter_map(Query::event).for_each(|event| shell.emit(event));
     let missing: Requests = unique
         .into_iter()
         .filter(|query| !table.contains_key(query.key()))
@@ -760,7 +758,7 @@ fn resolve_packages(
     }
 }
 
-/// Borrow the raw responses and share the parsed packuments across replay rounds.
+/// Share the parsed packuments across replay rounds.
 fn lookup_packuments(
     shell: &mut Shell<'_>,
     registries: &Registries,
@@ -771,13 +769,16 @@ fn lookup_packuments(
         let registry = registries.of(&name);
         (name, registry)
     });
-    let memo = &shell.responses.packument_memo;
     for ((name, registry), answer) in shell_wave(shell, queries)? {
-        let text = match answer {
-            Ok(text) => text,
+        let response = match answer {
+            Ok(response) => response,
             Err(error) => return Ok(Err(with_route_hint(error.clone(), registries))),
         };
-        let parsed = memo.get_or_parse(&name, &registry.url, text)?;
+        let parsed = response.parsed().map_err(|source| crate::registry::Error::Packument {
+            name: name.clone(),
+            registry: registry.url,
+            source: serde::de::Error::custom(source),
+        })?;
         packuments = packuments.with_missing(name, parsed);
     }
     Ok(Ok(packuments))

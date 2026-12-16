@@ -5,13 +5,13 @@ use serde::Deserialize;
 
 use super::Deprecated;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Manifest {
     #[serde(default)]
     pub(crate) modules: Vec<Module>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Module {
     #[serde(default)]
     pub(crate) path: String,
@@ -85,7 +85,7 @@ pub(crate) enum Privacy {
 
 /// A module export; `custom-element-definition` ones name the tag the module
 /// defines.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Export {
     #[serde(default)]
     pub(crate) kind: ExportKind,
@@ -94,7 +94,7 @@ pub(crate) struct Export {
     pub(crate) declaration: Option<Reference>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Declaration {
     #[serde(default)]
@@ -130,7 +130,7 @@ pub(crate) struct Declaration {
 }
 
 /// A class member; only fields matter to sofi.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Member {
     #[serde(default)]
     pub(crate) kind: MemberKind,
@@ -152,7 +152,7 @@ pub(crate) struct Member {
 }
 
 /// An event the element fires.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Event {
     #[serde(default)]
     pub(crate) name: String,
@@ -164,7 +164,7 @@ pub(crate) struct Event {
 }
 
 /// A declaration, superclass or mixin reference.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Reference {
     #[serde(default)]
     pub(crate) name: String,
@@ -172,7 +172,7 @@ pub(crate) struct Reference {
     pub(crate) package: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Attribute {
     pub(crate) name: String,
     pub(crate) description: Option<String>,
@@ -184,7 +184,7 @@ pub(crate) struct Attribute {
     pub(crate) deprecated: Option<Deprecated>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct TypeText {
     pub(crate) text: String,
     /// Names in `text` and where they are declared.
@@ -196,7 +196,7 @@ pub(crate) struct TypeText {
 }
 
 /// A slot, CSS part or custom state: a name and a description.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Slot {
     #[serde(default)]
     pub(crate) name: String,
@@ -206,7 +206,7 @@ pub(crate) struct Slot {
 }
 
 /// A CSS custom property the element reads.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct CssProperty {
     #[serde(default)]
     pub(crate) name: String,

@@ -231,7 +231,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [("kit", KIT), ("icons", ICONS), ("lit", LIT)]
             .into_iter()
-            .map(|(name, text)| Ok((key(name)?, Ok(text.to_owned()))))
+            .map(|(name, text)| Ok((key(name)?, Ok(text.into()))))
             .collect::<Result<_, crate::range::ParseError>>()?;
         // A library folder is read by the path the config gives, beside the config file.
         Ok(Responses {
@@ -371,7 +371,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
             ("target", dep_packument(&[])),
         ]
         .into_iter()
-        .map(|(name, text)| Ok((key(name)?, Ok(text))))
+        .map(|(name, text)| Ok((key(name)?, Ok(text.as_str().into()))))
         .collect::<Result<_, crate::range::ParseError>>()?;
         let config = r#"[dependencies]
 root = "^1"

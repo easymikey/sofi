@@ -397,7 +397,8 @@ fn resolve<F: PackageFs>(
     if is_relative_or_internal(specifier) {
         return resolve_local(loader, file, specifier);
     }
-    let (name, subpath) = split_bare(specifier);
+    let (name, tail) = split_bare(specifier);
+    let subpath = format!(".{tail}");
     if let Some(lib) = loader.scope.library.as_ref()
         && lib.package_json.get("name").and_then(serde_json::Value::as_str) == Some(name)
     {
@@ -499,7 +500,13 @@ fn resolve_package_specifier<F: PackageFs>(
         return mapped;
     }
     let Resolution::Nowhere(absent) = mapped else { return mapped };
-    if let Some(path) = bounded_resolved(loader, loader.resolver.resolve(&dir, subpath)) {
+    // TS directory resolution also tries `main`, even if `exports` hides it.
+    let fallback = if has_exports {
+        bounded_resolved(loader, loader.resolver.resolve(&dir, subpath))
+    } else {
+        package_declaration(loader, &dir, subpath)
+    };
+    if let Some(path) = fallback {
         return Resolution::Found(path);
     }
     Resolution::Nowhere(absent.or_else(|| {
@@ -521,7 +528,21 @@ fn resolve_package_subpath<F: PackageFs>(
         return None;
     }
     let dir = abs_dir(loader, library.root)?;
-    bounded_resolved(loader, loader.resolver.resolve(&dir, subpath))
+    package_declaration(loader, &dir, subpath)
+}
+
+// Only pass a package-relative path to resolve_dts. Oxc 11.25 searches ancestor
+// node_modules for bare names even with modules empty. Its TS substitution also
+// prefers .ts to .d.ts, so preserve the declaration-first pass and its watches.
+fn package_declaration<F: PackageFs>(
+    loader: &Loader<'_, '_, F>,
+    dir: &Path,
+    subpath: &str,
+) -> Option<PathBuf> {
+    bounded_resolved(loader, loader.resolver.resolve(dir, subpath)).or_else(|| {
+        let resolved = loader.resolver.resolve_dts(dir.join("package.json"), subpath);
+        bounded_resolved(loader, resolved).filter(|path| path.starts_with(dir))
+    })
 }
 
 // Module specifiers use forward slashes even on Windows, unlike Oxc's TS path test.
@@ -629,20 +650,14 @@ fn declaration_of(path: &Path) -> Option<PathBuf> {
     Some(path.with_extension(ext))
 }
 
-/// The package name and the subpath (`.` or `./sub`) of a bare `specifier`.
-fn split_bare(specifier: &str) -> (&str, String) {
-    // A scoped name is `@scope/name`, so its subpath starts at the second `/`.
-    let split = if specifier.starts_with('@') {
-        specifier.match_indices('/').nth(1).map(|(at, _)| at)
-    } else {
-        specifier.find('/')
-    };
-    split
-        .map(|at| {
-            let (name, rest) = specifier.split_at_checked(at).unwrap_or((specifier, ""));
-            (name, format!(".{rest}"))
-        })
-        .unwrap_or_else(|| (specifier, ".".to_owned()))
+/// The registry key and the remaining slash-prefixed suffix (empty for the root).
+pub(crate) fn split_bare(specifier: &str) -> (&str, &str) {
+    let slash = usize::from(specifier.starts_with('@'));
+    specifier
+        .match_indices('/')
+        .nth(slash)
+        .and_then(|(at, _)| specifier.split_at_checked(at))
+        .unwrap_or((specifier, ""))
 }
 
 /// Where the packages of the library's tree come from: the [`Cache`] and
@@ -844,6 +859,95 @@ mod tests {
             Resolution::Found(path) => Some(path),
             Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
         }
+    }
+
+    #[rstest]
+    #[case::jsx_substitution("kit/view.jsx", Some("/lib/view.d.ts"))]
+    #[case::declaration_first("kit/component.js", Some("/lib/component.d.ts"))]
+    #[case::ignore_ambient_self("kit/missing.jsx", None)]
+    #[case::ignore_unpinned("other", None)]
+    fn bare_declarations_stay_in_the_registered_package(
+        #[case] specifier: &str,
+        #[case] expected: Option<&str>,
+    ) {
+        let manifest = serde_json::json!({"name":"kit"});
+        let json = manifest.to_string();
+        let files = [
+            ("/lib/package.json", json.as_str()),
+            ("/lib/component.ts", ""),
+            ("/lib/component.d.ts", ""),
+            ("/lib/view.d.ts", ""),
+            ("/lib/node_modules/kit/missing.d.ts", ""),
+            ("/lib/node_modules/other/index.d.ts", ""),
+        ];
+        assert_eq!(
+            resolve_in_virtual(&files, "/lib", specifier, Some(&manifest)),
+            expected.map(PathBuf::from)
+        );
+    }
+
+    #[rstest]
+    #[case::blocked_subpath("kit/private.jsx", None)]
+    #[case::unexported_main("kit", None)]
+    #[case::public_alias("kit/public", Some("/lib/view.d.ts"))]
+    fn typescript_fallback_respects_exports(
+        #[case] specifier: &str,
+        #[case] expected: Option<&str>,
+    ) {
+        let manifest = serde_json::json!({"name":"kit", "exports":{"./public":"./view.js"}, "main":"./private.js"});
+        let json = manifest.to_string();
+        let files = [
+            ("/lib/package.json", json.as_str()),
+            ("/lib/private.d.ts", ""),
+            ("/lib/view.d.ts", ""),
+            ("/lib/node_modules/kit/private.d.ts", ""),
+        ];
+        assert_eq!(
+            resolve_in_virtual(&files, "/lib", specifier, Some(&manifest)),
+            expected.map(PathBuf::from)
+        );
+    }
+
+    #[rstest]
+    #[case::legacy_subpath(r#"{"name":"kit"}"#, "kit/view.jsx", "view.d.ts")]
+    #[case::mapped_subpath(
+        r#"{"name":"kit","exports":{"./view":"./types/widget.js"}}"#,
+        "kit/view",
+        "types/widget.d.ts"
+    )]
+    #[case::legacy_root(
+        r#"{"name":"kit","types":"types/widget.d.ts"}"#,
+        "kit",
+        "types/widget.d.ts"
+    )]
+    fn missing_package_declarations_watch_the_preferred_target(
+        #[case] json: &str,
+        #[case] specifier: &str,
+        #[case] expected: &str,
+    ) {
+        let root = Path::new("/lib");
+        let package_json = serde_json::from_str(json).unwrap();
+        let scope = DeclarationSources {
+            library: Some(Library { root, package_json: &package_json }),
+            pins: None,
+            #[cfg(feature = "packages")]
+            cache: None,
+        };
+        let source = format!("export * from '{specifier}';");
+        let fs = VirtualPackageFs::from_files([
+            ("/lib/package.json", json),
+            ("/lib/entry.d.ts", source.as_str()),
+            ("/lib/node_modules/kit/view.d.ts", ""),
+            ("/lib/node_modules/kit/index.d.ts", ""),
+        ]);
+        let arena = Allocator::default();
+        let (loaded, _) = declarations_with_fs(
+            &arena,
+            PackageRoots { types: root, manifest: root },
+            [root.join("entry.d.ts")],
+            (&scope, &fs),
+        );
+        assert_eq!(loaded.graph.absent_files().collect::<Vec<_>>(), [&root.join(expected)]);
     }
 
     #[test]

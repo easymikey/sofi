@@ -5,7 +5,7 @@ pub(crate) mod libraries;
 pub(crate) mod work;
 
 use alloc::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, btree_map::Entry},
     sync::Arc,
 };
 use std::path::{Path, PathBuf};
@@ -17,15 +17,11 @@ use crate::{
     codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
     command::Command,
     plan::{Plan, Project, answer::Generated},
-    report::{EffectConflict, ExitStatus, FileChanges, Format, Report},
+    report::{EffectConflict, ExitStatus, FileChanges, FileOp, Format, Report},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
 #[derive(Debug, Clone, clap::Args)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "clap CLI flags map directly to Generate booleans"
-)]
 pub struct Generate {
     /// One or more custom-elements.json paths. Requires `--output`
     #[arg(long = "manifest", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., requires = "output", conflicts_with = "config")]
@@ -48,12 +44,9 @@ pub struct Generate {
     /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
     #[arg(long, help_heading = "Output")]
     pub types: Option<PathBuf>,
-    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
-    #[arg(long, help_heading = "Output")]
-    pub meta: bool,
-    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
-    #[arg(long, help_heading = "Output")]
-    pub serde: bool,
+    /// Optional metadata and serialization in generated bindings.
+    #[command(flatten)]
+    pub bindings: BindingOptions,
     /// CSS files whose `--*` custom properties become `pub mod tokens` constants
     #[arg(long = "tokens", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., help_heading = "Output")]
     pub tokens: Vec<PathBuf>,
@@ -90,6 +83,17 @@ pub struct Generate {
     /// The package cache to read dependency types from; for tests
     #[arg(long, hide = true)]
     pub cache: Option<PathBuf>,
+}
+
+/// Optional metadata and serialization in generated bindings.
+#[derive(Debug, Clone, Copy, Default, clap::Args)]
+pub struct BindingOptions {
+    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
+    #[arg(long, help_heading = "Output")]
+    pub meta: bool,
+    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
+    #[arg(long, help_heading = "Output")]
+    pub serde: bool,
 }
 
 /// What of the flags the report needs.
@@ -193,13 +197,6 @@ fn custom_data_report(files: Vec<(PathBuf, String)>) -> Report {
     Report { effects, ..Report::default() }
 }
 
-/// Keep the accumulated buffer while moving the next job's entries into it.
-fn joined<T>(mut accumulated: Vec<T>, next: Vec<T>) -> Vec<T> {
-    #[expect(clippy::disallowed_methods, reason = "reuse the growing report buffer across jobs")]
-    accumulated.extend(next);
-    accumulated
-}
-
 fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
     match format {
         Format::Text => conflict.to_string(),
@@ -215,36 +212,52 @@ fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
     }
 }
 
-/// Both reports in one, accumulating path collisions across all steps.
-pub(crate) fn merge_report_pair(
-    (first, prior_conflicts): (Report, BTreeSet<PathBuf>),
-    second: Report,
-    format: Format,
-) -> (Report, BTreeSet<PathBuf>) {
-    let (effects, conflicts) = first.effects.merge(second.effects);
-    let newly_conflicted = conflicts.iter().map(|conflict| conflict.path.clone());
-    let all_conflicts: BTreeSet<PathBuf> =
-        prior_conflicts.into_iter().chain(newly_conflicted).collect();
-    let safe_effects: FileChanges =
-        effects.into_ops().into_iter().filter(|(path, _)| !all_conflicts.contains(path)).collect();
-    let conflict_lines = conflicts.iter().map(|conflict| conflict_line(conflict, format));
-    let conflict_status =
-        if conflicts.is_empty() { ExitStatus::Success } else { ExitStatus::Error };
-    let report = Report {
-        effects: safe_effects,
-        lines: joined(first.lines, second.lines),
-        stderr: joined(first.stderr, second.stderr).into_iter().chain(conflict_lines).collect(),
-        errors: joined(first.errors, second.errors),
-        warnings: joined(first.warnings, second.warnings),
-        status: first.status.max(second.status).max(conflict_status),
-    };
-    (report, all_conflicts)
+fn record_effect(
+    paths: &mut BTreeMap<PathBuf, Option<FileOp>>,
+    (path, op): (PathBuf, FileOp),
+) -> Option<EffectConflict> {
+    match paths.entry(path) {
+        Entry::Vacant(slot) => {
+            slot.insert(Some(op));
+            None
+        }
+        Entry::Occupied(mut slot) => {
+            slot.get_mut().take_if(|existing| *existing != op)?;
+            Some(EffectConflict { path: slot.key().clone() })
+        }
+    }
 }
 
-/// Both reports in one: the second after the first, the status the worse.
-#[cfg(test)]
-fn merge_reports(first: Report, second: Report) -> Report {
-    merge_report_pair((first, BTreeSet::new()), second, Format::Text).0
+fn record_job(
+    paths: &mut BTreeMap<PathBuf, Option<FileOp>>,
+    mut report: Report,
+    format: Format,
+) -> Report {
+    let messages = core::mem::take(&mut report.effects)
+        .into_iter()
+        .filter_map(|entry| record_effect(paths, entry))
+        .map(|conflict| {
+            report.status = ExitStatus::Error;
+            conflict_line(&conflict, format)
+        });
+    report.stderr = report.stderr.into_iter().chain(messages).collect();
+    report
+}
+
+/// Merge jobs in order. A conflict permanently excludes its path, even if a
+/// later job agrees with an earlier one. Emit it once at the conflicting job.
+pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format: Format) -> Report {
+    let mut paths = BTreeMap::new();
+    let mut jobs: Vec<_> =
+        reports.into_iter().map(|report| record_job(&mut paths, report, format)).collect();
+    Report {
+        effects: paths.into_iter().filter_map(|(path, op)| Some((path, op?))).collect(),
+        status: jobs.iter().map(|job| job.status).max().unwrap_or_default(),
+        lines: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.lines)).collect(),
+        stderr: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.stderr)).collect(),
+        errors: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.errors)).collect(),
+        warnings: jobs.into_iter().flat_map(|job| job.warnings).collect(),
+    }
 }
 
 fn changes_effects(run: RunOptions, changes: &CodegenChanges) -> FileChanges {
@@ -295,12 +308,7 @@ impl RunOptions {
             Ok(changes) => self.report(&changes),
             Err(errors) => error_report(errors),
         });
-        let format = self.format;
-        let init = (Report::default(), BTreeSet::new());
-        job_reports
-            .chain([custom_data_report])
-            .fold(init, |acc, next| merge_report_pair(acc, next, format))
-            .0
+        combine_reports(job_reports.chain([custom_data_report]), self.format)
     }
 }
 
@@ -423,9 +431,12 @@ mod tests {
 
     #[test]
     fn a_failed_job_does_not_keep_the_others_from_being_written() {
-        let report = merge_reports(
-            error_report(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
-            RUN.report(&written()),
+        let report = combine_reports(
+            [
+                error_report(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
+                RUN.report(&written()),
+            ],
+            Format::Text,
         );
 
         assert_eq!(report.errors.len(), 1);
@@ -435,7 +446,7 @@ mod tests {
 
     #[test]
     fn root_empty_output_and_parent_custom_data_keep_independent_guard_roots() {
-        use crate::report::{FileOp, FileRole, WritePolicy};
+        use crate::report::{FileRole, WritePolicy};
 
         let response = CodegenResponse {
             jobs: vec![Ok(CodegenChanges {
@@ -466,7 +477,7 @@ mod tests {
 
     #[test]
     fn merge_reports_preserves_guarded_project_and_rejects_path_collisions() {
-        use crate::report::{Expected, FileOp, WritePolicy};
+        use crate::report::{Expected, WritePolicy};
 
         let project_report = Report::config_edit("sofi.toml".into(), "[pins]\n".into());
         let first_gen = RUN.report(&CodegenChanges {
@@ -484,9 +495,19 @@ mod tests {
             ..CodegenChanges::default()
         });
 
-        let merged = [project_report, first_gen, colliding_gen]
-            .into_iter()
-            .fold(Report::default(), merge_reports);
+        let merged = combine_reports(
+            [
+                project_report,
+                first_gen,
+                colliding_gen,
+                RUN.report(&CodegenChanges {
+                    root: "out".into(),
+                    write: [("out/a.rs".into(), (None, "first\n".into()))].into(),
+                    ..CodegenChanges::default()
+                }),
+            ],
+            Format::Text,
+        );
 
         assert_eq!(merged.status, ExitStatus::Error);
         assert_eq!(merged.stderr, ["conflicting file effect at out/a.rs"]);

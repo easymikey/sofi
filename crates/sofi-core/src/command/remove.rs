@@ -314,8 +314,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     ) -> Result<Responses, Box<dyn core::error::Error>> {
         let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let name = "lit".parse::<PackageName>()?;
-        let packument =
-            lit.map(|text| ((name, registry), Ok(text.to_owned()))).into_iter().collect();
+        let packument = lit.map(|text| ((name, registry), Ok(text.into()))).into_iter().collect();
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),

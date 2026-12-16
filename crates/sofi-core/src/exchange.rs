@@ -4,13 +4,9 @@
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
     sync::Arc,
 };
-use std::{
-    path::PathBuf,
-    sync::{Mutex, PoisonError},
-};
+use std::path::PathBuf;
 
 pub use crate::command::generate::{
     RunOptions,
@@ -28,7 +24,7 @@ use crate::{
     integrity::Integrity,
     npmrc::Tokens,
     package_name::{PackageId, PackageName},
-    registry::{self, Packument},
+    registry::Packument,
     registry_url::{RegistryUrl, TarballUrl},
     secret::{Bearer, Text},
 };
@@ -308,7 +304,7 @@ impl_queries! {
     },
     (PackageName, Registry) => {
         key: Self,
-        output: Result<String, RegistryError>,
+        output: Result<PackumentResponse, RegistryError>,
         table: packument,
         key_ref: |q| q,
         request: |(name, registry)| Request::Packument { name, registry },
@@ -391,77 +387,29 @@ impl Dir {
     }
 }
 
-#[derive(Debug)]
-struct MemoEntry {
-    raw: String,
-    parsed: Result<Rc<Packument>, serde_json::Error>,
-}
+/// A registry answer parsed once when received. Replays and tarball lookup
+/// share the result, including failures, without retaining any raw JSON.
+#[derive(Debug, Clone)]
+pub struct PackumentResponse(Result<Arc<Packument>, Arc<serde_json::Error>>);
 
-/// Shared memo of parsed packuments keyed by `(PackageName, RegistryUrl)` so
-/// each packument JSON is parsed at most once across rounds.
-#[derive(Debug, Clone, Default)]
-#[expect(
-    clippy::disallowed_types,
-    reason = "memoizes parsed packuments across pure replay rounds without changing &Responses"
-)]
-pub struct PackumentMemo {
-    entries: Arc<Mutex<BTreeMap<(PackageName, RegistryUrl), MemoEntry>>>,
-    #[cfg(test)]
-    parses: Arc<core::sync::atomic::AtomicUsize>,
-}
-
-impl PackumentMemo {
-    /// Returns the memoized [`Rc<Packument>`] when `text` matches what was parsed
-    /// for `(name, registry)`, otherwise parses once and caches the result.
-    pub(crate) fn get_or_parse(
-        &self,
-        name: &PackageName,
-        registry: &RegistryUrl,
-        text: &str,
-    ) -> Result<Rc<Packument>, registry::Error> {
-        memo_get_or_parse(self, name, registry, text)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn parse_count(&self) -> usize {
-        self.parses.load(core::sync::atomic::Ordering::Relaxed)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn cached_packument(
-        &self,
-        name: &PackageName,
-        registry: &RegistryUrl,
-    ) -> Option<Rc<Packument>> {
-        let cache = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        cache.get(&(name.clone(), registry.clone()))?.parsed.as_ref().ok().map(Rc::clone)
+impl From<&str> for PackumentResponse {
+    fn from(text: &str) -> Self {
+        Self(text.parse().map(Arc::new).map_err(Arc::new))
     }
 }
 
-fn memo_get_or_parse(
-    memo: &PackumentMemo,
-    name: &PackageName,
-    registry: &RegistryUrl,
-    text: &str,
-) -> Result<Rc<Packument>, registry::Error> {
-    use alloc::collections::btree_map::Entry;
-    let parse = || {
-        #[cfg(test)]
-        let _prev: usize = memo.parses.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        MemoEntry { raw: text.to_owned(), parsed: text.parse().map(Rc::new) }
-    };
-    let mut cache = memo.entries.lock().unwrap_or_else(PoisonError::into_inner);
-    let entry = match cache.entry((name.clone(), registry.clone())) {
-        Entry::Occupied(entry) if entry.get().raw == text => entry,
-        entry @ (Entry::Occupied(_) | Entry::Vacant(_)) => entry.insert_entry(parse()),
-    };
-    let entry = entry.get();
-    entry.parsed.as_ref().map(Rc::clone).map_err(|source| registry::Error::Packument {
-        name: name.clone(),
-        registry: registry.clone(),
-        source: serde::de::Error::custom(source),
-    })
+impl PackumentResponse {
+    /// Shares the parsed document with the caller.
+    ///
+    /// # Errors
+    /// Returns the parse error if the registry returned an invalid packument.
+    pub fn parsed(&self) -> Result<Arc<Packument>, &serde_json::Error> {
+        self.0.as_ref().map(Arc::clone).map_err(AsRef::as_ref)
+    }
 }
+
+/// Registry answers keyed by the complete request, including the TLS policy.
+pub type PackumentMap = BTreeMap<(PackageName, Registry), Result<PackumentResponse, RegistryError>>;
 
 /// Everything the shell has brought so far, one map per kind of [`Request`].
 ///
@@ -481,8 +429,8 @@ pub struct Responses {
     pub list: BTreeMap<Dir, Result<(PathBuf, Vec<PathBuf>), file::Error>>,
     /// The `.npmrc` texts, by directory.
     pub npmrc: BTreeMap<PathBuf, Result<Text, file::Error>>,
-    /// The packuments, as sent.
-    pub packument: BTreeMap<(PackageName, Registry), Result<String, RegistryError>>,
+    /// The parsed packuments.
+    pub packument: PackumentMap,
     /// Registry warnings in response order, keyed by the requested release and registry.
     pub advisories: BTreeMap<(PackageId, Registry), Result<Vec<AdvisoryRecord>, RegistryError>>,
     /// The packages put into the cache.
@@ -498,6 +446,4 @@ pub struct Responses {
     pub generate: BTreeMap<CodegenRequest, Result<CodegenResponse, Vec<String>>>,
     /// What `--used` / `--bundle` vendoring planned.
     pub vendor: BTreeMap<VendorRequest, Result<VendorOutcome, Vec<String>>>,
-    /// Parsed packuments memoized across rounds.
-    pub packument_memo: PackumentMemo,
 }

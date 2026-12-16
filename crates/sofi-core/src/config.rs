@@ -3,7 +3,7 @@
 //! [`ConfigDocument`] by the commands that write it. Reading and writing the file
 //! are the binary's. The same keys may sit in the `[package.metadata.sofi]`
 //! table of a `Cargo.toml`.
-use alloc::collections::{BTreeMap, btree_map};
+use alloc::collections::BTreeMap;
 mod registry_edit;
 mod vendor;
 use std::{
@@ -775,9 +775,11 @@ fn validate_file(
     let ((default, vendor), (checked_entries, scopes, strict_ssl)) =
         zip_validated(zip_validated(default, vendor), entries_and_routes)?;
     let routes = Routes { default, scopes, strict_ssl };
-    let (dependencies, assets, bundles) = checked_entries
+    let roots = checked_entries.iter().map(|entry| entry.name.clone()).collect();
+    let (dependencies, assets, files) = checked_entries
         .into_iter()
-        .fold((BTreeMap::new(), Assets::new(), Bundles::default()), collect_checked_entry);
+        .fold((BTreeMap::new(), Assets::new(), BTreeMap::new()), collect_checked_entry);
+    let bundles = Bundles { files, roots };
     let file = ConfigEntries { build, bundles, routes, vendor, dependencies, assets, pins };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
 }
@@ -820,34 +822,25 @@ fn validate_vendor_scan(patterns: Vec<String>) -> Validated<Vec<String>, Problem
     }))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "single-pass fold populates disjoint maps from owned entries without cloning payloads"
-)]
+type CheckedMaps = (BTreeMap<PackageName, Dependency>, Assets, BTreeMap<PackageName, AssetPath>);
+
 fn collect_checked_entry(
-    (mut dependencies, mut assets, mut bundles): (
-        BTreeMap<PackageName, Dependency>,
-        Assets,
-        Bundles,
-    ),
+    (mut dependencies, mut assets, mut files): CheckedMaps,
     entry: CheckedEntry,
-) -> (BTreeMap<PackageName, Dependency>, Assets, Bundles) {
+) -> CheckedMaps {
     let name = entry.name;
-    bundles.roots.insert(name.clone());
-    let (entry_assets, bundle) = match entry.delivery {
-        PackageDelivery::Standard { assets: list } => (list, None),
+    let paths = match entry.delivery {
+        PackageDelivery::Standard { assets: list } => list,
         PackageDelivery::Bundled { bundle, source_map } => {
-            (source_map.into_iter().collect(), Some(bundle.0))
+            files.entry(name.clone()).or_insert(bundle.0);
+            source_map.into_iter().collect()
         }
     };
-    if !entry_assets.is_empty() {
-        drop(assets.insert(name.clone(), entry_assets));
+    if !paths.is_empty() {
+        assets.entry(name.clone()).or_insert(paths);
     }
-    if let Some(file) = bundle {
-        drop(bundles.files.insert(name.clone(), file));
-    }
-    drop(dependencies.insert(name, entry.dependency));
-    (dependencies, assets, bundles)
+    dependencies.entry(name).or_insert(entry.dependency);
+    (dependencies, assets, files)
 }
 
 /// A validated `.min.js` bundle path inside a package.
@@ -892,41 +885,18 @@ fn scope_routes(
     let inline = entries.iter().filter_map(|entry| {
         Some((entry.name.as_str(), entry.name.scope()?, entry.registry.as_ref()?))
     });
-    let (routes, problems) = inline.chain(declared).fold(
-        (BTreeMap::new(), Vec::new()),
-        |(mut routes, mut problems), route| {
-            record_scope_route(path, &mut routes, &mut problems, route);
-            (routes, problems)
-        },
-    );
+    let mut routes = BTreeMap::new();
+    let problems = inline.chain(declared).filter_map(|(name, scope, registry)| {
+        let first = routes.entry(scope.to_owned()).or_insert_with(|| registry.clone());
+        (first != registry).then(|| Problem::Entry {
+            path: path.to_path_buf(),
+            name: name.to_owned(),
+            cause: Error::RegistryConflict { scope: scope.to_owned() },
+        })
+    });
     match NonEmptyVec::from_iter_non_empty(problems) {
         None => Ok(routes),
         Some(problems) => Err(problems),
-    }
-}
-
-fn record_scope_route(
-    path: &Path,
-    routes: &mut BTreeMap<String, RegistryUrl>,
-    problems: &mut Vec<Problem>,
-    (name, scope, registry): (&str, &str, &RegistryUrl),
-) {
-    match routes.entry(scope.to_owned()) {
-        btree_map::Entry::Vacant(slot) => {
-            slot.insert(registry.clone());
-        }
-        btree_map::Entry::Occupied(existing) if existing.get() != registry => {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "accumulates all scope route conflicts in a single fold pass"
-            )]
-            problems.push(Problem::Entry {
-                path: path.to_path_buf(),
-                name: name.to_owned(),
-                cause: Error::RegistryConflict { scope: scope.to_owned() },
-            });
-        }
-        btree_map::Entry::Occupied(_) => {}
     }
 }
 
@@ -946,37 +916,19 @@ fn parse_named_registry(name: String, raw: RawRegistry) -> Validated<NamedRegist
 }
 
 fn tls_policies_by_url(named: &[NamedRegistry]) -> Validated<BTreeMap<RegistryUrl, bool>, Problem> {
-    let (policies, problems) =
-        named.iter().fold((BTreeMap::new(), Vec::new()), |(mut policies, mut problems), entry| {
-            record_tls_policy(&mut policies, &mut problems, entry);
-            (policies, problems)
-        });
+    let mut policies = BTreeMap::new();
+    let problems = named.iter().filter_map(|entry| {
+        let first = policies.entry(entry.url.clone()).or_insert(entry.strict_ssl);
+        (*first != entry.strict_ssl)
+            .then(|| Error::RegistryTlsConflict {
+                name: entry.name.clone(),
+                url: entry.url.clone(),
+            })
+            .map(Problem::File)
+    });
     match NonEmptyVec::from_iter_non_empty(problems) {
         None => Ok(policies),
         Some(problems) => Err(problems),
-    }
-}
-
-fn record_tls_policy(
-    policies: &mut BTreeMap<RegistryUrl, bool>,
-    problems: &mut Vec<Problem>,
-    entry: &NamedRegistry,
-) {
-    match policies.entry(entry.url.clone()) {
-        btree_map::Entry::Vacant(slot) => {
-            slot.insert(entry.strict_ssl);
-        }
-        btree_map::Entry::Occupied(existing) if *existing.get() != entry.strict_ssl => {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "accumulates all TLS policy conflicts in a single fold pass"
-            )]
-            problems.push(Problem::File(Error::RegistryTlsConflict {
-                name: entry.name.clone(),
-                url: entry.url.clone(),
-            }));
-        }
-        btree_map::Entry::Occupied(_) => {}
     }
 }
 

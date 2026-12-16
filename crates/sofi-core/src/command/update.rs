@@ -368,7 +368,7 @@ mod tests {
                 }),
             )]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, registry()), Ok(LIT.to_owned()))].into_iter().collect(),
+            packument: [((name, registry()), Ok(LIT.into()))].into_iter().collect(),
             fetch,
             ..Responses::default()
         })

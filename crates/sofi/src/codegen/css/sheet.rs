@@ -11,11 +11,7 @@ pub(super) struct Vocabulary {
 }
 
 pub(super) fn parse(sheets: &[String]) -> Vocabulary {
-    let mut result = Vocabulary::default();
-    for sheet in sheets {
-        read_sheet(sheet, &mut result);
-    }
-    result
+    sheets.iter().map(String::as_str).fold(Vocabulary::default(), read_sheet)
 }
 
 fn property(tokens: &[Token]) -> Option<&str> {
@@ -46,13 +42,17 @@ struct Cursor {
     group: usize,
 }
 
-fn read_sheet(css: &str, result: &mut Vocabulary) {
+fn read_sheet(result: Vocabulary, css: &str) -> Vocabulary {
     let tokens = css_tokenize::tokenize(css);
-    let mut cursor = Cursor::default();
-    for (index, token) in tokens.iter().enumerate() {
-        let statement = tokens.get(cursor.start..index).unwrap_or_default();
-        advance(&mut cursor, result, token, statement);
-    }
+    let (_, result) = tokens.iter().enumerate().fold(
+        (Cursor::default(), result),
+        |(mut cursor, mut result), (index, token)| {
+            let statement = tokens.get(cursor.start..index).unwrap_or_default();
+            advance(&mut cursor, &mut result, token, statement);
+            (cursor, result)
+        },
+    );
+    result
 }
 
 fn advance(cursor: &mut Cursor, result: &mut Vocabulary, token: &Token, statement: &[Token]) {
@@ -85,15 +85,12 @@ fn selector(result: &mut Vocabulary, statement: &[Token], depth: usize) {
     if depth >= MAX_DEPTH || matches!(first, Some(Token::AtKeyword(_))) {
         return;
     }
-    let mut ignored = 0;
-    let mut parens = 0;
-    let mut dot = false;
-    for token in statement {
-        ignored = ignored_depth(ignored, token, parens);
+    statement.iter().fold((0, 0, false), |(ignored, parens, dot), token| {
+        let ignored = ignored_depth(ignored, token, parens);
         remember_class(result, token, dot && ignored == 0);
-        dot = ignored == 0 && matches!(token, Token::Delim('.'));
-        parens = group_depth(parens, token);
-    }
+        let next_dot = ignored == 0 && matches!(token, Token::Delim('.'));
+        (ignored, group_depth(parens, token), next_dot)
+    });
 }
 
 fn remember_class(result: &mut Vocabulary, token: &Token, dot: bool) {

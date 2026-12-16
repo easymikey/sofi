@@ -94,7 +94,7 @@ pub(crate) use typescript::TypeAnalysis;
 pub(crate) use typescript::{TypeLookup, parse_in};
 
 /// One custom element, with the names it exposes to markup and CSS.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Element {
     /// The tag, renamed when `rename` says so.
     pub(crate) tag: TagName,
@@ -233,7 +233,7 @@ impl Module {
 }
 
 /// Names an element exposes to markup and CSS, own and inherited.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Style {
     /// Slot names, `""` for the default one.
     pub(crate) slots: Vec<Named>,
@@ -246,7 +246,7 @@ pub(crate) struct Style {
 }
 
 /// A name and the first line of its description, empty when absent.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Named {
     /// The name as the manifest has it.
     pub(crate) name: String,
@@ -257,7 +257,7 @@ pub(crate) struct Named {
 }
 
 /// A CSS custom property of an element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CssCustomProperty {
     /// The property name, with its leading `--`.
     pub(crate) name: String,
@@ -270,7 +270,7 @@ pub(crate) struct CssCustomProperty {
 }
 
 /// An event the element fires, own or inherited.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Event {
     /// The event name.
     pub(crate) name: String,
@@ -283,7 +283,7 @@ pub(crate) struct Event {
 }
 
 /// What an event carries in `detail`.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Detail {
     /// `CustomEvent<T>` with a `T` sofi models.
     Mapped(JsonShape),
@@ -319,7 +319,7 @@ pub(crate) enum JsPropertyType {
 }
 
 /// A public instance field of the JavaScript element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Property {
     /// The field name.
     pub(crate) name: String,
@@ -328,10 +328,6 @@ pub(crate) struct Property {
     /// Orthogonal semantic type of this property.
     pub(crate) ty: JsPropertyType,
     /// Whether the field is JS-only or also reflects an HTML attribute.
-    #[cfg_attr(
-        not(any(test, feature = "tooling")),
-        expect(dead_code, reason = "read by effective_access for diff")
-    )]
     pub(crate) exposure: AttributeReflection,
     /// Whether the field can be written.
     pub(crate) access: Access,
@@ -387,7 +383,7 @@ pub(crate) enum Access {
 }
 
 /// An HTML attribute of an element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Attribute {
     /// The attribute name.
     pub(crate) name: MarkupName,
@@ -673,7 +669,7 @@ pub(crate) enum SlotKey<'a> {
 }
 
 /// A slot of an element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Slot {
     /// The unnamed slot.
     Default,

@@ -276,12 +276,8 @@ impl FileChanges {
         })
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "update one path entry in the plan without rebuilding the map"
-    )]
     fn with_entry(mut self, path: PathBuf, op: FileOp) -> Self {
-        drop(self.0.insert(path, op));
+        self.0.entry(path).insert_entry(op);
         self
     }
 

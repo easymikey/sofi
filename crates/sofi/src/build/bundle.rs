@@ -6,11 +6,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{PackageId, PackageName, packages::exports::is_relative_or_internal};
+use crate::{
+    PackageId, PackageName,
+    packages::exports::{is_relative_or_internal, split_bare},
+};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    ExportDefaultDeclarationKind, Expression, ModuleDeclaration, ModuleExportName, Statement,
+    ExportDefaultDeclarationKind, Expression, ModuleDeclaration, ModuleExportName, Program,
+    Statement,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
@@ -34,6 +38,7 @@ pub(super) struct PackageDir {
     name: Option<String>,
     entry: String,
     exports: Option<serde_json::Value>,
+    native_exports: bool,
 }
 
 impl PackageDir {
@@ -43,6 +48,7 @@ impl PackageDir {
             canonical: canonical_or(root),
             name: manifest.name.as_ref().map(ToString::to_string),
             entry: manifest.browser_entry(),
+            native_exports: manifest.exports.as_ref().is_some_and(native_exports),
             exports: manifest.exports.clone(),
         }
     }
@@ -71,18 +77,18 @@ impl PackageRegistry {
 
     /// Resolves a bare module specifier (e.g. `@shoelace-style/shoelace/dist/components/button/button.js`
     /// or `lit/decorators.js`) using the registered packages and `oxc_resolver`.
-    pub(crate) fn resolve_bare(
+    fn resolve_bare(
         &self,
-        resolver: &Resolver,
+        resolver: &BrowserResolver,
         specifier: &str,
     ) -> Result<Option<PathBuf>, String> {
         resolve_bare_in(&self.by_name, resolver, specifier)
     }
 
     /// Resolves an import specifier encountered inside `importer_file`.
-    pub(crate) fn resolve_from_file(
+    fn resolve_from_file(
         &self,
-        resolver: &Resolver,
+        resolver: &BrowserResolver,
         importer_file: &Path,
         specifier: &str,
     ) -> Result<Option<PathBuf>, String> {
@@ -140,29 +146,45 @@ fn read_library_entry(root: &Path) -> Result<Option<(PackageName, PackageDir)>, 
 
 fn resolve_bare_in(
     by_name: &BTreeMap<PackageName, PackageDir>,
-    resolver: &Resolver,
+    resolver: &BrowserResolver,
     specifier: &str,
 ) -> Result<Option<PathBuf>, String> {
-    let Some((pkg_name, subpath)) = split_package_specifier(specifier) else {
-        return Ok(None);
-    };
-    let Some(pkg) = by_name.get(&pkg_name) else {
-        return Ok(None);
-    };
-    let target = resolve_package_subpath(pkg, subpath).ok_or_else(|| {
-        format!("package `{pkg_name}` has no browser export matching `{specifier}`")
-    })?;
-    resolve_under_package(resolver, pkg, &target).map(Some)
+    let (name, tail) = split_bare(specifier);
+    let Some(pkg) = by_name.get(name) else { return Ok(None) };
+    // Root entries share sofi's explicit module/main/index fallback with import maps.
+    if tail.is_empty() || tail == "/" {
+        return resolve_under_package(&resolver.local, pkg, &format!("./{}", pkg.entry)).map(Some);
+    }
+    // A self-reference uses the pinned package's own exports. An absolute
+    // root alias here would make private files directly importable.
+    if pkg.native_exports
+        && pkg.name.as_deref() == Some(name)
+        && tail.strip_prefix('/').is_some_and(sofi_types::exports::safe_url_path)
+    {
+        return resolve_under_package(&resolver.local, pkg, specifier).map(Some);
+    }
+    if let Some(aliases) = &resolver.aliases
+        && alias_root(name, pkg).is_some()
+    {
+        return resolve_under_package(aliases, pkg, specifier).map(Some);
+    }
+    let dotted = format!(".{tail}");
+    let target = match &pkg.exports {
+        Some(exports) => export_target(exports, &dotted, BROWSER),
+        None => Some(dotted),
+    }
+    .ok_or_else(|| format!("package `{name}` has no browser export matching `{specifier}`"))?;
+    resolve_under_package(&resolver.local, pkg, &target).map(Some)
 }
 
 fn resolve_from_file_in(
     by_name: &BTreeMap<PackageName, PackageDir>,
-    resolver: &Resolver,
+    resolver: &BrowserResolver,
     importer_file: &Path,
     specifier: &str,
 ) -> Result<Option<PathBuf>, String> {
     if specifier.starts_with('/') || is_relative_or_internal(specifier) {
-        return resolve_local_file(by_name, resolver, importer_file, specifier).map(Some);
+        return resolve_local_file(by_name, &resolver.local, importer_file, specifier).map(Some);
     }
     if is_external_url(specifier) {
         return Ok(None);
@@ -211,15 +233,46 @@ fn package_relative_in(
     by_name: &BTreeMap<PackageName, PackageDir>,
     file: &Path,
 ) -> Option<(PathBuf, PathBuf)> {
-    let canonical = canonical_or(file);
+    // The tracer keys every module by its canonical path, including locked entries.
     by_name.values().find_map(|pkg| {
-        canonical.strip_prefix(&pkg.canonical).ok().map(|rel| (pkg.root.clone(), rel.to_path_buf()))
+        file.strip_prefix(&pkg.canonical).ok().map(|rel| (pkg.root.clone(), rel.to_path_buf()))
     })
 }
 
-/// Builds a browser-configured `oxc_resolver::Resolver`.
-pub(crate) fn browser_resolver() -> Resolver {
-    Resolver::new(ResolveOptions {
+struct BrowserResolver {
+    local: Resolver,
+    aliases: Option<Resolver>,
+}
+
+// Alias values are specifier strings, not OS paths. Keep unusual paths and
+// wildcard package names on the relative resolver, without lossy conversion.
+fn alias_root<'a>(name: &str, pkg: &'a PackageDir) -> Option<&'a str> {
+    let root = pkg.canonical.to_str()?;
+    (pkg.exports.is_none()
+        && pkg.canonical.is_absolute()
+        && !name.contains('*')
+        && !root.contains(['?', '#', '*']))
+    .then_some(root)
+}
+
+fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
+    let base = browser_resolver();
+    let alias = registry
+        .by_name
+        .iter()
+        .filter_map(|(name, pkg)| {
+            let root = alias_root(name.as_str(), pkg)?;
+            Some((name.to_string(), vec![root.into()]))
+        })
+        .collect::<Vec<_>>();
+    let aliases = (!alias.is_empty()).then(|| {
+        base.local.clone_with_options(ResolveOptions { alias, ..base.local.options().clone() })
+    });
+    BrowserResolver { aliases, ..base }
+}
+
+fn browser_resolver() -> BrowserResolver {
+    let local = Resolver::new(ResolveOptions {
         condition_names: vec!["browser".to_owned(), "import".to_owned(), "default".to_owned()],
         extensions: vec![".js".to_owned(), ".mjs".to_owned(), ".json".to_owned()],
         main_fields: vec!["browser".to_owned(), "module".to_owned(), "main".to_owned()],
@@ -229,7 +282,8 @@ pub(crate) fn browser_resolver() -> Resolver {
         node_path: false,
         enforce_extension: EnforceExtension::Disabled,
         ..ResolveOptions::default()
-    })
+    });
+    BrowserResolver { local, aliases: None }
 }
 
 /// Traces all files reachable from `entry_specifiers` across `registry`, returning
@@ -241,7 +295,8 @@ pub fn reachable_package_files(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
 ) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, String> {
-    let graph = ModuleGraph::trace(registry, entry_specifiers)?;
+    let arena = Allocator::default();
+    let graph = trace_graph(&arena, registry, entry_specifiers)?;
     Ok(graph
         .modules
         .iter()
@@ -277,9 +332,12 @@ pub fn bundle_esm(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
 ) -> Result<BundledJs, String> {
-    let graph = ModuleGraph::trace(registry, entry_specifiers)?;
-    let unminified =
-        if graph.modules.is_empty() { String::new() } else { assemble_bundle(&graph)? };
+    // Keep source and AST together only through linking, not through minification.
+    let unminified = {
+        let arena = Allocator::default();
+        let graph = trace_graph(&arena, registry, entry_specifiers)?;
+        assemble_bundle(&graph)?
+    };
     let code = if unminified.is_empty() { String::new() } else { minify_esm(&unminified)? };
     let mut hash = super::digest(code.as_bytes());
     hash.truncate(12);
@@ -349,31 +407,26 @@ fn minify_esm(source: &str) -> Result<String, String> {
         .code)
 }
 
-struct ParsedModule {
+struct ParsedModule<'a> {
     path: PathBuf,
-    source: String,
-    analysis: ModuleAnalysis,
+    source: &'a str,
+    analysis: ModuleAnalysis<'a>,
     deps: BTreeMap<String, usize>,
 }
 
-struct ModuleGraph {
-    modules: Vec<ParsedModule>,
+struct ModuleGraph<'a> {
+    modules: Vec<ParsedModule<'a>>,
     entries: Vec<usize>,
 }
 
-impl ModuleGraph {
-    fn trace(registry: &PackageRegistry, entry_specifiers: &[String]) -> Result<Self, String> {
-        trace_graph(registry, entry_specifiers)
-    }
-}
-
-fn trace_graph(
+fn trace_graph<'a>(
+    arena: &'a Allocator,
     registry: &PackageRegistry,
     entry_specifiers: &[String],
-) -> Result<ModuleGraph, String> {
-    let resolver = browser_resolver();
+) -> Result<ModuleGraph<'a>, String> {
+    let resolver = registry_resolver(registry);
     let mut tracer =
-        Tracer { registry, resolver: &resolver, ids: BTreeMap::new(), modules: Vec::new() };
+        Tracer { arena, registry, resolver: &resolver, ids: BTreeMap::new(), modules: Vec::new() };
     let entries = entry_specifiers
         .iter()
         .try_fold(Vec::new(), |entries, spec| push_entry(&mut tracer, entries, spec))?;
@@ -381,7 +434,7 @@ fn trace_graph(
 }
 
 fn push_entry(
-    tracer: &mut Tracer<'_>,
+    tracer: &mut Tracer<'_, '_>,
     mut entries: Vec<usize>,
     spec: &str,
 ) -> Result<Vec<usize>, String> {
@@ -393,14 +446,15 @@ fn push_entry(
     Ok(entries)
 }
 
-struct Tracer<'a> {
-    registry: &'a PackageRegistry,
-    resolver: &'a Resolver,
+struct Tracer<'a, 'r> {
+    arena: &'a Allocator,
+    registry: &'r PackageRegistry,
+    resolver: &'r BrowserResolver,
     ids: BTreeMap<PathBuf, usize>,
-    modules: Vec<ParsedModule>,
+    modules: Vec<ParsedModule<'a>>,
 }
 
-fn visit_entry_spec(tracer: &mut Tracer<'_>, spec: &str) -> Result<Option<usize>, String> {
+fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<usize>, String> {
     if let Some(path) = tracer.registry.locked_entries.as_ref().and_then(|files| files.get(spec)) {
         return visit_module_path(tracer, path).map(Some);
     }
@@ -419,7 +473,7 @@ fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>
     Ok(None)
 }
 
-fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, String> {
+fn visit_module_path(tracer: &mut Tracer<'_, '_>, path: &Path) -> Result<usize, String> {
     let canonical = canonical_or(path);
     if let Some(&id) = tracer.ids.get(&canonical) {
         return Ok(id);
@@ -430,13 +484,15 @@ fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, Stri
         let cause = file::Cause::from(&err);
         format!("cannot read JS module {}: {cause}", canonical.display())
     })?;
+    let text = tracer.arena.alloc_str(&source);
+    drop(source);
     tracer.modules.push(ParsedModule {
         path: canonical.clone(),
-        source: source.clone(),
+        source: text,
         analysis: ModuleAnalysis::default(),
         deps: BTreeMap::new(),
     });
-    let (deps, analysis) = trace_module_dependencies(tracer, &canonical, &source)?;
+    let (deps, analysis) = trace_module_dependencies(tracer, &canonical, text)?;
     if let Some(module) = tracer.modules.get_mut(id) {
         module.deps = deps;
         module.analysis = analysis;
@@ -445,8 +501,8 @@ fn visit_module_path(tracer: &mut Tracer<'_>, path: &Path) -> Result<usize, Stri
 }
 
 #[derive(Default)]
-struct ModuleAnalysis {
-    has_module_syntax: bool,
+struct ModuleAnalysis<'a> {
+    syntax: Option<&'a Program<'a>>,
     parse_error: Option<String>,
     wrapper: bool,
     requires: Vec<(Span, String)>,
@@ -454,11 +510,11 @@ struct ModuleAnalysis {
 }
 
 fn analyze_module<'a>(
-    program: &'a oxc_ast::ast::Program<'a>,
+    program: &'a Program<'a>,
     has_module_syntax: bool,
     file: &Path,
     dynamic_count: usize,
-) -> ModuleAnalysis {
+) -> ModuleAnalysis<'a> {
     let semantic = SemanticBuilder::new().with_build_nodes(true).build(program).semantic;
     let scoping = semantic.scoping();
     let globals = scoping.root_unresolved_references();
@@ -480,7 +536,13 @@ fn analyze_module<'a>(
         .take(dynamic_count)
         .filter_map(literal_import)
         .collect();
-    ModuleAnalysis { has_module_syntax, parse_error: None, wrapper, requires, imports }
+    ModuleAnalysis {
+        syntax: has_module_syntax.then_some(program),
+        parse_error: None,
+        wrapper,
+        requires,
+        imports,
+    }
 }
 
 fn literal_import(import: &oxc_ast::ast::ImportExpression<'_>) -> Option<(Option<Span>, String)> {
@@ -499,16 +561,16 @@ fn static_require(parent: AstKind<'_>) -> Option<(Span, String)> {
     Some((call.span, spec.value.to_string()))
 }
 
-fn trace_module_dependencies(
-    tracer: &mut Tracer<'_>,
+fn trace_module_dependencies<'a>(
+    tracer: &mut Tracer<'a, '_>,
     file: &Path,
-    source: &str,
-) -> Result<(BTreeMap<String, usize>, ModuleAnalysis), String> {
+    source: &'a str,
+) -> Result<(BTreeMap<String, usize>, ModuleAnalysis<'a>), String> {
     if file.extension().and_then(|e| e.to_str()) == Some("json") {
         return Ok((BTreeMap::new(), ModuleAnalysis::default()));
     }
-    let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, source, SourceType::mjs()).parse();
+    let allocator = tracer.arena;
+    let ret = Parser::new(allocator, source, SourceType::mjs()).parse();
     let static_specs = ret
         .module_record
         .requested_modules
@@ -544,7 +606,10 @@ fn trace_module_dependencies(
     Ok((deps, analysis))
 }
 
-fn assemble_bundle(graph: &ModuleGraph) -> Result<String, String> {
+fn assemble_bundle(graph: &ModuleGraph<'_>) -> Result<String, String> {
+    if graph.modules.is_empty() {
+        return Ok(String::new());
+    }
     let mut out = String::from(
         "\"use strict\";\n\
          const __c = Object.create(null);\n\
@@ -564,14 +629,15 @@ fn assemble_bundle(graph: &ModuleGraph) -> Result<String, String> {
          }\n\
          const __m = [\n",
     );
-    for module in &graph.modules {
+    graph.modules.iter().try_for_each(|module| {
         let rewritten = rewrite_module(module, graph)?;
         let () = writeln!(out, "function(__ex) {{\n{rewritten}\n}},").unwrap_or(());
-    }
+        Ok::<_, String>(())
+    })?;
     out.push_str("];\n");
-    for &entry_id in &graph.entries {
+    graph.entries.iter().for_each(|entry_id| {
         let () = writeln!(out, "__e({entry_id});").unwrap_or(());
-    }
+    });
     Ok(out)
 }
 
@@ -581,7 +647,7 @@ struct ModuleRewrite {
     edits: Vec<(usize, usize, String)>,
 }
 
-fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, String> {
+fn rewrite_module(module: &ParsedModule<'_>, graph: &ModuleGraph<'_>) -> Result<String, String> {
     if module.path.extension().and_then(|e| e.to_str()) == Some("json") {
         return Ok(format!("__ex.default = {};", module.source));
     }
@@ -590,7 +656,7 @@ fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, 
     }
     let mut ctx = RewriteCtx {
         path: &module.path,
-        source: &module.source,
+        source: module.source,
         deps: &module.deps,
         rewrite: ModuleRewrite {
             hoisted_imports: Vec::new(),
@@ -599,16 +665,20 @@ fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, 
         },
         next_tmp: 0,
     };
-    if module.analysis.has_module_syntax {
-        rewrite_module_syntax(&mut ctx)?;
+    if let Some(program) = module.analysis.syntax {
+        program.body.iter().try_for_each(|stmt| visit_top_statement(&mut ctx, stmt))?;
     }
-    for (span, spec) in &module.analysis.imports {
-        visit_dynamic_import(&mut ctx, *span, spec);
-    }
-    for (span, spec) in &module.analysis.requires {
-        rewrite_require(&mut ctx, graph, *span, spec)?;
-    }
-    let body = apply_edits(&module.source, ctx.rewrite);
+    module
+        .analysis
+        .imports
+        .iter()
+        .for_each(|(span, spec)| visit_dynamic_import(&mut ctx, *span, spec));
+    module
+        .analysis
+        .requires
+        .iter()
+        .try_for_each(|(span, spec)| rewrite_require(&mut ctx, graph, *span, spec))?;
+    let body = apply_edits(module.source, ctx.rewrite);
     if module.analysis.wrapper {
         // Install the getter before evaluation: a cyclic require sees the current module.exports.
         Ok(format!(
@@ -621,7 +691,7 @@ fn rewrite_module(module: &ParsedModule, graph: &ModuleGraph) -> Result<String, 
 
 fn rewrite_require(
     ctx: &mut RewriteCtx<'_>,
-    graph: &ModuleGraph,
+    graph: &ModuleGraph<'_>,
     span: Span,
     spec: &str,
 ) -> Result<(), String> {
@@ -659,15 +729,6 @@ fn visit_dynamic_import(ctx: &mut RewriteCtx<'_>, span: Option<Span>, spec: &str
     };
     let (start, end) = span_range(ctx.source, full_span);
     ctx.rewrite.edits.push((start, end, format!("Promise.resolve(__e({dep_id}))")));
-}
-
-fn rewrite_module_syntax(ctx: &mut RewriteCtx<'_>) -> Result<(), String> {
-    let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, ctx.source, SourceType::mjs()).parse();
-    for stmt in &ret.program.body {
-        visit_top_statement(ctx, stmt)?;
-    }
-    Ok(())
 }
 
 fn visit_top_statement(ctx: &mut RewriteCtx<'_>, stmt: &Statement<'_>) -> Result<(), String> {
@@ -725,9 +786,9 @@ fn rewrite_import(
     };
     let tmp = fresh_tmp(ctx, "imp");
     ctx.rewrite.hoisted_imports.push(format!("const {tmp} = __e({dep_id});"));
-    for specifier in specifiers {
+    specifiers.iter().for_each(|specifier| {
         push_import_binding(&mut ctx.rewrite.hoisted_imports, &tmp, specifier);
-    }
+    });
     Ok(())
 }
 
@@ -912,22 +973,20 @@ fn export_getter(exported: &str, local: &str) -> String {
 
 fn apply_edits(source: &str, mut rewrite: ModuleRewrite) -> String {
     rewrite.edits.sort_by_key(|(start, end, _)| (*start, *end));
-    let (mut body, cursor) = rewrite
+    let lines = rewrite.hoisted_exports.iter().chain(&rewrite.hoisted_imports);
+    let prefix = lines.clone().map(|line| line.len() + 1).sum::<usize>();
+    let growth = rewrite
         .edits
-        .into_iter()
-        .fold((String::with_capacity(source.len()), 0_usize), |state, edit| {
-            apply_one_edit(source, state, edit)
-        });
-    body.push_str(source.get(cursor..).unwrap_or_default());
-
-    let mut out = rewrite.hoisted_exports.into_iter().chain(rewrite.hoisted_imports).fold(
-        String::new(),
-        |mut out, line| {
-            let () = writeln!(out, "{line}").unwrap_or(());
-            out
-        },
-    );
-    out.push_str(&body);
+        .iter()
+        .map(|(start, end, text)| text.len().saturating_sub(end - start))
+        .sum::<usize>();
+    let mut out = String::with_capacity(prefix + source.len() + growth);
+    lines.for_each(|line| {
+        let () = writeln!(out, "{line}").unwrap_or(());
+    });
+    let (mut out, cursor) =
+        rewrite.edits.into_iter().fold((out, 0), |state, edit| apply_one_edit(source, state, edit));
+    out.push_str(source.get(cursor..).unwrap_or_default());
     out
 }
 
@@ -969,43 +1028,34 @@ fn load_package_dir(root: &Path) -> std::io::Result<PackageDir> {
         canonical: canonical_or(root),
         name: json.get("name").and_then(serde_json::Value::as_str).map(str::to_owned),
         entry: browser_entry(&json),
+        native_exports: json.get("exports").is_some_and(native_exports),
         exports: json.get_mut("exports").map(serde_json::Value::take),
     })
 }
 
-fn split_package_specifier(specifier: &str) -> Option<(PackageName, &str)> {
-    let mut parts = specifier.split('/');
-    let first = parts.next()?;
-    if first.is_empty() {
-        return None;
-    }
-    let (raw_name, rest) = if first.starts_with('@') {
-        let second = parts.next()?;
-        let name_len = first.len() + 1 + second.len();
-        (specifier.get(..name_len)?, specifier.get(name_len..).unwrap_or_default())
-    } else {
-        (first, specifier.get(first.len()..).unwrap_or_default())
-    };
-    let name: PackageName = raw_name.parse().ok()?;
-    let subpath = rest.strip_prefix('/').unwrap_or_default();
-    Some((name, subpath))
+// Keep legacy folder mappings, arrays and encoded targets on sofi's rules.
+// Oxc 11.25 also continues to the next condition after a nested null.
+fn native_exports(value: &serde_json::Value) -> bool {
+    let Some(map) = value.as_object() else { return false };
+    map.iter().all(|(key, target)| {
+        (key == "." || key.starts_with("./"))
+            && !key.ends_with('/')
+            // Oxc skips suffix patterns with empty captures, possibly falling
+            // through a more specific null mapping to a broader public one.
+            && !key.trim_end_matches('*').contains('*')
+            && (target.is_null() || native_target(target))
+    })
 }
 
-fn resolve_package_subpath(pkg: &PackageDir, subpath: &str) -> Option<String> {
-    if subpath.is_empty() {
-        return Some(normalize_dot_relative(&pkg.entry));
-    }
-    let dotted = format!("./{subpath}");
-    match &pkg.exports {
-        Some(exports) => {
-            export_target(exports, &dotted, BROWSER).map(|target| normalize_dot_relative(&target))
+fn native_target(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::String(path) => {
+            sofi_types::exports::is_package_target(path) && !path.contains(['%', '?', '#', '\\'])
         }
-        None => Some(dotted),
+        Value::Object(map) => map.values().all(native_target),
+        Value::Null | Value::Array(_) | Value::Bool(_) | Value::Number(_) => false,
     }
-}
-
-fn normalize_dot_relative(path: &str) -> String {
-    if path.starts_with("./") { path.to_owned() } else { format!("./{path}") }
 }
 
 fn resolve_under_package(
@@ -1043,6 +1093,79 @@ pub fn canonical_or(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use sha2::{Digest as _, Sha256};
+
+    #[rstest::rstest]
+    #[case::conditional_remap("@ui/kit/button", Some("browser.js"))]
+    #[case::private_file("@ui/kit/private.js", None)]
+    #[case::blocked_exact("@ui/kit/public/blocked", None)]
+    #[case::pattern("@ui/kit/public/icon", Some("icon.js"))]
+    #[case::root_module_fallback("@ui/kit", Some("module.js"))]
+    fn registered_exports_control_browser_access(
+        #[case] spec: &str,
+        #[case] expected: Option<&str>,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{
+            "name":"@ui/kit", "module":"module.js", "browser":"browser.js",
+            "exports": {
+                "./button":{"browser":"./browser.js", "default":"./button.js"},
+                "./public/blocked":null, "./public/*":"./*.js"
+            }
+        }"#,
+        )
+        .unwrap();
+        for file in ["module.js", "browser.js", "button.js", "private.js", "blocked.js", "icon.js"]
+        {
+            std::fs::write(root.join(file), "export {};").unwrap();
+        }
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&root)).unwrap();
+        let result = reachable_package_files(&registry, &[spec.to_owned()]);
+        if let Some(file) = expected {
+            assert_eq!(result.unwrap()[&root], BTreeSet::from([PathBuf::from(file)]));
+        } else {
+            assert!(result.unwrap_err().contains(spec));
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::blocked_condition(
+        r#"{"./private":{"browser":null,"default":"./private.js"}}"#,
+        "kit/private"
+    )]
+    #[case::blocked_empty_capture(r#"{"./priv*ate":null,"./*":"./*.js"}"#, "kit/private")]
+    #[case::deprecated_folder(r#"{"./folder/":"./"}"#, "kit/folder/private.js")]
+    fn browser_fallback_does_not_expose_private_files(#[case] exports: &str, #[case] spec: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        std::fs::write(
+            root.join("package.json"),
+            format!(r#"{{"name":"kit","exports":{exports}}}"#),
+        )
+        .unwrap();
+        std::fs::write(root.join("private.js"), "export {};").unwrap();
+        let registry = PackageRegistry::new(&[], &[root]).unwrap();
+        let error = reachable_package_files(&registry, &[spec.to_owned()]).unwrap_err();
+        assert!(error.contains(spec), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::legacy_alias(r#"{"name":"kit"}"#)]
+    #[case::exported_alias(r#"{"name":"kit","exports":{"./link":"./link.js"}}"#)]
+    fn bare_links_cannot_escape_their_registered_root(#[case] manifest: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("pkg");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("package.json"), manifest).unwrap();
+        std::fs::write(tmp.path().join("outside.js"), "export {};").unwrap();
+        std::os::unix::fs::symlink("../outside.js", root.join("link.js")).unwrap();
+        let registry = PackageRegistry::new(&[], &[root]).unwrap();
+        let err = reachable_package_files(&registry, &["kit/link".to_owned()]).unwrap_err();
+        assert!(err.contains("escapes package directory"), "{err}");
+    }
 
     #[test]
     fn bundles_and_minifies_reachable_esm_and_prunes_unused() {

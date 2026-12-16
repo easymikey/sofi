@@ -2,9 +2,9 @@
 //! `keyof`, template literals, conditional `infer`, mapped types, utility aliases,
 //! host-type classification, and JSON shape lowering.
 
+use core::fmt::{self, Write as _};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
     path::Path,
     rc::Rc,
 };
@@ -27,7 +27,7 @@ use super::{
     Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
     UnionMember, ValueKind, ValueType,
     typescript::{TypeLookup, parse_type_in_arena, type_arguments, unparen, unparsed_analysis},
-    value_type::host_name_kind,
+    value_type::{host_name_kind, write_separated},
 };
 use crate::manifest::declarations::{
     ArenaDeclarations, ArenaTarget, Declarations, Namespace, TargetQuery,
@@ -770,138 +770,131 @@ fn chain_hits_cycle(
         .any(|(depth, node)| depth >= MAX_SELF_RECURSION || node.arg_keys == arg_keys)
 }
 
-fn eval_key(ty: &EvalType<'_>, depth: usize) -> String {
+fn eval_key(ty: &EvalType<'_>) -> String {
+    let mut out = String::new();
+    let () = write_eval_key(&mut out, ty, 0).unwrap_or(());
+    out
+}
+
+fn write_eval_key(out: &mut String, ty: &EvalType<'_>, depth: usize) -> fmt::Result {
     if depth > MAX_KEY_DEPTH {
-        return "...".to_owned();
+        return out.write_str("...");
     }
     match ty {
-        EvalType::Never => "!".to_owned(),
-        EvalType::Null => "n".to_owned(),
-        EvalType::Undefined => "u".to_owned(),
-        EvalType::Any => "a".to_owned(),
-        EvalType::Unknown => "?".to_owned(),
-        EvalType::Unresolved => "R".to_owned(),
-        EvalType::Opaque => "O".to_owned(),
-        EvalType::Cutoff => "C".to_owned(),
-        EvalType::String => "S".to_owned(),
-        EvalType::Number => "N".to_owned(),
-        EvalType::Boolean => "B".to_owned(),
-        EvalType::Symbol => "Y".to_owned(),
-        EvalType::ObjectKeyword => "K".to_owned(),
-        EvalType::Function(t) => format!("F({t})"),
-        EvalType::Host(kind, t) => format!("H({kind:?}:{t})"),
-        EvalType::StringLit { value, .. } => format!("s:{value}"),
-        EvalType::NumberLit { key: NumKey(bits), .. } => format!("d:{bits}"),
-        EvalType::BooleanLit(b) => format!("b:{b}"),
-        EvalType::TemplatePattern(p) => format!("T:{p:?}"),
-        EvalType::Union(u) => join_keys("U", &u.items, depth),
-        EvalType::Tuple(elems) => tuple_key(elems, depth),
-        EvalType::Array(inner) => format!("A({})", eval_key(inner, depth + 1)),
-        EvalType::Object(obj) => object_key(obj, depth + 1),
+        EvalType::Never => out.write_str("!"),
+        EvalType::Null => out.write_str("n"),
+        EvalType::Undefined => out.write_str("u"),
+        EvalType::Any => out.write_str("a"),
+        EvalType::Unknown => out.write_str("?"),
+        EvalType::Unresolved => out.write_str("R"),
+        EvalType::Opaque => out.write_str("O"),
+        EvalType::Cutoff => out.write_str("C"),
+        EvalType::String => out.write_str("S"),
+        EvalType::Number => out.write_str("N"),
+        EvalType::Boolean => out.write_str("B"),
+        EvalType::Symbol => out.write_str("Y"),
+        EvalType::ObjectKeyword => out.write_str("K"),
+        EvalType::Function(t) => write!(out, "F({t})"),
+        EvalType::Host(kind, t) => write!(out, "H({kind:?}:{t})"),
+        EvalType::StringLit { value, .. } => write!(out, "s:{value}"),
+        EvalType::NumberLit { key: NumKey(bits), .. } => write!(out, "d:{bits}"),
+        EvalType::BooleanLit(b) => write!(out, "b:{b}"),
+        EvalType::TemplatePattern(p) => write!(out, "T:{p:?}"),
+        EvalType::Union(u) => {
+            write!(out, "U({}:", u.items.len())?;
+            write_separated(out, &u.items, "|", |out, item| write_eval_key(out, item, depth + 1))?;
+            out.write_char(')')
+        }
+        EvalType::Tuple(elems) => write_tuple_key(out, elems, depth),
+        EvalType::Array(inner) => {
+            out.write_str("A(")?;
+            write_eval_key(out, inner, depth + 1)?;
+            out.write_char(')')
+        }
+        EvalType::Object(obj) => write_object_key(out, obj, depth + 1),
     }
 }
 
-fn tuple_key(elems: &[EvalTupleElem<'_>], depth: usize) -> String {
-    let body = elems
-        .iter()
-        .map(|e| format!("{}:{}:{}", e.optional, e.rest, eval_key(&e.ty, depth + 1)))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("P({body})")
+fn write_tuple_key(out: &mut String, elems: &[EvalTupleElem<'_>], depth: usize) -> fmt::Result {
+    out.write_str("P(")?;
+    write_separated(out, elems, ",", |out, elem| {
+        write!(out, "{}:{}:", elem.optional, elem.rest)?;
+        write_eval_key(out, &elem.ty, depth + 1)
+    })?;
+    out.write_char(')')
 }
 
-fn join_keys(tag: &str, items: &[EvalType<'_>], depth: usize) -> String {
-    let body = items.iter().map(|item| eval_key(item, depth + 1)).collect::<Vec<_>>().join("|");
-    format!("{tag}({}:{})", items.len(), body)
+fn write_env_key(out: &mut String, env: Option<&EnvFrame<'_>>, depth: usize) -> fmt::Result {
+    let Some(frame) = env else { return Ok(()) };
+    let start = out.len();
+    write_env_key(out, frame.parent.as_deref(), depth)?;
+    if out.len() != start {
+        out.write_char(';')?;
+    }
+    write_separated(out, &frame.bindings, ",", |out, (name, bound)| {
+        write!(out, "{name}=")?;
+        write_eval_key(out, &bound.val, depth + 1)
+    })
 }
 
-fn file_key(file: Option<&Path>) -> String {
-    file.map(|p| format!("{}", p.display())).unwrap_or_default()
-}
-
-fn env_key(env: Option<&Rc<EnvFrame<'_>>>, depth: usize) -> String {
+fn write_object_key(out: &mut String, obj: &EvalObject<'_>, depth: usize) -> fmt::Result {
     if depth > MAX_KEY_DEPTH {
-        return "...".to_owned();
+        return out.write_str("...");
     }
-    let Some(frame) = env else {
-        return String::new();
-    };
-    let parent = env_key(frame.parent.as_ref(), depth);
-    let here = frame
-        .bindings
-        .iter()
-        .map(|(n, v)| format!("{n}={}", eval_key(&v.val, depth + 1)))
-        .collect::<Vec<_>>()
-        .join(",");
-    if parent.is_empty() { here } else { format!("{parent};{here}") }
+    out.write_str("Obj(")?;
+    write_separated(out, &obj.layers, "+", |out, layer| write_layer_key(out, layer, depth))?;
+    out.write_char(')')
 }
 
-fn object_key(obj: &EvalObject<'_>, depth: usize) -> String {
-    if depth > MAX_KEY_DEPTH {
-        return "...".to_owned();
+fn write_context_key(out: &mut String, ctx: &LayerCtx<'_>, depth: usize) -> fmt::Result {
+    if let Some(file) = ctx.file {
+        write!(out, "{}", file.display())?;
     }
-    let parts: Vec<String> = obj.layers.iter().map(|layer| layer_key(layer, depth)).collect();
-    format!("Obj({})", parts.join("+"))
+    write!(out, ",{},{},", ctx.span_id.0, ctx.span_id.1)?;
+    write_env_key(out, ctx.env.as_deref(), depth)
 }
 
-fn layer_key(layer: &ObjectLayer<'_>, depth: usize) -> String {
+fn write_layer_key(out: &mut String, layer: &ObjectLayer<'_>, depth: usize) -> fmt::Result {
     match layer {
-        ObjectLayer::Literal { fields, ctx, .. } => literal_layer_key(fields, ctx, depth),
-        ObjectLayer::Computed { fields, .. } => computed_layer_key(fields, depth),
-        ObjectLayer::Mapped { groups, ctx, .. } => mapped_layer_key(groups, ctx, depth),
-        ObjectLayer::IndexSig { key, value } => index_sig_layer_key(key, value, depth),
+        ObjectLayer::Literal { fields, ctx, .. } => {
+            out.write_str("L(")?;
+            write_context_key(out, ctx, depth)?;
+            out.write_char(':')?;
+            write_separated(out, fields, ",", write_field_key)?;
+        }
+        ObjectLayer::Computed { fields, .. } => {
+            write!(out, "C({}:", fields.len())?;
+            write_separated(out, fields, ",", |out, f| write_computed_key(out, f, depth))?;
+        }
+        ObjectLayer::Mapped { groups, ctx, .. } => {
+            out.write_str("G(")?;
+            write_context_key(out, ctx, depth)?;
+            write!(out, ":{}:", groups.len())?;
+            write_separated(out, groups, ",", |out, g| write_group_key(out, g, depth))?;
+        }
+        ObjectLayer::IndexSig { key, value } => {
+            out.write_str("I(")?;
+            write_eval_key(out, key, depth + 1)?;
+            out.write_char(',')?;
+            write_context_key(out, &value.ctx, depth)?;
+        }
     }
+    out.write_char(')')
 }
 
-fn literal_layer_key(fields: &[AstField<'_>], meta: &LayerCtx<'_>, depth: usize) -> String {
-    let names: Vec<String> =
-        fields.iter().map(|f| format!("{}:{}", f.optional, f.key.name)).collect();
-    format!(
-        "L({},{},{},{}:{})",
-        file_key(meta.file),
-        meta.span_id.0,
-        meta.span_id.1,
-        env_key(meta.env.as_ref(), depth),
-        names.join(",")
-    )
+fn write_field_key(out: &mut String, field: &AstField<'_>) -> fmt::Result {
+    write!(out, "{}:{}", field.optional, field.key.name)
 }
 
-fn computed_layer_key(fields: &[ComputedField<'_>], depth: usize) -> String {
-    let parts: Vec<String> = fields
-        .iter()
-        .map(|f| format!("{}:{}:{}", f.optional, f.key.name, eval_key(&f.value, depth + 1)))
-        .collect();
-    format!("C({}:{})", fields.len(), parts.join(","))
+fn write_computed_key(out: &mut String, field: &ComputedField<'_>, depth: usize) -> fmt::Result {
+    write!(out, "{}:{}:", field.optional, field.key.name)?;
+    write_eval_key(out, &field.value, depth + 1)
 }
 
-fn mapped_layer_key(groups: &[MappedGroup<'_>], meta: &LayerCtx<'_>, depth: usize) -> String {
-    let parts: Vec<String> = groups.iter().map(|g| mapped_group_key(g, depth)).collect();
-    format!(
-        "G({},{},{},{}:{}:{})",
-        file_key(meta.file),
-        meta.span_id.0,
-        meta.span_id.1,
-        env_key(meta.env.as_ref(), depth),
-        groups.len(),
-        parts.join(",")
-    )
-}
-
-fn mapped_group_key(group: &MappedGroup<'_>, depth: usize) -> String {
-    let inputs = group.inputs.iter().map(|v| eval_key(v, depth + 1)).collect::<Vec<_>>().join(";");
-    format!("{}:{}:{}:[{}]", group.optional, group.key.name, group.inputs.len(), inputs)
-}
-
-fn index_sig_layer_key(key: &EvalType<'_>, value: &LazyValue<'_>, depth: usize) -> String {
-    let ctx = &value.ctx;
-    format!(
-        "I({},{},{},{},{})",
-        eval_key(key, depth + 1),
-        file_key(ctx.file),
-        ctx.span_id.0,
-        ctx.span_id.1,
-        env_key(ctx.env.as_ref(), depth),
-    )
+fn write_group_key(out: &mut String, group: &MappedGroup<'_>, depth: usize) -> fmt::Result {
+    write!(out, "{}:{}:{}:[", group.optional, group.key.name, group.inputs.len())?;
+    write_separated(out, &group.inputs, ";", |out, item| write_eval_key(out, item, depth + 1))?;
+    out.write_char(']')
 }
 
 fn eval_ts_type<'ar, 'a>(
@@ -912,10 +905,6 @@ fn eval_ts_type<'ar, 'a>(
     if !tick_state(state) {
         return record_cutoff(state);
     }
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "remaining TS AST variants are non-modelled opaque types"
-    )]
     match unparen(ty) {
         TSType::TSStringKeyword(_) => EvalType::String,
         TSType::TSNumberKeyword(_) | TSType::TSBigIntKeyword(_) => EvalType::Number,
@@ -952,7 +941,14 @@ fn eval_ts_type<'ar, 'a>(
         TSType::TSMappedType(mapped) => eval_mapped(scope, mapped, state),
         TSType::TSConditionalType(cond) => eval_conditional(scope, cond, state),
         TSType::TSImportType(imp) => eval_import_common(scope, imp, false, state),
-        _ => EvalType::Opaque,
+        TSType::TSInferType(_)
+        | TSType::TSNamedTupleMember(_)
+        | TSType::TSThisType(_)
+        | TSType::TSTypePredicate(_)
+        | TSType::TSParenthesizedType(_)
+        | TSType::JSDocNullableType(_)
+        | TSType::JSDocNonNullableType(_)
+        | TSType::JSDocUnknownType(_) => EvalType::Opaque,
     }
 }
 
@@ -1017,15 +1013,7 @@ fn eval_tuple_elem<'ar, 'a>(
         }];
     }
     if let TSTupleElement::TSRestType(rest) = item {
-        #[expect(
-            clippy::wildcard_enum_match_arm,
-            reason = "non-tuple and non-array rest elements stay a single rest element"
-        )]
-        return match eval_ts_type(scope, &rest.type_annotation, state) {
-            EvalType::Tuple(items) => items,
-            EvalType::Array(elem) => vec![EvalTupleElem { ty: *elem, optional: false, rest: true }],
-            other => vec![EvalTupleElem { ty: other, optional: false, rest: true }],
-        };
+        return tuple_rest(eval_ts_type(scope, &rest.type_annotation, state));
     }
     item.as_ts_type()
         .map(|ts_ty| EvalTupleElem {
@@ -1035,6 +1023,14 @@ fn eval_tuple_elem<'ar, 'a>(
         })
         .into_iter()
         .collect()
+}
+
+fn tuple_rest(ty: EvalType<'_>) -> Vec<EvalTupleElem<'_>> {
+    if let EvalType::Tuple(items) = ty {
+        return items;
+    }
+    let ty = if let EvalType::Array(elem) = ty { *elem } else { ty };
+    vec![EvalTupleElem { ty, optional: false, rest: true }]
 }
 
 fn eval_members<'ar, 'a>(
@@ -1252,7 +1248,7 @@ fn eval_resolved_target<'ar, 'a>(
     if args.len() > params.len() || declarations.exceeds_package_depth(file, &scope.ctx.packages) {
         return record_cutoff(state);
     }
-    let arg_keys: Vec<_> = args.iter().map(|a| eval_key(&a.val, 0)).collect();
+    let arg_keys: Vec<_> = args.iter().map(|a| eval_key(&a.val)).collect();
     let binding = EvalBinding::Type(name);
     if chain_depth(scope.chain) >= MAX_EVAL_DEPTH
         || chain_hits_cycle(scope.chain, file, binding, &arg_keys)
@@ -1453,16 +1449,12 @@ fn eval_partial_or_required<'a>(
     make_optional: bool,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "Partial/Required leaves non-object/non-union types unchanged"
-    )]
-    match target {
-        EvalType::Union(u) => make_union(
-            u.items.into_iter().map(|i| eval_partial_or_required(i, make_optional, state)),
-        ),
-        EvalType::Object(obj) => partial_or_required_object(&obj, make_optional, state),
-        other => other,
+    if let EvalType::Union(u) = target {
+        make_union(u.items.into_iter().map(|i| eval_partial_or_required(i, make_optional, state)))
+    } else if let EvalType::Object(obj) = target {
+        partial_or_required_object(&obj, make_optional, state)
+    } else {
+        target
     }
 }
 
@@ -1575,19 +1567,15 @@ fn eval_intrinsic_str<'a>(op: &str, target: EvalType<'a>) -> EvalType<'a> {
 }
 
 fn transform_str_arm<'a>(op: &str, arm: EvalType<'a>) -> EvalType<'a> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "intrinsic string utilities widen non-literal/non-never types to string"
-    )]
-    match arm {
-        EvalType::StringLit { value, .. } => {
-            EvalType::StringLit { value: apply_str_op(op, &value), label: None }
-        }
-        EvalType::Never => EvalType::Never,
-        EvalType::Any => EvalType::Any,
-        EvalType::Unresolved => EvalType::Unresolved,
-        EvalType::Cutoff => EvalType::Cutoff,
-        _ => EvalType::String,
+    if let EvalType::StringLit { value, .. } = arm {
+        EvalType::StringLit { value: apply_str_op(op, &value), label: None }
+    } else if matches!(
+        arm,
+        EvalType::Never | EvalType::Any | EvalType::Unresolved | EvalType::Cutoff
+    ) {
+        arm
+    } else {
+        EvalType::String
     }
 }
 
@@ -1713,10 +1701,6 @@ fn eval_const_expr<'ar, 'a>(
     expr: &'a Expression<'a>,
     state: &mut EvalState<'ar, 'a>,
 ) -> EvalType<'a> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-constant JS expressions cannot be evaluated statically"
-    )]
     match expr.without_parentheses() {
         Expression::TSSatisfiesExpression(s) => eval_const_expr(scope, &s.expression, state),
         Expression::TSAsExpression(a) if is_const_assertion(&a.type_annotation) => {
@@ -1736,7 +1720,40 @@ fn eval_const_expr<'ar, 'a>(
         }
         Expression::ArrayExpression(arr) => eval_const_array(scope, arr, state),
         Expression::ObjectExpression(obj) => eval_const_object(scope, obj, state),
-        _ => EvalType::Unresolved,
+        Expression::BigIntLiteral(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::Identifier(_)
+        | Expression::Super(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::AssignmentExpression(_)
+        | Expression::AwaitExpression(_)
+        | Expression::CallExpression(_)
+        | Expression::ChainExpression(_)
+        | Expression::ClassExpression(_)
+        | Expression::ConditionalExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ImportExpression(_)
+        | Expression::LogicalExpression(_)
+        | Expression::NewExpression(_)
+        | Expression::ParenthesizedExpression(_)
+        | Expression::SequenceExpression(_)
+        | Expression::TaggedTemplateExpression(_)
+        | Expression::ThisExpression(_)
+        | Expression::UpdateExpression(_)
+        | Expression::YieldExpression(_)
+        | Expression::PrivateInExpression(_)
+        | Expression::ImportMeta(_)
+        | Expression::NewTarget(_)
+        | Expression::JSXElement(_)
+        | Expression::JSXFragment(_)
+        | Expression::TSTypeAssertion(_)
+        | Expression::TSNonNullExpression(_)
+        | Expression::TSInstantiationExpression(_)
+        | Expression::V8IntrinsicExpression(_)
+        | Expression::ComputedMemberExpression(_)
+        | Expression::StaticMemberExpression(_)
+        | Expression::PrivateFieldExpression(_) => EvalType::Unresolved,
     }
 }
 
@@ -1918,15 +1935,14 @@ fn index_concrete<'a>(
     idx: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "only tuples, arrays, and objects support indexed access"
-    )]
-    match obj {
-        EvalType::Tuple(elems) => index_tuple(elems, idx),
-        EvalType::Array(inner) => index_array(inner, idx),
-        EvalType::Object(o) => index_object(o, idx, state),
-        _ => EvalType::Unresolved,
+    if let EvalType::Tuple(elems) = obj {
+        index_tuple(elems, idx)
+    } else if let EvalType::Array(inner) = obj {
+        index_array(inner, idx)
+    } else if let EvalType::Object(o) = obj {
+        index_object(o, idx, state)
+    } else {
+        EvalType::Unresolved
     }
 }
 
@@ -1939,17 +1955,14 @@ fn index_array<'a>(inner: &EvalType<'a>, idx: &EvalType<'a>) -> EvalType<'a> {
 }
 
 fn index_tuple<'a>(elems: &[EvalTupleElem<'a>], idx: &EvalType<'a>) -> EvalType<'a> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "only numeric and length indices apply to tuples"
-    )]
-    match idx {
-        EvalType::Number => index_tuple_by_number(elems),
-        EvalType::NumberLit { key: NumKey(bits), .. } => {
-            index_tuple_lit(elems, f64::from_bits(*bits))
-        }
-        EvalType::StringLit { value, .. } if value == "length" => tuple_length_type(elems),
-        _ => EvalType::Unresolved,
+    if let EvalType::NumberLit { key: NumKey(bits), .. } = idx {
+        index_tuple_lit(elems, f64::from_bits(*bits))
+    } else if matches!(idx, EvalType::Number) {
+        index_tuple_by_number(elems)
+    } else if matches!(idx, EvalType::StringLit { value, .. } if value == "length") {
+        tuple_length_type(elems)
+    } else {
+        EvalType::Unresolved
     }
 }
 
@@ -2001,11 +2014,7 @@ fn tuple_length_type<'a>(elems: &[EvalTupleElem<'a>]) -> EvalType<'a> {
     if elems.iter().any(|e| e.optional || e.rest) {
         return EvalType::Number;
     }
-    i32::try_from(elems.len())
-        .ok()
-        .map(f64::from)
-        .map(|n| EvalType::NumberLit { text: format!("{n}"), key: NumKey::from(n), label: None })
-        .unwrap_or(EvalType::Number)
+    i32::try_from(elems.len()).ok().map(f64::from).map(number_literal).unwrap_or(EvalType::Number)
 }
 
 fn index_by_key<'a>(
@@ -2058,19 +2067,49 @@ fn index_sig_broad_value<'a>(
     Some(value.eval(state))
 }
 
+enum IndexKey<'s, 'a> {
+    String(Option<&'s str>),
+    Number(Option<&'s str>),
+    Pattern(&'s TemplatePattern),
+    Union(&'s [EvalType<'a>]),
+    Unsupported,
+}
+
+fn index_key<'s, 'a>(ty: &'s EvalType<'a>) -> IndexKey<'s, 'a> {
+    match ty {
+        EvalType::String => IndexKey::String(None),
+        EvalType::Number => IndexKey::Number(None),
+        EvalType::StringLit { value, .. } => IndexKey::String(Some(value)),
+        EvalType::NumberLit { text, .. } => IndexKey::Number(Some(text)),
+        EvalType::TemplatePattern(pattern) => IndexKey::Pattern(pattern),
+        EvalType::Union(arms) => IndexKey::Union(&arms.items),
+        EvalType::Never
+        | EvalType::Null
+        | EvalType::Undefined
+        | EvalType::Any
+        | EvalType::Unknown
+        | EvalType::Unresolved
+        | EvalType::Opaque
+        | EvalType::Cutoff
+        | EvalType::Boolean
+        | EvalType::Symbol
+        | EvalType::ObjectKeyword
+        | EvalType::Function(..)
+        | EvalType::Host(..)
+        | EvalType::BooleanLit(..)
+        | EvalType::Tuple(..)
+        | EvalType::Array(..)
+        | EvalType::Object(..) => IndexKey::Unsupported,
+    }
+}
+
 fn sig_key_matches_broad(sig_key: &EvalType<'_>, numeric_only: bool) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "other types cannot match broad string/number index signatures"
-    )]
-    match sig_key {
-        EvalType::String => true,
-        EvalType::Number | EvalType::NumberLit { .. } => numeric_only,
-        EvalType::StringLit { .. } | EvalType::TemplatePattern(_) => !numeric_only,
-        EvalType::Union(arms) => {
-            arms.items.iter().any(|arm| sig_key_matches_broad(arm, numeric_only))
-        }
-        _ => false,
+    match index_key(sig_key) {
+        IndexKey::String(None) => true,
+        IndexKey::Number(_) => numeric_only,
+        IndexKey::String(Some(_)) | IndexKey::Pattern(_) => !numeric_only,
+        IndexKey::Union(items) => items.iter().any(|arm| sig_key_matches_broad(arm, numeric_only)),
+        IndexKey::Unsupported => false,
     }
 }
 
@@ -2093,10 +2132,6 @@ fn keyof_type<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> EvalType<
     if !tick_state(state) {
         return record_cutoff(state);
     }
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-object scalar types have opaque keyof sets"
-    )]
     match ty {
         EvalType::Object(obj) => keyof_object(obj),
         EvalType::Union(arms) => keyof_union(&arms.items, state),
@@ -2104,7 +2139,23 @@ fn keyof_type<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> EvalType<
         EvalType::Never => EvalType::Unknown,
         EvalType::Unresolved => EvalType::Unresolved,
         EvalType::Cutoff => EvalType::Cutoff,
-        _ => EvalType::Opaque,
+        EvalType::String
+        | EvalType::Number
+        | EvalType::Symbol
+        | EvalType::Unknown
+        | EvalType::Opaque
+        | EvalType::Null
+        | EvalType::Undefined
+        | EvalType::Boolean
+        | EvalType::ObjectKeyword
+        | EvalType::Function(..)
+        | EvalType::Host(..)
+        | EvalType::StringLit { .. }
+        | EvalType::NumberLit { .. }
+        | EvalType::BooleanLit(..)
+        | EvalType::TemplatePattern(..)
+        | EvalType::Tuple(..)
+        | EvalType::Array(..) => EvalType::Opaque,
     }
 }
 
@@ -2140,17 +2191,16 @@ fn layer_has_index_sig(layer: &ObjectLayer<'_>, numeric_only: bool) -> bool {
 }
 
 fn keyof_union<'a>(arms: &[EvalType<'a>], state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
-    let mut sets: Vec<Vec<EvalType<'a>>> =
-        arms.iter().map(|arm| flatten_eval_union(keyof_type(arm, state))).collect();
-    let Some((first, tail)) = sets.split_first_mut() else {
-        return EvalType::Never;
-    };
-    let shared = first.drain(..).filter(|k| key_in_all_sets(&eval_key(k, 0), tail));
-    make_union(shared)
-}
-
-fn key_in_all_sets(kk: &str, sets: &[Vec<EvalType<'_>>]) -> bool {
-    sets.iter().all(|s| s.iter().any(|other| eval_key(other, 0) == kk))
+    let Some((head, tail)) = arms.split_first() else { return EvalType::Never };
+    let first = keyof_type(head, state);
+    let sets: Vec<BTreeSet<String>> = tail
+        .iter()
+        .map(|arm| union_items(keyof_type(arm, state)).map(|key| eval_key(&key)).collect())
+        .collect();
+    make_union(union_items(first).filter(|key| {
+        let key = eval_key(key);
+        sets.iter().all(|set| set.contains(&key))
+    }))
 }
 
 fn eval_mapped<'ar, 'a>(
@@ -2416,7 +2466,7 @@ fn eval_unknown_branches<'ar, 'a>(
     }
     let t = eval_ts_type(scope, &cond.true_type, state);
     let f = eval_ts_type(scope, &cond.false_type, state);
-    if eval_key(&t, 0) == eval_key(&f, 0) {
+    if eval_key(&t) == eval_key(&f) {
         return t;
     }
     if matches!(arm, EvalType::Opaque | EvalType::Unknown) {
@@ -2435,10 +2485,6 @@ enum ExtendsOutcome<'a> {
 }
 
 fn has_infer(ty: &TSType<'_>) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "only composite TS AST nodes can enclose an infer parameter"
-    )]
     match unparen(ty) {
         TSType::TSInferType(_) => true,
         TSType::TSArrayType(arr) => has_infer(&arr.element_type),
@@ -2450,19 +2496,45 @@ fn has_infer(ty: &TSType<'_>) -> bool {
             r.type_arguments.as_deref().is_some_and(|tp| tp.params.iter().any(has_infer))
         }
         TSType::TSTypeLiteral(lit) => lit.members.iter().any(member_has_infer),
-        _ => false,
+        TSType::TSAnyKeyword(_)
+        | TSType::TSBigIntKeyword(_)
+        | TSType::TSBooleanKeyword(_)
+        | TSType::TSIntrinsicKeyword(_)
+        | TSType::TSNeverKeyword(_)
+        | TSType::TSNullKeyword(_)
+        | TSType::TSNumberKeyword(_)
+        | TSType::TSObjectKeyword(_)
+        | TSType::TSStringKeyword(_)
+        | TSType::TSSymbolKeyword(_)
+        | TSType::TSUndefinedKeyword(_)
+        | TSType::TSUnknownKeyword(_)
+        | TSType::TSVoidKeyword(_)
+        | TSType::TSConditionalType(_)
+        | TSType::TSConstructorType(_)
+        | TSType::TSFunctionType(_)
+        | TSType::TSImportType(_)
+        | TSType::TSIndexedAccessType(_)
+        | TSType::TSLiteralType(_)
+        | TSType::TSMappedType(_)
+        | TSType::TSNamedTupleMember(_)
+        | TSType::TSThisType(_)
+        | TSType::TSTypeOperatorType(_)
+        | TSType::TSTypePredicate(_)
+        | TSType::TSTypeQuery(_)
+        | TSType::TSParenthesizedType(_)
+        | TSType::JSDocNullableType(_)
+        | TSType::JSDocNonNullableType(_)
+        | TSType::JSDocUnknownType(_) => false,
     }
 }
 
 fn tuple_elem_has_infer(elem: &TSTupleElement<'_>) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "optional/rest wrap a TSType; remaining elements coerce via as_ts_type"
-    )]
-    match elem {
-        TSTupleElement::TSOptionalType(o) => has_infer(&o.type_annotation),
-        TSTupleElement::TSRestType(r) => has_infer(&r.type_annotation),
-        other => other.as_ts_type().is_some_and(has_infer),
+    if let TSTupleElement::TSOptionalType(o) = elem {
+        has_infer(&o.type_annotation)
+    } else if let TSTupleElement::TSRestType(r) = elem {
+        has_infer(&r.type_annotation)
+    } else {
+        elem.as_ts_type().is_some_and(has_infer)
     }
 }
 
@@ -2534,14 +2606,12 @@ fn match_array_infer<'a>(
     lhs: &EvalType<'a>,
     elem_ast: &'a TSType<'a>,
 ) -> Extends {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-array/non-tuple types cannot match an array infer pattern"
-    )]
-    match lhs {
-        EvalType::Array(elem) => match_infer_pattern(m, elem, elem_ast),
-        EvalType::Tuple(elems) => match_infer_pattern(m, &index_tuple_by_number(elems), elem_ast),
-        _ => Extends::Never,
+    if let EvalType::Array(elem) = lhs {
+        match_infer_pattern(m, elem, elem_ast)
+    } else if let EvalType::Tuple(elems) = lhs {
+        match_infer_pattern(m, &index_tuple_by_number(elems), elem_ast)
+    } else {
+        Extends::Never
     }
 }
 
@@ -2592,18 +2662,14 @@ fn match_tpl_infer<'a>(
     lhs: &EvalType<'a>,
     tpl: &'a TSTemplateLiteralType<'a>,
 ) -> Extends {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-string types cannot match a template literal infer pattern"
-    )]
-    match lhs {
-        EvalType::StringLit { value, .. } => {
-            // Every successful path visits every hole, overwriting captures from failed splits.
-            m.bindings = vec![None; tpl.types.len()];
-            bool_extends(match_tpl_str(m, value, tpl, 0))
-        }
-        EvalType::Any | EvalType::Unresolved | EvalType::Cutoff => Extends::Unknown,
-        _ => Extends::Never,
+    if let EvalType::StringLit { value, .. } = lhs {
+        // Every successful path visits every hole, overwriting captures from failed splits.
+        m.bindings = vec![None; tpl.types.len()];
+        bool_extends(match_tpl_str(m, value, tpl, 0))
+    } else if matches!(lhs, EvalType::Any | EvalType::Unresolved | EvalType::Cutoff) {
+        Extends::Unknown
+    } else {
+        Extends::Never
     }
 }
 
@@ -2890,10 +2956,6 @@ impl From<&EvalType<'_>> for HoleKind {
 }
 
 fn tpl_slot_strings(ty: &EvalType<'_>) -> Option<Vec<String>> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-literal enum member values cannot be statically evaluated"
-    )]
     match ty {
         EvalType::StringLit { value, .. } => Some(vec![value.clone()]),
         EvalType::NumberLit { text, .. } => Some(vec![text.clone()]),
@@ -2906,7 +2968,22 @@ fn tpl_slot_strings(ty: &EvalType<'_>) -> Option<Vec<String>> {
             let expanded = u.items.iter().map(tpl_slot_strings).collect::<Option<Vec<_>>>()?;
             Some(expanded.into_iter().flatten().collect())
         }
-        _ => None,
+        EvalType::Never
+        | EvalType::Any
+        | EvalType::Unknown
+        | EvalType::Unresolved
+        | EvalType::Opaque
+        | EvalType::Cutoff
+        | EvalType::String
+        | EvalType::Number
+        | EvalType::Symbol
+        | EvalType::ObjectKeyword
+        | EvalType::Function(..)
+        | EvalType::Host(..)
+        | EvalType::TemplatePattern(..)
+        | EvalType::Tuple(..)
+        | EvalType::Array(..)
+        | EvalType::Object(..) => None,
     }
 }
 
@@ -2976,19 +3053,20 @@ fn assignable_right_union<'a>(
 }
 
 const fn assignable_to_object_keyword(lhs: &EvalType<'_>) -> Extends {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "primitive and nullish types are not assignable to TS object"
-    )]
-    match lhs {
+    if matches!(
+        lhs,
         EvalType::Object(_)
-        | EvalType::Tuple(_)
-        | EvalType::Array(_)
-        | EvalType::Function(_)
-        | EvalType::Host(..)
-        | EvalType::ObjectKeyword => Extends::Always,
-        EvalType::Opaque => Extends::Unknown,
-        _ => Extends::Never,
+            | EvalType::Tuple(_)
+            | EvalType::Array(_)
+            | EvalType::Function(_)
+            | EvalType::Host(..)
+            | EvalType::ObjectKeyword
+    ) {
+        Extends::Always
+    } else if matches!(lhs, EvalType::Opaque) {
+        Extends::Unknown
+    } else {
+        Extends::Never
     }
 }
 
@@ -3208,15 +3286,13 @@ fn hole_matches_str(hole: HoleKind, chunk: &str) -> bool {
 }
 
 fn flatten_eval_union(ty: EvalType<'_>) -> Vec<EvalType<'_>> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "atomic types become single-element lists while Never drops out"
-    )]
-    match ty {
-        // make_union is the only constructor and flattens its inputs.
-        EvalType::Union(u) => u.items,
-        EvalType::Never => Vec::new(),
-        other => vec![other],
+    // make_union is the only constructor and flattens its inputs.
+    if let EvalType::Union(u) = ty {
+        u.items
+    } else if matches!(ty, EvalType::Never) {
+        Vec::new()
+    } else {
+        vec![ty]
     }
 }
 
@@ -3227,11 +3303,14 @@ fn union_items(ty: EvalType<'_>) -> impl Iterator<Item = EvalType<'_>> {
 }
 
 fn make_union<'a>(items: impl IntoIterator<Item = EvalType<'a>>) -> EvalType<'a> {
+    let mut items = items.into_iter().flat_map(union_items);
+    let Some(first) = items.next() else { return EvalType::Never };
+    let Some(second) = items.next() else { return first };
     let mut seen = BTreeSet::new();
-    let flat: Vec<EvalType<'a>> = items
+    let flat: Vec<_> = [first, second]
         .into_iter()
-        .flat_map(union_items)
-        .filter(|item| crate::claim(&mut seen, eval_key(item, 0)))
+        .chain(items)
+        .filter(|item| crate::claim(&mut seen, eval_key(item)))
         .collect();
     if flat.iter().any(|x| matches!(x, EvalType::Any)) {
         return EvalType::Any;
@@ -3359,20 +3438,14 @@ fn layer_key_optional(layer: &ObjectLayer<'_>, key: &str) -> Option<bool> {
 }
 
 fn key_matches_index_sig(prop: &PropKey, sig_key: &EvalType<'_>) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-key signature types cannot match string/number keys"
-    )]
-    match sig_key {
-        EvalType::String => true,
-        EvalType::Number => prop.is_numeric,
-        EvalType::StringLit { value, .. } => !prop.is_numeric && prop.name == *value,
-        EvalType::NumberLit { text, .. } => prop.is_numeric && prop.name == *text,
-        EvalType::TemplatePattern(pat) => {
-            !prop.is_numeric && matches_concrete_pattern(&prop.name, pat)
-        }
-        EvalType::Union(arms) => arms.items.iter().any(|a| key_matches_index_sig(prop, a)),
-        _ => false,
+    match index_key(sig_key) {
+        IndexKey::String(None) => true,
+        IndexKey::Number(None) => prop.is_numeric,
+        IndexKey::String(Some(value)) => !prop.is_numeric && prop.name == value,
+        IndexKey::Number(Some(text)) => prop.is_numeric && prop.name == text,
+        IndexKey::Pattern(pat) => !prop.is_numeric && matches_concrete_pattern(&prop.name, pat),
+        IndexKey::Union(items) => items.iter().any(|a| key_matches_index_sig(prop, a)),
+        IndexKey::Unsupported => false,
     }
 }
 
@@ -3478,17 +3551,11 @@ impl<'a> LazyValue<'a> {
 
 fn from_union_members<'a>(members: Vec<UnionMember>, name: Option<String>) -> EvalType<'a> {
     let arms = members.into_iter().map(EvalType::from);
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-union collapsed results remain unchanged"
-    )]
-    match make_union(arms) {
-        EvalType::Union(mut u) => {
-            u.name = name;
-            EvalType::Union(u)
-        }
-        other => other,
+    let mut result = make_union(arms);
+    if let EvalType::Union(u) = &mut result {
+        u.name = name;
     }
+    result
 }
 
 impl From<UnionMember> for EvalType<'_> {
@@ -3724,10 +3791,6 @@ fn eval_to_shape<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Option
 }
 
 fn shape_at_depth<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Option<JsonShape> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-literal enum member values cannot be statically evaluated"
-    )]
     match ty {
         EvalType::String | EvalType::TemplatePattern(_) => Some(JsonShape::String),
         EvalType::Number => Some(JsonShape::Number),
@@ -3743,23 +3806,26 @@ fn shape_at_depth<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Optio
             lower_eval_union(collapse_bool_literals(u.items.clone()), u.name.clone(), state)?
                 .into_shape(None)
         }
-        _ => None,
+        EvalType::Never
+        | EvalType::Null
+        | EvalType::Undefined
+        | EvalType::Any
+        | EvalType::Unknown
+        | EvalType::Unresolved
+        | EvalType::Opaque
+        | EvalType::Cutoff
+        | EvalType::Symbol
+        | EvalType::ObjectKeyword
+        | EvalType::Function(..)
+        | EvalType::Host(..) => None,
     }
 }
 
 fn is_json_map_key(key: &EvalType<'_>) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "only string/number/literal keys can index JSON maps"
-    )]
-    match key {
-        EvalType::String
-        | EvalType::TemplatePattern(_)
-        | EvalType::Number
-        | EvalType::StringLit { .. }
-        | EvalType::NumberLit { .. } => true,
-        EvalType::Union(arms) => arms.items.iter().all(is_json_map_key),
-        _ => false,
+    match index_key(key) {
+        IndexKey::String(_) | IndexKey::Number(_) | IndexKey::Pattern(_) => true,
+        IndexKey::Union(items) => items.iter().all(is_json_map_key),
+        IndexKey::Unsupported => false,
     }
 }
 
@@ -3804,11 +3870,6 @@ fn tuple_elem_shape<'a>(
     Some((eval_to_shape(&elem.ty, state)?, presence))
 }
 
-enum PropOutcome {
-    Field(Field),
-    Dropped(String),
-}
-
 fn object_to_shape<'a>(obj: &EvalObject<'a>, state: &mut EvalState<'_, 'a>) -> Option<JsonShape> {
     if let [ObjectLayer::IndexSig { key, value }] = obj.layers.as_slice()
         && is_json_map_key(key)
@@ -3819,91 +3880,114 @@ fn object_to_shape<'a>(obj: &EvalObject<'a>, state: &mut EvalState<'_, 'a>) -> O
     if contains_index_sig(obj) {
         return None;
     }
-    let outcomes: Vec<PropOutcome> = obj_props(obj, state)
-        .into_iter()
-        .map(|(key, opt, val)| classify_object_prop(key.name, opt, val, state))
+    // Partition in place: the original property buffer retains only dropped callbacks.
+    let mut props = obj_props(obj, state);
+    let fields = props
+        .extract_if(.., |(_, _, val)| !is_callback_prop(val))
+        .map(|(key, opt, val)| object_field(key.name, opt, val, state))
         .collect::<Option<Vec<_>>>()?;
-    let (field_outcomes, dropped_outcomes): (Vec<_>, Vec<_>) =
-        outcomes.into_iter().partition(|o| matches!(o, PropOutcome::Field(_)));
-    let fields: Vec<Field> = field_outcomes
-        .into_iter()
-        .filter_map(|o| match o {
-            PropOutcome::Field(field) => Some(field),
-            PropOutcome::Dropped(_) => None,
-        })
-        .collect();
-    let dropped: Vec<String> = dropped_outcomes
-        .into_iter()
-        .filter_map(|o| match o {
-            PropOutcome::Dropped(name) => Some(name),
-            PropOutcome::Field(_) => None,
-        })
-        .collect();
-    (!fields.is_empty()).then_some(JsonShape::Object { name: obj.name.clone(), fields, dropped })
+    if fields.is_empty() {
+        return None;
+    }
+    let dropped = props.into_iter().map(|(key, _, _)| key.name).collect();
+    Some(JsonShape::Object { name: obj.name.clone(), fields, dropped })
 }
 
-fn classify_object_prop<'a>(
+fn is_callback_prop(val: &EvalType<'_>) -> bool {
+    let EvalType::Union(union) = val else { return matches!(val, EvalType::Function(_)) };
+    let mut present =
+        union.items.iter().filter(|ty| !matches!(ty, EvalType::Null | EvalType::Undefined));
+    matches!(present.next(), Some(EvalType::Function(_))) && present.next().is_none()
+}
+
+fn object_field<'a>(
     name: String,
     opt: bool,
     val: EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
-) -> Option<PropOutcome> {
-    let Some((nullish, non_null)) = split_prop_nullish(val) else {
-        return Some(PropOutcome::Dropped(name));
-    };
+) -> Option<Field> {
+    let (nullish, non_null) = split_prop_nullish(val);
     let shape = eval_to_shape(&non_null, state)?;
     let presence =
         if opt || nullish != Nullish::Neither { Presence::Optional } else { Presence::Required };
-    Some(PropOutcome::Field(Field { name, shape, presence }))
+    Some(Field { name, shape, presence })
 }
 
-fn split_prop_nullish(val: EvalType<'_>) -> Option<(Nullish, EvalType<'_>)> {
-    if let EvalType::Union(ref u) = val
-        && !u.items.iter().any(|x| matches!(x, EvalType::Null | EvalType::Undefined))
-    {
-        return (!matches!(u.items.as_slice(), [EvalType::Function(_)]))
-            .then_some((Nullish::Neither, val));
+fn split_prop_nullish(val: EvalType<'_>) -> (Nullish, EvalType<'_>) {
+    if matches!(val, EvalType::Null | EvalType::Undefined) {
+        return (nullish_step(Nullish::Neither, &val), EvalType::Never);
     }
-    let (nullish, rest) = partition_nullish(flatten_eval_union(val));
-    (!matches!(rest.as_slice(), [EvalType::Function(_)])).then(|| (nullish, make_union(rest)))
+    if let EvalType::Union(ref u) = val
+        && u.items.iter().any(|x| matches!(x, EvalType::Null | EvalType::Undefined))
+    {
+        let (nullish, rest) = partition_nullish(flatten_eval_union(val));
+        return (nullish, make_union(rest));
+    }
+    (Nullish::Neither, val)
 }
 
 /// Copy source spelling except at free type references identified by Oxc.
 fn format_ts_type(ty: &TSType<'_>, scope: EvalScope<'_, '_, '_>) -> String {
+    let mut output = String::with_capacity(ty.span().source_text(scope.ctx.source).len());
+    let () = write_ts_type(&mut output, ty, scope).unwrap_or(());
+    output
+}
+
+fn write_ts_type(
+    output: &mut String,
+    ty: &TSType<'_>,
+    scope: EvalScope<'_, '_, '_>,
+) -> fmt::Result {
     let source = scope.ctx.source;
     let span = ty.span();
     let Some(env) = scope.env else {
-        return span.source_text(source).to_owned();
+        return output.write_str(span.source_text(source));
     };
     let mut printer = TypePrinter {
         source,
         env,
         cursor: span.start,
-        output: String::with_capacity(span.source_text(source).len()),
+        output,
         arguments: BTreeMap::new(),
         context: Precedence::Loose,
-        shadowed: Vec::new(),
-        inferred: Vec::new(),
+        shadowed: BTreeMap::new(),
+        inferred: BTreeSet::new(),
     };
     printer.visit_ts_type(ty);
     let tail = Span::new(printer.cursor, span.end).source_text(source);
-    let () = write!(printer.output, "{tail}").unwrap_or(());
-    printer.output
+    printer.output.write_str(tail)
 }
 
 fn format_union_arms<'a>(arms: &[&'a TSType<'a>], scope: EvalScope<'_, '_, 'a>) -> String {
-    arms.iter().map(|arm| format_ts_type(arm, scope)).collect::<Vec<_>>().join(" | ")
+    let mut output = String::new();
+    let () = write_separated(&mut output, arms, " | ", |out, arm| write_ts_type(out, arm, scope))
+        .unwrap_or(());
+    output
 }
 
 struct TypePrinter<'s, 'a, 'env> {
     source: &'s str,
     env: &'s Rc<EnvFrame<'env>>,
     cursor: u32,
-    output: String,
+    output: &'s mut String,
     arguments: BTreeMap<&'a str, Precedence>,
     context: Precedence,
-    shadowed: Vec<&'a str>,
-    inferred: Vec<&'a str>,
+    shadowed: BTreeMap<&'a str, usize>,
+    inferred: BTreeSet<&'a str>,
+}
+
+// Only the first live binding matters: shadowing a local again leaves it local.
+fn shadow<'a>(locals: &mut BTreeMap<&'a str, usize>, names: impl IntoIterator<Item = &'a str>) {
+    names.into_iter().for_each(|name| {
+        let depth = locals.len();
+        locals.entry(name).or_insert(depth);
+    });
+}
+
+fn restore(locals: &mut BTreeMap<&str, usize>, depth: usize) {
+    if locals.len() > depth {
+        locals.retain(|_, slot| *slot < depth);
+    }
 }
 
 impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
@@ -3913,7 +3997,7 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
         self.context = type_context(it, outer);
         walk::walk_ts_type(self, it);
         self.context = outer;
-        self.shadowed.truncate(depth);
+        restore(&mut self.shadowed, depth);
     }
 
     fn visit_ts_type_reference(&mut self, it: &TSTypeReference<'a>) {
@@ -3923,7 +4007,7 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
     fn visit_ts_signature(&mut self, it: &TSSignature<'a>) {
         let depth = self.shadowed.len();
         walk::walk_ts_signature(self, it);
-        self.shadowed.truncate(depth);
+        restore(&mut self.shadowed, depth);
     }
 
     fn visit_ts_optional_type(&mut self, it: &TSOptionalType<'a>) {
@@ -3941,24 +4025,18 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
     }
 
     fn visit_ts_type_parameter_declaration(&mut self, it: &TSTypeParameterDeclaration<'a>) {
-        self.shadowed = self
-            .shadowed
-            .iter()
-            .copied()
-            .chain(it.params.iter().map(|p| p.name.name.as_str()))
-            .collect();
+        shadow(&mut self.shadowed, it.params.iter().map(|p| p.name.name.as_str()));
         walk::walk_ts_type_parameter_declaration(self, it);
     }
 
     fn visit_ts_mapped_type(&mut self, it: &TSMappedType<'a>) {
         self.visit_ts_type(&it.constraint);
-        self.shadowed = self.shadowed.iter().copied().chain([it.key.name.as_str()]).collect();
+        shadow(&mut self.shadowed, [it.key.name.as_str()]);
         visit_mapped_body(self, it);
     }
 
     fn visit_ts_infer_type(&mut self, it: &TSInferType<'a>) {
-        self.inferred =
-            self.inferred.iter().copied().chain([it.type_parameter.name.name.as_str()]).collect();
+        crate::claim(&mut self.inferred, it.type_parameter.name.name.as_str());
         walk::walk_ts_infer_type(self, it);
     }
 
@@ -3966,21 +4044,20 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
         self.context = Precedence::Union;
         self.visit_ts_type(&it.check_type);
         // `infer` declarations in the pattern bind only in the true branch.
-        let start = self.inferred.len();
+        let outer = core::mem::take(&mut self.inferred);
         self.visit_ts_type(&it.extends_type);
         self.context = Precedence::Loose;
         let depth = self.shadowed.len();
-        self.shadowed = self.shadowed.iter().copied().chain(self.inferred.drain(start..)).collect();
+        let bindings = core::mem::replace(&mut self.inferred, outer);
+        shadow(&mut self.shadowed, bindings);
         self.visit_ts_type(&it.true_type);
-        self.shadowed.truncate(depth);
+        restore(&mut self.shadowed, depth);
         self.visit_ts_type(&it.false_type);
     }
 }
 
 fn visit_mapped_body<'a>(printer: &mut TypePrinter<'_, 'a, '_>, mapped: &TSMappedType<'a>) {
-    for ty in mapped.name_type.iter().chain(&mapped.type_annotation) {
-        printer.visit_ts_type(ty);
-    }
+    mapped.name_type.iter().chain(&mapped.type_annotation).for_each(|ty| printer.visit_ts_type(ty));
 }
 
 fn substitute_reference<'a>(
@@ -3994,7 +4071,7 @@ fn substitute_reference<'a>(
     let TSTypeName::IdentifierReference(id) = &reference.type_name else { return };
     let name = id.name.as_str();
     let Some(bound) = env_lookup(Some(printer.env), name) else { return };
-    if printer.shadowed.contains(&name) || bound.text.is_empty() {
+    if printer.shadowed.contains_key(name) || bound.text.is_empty() {
         return;
     }
     let before = Span::new(printer.cursor, id.span.start).source_text(printer.source);
@@ -4080,6 +4157,13 @@ mod tests {
         "'a-b-2' extends `${infer S}-${infer N extends number}` ? S | N : never",
         "'a-b' | 2"
     )]
+    #[case::shared_keys(
+        "keyof ({ z: string; only: string; a: number } | { a: string; z: number; only: string } | { z: string; a: string })",
+        "'z' | 'a'"
+    )]
+    #[case::no_shared_keys("keyof ({ a: number } | { b: string })", "never")]
+    #[case::tuple_length("[string, boolean]['length']", "2")]
+    #[case::optional_length("[string, boolean?]['length']", "number")]
     #[case::key_order("keyof { [K in 'z' | 'a' | 'Z' as Lowercase<K>]: K }", "'z' | 'a'")]
     #[case::merged_inputs("{ [K in 'z' | 'a' | 'Z' as Lowercase<K>]: K }['z']", "'z' | 'Z'")]
     #[case::definite_failure_after_unknown(

@@ -2,6 +2,7 @@
 //! one long line, so components put a placeholder in the macro and the body
 //! the backend printed as text is spliced in here, indented to the macro.
 
+use core::fmt::Write as _;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use proc_macro2::{Ident, TokenStream, TokenTree};
@@ -91,7 +92,7 @@ impl Bodies {
     /// string or a body contains one, when a body's placeholder is not exactly
     /// one identifier of `tokens` or a placeholder identifier has no body.
     pub(super) fn verify(&self, tokens: &TokenStream) -> Result<(), Error> {
-        self.check(&scan_tokens(tokens, &self.entries)).map_err(Error::from)
+        verify_bodies(self, tokens).map_err(Error::from)
     }
 
     /// `code`, the printed module or a file of it, with each
@@ -112,27 +113,31 @@ impl Bodies {
             .and_then(|body| body.parse().ok())
             .unwrap_or_default()
     }
+}
 
-    fn check(&self, scan: &Scan) -> Result<(), GenerationError> {
-        let duplicate = self
-            .duplicates
-            .first()
-            .map(|placeholder| GenerationError::DuplicateBody(placeholder.clone()));
-        let in_body = find_body_placeholder(&self.entries);
-        let in_text = [scan.placeholder_in_literal.clone(), in_body]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(GenerationError::PlaceholderInText);
-        let unmatched = self
-            .entries
-            .keys()
-            .find(|placeholder| scan.ident_counts.get(*placeholder).copied().unwrap_or(0) != 1)
-            .or_else(|| scan.ident_counts.keys().find(|ident| !self.entries.contains_key(*ident)))
-            .cloned()
-            .map(GenerationError::UnmatchedPlaceholder);
-        duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
+fn verify_bodies(bodies: &Bodies, tokens: &TokenStream) -> Result<(), GenerationError> {
+    if bodies.entries.is_empty() && bodies.duplicates.is_empty() {
+        return Ok(());
     }
+    let scan = scan_tokens(tokens, &bodies.entries);
+    let duplicate = bodies
+        .duplicates
+        .first()
+        .map(|placeholder| GenerationError::DuplicateBody(placeholder.clone()));
+    let in_body = find_body_placeholder(&bodies.entries);
+    let in_text = [scan.placeholder_in_literal, in_body]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(GenerationError::PlaceholderInText);
+    let unmatched = bodies
+        .entries
+        .keys()
+        .find(|placeholder| scan.ident_counts.get(*placeholder).copied().unwrap_or(0) != 1)
+        .or_else(|| scan.ident_counts.keys().find(|ident| !bodies.entries.contains_key(*ident)))
+        .cloned()
+        .map(GenerationError::UnmatchedPlaceholder);
+    duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
 }
 
 fn insert_entry(mut bodies: Bodies, (key, body): (String, String)) -> Bodies {
@@ -215,12 +220,23 @@ struct Scan {
 }
 
 fn scan_tokens(tokens: &TokenStream, entries: &BTreeMap<String, String>) -> Scan {
-    token_trees(tokens).fold(Scan::default(), |scan, tree| scan_tree(scan, tree, entries))
+    let mut text = String::new();
+    token_trees(tokens)
+        .fold(Scan::default(), |scan, tree| scan_tree(scan, tree, entries, &mut text))
 }
 
-fn scan_tree(mut scan: Scan, tree: TokenTree, entries: &BTreeMap<String, String>) -> Scan {
+fn scan_tree(
+    mut scan: Scan,
+    tree: TokenTree,
+    entries: &BTreeMap<String, String>,
+    text: &mut String,
+) -> Scan {
     match tree {
-        TokenTree::Literal(literal) => record_literal(&mut scan, entries, &literal.to_string()),
+        TokenTree::Literal(literal) => {
+            text.clear();
+            write!(text, "{literal}").unwrap_or_default();
+            record_literal(&mut scan, entries, text);
+        }
         TokenTree::Ident(ident) => record_ident(&mut scan, &ident),
         TokenTree::Group(_) | TokenTree::Punct(_) => {}
     }

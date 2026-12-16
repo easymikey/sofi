@@ -1,5 +1,7 @@
 //! Host-type partitioning and union-arm helpers over Oxc TypeScript AST nodes.
 
+use core::fmt::Write as _;
+
 use oxc_ast::ast::{TSType, TSTypeName, TSTypeReference};
 use oxc_span::GetSpan;
 
@@ -23,7 +25,26 @@ pub(super) fn has_host_member<'a>(ty: &'a TSType<'a>, scope: Option<&TypeLookup<
 
 /// The source texts of `types` joined as a TS union.
 pub(super) fn union_text<'a>(types: &[&'a TSType<'a>], source: &str) -> String {
-    types.iter().map(|member| member.span().source_text(source)).collect::<Vec<_>>().join(" | ")
+    let mut output = String::new();
+    let () = write_separated(&mut output, types, " | ", |out, member| {
+        out.write_str(member.span().source_text(source))
+    })
+    .unwrap_or(());
+    output
+}
+
+pub(super) fn write_separated<T>(
+    out: &mut String,
+    items: &[T],
+    separator: &str,
+    mut write_item: impl FnMut(&mut String, &T) -> core::fmt::Result,
+) -> core::fmt::Result {
+    let Some((first, rest)) = items.split_first() else { return Ok(()) };
+    write_item(out, first)?;
+    rest.iter().try_for_each(|item| {
+        out.write_str(separator)?;
+        write_item(out, item)
+    })
 }
 
 /// Whether `ty` only exists in JS: DOM and built-in objects, promises,
@@ -37,17 +58,15 @@ pub(super) fn host_kind<'a>(
     ty: &'a TSType<'a>,
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<HostKind> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-host TS AST variants cleanly yield None"
-    )]
-    match unparen(ty) {
-        TSType::TSFunctionType(_) | TSType::TSConstructorType(_) => Some(HostKind::Function),
-        TSType::TSArrayType(array) => {
-            is_host(&array.element_type, scope).then_some(HostKind::Opaque)
-        }
-        TSType::TSTypeReference(reference) => host_reference(reference, scope),
-        _ => None,
+    let ty = unparen(ty);
+    if matches!(ty, TSType::TSFunctionType(_) | TSType::TSConstructorType(_)) {
+        Some(HostKind::Function)
+    } else if let TSType::TSArrayType(array) = ty {
+        is_host(&array.element_type, scope).then_some(HostKind::Opaque)
+    } else if let TSType::TSTypeReference(reference) = ty {
+        host_reference(reference, scope)
+    } else {
+        None
     }
 }
 
@@ -491,6 +510,11 @@ mod tests {
         "string",
         "(f: <T>(x: T) => T, m: { [T in keyof string]: T }) => string extends Promise<infer T> ? T : string"
     )]
+    #[case::nested_scopes(
+        "(f: <T>(x: <T>() => T) => T) => T extends [infer T, infer T] ? (T extends infer T ? T : T) : T",
+        "string",
+        "(f: <T>(x: <T>() => T) => T) => string extends [infer T, infer T] ? (T extends infer T ? T : T) : string"
+    )]
     #[case::precedence(
         "(xs: T[], key: keyof T) => [T['x'], T & U, (T)[], T?, ...T[]]",
         "A | B",
@@ -528,6 +552,17 @@ mod tests {
         fields: vec![Field { name: "ok".into(), shape: JsonShape::Boolean, presence: Presence::Required }],
         dropped: vec![],
     }))]
+    #[case::nullable_callbacks(
+        "{ z: (() => void) | null; b: number; a: undefined | (() => string); c: string | null }",
+        ValueKind::Json(JsonShape::Object {
+            name: None,
+            fields: vec![
+                Field { name: "b".into(), shape: JsonShape::Number, presence: Presence::Required },
+                Field { name: "c".into(), shape: JsonShape::String, presence: Presence::Optional },
+            ],
+            dropped: vec!["z".into(), "a".into()],
+        })
+    )]
     #[case::map(
         "Record<`data-${string}`, string>",
         ValueKind::Json(JsonShape::Map(Box::new(JsonShape::String)))

@@ -6,7 +6,7 @@ pub(crate) mod cem;
 pub(crate) mod declarations;
 
 /// `deprecated` on a manifest entry: a flag or a note.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 #[non_exhaustive]
 pub(crate) enum Deprecated {

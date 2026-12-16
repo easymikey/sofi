@@ -180,7 +180,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [("kit", KIT), ("lit", LIT)]
             .into_iter()
-            .map(|(name, text)| Ok((key(name)?, Ok(text.to_owned()))))
+            .map(|(name, text)| Ok((key(name)?, Ok(text.into()))))
             .collect::<Result<_, crate::range::ParseError>>()?;
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),

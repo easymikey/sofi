@@ -84,8 +84,6 @@ pub(super) struct Globals {
     pub(super) renders: TokenStream,
     /// The `__sofi_globals!` invocation that adds the setters.
     pub(super) setters: TokenStream,
-    /// The helpers `renders` call.
-    pub(super) helpers: Vec<Helper>,
     /// The field of the global `slot` attribute, when the element has no own one.
     pub(super) slot: Option<Ident>,
 }
@@ -119,6 +117,7 @@ fn global_field_doc(setters: Setters, kind: Global, name: &str) -> Option<TokenS
 /// attributes `element` does not already have as its own; `owner` is its struct.
 pub(super) fn globals(
     GlobalsInput { element, owner, taken, setters, own_class }: GlobalsInput<'_>,
+    helpers: &mut std::collections::BTreeSet<Helper>,
 ) -> Globals {
     let vis = setters.field_visibility();
     let picked: Vec<(Ident, Global, &str)> = GLOBALS
@@ -130,15 +129,12 @@ pub(super) fn globals(
         .iter()
         .map(|(field, kind, name)| {
             let doc = global_field_doc(setters, *kind, name);
-            let (allow, ty) = match kind {
-                Global::Text | Global::Int => (None, quote! { Option<String> }),
-                Global::Flag => (None, quote! { bool }),
-                Global::Pairs(_) => (
-                    Some(quote! { #[allow(clippy::box_collection)] }),
-                    quote! { Option<Box<Vec<(String, String)>>> },
-                ),
+            let ty = match kind {
+                Global::Text | Global::Int => quote! { Option<String> },
+                Global::Flag => quote! { bool },
+                Global::Pairs(_) => quote! { Option<Box<[(String, String)]>> },
             };
-            quote! { #doc #allow #vis #field: #ty, }
+            quote! { #doc #vis #field: #ty, }
         })
         .collect();
     let texts: Vec<TokenStream> = picked
@@ -172,11 +168,10 @@ pub(super) fn globals(
     let text = setter_names(&picked, |kind| matches!(kind, Global::Text));
     let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
     let pair = setter_names(&picked, |kind| matches!(kind, Global::Pairs(_)));
-    let helpers = if texts.is_some() || !pairs.is_empty() {
-        vec![Helper::WriteGlobals, Helper::WriteEscaped]
-    } else {
-        Vec::new()
-    };
+    if texts.is_some() || !pairs.is_empty() {
+        crate::claim(helpers, Helper::WriteGlobals);
+        crate::claim(helpers, Helper::WriteEscaped);
+    }
     // An attribute on a macro call is unused, so the call hands it to the impl.
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
     let slot =
@@ -187,7 +182,6 @@ pub(super) fn globals(
         .map(|(field, _, _)| field.clone())
         .or(own_class);
     Globals {
-        helpers,
         slot,
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },

@@ -322,20 +322,19 @@ fn element_client(
         children_parts(children, content, &vis);
     let (taken, (slot_fields, slot_renders, slot_setters)) =
         slots_code(element, reserved_names.clone(), content, slotted);
-    let Globals {
-        fields: global_fields,
-        renders: global_renders,
-        setters: global_setters,
-        helpers: global_helpers,
-        slot: global_slot,
-    } = globals(super::global_attributes::GlobalsInput {
+    let input = super::global_attributes::GlobalsInput {
         element,
         owner: name,
         taken,
         setters: setters_mode,
         own_class: own_class_field(element, &field_idents),
-    });
-    json.helpers = std::mem::take(&mut json.helpers).into_iter().chain(global_helpers).collect();
+    };
+    let Globals {
+        fields: global_fields,
+        renders: global_renders,
+        setters: global_setters,
+        slot: global_slot,
+    } = globals(input, &mut json.helpers);
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
         quote! { ; }
@@ -933,9 +932,9 @@ pub(super) fn struct_names(
     if elements.iter().flat_map(|el| &el.slots).any(|slot| matches!(slot, Slot::Named { .. })) {
         taken.fresh("Sized");
     }
-    for reserved in backend.reserved_component_types(elements) {
+    backend.reserved_component_types(elements).into_iter().for_each(|reserved| {
         taken.fresh(reserved);
-    }
+    });
     elements
         .iter()
         .flat_map(|element| backend.reserved_type_names(&pascal(element.manifest_tag.as_str())))
@@ -997,10 +996,10 @@ fn allocate(
         };
         return (full, Some(diagnostic));
     }
-    let ident = scope.taken.fresh(&short);
-    for helper in helpers {
+    let ident = format_ident!("{short}");
+    std::iter::once(short).chain(helpers).for_each(|helper| {
         scope.taken.0.reserve(helper);
-    }
+    });
     (ident, None)
 }
 

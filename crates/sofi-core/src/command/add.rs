@@ -879,7 +879,7 @@ mod tests {
                 Ok(File::Missing { path: "sofi.toml".into() }),
             )]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, registry), Ok(LIT.to_owned()))].into_iter().collect(),
+            packument: [((name, registry), Ok(LIT.into()))].into_iter().collect(),
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()
         })

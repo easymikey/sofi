@@ -33,7 +33,7 @@ use sofi_core::{
     advisory::AdvisoryRecord,
     error::Error,
     event::{Event, Verbosity},
-    exchange::Registry,
+    exchange::{PackumentMap, PackumentResponse, Registry},
     execute,
     fetch::{self, RegistryError, TarballChangePolicy},
     file::{self, Cause, Dir},
@@ -350,9 +350,8 @@ fn finish_command(
 }
 
 /// `map` with `key` and `value` added.
-#[expect(clippy::disallowed_methods, reason = "reuse the response map across requests")]
 fn with<K: Ord, V>(mut map: BTreeMap<K, V>, key: K, value: V) -> BTreeMap<K, V> {
-    drop(map.insert(key, value));
+    map.entry(key).insert_entry(value);
     map
 }
 
@@ -370,7 +369,7 @@ enum NetRequest {
 }
 
 enum NetResponse {
-    Packument((PackageName, Registry), Result<String, RegistryError>),
+    Packument((PackageName, Registry), Result<PackumentResponse, RegistryError>),
     Advisories((PackageId, Registry), Result<Vec<AdvisoryRecord>, RegistryError>),
     Fetch((fetch::Package, TarballChangePolicy), Result<fetch::FetchOutcome, fetch::Error>),
 }
@@ -379,7 +378,7 @@ struct NetBatch<'a> {
     requests: &'a [NetRequest],
     next: AtomicUsize,
     env: ShellEnv<'a>,
-    packuments: &'a shell::PackumentCache,
+    packuments: &'a PackumentMap,
 }
 
 fn run_net_worker(batch: &NetBatch<'_>) -> Vec<(usize, NetResponse)> {
@@ -443,15 +442,11 @@ fn partition_requests(requests: Requests) -> (Vec<NetRequest>, Vec<Request>) {
     })
 }
 
-fn run_net_one(
-    request: &NetRequest,
-    env: ShellEnv<'_>,
-    packuments: &shell::PackumentCache,
-) -> NetResponse {
+fn run_net_one(request: &NetRequest, env: ShellEnv<'_>, packuments: &PackumentMap) -> NetResponse {
     match request {
         NetRequest::Packument { name, registry } => {
-            let text = shell::packument_text(env.http, name, registry);
-            NetResponse::Packument((name.clone(), registry.clone()), text)
+            let response = shell::fetch_packument(env.http, name, registry);
+            NetResponse::Packument((name.clone(), registry.clone()), response)
         }
         NetRequest::Advisories { id, registry } => {
             let advisories = shell::advisories(env.http, id, registry);
@@ -466,8 +461,8 @@ fn run_net_one(
 
 fn record_net(responses: Responses, reply: NetResponse) -> Responses {
     match reply {
-        NetResponse::Packument(key, text) => {
-            Responses { packument: with(responses.packument, key, text), ..responses }
+        NetResponse::Packument(key, response) => {
+            Responses { packument: with(responses.packument, key, response), ..responses }
         }
         NetResponse::Advisories(key, advisories) => {
             Responses { advisories: with(responses.advisories, key, advisories), ..responses }
@@ -637,11 +632,35 @@ struct GeneratedRemove {
     guard_root: PathBuf,
 }
 
-#[derive(Default)]
-struct PartitionedEffects<'r> {
-    project_edits: Vec<ProjectEdit<'r>>,
-    writes: Vec<GeneratedWrite>,
-    removes: Vec<GeneratedRemove>,
+struct PartitionedEffects<'r>(Vec<ClassifiedOp<'r>>);
+
+impl<'r> PartitionedEffects<'r> {
+    fn project_edits(&self) -> Vec<&ProjectEdit<'r>> {
+        let mut edits: Vec<_> = self
+            .0
+            .iter()
+            .filter_map(|op| match op {
+                ClassifiedOp::Project(edit) => Some(edit),
+                ClassifiedOp::Write(_) | ClassifiedOp::Remove(_) => None,
+            })
+            .collect();
+        edits.sort_by_key(|edit| edit.order);
+        edits
+    }
+
+    fn writes(&self) -> impl Iterator<Item = &GeneratedWrite> {
+        self.0.iter().filter_map(|op| match op {
+            ClassifiedOp::Write(write) => Some(write),
+            ClassifiedOp::Project(_) | ClassifiedOp::Remove(_) => None,
+        })
+    }
+
+    fn into_removes(self) -> impl Iterator<Item = GeneratedRemove> {
+        self.0.into_iter().filter_map(|op| match op {
+            ClassifiedOp::Remove(remove) => Some(remove),
+            ClassifiedOp::Project(_) | ClassifiedOp::Write(_) => None,
+        })
+    }
 }
 
 enum ClassifiedOp<'r> {
@@ -666,29 +685,31 @@ fn commit_effects(
 ) -> Result<(), file::Error> {
     let grouped = partition_effects(effects, responses)?;
     let staged: Vec<StagedWrite> =
-        grouped.writes.into_iter().map(stage_generated).collect::<Result<_, _>>()?;
-    grouped.project_edits.into_iter().try_for_each(|edit| commit_project_edit(edit, verbosity))?;
+        grouped.writes().map(stage_generated).collect::<Result<_, _>>()?;
+    grouped
+        .project_edits()
+        .into_iter()
+        .try_for_each(|edit| commit_project_edit(edit, verbosity))?;
     let (module_roots, ordinary): (Vec<_>, Vec<_>) =
         staged.into_iter().partition(|item| item.role == FileRole::ModuleRoot);
     ordinary
         .into_iter()
         .chain(module_roots)
         .try_for_each(|item| persist_staged(item, verbosity))?;
-    grouped.removes.into_iter().try_for_each(execute_remove)
+    grouped.into_removes().try_for_each(execute_remove)
 }
 
 fn partition_effects(
     effects: FileChanges,
     responses: &Responses,
 ) -> Result<PartitionedEffects<'_>, file::Error> {
-    let mut grouped = effects
+    effects
         .into_ops()
         .into_iter()
         .map(|entry| classify_op(entry, responses))
         .filter_map(Result::transpose)
-        .try_fold(PartitionedEffects::default(), |acc, item| Ok(push_classified(acc, item?)))?;
-    grouped.project_edits.sort_by_key(|edit| edit.order);
-    Ok(grouped)
+        .collect::<Result<_, _>>()
+        .map(PartitionedEffects)
 }
 
 fn classify_op(
@@ -723,22 +744,6 @@ fn classify_op(
             Ok(Some(ClassifiedOp::Remove(GeneratedRemove { path, guard_root })))
         }
     }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "partition FileChanges ops into typed stage vectors in one pass"
-)]
-fn push_classified<'r>(
-    mut acc: PartitionedEffects<'r>,
-    item: ClassifiedOp<'r>,
-) -> PartitionedEffects<'r> {
-    match item {
-        ClassifiedOp::Project(edit) => acc.project_edits.push(edit),
-        ClassifiedOp::Write(write) => acc.writes.push(write),
-        ClassifiedOp::Remove(remove) => acc.removes.push(remove),
-    }
-    acc
 }
 
 fn prepare_project_edit(
@@ -776,7 +781,7 @@ fn check_copy_source(from: &Path) -> Result<bool, file::Error> {
     Ok(false)
 }
 
-fn stage_generated(write: GeneratedWrite) -> Result<StagedWrite, file::Error> {
+fn stage_generated(write: &GeneratedWrite) -> Result<StagedWrite, file::Error> {
     let failed = |error: std::io::Error| write_error(write.path.clone(), Cause::from(&error));
     let parent = write
         .path
@@ -790,15 +795,15 @@ fn stage_generated(write: GeneratedWrite) -> Result<StagedWrite, file::Error> {
         .then(|| std::fs::metadata(&write.path).ok())
         .flatten()
         .map(|meta| meta.permissions());
-    let temp = match write.source {
+    let temp = match &write.source {
         GeneratedSource::Bytes(bytes) => {
-            stage_bytes(parent, &bytes, write.mode, existing_permissions).map_err(failed)?
+            stage_bytes(parent, bytes, write.mode, existing_permissions).map_err(failed)?
         }
         GeneratedSource::Copy(from) => {
-            stage_copy(parent, &from, write.mode, existing_permissions).map_err(failed)?
+            stage_copy(parent, from, write.mode, existing_permissions).map_err(failed)?
         }
     };
-    Ok(StagedWrite { temp, path: write.path, role: write.role })
+    Ok(StagedWrite { temp, path: write.path.clone(), role: write.role })
 }
 
 fn stage_bytes(
@@ -890,9 +895,9 @@ fn apply_staged_permissions(
     Ok(())
 }
 
-fn commit_project_edit(edit: ProjectEdit<'_>, verbosity: Verbosity) -> Result<(), file::Error> {
+fn commit_project_edit(edit: &ProjectEdit<'_>, verbosity: Verbosity) -> Result<(), file::Error> {
     if shell::replace_project_file(edit.original, &edit.bytes)? {
-        report_write(edit.path, verbosity);
+        report_write(edit.path.clone(), verbosity);
     }
     Ok(())
 }
@@ -1060,13 +1065,11 @@ mod tests {
                 Some(dir.path().to_owned()),
             );
         let grouped = partition_effects(effects, &responses).unwrap();
-        let cas_paths: Vec<_> = grouped.project_edits.iter().map(|e| e.path.clone()).collect();
+        let cas_paths: Vec<_> =
+            grouped.project_edits().into_iter().map(|e| e.path.clone()).collect();
         assert_eq!(cas_paths, [config, npmrc]);
-        let roles: Vec<_> = grouped
-            .writes
-            .iter()
-            .map(|w| (w.path.file_name().unwrap().to_owned(), w.role))
-            .collect();
+        let roles: Vec<_> =
+            grouped.writes().map(|w| (w.path.file_name().unwrap().to_owned(), w.role)).collect();
         assert_eq!(
             roles,
             [

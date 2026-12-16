@@ -211,8 +211,8 @@ impl Generate {
             && self.loader.is_none()
             && self.layout.is_none()
             && self.backend.is_none()
-            && !self.meta
-            && !self.serde
+            && !self.bindings.meta
+            && !self.bindings.serde
             && self.tokens.is_empty()
     }
 
@@ -806,8 +806,7 @@ mod tests {
             vscode_data: None,
             css_data: None,
             cache: None,
-            meta: false,
-            serde: false,
+            bindings: crate::cli::BindingOptions::default(),
             tokens: Vec::new(),
             used: false,
         }

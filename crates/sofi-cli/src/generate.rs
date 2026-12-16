@@ -230,8 +230,8 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
         ("--layout", args.layout.is_some()),
         ("--backend", args.backend.is_some()),
         ("--loader", args.loader.is_some()),
-        ("--meta", args.meta),
-        ("--serde", args.serde),
+        ("--meta", args.bindings.meta),
+        ("--serde", args.bindings.serde),
         ("--tokens", !args.tokens.is_empty()),
     ]
     .into_iter()
@@ -259,8 +259,8 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
                 except: args.except.clone(),
                 rename: args.rename.clone(),
                 strip_prefix: args.strip_prefix.clone(),
-                meta: args.meta,
-                serde: args.serde,
+                meta: args.bindings.meta,
+                serde: args.bindings.serde,
                 tokens: args.tokens.clone(),
                 used: args.used,
                 import_base: None,

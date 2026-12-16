@@ -1538,7 +1538,9 @@ mod tests {
             npmrc: [("ui".into(), Ok(crate::secret::Text::new(String::new())))]
                 .into_iter()
                 .collect(),
-            packument: [((kit_name, registry), Ok(packument))].into_iter().collect(),
+            packument: [((kit_name, registry), Ok(packument.as_str().into()))]
+                .into_iter()
+                .collect(),
             cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
             list: [
                 (Dir::Folder("ui".into()), Ok(("ui".into(), vec!["index.js".into()]))),
