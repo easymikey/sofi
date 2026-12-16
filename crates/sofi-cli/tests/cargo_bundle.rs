@@ -65,6 +65,25 @@ mod tests {
         assert_eq!(fs::read(find_bundle_file(&assets).unwrap()).unwrap(), b"");
     }
 
+    #[rstest::rstest]
+    #[case::directory(|path: &Path| fs::create_dir(path).unwrap())]
+    #[cfg(unix)]
+    #[case::dangling_link(|path: &Path| std::os::unix::fs::symlink("absent", path).unwrap())]
+    fn an_unreadable_fingerprint_is_not_a_missing_output(#[case] block: fn(&Path)) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let out = root.join("out");
+        fs::create_dir(&out).unwrap();
+        let fingerprint = out.join("sofi-fingerprint.txt");
+        block(&fingerprint);
+        let kind = fs::symlink_metadata(&fingerprint).unwrap().file_type();
+        let error = sync(root, &out, None).unwrap_err();
+        assert!(error.to_string().contains("sofi-fingerprint.txt"), "{error}");
+        assert_eq!(fs::symlink_metadata(&fingerprint).unwrap().file_type(), kind);
+        assert!(!out.join("bindings.rs").exists());
+    }
+
     #[test]
     fn default_build_scan_skips_template_assets() {
         let tmp = tempfile::tempdir().unwrap();

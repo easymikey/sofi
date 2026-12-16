@@ -381,7 +381,16 @@ fn partition_module_siblings(
     (removes, kept)
 }
 
-fn scope_for(scopes: &[ManagedOutput], path: &Path) -> ManagedOutput {
+/// Returns the first scope owning `path`, treating an unlisted path as a single file.
+///
+/// # Examples
+/// ```
+/// use sofi_types::reconcile::{ManagedOutput, scope_for};
+/// let path = std::path::Path::new("out.rs");
+/// assert_eq!(scope_for(&[], path), ManagedOutput::SingleFile(path.into()));
+/// ```
+#[must_use]
+pub fn scope_for(scopes: &[ManagedOutput], path: &Path) -> ManagedOutput {
     scopes
         .iter()
         .find(|scope| scope_owns(scope, path))

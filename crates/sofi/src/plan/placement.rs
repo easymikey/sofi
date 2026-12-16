@@ -4,7 +4,7 @@
 //! `files::write` (writes), `files::read` and `packages` (reads) and
 //! `build_script` (`run`).
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fmt,
     iter::once,
     path::{Component, Path, PathBuf},
@@ -17,10 +17,7 @@ use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
     element::TagName,
     paths::{normal, overlap},
-    reconcile::{
-        DiskEntry, FeatureConflict, FeatureTable, ManagedOutput, ReconcileConflict, ReconcileInput,
-        ReconcilePlan,
-    },
+    reconcile::{FeatureConflict, FeatureTable, ManagedOutput, scope_for},
 };
 
 #[cfg(feature = "pretty")]
@@ -454,7 +451,7 @@ impl PlacementResults {
         let (output, scopes, feature_check) = build_output(&placements);
         let target = root
             .map_err(Errors::from)
-            .and_then(|dir| WritePlan::plan(dir.as_ref(), placements, output, scopes));
+            .and_then(|dir| WritePlan::plan(dir.as_ref(), placements, output, &scopes));
         both(both(validation, feature_check), target).map(|(((), ()), write_plan)| write_plan)
     }
 
@@ -518,7 +515,7 @@ pub(crate) struct WritePlan {
     pub(crate) placements: Vec<GeneratedPlacement>,
     /// What every placement wants, merged.
     pub(crate) output: CodegenOutput,
-    write: BTreeMap<PathBuf, String>,
+    write: BTreeSet<PathBuf>,
     remove: BTreeSet<PathBuf>,
 }
 
@@ -528,18 +525,32 @@ impl WritePlan {
         root: &Path,
         placements: Vec<GeneratedPlacement>,
         output: CodegenOutput,
-        scopes: Vec<ManagedOutput>,
+        scopes: &[ManagedOutput],
     ) -> Result<Self, Errors> {
         let dirs = placements.iter().filter_map(GeneratedPlacement::dir);
-        let disk = write::target_disk_entries(root, dirs, output.files.keys().cloned())?;
-        let input = ReconcileInput {
-            scopes,
-            files: output.files.clone(),
-            features: FeatureTable::from_map(output.features.clone()),
-        };
-        let plan = reconcile_plan(root, &input, &disk)?;
-        let write = plan.writes.into_iter().map(|(path, diff)| (path, diff.new)).collect();
-        let remove = plan.removes.into_keys().collect();
+        let disk = write::target_disk_entries(root, dirs, &output.files)?;
+        let conflicts = output
+            .files
+            .keys()
+            .filter(|path| disk.get(*path) == Some(&write::Target::Foreign))
+            .map(|path| Error::Placement {
+                path: scope_path(scope_for(scopes, path)),
+                problem: PlacementProblem::NotGenerated(root.join(path)),
+            });
+        check(conflicts.collect())?;
+        let write = output
+            .files
+            .keys()
+            .filter(|path| disk.get(*path) != Some(&write::Target::Unchanged))
+            .cloned()
+            .collect();
+        // Discovery includes only planned paths and immediate Rust siblings.
+        let remove = disk
+            .into_iter()
+            .filter(|(_, status)| *status == write::Target::Changed(()))
+            .map(|(path, _)| path)
+            .filter(|path| !output.files.contains_key(path))
+            .collect();
         Ok(Self { root: root.to_path_buf(), placements, output, write, remove })
     }
 
@@ -550,33 +561,8 @@ impl WritePlan {
 
     /// Writes the files that differ and removes the stale ones.
     pub(crate) fn apply(&self) -> Result<(), Error> {
-        write::apply(&self.root, &self.write, &self.remove)
-    }
-}
-
-fn reconcile_plan(
-    root: &Path,
-    input: &ReconcileInput,
-    disk: &BTreeMap<PathBuf, DiskEntry>,
-) -> Result<ReconcilePlan, Errors> {
-    match sofi_types::reconcile::reconcile(input, disk) {
-        Ok(plan) => Ok(plan),
-        Err(conflicts) => {
-            check(conflicts.into_iter().map(|conflict| reconcile_error(root, conflict)).collect())?;
-            Ok(ReconcilePlan::default())
-        }
-    }
-}
-
-fn reconcile_error(root: &Path, conflict: ReconcileConflict) -> Error {
-    match conflict {
-        ReconcileConflict::ForeignFile { scope, path } => Error::Placement {
-            path: scope_path(scope),
-            problem: PlacementProblem::NotGenerated(root.join(path)),
-        },
-        ReconcileConflict::Feature(conflict) => {
-            feature_conflict_error(Path::new("Cargo.toml"), conflict)
-        }
+        let files = self.output.files.iter().filter(|(path, _)| self.write.contains(*path));
+        write::apply(&self.root, files, &self.remove)
     }
 }
 
@@ -908,11 +894,73 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     // Exercise placement and validation without starting a rustfmt process.
     fn generated(plan: &Codegen) -> Result<CodegenOutput, Errors> {
         plan.output_for(codegen::HeaderFormat::Included).map(|(output, _)| output)
+    }
+
+    #[cfg(feature = "pretty")]
+    #[rstest::rstest]
+    #[case::unchanged(None)]
+    #[case::changed(Some("// Generated by sofi\n// stale"))]
+    fn a_differently_cased_sibling_cannot_remove_a_planned_module(#[case] old: Option<&str>) {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = Codegen::modules("ui", Elements::<crate::Html>::from_manifest_json(BUTTON));
+        let generated = plan.write_to(dir.path()).unwrap();
+        let path = dir.path().join("ui/mod.rs");
+        let alias = dir.path().join("ui/MOD.rs");
+        let expected = &generated.files[Path::new("ui/mod.rs")];
+        sofi_io::remove_file(&path).unwrap();
+        sofi_io::fixtures::write(alias, old.unwrap_or(expected)).unwrap();
+        plan.write_to(dir.path()).unwrap();
+        assert_eq!(sofi_io::fixtures::read_to_string(path).unwrap(), *expected);
+        assert_eq!(
+            sofi_io::read_dir(dir.path().join("ui")).unwrap().count(),
+            generated.files.len()
+        );
+    }
+
+    #[test]
+    fn repeated_writes_at_and_above_the_input_limit_leave_identical_outputs_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = PathBuf::from("large.rs");
+        let header = sofi_types::reconcile::GENERATED_HEADER;
+        let limit = 64 * 1024 * 1024;
+        let text = [header, &" ".repeat(limit - header.len())].concat();
+        let at_limit = CodegenOutput {
+            files: BTreeMap::from([(path.clone(), text)]),
+            ..CodegenOutput::default()
+        };
+        let scopes = [ManagedOutput::SingleFile(path.clone())];
+        let plan = |output| WritePlan::plan(dir.path(), vec![], output, &scopes).unwrap();
+        let initial = plan(at_limit);
+        initial.apply().unwrap();
+        let same = plan(initial.output);
+        assert!(same.write.is_empty());
+        let larger = CodegenOutput {
+            files: BTreeMap::from([(path.clone(), format!("{}x", same.output.files[&path]))]),
+            ..CodegenOutput::default()
+        };
+        let changed = plan(larger);
+        changed.apply().unwrap();
+        assert_eq!(
+            sofi_io::read_text_bytes(&dir.path().join(&path)).unwrap_err().kind(),
+            std::io::ErrorKind::FileTooLarge
+        );
+        let file = dir.path().join(&path);
+        sofi_io::fixtures::set_modified(&file, std::time::Duration::from_secs(60)).unwrap();
+        let before = sofi_io::metadata(&file).unwrap().modified().unwrap();
+        let repeated = plan(changed.output);
+        repeated.apply().unwrap();
+        assert_eq!(sofi_io::metadata(&file).unwrap().modified().unwrap(), before);
+
+        let smaller = Codegen::file(&path, Elements::<crate::Html>::from_manifest_json(BUTTON));
+        let output = smaller.write_to(dir.path()).unwrap();
+        assert!(sofi_io::unchanged(&file, output.files[&path].as_bytes()).unwrap());
     }
 
     #[test]

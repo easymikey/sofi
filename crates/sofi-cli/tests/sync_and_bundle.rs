@@ -116,6 +116,37 @@ mod tests {
     }
 
     #[test]
+    fn vendor_used_keeps_both_import_routes_into_a_nested_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        let nested = kit.join("dist/nested");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        copy_dir_all(&fixture("sync-helper"), &nested).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[dependencies]\n'@acme/kit' = { path = 'kit', output = 'src/ui.rs' }\n'@acme/helper' = { path = 'kit/dist/nested' }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("index.html"), "<x-button>").unwrap();
+        std::fs::write(
+            kit.join("dist/button.js"),
+            "import './nested/dist/h.js'; import '@acme/helper/dist/h.js';",
+        )
+        .unwrap();
+        std::fs::write(nested.join("dist/h.js"), "import './leaf.js';").unwrap();
+        std::fs::write(nested.join("dist/leaf.js"), "export {};").unwrap();
+        let run = sofi_in(dir, &["vendor", "vendor", "--used", "--cache", "cache"]).unwrap();
+        assert!(run.status.success(), "{}", stderr(&run));
+        let via_kit = dir.join("vendor/@acme/kit@1.0.0/dist/nested/dist");
+        let via_helper = dir.join("vendor/@acme/helper@1.0.0/dist");
+        assert!(via_kit.join("h.js").is_file());
+        assert!(via_kit.join("leaf.js").is_file());
+        assert!(via_helper.join("h.js").is_file());
+        assert!(via_helper.join("leaf.js").is_file());
+    }
+
+    #[test]
     fn init_vendor_writes_vendor_config_and_vendor_reads_default_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -244,6 +275,35 @@ mod tests {
         let zero_ui = std::fs::read_to_string(dir.join("src/ui.rs")).unwrap();
         assert!(!zero_ui.contains("pub struct XButton"), "{zero_ui}");
         assert!(zero_ui.contains("pub enum Tag"), "{zero_ui}");
+    }
+
+    #[rstest::rstest]
+    #[case::directory(|path: &Path, _: &Path| std::fs::create_dir(path).unwrap())]
+    #[cfg(unix)]
+    #[case::symlink(|path: &Path, original: &Path| std::os::unix::fs::symlink(original, path).unwrap())]
+    fn bundle_check_distinguishes_an_unreadable_destination_from_drift(
+        #[case] block: fn(&Path, &Path),
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-helper"), &dir.join("helper")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir = 'vendor'\n[dependencies]\n'@acme/helper' = { path = 'helper' }\n",
+        )
+        .unwrap();
+        let run = sofi_in(dir, &["sync", "--bundle", "--cache", "cache"]).unwrap();
+        assert!(run.status.success(), "{}", stderr(&run));
+        let bundle = find_bundle_file(&dir.join("vendor")).unwrap();
+        let original = dir.join("original");
+        let _bytes = std::fs::copy(&bundle, &original).unwrap();
+        std::fs::remove_file(&bundle).unwrap();
+        block(&bundle, &original);
+        let kind = std::fs::symlink_metadata(&bundle).unwrap().file_type();
+        let check = sofi_in(dir, &["sync", "--bundle", "--check", "--cache", "cache"]).unwrap();
+        assert_eq!(check.status.code(), Some(2), "{}", stderr(&check));
+        assert!(stderr(&check).contains(bundle.file_name().unwrap().to_str().unwrap()));
+        assert_eq!(std::fs::symlink_metadata(&bundle).unwrap().file_type(), kind);
     }
 
     #[rstest::rstest]

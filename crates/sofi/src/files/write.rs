@@ -7,10 +7,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use sofi_types::reconcile::DiskEntry;
+use sofi_types::reconcile::GENERATED_HEADER;
 
 use crate::Error;
-use sofi_io::StagedFile;
+use sofi_io::{OutputStatus, StagedFile};
 
 /// Returns a handle to standard output for build script directives.
 pub(crate) fn stdout() -> std::io::Stdout {
@@ -18,8 +18,10 @@ pub(crate) fn stdout() -> std::io::Stdout {
 }
 
 pub use sofi_io::absent_watch_path;
-/// Reads existing planned files and Rust sources in module directories as [`DiskEntry`] values,
-/// keyed by path under `root`.
+
+pub(crate) type Target = OutputStatus<()>;
+
+/// Compares managed outputs without retaining their previous text or open handles.
 ///
 /// # Errors
 ///
@@ -28,23 +30,25 @@ pub use sofi_io::absent_watch_path;
 pub(crate) fn target_disk_entries(
     root: &Path,
     dirs: impl IntoIterator<Item = PathBuf>,
-    planned: impl IntoIterator<Item = PathBuf>,
-) -> Result<BTreeMap<PathBuf, DiskEntry>, Error> {
+    planned: &BTreeMap<PathBuf, String>,
+) -> Result<BTreeMap<PathBuf, Target>, Error> {
     let listed = dirs
         .into_iter()
-        .map(|dir| list_rs(root, &dir))
+        .map(|dir| list_rs(root, &dir, planned))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .flatten();
-    let paths: BTreeSet<PathBuf> = listed.chain(planned).collect();
+    let paths: BTreeSet<PathBuf> = listed.chain(planned.keys().cloned()).collect();
     paths
         .into_iter()
         .map(|path| {
             let full = root.join(&path);
             check_read(root, &full)?;
-            Ok(read_disk_entry(&full)?.map(|entry| (path, entry)))
+            let expected = planned.get(&path).map(String::as_str);
+            let status = sofi_io::compare_output(&full, GENERATED_HEADER, expected, |_| Ok(()))
+                .map_err(|source| Error::Read { path: full, source })?;
+            Ok((path, status))
         })
-        .filter_map(Result::transpose)
         .collect()
 }
 
@@ -55,33 +59,28 @@ fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
     }
 }
 
-fn list_rs(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
+fn list_rs(
+    root: &Path,
+    dir: &Path,
+    planned: &BTreeMap<PathBuf, String>,
+) -> Result<Vec<PathBuf>, Error> {
     let full = root.join(dir);
     check_read(root, &full)?;
-    match sofi_io::read_dir(&full) {
-        Ok(entries) => entries
-            .map(|entry| Ok(dir.join(entry?.file_name())))
-            .collect::<Result<Vec<_>, std::io::Error>>(),
-        Err(source) if source.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-        Err(source) => Err(source),
-    }
-    .map(|paths| {
-        paths.into_iter().filter(|path| path.extension().is_some_and(|ext| ext == "rs")).collect()
-    })
-    .map_err(|source| Error::Read { path: full, source })
+    sofi_io::module_siblings(root, dir, planned)
+        .map_err(|source| Error::Read { path: full, source })
 }
 
 /// Writes the files `write` holds and removes `remove`, both under `root`,
 /// creating directories: every file is written beside its place first, then
 /// each moves into it, the `mod.rs` files last, so a failure while writing
 /// leaves every file as it was.
-pub(crate) fn apply(
+pub(crate) fn apply<'a>(
     root: &Path,
-    write: &BTreeMap<PathBuf, String>,
+    write: impl IntoIterator<Item = (&'a PathBuf, &'a String)>,
     remove: &BTreeSet<PathBuf>,
 ) -> Result<(), Error> {
     let (module_roots, other_files): (Vec<_>, Vec<_>) = write
-        .iter()
+        .into_iter()
         .map(|(path, text)| stage_file_under(root, &root.join(path), text.as_bytes()))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
@@ -159,17 +158,6 @@ fn place(staged: &StagedFile) -> Result<(), Error> {
     staged.commit().map_err(|source| Error::Write { path: staged.target().to_owned(), source })
 }
 
-/// The entry at `path`, or `None` when it does not exist.
-fn read_disk_entry(path: &Path) -> Result<Option<DiskEntry>, Error> {
-    match super::read::text_bytes(path) {
-        Ok(bytes) => {
-            Ok(Some(String::from_utf8(bytes).map(DiskEntry::Utf8).unwrap_or(DiskEntry::NonUtf8)))
-        }
-        Err(source) if source.kind() == ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,7 +200,7 @@ mod tests {
         let root = dir.path();
         sofi_io::fixtures::create_dir(root.join("sources")).unwrap();
         sofi_io::fixtures::symlink(root.join("sources"), root.join("modules")).unwrap();
-        let list = target_disk_entries(root, ["modules".into()], []);
+        let list = target_disk_entries(root, ["modules".into()], &BTreeMap::new());
         let remove = apply(root, &BTreeMap::new(), &BTreeSet::from(["modules/old.rs".into()]));
         assert!(matches!(list, Err(Error::Symlink { .. })));
         assert!(matches!(remove, Err(Error::Symlink { .. })));
@@ -224,8 +212,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         sofi_io::fixtures::symlink(root.join("absent"), root.join("old.rs")).unwrap();
-        let listed = target_disk_entries(root, [PathBuf::new()], []);
-        let planned = target_disk_entries(root, [], ["old.rs".into()]);
+        let listed = target_disk_entries(root, [PathBuf::new()], &BTreeMap::new());
+        let planned =
+            target_disk_entries(root, [], &BTreeMap::from([("old.rs".into(), String::new())]));
         assert!(matches!(listed, Err(Error::Symlink { .. })));
         assert!(matches!(planned, Err(Error::Symlink { .. })));
     }
@@ -281,15 +270,21 @@ mod tests {
         sofi_io::fixtures::write(root.join("planned.rs"), [0xff]).unwrap();
         sofi_io::fixtures::write(root.join("ok.rs"), "text").unwrap();
 
-        let entries =
-            target_disk_entries(root, ["ui".into()], ["planned.rs".into(), "ok.rs".into()])
-                .unwrap();
+        let entries = target_disk_entries(
+            root,
+            ["ui".into()],
+            &BTreeMap::from([
+                ("planned.rs".into(), String::new()),
+                ("ok.rs".into(), "text".into()),
+            ]),
+        )
+        .unwrap();
         assert_eq!(
             entries,
             BTreeMap::from([
-                (PathBuf::from("ok.rs"), DiskEntry::Utf8("text".to_owned())),
-                (PathBuf::from("planned.rs"), DiskEntry::NonUtf8),
-                (PathBuf::from("ui/binary.rs"), DiskEntry::NonUtf8),
+                (PathBuf::from("ok.rs"), Target::Foreign),
+                (PathBuf::from("planned.rs"), Target::Foreign),
+                (PathBuf::from("ui/binary.rs"), Target::Foreign),
             ])
         );
     }
@@ -317,7 +312,7 @@ mod tests {
         sofi_io::fixtures::write(&unreadable, "fn secret() {}").unwrap();
         sofi_io::fixtures::chmod(&unreadable, 0o000).unwrap();
 
-        let entries_err = target_disk_entries(root, ["ui".into()], []);
+        let entries_err = target_disk_entries(root, ["ui".into()], &BTreeMap::new());
         sofi_io::fixtures::chmod(&unreadable, 0o644).unwrap();
 
         assert!(matches!(entries_err, Err(Error::Read { .. })));

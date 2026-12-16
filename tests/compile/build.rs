@@ -147,6 +147,7 @@ const HTML: &[Case] = &[
     Case::new("names", "fixtures/names.json").types("fixtures/names"),
     Case::new("properties", "fixtures/properties.json").meta(),
     Case::new("reserved", "fixtures/reserved.json"),
+    Case::new("slot_entities", "fixtures/slot-entities.json"),
     Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
     Case::new("scripts_acme", "fixtures/scripts/shoelace/custom-elements.json")
         .rename("sl-*=acme-*"),
@@ -211,6 +212,7 @@ const DIOXUS: &[Case] = &[
     Case::new("raw", "fixtures/raw.json"),
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
+    Case::new("slot_entities", "fixtures/slot-entities.json"),
     Case::new("slot_and_property", "fixtures/slot-and-property.json"),
     Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
 ];

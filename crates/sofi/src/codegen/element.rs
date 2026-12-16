@@ -430,11 +430,17 @@ fn hx_trigger_methods(event_enum: &Ident) -> TokenStream {
     }
 }
 
+// A setter named `this` must not shadow its argument with the mutable receiver.
+fn ssr_parameter(method: &Ident) -> Ident {
+    if method == "this" { format_ident!("value") } else { method.clone() }
+}
+
 fn ssr_setter(
-    FieldCode { ident: field, ty: base, attribute }: FieldCode<'_>,
+    FieldCode { ident: method, ty: base, attribute }: FieldCode<'_>,
     (opt_str, opt_num): (Option<&Ident>, Option<&Ident>),
     json: &mut Json,
 ) -> TokenStream {
+    let field = ssr_parameter(method);
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let attr_name = &attribute.name;
@@ -513,7 +519,7 @@ fn ssr_setter(
     quote! {
         #doc
         #deprecated
-        pub fn #field(self, #field: #ty) -> Self {
+        pub fn #method(self, #field: #ty) -> Self {
             let mut this = self;
             #body
             this
@@ -539,6 +545,14 @@ fn ssr_children_setters(children: Children, content: &ElementContent) -> TokenSt
     }
 }
 
+// A validated MarkupName excludes quotes and angle brackets, but `&` can
+// still start a character reference. Keep the unescaped name for slot keys.
+fn slot_markup(slot: &str) -> (String, String) {
+    let attribute = format!(r#"slot="{}""#, slot.replace('&', "&amp;"));
+    let span = format!(r#"<span {attribute} style="display:contents">"#);
+    (attribute, span)
+}
+
 fn ssr_slots_code(
     element: &Element,
     names: Names,
@@ -560,11 +574,12 @@ fn ssr_slots_code(
         .zip(idents.iter().zip(&markups))
         .map(|((slot, description), (field, markup))| {
             let (field_id, markup_id) = (field_ident(field), field_ident(markup));
+            let argument = ssr_parameter(&field_id);
             let slot_doc = docs(*description);
-            let span = format!("<span slot=\"{slot}\" style=\"display:contents\">");
+            let (attribute, span) = slot_markup(slot);
             let element_note = format!(
                 " Takes a generated element, or an array or a `Vec` of them, each written with \
-                 `slot=\"{slot}\"` on its root tag and no wrapper. An empty array or `Vec` leaves \
+                 `{attribute}` on its root tag and no wrapper. An empty array or `Vec` leaves \
                  the slot unset. Free content goes through `{markup}`."
             );
             let markup_note = format!(
@@ -575,9 +590,9 @@ fn ssr_slots_code(
             quote! {
                 #slot_doc
                 #[doc = #element_note]
-                pub fn #field_id(self, #field_id: impl #into) -> Self {
+                pub fn #field_id(self, #argument: impl #into) -> Self {
                     let mut this = self;
-                    let html = match #field_id.into_slotted::<()>(#slot) {
+                    let html = match #argument.into_slotted::<()>(#slot) {
                         Some(#slotted_ty::Element(html)) => Some(html),
                         Some(#slotted_ty::Markup(())) | None => None,
                     };
@@ -749,14 +764,14 @@ fn slotted_parts(
     let parts = slots.iter().zip(names).map(|((slot, description), (field, markup))| {
         let (field, markup) = (field_ident(field), field_ident(markup));
         let slot_doc = docs(*description);
-        let span = format!("<span slot=\"{slot}\" style=\"display:contents\">");
+        let (attribute, span) = slot_markup(slot);
         let field_note = format!(
-            " Holds generated elements, written with `slot=\"{slot}\"` on its root tag, or free \
+            " Holds generated elements, written with `{attribute}` on its root tag, or free \
              content inside `{span}`."
         );
         let element_note = format!(
             " Takes a generated element, or an array or a `Vec` of them, each written with \
-             `slot=\"{slot}\"` on its root tag and no wrapper. An empty array or `Vec` leaves \
+             `{attribute}` on its root tag and no wrapper. An empty array or `Vec` leaves \
              the slot unset. Free content goes through `{markup}`."
         );
         let markup_note = format!(

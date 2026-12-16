@@ -270,8 +270,9 @@ fn plan_bundled(
         .filter(|path| *path != dest && !kept.contains(path.as_path()))
         .collect();
 
-    let bundle_matches =
-        std::fs::read(&dest).is_ok_and(|existing| existing == bundled.code.as_bytes());
+    let bundle_matches = crate::check_link(&request.dir, &dest)
+        .and_then(|()| shell::output_matches(&dest, bundled.code.as_bytes()))
+        .map_err(|error| vec![error.to_string()])?;
     if request.check {
         return bundled_check_outcome(bundle_url, dest, bundle_matches, (removals, &asset_pairs));
     }

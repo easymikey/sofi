@@ -120,10 +120,11 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     let (mut project, fingerprint) =
         project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
     let mentions = project::mentions(&project)?;
-    let state_path = out.join("sofi-fingerprint.txt");
-    let mut previous: Option<State> = crate::files::read::text_bytes(&state_path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
+    let state_path = safe_destination(&out, Path::new("sofi-fingerprint.txt"))?;
+    let mut previous: Option<State> = match crate::files::read::text_bytes(&state_path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        result => serde_json::from_slice(&result.map_err(|e| at(&state_path, e))?).ok(),
+    };
     let inputs = PlanInputs {
         key: &fingerprint.key,
         module: Path::new(&project.module),
@@ -261,10 +262,11 @@ fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if fs::unchanged(path, bytes).unwrap_or(false) {
-        return Ok(());
+    match fs::unchanged(path, bytes) {
+        Ok(true) => Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        Ok(false) | Err(_) => fs::replace(path, bytes),
     }
-    fs::replace(path, bytes)
 }
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
@@ -338,6 +340,18 @@ mod warning_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_comparison_does_not_replace_the_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output = tmp.path().join("ui.rs");
+        fs::fixtures::symlink("ui.rs", &output).unwrap();
+        let error = fs::open(&output).unwrap_err();
+        let failed = write_changed(&output, b"new").unwrap_err();
+        assert_eq!(failed.raw_os_error(), error.raw_os_error());
+        assert!(fs::is_symlink(&output));
+    }
 
     #[test]
     fn reuse_requires_matching_inputs_selection_module_and_complete_outputs() {

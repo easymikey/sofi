@@ -8,7 +8,7 @@ use std::{
 };
 
 #[cfg(feature = "packages")]
-use oxc_resolver::{FileMetadata, FileSystem, FileSystemOs};
+use oxc_resolver::{FileSystem, FileSystemOs};
 #[cfg(feature = "packages")]
 use serde::{Deserialize, de::IgnoredAny};
 #[cfg(all(test, feature = "packages"))]
@@ -168,19 +168,26 @@ impl PackageDir {
 
     // Preserve NotFound for Cargo watches, but never watch through a link.
     fn check(&self, fs: &impl FileSystem) -> io::Result<()> {
-        let parent = self.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
-        Self::require(fs, parent, FileMetadata::is_dir)?;
-        Self::require(fs, self.path(), FileMetadata::is_dir)?;
-        Self::require(fs, &self.path().join("package.json"), FileMetadata::is_file)
+        Self::check_at(fs, self.path())
     }
 
-    fn require(
-        fs: &impl FileSystem,
-        path: &Path,
-        kind: fn(FileMetadata) -> bool,
-    ) -> io::Result<()> {
+    fn check_at(fs: &impl FileSystem, dir: &Path) -> io::Result<()> {
+        let parent = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        Self::require_dir(fs, parent)?;
+        Self::require_dir(fs, dir)?;
+        let manifest = fs.symlink_metadata(&dir.join("package.json"))?;
+        (!manifest.is_symlink() && manifest.is_file())
+            .then_some(())
+            .ok_or_else(Self::invalid_manifest)
+    }
+
+    fn invalid_manifest() -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidData, "package must contain a regular package.json")
+    }
+
+    fn require_dir(fs: &impl FileSystem, path: &Path) -> io::Result<()> {
         let metadata = fs.symlink_metadata(path)?;
-        (!metadata.is_symlink() && kind(metadata))
+        (!metadata.is_symlink() && metadata.is_dir())
             .then_some(())
             .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "unsafe cache entry"))
     }
@@ -193,8 +200,9 @@ impl PackageDir {
     ///
     /// # Errors
     ///
-    /// When `unpack` fails or the files cannot be put in place, unless another run
-    /// placed the package meanwhile.
+    /// Returns [`io::ErrorKind::InvalidData`] if `unpack` succeeds without a regular
+    /// `package.json`, or propagates errors from unpacking and publishing. If another
+    /// run placed the package meanwhile, the existing package wins instead.
     ///
     /// # Examples
     ///
@@ -218,9 +226,13 @@ impl PackageDir {
     fn place(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let parent = self.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
         sofi_io::create_dir_all(parent)?;
-        Self::require(&FileSystemOs, parent, FileMetadata::is_dir)?;
+        Self::require_dir(&FileSystemOs, parent)?;
         let staging = sofi_io::staging_dir(parent)?;
         unpack(staging.path())?;
+        match Self::check_at(&FileSystemOs, staging.path()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Self::invalid_manifest()),
+            result => result,
+        }?;
         sofi_io::rename(staging.path(), self.path())?;
         drop(staging.keep());
         Ok(())
@@ -419,6 +431,41 @@ mod tests {
             package.store(|dir| sofi_io::fixtures::write(dir.join("package.json"), "{}")).is_err()
         );
         assert_eq!(sofi_io::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[rstest::rstest]
+    #[case::missing(|_: &Path| Ok(()))]
+    #[case::directory(|path: &Path| sofi_io::fixtures::create_dir(path))]
+    #[cfg(unix)]
+    #[case::symlink(|path: &Path| sofi_io::fixtures::symlink("index.js", path))]
+    fn invalid_manifest_leaves_the_cache_clean_for_retry(
+        #[case] manifest: fn(&Path) -> io::Result<()>,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
+        let failed = tiny.store(|dir| {
+            sofi_io::fixtures::write(dir.join("index.js"), "{}")?;
+            manifest(&dir.join("package.json"))
+        });
+        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(!sofi_io::exists(tiny.path()));
+        assert_eq!(sofi_io::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 0);
+
+        tiny.store(|dir| sofi_io::fixtures::write(dir.join("package.json"), "{}")).unwrap();
+        assert!(tiny.exists());
+    }
+
+    #[test]
+    fn invalid_staging_does_not_displace_a_concurrent_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
+        tiny.store(|_| tiny.store(|dir| sofi_io::fixtures::write(dir.join("package.json"), "{}")))
+            .unwrap();
+        assert_eq!(
+            sofi_io::fixtures::read_to_string(tiny.path().join("package.json")).unwrap(),
+            "{}"
+        );
+        assert_eq!(sofi_io::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]

@@ -46,7 +46,7 @@ pub mod for_html {
     generated!("for_html", files: [
         bare, button, button_serde, css, deprecated, escaping, events, json, lion, material_web, names,
         properties, reserved, scripts_acme, scripts_dialog, scripts_material,
-        scripts_webawesome, shoelace, stripped_helpers, webawesome
+        scripts_webawesome, shoelace, slot_entities, stripped_helpers, webawesome
     ], modules: [
         colliding_features, colliding_modules, details_features, details_split,
         keyword_features, keyword_modules
@@ -159,7 +159,7 @@ pub mod for_leptos {
 pub mod for_dioxus {
     generated!("for_dioxus", files: [
         binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw, shoelace,
-        slot_and_property, stripped_helpers, unicode_tag
+        slot_and_property, slot_entities, stripped_helpers, unicode_tag
     ], modules: [details_features, shoelace_split]);
 
     #[cfg(test)]
@@ -328,5 +328,44 @@ pub mod for_dioxus {
         fn passes_raw_values() {
             assert_eq!(raw::XAMode::AB.as_str(), "a&<>\"b");
         }
+    }
+}
+
+#[cfg(test)]
+mod slot_entity_tests {
+    // Decode the fixture's two possible character references exactly once.
+    fn slot_name(rendered: &str) -> Option<String> {
+        let (_, value) = rendered.split_once(r#"slot=""#)?;
+        let (name, _) = value.split_once('"')?;
+        Some(name.replace("&lt;", "<").replace("&amp;", "&"))
+    }
+
+    #[test]
+    fn setters_preserve_the_literal_slot_name() {
+        use super::for_html::slot_entities::XS;
+
+        let element = XS::new().part_lt(XS::new());
+        let markup = XS::new().part_lt_markup("text");
+        assert_eq!(slot_name(&element.to_string()).as_deref(), Some("part&lt;"));
+        assert_eq!(slot_name(&markup.to_string()).as_deref(), Some("part&lt;"));
+        assert_eq!(element.part_lt_markup("text"), markup);
+    }
+
+    #[test]
+    fn slot_and_attribute_setters_named_this_use_their_argument() {
+        use super::for_html::slot_entities::{XA, XS};
+
+        let child = XA::new().this("value");
+        assert_ne!(child, XA::new());
+        assert_eq!(slot_name(&XS::new().this(child).to_string()).as_deref(), Some("this"));
+    }
+
+    #[cfg(feature = "dioxus")]
+    #[test]
+    fn fields_preserve_the_literal_slot_name() {
+        use super::for_dioxus::slot_entities::{Slotted, XS};
+
+        let markup = XS { part_lt: Some(Slotted::Markup("text".into())), ..Default::default() };
+        assert_eq!(slot_name(&markup.to_string()).as_deref(), Some("part&lt;"));
     }
 }

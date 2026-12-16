@@ -1,0 +1,6 @@
+{"modules": [{"path": "s.js", "declarations": [
+    {"name": "S", "customElement": true, "tagName": "x-s",
+     "slots": [{"name": "part&lt;"}, {"name": "this"}]},
+    {"name": "A", "customElement": true, "tagName": "x-a",
+     "attributes": [{"name": "this", "type": {"text": "string"}}]}
+]}]}

@@ -1,7 +1,6 @@
 //! Plans file changes by comparing generated modules with the current output.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -9,8 +8,8 @@ use sofi::{CodegenOutput, Error, Errors, PlacementProblem, custom_data::CustomDa
 use sofi_core::{
     exchange::{CodegenChanges, CustomDataOutputs},
     report::reconcile::{
-        DiskEntry, FeatureTable, ManagedOutput, ModuleGating, ReconcileConflict, ReconcileInput,
-        reconcile,
+        DiskEntry, FeatureTable, GENERATED_HEADER, ManagedOutput, ModuleGating, ReconcileConflict,
+        ReconcileInput, reconcile,
     },
     validated::NonEmptyVec,
 };
@@ -23,13 +22,13 @@ pub(crate) fn plan(
     custom_data: &CustomDataOutputs,
 ) -> Result<(CodegenChanges, Vec<CustomDataElement>), Errors> {
     let plan = job.plan();
-    let (generated, elements) = if custom_data.html.is_none() && custom_data.css.is_none() {
+    let (mut generated, elements) = if custom_data.html.is_none() && custom_data.css.is_none() {
         (plan.output()?, Vec::new())
     } else {
         let (output, data) = plan.output_with_custom_data()?;
         (output, data.0)
     };
-    let disk = target_disk_entries(job.output(), &generated).map_err(Errors::from)?;
+    let disk = target_disk_entries(job.output(), &mut generated).map_err(Errors::from)?;
     Ok((reconcile_job(job, generated, &disk)?, elements))
 }
 
@@ -100,29 +99,54 @@ fn reconcile_error(root: &Path, conflict: ReconcileConflict) -> Error {
     }
 }
 
-/// Reads planned files and `.rs` files in a module directory under `output.root()`.
+/// Omits identical outputs from both sides of reconciliation. Only changed
+/// and stale generated files need their previous contents for CLI diffs.
 fn target_disk_entries(
     output: &JobOutput,
-    generated: &CodegenOutput,
+    generated: &mut CodegenOutput,
 ) -> Result<BTreeMap<PathBuf, DiskEntry>, Error> {
     let root = output.root();
     let owned_dir = match output {
         JobOutput::ModuleDir { dir, .. } => Some(dir.as_path()),
         JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => None,
     };
-    let listed = owned_dir.map(|dir| list_rs(root, dir)).transpose()?.into_iter().flatten();
+    let listed = owned_dir
+        .map(|dir| list_rs(root, dir, &generated.files))
+        .transpose()?
+        .into_iter()
+        .flatten();
     let paths: BTreeSet<PathBuf> = listed.chain(generated.files.keys().cloned()).collect();
     paths
         .into_iter()
-        .map(|path| read_checked_entry(root, &path))
+        .map(|path| read_checked_entry(root, path, generated))
         .filter_map(Result::transpose)
         .collect()
 }
 
-fn read_checked_entry(root: &Path, path: &Path) -> Result<Option<(PathBuf, DiskEntry)>, Error> {
-    let full = root.join(path);
+fn read_checked_entry(
+    root: &Path,
+    path: PathBuf,
+    generated: &mut CodegenOutput,
+) -> Result<Option<(PathBuf, DiskEntry)>, Error> {
+    use sofi_io::OutputStatus;
+    let full = root.join(&path);
     check_read(root, &full)?;
-    Ok(read_disk_entry(&full)?.map(|entry| (path.to_path_buf(), entry)))
+    let failed = |source| Error::Read { path: full.clone(), source };
+    let expected = generated.files.get(&path).map(String::as_str);
+    let entry =
+        match sofi_io::compare_output(&full, GENERATED_HEADER, expected, std::io::read_to_string)
+            .map_err(failed)?
+        {
+            OutputStatus::Missing => return Ok(None),
+            OutputStatus::Unchanged => {
+                generated.files.remove(&path);
+                return Ok(None);
+            }
+            // Reconciliation needs only a foreign marker, never the user's text.
+            OutputStatus::Foreign => DiskEntry::NonUtf8,
+            OutputStatus::Changed(old) => DiskEntry::Utf8(old),
+        };
+    Ok(Some((path, entry)))
 }
 
 fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
@@ -134,37 +158,15 @@ fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
     }
 }
 
-fn list_rs(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, Error> {
+fn list_rs(
+    root: &Path,
+    dir: &Path,
+    planned: &BTreeMap<PathBuf, String>,
+) -> Result<Vec<PathBuf>, Error> {
     let full = root.join(dir);
     check_read(root, &full)?;
-    let entries = match std::fs::read_dir(&full) {
-        Ok(entries) => entries,
-        Err(source) if source.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => return Err(Error::Read { path: full, source }),
-    };
-    entries
-        .map(|entry| {
-            entry
-                .map(|item| dir.join(item.file_name()))
-                .map_err(|source| Error::Read { path: full.clone(), source })
-        })
-        .collect::<Result<Vec<_>, Error>>()
-        .map(|paths| {
-            paths
-                .into_iter()
-                .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-                .collect()
-        })
-}
-
-fn read_disk_entry(path: &Path) -> Result<Option<DiskEntry>, Error> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            Ok(Some(String::from_utf8(bytes).map(DiskEntry::Utf8).unwrap_or(DiskEntry::NonUtf8)))
-        }
-        Err(source) if source.kind() == ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
-    }
+    sofi_io::module_siblings(root, dir, planned)
+        .map_err(|source| Error::Read { path: full, source })
 }
 
 #[cfg(test)]
@@ -208,6 +210,35 @@ mod tests {
             |_| "a".to_owned(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn diffs_include_all_old_text_but_skip_identical_files_and_preserve_foreign_siblings() {
+        let dir = tempfile::tempdir().unwrap();
+        let modules = dir.path().join("ui");
+        std::fs::create_dir(&modules).unwrap();
+        let job = job(modules.to_str().unwrap(), Layout::Modules);
+        let old = format!("{GENERATED_HEADER} {}", "é".repeat(8192));
+        let new = format!("{old}!");
+        std::fs::write(modules.join("mod.rs"), &old).unwrap();
+        std::fs::write(modules.join("same.rs"), &old).unwrap();
+        std::fs::write(modules.join("gone.rs"), &old).unwrap();
+        std::fs::write(modules.join("mine.rs"), "fn mine() {}").unwrap();
+        let mut output = CodegenOutput {
+            files: BTreeMap::from([
+                (PathBuf::from("ui/mod.rs"), new.clone()),
+                (PathBuf::from("ui/same.rs"), old.clone()),
+            ]),
+            ..CodegenOutput::default()
+        };
+        let disk = target_disk_entries(job.output(), &mut output).unwrap();
+        let changes = reconcile_job(&job, output, &disk).unwrap();
+        assert_eq!(
+            changes.write,
+            BTreeMap::from([(modules.join("mod.rs"), (Some(old.clone()), new))])
+        );
+        assert_eq!(changes.remove, BTreeMap::from([(modules.join("gone.rs"), old)]));
+        assert_eq!(changes.keep, BTreeSet::from([modules.join("mine.rs")]));
     }
 
     #[rstest]

@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod output;
+pub use output::{OutputStatus, compare_output, module_siblings, unchanged};
 mod stage;
 pub use stage::StagedFile;
 mod watch;
@@ -200,20 +202,6 @@ pub fn is_symlink(path: &Path) -> bool {
 /// Propagates the filesystem rename error.
 pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     fs::rename(from, to)
-}
-
-/// Whether an existing output has exactly the given contents.
-/// # Errors
-/// Returns an error if the output cannot be opened or checked.
-pub fn unchanged(path: &Path, bytes: &[u8]) -> io::Result<bool> {
-    let mut file = File::open(path)?;
-    let mut buffer = [0; 8192];
-    let equal = bytes.chunks(buffer.len()).all(|chunk| {
-        buffer
-            .get_mut(..chunk.len())
-            .is_some_and(|part| file.read_exact(part).is_ok() && part == chunk)
-    });
-    Ok(equal && file.read(&mut buffer)? == 0)
 }
 
 #[cfg(feature = "packages")]

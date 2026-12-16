@@ -11,11 +11,17 @@
 
 ### Fixes
 
+- **cache:** Reject archives without a regular `package.json` before publishing them so a failed download cannot block retries
 - **cache:** Treat symlinks at the algorithm directory, digest directory or `package.json` as cache misses across type resolution, import maps, builds and CLI commands
 - **build:** Limit individual text inputs to 64 MiB and skip binary assets when scanning templates. Oversized scan inputs disable CLI `--used` pruning and fail Cargo builds with the file path
-- **build:** Validate JSON modules before bundling and preserve `__proto__` as a data property
+- **build:** Validate JSON modules before bundling, preserve `__proto__` as a data property and let JavaScript parse numbers without rounding them first
+- **build:** Refuse unreadable outputs and linked fingerprints instead of overwriting them
+- **codegen:** Compare generated Rust files larger than 64 MiB without applying the input limit and protect concurrent staged writes to the same file
+- **codegen:** Keep planned modules when directory entries differ only in case on a case-insensitive filesystem
 - **codegen:** Ignore invalid CSS custom property names and drop style values ending in a backslash
-- **codegen:** Escape slot names when rendering slotted elements
+- **codegen:** Escape slot names for both elements and free content and generate valid setters for slots and attributes named `this`
+- **cli:** Keep both relative and package imports into nested libraries when vendoring with `--used`
+- **cli:** Report unreadable generated files and invalid bundle destinations as errors rather than overwriting them or reporting drift
 - **types:** Limit backtracking when matching TypeScript template literal types
 - **cli:** Show available source labels and locations in text diagnostics
 - **build:** Keep Maud components with spaced, commented or quoted name fragments during `--used` scans

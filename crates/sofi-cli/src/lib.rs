@@ -740,12 +740,14 @@ fn validate_generated_write(write: GeneratedWrite) -> Result<Option<GeneratedWri
     if let Some(root) = &write.guard_root {
         check_link(root, &write.path)?;
     }
-    if std::fs::metadata(&write.path).is_ok_and(|meta| meta.is_dir()) {
+    let existing = std::fs::metadata(&write.path);
+    if existing.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
         return Err(write_error(write.path, Cause::from(std::io::ErrorKind::IsADirectory)));
     }
     let unchanged = match &write.source {
         GeneratedSource::Bytes(bytes) => {
-            write.mode.is_none() && std::fs::read(&write.path).is_ok_and(|held| held == *bytes)
+            // Staging checks metadata again after creating missing parents.
+            write.mode.is_none() && existing.is_ok() && shell::output_matches(&write.path, bytes)?
         }
         GeneratedSource::Copy(from) => check_copy_source(from)?,
     };
@@ -767,12 +769,10 @@ fn stage_generated(write: &GeneratedWrite) -> Result<StagedWrite, file::Error> {
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(failed)?;
-    let existing_permissions = write
-        .mode
-        .is_none()
-        .then(|| std::fs::metadata(&write.path).ok())
-        .flatten()
-        .map(|meta| meta.permissions());
+    let existing_permissions = match std::fs::metadata(&write.path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        result => write.mode.is_none().then_some(result.map_err(failed)?.permissions()),
+    };
     let temp = match &write.source {
         GeneratedSource::Bytes(bytes) => {
             stage_bytes(parent, bytes, write.mode, existing_permissions).map_err(failed)?
@@ -985,6 +985,24 @@ mod tests {
         let result = carry_out(report, &cli, Format::Text, &Responses::default());
         assert_eq!(result, Err(file::Error::Symlink { link: path }));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn generated_writes_preserve_an_unreadable_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("editor.json");
+        std::fs::write(&path, "original").unwrap();
+        shell::chmod(&path, 0).unwrap();
+        let effects = FileChanges::new().with_generated_write(
+            path.clone(),
+            b"new".to_vec(),
+            Some(dir.path().to_owned()),
+        );
+        let result = commit_effects(effects, &Responses::default(), Verbosity::Quiet);
+        shell::chmod(&path, 0o600).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert!(matches!(result, Err(file::Error::Read { path: failed, .. }) if failed == path));
     }
 
     #[test]

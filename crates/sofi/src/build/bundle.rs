@@ -92,9 +92,16 @@ impl PackageRegistry {
         resolve_from_file_in(&self.by_name, resolver, importer_file, specifier)
     }
 
-    /// Finds which registered package owns `file` and returns `(package_root, relative_path)`.
-    pub(crate) fn package_relative(&self, file: &Path) -> Option<(PathBuf, PathBuf)> {
-        package_relative_in(&self.by_name, file)
+    fn package_relative(
+        &self,
+        route: Option<&PackageName>,
+        file: &Path,
+    ) -> Option<(PathBuf, PathBuf)> {
+        let pkg = route
+            .and_then(|name| self.by_name.get(name))
+            .or_else(|| owning_package(&self.by_name, file))?;
+        let rel = file.strip_prefix(&pkg.canonical).ok()?;
+        Some((pkg.root.clone(), rel.to_path_buf()))
     }
 }
 
@@ -190,7 +197,7 @@ fn resolve_local_file(
     importer_file: &Path,
     specifier: &str,
 ) -> Result<PathBuf, String> {
-    let owner = owning_package(by_name, importer_file).ok_or_else(|| {
+    let owner = owning_package(by_name, &canonical_or(importer_file)).ok_or_else(|| {
         format!(
             "cannot resolve `{specifier}` from {} outside registered packages",
             importer_file.display()
@@ -214,21 +221,10 @@ fn owning_package<'a>(
     by_name: &'a BTreeMap<PackageName, PackageDir>,
     file: &Path,
 ) -> Option<&'a PackageDir> {
-    let canonical = canonical_or(file);
     by_name
         .values()
-        .filter(|pkg| canonical.starts_with(&pkg.canonical))
+        .filter(|pkg| file.starts_with(&pkg.canonical))
         .max_by_key(|pkg| pkg.canonical.components().count())
-}
-
-fn package_relative_in(
-    by_name: &BTreeMap<PackageName, PackageDir>,
-    file: &Path,
-) -> Option<(PathBuf, PathBuf)> {
-    // The tracer keys every module by its canonical path, including locked entries.
-    by_name.values().find_map(|pkg| {
-        file.strip_prefix(&pkg.canonical).ok().map(|rel| (pkg.root.clone(), rel.to_path_buf()))
-    })
 }
 
 type Resolver = ResolverGeneric<ResolverFs>;
@@ -294,10 +290,13 @@ pub fn reachable_package_files(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
 ) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, String> {
-    let arena = Allocator::default();
-    let graph = trace_graph(&arena, registry, entry_specifiers)?;
-    let mut files: Vec<_> =
-        graph.modules.iter().filter_map(|module| registry.package_relative(&module.path)).collect();
+    let mut tracer = Tracer::new(registry, None);
+    tracer.trace_entries(entry_specifiers)?;
+    let mut files: Vec<_> = tracer
+        .ids
+        .into_keys()
+        .filter_map(|(route, path)| registry.package_relative(route, &path))
+        .collect();
     files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     Ok(files
         .chunk_by(|a, b| a.0 == b.0)
@@ -420,23 +419,10 @@ fn trace_graph<'a>(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
 ) -> Result<ModuleGraph<'a>, String> {
-    let resolver = registry_resolver(registry);
-    let mut tracer = Tracer {
-        arena,
-        registry,
-        resolver: &resolver,
-        ids: BTreeMap::new(),
-        modules: BTreeMap::new(),
-    };
-    let entries = entry_specifiers
-        .iter()
-        .filter_map(|spec| visit_entry_spec(&mut tracer, spec).transpose())
-        .collect::<Result<Vec<_>, _>>();
-    if let Ok(path) = resolver.oversized.try_recv() {
-        return Err(super::at_path(&path, &crate::files::read::too_large()).to_string());
-    }
+    let mut tracer = Tracer::new(registry, Some(arena));
+    let ids = tracer.trace_entries(entry_specifiers)?;
     let mut seen = vec![false; tracer.modules.len()];
-    let entries = entries?
+    let entries = ids
         .into_iter()
         .filter(|id| seen.get_mut(*id).is_some_and(|visited| !std::mem::replace(visited, true)))
         .collect();
@@ -444,21 +430,42 @@ fn trace_graph<'a>(
 }
 
 struct Tracer<'a, 'r> {
-    arena: &'a Allocator,
+    bundle_arena: Option<&'a Allocator>,
     registry: &'r PackageRegistry,
-    resolver: &'r BrowserResolver,
-    ids: BTreeMap<PathBuf, usize>,
+    resolver: BrowserResolver,
+    ids: BTreeMap<(Option<&'r PackageName>, PathBuf), usize>,
     modules: BTreeMap<usize, ParsedModule<'a>>,
+}
+
+impl<'a, 'r> Tracer<'a, 'r> {
+    fn new(registry: &'r PackageRegistry, bundle_arena: Option<&'a Allocator>) -> Self {
+        Self {
+            bundle_arena,
+            registry,
+            resolver: registry_resolver(registry),
+            ids: BTreeMap::new(),
+            modules: BTreeMap::new(),
+        }
+    }
+
+    fn trace_entries(&mut self, specs: &[String]) -> Result<Vec<usize>, String> {
+        let entries =
+            specs.iter().filter_map(|spec| visit_entry_spec(self, spec).transpose()).collect();
+        match self.resolver.oversized.try_recv() {
+            Ok(path) => Err(super::at_path(&path, &crate::files::read::too_large()).to_string()),
+            Err(_) => entries,
+        }
+    }
 }
 
 fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<usize>, String> {
     if let Some(path) = tracer.registry.locked_entries.as_ref().and_then(|files| files.get(spec)) {
-        return visit_module_path(tracer, path).map(Some);
+        return visit_module_path(tracer, path, spec, None).map(Some);
     }
-    let Some(path) = tracer.registry.resolve_bare(tracer.resolver, spec)? else {
+    let Some(path) = tracer.registry.resolve_bare(&tracer.resolver, spec)? else {
         return missing_entry(tracer.registry, spec);
     };
-    visit_module_path(tracer, &path).map(Some)
+    visit_module_path(tracer, &path, spec, None).map(Some)
 }
 
 fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>, String> {
@@ -470,11 +477,25 @@ fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>
     Ok(None)
 }
 
-fn visit_module_path(tracer: &mut Tracer<'_, '_>, path: &Path) -> Result<usize, String> {
+fn visit_module_path<'r>(
+    tracer: &mut Tracer<'_, 'r>,
+    path: &Path,
+    via: &str,
+    parent: Option<&'r PackageName>,
+) -> Result<usize, String> {
     let canonical = canonical_or(path);
+    // A bundle needs one copy per physical module. Unbundled relative imports
+    // must keep the importer's URL even when they enter a nested package.
+    let route = if tracer.bundle_arena.is_some() {
+        None
+    } else if via.starts_with('/') || is_relative_or_internal(via) {
+        parent
+    } else {
+        tracer.registry.by_name.get_key_value(split_bare(via).0).map(|(name, _)| name)
+    };
     // Reserve the traversal ID before following imports so cycles reuse it.
     let id = tracer.ids.len();
-    match tracer.ids.entry(canonical.clone()) {
+    match tracer.ids.entry((route, canonical.clone())) {
         std::collections::btree_map::Entry::Occupied(slot) => return Ok(*slot.get()),
         std::collections::btree_map::Entry::Vacant(slot) => {
             slot.insert(id);
@@ -482,9 +503,26 @@ fn visit_module_path(tracer: &mut Tracer<'_, '_>, path: &Path) -> Result<usize, 
     }
     let source = crate::files::read::text(&canonical)
         .map_err(|err| format!("cannot read JS module {}: {err}", canonical.display()))?;
-    let text = tracer.arena.alloc_str(&source);
+    let Some(arena) = tracer.bundle_arena else {
+        // Only owned specifiers outlive this module's source and parser arena.
+        let specs = module_dependencies(&Allocator::default(), &canonical, &source).0;
+        drop(source);
+        specs
+            .into_iter()
+            .try_for_each(|spec| trace_dependency(tracer, &canonical, &spec, route).map(|_| ()))?;
+        return Ok(id);
+    };
+    let text = arena.alloc_str(&source);
     drop(source);
-    let (deps, analysis) = trace_module_dependencies(tracer, &canonical, text)?;
+    let (specs, analysis) = module_dependencies(arena, &canonical, text);
+    let deps = specs
+        .into_iter()
+        .filter_map(|spec| {
+            trace_dependency(tracer, &canonical, &spec, route)
+                .transpose()
+                .map(|result| result.map(|target| (spec, target)))
+        })
+        .collect::<Result<_, _>>()?;
     tracer.modules.entry(id).or_insert(ParsedModule {
         path: canonical,
         source: text,
@@ -555,15 +593,27 @@ fn static_require(parent: AstKind<'_>) -> Option<(Span, String)> {
     Some((call.span, spec.value.to_string()))
 }
 
-fn trace_module_dependencies<'a>(
-    tracer: &mut Tracer<'a, '_>,
+fn trace_dependency<'r>(
+    tracer: &mut Tracer<'_, 'r>,
+    file: &Path,
+    spec: &str,
+    route: Option<&'r PackageName>,
+) -> Result<Option<usize>, String> {
+    tracer
+        .registry
+        .resolve_from_file(&tracer.resolver, file, spec)?
+        .map(|target| visit_module_path(tracer, &target, spec, route))
+        .transpose()
+}
+
+fn module_dependencies<'a>(
+    allocator: &'a Allocator,
     file: &Path,
     source: &'a str,
-) -> Result<(BTreeMap<String, usize>, ModuleAnalysis<'a>), String> {
+) -> (BTreeSet<String>, ModuleAnalysis<'a>) {
     if file.extension().and_then(|e| e.to_str()) == Some("json") {
-        return Ok((BTreeMap::new(), ModuleAnalysis::default()));
+        return (BTreeSet::new(), ModuleAnalysis::default());
     }
-    let allocator = tracer.arena;
     let ret = Parser::new(allocator, source, SourceType::mjs()).parse();
     let static_specs = ret
         .module_record
@@ -583,21 +633,7 @@ fn trace_module_dependencies<'a>(
         .chain(analysis.imports.iter().map(|(_, spec)| spec.clone()))
         .chain(analysis.requires.iter().map(|(_, spec)| spec.clone()))
         .collect();
-    let deps = specifiers
-        .into_iter()
-        .filter_map(|spec| {
-            tracer
-                .registry
-                .resolve_from_file(tracer.resolver, file, &spec)
-                .map(|opt| opt.map(|target| (spec, target)))
-                .transpose()
-        })
-        .map(|res| {
-            let (spec, target) = res?;
-            Ok((spec, visit_module_path(tracer, &target)?))
-        })
-        .collect::<Result<_, String>>()?;
-    Ok((deps, analysis))
+    (specifiers, analysis)
 }
 
 fn assemble_bundle(graph: &ModuleGraph<'_>) -> Result<String, String> {
@@ -655,16 +691,45 @@ struct JsonModuleError<'a> {
     source: serde_json::Error,
 }
 
+// IgnoredAny uses a growable stack instead of serde_json's normal recursion limit.
+// Bound that stack before validation; the deserializer still checks all syntax.
+fn check_json_depth(text: &str) -> Result<(), serde_json::Error> {
+    let mut depth = 0_u8;
+    let mut quoted = false;
+    let mut escaped = false;
+    let too_deep = text.bytes().any(|byte| {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b'[' | b'{' if !quoted => depth += 1,
+            b']' | b'}' if !quoted => depth = depth.saturating_sub(1),
+            _ => (),
+        }
+        depth == 128
+    });
+    if too_deep {
+        return Err(serde::de::Error::custom("recursion limit exceeded"));
+    }
+    Ok(())
+}
+
 fn rewrite_json_module<'a>(path: &'a Path, source: &str) -> Result<String, JsonModuleError<'a>> {
     let invalid = |err| JsonModuleError { path, source: err };
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let value = serde_json::from_str::<serde_json::Value>(text).map_err(invalid)?;
-    let canonical = serde_json::to_string(&value)
-        .map_err(invalid)?
-        .replace('\u{2028}', r"\u2028")
-        .replace('\u{2029}', r"\u2029");
+    check_json_depth(text).map_err(invalid)?;
+    // Validate the entire document without rounding numbers or rejecting 1e400.
+    serde_json::from_str::<serde::de::IgnoredAny>(text).map_err(invalid)?;
+    // Escape separators in the JSON text so they also stay escaped after JS minification.
+    let escaped;
+    let text = if text.contains(['\u{2028}', '\u{2029}']) {
+        escaped = text.replace('\u{2028}', r"\u2028").replace('\u{2029}', r"\u2029");
+        &escaped
+    } else {
+        text
+    };
     // JSON.parse keeps __proto__ as an own data property, unlike an object literal.
-    let literal = serde_json::to_string(&canonical).map_err(invalid)?;
+    let literal = serde_json::to_string(text).map_err(invalid)?;
     Ok(format!("__ex.default = JSON.parse({literal});"))
 }
 
@@ -1382,12 +1447,35 @@ mod tests {
     #[case::expression(r#"(1, {"ok": true})"#)]
     #[case::comment("{} // comment")]
     #[case::empty("")]
+    #[case::trailing_value("{} []")]
+    #[case::trailing_comma("[1,]")]
+    #[case::bad_escape(r#"{"key":"\u12x4"}"#)]
+    #[case::control("\"a\nb\"")]
+    #[case::leading_zero("[01]")]
+    #[case::missing_exponent("[1e+]")]
     fn invalid_json_module_reports_dependency_path(#[case] source: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = canonical_or(tmp.path());
         let err = bundle_json_module(&pkg, source).unwrap_err();
         assert!(err.contains("JSON"), "{err}");
         assert!(err.contains(&pkg.join("data.json").display().to_string()), "{err}");
+    }
+
+    #[test]
+    fn json_module_limits_nesting_but_not_brackets_in_strings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let quoted = r#""\"[{""#;
+        let nested = format!("{}{quoted}{}", "[".repeat(127), "]".repeat(127));
+        bundle_json_module(tmp.path(), &nested).unwrap();
+        let err = bundle_json_module(tmp.path(), &format!("[{nested}]")).unwrap_err();
+        assert!(err.contains("data.json") && err.contains("recursion limit"), "{err}");
+    }
+
+    #[test]
+    fn json_module_leaves_large_exponents_to_json_parse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let code = bundle_json_module(tmp.path(), "[1e400,-1e400]").unwrap().code;
+        assert!(code.contains("JSON.parse(") && code.contains("[1e400,-1e400]"), "{code}");
     }
 
     #[test]
@@ -1401,6 +1489,60 @@ mod tests {
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         assert!(code.contains("JSON.parse(") && code.contains("__proto__"), "{code}");
         assert!(code.contains(r"\\u2028") && code.contains(r"\\u2029"), "{code}");
+    }
+
+    #[test]
+    fn reachable_files_belong_to_the_innermost_registered_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outer = canonical_or(tmp.path());
+        let inner = outer.join("child");
+        sofi_io::fixtures::create_dir(&inner).unwrap();
+        sofi_io::fixtures::write(outer.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        sofi_io::fixtures::write(outer.join("index.js"), "import 'ui/button.js';").unwrap();
+        sofi_io::fixtures::write(inner.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        sofi_io::fixtures::write(inner.join("button.js"), "export const button = 1;").unwrap();
+        let registry = PackageRegistry::new(&[], &[outer.clone(), inner.clone()]).unwrap();
+        assert_eq!(
+            reachable_package_files(&registry, &["app/index.js".to_owned()]).unwrap(),
+            BTreeMap::from([
+                (outer, BTreeSet::from([PathBuf::from("index.js")])),
+                (inner, BTreeSet::from([PathBuf::from("button.js")])),
+            ])
+        );
+    }
+
+    #[test]
+    fn wide_graph_shares_one_cyclic_dependency_across_import_kinds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = canonical_or(tmp.path());
+        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        sofi_io::fixtures::write(
+            pkg.join("shared.js"),
+            "import './index.js'; globalThis.sharedMarker();",
+        )
+        .unwrap();
+        let branches = (0..64).map(|id| format!("branch{id}.js"));
+        let mut index = String::new();
+        branches.clone().for_each(|name| writeln!(index, "import './{name}';").unwrap());
+        sofi_io::fixtures::write(pkg.join("index.js"), index).unwrap();
+        branches
+            .clone()
+            .zip(
+                ["import './shared.js';", "import('./shared.js');", "require('./shared.js');"]
+                    .into_iter()
+                    .cycle(),
+            )
+            .for_each(|(name, source)| sofi_io::fixtures::write(pkg.join(name), source).unwrap());
+        let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
+        let entries = ["ui/index.js".to_owned(), "ui/branch0.js".to_owned()];
+        let expected =
+            branches.map(PathBuf::from).chain(["index.js".into(), "shared.js".into()]).collect();
+        assert_eq!(
+            reachable_package_files(&registry, &entries).unwrap(),
+            BTreeMap::from([(pkg, expected)])
+        );
+        let code = bundle_esm(&registry, &entries).unwrap().code;
+        assert_eq!(code.matches("sharedMarker").count(), 1, "{code}");
     }
 
     #[test]

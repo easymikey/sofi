@@ -572,10 +572,10 @@ fn wipeout_for(
 ) -> Option<Conflict> {
     let asks = state.pending.get(dep)?;
     let packument = inputs.packuments.0.get(dep)?;
-    // Preserve short-circuit order for each version, without cloning ranges.
-    let newest: Vec<_> = asks.newest_first().collect();
+    // Viability is a conjunction: check the latest restriction first and
+    // only materialize discovery order when reporting an actual conflict.
     let viable = ordered_releases(packument, inputs.preferred_versions.get(dep))
-        .any(|(v, _)| fits_published(v, newest.iter().rev().copied(), packument.latest.as_ref()));
+        .any(|(v, _)| fits_published(v, asks.newest_first(), packument.latest.as_ref()));
     (!viable).then(|| Conflict {
         depth: state.chosen.len(),
         name: dep.clone(),
@@ -897,6 +897,41 @@ mod tests {
         assert_eq!(
             result,
             ControlFlow::Break(Err(Error::Conflict { name: name("lib")?, requirements: expected }))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn converging_dependencies_report_the_last_wipeout_in_discovery_order() -> TestResult {
+        const PLUGINS: u32 = 256;
+        let plugins: Vec<_> = (0..PLUGINS).map(|i| format!("plugin-{i:03}")).collect();
+        let runtime = packument(&[("1.0.0", &[]), ("2.0.0", &[])], "2.0.0")?;
+        let initial = Packuments::default().with(name("runtime")?, runtime);
+        let package = packument(&[("1.0.0", &[("runtime", "*")])], "1.0.0")?;
+        let add_plugin =
+            |memo: Packuments, plugin| name(plugin).map(|key| memo.with(key, package.clone()));
+        let registry = plugins.iter().map(String::as_str).try_fold(initial, add_plugin)?;
+        let last = packument(&[("1.0.0", &[("runtime", "^2"), ("unknown", "*")])], "1.0.0")?;
+        let registry = registry.with(name("reject")?, last);
+        let requests: Vec<_> = plugins
+            .iter()
+            .map(|p| (p.as_str(), "*"))
+            .chain([("reject", "*"), ("runtime", "^1")])
+            .collect();
+        let roots = requirements(&requests)?;
+        let resolve =
+            |steps| resolve_wave_within(steps, &roots, &PreferredVersions::new(), &registry);
+        assert_eq!(resolve(PLUGINS), ControlFlow::Break(Err(Error::Unsettled)));
+        let expected = core::iter::once(ask("^1", Requester::Project))
+            .chain(plugins.iter().map(|plugin| ask("*", by(plugin, "1.0.0")?)))
+            .chain([ask("^2", by("reject", "1.0.0")?)])
+            .collect::<Fallible<_>>()?;
+        assert_eq!(
+            resolve(PLUGINS + 1),
+            ControlFlow::Break(Err(Error::Conflict {
+                name: name("runtime")?,
+                requirements: expected,
+            }))
         );
         Ok(())
     }
