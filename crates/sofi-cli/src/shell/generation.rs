@@ -1,0 +1,170 @@
+//! Bridge manifest comparison and markup lint requests to the generator.
+
+use std::path::PathBuf;
+
+use sofi::Cache;
+use sofi_core::{
+    elements::{
+        self, FileFinding, Kept, LintRequest, Manifest, ManifestComparison, ManifestDiff, Selection,
+    },
+    exchange::InCache,
+    file::{Cause, Error as FileError},
+    package_json::PackageJson,
+};
+
+use super::{in_cache, read_text};
+
+/// Compares the selected elements of the two manifests as the generated Rust sees them.
+pub(crate) fn compare_manifests(
+    cache: Option<&Cache>,
+    comparison: &ManifestComparison,
+) -> Result<ManifestDiff, elements::Error> {
+    let old = generate_selection(cache, &comparison.before, &comparison.selection)?;
+    let new = generate_selection(cache, &comparison.after, &comparison.selection)?;
+    let kept = old.as_ref().or(new.as_ref()).map(|_| Kept::Elements).unwrap_or(Kept::Nothing);
+    let changes = sofi::diff::diff(old.as_ref(), new.as_ref());
+    Ok(ManifestDiff { after: comparison.after.clone(), changes, kept })
+}
+
+/// The `custom-elements.json` of `manifest`, and the cache the generator
+/// needs for it: a file is its own path; a cached manifest is found through
+/// the `customElements` of its package.json, in the cache only when it holds
+/// the directory the integrity `manifest` names.
+fn resolve_manifest<'c>(
+    cache: Option<&'c Cache>,
+    manifest: &Manifest,
+) -> Result<(PathBuf, Option<&'c Cache>), elements::Error> {
+    let unreadable = |source| elements::Error::Unreadable { manifest: manifest.clone(), source };
+    let (id, integrity) = match manifest {
+        Manifest::File(path) => return Ok((path.clone(), None)),
+        Manifest::Cached(release) => (&release.0, &release.1),
+    };
+    let uncached = || unreadable(FileError::Uncached(id.clone()));
+    let cache = cache.ok_or_else(uncached)?;
+    let InCache::Dir(library) = in_cache(Some(cache), integrity) else {
+        return Err(uncached());
+    };
+    let package_json = library.join("package.json");
+    let text = read_text(&package_json).map_err(|error| {
+        unreadable(FileError::Read { path: package_json.clone(), cause: Cause::from(&error) })
+    })?;
+    let path = serde_json::from_str::<PackageJson>(&text)
+        .ok()
+        .and_then(|package| package.custom_elements_target())
+        .map(|target| target.join_under(&library))
+        .ok_or_else(|| elements::Error::NoElements { manifest: manifest.clone() })?;
+    Ok((path, Some(cache)))
+}
+
+/// Generates the selected elements of one manifest. An empty selection returns `None`.
+fn generate_selection(
+    cache: Option<&Cache>,
+    manifest: &Manifest,
+    selection: &Selection,
+) -> Result<Option<sofi::GeneratedModule>, elements::Error> {
+    let (path, cache) = resolve_manifest(cache, manifest)?;
+    let elements = sofi::html::Elements::new(&path)
+        .only(selection.only.iter().cloned())
+        .except(selection.except.iter().cloned());
+    let elements = selection.types.iter().fold(elements, sofi::Elements::types);
+    let elements =
+        cache.into_iter().fold(elements, |elements, cache| elements.cache(cache.clone()));
+    let empties = |error: &sofi::Error| {
+        matches!(error, sofi::Error::NothingSelected { .. } | sofi::Error::NoElements { .. })
+    };
+    elements.generate().map(Some).or_else(|errors| {
+        let errors: Vec<sofi::Error> = errors.into_iter().collect();
+        let reasons = errors.iter().map(error_chain).collect();
+        errors
+            .iter()
+            .all(empties)
+            .then_some(None)
+            .ok_or_else(|| elements::Error::Generator { manifest: manifest.clone(), reasons })
+    })
+}
+
+/// What the generator said of the manifest `manifest`: no element, or each
+/// of its errors.
+fn manifest_error(manifest: &Manifest, errors: sofi::Errors) -> elements::Error {
+    let errors: Vec<sofi::Error> = errors.into_iter().collect();
+    if errors.iter().all(|error| matches!(error, sofi::Error::NoElements { .. })) {
+        return elements::Error::NoElements { manifest: manifest.clone() };
+    }
+    elements::Error::Generator {
+        manifest: manifest.clone(),
+        reasons: errors.iter().map(error_chain).collect(),
+    }
+}
+
+/// The text of `error` and of each error under it, as `a: b: c`.
+fn error_chain(error: &sofi::Error) -> String {
+    let error: &dyn std::error::Error = error;
+    std::iter::successors(Some(error), |error| error.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+/// Finds mistakes in each markup source under the tags the generator emits for the manifest(s).
+pub(crate) fn lint_markup(
+    cache: Option<&Cache>,
+    request: &LintRequest,
+) -> Result<Vec<FileFinding>, elements::Error> {
+    let generated: Vec<_> =
+        request
+            .targets
+            .iter()
+            .map(|target| {
+                let elements = sofi::html::Elements::new(&target.manifest)
+                    .only(target.only.iter().cloned())
+                    .except(target.except.iter().cloned())
+                    .rename(target.rename.iter().cloned())
+                    .cache(cache.cloned())
+                    .pins(request.pins.clone());
+                target.types.iter().fold(elements, sofi::Elements::types).generate().map_err(
+                    |errors| manifest_error(&Manifest::File(target.manifest.clone()), errors),
+                )
+            })
+            .collect::<Result<_, _>>()?;
+    let linter = sofi::lint::Linter::from_modules(&generated);
+    Ok(request
+        .sources
+        .iter()
+        .flat_map(|source| {
+            linter
+                .check(&source.text, source.syntax)
+                .into_iter()
+                .map(|finding| FileFinding { file: source.path.clone(), finding })
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+
+    use super::*;
+
+    #[test]
+    fn each_tag_a_rename_breaks_is_its_own_reason() {
+        let request = LintRequest {
+            targets: vec![elements::LintTarget {
+                manifest: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/diff-old.json"),
+                types: None,
+                only: Vec::new(),
+                except: Vec::new(),
+                rename: vec!["x-*=*".parse().unwrap()],
+            }],
+            pins: None,
+            sources: Vec::new(),
+        };
+        let message =
+            lint_markup(None, &request).err().ok_or("the rename was accepted").unwrap().to_string();
+        assert!(
+            message.ends_with(
+                r#": renaming <x-button> with "x-*" = "*" gives "button", which is not a custom element name; renaming <x-old> with "x-*" = "*" gives "old", which is not a custom element name"#
+            ),
+            "{message}"
+        );
+    }
+}
