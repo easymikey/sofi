@@ -69,7 +69,10 @@ fn collect_entry_specifiers(
         custom_data: CustomDataOutputs::default(),
         format: Format::Text,
         used: request.used,
-        skip_vendor_dir: Some(request.dir.clone()),
+        // An explicit CLI output is relative to the process, not the config directory.
+        skip_vendor_dir: Some(
+            sofi_io::absolute(&request.dir).map_err(|err| vec![err.to_string()])?,
+        ),
         scan: request.scan.clone(),
         bundle_url: None,
     };

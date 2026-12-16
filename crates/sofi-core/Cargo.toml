@@ -14,18 +14,18 @@ include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 # No dependency here can reach a file, a socket or a terminal.
 [dependencies]
-base64.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 miette.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 similar.workspace = true
 sofi-types = { workspace = true, features = ["cli"] }
 thiserror.workspace = true
-toml_edit.workspace = true
+toml_edit = { workspace = true, features = ["display"] }
 
 [dev-dependencies]
+base64.workspace = true
 insta.workspace = true
 rstest.workspace = true
 trybuild.workspace = true

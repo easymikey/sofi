@@ -400,7 +400,7 @@ pub(crate) struct Attribute {
 }
 
 /// Whether the attribute may be absent (`| undefined` or `| null` in the type).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Presence {
     /// Always present.
     Required,
@@ -561,7 +561,7 @@ impl ValueKind {
 }
 
 /// The type of a JSON-rendered value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum JsonShape {
     /// `string`.
     String,
@@ -603,7 +603,7 @@ pub(crate) enum JsonShape {
 }
 
 /// One member of a [`JsonShape::Object`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Field {
     /// The member name.
     pub(crate) name: String,

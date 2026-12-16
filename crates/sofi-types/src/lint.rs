@@ -1,5 +1,6 @@
 //! The markup a linter reads and the mistakes it finds in it.
 
+use core::fmt;
 use std::path::Path;
 
 use crate::element::TagName;
@@ -150,13 +151,25 @@ impl MarkupFinding {
 }
 
 /// ` (did you mean {open}{suggestion}{close}?)`, or nothing without a suggestion.
-fn did_you_mean(suggestion: Option<&str>, open: char, close: char) -> String {
-    suggestion.map(|s| format!(" (did you mean {open}{s}{close}?)")).unwrap_or_default()
+fn did_you_mean(suggestion: Option<&str>, open: char, close: char) -> impl fmt::Display {
+    fmt::from_fn(move |f| match suggestion {
+        Some(s) => write!(f, " (did you mean {open}{s}{close}?)"),
+        None => Ok(()),
+    })
 }
 
 /// The values as `"a" | "b"`.
-fn quoted(allowed: &[String]) -> String {
-    allowed.iter().map(|v| format!("\"{v}\"")).collect::<Vec<_>>().join(" | ")
+fn quoted(allowed: &[String]) -> impl fmt::Display {
+    fmt::from_fn(move |f| write_quoted(f, allowed))
+}
+
+fn write_quoted(f: &mut fmt::Formatter<'_>, allowed: &[String]) -> fmt::Result {
+    let mut prefix = "";
+    for value in allowed {
+        write!(f, "{prefix}\"{value}\"")?;
+        prefix = " | ";
+    }
+    Ok(())
 }
 
 #[cfg(test)]

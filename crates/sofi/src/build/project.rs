@@ -192,6 +192,20 @@ fn scan_watch(root: &Path, pattern: &str) -> Option<PathBuf> {
     fs::exists(&candidate).then_some(candidate)
 }
 
+struct PackageRoot<'a> {
+    path: &'a Path,
+    canonical: &'a Path,
+}
+
+impl PackageRoot<'_> {
+    fn check(&self, file: &Path) -> io::Result<()> {
+        fs::canonicalize(file)?
+            .starts_with(self.canonical)
+            .then_some(())
+            .ok_or_else(|| invalid(format!("{} escapes package root", file.display())))
+    }
+}
+
 fn add(
     project: &mut Project,
     name: &PackageName,
@@ -228,13 +242,16 @@ fn add(
         .or_insert_with(|| super::bundle::PackageDir::resolved(&root, &package));
     let id =
         package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
+    let cached_root = local.is_none().then(|| fs::canonicalize(&root)).transpose()?;
+    let package_root =
+        PackageRoot { path: &root, canonical: cached_root.as_deref().unwrap_or(&root) };
     config
         .assets
         .get(name)
         .into_iter()
         .flatten()
-        .try_for_each(|asset| add_assets(project, &root, &id, asset.as_path()))?;
-    let bundle = explicit_entry(project, (&root, &id), name, config)?;
+        .try_for_each(|asset| add_assets(project, &package_root, &id, asset.as_path()))?;
+    let bundle = explicit_entry(project, (&package_root, &id), name, config)?;
     if package.custom_elements.is_none() && settings.is_none() && build_options.is_none() {
         return Ok((local, None));
     }
@@ -242,7 +259,7 @@ fn add(
         .custom_elements_target()
         .ok_or_else(|| invalid(format!("{name} has no valid customElements path")))?
         .join_under(&root);
-    inside(&root, &manifest)?;
+    package_root.check(&manifest)?;
     let mut settings = match (settings, build_options) {
         (Some(settings), _) => settings.clone(),
         (None, Some(opts)) => CodegenSettings {
@@ -302,7 +319,7 @@ fn verify_requirements(
 
 fn explicit_entry(
     project: &mut Project,
-    (root, id): (&Path, &str),
+    (root, id): (&PackageRoot<'_>, &str),
     name: &PackageName,
     config: &ConfigEntries,
 ) -> io::Result<Option<String>> {
@@ -311,17 +328,22 @@ fn explicit_entry(
     };
     add_assets(project, root, id, rel)?;
     let specifier = name.to_string();
-    project.entry_files.entry(specifier.clone()).or_insert_with(|| root.join(rel));
+    project.entry_files.entry(specifier.clone()).or_insert_with(|| root.path.join(rel));
     Ok(Some(specifier))
 }
 
-fn add_assets(project: &mut Project, root: &Path, id: &str, rel: &Path) -> io::Result<()> {
-    let path = root.join(rel);
-    inside(root, &path)?;
+fn add_assets(
+    project: &mut Project,
+    root: &PackageRoot<'_>,
+    id: &str,
+    rel: &Path,
+) -> io::Result<()> {
+    let path = root.path.join(rel);
+    root.check(&path)?;
     files(&path).try_for_each(|file| {
         let p = file?;
         let relative = p
-            .strip_prefix(root)
+            .strip_prefix(root.path)
             .map_err(invalid)?
             .to_str()
             .ok_or_else(|| invalid("non-UTF8 asset path"))?
@@ -400,9 +422,9 @@ fn collect_inputs(
         })
         .collect::<io::Result<_>>()?;
     let mut index = super::digests::Index::load(out)?;
-    for (path, content) in &mut facts {
-        *content = index.hash(path, |p| fs::open(p))?;
-    }
+    facts.iter_mut().try_for_each(|(path, content)| {
+        index.hash(path, |p| fs::open(p)).map(|digest| *content = digest)
+    })?;
     index.save(out)?;
     Ok((facts, watches))
 }
@@ -425,14 +447,16 @@ fn fingerprint(inputs: &KeyInputs<'_>, facts: &BTreeMap<PathBuf, String>) -> Str
     hash_field(&mut hash, inputs.tool.executable.as_os_str().as_encoded_bytes());
     hash_field(&mut hash, inputs.out.as_os_str().as_encoded_bytes());
     hash.update(facts.len().to_le_bytes());
-    for (path, content) in facts {
+    let mut hash = facts.iter().fold(hash, |mut hash, (path, content)| {
         hash_field(&mut hash, path.as_os_str().as_encoded_bytes());
         hash_field(&mut hash, content.as_bytes());
-    }
+        hash
+    });
     hash.update(inputs.cached.len().to_le_bytes());
-    for (_, path) in inputs.cached {
+    let hash = inputs.cached.iter().fold(hash, |mut hash, (_, path)| {
         hash_field(&mut hash, path.as_os_str().as_encoded_bytes());
-    }
+        hash
+    });
     data_encoding::HEXLOWER.encode(&hash.finalize())
 }
 
@@ -502,17 +526,11 @@ fn read_source(path: &Path, layout: SourceKind) -> io::Result<Option<SourceFile>
         .transpose()
 }
 
+// Unlike import-map paths, asset URLs include absolute prefixes and allow
+// empty segments, but every byte must be safe without URL escaping.
 fn safe_url(s: &str) -> bool {
     s.bytes().all(|c| c.is_ascii_alphanumeric() || b"/-_.@~".contains(&c))
         && !s.split('/').any(|p| matches!(p, "." | ".."))
-}
-
-fn inside(root: &Path, file: &Path) -> io::Result<()> {
-    if fs::canonicalize(file)?.starts_with(fs::canonicalize(root)?) {
-        Ok(())
-    } else {
-        Err(invalid(format!("{} escapes package root", file.display())))
-    }
 }
 
 fn cached_packages(
@@ -535,8 +553,99 @@ fn cached_packages(
 mod tests;
 
 #[cfg(test)]
+mod url_policy_tests {
+    #[rstest::rstest]
+    #[case::scoped_package("@ui/button-1.0/_~.js", (true, true))]
+    #[case::empty("", (true, false))]
+    #[case::absolute("/assets", (true, false))]
+    #[case::trailing_separator("assets/", (true, false))]
+    #[case::empty_segment("assets//main.js", (true, false))]
+    #[case::unicode("café.js", (false, true))]
+    #[case::space("my file.js", (false, true))]
+    #[case::current("assets/./main.js", (false, false))]
+    #[case::parent("assets/..", (false, false))]
+    #[case::encoded("assets/%2e", (false, false))]
+    #[case::control("main\n.js", (false, false))]
+    fn asset_and_import_map_paths(#[case] path: &str, #[case] expected: (bool, bool)) {
+        assert_eq!((super::safe_url(path), sofi_types::exports::safe_url_path(path)), expected);
+    }
+}
+
+#[cfg(test)]
 mod fingerprint_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::second_asset("assets = ['first.css', 'link/second.css']", None, "second.css")]
+    #[case::bundle("bundle = 'link/app.min.js', loader = 'bundle'", None, "app.min.js")]
+    #[case::manifest("assets = ['first.css']", Some("link/custom.json"), "custom.json")]
+    fn package_inputs_reject_symlinked_parents(
+        #[case] options: &str,
+        #[case] manifest: Option<&str>,
+        #[case] file: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let ui = root.join("ui");
+        fs::create_dir_all(&ui).unwrap();
+        fs::fixtures::write(
+            root.join("sofi.toml"),
+            format!("[dependencies]\nui = {{ path = 'ui', {options} }}\n"),
+        )
+        .unwrap();
+        let package = serde_json::json!({"name":"ui", "customElements": manifest});
+        fs::fixtures::write(ui.join("package.json"), package.to_string()).unwrap();
+        fs::fixtures::write(ui.join("first.css"), "").unwrap();
+        fs::fixtures::write(root.join(file), "").unwrap();
+        fs::fixtures::symlink(root, ui.join("link")).unwrap();
+        let tool = ToolIdentity::current().unwrap();
+        let error = load(root, &root.join("out"), None, &tool).err().unwrap();
+        let path = fs::canonicalize(&ui).unwrap().join("link").join(file);
+        assert!(
+            matches!(&error, BuildError::Library { source, .. } if source.to_string() == format!("{} escapes package root", path.display())),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    fn unpack_styles(dir: &Path) -> io::Result<()> {
+        fs::fixtures::write(dir.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#)?;
+        fs::fixtures::write(dir.join("b.css"), "")?;
+        fs::fixtures::write(dir.join("a.css"), "")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_assets_keep_original_paths_and_canonical_file_watches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        fs::fixtures::symlink(root, root.join("alias")).unwrap();
+        let cache = Cache::new(root.join("alias/cache"));
+        let integrity = crate::test_support::integrity(b"ui");
+        let package = cache.package(&integrity);
+        package.store(unpack_styles).unwrap();
+        fs::fixtures::write(
+            root.join("sofi.toml"),
+            format!(
+                r#"
+[dependencies]
+ui = {{ version = "^1", assets = ["b.css", "a.css"] }}
+[pins]
+ui = {{ version = "1.0.0", integrity = "{integrity}" }}
+"#
+            ),
+        )
+        .unwrap();
+        let tool = ToolIdentity::current().unwrap();
+        let (project, fingerprint) = load(root, &out, Some(&cache), &tool).unwrap();
+        assert!(fingerprint.watches.contains(&package.path().join("package.json")));
+        let paths: Vec<_> = project.styles.values().map(|name| &project.assets[name]).collect();
+        assert_eq!(paths, [&package.path().join("b.css"), &package.path().join("a.css")]);
+        assert!(paths.iter().all(|p| fingerprint.watches.contains(&fs::canonicalize(p).unwrap())));
+    }
 
     fn key(exe: &str, out: &str) -> String {
         let tool = ToolIdentity { executable: exe.into(), modified_nanos: 1, len: 2 };

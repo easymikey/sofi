@@ -85,6 +85,36 @@ fn is_bundle_path(path: &Path) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::config_alias("alias/sofi.toml", "project/vendor")]
+    #[case::vendor_alias("project/sofi.toml", "alias/vendor")]
+    fn vendor_used_excludes_cli_output_across_aliases(#[case] config: &str, #[case] out: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let project = dir.join("project");
+        copy_dir_all(&fixture("sync-kit"), &project.join("kit")).unwrap();
+        std::os::unix::fs::symlink(&project, dir.join("alias")).unwrap();
+        std::fs::write(
+            project.join("sofi.toml"),
+            r#"[dependencies]
+"@acme/kit" = { path = "kit", output = "src/ui.rs" }
+[pins]
+"#,
+        )
+        .unwrap();
+        std::fs::create_dir(project.join("vendor")).unwrap();
+        std::fs::write(project.join("vendor/old.html"), "<x-unused>").unwrap();
+        std::fs::write(project.join("index.html"), "<x-button>").unwrap();
+        let result =
+            sofi_in(dir, &["vendor", out, "--config", config, "--used", "--cache", "cache"])
+                .unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let dist = project.join("vendor/@acme/kit@1.0.0/dist");
+        assert!(dist.join("button.js").is_file());
+        assert!(!dist.join("unused.js").exists());
+    }
+
     #[test]
     fn init_vendor_writes_vendor_config_and_vendor_reads_default_dir() {
         let tmp = tempfile::tempdir().unwrap();

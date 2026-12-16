@@ -37,7 +37,7 @@ clap_mangen.workspace = true
 flate2.workspace = true
 miette = { workspace = true, features = ["fancy-no-syscall"] }
 rustls.workspace = true
-serde_json = { workspace = true, features = ["preserve_order"] }
+serde_json.workspace = true
 sha2.workspace = true
 sofi = { workspace = true, features = ["build"] }
 sofi-core.workspace = true
@@ -52,7 +52,7 @@ base64.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
 sofi-testkit = { path = "../sofi-testkit" }
-toml_edit.workspace = true
+toml_edit = { workspace = true, features = ["display"] }
 
 [lints]
 workspace = true

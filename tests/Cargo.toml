@@ -30,10 +30,9 @@ serde_json.workspace = true
 sofi = { workspace = true, features = ["pretty", "packages", "tooling", "askama"] }
 sofi-compile-tests = { path = "compile", features = ["maud", "askama"] }
 sofi-testkit = { path = "../crates/sofi-testkit" }
-sofi-types.workspace = true
 syn = { workspace = true, features = ["visit"] }
 tempfile.workspace = true
-toml_edit.workspace = true
+toml_edit = { workspace = true, features = ["display"] }
 
 [lints]
 workspace = true

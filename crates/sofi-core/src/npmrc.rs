@@ -39,7 +39,7 @@ pub enum Error {
         source: ParseError,
     },
     /// Multiple `.npmrc` lines or variables failed validation.
-    #[error("{}", .errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    #[error("{}", crate::error::separated(.errors, "; "))]
     Multiple {
         /// Every problem found in `.npmrc`.
         #[related]
@@ -644,6 +644,24 @@ mod tests {
         assert!(Arc::ptr_eq(&first.tokens.0, &second.tokens.0));
         assert_eq!(first.tokens, second.tokens);
         Ok(())
+    }
+
+    #[rstest]
+    #[case::invalid_url("registry=secret", "the value of registry in .npmrc is not a registry URL")]
+    #[case::expanded(
+        "registry=${URL}",
+        "the expanded registry setting in .npmrc is not a registry URL"
+    )]
+    #[case::unclosed("registry=secret${", "unclosed variable reference in .npmrc")]
+    fn combined_errors_preserve_order_and_hide_values(#[case] route: &str, #[case] first: &str) {
+        let text = Text::with_env(format!("{route}\n//h/:_authToken=secret${{TOKEN}}"), |name| {
+            (name == "URL").then(|| "secret".to_owned())
+        });
+        let error = Registries::read(&text).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("{first}; the variable TOKEN that .npmrc uses is not set")
+        );
     }
 
     #[test]

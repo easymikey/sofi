@@ -337,20 +337,26 @@ fn dependencies(
     items: &[NamedItem],
     included: impl Fn(&str) -> bool,
 ) -> BTreeMap<&str, BTreeSet<&str>> {
-    let mut deps = BTreeMap::<_, crate::Seen<_>>::new();
-    let keyed = items.iter().filter_map(|(key, names, _)| Some((key.as_deref()?, names)));
-    for (key, names) in keyed.filter(|(key, _)| included(key)) {
-        let refs = deps.entry(key).or_default();
-        let local = names.iter().map(String::as_str).filter(|&name| name != key && included(name));
-        add_references(refs, local);
-    }
-    deps.into_iter().map(|(key, refs)| (key, refs.into_keys().collect())).collect()
+    items
+        .iter()
+        .filter_map(|(key, names, _)| Some((key.as_deref()?, names)))
+        .filter(|(key, _)| included(key))
+        .fold(BTreeMap::<_, crate::Seen<_>>::new(), |mut deps, (key, names)| {
+            let refs = deps.entry(key).or_default();
+            let local =
+                names.iter().map(String::as_str).filter(|&name| name != key && included(name));
+            add_references(refs, local);
+            deps
+        })
+        .into_iter()
+        .map(|(key, refs)| (key, refs.into_keys().collect()))
+        .collect()
 }
 
 fn add_references<'a>(refs: &mut crate::Seen<&'a str>, names: impl Iterator<Item = &'a str>) {
-    for name in names {
+    names.for_each(|name| {
         refs.record(name);
-    }
+    });
 }
 
 /// A second distinct element reaching a helper makes it shared. Several roots
@@ -390,10 +396,10 @@ fn prefix_owner(key: &str, roots: &BTreeMap<String, usize>) -> Option<usize> {
 fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usize>> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
     let deps = dependencies(items, |name| keys.contains(name));
-    let mut owner = reached_by(&deps, roots);
-    for key in keys {
+    let owner = keys.into_iter().fold(reached_by(&deps, roots), |mut owner, key| {
         owner.entry(key).or_insert_with(|| prefix_owner(key, roots));
-    }
+        owner
+    });
     let shared = items
         .iter()
         .filter(|(key, ..)| {
@@ -706,10 +712,10 @@ fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
     } else {
         collect_idents(item.to_token_stream(), &mut names);
     }
-    let mut in_bodies = crate::Seen::default();
-    for name in names.iter() {
-        collect_idents(bodies.tokens(name), &mut in_bodies);
-    }
+    let in_bodies = names.iter().fold(crate::Seen::default(), |mut refs, name| {
+        collect_idents(bodies.tokens(name), &mut refs);
+        refs
+    });
     names.into_keys().chain(in_bodies.into_keys()).collect()
 }
 

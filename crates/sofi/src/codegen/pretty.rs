@@ -2,7 +2,7 @@
 //! one long line, so components put a placeholder in the macro and the body
 //! the backend printed as text is spliced in here, indented to the macro.
 
-use core::fmt::Write as _;
+use core::fmt::{self, Write as _};
 use std::collections::BTreeMap;
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use std::collections::btree_map::Entry;
@@ -135,28 +135,24 @@ fn apply_bodies(entries: &BTreeMap<String, String>, code: String) -> String {
     if entries.is_empty() {
         return code;
     }
-    let mut cursor = Some(0_usize);
-    let mut matches = code.match_indices(PREFIX);
-    core::iter::from_fn(|| next_spliced_chunk(entries, &code, &mut cursor, &mut matches)).collect()
+    fmt::from_fn(|f| write_bodies(f, entries, &code)).to_string()
 }
 
-fn next_spliced_chunk(
+fn write_bodies(
+    f: &mut fmt::Formatter<'_>,
     entries: &BTreeMap<String, String>,
     code: &str,
-    cursor: &mut Option<usize>,
-    matches: &mut std::str::MatchIndices<'_, &str>,
-) -> Option<String> {
-    let at_cursor = (*cursor)?;
-    if let Some((open, close, body)) =
-        matches.find_map(|(at, _)| splice_target(entries, code, at_cursor, at))
+) -> fmt::Result {
+    let mut cursor = 0;
+    let mut matches = code.match_indices(PREFIX);
+    while let Some((open, close, body)) =
+        matches.find_map(|(at, _)| splice_target(entries, code, cursor, at))
     {
-        let prefix = code.get(at_cursor..open).unwrap_or_default();
-        let formatted = format_spliced_body(code, open, body);
-        *cursor = Some(close + 1);
-        return Some(format!("{prefix}{formatted}"));
+        f.write_str(code.get(cursor..open).unwrap_or_default())?;
+        write_spliced_body(f, code, open, body)?;
+        cursor = close + 1;
     }
-    *cursor = None;
-    code.get(at_cursor..).filter(|tail| !tail.is_empty()).map(str::to_owned)
+    f.write_str(code.get(cursor..).unwrap_or_default())
 }
 
 fn splice_target<'a>(
@@ -276,19 +272,23 @@ fn drop_parents(frame: &mut TokenFrame) {
 const PREFIX: &str = "__sofi_body_";
 
 /// `{` ... `}` containing `body` indented one level deeper than the line of `open`.
-fn format_spliced_body(code: &str, open: usize, body: &str) -> String {
-    let line =
-        code.get(..open).and_then(|before| before.rfind('\n')).map(|start| start + 1).unwrap_or(0);
-    let indent: String =
-        code.get(line..).unwrap_or_default().chars().take_while(|c| *c == ' ').collect();
-    let lines: String = body
-        .lines()
-        .map(|body_line| match body_line {
-            "" => "\n".to_owned(),
-            body_line => format!("{indent}    {body_line}\n"),
-        })
-        .collect();
-    format!("{{\n{lines}{indent}}}")
+fn write_spliced_body(
+    f: &mut fmt::Formatter<'_>,
+    code: &str,
+    open: usize,
+    body: &str,
+) -> fmt::Result {
+    let before = code.get(..open).unwrap_or_default();
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    let indent = line.strip_suffix(line.trim_start_matches(' ')).unwrap_or_default();
+    f.write_str("{\n")?;
+    for body_line in body.lines() {
+        match body_line {
+            "" => f.write_str("\n")?,
+            _ => writeln!(f, "{indent}    {body_line}")?,
+        }
+    }
+    write!(f, "{indent}}}")
 }
 
 /// `text` with every line after the first indented one level, for a
@@ -303,7 +303,7 @@ pub(crate) fn indent_lines(text: &str) -> String {
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
 pub(crate) fn markup_children(children: &[String]) -> String {
-    children.iter().map(|child| ["\n    ", &indent_lines(child)].concat()).collect()
+    children.iter().flat_map(|child| child.split('\n')).flat_map(|line| ["\n    ", line]).collect()
 }
 
 /// The expression `tokens` as prettyplease prints it, without indentation:
@@ -316,9 +316,10 @@ pub(crate) fn markup_expr(tokens: &TokenStream) -> String {
         return tokens.to_string();
     };
     let text = prettyplease::unparse(&file);
-    let lines: Vec<&str> = text.lines().collect();
-    let body = lines.get(1..lines.len().saturating_sub(1)).unwrap_or_default();
-    body.iter().map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n")
+    let mut lines = text.lines();
+    lines.next_back();
+    let body = lines.skip(1).map(|line| line.strip_prefix("    ").unwrap_or(line));
+    body.flat_map(|line| ["\n", line]).skip(1).collect()
 }
 
 #[cfg(test)]
@@ -350,9 +351,12 @@ mod tests {
     }
 
     #[cfg(any(feature = "dioxus", feature = "leptos"))]
-    #[test]
-    fn formats_attribute_expressions() {
-        assert_eq!(markup_expr(&quote!(a + b)), "a + b");
+    #[rstest]
+    #[case::simple(quote!(a + b), "a + b")]
+    #[case::block(quote!({ let x = a; x + b }), "{\n    let x = a;\n    x + b\n}")]
+    #[case::empty(quote!(), "")]
+    fn formats_attribute_expressions(#[case] tokens: TokenStream, #[case] expected: &str) {
+        assert_eq!(markup_expr(&tokens), expected);
     }
 
     fn name(text: &str) -> Ident {
@@ -467,6 +471,12 @@ mod tests {
         quote! {},
         view(&name("One")),
         IN_TEXT
+    )]
+    #[case::multiline_body_preserves_blank_lines(
+        Bodies::default().with(&name("One"), "view", "first\n\n    last\n".to_owned()),
+        quote! {},
+        format!("fn f() {{\n    {}\n}}\n", view(&name("One"))),
+        "fn f() {\n    view! {\n        first\n\n            last\n    }\n}\n"
     )]
     #[case::an_empty_body_leaves_no_blank_line(
         Bodies::default().with(&name("One"), "view", String::new()),

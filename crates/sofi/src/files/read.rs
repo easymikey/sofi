@@ -523,17 +523,12 @@ pub(crate) fn project_sources_with_scan(
     skip_vendor_dir: Option<&Path>,
     scan: &[String],
 ) -> io::Result<Vec<crate::used::SourceFile>> {
-    use crate::used::{SourceFile, SourceKind};
-    let canonical_skip = skip_vendor_dir.and_then(|dir| sofi_io::canonicalize(dir).ok());
-    let raw_skip = skip_vendor_dir
-        .map(|dir| if dir.is_absolute() { dir.to_path_buf() } else { root.join(dir) });
-    let skip = (raw_skip.as_deref(), canonical_skip.as_deref());
-    let collected: std::collections::BTreeMap<PathBuf, SourceKind> = if scan.is_empty() {
-        let mut map = std::collections::BTreeMap::new();
-        collect_source_dir(root, root, skip, &mut map);
-        map
+    use crate::used::SourceFile;
+    let vendor = skip_vendor_dir.map(|dir| vendor_dir(root, dir));
+    let collected: ScanFiles = if scan.is_empty() {
+        default_sources(root, vendor.as_ref())
     } else {
-        scan.iter().flat_map(|pattern| scan_entry(root, pattern, skip)).collect()
+        scan.iter().flat_map(|pattern| scan_entry(root, pattern, vendor.as_ref())).collect()
     };
     collected
         .into_iter()
@@ -548,6 +543,46 @@ pub(crate) fn project_sources_with_scan(
 }
 
 #[cfg(feature = "tooling")]
+type ScanFiles = std::collections::BTreeMap<PathBuf, crate::used::SourceKind>;
+
+#[cfg(feature = "tooling")]
+struct VendorDir {
+    path: PathBuf,
+    canonical: Option<PathBuf>,
+}
+
+#[cfg(feature = "tooling")]
+fn vendor_dir(root: &Path, dir: &Path) -> VendorDir {
+    // The CLI may already have joined a relative config directory.
+    let path = if dir.starts_with(root) { dir.to_owned() } else { root.join(dir) };
+    let canonical = sofi_io::canonicalize(&path).ok();
+    VendorDir { path, canonical }
+}
+
+// Only the explicit traversal root can cross symlinks: DirEntry::file_type
+// does not follow them. Project the exclusion back into the walk's spelling.
+#[cfg(feature = "tooling")]
+fn vendor_under(base: &Path, vendor: Option<&VendorDir>) -> Option<PathBuf> {
+    let vendor = vendor?;
+    let real = vendor.canonical.as_ref().and_then(|_| sofi_io::canonicalize(base).ok());
+    let (skip, root) =
+        vendor.canonical.as_deref().zip(real.as_deref()).unwrap_or((&vendor.path, base));
+    if root.starts_with(skip) {
+        return Some(base.to_owned());
+    }
+    skip.strip_prefix(root).ok().map(|relative| base.join(relative))
+}
+
+#[cfg(feature = "tooling")]
+fn default_sources(root: &Path, vendor: Option<&VendorDir>) -> ScanFiles {
+    let skip = vendor_under(root, vendor);
+    if skip.as_deref() == Some(root) {
+        return ScanFiles::new();
+    }
+    collect_source_dir(root, root, skip.as_deref(), ScanFiles::new())
+}
+
+#[cfg(feature = "tooling")]
 fn scan_target_path(root: &Path, trimmed: &str) -> PathBuf {
     if trimmed == "." { root.to_path_buf() } else { root.join(trimmed) }
 }
@@ -556,7 +591,7 @@ fn scan_target_path(root: &Path, trimmed: &str) -> PathBuf {
 fn scan_entry(
     root: &Path,
     pattern: &str,
-    skip: (Option<&Path>, Option<&Path>),
+    vendor: Option<&VendorDir>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let normalized = pattern.replace('\\', "/");
     let trimmed = normalized.trim_end_matches('/');
@@ -565,12 +600,18 @@ fn scan_entry(
         return Vec::new();
     }
     if !trimmed.contains(['*', '?']) {
-        return scan_target(&scan_target_path(root, trimmed), skip);
+        let target = scan_target_path(root, trimmed);
+        let skip = vendor_under(&target, vendor);
+        return scan_target(&target, skip.as_deref());
     }
     let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
     let prefix_len = segments.iter().take_while(|seg| !seg.contains(['*', '?'])).count();
     let (prefix_segs, _) = segments.split_at_checked(prefix_len).unwrap_or((&[], &[]));
     let base_dir = prefix_segs.iter().fold(root.to_path_buf(), |path, seg| path.join(seg));
+    let skip = vendor_under(&base_dir, vendor);
+    if skip.as_deref() == Some(&base_dir) {
+        return Vec::new();
+    }
     let prefix_rel = prefix_segs.join("/");
     let compiled: Vec<_> = segments
         .into_iter()
@@ -579,14 +620,14 @@ fn scan_entry(
             name => GlobSegment::Name(wildmatch::WildMatch::new(name)),
         })
         .collect();
-    scan_glob_dir(&base_dir, &prefix_rel, &compiled, skip)
+    scan_glob_dir(&base_dir, &prefix_rel, &compiled, skip.as_deref())
 }
 
 #[cfg(feature = "tooling")]
-fn scan_target(
-    target: &Path,
-    skip: (Option<&Path>, Option<&Path>),
-) -> Vec<(PathBuf, crate::used::SourceKind)> {
+fn scan_target(target: &Path, skip: Option<&Path>) -> Vec<(PathBuf, crate::used::SourceKind)> {
+    if skip == Some(target) {
+        return Vec::new();
+    }
     match sofi_io::metadata(target) {
         Ok(meta) if meta.is_file() => {
             scan_file_kind(target).map(|kind| (target.to_path_buf(), kind)).into_iter().collect()
@@ -599,10 +640,7 @@ fn scan_target(
 }
 
 #[cfg(feature = "tooling")]
-fn scan_dir(
-    dir: &Path,
-    skip: (Option<&Path>, Option<&Path>),
-) -> Vec<(PathBuf, crate::used::SourceKind)> {
+fn scan_dir(dir: &Path, skip: Option<&Path>) -> Vec<(PathBuf, crate::used::SourceKind)> {
     sofi_io::read_dir(dir)
         .into_iter()
         .flatten()
@@ -614,7 +652,7 @@ fn scan_dir(
 #[cfg(feature = "tooling")]
 fn scan_dir_entry(
     entry: &sofi_io::DirEntry,
-    skip: (Option<&Path>, Option<&Path>),
+    skip: Option<&Path>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let path = entry.path();
     let Ok(file_type) = sofi_io::file_type(entry) else {
@@ -640,7 +678,7 @@ fn scan_glob_dir(
     dir: &Path,
     rel: &str,
     pat: &[GlobSegment],
-    skip: (Option<&Path>, Option<&Path>),
+    skip: Option<&Path>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     sofi_io::read_dir(dir)
         .into_iter()
@@ -655,7 +693,7 @@ fn scan_glob_entry(
     entry: &sofi_io::DirEntry,
     rel: &str,
     pat: &[GlobSegment],
-    skip: (Option<&Path>, Option<&Path>),
+    skip: Option<&Path>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let path = entry.path();
     let Ok(file_type) = sofi_io::file_type(entry) else {
@@ -712,41 +750,34 @@ pub(crate) fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
 }
 
 #[cfg(feature = "tooling")]
-fn collect_source_dir(
-    root: &Path,
-    dir: &Path,
-    skip: (Option<&Path>, Option<&Path>),
-    out: &mut std::collections::BTreeMap<PathBuf, crate::used::SourceKind>,
-) {
-    let Ok(entries) = sofi_io::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        visit_source_entry(root, &entry, skip, out);
-    }
+fn collect_source_dir(root: &Path, dir: &Path, skip: Option<&Path>, out: ScanFiles) -> ScanFiles {
+    sofi_io::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .fold(out, |files, entry| visit_source_entry(root, &entry, skip, files))
 }
 
 #[cfg(feature = "tooling")]
 fn visit_source_entry(
     root: &Path,
     entry: &sofi_io::DirEntry,
-    skip: (Option<&Path>, Option<&Path>),
-    out: &mut std::collections::BTreeMap<PathBuf, crate::used::SourceKind>,
-) {
+    skip: Option<&Path>,
+    mut files: ScanFiles,
+) -> ScanFiles {
     let path = entry.path();
     let Ok(file_type) = sofi_io::file_type(entry) else {
-        return;
+        return files;
     };
     if file_type.is_dir() && !should_skip_source_dir(&path, skip) {
-        collect_source_dir(root, &path, skip, out);
-        return;
+        return collect_source_dir(root, &path, skip, files);
     }
-    if file_type.is_dir() || !file_type.is_file() {
-        return;
+    if file_type.is_file()
+        && let Some(kind) = source_kind(root, &path)
+    {
+        files.entry(path).or_insert(kind);
     }
-    if let Some(kind) = source_kind(root, &path) {
-        out.entry(path).or_insert(kind);
-    }
+    files
 }
 
 #[cfg(feature = "tooling")]
@@ -766,18 +797,12 @@ fn source_kind(root: &Path, path: &Path) -> Option<crate::used::SourceKind> {
 }
 
 #[cfg(feature = "tooling")]
-fn should_skip_source_dir(
-    dir: &Path,
-    (raw_skip, canonical_skip): (Option<&Path>, Option<&Path>),
-) -> bool {
-    let skipped_name = dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| matches!(name, "target" | ".git" | "node_modules" | ".unlazy"));
-    if skipped_name || raw_skip.is_some_and(|skip| dir == skip) {
-        return true;
-    }
-    canonical_skip.is_some_and(|skip| sofi_io::canonicalize(dir).is_ok_and(|real| real == skip))
+fn should_skip_source_dir(dir: &Path, skip: Option<&Path>) -> bool {
+    skip == Some(dir)
+        || dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| matches!(name, "target" | ".git" | "node_modules" | ".unlazy"))
 }
 
 #[cfg(test)]
@@ -1007,6 +1032,34 @@ mod scan_tests {
         );
     }
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::default_layout(&[])]
+    #[case::directory(&["alias/pages"])]
+    #[case::glob(&["alias/pages/**/*.html"])]
+    #[case::vendor_glob(&["pages/vendor/**/*.html", "pages/keep.html"])]
+    #[case::nested_directory(&["alias/pages/vendor/sub", "pages/keep.html"])]
+    #[case::explicit_file(&["pages/vendor/sub/ignore.html", "pages/keep.html"])]
+    fn scan_excludes_vendor_aliases_under_symlinked_roots(#[case] patterns: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("project");
+        sofi_io::create_dir_all(root.join("pages/vendor/sub")).unwrap();
+        sofi_io::fixtures::symlink(&root, root.join("alias")).unwrap();
+        sofi_io::fixtures::symlink(root.join("pages/vendor"), root.join("vendor-alias")).unwrap();
+        sofi_io::fixtures::write(root.join("pages/vendor/sub/ignore.html"), "ignore").unwrap();
+        sofi_io::fixtures::write(root.join("pages/keep.html"), "keep").unwrap();
+        let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
+        let files = super::project_sources_with_scan(&root, Some(Path::new("vendor-alias")), &scan)
+            .unwrap();
+        assert_eq!(
+            files,
+            [crate::used::SourceFile {
+                kind: crate::used::SourceKind::Html,
+                text: "keep".to_owned()
+            }]
+        );
+    }
+
     #[test]
     fn scan_templates_excludes_explicit_binary_before_reading() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1014,7 +1067,7 @@ mod scan_tests {
         sofi_io::fixtures::create_dir(&dir).unwrap();
         let logo = dir.join("logo.png");
         sofi_io::fixtures::write(&logo, [0xff, 0xfe]).unwrap();
-        assert_eq!(super::scan_target(&logo, (None, None)), []);
+        assert_eq!(super::scan_target(&logo, None), []);
     }
 
     #[test]

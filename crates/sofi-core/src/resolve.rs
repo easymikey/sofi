@@ -102,7 +102,7 @@ pub enum Error {
     /// when no version satisfies it alone).
     #[error(
         "no version of {name} satisfies {}",
-        .requirements.iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ")
+        crate::error::separated(.requirements, " and ")
     )]
     Conflict {
         /// The package.

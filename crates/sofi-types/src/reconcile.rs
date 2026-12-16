@@ -204,10 +204,7 @@ fn write_feature_table(
         return Ok(());
     }
     f.write_str("[features]")?;
-    for (feature, needs) in features {
-        write!(f, "\n{feature:?} = {needs:?}")?;
-    }
-    Ok(())
+    features.iter().try_for_each(|(feature, needs)| write!(f, "\n{feature:?} = {needs:?}"))
 }
 
 /// A conflict preventing reconciliation of planned output against disk or
