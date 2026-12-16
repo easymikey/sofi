@@ -494,12 +494,12 @@ pub enum Write {
 /// The flag `--dry-run`, as clap sets it.
 impl From<bool> for Write {
     fn from(dry: bool) -> Self {
-        // A one-field tuple: `match dry { true => .. }` is `match_bool`, `if` is a nested block.
-        match (dry,) {
-            (true,) => Self::Preview,
-            (false,) => Self::Apply,
-        }
+        write_mode(dry)
     }
+}
+
+const fn write_mode(dry: bool) -> Write {
+    if dry { Write::Preview } else { Write::Apply }
 }
 
 /// How lines for a program or a person are laid out.

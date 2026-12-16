@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots, add, prune::pruned_line},
+    command::{Command, PathLibraries, ProjectRoots, prune::pruned_line},
     config::{Config, ConfigDocument, Problem, Section},
     error, file,
     package_name::PackageName,
@@ -97,11 +97,11 @@ impl Removal {
         let (Remove { config: asked, name, .. }, config_file, _, registries) =
             read.into_config_parts();
         let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         require_entry(&name, &path, doc.names())?;
         let output = doc.output_of(&name);
         let stored_pins = doc.pins();
-        let doc = doc.without_dependency(&name).map_err(add::config_file_error)?;
+        let doc = doc.without_dependency(&name)?;
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let remaining_config = Config::read(&path, &doc.text(), registries.clone());
         let (config, libraries, config_problems) = match remaining_config {

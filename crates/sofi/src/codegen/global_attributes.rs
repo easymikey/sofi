@@ -446,15 +446,9 @@ pub(super) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream 
         }
     });
     let slots_and_write = element_buf_slots_and_write();
+    let name_guard = sofi_types::attribute_name_guard!(quote);
     quote! {
-        /// Whether `name` can sit in markup as an attribute name: not empty, no
-        /// whitespace or control character, none of `"'<>/=`.
-        fn is_name(name: &str) -> bool {
-            !name.is_empty()
-                && !name.chars().any(|c| {
-                    c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)
-                })
-        }
+        #name_guard
 
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
         struct #buf_name {
@@ -580,6 +574,7 @@ fn element_buf_slots_and_write() -> TokenStream {
 /// `write_texts` and `write_pairs`, which element `Display` impls call for
 /// global attributes.
 pub(super) fn write_globals() -> TokenStream {
+    let name_guard = sofi_types::attribute_name_guard!(quote);
     quote! {
         /// Writes ` name="value"` for each set value, the value escaped.
         fn write_texts(
@@ -598,14 +593,7 @@ pub(super) fn write_globals() -> TokenStream {
             Ok(())
         }
 
-        /// Whether `name` can sit in markup as an attribute name: not empty, no
-        /// whitespace or control character, none of `"'<>/=`.
-        fn is_name(name: &str) -> bool {
-            !name.is_empty()
-                && !name.chars().any(|c| {
-                    c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)
-                })
-        }
+        #name_guard
 
         /// Writes `{start}name="value"` for each pair with a valid name, both
         /// escaped.

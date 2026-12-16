@@ -2,7 +2,7 @@
 
 use core::{borrow::Borrow, fmt, ops::Deref, str::FromStr};
 
-use sofi_types::element::TagName;
+use sofi_types::element::{TagName, is_attribute_name};
 
 use crate::manifest::Deprecated;
 
@@ -25,10 +25,7 @@ impl FromStr for MarkupName {
     type Err = InvalidMarkupName;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        let valid = !name.is_empty()
-            && !name
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || "\"'<>/={}".contains(c));
+        let valid = is_attribute_name(name) && !name.contains(['{', '}']);
         valid.then(|| Self(name.into())).ok_or(InvalidMarkupName)
     }
 }
@@ -703,6 +700,13 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::{AttributeFormat, UnionMember, ValueKind};
+
+    #[rstest::rstest]
+    #[case::opening_brace("data-{")]
+    #[case::closing_brace("data-}")]
+    fn manifest_names_reject_macro_delimiters(#[case] name: &str) {
+        assert_eq!(name.parse::<super::MarkupName>(), Err(super::InvalidMarkupName));
+    }
 
     #[test]
     fn flags_and_unknown_types_write_as_flag_and_text() {

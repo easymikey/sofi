@@ -792,7 +792,7 @@ fn generate_core(
     )
     .map_err(|error| crate::error::with_manifest_path(error, Path::new(source)))?;
     #[cfg(not(feature = "pretty"))]
-    let _ = structs;
+    drop(structs);
     let diagnostics: Vec<Diagnostic> =
         diagnostics.into_iter().chain(prefix_diagnostics).chain(cache_diagnostics).collect();
     Ok(GeneratedSource {

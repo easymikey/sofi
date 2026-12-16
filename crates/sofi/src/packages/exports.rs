@@ -288,7 +288,11 @@ pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
     entries: impl IntoIterator<Item = PathBuf>,
     (scope, fs): (&DeclarationSources<'_>, &mut F),
 ) -> (LoadedDeclarations<'a>, Vec<Diagnostic>) {
-    let boundary = Boundary::new(roots, scope.cache_npm(fs), fs);
+    #[cfg(feature = "packages")]
+    let cache_npm = scope.cache.and_then(|cache| fs.canonicalize(&cache.npm()));
+    #[cfg(not(feature = "packages"))]
+    let cache_npm = None;
+    let boundary = Boundary::new(roots, cache_npm.clone(), fs);
     let resolver = build_dts_resolver(fs.resolver_fs());
     let mut loader = Loader { scope, boundary: &boundary, resolver: &resolver, fs };
     let entries: BTreeSet<_> = entries.into_iter().collect();
@@ -318,7 +322,7 @@ pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
     let declarations = Declarations::new(
         roots.types.to_path_buf(),
         graph,
-        scope.cache_npm(fs),
+        cache_npm,
         fs.canonicalize(roots.types),
     )
     .with_package_entry(package_entry)
@@ -695,16 +699,6 @@ pub(crate) struct DeclarationSources<'a> {
 }
 
 impl DeclarationSources<'_> {
-    #[cfg(feature = "packages")]
-    fn cache_npm<F: PackageFs>(&self, fs: &F) -> Option<PathBuf> {
-        self.cache.and_then(|cache| fs.canonicalize(&cache.npm()))
-    }
-
-    #[cfg(not(feature = "packages"))]
-    fn cache_npm<F: PackageFs>(&self, _fs: &F) -> Option<PathBuf> {
-        None
-    }
-
     /// The cache directory of the version pinned for `name`, or that version
     /// when the cache lacks it; `None` when `name` is not pinned.
     fn pinned_package_dir<F: PackageFs>(

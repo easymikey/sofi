@@ -63,7 +63,6 @@ use crate::{
     npmrc::Registries,
     package_name::{PackageId, PackageName},
     pin::Pins,
-    registry::Packument,
     report::{Format, IntoReport, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Resolution},
 };
@@ -191,7 +190,7 @@ struct Shell<'w> {
     events: Vec<Event>,
 }
 
-impl Shell<'_> {
+impl<'w> Shell<'w> {
     #[expect(
         clippy::disallowed_methods,
         reason = "the plan's events grow in place; rebuilding the list per event is quadratic"
@@ -208,11 +207,11 @@ impl Shell<'_> {
 
     /// Looks up every query in `queries` in one wavefront, emitting each unique
     /// query's event in canonical order and returning outputs in input order.
-    fn wave<Q: Query>(
+    fn wave<Q: Query + 'w>(
         &mut self,
         queries: impl IntoIterator<Item = Q>,
     ) -> Result<Vec<Q::Output>, Stop> {
-        shell_wave(self, queries)
+        Ok(shell_wave(self, queries)?.map(|(_, output)| output.clone()).collect())
     }
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
@@ -236,10 +235,10 @@ fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, S
         .ok_or_else(|| Stop::Requests(BTreeSet::from([query.into_request()])))
 }
 
-fn shell_wave<Q: Query>(
-    shell: &mut Shell<'_>,
+fn shell_wave<'w, Q: Query + 'w>(
+    shell: &mut Shell<'w>,
     queries: impl IntoIterator<Item = Q>,
-) -> Result<Vec<Q::Output>, Stop> {
+) -> Result<impl Iterator<Item = (Q, &'w Q::Output)>, Stop> {
     let requested: Vec<Q> = queries.into_iter().collect();
     let unique: BTreeSet<Q> = requested.iter().cloned().collect();
     let table = Q::table(shell.responses);
@@ -254,7 +253,9 @@ fn shell_wave<Q: Query>(
     if !missing.is_empty() {
         return Err(Stop::Requests(missing));
     }
-    Ok(requested.iter().filter_map(|query| table.get(query.key()).cloned()).collect())
+    Ok(requested
+        .into_iter()
+        .filter_map(move |query| table.get(query.key()).map(|answer| (query, answer))))
 }
 
 /// Where every plan starts: a project nothing is known about yet.
@@ -752,60 +753,35 @@ fn resolve_packages(
     match step {
         ControlFlow::Break(found) => Ok(found.map_err(ResolutionFailure::from)),
         ControlFlow::Continue(missing) => {
-            match lookup_packuments(shell, value.registries(), missing)? {
-                Ok(fetched) => resolve_packages(
-                    shell,
-                    value,
-                    fetched.into_iter().fold(packuments, |acc, (n, p)| acc.with(n, p)),
-                ),
+            match lookup_packuments(shell, value.registries(), missing, packuments)? {
+                Ok(fetched) => resolve_packages(shell, value, fetched),
                 Err(error) => Ok(Err(error.into())),
             }
         }
     }
 }
 
-/// Fetches and parses a wavefront of packuments using [`PackumentMemo`] across rounds.
+/// Borrow the raw responses and share the parsed packuments across replay rounds.
 fn lookup_packuments(
     shell: &mut Shell<'_>,
     registries: &Registries,
     names: BTreeSet<PackageName>,
-) -> Result<Result<Vec<(PackageName, Packument)>, RegistryError>, Stop> {
-    let queries: Vec<(PackageName, Registry)> = names
-        .into_iter()
-        .map(|name| {
-            let reg = registries.of(&name);
-            (name, reg)
-        })
-        .collect();
-    let responses = shell.wave(queries.iter().cloned())?;
-    let mut parsed = Vec::with_capacity(queries.len());
-    for ((name, registry), answer) in queries.into_iter().zip(responses) {
-        let packument = match parse_packument_answer(shell, &name, &registry, answer) {
-            Ok(Ok(packument)) => packument,
-            Ok(Err(error)) => return Ok(Err(with_route_hint(error, registries))),
-            Err(stop) => return Err(stop),
+    mut packuments: Packuments,
+) -> Result<Result<Packuments, RegistryError>, Stop> {
+    let queries = names.into_iter().map(|name| {
+        let registry = registries.of(&name);
+        (name, registry)
+    });
+    let memo = &shell.responses.packument_memo;
+    for ((name, registry), answer) in shell_wave(shell, queries)? {
+        let text = match answer {
+            Ok(text) => text,
+            Err(error) => return Ok(Err(with_route_hint(error.clone(), registries))),
         };
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "collect parsed wave entries with preallocated capacity"
-        )]
-        parsed.push((name, packument));
+        let parsed = memo.get_or_parse(&name, &registry.url, text)?;
+        packuments = packuments.with_missing(name, parsed);
     }
-    Ok(Ok(parsed))
-}
-
-fn parse_packument_answer(
-    shell: &Shell<'_>,
-    name: &PackageName,
-    registry: &Registry,
-    answer: Result<String, RegistryError>,
-) -> Result<Result<Packument, RegistryError>, Stop> {
-    let text = match answer {
-        Ok(text) => text,
-        Err(error) => return Ok(Err(error)),
-    };
-    let cached = shell.responses.packument_memo.get_or_parse(name, &registry.url, &text)?;
-    Ok(Ok(Packument::clone(&cached)))
+    Ok(Ok(packuments))
 }
 
 /// `error`, with the hint at a private scope when it is the miss of a scoped

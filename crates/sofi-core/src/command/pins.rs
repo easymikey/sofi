@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, add},
+    command::Command,
     config::ConfigDocument,
     error,
     file::{self, Paths},
@@ -57,7 +57,7 @@ impl PinListing {
     fn of(read: Read<Pins>) -> Result<Self, error::Error> {
         let (Pins { config: asked, .. }, config, _, _) = read.into_config_parts();
         let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         let versions = doc.pins().versions();
         Ok(Self { versions })
     }

@@ -1,5 +1,50 @@
 //! The tag of a custom element, parsed once.
 
+/// Emit the same guard as Rust here and as tokens in standalone generated modules.
+///
+/// # Examples
+///
+/// ```
+/// macro_rules! define { ($guard:item) => { $guard }; }
+/// sofi_types::attribute_name_guard!(define);
+/// assert!(is_name("data-mode"));
+/// ```
+#[macro_export]
+macro_rules! attribute_name_guard {
+    ($emit:ident) => {
+        $emit! {
+            /// Whether `name` can sit in markup as an attribute name: not empty, no
+            /// whitespace or control character, none of `"'<>/=`.
+            fn is_name(name: &str) -> bool {
+                !name.is_empty()
+                    && !name.chars().any(|c| {
+                        c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)
+                    })
+            }
+        }
+    };
+}
+
+/// Whether a raw attribute name can be written directly into markup.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::element::is_attribute_name;
+/// assert!(is_attribute_name("aria-label"));
+/// assert!(!is_attribute_name("data-value="));
+/// ```
+#[must_use]
+pub fn is_attribute_name(name: &str) -> bool {
+    macro_rules! define {
+        ($guard:item) => {
+            $guard
+        };
+    }
+    attribute_name_guard!(define);
+    is_name(name)
+}
+
 /// The tag of a custom element, the HTML custom element name: a lower-case
 /// ASCII letter, then lower-case letters, digits, `-`, `.`, `_` or the
 /// non-ASCII letters the standard allows, with at least one `-`. The
@@ -106,6 +151,16 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::braces_in_raw_name("data-{key}", true)]
+    #[case::empty("", false)]
+    #[case::unicode_space("aria-\u{a0}label", false)]
+    #[case::control("data-\0", false)]
+    #[case::assignment("onfocus=", false)]
+    fn raw_attribute_names(#[case] name: &str, #[case] valid: bool) {
+        assert_eq!(is_attribute_name(name), valid);
+    }
 
     #[rstest]
     #[case::plain("sl-button")]

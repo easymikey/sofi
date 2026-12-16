@@ -455,6 +455,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cached_alias_preserves_argument_spelling() {
+        let dts = "type Callback<T> = (x: T) => T;";
+        let actual =
+            parse_dts("a.d.ts", dts, "[Callback<string | number>, Callback<| string | number>][1]");
+        assert_eq!(
+            actual.kind,
+            ValueKind::JsOnly(HostValue {
+                kind: HostKind::Function,
+                text: "(x: | string | number) => | string | number".into(),
+            })
+        );
+    }
+
     #[rstest::rstest]
     #[case::references_only(
         "(T: { T: T; 'T': 'T'; fn<T>(x: T): T; after: T }) => `T-${T}`",
@@ -471,6 +485,12 @@ mod tests {
         "A | B",
         "(xs: (A | B)[], key: keyof (A | B)) => [(A | B)['x'], (A | B) & U, (A | B)[], (A | B)?, ...(A | B)[]]"
     )]
+    #[case::leading_union(
+        "(x: null | T) => [T[], T]",
+        "| A /* keep */ | B",
+        "(x: null | (| A /* keep */ | B)) => [(| A /* keep */ | B)[], | A /* keep */ | B]"
+    )]
+    #[case::leading_intersection("(x: U & T) => T", "& A & B", "(x: U & (& A & B)) => & A & B")]
     #[case::callback_argument(
         "(x: T | null) => Promise<T>",
         "() => number",

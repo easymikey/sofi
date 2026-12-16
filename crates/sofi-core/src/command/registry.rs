@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     cli::RegistryValueParser,
-    command::{Command, add::config_file_error},
+    command::Command,
     config::{self, ConfigDocument, NamedRegistryEdit, read_file},
     error,
     file::{self, File, Paths},
@@ -173,8 +173,8 @@ fn plan_registry_edit<C: Paths>(
         File::Missing { path } => (path, String::new()),
         File::Found { .. } => file.into_text()?,
     };
-    let document = ConfigDocument::parse(&path, &original).map_err(config_file_error)?;
-    let text = edit(document, &flags).map_err(config_file_error)?.text();
+    let document = ConfigDocument::parse(&path, &original)?;
+    let text = edit(document, &flags)?.text();
     read_file(&path, &text).map_err(|problems| error::Error::Config { problems })?;
     Ok(Report::config_edit(path, text))
 }

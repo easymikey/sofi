@@ -32,7 +32,7 @@ use crate::{
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dependencies(alloc::collections::BTreeMap<PackageName, Result<Range, ParseError>>);
 
 impl<'de> serde::Deserialize<'de> for Dependencies {

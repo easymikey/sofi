@@ -142,7 +142,7 @@ pub enum Error {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Packuments(BTreeMap<PackageName, Rc<Packument>>);
 
 impl Packuments {
@@ -153,10 +153,15 @@ impl Packuments {
         drop(self.0.insert(name, Rc::new(packument)));
         self
     }
+
+    pub(crate) fn with_missing(mut self, name: PackageName, packument: Rc<Packument>) -> Self {
+        self.0.entry(name).or_insert(packument);
+        self
+    }
 }
 
 /// A package of the tree: the version picked and that release.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRelease {
     /// The version picked.
     pub version: Version,
@@ -171,7 +176,7 @@ impl ResolvedRelease {
 }
 
 /// The resolved tree: the version picked for each package.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution(BTreeMap<PackageName, ResolvedRelease>);
 
 impl From<&Resolution> for Pins {
@@ -786,6 +791,20 @@ mod tests {
             name: name(package)?,
             version: Version::parse(version)?,
         }))
+    }
+
+    #[test]
+    fn resolution_shares_the_supplied_release() -> TestResult {
+        let package = name("lib")?;
+        let (version, release) = release("1.0.0", &[])?;
+        let registry =
+            Packument::new([(version, Rc::clone(&release))].into(), BTreeSet::new(), None);
+        let packages = Packuments::default().with(package.clone(), registry);
+        let roots = requirements(&[("lib", "^1")])?;
+        let tree =
+            resolve_wave(&roots, &PreferredVersions::new(), &packages).break_value().unwrap()?;
+        assert!(Rc::ptr_eq(&tree.get(&package).unwrap().release, &release));
+        Ok(())
     }
 
     #[test]

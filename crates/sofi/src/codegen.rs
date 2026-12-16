@@ -360,8 +360,6 @@ pub(crate) fn generate_module(
         &module,
         json,
     );
-    #[cfg(not(feature = "pretty"))]
-    let _ = refs;
     build_module_source(
         tokens,
         json,
@@ -633,8 +631,7 @@ fn backend_items(
 ) -> (Vec<TokenStream>, TokenStream) {
     let renders: Vec<TokenStream> =
         codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
-    let mut module = backend.module_items(&ModuleCode { elements: codes, tag, html, bundle_url });
-    drop(module.component_module.take());
+    let module = backend.module_items(&ModuleCode { elements: codes, tag, html, bundle_url });
     let module = json.absorb(module);
     (renders, module)
 }

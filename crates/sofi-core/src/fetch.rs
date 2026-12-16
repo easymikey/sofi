@@ -172,12 +172,12 @@ pub enum TarballChangePolicy {
 /// The flag `--accept-tarball-change`, as clap sets it.
 impl From<bool> for TarballChangePolicy {
     fn from(accept: bool) -> Self {
-        // A one-field tuple: `match accept { true => .. }` is `match_bool`, `if` is a nested block.
-        match (accept,) {
-            (true,) => Self::Accept,
-            (false,) => Self::Refuse,
-        }
+        tarball_change_policy(accept)
     }
+}
+
+const fn tarball_change_policy(accept: bool) -> TarballChangePolicy {
+    if accept { TarballChangePolicy::Accept } else { TarballChangePolicy::Refuse }
 }
 
 impl TarballChangePolicy {

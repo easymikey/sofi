@@ -89,7 +89,7 @@ impl Why {
         let (Why { package, config: asked, .. }, config_file, _, registries) =
             read.into_config_parts();
         let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(super::add::config_file_error)?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         let libraries = PathLibraries::from_config(&doc)?;
         let config = super::add::config_of(&path, &doc, registries)?;
         Ok(ProjectRoots::new(config, libraries, WhyQuery { package, path, names: doc.names() }))

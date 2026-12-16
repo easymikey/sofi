@@ -148,7 +148,7 @@ impl LibraryOptions {
 }
 
 /// One `[dependencies]` entry of the config file as written.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dependency {
     /// A library with a Custom Elements Manifest, whose code `sofi gen` writes
     /// to its `output`.
@@ -181,7 +181,7 @@ impl Dependency {
 }
 
 /// A [`Dependency`] that has an `output`.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryGeneration {
     /// Where its library comes from.
     pub source: Source,
@@ -664,7 +664,7 @@ pub fn select_config_file(sofi_toml: File, cargo_toml: File) -> Result<File, fil
 }
 
 /// Build-script output settings. `module` defaults to `ui.rs`.
-#[derive(Debug, Default, serde::Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildConfig {
     /// Filename included from `OUT_DIR`.
@@ -674,7 +674,7 @@ pub struct BuildConfig {
 }
 
 /// The config file, every entry checked.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigEntries {
     /// Build-script settings.
     pub build: BuildConfig,
@@ -1076,7 +1076,7 @@ pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Proble
 /// let entries = FetchEntries::default();
 /// assert!(entries.libraries.is_empty() && entries.pins.is_empty());
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FetchEntries {
     pub(crate) bundles: Bundles,
     pub(crate) routes: Routes,
@@ -1093,7 +1093,7 @@ pub struct FetchEntries {
 /// A config read for the resolver: the directory its paths are relative to,
 /// the registry packages its libraries ask for, its pins, and the registry
 /// routes from TOML and `.npmrc`.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a config does nothing until the plan goes on from it"]
 pub struct Config {
     dir: PathBuf,
@@ -1277,7 +1277,7 @@ pub enum DependencyKind {
 }
 
 /// One `[dependencies]` entry to write: its source and what it is for.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyEdit {
     /// The dependency key.
     pub name: PackageName,

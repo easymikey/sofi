@@ -25,7 +25,7 @@ use crate::{
 /// [`Plan::resolve`](super::Plan::resolve) and
 /// [`Plan::try_resolve`](super::Plan::try_resolve) make one, and a failed
 /// search never does.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a finished search does nothing until a pure step reads what it found"]
 pub struct Resolved<T> {
     pub(super) value: T,

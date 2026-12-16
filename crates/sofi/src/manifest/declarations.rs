@@ -8,11 +8,12 @@ use std::{
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BindingPattern, Class, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
-    Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
+    BindingPattern, Class, ExportDefaultDeclarationKind, Expression, ImportDeclarationSpecifier,
+    Program, Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
     TSImportTypeQualifier, TSInterfaceDeclaration, TSInterfaceHeritage, TSSignature, TSType,
     TSTypeAliasDeclaration, TSTypeParameter, VariableDeclarator,
 };
+use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use oxc_syntax::number::ToJsString as _;
@@ -278,7 +279,8 @@ impl DeclarationSource for Declarations {
             .modules
             .iter()
             .filter_map(|(path, file)| Some((path.as_path(), file.source.as_deref()?)))
-            .filter_map(|(path, source)| Some((path, parse_module(allocator, source)?)))
+            .filter_map(|(path, source)| Some((path, parse_program(allocator, source)?)))
+            .map(|(path, program)| (path, build_arena_module(program)))
             .collect();
         ArenaDeclarations { declarations: self, modules: ModuleIndex::Fixture(modules) }
     }
@@ -1104,21 +1106,25 @@ pub(crate) fn parse_in<'a>(
     source: &str,
     resolve: impl FnMut(&str) -> Resolution,
 ) -> (DeclarationFile, Option<ArenaModule<'a>>) {
-    let module = parse_module(allocator, allocator.alloc_str(source));
-    let file = module.as_ref().map(|module| bindings(module, resolve)).unwrap_or_default();
-    (file, module)
+    let Some(program) = parse_program(allocator, allocator.alloc_str(source)) else {
+        return (DeclarationFile::default(), None);
+    };
+    let module = build_arena_module(program);
+    let file = bindings(&module, program, resolve);
+    (file, Some(module))
 }
 
 #[cfg(test)]
 pub(crate) fn parse(source: &str, resolve: impl FnMut(&str) -> Resolution) -> DeclarationFile {
     let allocator = Allocator::default();
-    let Some(module) = parse_module(&allocator, source) else { return DeclarationFile::default() };
-    DeclarationFile { source: Some(source.to_owned()), ..bindings(&module, resolve) }
+    let (file, module) = parse_in(&allocator, source, resolve);
+    DeclarationFile { source: module.map(|_| source.to_owned()), ..file }
 }
 
-fn bindings(
-    arena_mod: &ArenaModule<'_>,
-    mut resolve: impl FnMut(&str) -> Resolution,
+fn bindings<'a>(
+    arena_mod: &ArenaModule<'a>,
+    program: &'a Program<'a>,
+    resolve: impl FnMut(&str) -> Resolution,
 ) -> DeclarationFile {
     let names: BTreeMap<String, BindingKind> =
         arena_mod.types.iter().map(|(k, v)| ((*k).to_owned(), type_def_kind(v))).collect();
@@ -1128,8 +1134,7 @@ fn bindings(
         arena_mod.exports.iter().map(|(k, v)| ((*k).to_owned(), type_def_kind(v))).collect();
     let stars: Vec<String> = arena_mod.stars.iter().map(|s| (*s).to_owned()).collect();
     let declared: BTreeSet<String> = arena_mod.declared.iter().map(|s| (*s).to_owned()).collect();
-    let (resolved, missing, absent) =
-        resolve_specifiers((&names, &values, &exports, &stars), &mut resolve);
+    let (resolved, missing, absent) = resolve_specifiers(arena_mod, program, resolve);
     DeclarationFile {
         #[cfg(test)]
         source: None,
@@ -1165,257 +1170,249 @@ fn value_def_kind(def: &ArenaValueDef<'_>) -> BindingKind {
 
 type ResolvedSpecifiers = (BTreeMap<String, PathBuf>, BTreeSet<UncachedPackage>, BTreeSet<PathBuf>);
 
-type BindingMaps<'a> = (
-    &'a BTreeMap<String, BindingKind>,
-    &'a BTreeMap<String, BindingKind>,
-    &'a BTreeMap<String, BindingKind>,
-    &'a [String],
-);
+struct ImportResolver<'a, F> {
+    resolve: F,
+    resolutions: BTreeMap<&'a str, Resolution>,
+}
 
-fn resolve_specifiers(
-    (names, values, exports, stars): BindingMaps<'_>,
-    resolve: &mut impl FnMut(&str) -> Resolution,
+impl<'a, F: FnMut(&str) -> Resolution> ImportResolver<'a, F> {
+    fn resolve_once(&mut self, specifier: &'a str) {
+        self.resolutions.entry(specifier).or_insert_with(|| (self.resolve)(specifier));
+    }
+}
+
+impl<'a, F: FnMut(&str) -> Resolution> Visit<'a> for ImportResolver<'a, F> {
+    fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
+        self.resolve_once(it.source.value.as_str());
+        walk::walk_ts_import_type(self, it);
+    }
+}
+
+fn resolve_specifiers<'a>(
+    module: &ArenaModule<'a>,
+    program: &'a Program<'a>,
+    resolve: impl FnMut(&str) -> Resolution,
 ) -> ResolvedSpecifiers {
-    let specifiers: BTreeSet<&String> = names
+    let mut imports = ImportResolver { resolve, resolutions: BTreeMap::new() };
+    let bindings = module.types.values().chain(module.exports.values());
+    let sources = bindings.filter_map(|binding| match binding {
+        ArenaTypeDef::Import { from, .. } => *from,
+        ArenaTypeDef::Alias { .. } | ArenaTypeDef::Interface { .. } | ArenaTypeDef::Enum(_) => None,
+    });
+    for specifier in sources.chain(module.stars.iter().copied()) {
+        imports.resolve_once(specifier);
+    }
+    imports.visit_program(program);
+    let absent = imports
+        .resolutions
         .values()
-        .chain(values.values())
-        .chain(exports.values())
-        .filter_map(|def| match def {
-            BindingKind::Import { from, .. } => from.as_ref(),
-            BindingKind::Local { .. } => None,
-        })
-        .chain(stars)
-        .collect();
-    let resolutions: Vec<(&String, Resolution)> =
-        specifiers.into_iter().map(|spec| (spec, resolve(spec))).collect();
-    let resolved = resolutions
-        .iter()
-        .filter_map(|(spec, res)| match res {
-            Resolution::Found(target) => Some(((*spec).clone(), target.clone())),
-            Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
-        })
-        .collect();
-    let absent = resolutions
-        .iter()
-        .filter_map(|(_, res)| match res {
+        .filter_map(|res| match res {
             Resolution::NotCached(pkg) => pkg.dir.clone(),
             Resolution::Nowhere(wanted) => wanted.clone(),
             Resolution::Found(_) => None,
         })
         .collect();
-    let missing = resolutions
-        .into_iter()
-        .filter_map(|(_, res)| match res {
-            Resolution::NotCached(pkg) => Some(pkg),
+    let missing = imports
+        .resolutions
+        .values()
+        .filter_map(|res| match res {
+            Resolution::NotCached(pkg) => Some(pkg.clone()),
             Resolution::Found(_) | Resolution::Nowhere(_) => None,
+        })
+        .collect();
+    let resolved = imports
+        .resolutions
+        .into_iter()
+        .filter_map(|(spec, res)| match res {
+            Resolution::Found(target) => Some((spec.to_owned(), target)),
+            Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
         })
         .collect();
     (resolved, missing, absent)
 }
 
-fn parse_module<'a>(allocator: &'a Allocator, source: &'a str) -> Option<ArenaModule<'a>> {
+fn parse_program<'a>(allocator: &'a Allocator, source: &'a str) -> Option<&'a Program<'a>> {
     let ret = Parser::new(allocator, source, SourceType::d_ts()).parse();
     if ret.fatal_error {
         return None;
     }
-    Some(build_arena_module(allocator.alloc(ret.program), source))
+    Some(allocator.alloc(ret.program))
 }
 
-fn build_arena_module<'a>(
-    program: &'a oxc_ast::ast::Program<'a>,
-    source: &'a str,
-) -> ArenaModule<'a> {
-    let mut module = ArenaModule {
-        source,
-        types: BTreeMap::new(),
-        values: BTreeMap::new(),
-        exports: BTreeMap::new(),
-        class_params: BTreeMap::new(),
-        declared: BTreeSet::new(),
-        stars: Vec::new(),
-    };
-    for stmt in &program.body {
-        index_statement(stmt, &mut module);
-    }
-    module
-}
-
-fn index_statement<'a>(stmt: &'a Statement<'a>, module: &mut ArenaModule<'a>) {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-declaration statements do not introduce module bindings"
-    )]
-    match stmt {
-        Statement::ImportDeclaration(import) => index_import(import, module),
-        Statement::ExportDeclaration(export) => index_declaration(&export.declaration, module),
-        Statement::ExportNamedDeclaration(export) => index_named_exports(export, module),
-        Statement::ExportFromDeclaration(export) => index_from_exports(export, module),
-        Statement::ExportAllDeclaration(export) => index_export_all(export, module),
-        Statement::ExportDefaultDeclaration(export) => index_export_default(export, module),
-        Statement::TSTypeAliasDeclaration(alias) => index_alias(alias, module),
-        Statement::TSInterfaceDeclaration(iface) => index_interface(iface, module),
-        Statement::TSEnumDeclaration(en) => index_enum(en, module),
-        Statement::ClassDeclaration(class) => index_class(class, module),
-        Statement::VariableDeclaration(var) => index_var_decls(var, module),
-        Statement::TSGlobalDeclaration(global) => index_global_decl(global, module),
-        _ => {}
-    }
-}
-
-fn index_named_exports<'a>(
-    export: &'a oxc_ast::ast::ExportNamedDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    for spec in &export.specifiers {
-        index_one_named_export(spec, module);
+// Unlike import edges, bindings belong only to the outer module, not nested scopes.
+fn build_arena_module<'a>(program: &'a Program<'a>) -> ArenaModule<'a> {
+    let statements = program.body.iter().map(module_statement);
+    let types: BTreeMap<_, _> = statements.clone().flat_map(type_bindings).collect();
+    let enums = types.iter().filter_map(|(&name, def)| match def {
+        ArenaTypeDef::Enum(members) => Some((name, ArenaValueDef::Enum(members.clone()))),
+        ArenaTypeDef::Alias { .. }
+        | ArenaTypeDef::Interface { .. }
+        | ArenaTypeDef::Import { .. } => None,
+    });
+    let values =
+        statements.clone().flat_map(variables).filter_map(value_binding).chain(enums).collect();
+    let classes = statements.clone().filter_map(class_declaration);
+    let class_params = classes
+        .clone()
+        .filter_map(|(name, class)| {
+            let params = class.type_parameters.as_deref()?.params.as_slice();
+            (!params.is_empty()).then_some((name, params))
+        })
+        .collect();
+    let globals = statements
+        .clone()
+        .flat_map(global_statements)
+        .filter_map(interface_declaration)
+        .map(|iface| iface.id.name.as_str());
+    let declared = statements
+        .clone()
+        .filter_map(declared_type_name)
+        .chain(classes.map(|(name, _)| name))
+        .chain(globals)
+        .collect();
+    let exports = statements.clone().flat_map(export_bindings).collect();
+    let stars = statements.filter_map(star_export).collect();
+    ArenaModule {
+        source: program.source_text,
+        types,
+        values,
+        exports,
+        class_params,
+        declared,
+        stars,
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed export alias binding into module BTreeMap"
-)]
-fn index_one_named_export<'a>(
-    spec: &'a oxc_ast::ast::ExportSpecifier<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    let local = spec.local.name().as_str();
-    let exported = spec.exported.name().as_str();
-    if local != exported {
-        module.exports.insert(exported, ArenaTypeDef::Import { from: None, name: local });
+fn module_statement<'a>(stmt: &'a Statement<'a>) -> &'a Statement<'a> {
+    if let Statement::ExportDeclaration(export) = stmt {
+        export.declaration.as_statement()
+    } else {
+        stmt
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed re-export bindings into module BTreeMap"
-)]
-fn index_from_exports<'a>(
-    export: &'a oxc_ast::ast::ExportFromDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    let from = export.source.value.as_str();
-    for spec in &export.specifiers {
-        let local = spec.local.name().as_str();
+fn variables<'a>(stmt: &'a Statement<'a>) -> &'a [VariableDeclarator<'a>] {
+    let Statement::VariableDeclaration(var) = stmt else { return &[] };
+    &var.declarations
+}
+
+fn global_statements<'a>(stmt: &'a Statement<'a>) -> &'a [Statement<'a>] {
+    let Statement::TSGlobalDeclaration(global) = stmt else { return &[] };
+    &global.body.body
+}
+
+fn declared_type_name<'a>(stmt: &'a Statement<'a>) -> Option<&'a str> {
+    if let Statement::TSTypeAliasDeclaration(alias) = stmt {
+        return Some(alias.id.name.as_str());
+    }
+    if let Statement::TSEnumDeclaration(en) = stmt {
+        return Some(en.id.name.as_str());
+    }
+    interface_declaration(stmt).map(|iface| iface.id.name.as_str())
+}
+
+fn star_export<'a>(stmt: &Statement<'a>) -> Option<&'a str> {
+    let Statement::ExportAllDeclaration(export) = stmt else { return None };
+    export.exported.is_none().then(|| export.source.value.as_str())
+}
+
+fn export_bindings<'a>(
+    stmt: &'a Statement<'a>,
+) -> impl Iterator<Item = (&'a str, ArenaTypeDef<'a>)> {
+    let (from, specs): (_, &[oxc_ast::ast::ExportSpecifier<'_>]) =
+        if let Statement::ExportNamedDeclaration(export) = stmt {
+            (None, export.specifiers.as_slice())
+        } else if let Statement::ExportFromDeclaration(export) = stmt {
+            (Some(export.source.value.as_str()), export.specifiers.as_slice())
+        } else {
+            (None, &[])
+        };
+    specs.iter().filter_map(move |spec| {
+        let name = spec.local.name().as_str();
         let exported = spec.exported.name().as_str();
-        module.exports.insert(exported, ArenaTypeDef::Import { from: Some(from), name: local });
-    }
+        (from.is_some() || name != exported)
+            .then_some((exported, ArenaTypeDef::Import { from, name }))
+    })
 }
 
-#[expect(clippy::disallowed_methods, reason = "collect wildcard re-export specifiers")]
-fn index_export_all<'a>(
-    export: &'a oxc_ast::ast::ExportAllDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    if export.exported.is_none() {
-        module.stars.push(export.source.value.as_str());
+fn class_declaration<'a>(stmt: &'a Statement<'a>) -> Option<(&'a str, &'a Class<'a>)> {
+    if let Statement::ClassDeclaration(class) = stmt {
+        return Some((class.id.as_ref()?.name.as_str(), class));
     }
-}
-
-fn index_export_default<'a>(
-    export: &'a oxc_ast::ast::ExportDefaultDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "other default export expressions do not name types or classes"
-    )]
-    match &export.declaration {
-        oxc_ast::ast::ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) => {
-            index_interface(iface, module);
-        }
-        oxc_ast::ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-            index_class(class, module);
-        }
-        _ => {}
-    }
-}
-
-fn index_var_decls<'a>(
-    var: &'a oxc_ast::ast::VariableDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    for declarator in &var.declarations {
-        index_declarator(declarator, module);
-    }
-}
-
-fn index_global_decl<'a>(
-    global: &'a oxc_ast::ast::TSGlobalDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    for inner in &global.body.body {
-        index_global_stmt(inner, module);
-    }
-}
-
-#[expect(clippy::disallowed_methods, reason = "collect global interface name in module set")]
-fn index_global_stmt<'a>(inner: &'a Statement<'a>, module: &mut ArenaModule<'a>) {
-    if let Statement::TSInterfaceDeclaration(iface) = inner {
-        module.declared.insert(iface.id.name.as_str());
-    }
-}
-
-fn index_declaration<'a>(decl: &'a Declaration<'a>, module: &mut ArenaModule<'a>) {
-    match decl {
-        Declaration::TSTypeAliasDeclaration(alias) => index_alias(alias, module),
-        Declaration::TSInterfaceDeclaration(iface) => index_interface(iface, module),
-        Declaration::TSEnumDeclaration(en) => index_enum(en, module),
-        Declaration::ClassDeclaration(class) => index_class(class, module),
-        Declaration::VariableDeclaration(var) => index_var_decls(var, module),
-        Declaration::FunctionDeclaration(_)
-        | Declaration::TSExternalModuleDeclaration(_)
-        | Declaration::TSNamespaceDeclaration(_)
-        | Declaration::TSGlobalDeclaration(_)
-        | Declaration::TSImportEqualsDeclaration(_) => {}
-    }
-}
-
-fn index_import<'a>(import: &'a ImportDeclaration<'a>, module: &mut ArenaModule<'a>) {
-    let Some(specifiers) = &import.specifiers else {
-        return;
+    let Statement::ExportDefaultDeclaration(export) = stmt else { return None };
+    let ExportDefaultDeclarationKind::ClassDeclaration(class) = &export.declaration else {
+        return None;
     };
-    let from = import.source.value.as_str();
-    for spec in specifiers {
-        index_import_specifier(spec, from, module);
-    }
+    Some((class.id.as_ref()?.name.as_str(), class))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed import bindings into module BTreeMaps"
-)]
-fn index_import_specifier<'a>(
-    spec: &'a ImportDeclarationSpecifier<'a>,
-    from: &'a str,
-    module: &mut ArenaModule<'a>,
-) {
+fn interface_declaration<'a>(stmt: &'a Statement<'a>) -> Option<&'a TSInterfaceDeclaration<'a>> {
+    if let Statement::TSInterfaceDeclaration(iface) = stmt {
+        return Some(iface);
+    }
+    let Statement::ExportDefaultDeclaration(export) = stmt else { return None };
+    let ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) = &export.declaration else {
+        return None;
+    };
+    Some(iface)
+}
+
+fn type_bindings<'a>(stmt: &'a Statement<'a>) -> impl Iterator<Item = (&'a str, ArenaTypeDef<'a>)> {
+    let (from, specs): (_, &[ImportDeclarationSpecifier<'_>]) =
+        if let Statement::ImportDeclaration(import) = stmt {
+            (
+                Some(import.source.value.as_str()),
+                import.specifiers.as_ref().map(|specs| specs.as_slice()).unwrap_or_default(),
+            )
+        } else {
+            (None, &[])
+        };
+    specs
+        .iter()
+        .filter_map(import_names)
+        .map(move |(local, name)| (local, ArenaTypeDef::Import { from, name }))
+        .chain(local_type(stmt))
+}
+
+fn import_names<'a>(spec: &ImportDeclarationSpecifier<'a>) -> Option<(&'a str, &'a str)> {
     match spec {
         ImportDeclarationSpecifier::ImportSpecifier(named) => {
-            let local = named.local.name.as_str();
-            let imported = named.imported.name().as_str();
-            module.types.insert(local, ArenaTypeDef::Import { from: Some(from), name: imported });
+            Some((named.local.name.as_str(), named.imported.name().as_str()))
         }
         ImportDeclarationSpecifier::ImportDefaultSpecifier(def) => {
-            let local = def.local.name.as_str();
-            module.types.insert(local, ArenaTypeDef::Import { from: Some(from), name: "default" });
+            Some((def.local.name.as_str(), "default"))
         }
-        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {}
+        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => None,
     }
 }
 
-#[expect(clippy::disallowed_methods, reason = "insert parsed type alias into module BTreeMaps")]
-fn index_alias<'a>(alias: &'a TSTypeAliasDeclaration<'a>, module: &mut ArenaModule<'a>) {
-    let name = alias.id.name.as_str();
-    module.declared.insert(name);
+fn local_type<'a>(stmt: &'a Statement<'a>) -> Option<(&'a str, ArenaTypeDef<'a>)> {
+    if let Statement::TSTypeAliasDeclaration(alias) = stmt {
+        return Some((alias.id.name.as_str(), alias_def(alias)));
+    }
+    if let Statement::TSEnumDeclaration(en) = stmt {
+        return Some((en.id.name.as_str(), ArenaTypeDef::Enum(enum_members(en)?)));
+    }
+    let iface = interface_declaration(stmt)?;
+    let params = iface.type_parameters.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
+    Some((
+        iface.id.name.as_str(),
+        ArenaTypeDef::Interface {
+            params,
+            extends: iface.extends.as_slice(),
+            members: iface.body.body.as_slice(),
+        },
+    ))
+}
+
+fn alias_def<'a>(alias: &'a TSTypeAliasDeclaration<'a>) -> ArenaTypeDef<'a> {
     let params = alias.type_parameters.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
     if let TSType::TSImportType(imp) = &alias.type_annotation
         && let Some(def) = import_alias_def(imp, params)
     {
-        module.types.insert(name, def);
-        return;
+        return def;
     }
-    module.types.insert(name, ArenaTypeDef::Alias { params, body: &alias.type_annotation });
+    ArenaTypeDef::Alias { params, body: &alias.type_annotation }
 }
 
 fn import_alias_def<'a>(
@@ -1431,70 +1428,25 @@ fn import_alias_def<'a>(
     })
 }
 
-#[expect(clippy::disallowed_methods, reason = "insert parsed interface into module BTreeMaps")]
-fn index_interface<'a>(iface: &'a TSInterfaceDeclaration<'a>, module: &mut ArenaModule<'a>) {
-    let name = iface.id.name.as_str();
-    module.declared.insert(name);
-    let params = iface.type_parameters.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
-    module.types.insert(
-        name,
-        ArenaTypeDef::Interface {
-            params,
-            extends: iface.extends.as_slice(),
-            members: iface.body.body.as_slice(),
-        },
-    );
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed class parameters and declared name into module maps"
-)]
-fn index_class<'a>(class: &'a Class<'a>, module: &mut ArenaModule<'a>) {
-    let Some(id) = &class.id else {
-        return;
+fn value_binding<'a>(decl: &'a VariableDeclarator<'a>) -> Option<(&'a str, ArenaValueDef<'a>)> {
+    let BindingPattern::BindingIdentifier(id) = &decl.id else { return None };
+    let value = if let Some(ann) = decl.type_annotation.as_deref() {
+        ArenaValueDef::Type(&ann.type_annotation)
+    } else {
+        ArenaValueDef::Expr(decl.init.as_ref()?)
     };
-    let name = id.name.as_str();
-    module.declared.insert(name);
-    if let Some(tp) = class.type_parameters.as_deref()
-        && !tp.params.is_empty()
-    {
-        module.class_params.insert(name, tp.params.as_slice());
-    }
+    Some((id.name.as_str(), value))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed value declaration into module BTreeMap"
-)]
-fn index_declarator<'a>(decl: &'a VariableDeclarator<'a>, module: &mut ArenaModule<'a>) {
-    let BindingPattern::BindingIdentifier(id) = &decl.id else {
-        return;
-    };
-    let name = id.name.as_str();
-    if let Some(ann) = decl.type_annotation.as_deref() {
-        module.values.insert(name, ArenaValueDef::Type(&ann.type_annotation));
-    } else if let Some(init) = &decl.init {
-        module.values.insert(name, ArenaValueDef::Expr(init));
-    }
-}
-
-#[expect(clippy::disallowed_methods, reason = "insert parsed enum into module BTreeMaps")]
-fn index_enum<'a>(en: &'a TSEnumDeclaration<'a>, module: &mut ArenaModule<'a>) {
+fn enum_members(en: &TSEnumDeclaration<'_>) -> Option<Vec<UnionMember>> {
     let name = en.id.name.as_str();
-    module.declared.insert(name);
-    let members: Option<Vec<UnionMember>> = en
-        .body
+    en.body
         .members
         .iter()
         .scan((Some(0.0), BTreeMap::new()), |(next, prior), member| {
             Some(enum_member(member, name, next, prior))
         })
-        .collect();
-    if let Some(members) = members {
-        module.types.insert(name, ArenaTypeDef::Enum(members.clone()));
-        module.values.insert(name, ArenaValueDef::Enum(members));
-    }
+        .collect()
 }
 
 fn enum_reference<'a>(expr: &Expression<'a>, name: &str) -> Option<&'a str> {
@@ -1732,6 +1684,73 @@ mod tests {
                 .map(|value| UnionMember::StringLiteral { value: (*value).to_owned(), label: None })
                 .collect(),
         )
+    }
+
+    #[cfg(feature = "packages")]
+    fn load_virtual<'a>(allocator: &'a Allocator, source: &str) -> LoadedDeclarations<'a> {
+        use crate::packages::exports::{PackageRoots, VirtualPackageFs, declarations_with_fs};
+        let pins = lion_pins();
+        let cache = Cache::new("/cache");
+        let package = cache.package(&pins.get("awesome-phonenumber").unwrap().integrity);
+        let root = Path::new("/lib");
+        let mut fs = VirtualPackageFs::new([
+            ("/lib/index.d.ts", source),
+            (
+                "/lib/defs.d.ts",
+                "export type Mode = 'remote'; export type Pair<T> = Mode | T; export declare const mode: Mode;",
+            ),
+            ("/lib/extra.d.ts", "export type Local = 'auto';"),
+            ("/private.d.ts", "export type Secret = string;"),
+            (package.path().join("package.json").to_str().unwrap(), r#"{"types":"index.d.ts"}"#),
+            (
+                package.path().join("index.d.ts").to_str().unwrap(),
+                "export type RegionCode = 'DE' | 'FR';",
+            ),
+        ]);
+        declarations_with_fs(
+            allocator,
+            PackageRoots { types: root, manifest: root },
+            [root.join("index.d.ts")],
+            (&fixture_scope(&pins, &cache), &mut fs),
+        )
+        .0
+    }
+
+    #[cfg(feature = "packages")]
+    #[rstest::rstest]
+    #[case::value_query("type Choice = typeof import('./defs.js').mode | 'auto';")]
+    #[case::union("type Choice = import('./defs.js').Mode | 'auto';")]
+    #[case::interface(
+        "interface Options { mode: import('./defs.js').Mode } type Choice = Options['mode'] | 'auto';"
+    )]
+    #[case::generic_argument(
+        "type Mode = 'auto'; declare namespace N { type Mode = 'inner' } type Choice = import('./defs.js').Pair<Mode>;"
+    )]
+    #[case::nested_import("type Choice = import('./defs.js').Pair<import('./extra.js').Local>;")]
+    fn resolves_nested_imports(#[case] source: &str) {
+        let allocator = Allocator::default();
+        let declarations = load_virtual(&allocator, source);
+        let file = Path::new("/lib/index.d.ts");
+        assert_eq!(
+            declarations.lookup(file, "Choice").map(|(_, ty)| ty.kind),
+            Some(union_of(&["remote", "auto"]))
+        );
+    }
+
+    #[cfg(feature = "packages")]
+    #[test]
+    fn class_imports_follow_pins_without_crossing_package_boundaries() {
+        let allocator = Allocator::default();
+        let declarations = load_virtual(
+            &allocator,
+            "declare class Widget<T = import('awesome-phonenumber').RegionCode> {
+            constructor(value: import('../private.js').Secret);
+        }",
+        );
+        let file = Path::new("/lib/index.d.ts");
+        let pinned = declarations.graph.resolve_import(file, "awesome-phonenumber").unwrap();
+        assert!(declarations.lookup(pinned, "RegionCode").is_some());
+        assert!(declarations.graph.resolve_import(file, "../private.js").is_none());
     }
 
     #[cfg(feature = "packages")]

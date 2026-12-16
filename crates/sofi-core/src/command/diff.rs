@@ -123,15 +123,14 @@ pub(super) fn change_json(change: &elements::Change, package: Option<&PackageNam
         Magnitude::Major => "major",
         Magnitude::Minor => "minor",
     };
-    serde_json::to_string(&Line {
+    serde_json::json!(Line {
         kind: "change",
         magnitude,
         tag: change.tag.as_str(),
         change: &change.message,
         package,
     })
-    .into_iter()
-    .collect()
+    .to_string()
 }
 
 impl IntoReport for Changes {

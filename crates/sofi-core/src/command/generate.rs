@@ -241,7 +241,10 @@ fn merge_reports(first: Report, second: Report) -> Report {
     merge_report_pair((first, BTreeSet::new()), second, Format::Text).0
 }
 
-fn changes_effects(changes: &CodegenChanges) -> FileChanges {
+fn changes_effects(run: RunOptions, changes: &CodegenChanges) -> FileChanges {
+    if run.check {
+        return FileChanges::new();
+    }
     let after_writes = changes.write.iter().fold(FileChanges::new(), |plan, (path, (_, new))| {
         plan.with_generated_write(path.clone(), new.as_bytes().to_vec(), Some(changes.root.clone()))
     });
@@ -270,10 +273,7 @@ impl RunOptions {
             Format::Json => (table.into_iter().chain(messages).collect(), Vec::new()),
             Format::Text => (table, messages),
         };
-        let effects = match (self.check,) {
-            (true,) => FileChanges::new(),
-            (false,) => changes_effects(changes),
-        };
+        let effects = changes_effects(self, changes);
         Report { effects, lines, stderr, status, ..Report::default() }
     }
 
@@ -361,7 +361,11 @@ enum Line<'a> {
 }
 
 fn json(line: &Line<'_>) -> Vec<String> {
-    serde_json::to_string(line).into_iter().collect()
+    // A non-UTF-8 path cannot be serialized. Omit that record rather than panicking in json!.
+    match serde_json::to_string(line) {
+        Ok(text) => vec![text],
+        Err(_) => Vec::new(),
+    }
 }
 
 /// The change of `path` from `old` to `new`: the first 40 diff lines as
@@ -543,6 +547,19 @@ mod tests {
             (report.lines, report.stderr),
             (lines.iter().map(ToString::to_string).collect(), Vec::new())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn json_omits_only_the_file_with_a_non_utf8_path() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let changes = CodegenChanges {
+            keep: [PathBuf::from(OsStr::from_bytes(b"\xff")), "ok.rs".into()].into(),
+            ..CodegenChanges::default()
+        };
+        let report = RunOptions { format: Format::Json, ..RUN }.report(&changes);
+        assert_eq!(report.lines, [r#"{"kind":"keep","path":"ok.rs"}"#]);
     }
 
     #[rstest]

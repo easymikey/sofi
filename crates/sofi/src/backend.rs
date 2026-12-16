@@ -542,6 +542,7 @@ pub(crate) struct ComponentMemberIr {
 }
 
 /// Structured IR for `pub mod components` carrying exact per-element support provenance.
+#[cfg(feature = "pretty")]
 #[derive(Debug, Default)]
 pub(crate) struct ComponentModule {
     /// Doc comment for `pub mod components`.
@@ -551,7 +552,6 @@ pub(crate) struct ComponentModule {
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) members: Vec<ComponentMemberIr>,
     /// Support provenance recorded per element index.
-    #[cfg(feature = "pretty")]
     pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
 }
 
@@ -601,6 +601,7 @@ pub(crate) struct BackendOutput {
     /// Helpers `tokens` and `items` call.
     pub(crate) helpers: BTreeSet<Helper>,
     /// The `components` module IR when the backend builds one.
+    #[cfg(feature = "pretty")]
     pub(crate) component_module: Option<ComponentModule>,
     /// The `view!` and `rsx!` bodies behind the placeholders in `tokens`.
     pub(crate) bodies: Bodies,

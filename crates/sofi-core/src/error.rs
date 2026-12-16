@@ -83,6 +83,12 @@ pub enum Error {
     Command(command::Error),
 }
 
+impl From<config::Error> for Error {
+    fn from(error: config::Error) -> Self {
+        Self::Config { problems: vec![config::Problem::File(error)] }
+    }
+}
+
 impl Error {
     /// The reports to draw one after the other: each problem of the config
     /// file and of the entries of `sofi gen` is a report of its own, any other

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots, add},
+    command::{Command, PathLibraries, ProjectRoots},
     config::{Config, ConfigDocument},
     error, file,
     package_name::PackageName,
@@ -60,7 +60,7 @@ impl Prune {
     ) -> Result<ProjectRoots<(ConfigDocument, PathBuf), PathLibraries>, error::Error> {
         let (Self { config: asked, .. }, config_file, _, registries) = read.into_config_parts();
         let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         let config = Config::read(&path, &text, registries)
             .map_err(|problems| error::Error::Config { problems })?;
         Ok(ProjectRoots::new(config, PathLibraries::from_config(&doc)?, (doc, path)))
@@ -107,7 +107,7 @@ enum Line<'a> {
 impl Line<'_> {
     /// Serializes a line whose fields are all strings.
     fn json(self) -> String {
-        serde_json::to_string(&self).into_iter().collect()
+        serde_json::json!(self).to_string()
     }
 }
 

@@ -5,14 +5,13 @@ use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
-    command::{Command, PathLibraries, ProjectRoots, add},
+    command::{Command, PathLibraries, ProjectRoots},
     config::{Config, ConfigDocument},
     error, file,
     plan::{
         Plan, Project,
         answer::{Audited, Read, Resolved},
     },
-    range::Version,
     report::{ExitStatus, Format, IntoReport, Report},
 };
 
@@ -50,21 +49,11 @@ impl Audit {
     fn project_roots(read: Read<Self>) -> Result<ProjectRoots<(), PathLibraries>, error::Error> {
         let (Self { config: asked, .. }, config_file, _, registries) = read.into_config_parts();
         let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         let config = Config::read(&path, &text, registries)
             .map_err(|problems| error::Error::Config { problems })?;
         Ok(ProjectRoots::new(config, PathLibraries::from_config(&doc)?, ()))
     }
-}
-
-/// An advisory as `--format json` prints it.
-#[derive(serde::Serialize)]
-struct Line<'a> {
-    kind: &'static str,
-    name: &'a str,
-    version: &'a Version,
-    id: &'a str,
-    title: &'a str,
 }
 
 /// A line per advisory, and drift when there is one: nothing is written.
@@ -72,16 +61,14 @@ impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
     fn report(self, format: Format) -> Report {
         let line = |Advisory { package, id, title }: &Advisory| match format {
             Format::Text => format!("{} {}: {id} {title}", package.name, package.version),
-            // A line of strings always serializes.
-            Format::Json => serde_json::to_string(&Line {
-                kind: "advisory",
-                name: package.name.as_str(),
-                version: &package.version,
-                id,
-                title,
+            Format::Json => serde_json::json!({
+                "kind": "advisory",
+                "name": package.name.as_str(),
+                "version": package.version,
+                "id": id,
+                "title": title,
             })
-            .into_iter()
-            .collect(),
+            .to_string(),
         };
         let advisories = self.advisories();
         let status = match advisories {
@@ -103,6 +90,7 @@ mod tests {
         exchange::{Registry, Request, Requests, Responses},
         file::File,
         package_name::{PackageId, PackageName},
+        range::Version,
         registry_url::RegistryUrl,
         secret::Text,
     };

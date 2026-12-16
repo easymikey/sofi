@@ -229,11 +229,6 @@ pub enum Error {
     },
 }
 
-/// The config file as one problem, for an error that is not of an entry.
-pub(super) fn config_file_error(error: config::Error) -> error::Error {
-    error::Error::Config { problems: vec![Problem::File(error)] }
-}
-
 /// The files `add` wants first: the config file, and any folder `package.json`
 /// the spec may name; a bare name is probed as a folder beside the config file.
 impl Paths for Add {
@@ -492,7 +487,7 @@ impl AddInputs<PathLibraries> {
         let (path, bytes) = file.into_bytes_or_empty();
         let text =
             String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(config_file_error)?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         let AddTarget { entry, route, roots, package_to_update } =
             target(spec, registry, files.first(), &doc)?;
         // The entry that is added is replaced whatever is wrong with it.
@@ -502,21 +497,19 @@ impl AddInputs<PathLibraries> {
             .iter()
             .any(|name| name == key.as_str())
             .then(|| doc.clone().without_dependency(key.as_str()))
-            .transpose()
-            .map_err(config_file_error)?;
+            .transpose()?;
         let remaining_doc = removed.as_ref().unwrap_or(&doc);
         let libraries = PathLibraries::from_config(remaining_doc)?;
         let remaining = config_of(&path, remaining_doc, registries)?;
         let retained = match &entry {
-            NewDependency::Registry { .. } => doc.registry_of(&key).map_err(config_file_error)?,
+            NewDependency::Registry { .. } => doc.registry_of(&key)?,
             NewDependency::Path { .. } => None,
         };
         let routed_config = match retained {
             Some(url) => remaining.with_toml_route(&key, url),
             None => Ok(remaining),
         }
-        .and_then(|routed| route.apply_to(routed))
-        .map_err(config_file_error)?;
+        .and_then(|routed| route.apply_to(routed))?;
         Ok(Self {
             config: routed_config,
             path,
@@ -693,16 +686,13 @@ impl PendingRegistryEdit {
         let build_backend =
             matches!(kind, DependencyKind::BuildScript).then_some(backend).flatten();
         let (hints, build_script) = instructions.for_kind(&kind);
-        let doc = doc
-            .with_dependency(&DependencyEdit { name, source, kind })
-            .map_err(config_file_error)?
-            .with_pins(&pins);
+        let doc = doc.with_dependency(&DependencyEdit { name, source, kind })?.with_pins(&pins);
         let doc = match vendor {
-            Some(dir) => doc.with_vendor_dir(&dir).map_err(config_file_error)?,
+            Some(dir) => doc.with_vendor_dir(&dir)?,
             None => doc,
         };
         let doc = match build_backend {
-            Some(b) => doc.with_build_backend(b).map_err(config_file_error)?,
+            Some(b) => doc.with_build_backend(b)?,
             None => doc,
         };
         let (config_edit, cargo) = super::scaffold::edits((path, doc.text()), cargo)?;

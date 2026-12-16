@@ -127,7 +127,7 @@ impl UpdateSelection<PathLibraries> {
         let (path, text) = config_file
             .ok_or_else(|| file::Error::Missing { path: config.clone() })?
             .into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         let names = selected_packages(names, &doc, &path)?;
         let libraries = PathLibraries::from_config(&doc)?;
         Ok(Self {

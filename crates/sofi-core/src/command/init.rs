@@ -64,15 +64,6 @@ pub enum Error {
     Scaffold(String),
 }
 
-/// How the project uses the generated code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Use {
-    /// `build.rs` regenerates it.
-    BuildRs,
-    /// The generated file is committed.
-    Commit,
-}
-
 /// What `sofi init` says last: the command that follows.
 const VENDOR: &str =
     "Run `sofi vendor <dir>` to copy the scripts it names where the server serves them.";
@@ -80,15 +71,6 @@ const SYNC_HINT: &str =
     "Run `sofi sync` to generate code and copy the scripts where the server serves them.";
 
 impl Init {
-    /// The use the flags ask for: the committed file unless `--build-rs`.
-    const fn usage(&self) -> Use {
-        // A one-field tuple: `match_bool` refuses a `bool` match, and `if` is a nested block.
-        match (self.build_rs,) {
-            (true,) => Use::BuildRs,
-            (false,) => Use::Commit,
-        }
-    }
-
     /// The directory of the config file.
     fn dir(&self) -> &Path {
         self.config.parent().unwrap_or_else(|| Path::new(""))
@@ -135,10 +117,18 @@ where
     plan.read() //                               effect: the folder's package.json
         .try_map(LibraryOrigin::from_package) // pure:   its name
         .map(GenerationSetup::with_backend) //   pure:   the backend of the flag, or html
-        .and_then(|setup, plan| match setup.origin.request.init.usage() {
-            Use::Commit => plan_committed_module(plan.map(|()| setup)),
-            Use::BuildRs => plan_build_script(plan.map(|()| setup)),
-        })
+        .and_then(plan_generation)
+}
+
+fn plan_generation<S>(setup: GenerationSetup, plan: Plan<'_, (), S>) -> Plan<'_, Report>
+where
+    S: Settled + Stage<Settled = S>,
+{
+    if setup.origin.request.init.build_rs {
+        plan_build_script(plan.map(|()| setup))
+    } else {
+        plan_committed_module(plan.map(|()| setup))
+    }
 }
 
 /// The name of the library to add.

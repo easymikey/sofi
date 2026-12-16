@@ -87,14 +87,8 @@ impl Routes {
 /// # use sofi_core::npmrc::Tokens;
 /// assert!(Tokens::default().for_key("//npm.acme.dev/lit.tgz").is_none());
 /// ```
-#[derive(Debug, Default, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialOrd, Ord)]
 pub struct Tokens(Arc<BTreeMap<TokenScope, (usize, Bearer)>>);
-
-impl Clone for Tokens {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
 
 impl PartialEq for Tokens {
     fn eq(&self, other: &Self) -> bool {

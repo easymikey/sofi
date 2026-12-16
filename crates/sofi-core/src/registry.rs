@@ -44,7 +44,7 @@ pub enum Error {
 /// let packument = Packument::default();
 /// assert!(packument.releases().is_empty());
 /// ```
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Packument {
     /// Every usable release, by version.
     pub(crate) releases: BTreeMap<Version, Rc<Release>>,
@@ -112,7 +112,7 @@ pub struct LegacyShasum(pub PackageId);
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     /// `dependencies` and `peerDependencies` without the optional ones. A range
     /// that cannot be read is an Err entry: it fails only when the resolver
@@ -289,19 +289,22 @@ impl FromStr for Packument {
             .filter_map(|(key, value)| Version::parse(&key).ok().map(|v| (v, value)))
             .map(|(version, value)| Ok((version, classify_release(value)?)))
             .collect::<Result<Vec<_>, serde_json::Error>>()?;
-        let releases = classified
-            .iter()
-            .filter_map(|(version, entry)| match entry {
-                ClassifiedRelease::Verified(release) => Some((version.clone(), Rc::clone(release))),
-                ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => None,
-            })
-            .collect();
+        let releases = classified.iter().filter_map(verified_release).collect();
         let shasum_only = classified
             .into_iter()
             .filter_map(|(version, entry)| shasum_only_version(version, &entry))
             .collect();
         let latest = raw.dist_tags.latest.and_then(|tag| Version::parse(&tag).ok());
         Ok(Self::new(releases, shasum_only, latest))
+    }
+}
+
+fn verified_release(
+    (version, entry): &(Version, ClassifiedRelease),
+) -> Option<(Version, Rc<Release>)> {
+    match entry {
+        ClassifiedRelease::Verified(release) => Some((version.clone(), Rc::clone(release))),
+        ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => None,
     }
 }
 
@@ -514,7 +517,7 @@ mod tests {
             BTreeSet::from([v1.clone(), v2.clone()]),
             Some(v1.clone()),
         );
-        assert!(with_release_latest.releases().contains_key(&v1));
+        assert!(Rc::ptr_eq(with_release_latest.releases().get(&v1).unwrap(), &release));
         assert!(!with_release_latest.shasum_only().contains(&v1));
         assert!(with_release_latest.shasum_only().contains(&v2));
         assert_eq!(with_release_latest.latest(), Some(&v1));

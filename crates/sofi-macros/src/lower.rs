@@ -168,7 +168,7 @@ fn raw_attribute(
     has_value: bool,
 ) -> Result<TokenStream> {
     // Match the generated builder's `is_name` guard, but report a static typo here.
-    if key.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)) {
+    if !sofi_types::element::is_attribute_name(key) {
         return Err(Error::new_spanned(tokens, format!("invalid raw attribute name `{key}`")));
     }
     if !has_value && raw_global(key) {

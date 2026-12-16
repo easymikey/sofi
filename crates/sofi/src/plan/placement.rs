@@ -488,7 +488,7 @@ impl WritePlan {
         output: CodegenOutput,
         scopes: Vec<ManagedOutput>,
     ) -> Result<Self, Errors> {
-        let dirs = placements.iter().filter_map(|placement| placement.dir(Path::new("")));
+        let dirs = placements.iter().filter_map(GeneratedPlacement::dir);
         let disk = write::target_disk_entries(root, dirs, output.files.keys().cloned())?;
         let input = ReconcileInput {
             scopes,
@@ -673,14 +673,12 @@ fn in_manifest(error: Error, manifest: &Path) -> Error {
 }
 
 impl GeneratedPlacement {
-    /// The module directory under `root`; none for a single file.
-    pub(crate) fn dir(&self, root: &Path) -> Option<PathBuf> {
-        #[cfg(not(feature = "pretty"))]
-        let _ = root;
+    /// The relative module directory; none for a single file.
+    pub(crate) fn dir(&self) -> Option<PathBuf> {
         match self.files {
             Files::One(_) => None,
             #[cfg(feature = "pretty")]
-            Files::Modules { .. } => Some(root.join(self.path.as_path())),
+            Files::Modules { .. } => Some(self.path.as_path().to_path_buf()),
         }
     }
 

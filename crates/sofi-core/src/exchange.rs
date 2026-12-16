@@ -4,6 +4,7 @@
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
+    rc::Rc,
     sync::Arc,
 };
 use std::{
@@ -390,12 +391,10 @@ impl Dir {
     }
 }
 
-type ParsedPackument = Result<Arc<Packument>, Arc<registry::Error>>;
-
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct MemoEntry {
     raw: String,
-    parsed: ParsedPackument,
+    parsed: Result<Rc<Packument>, serde_json::Error>,
 }
 
 /// Shared memo of parsed packuments keyed by `(PackageName, RegistryUrl)` so
@@ -412,14 +411,14 @@ pub struct PackumentMemo {
 }
 
 impl PackumentMemo {
-    /// Returns the memoized [`Arc<Packument>`] when `text` matches what was parsed
+    /// Returns the memoized [`Rc<Packument>`] when `text` matches what was parsed
     /// for `(name, registry)`, otherwise parses once and caches the result.
     pub(crate) fn get_or_parse(
         &self,
         name: &PackageName,
         registry: &RegistryUrl,
         text: &str,
-    ) -> Result<Arc<Packument>, registry::Error> {
+    ) -> Result<Rc<Packument>, registry::Error> {
         memo_get_or_parse(self, name, registry, text)
     }
 
@@ -433,61 +432,35 @@ impl PackumentMemo {
         &self,
         name: &PackageName,
         registry: &RegistryUrl,
-    ) -> Option<Arc<Packument>> {
+    ) -> Option<Rc<Packument>> {
         let cache = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        cache.get(&(name.clone(), registry.clone()))?.parsed.as_ref().ok().map(Arc::clone)
+        cache.get(&(name.clone(), registry.clone()))?.parsed.as_ref().ok().map(Rc::clone)
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "memoize parsed packuments across rounds in an internal cache"
-)]
-#[expect(
-    clippy::arc_with_non_send_sync,
-    reason = "Packument holds Rc<Release> in read-only registry.rs; Arc<Packument> shares parsed values across rounds"
-)]
 fn memo_get_or_parse(
     memo: &PackumentMemo,
     name: &PackageName,
     registry: &RegistryUrl,
     text: &str,
-) -> Result<Arc<Packument>, registry::Error> {
-    let key = (name.clone(), registry.clone());
-    let mut cache = memo.entries.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(cached) = cache.get(&key).filter(|entry| entry.raw == text) {
-        return clone_memo_result(&cached.parsed, name, registry);
-    }
-    #[cfg(test)]
-    let _prev: usize = memo.parses.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    let parsed = match text.parse::<Packument>() {
-        Ok(packument) => Ok(Arc::new(packument)),
-        Err(source) => Err(Arc::new(registry::Error::Packument {
-            name: name.clone(),
-            registry: registry.clone(),
-            source,
-        })),
+) -> Result<Rc<Packument>, registry::Error> {
+    use alloc::collections::btree_map::Entry;
+    let parse = || {
+        #[cfg(test)]
+        let _prev: usize = memo.parses.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        MemoEntry { raw: text.to_owned(), parsed: text.parse().map(Rc::new) }
     };
-    drop(cache.insert(key, MemoEntry { raw: text.to_owned(), parsed: parsed.clone() }));
-    clone_memo_result(&parsed, name, registry)
-}
-
-fn clone_memo_result(
-    parsed: &ParsedPackument,
-    name: &PackageName,
-    registry: &RegistryUrl,
-) -> Result<Arc<Packument>, registry::Error> {
-    match parsed {
-        Ok(packument) => Ok(Arc::clone(packument)),
-        Err(error) => {
-            let registry::Error::Packument { source, .. } = error.as_ref();
-            Err(registry::Error::Packument {
-                name: name.clone(),
-                registry: registry.clone(),
-                source: serde::de::Error::custom(source),
-            })
-        }
-    }
+    let mut cache = memo.entries.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = match cache.entry((name.clone(), registry.clone())) {
+        Entry::Occupied(entry) if entry.get().raw == text => entry,
+        entry @ (Entry::Occupied(_) | Entry::Vacant(_)) => entry.insert_entry(parse()),
+    };
+    let entry = entry.get();
+    entry.parsed.as_ref().map(Rc::clone).map_err(|source| registry::Error::Packument {
+        name: name.clone(),
+        registry: registry.clone(),
+        source: serde::de::Error::custom(source),
+    })
 }
 
 /// Everything the shell has brought so far, one map per kind of [`Request`].

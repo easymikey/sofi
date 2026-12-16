@@ -36,16 +36,6 @@ impl Default for ExportKind {
     }
 }
 
-impl ExportKind {
-    pub(crate) fn as_str(&self) -> &str {
-        match self {
-            Self::CustomElementDefinition => "custom-element-definition",
-            Self::Js => "js",
-            Self::Other(raw) => raw,
-        }
-    }
-}
-
 impl From<String> for ExportKind {
     fn from(raw: String) -> Self {
         match raw.as_str() {
@@ -53,12 +43,6 @@ impl From<String> for ExportKind {
             "js" => Self::Js,
             _ => Self::Other(raw),
         }
-    }
-}
-
-impl PartialEq<&str> for ExportKind {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
     }
 }
 
@@ -77,16 +61,6 @@ impl Default for MemberKind {
     }
 }
 
-impl MemberKind {
-    pub(crate) fn as_str(&self) -> &str {
-        match self {
-            Self::Field => "field",
-            Self::Method => "method",
-            Self::Other(raw) => raw,
-        }
-    }
-}
-
 impl From<String> for MemberKind {
     fn from(raw: String) -> Self {
         match raw.as_str() {
@@ -97,40 +71,16 @@ impl From<String> for MemberKind {
     }
 }
 
-impl PartialEq<&str> for MemberKind {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
-    }
-}
-
 /// The declared visibility of a class member.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Privacy {
     Public,
     Protected,
     Private,
+    #[default]
     #[serde(other)]
     Other,
-}
-
-impl Privacy {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Public => "public",
-            Self::Protected => "protected",
-            Self::Private => "private",
-            Self::Other => "",
-        }
-    }
-}
-
-impl std::ops::Deref for Privacy {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        self.as_str()
-    }
 }
 
 /// A module export; `custom-element-definition` ones name the tag the module

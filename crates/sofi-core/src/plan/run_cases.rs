@@ -1,7 +1,7 @@
 //! Whole runs of a plan over answers built by hand: the pure core without a
 //! shell, as `run` sees it.
 
-use alloc::{collections::BTreeMap, sync::Arc};
+use alloc::{collections::BTreeMap, rc::Rc};
 use std::path::{Path, PathBuf};
 
 use rstest::rstest;
@@ -221,6 +221,25 @@ fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestRes
     Ok(())
 }
 
+#[rstest]
+#[case::corrupt_then_recovered("{", LIT)]
+#[case::valid_then_corrupt(LIT, "{")]
+fn replay_uses_the_current_packument_text(#[case] first: &str, #[case] second: &str) {
+    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    let project = file("app/sofi.toml", CONFIG);
+    for text in [first, second] {
+        let key = ("lit".parse().unwrap(), registry.clone());
+        let responses =
+            Responses { packument: [(key, Ok(text.to_owned()))].into(), ..project.clone() };
+        let result = run(ListResolvedPins, &responses, Verbosity::Normal);
+        if text == LIT {
+            assert_eq!(round_report(result).unwrap().lines, ["lit 3.0.0"]);
+        } else {
+            assert!(matches!(round_error(result), Some(crate::error::Error::Packument(_))));
+        }
+    }
+}
+
 fn packument_json(deps: &[(&str, &str)]) -> String {
     let deps_map: BTreeMap<_, _> = deps.iter().copied().collect();
     serde_json::json!({
@@ -321,7 +340,7 @@ fn arc_packument_memoization_parses_each_packument_once_across_rounds() -> TestR
         .packument_memo
         .cached_packument(&"root".parse()?, &registry.url)
         .ok_or("missing cached root")?;
-    assert!(Arc::ptr_eq(&root_ptr, &root_ptr_2));
+    assert!(Rc::ptr_eq(&root_ptr, &root_ptr_2));
 
     // Round 3: add leaf -> parses only leaf (total 5) and finishes.
     let r3 = Responses { packument: full.packument, ..r2 };
