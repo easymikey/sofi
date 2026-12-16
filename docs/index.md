@@ -13,5 +13,6 @@
 - [CLI commands and flags](reference/cli.md)
 - [sofi.toml configuration](reference/sofi-toml.md)
 - [TypeScript-to-Rust type mapping](reference/type-mapping.md)
+- [Diagnostic codes and fixes](diagnostics/index.md)
 - [Exit codes and JSON output](reference/errors.md)
 - [Rust library API on docs.rs](https://docs.rs/sofi)

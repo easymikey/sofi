@@ -9,6 +9,10 @@
 - **sofi-core:** Use `Arc<Release>` instead of `Rc<Release>` with `Packument` and `ResolvedRelease`. Remove `Responses::packument_memo` initializers and supply `Ok(PackumentResponse::from(json.as_str()))` instead of raw JSON in `Responses::packument`
 - **sofi-core:** Move `Generate` fields `meta` and `serde` into `bindings: BindingOptions`, and `Sync` fields `used` and `bundle` into `assets: SyncAssets`. CLI flags are unchanged
 
+### Features
+
+- **cli:** Look up `SOFI0001`, `SOFI0002` and `SOFI0003` offline with `sofi explain CODE` or list available diagnostics with `sofi explain --list`. Both support `--format json`
+
 ### Fixes
 
 - **cache:** Reject archives without a regular `package.json` before publishing them so a failed download cannot block retries

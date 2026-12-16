@@ -15,18 +15,20 @@ use std::{
 
 use sofi::build::bundle;
 mod error;
+mod explain;
 mod generate;
 mod render;
 mod shell;
 mod starter;
 mod vendor_exec;
 
-use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
+use clap::{FromArgMatches as _, Parser as _, error::ErrorKind};
 use clap_complete::Shell;
 use sofi::Cache;
 use sofi_core::{
     Cli, Request, Requests, Responses, Round, Subcommand,
     advisory::AdvisoryRecord,
+    cli::binary_command,
     error::Error,
     event::{Event, Verbosity},
     exchange::{PackumentMap, PackumentResponse, Registry},
@@ -45,7 +47,17 @@ use sofi_core::{
 /// fn main() -> std::process::ExitCode { sofi_cli::command() }
 /// ```
 pub fn command() -> ExitCode {
-    let cli = Cli::parse();
+    let mut matches = match binary_command().try_get_matches() {
+        Ok(matches) => matches,
+        Err(error) => return print_clap(error),
+    };
+    if let Some(args) = matches.subcommand_matches("explain") {
+        return explain::run(args);
+    }
+    let cli = match Cli::from_arg_matches_mut(&mut matches) {
+        Ok(cli) => cli,
+        Err(error) => return print_clap(error.format(&mut binary_command())),
+    };
     match &cli.command {
         Subcommand::New { name } => write_out(starter::run(name, cli.quiet)),
         Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args)),
@@ -203,17 +215,58 @@ fn write_out(page: Result<Vec<u8>, clap::Error>) -> ExitCode {
             drop(std::io::stdout().write_all(&bytes));
             ExitCode::SUCCESS
         }
-        Err(error) => {
-            drop(error.print());
-            ExitCode::from(2)
-        }
+        Err(error) => print_clap(error),
     }
+}
+
+fn safe_argument(value: &str) -> &str {
+    // Credentials may be in the authority, query or fragment.
+    let userinfo = value.rsplit_once('@').is_some_and(|(user, _)| user.contains(':'));
+    if userinfo || (value.contains("//") && value.contains(['@', '?', '#'])) {
+        "<redacted URL>"
+    } else {
+        value
+    }
+}
+
+fn redact_url(error: &mut clap::Error, key: clap::error::ContextKind) {
+    use clap::error::ContextValue;
+
+    let Some(ContextValue::String(value)) = error.get(key) else { return };
+    let safe = safe_argument(value);
+    if safe != value {
+        drop(error.insert(key, ContextValue::String(safe.to_owned())));
+        // Clap can also repeat the rejected option in a preformatted tip.
+        drop(error.remove(clap::error::ContextKind::Suggested));
+    }
+}
+
+fn print_clap(mut error: clap::Error) -> ExitCode {
+    use clap::error::ContextKind;
+
+    // Misplaced registry URLs can reach clap before the registry validator.
+    let rejected =
+        [ContextKind::InvalidArg, ContextKind::InvalidValue, ContextKind::InvalidSubcommand];
+    for key in rejected {
+        redact_url(&mut error, key);
+    }
+    drop(error.print());
+    if !error.use_stderr() {
+        return ExitCode::SUCCESS;
+    }
+    let code = if matches!(error.kind(), ErrorKind::Io | ErrorKind::Format) {
+        "SOFI0003"
+    } else {
+        "SOFI0001"
+    };
+    drop(writeln!(std::io::stderr(), "Run `sofi explain {code}` for more information."));
+    ExitCode::from(2)
 }
 
 /// The completion script of `shell`, built from the clap definitions.
 fn completion_script(shell: Shell) -> Vec<u8> {
     let mut script = Vec::new(); // mut: clap_complete writes through `&mut`
-    clap_complete::generate(shell, &mut Cli::command(), "sofi", &mut script);
+    clap_complete::generate(shell, &mut binary_command(), "sofi", &mut script);
     if shell == Shell::Bash {
         [script.as_slice(), include_bytes!("manifest-completion.bash")].concat()
     } else {
@@ -224,7 +277,7 @@ fn completion_script(shell: Shell) -> Vec<u8> {
 /// The roff page of the command `name` (a name or an alias), or of `sofi` when
 /// there is none.
 fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
-    let mut top = Cli::command(); // mut: `build` takes `&mut self`
+    let mut top = binary_command(); // mut: `build` takes `&mut self`
     // `build` names the subcommands `sofi-gen`, as the page title wants.
     top.build();
     let command = match name {
@@ -232,14 +285,17 @@ fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
         Some(name) => match top.find_subcommand(name).cloned() {
             Some(command) => command,
             None => {
-                return Err(top.error(ErrorKind::InvalidSubcommand, format!("no command `{name}`")));
+                return Err(top.error(
+                    ErrorKind::InvalidSubcommand,
+                    format!("no command `{}`", safe_argument(name)),
+                ));
             }
         },
     };
     let mut page = Vec::new(); // mut: clap_mangen writes through `&mut`
     clap_mangen::Man::new(command)
         .render(&mut page)
-        .map_err(|error| clap::Error::raw(ErrorKind::Io, error))?;
+        .map_err(|error| clap::Error::raw(ErrorKind::Io, format!("{error}\n")))?;
     Ok(page)
 }
 
@@ -247,9 +303,9 @@ fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
 /// to print.
 fn man_pages(dir: &Path) -> Result<Vec<u8>, clap::Error> {
     std::fs::create_dir_all(dir)
-        .and_then(|()| clap_mangen::generate_to(Cli::command(), dir))
+        .and_then(|()| clap_mangen::generate_to(binary_command(), dir))
         .map(|()| Vec::new())
-        .map_err(|error| clap::Error::raw(ErrorKind::Io, error))
+        .map_err(|error| clap::Error::raw(ErrorKind::Io, format!("{error}\n")))
 }
 
 /// Runs `cli` to its end, for a command that has a plan in `sofi_core`: plan

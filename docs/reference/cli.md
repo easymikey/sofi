@@ -30,6 +30,7 @@ Usage: sofi [OPTIONS] <COMMAND>
 - [`sofi audit`](#sofi-audit): Show the advisories of the pinned packages
 - [`sofi completions`](#sofi-completions): Print the completion script of a shell
 - [`sofi man`](#sofi-man): Print the man page of sofi or of one command
+- [`sofi explain`](#sofi-explain): Explain a diagnostic code or list all codes
 - [`sofi registry`](#sofi-registry): Manage npm registry routes in the Sofi config
 
 **Options**
@@ -623,6 +624,36 @@ Examples:
   $ sofi man gen > sofi-gen.1
 
 Exit status: 0 done, 2 no such command.
+```
+
+## `sofi explain`
+
+Explain a diagnostic code or list all codes
+
+Read the built-in catalog without loading project files or using the network. A code is case sensitive. Each explanation includes a fix, incorrect and corrected examples, and related codes. With --format json, print one object per line.
+
+```text
+Usage: sofi explain [OPTIONS] <CODE|--list>
+```
+
+**Arguments**
+
+- `[CODE]`: Diagnostic code, for example SOFI0001
+
+**Options**
+
+- `--list`: List codes and titles
+- `--format <FORMAT>`: Output format Default: `text`.
+  - `text`: Human-readable lines
+  - `json`: One JSON object per line
+
+```text
+Examples:
+  $ sofi explain SOFI0001
+  $ sofi explain --list
+  $ sofi explain SOFI0002 --format json
+
+Exit status: 0 done, 2 unknown code or invalid arguments.
 ```
 
 ## `sofi registry`

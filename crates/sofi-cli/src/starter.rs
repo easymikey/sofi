@@ -6,6 +6,7 @@ use std::{
 
 pub(super) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
     create(name).map_err(|error| {
+        let name = super::safe_argument(name);
         clap::Error::raw(clap::error::ErrorKind::Io, format!("cannot create {name:?}: {error}\n"))
     })?;
     Ok(if quiet {

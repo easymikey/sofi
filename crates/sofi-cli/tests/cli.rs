@@ -1341,6 +1341,153 @@ mod tests {
     }
 
     #[test]
+    fn explain_works_without_a_valid_project() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sofi.toml"), "[broken").unwrap();
+        let output =
+            bin().current_dir(dir.path()).args(["-q", "explain", "SOFI0001"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let text = stdout(&output);
+        let entry = sofi_core::diagnostics::lookup("SOFI0001").unwrap();
+        let parts = [
+            entry.code,
+            entry.title,
+            entry.explanation,
+            entry.help,
+            entry.incorrect,
+            entry.correct,
+        ];
+        assert!(parts.iter().chain(entry.related).all(|part| text.contains(part)), "{text}");
+    }
+
+    #[rstest::rstest]
+    #[case::unknown("SOFI9999")]
+    #[case::case_sensitive("sofi0001")]
+    #[case::sensitive("https://user:secret@example.com")]
+    fn explain_rejects_unknown_codes_without_echoing_input(#[case] code: &str) {
+        let output = bin().args(["explain", code]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0002") && text.contains("sofi explain --list"), "{text}");
+        assert!(!text.contains(code));
+    }
+
+    #[rstest::rstest]
+    #[case::missing(&["explain"])]
+    #[case::conflict(&["explain", "--list", "SOFI0001"])]
+    #[case::global(&["-v", "explain", "--list", "-q"])]
+    fn explain_syntax_errors_keep_clap_usage(#[case] args: &[&str]) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0001") && text.contains("Usage: sofi explain"), "{text}");
+    }
+
+    #[test]
+    fn explain_lists_the_catalog_in_order() {
+        let output = bin().args(["explain", "--list", "--verbose"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let expected =
+            sofi_core::diagnostics::entries().map(|e| format!("{}  {}", e.code, e.title));
+        assert!(stdout(&output).lines().eq(expected));
+
+        let json = bin().args(["explain", "--list", "--format", "json"]).output().unwrap();
+        assert_eq!(json.status.code(), Some(0));
+        assert!(
+            stdout_records(&json).unwrap().into_iter().eq(sofi_core::diagnostics::entries()
+                .map(|entry| serde_json::json!({"code": entry.code, "title": entry.title})))
+        );
+    }
+
+    #[test]
+    fn explain_prints_a_single_json_article() {
+        let entry = sofi_core::diagnostics::lookup("SOFI0001").unwrap();
+        let output = bin().args(["explain", "--format", "json", entry.code]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(stderr(&output), "");
+        assert_eq!(
+            stdout_records(&output).unwrap(),
+            [serde_json::json!({
+                "code": entry.code, "title": entry.title, "help": entry.help,
+                "explanation": entry.explanation, "incorrect": entry.incorrect,
+                "correct": entry.correct, "related": entry.related,
+            })]
+        );
+    }
+
+    #[test]
+    fn explain_reports_unknown_codes_as_json_on_stderr() {
+        let output = bin().args(["explain", "--format", "json", "bad"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert!(has(&error, "/code", "SOFI0002") && has(&error, "/kind", "error"));
+        assert!(error["help"].as_str().unwrap().contains("sofi explain --list"));
+    }
+
+    #[rstest::rstest]
+    #[case::root(&["--help"], "explain")]
+    #[case::help(&["help", "explain"], "--list")]
+    #[case::version(&["--version"], env!("CARGO_PKG_VERSION"))]
+    #[case::completions(&["completions", "bash"], "explain")]
+    #[case::manual(&["man", "explain"], ".TH sofi-explain 1")]
+    fn explain_keeps_help_and_tooling_in_sync(#[case] args: &[&str], #[case] marker: &str) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        assert!(stdout(&output).contains(marker));
+    }
+
+    #[test]
+    fn explain_hint_preserves_registry_redaction() {
+        let output = bin()
+            .args(["add", "@acme/kit", "--registry", "https://user:secret@registry.example"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(text.contains("--registry <URL>") && text.contains("SOFI0001"));
+        assert!(!text.contains("secret"));
+    }
+
+    #[rstest::rstest]
+    #[case::extra(&["explain", "SOFI0001", "https://user:secret@example.com"])]
+    #[case::invalid_format(&["explain", "--list", "--format", "https://user:secret@example.com"])]
+    #[case::query(&["explain", "--list", "--format", "https://example.com/?token=secret"])]
+    #[case::relative(&["explain", "--list", "--format", "//user:secret@example.com"])]
+    #[case::opaque(&["explain", "--list", "--format", "ci:secret@example.com"])]
+    #[case::suggestion(&["explain", "--https://user:secret@example.com"])]
+    #[case::manual(&["man", "https://user:secret@example.com"])]
+    fn explain_syntax_errors_hide_url_credentials(#[case] args: &[&str]) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0001") && !text.contains("secret"), "{text}");
+    }
+
+    #[test]
+    fn explain_execution_hint_starts_on_a_new_line() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let output = bin().args(["man", "--dir"]).arg(file.path()).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(text.contains("\nRun `sofi explain SOFI0003`"), "{text}");
+    }
+
+    #[test]
+    fn explain_execution_errors_hide_url_credentials() {
+        let output = bin().args(["new", "https://user:secret@example.com"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0003") && !text.contains("secret"), "{text}");
+    }
+
+    #[test]
     fn help_screens_list_the_commands_and_show_examples() {
         let top = help(&["--help"]);
         let headings = ["Commands:", "Options:", "Examples:", "Documentation:"];
@@ -1350,6 +1497,8 @@ mod tests {
         assert!(generate.contains("`version`"), "{generate}");
         assert!(generate.contains("`?` one character"), "{generate}");
     }
+
+    const SYNTAX_HINT: &str = "Run `sofi explain SOFI0001` for more information.\n";
 
     #[rstest::rstest]
     #[case::quiet(&["-q", "gen", "--quiet"], "--quiet")]
@@ -1367,7 +1516,7 @@ mod tests {
         let output = bin().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
         let text = stderr(&output);
-        assert_eq!(text, error.to_string());
+        assert_eq!(text, format!("{error}{SYNTAX_HINT}"));
         assert!(text.contains(&format!("'{flag}' cannot be used multiple times")), "{text}");
     }
 
@@ -1386,7 +1535,7 @@ mod tests {
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
         let output = bin().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert_eq!(stderr(&output), error.to_string());
+        assert_eq!(stderr(&output), format!("{error}{SYNTAX_HINT}"));
         assert!(error.to_string().contains(text));
     }
 
@@ -1425,7 +1574,7 @@ mod tests {
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidUtf8);
         let output = bin().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert_eq!(stderr(&output), error.to_string());
+        assert_eq!(stderr(&output), format!("{error}{SYNTAX_HINT}"));
     }
 
     #[test]
@@ -1493,6 +1642,15 @@ mod tests {
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "react"],
         "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n"
     )]
+    fn invalid_arguments_preserve_clap_messages(#[case] args: &[&str], #[case] expected: &str) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(
+            (output.status.code(), stderr(&output)),
+            (Some(2), format!("{expected}{SYNTAX_HINT}"))
+        );
+    }
+
+    #[rstest::rstest]
     #[case::print_features_without_the_layout(
         &["gen", "--manifest", "missing.json", "-o", "x.rs", "--print-features"],
         "  × cannot generate from the flags given\n  ╰─▶   × print-features needs the features layout, not file\n\n"

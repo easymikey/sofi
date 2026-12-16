@@ -1,5 +1,11 @@
 # Exit codes and JSON output
 
+## Diagnostic codes
+
+A diagnostic code identifies a specific problem. The exit code reports the outcome of the whole command. For example, `SOFI0001` means the command arguments are invalid, and the process exits with `2`.
+
+Run `sofi explain SOFI0001` to see the cause, a suggested fix, and examples. Replace `SOFI0001` with the exact code from your message, including the uppercase prefix and leading zeros. Run `sofi explain --list` to list the codes your installed version recognizes, or browse the [diagnostic index](../diagnostics/index.md).
+
 ## Exit codes
 
 | Code | Meaning | Commands |
@@ -10,7 +16,7 @@
 
 ## JSON output
 
-Pass `--format json` to emit compact single-line JSON objects with a `kind` field (stdout for results, stderr for diagnostics).
+Pass `--format json` to emit compact single-line JSON objects (stdout for results, stderr for diagnostics). Catalog entries use `code` instead of `kind`. Argument parsing errors remain plain text even with `--format json`. When a diagnostic includes a `code`, use it instead of matching the message text.
 
 | Source | Record shape |
 | --- | --- |
@@ -20,4 +26,6 @@ Pass `--format json` to emit compact single-line JSON objects with a `kind` fiel
 | `remove` / `prune` (stdout) | `{"kind":"pruned","name","version"}`; `remove` adds `{"kind":"unused_output","path"}`; `prune` prints `{"kind":"nothing_to_prune"}` when empty |
 | `diff` (stdout) | `{"kind":"change","magnitude":"major"\|"minor","tag","change"}` |
 | `lint` (stdout) | `{"kind":"finding","file","line","tag","message"}` |
-| Diagnostics (stderr) | `{"kind":"error"\|"warning"\|"advice","severity","message","causes":[...],"labels":[...],"related":[...],"help":...}` |
+| `explain --list` (stdout) | `{"code","title"}` per entry |
+| `explain CODE` (stdout) | `{"code","title","explanation","help","incorrect","correct","related":[...]}` |
+| Diagnostics (stderr) | `{"kind":"error"\|"warning"\|"advice","severity","code","message","causes":[...],"labels":[...],"related":[...],"help":...}` |

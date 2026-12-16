@@ -1,9 +1,8 @@
 //! Where a plan is run: `execute` opens the one project, plans a command over
 //! the answers the shell has brought, and says what the shell does next.
 //!
-//! The entry of a run is the clap [`Cli`]: its [`Subcommand`] names every
-//! command, and [`execute`] plans the ones that have a plan. The others are
-//! their flags only, until the binary stops running them itself.
+//! [`Cli`] describes commands accepted by the library. [`binary_command`]
+//! also includes the offline diagnostic reader handled by the binary.
 
 // The flags of the commands the binary still runs itself: it names them here.
 pub use crate::command::{
@@ -32,7 +31,7 @@ use clap::builder::{
 mod parse;
 mod reference;
 
-pub use self::reference::reference;
+pub use self::{parse::binary_command, reference::reference};
 
 use crate::{
     command::Command,
@@ -123,7 +122,7 @@ pub struct Cli {
     pub command: Subcommand,
 }
 
-/// Every command of sofi.
+/// Every command represented by [`Cli`].
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Subcommand {
     /// Create an Axum, Maud and htmx app in a new directory.

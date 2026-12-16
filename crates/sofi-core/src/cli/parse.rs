@@ -12,6 +12,42 @@ use clap::{
 
 use super::Cli;
 
+/// Builds the binary's command tree, including `explain` outside [`Cli`].
+///
+/// Build a fresh tree for each parse: global flag checks track occurrences
+/// across subcommands. Use [`Cli`] directly for calls to [`super::execute`].
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> Result<(), clap::Error> {
+/// let matches = sofi_core::cli::binary_command()
+///     .try_get_matches_from(["sofi", "explain", "--list"])?;
+/// assert_eq!(matches.subcommand_name(), Some("explain"));
+/// # Ok(())
+/// # }
+/// ```
+#[must_use]
+pub fn binary_command() -> Command {
+    let explain = Command::new("explain")
+        .display_order(16)
+        .about("Explain a diagnostic code or list all codes")
+        .long_about("Explain a diagnostic code or list all codes\n\n\
+            Read the built-in catalog without loading project files or using the network. A code is case sensitive. Each explanation includes a fix, incorrect and corrected examples, and related codes. With --format json, print one object per line.")
+        .after_help("Examples:
+  $ sofi explain SOFI0001
+  $ sofi explain --list
+  $ sofi explain SOFI0002 --format json
+
+Exit status: 0 done, 2 unknown code or invalid arguments.")
+        .arg(Arg::new("code").value_name("CODE").help("Diagnostic code, for example SOFI0001"))
+        .arg(Arg::new("list").long("list").action(clap::ArgAction::SetTrue).help("List codes and titles"))
+        .group(clap::ArgGroup::new("query").args(["code", "list"]).required(true))
+        .arg(Arg::new("format").long("format").value_name("FORMAT")
+            .value_parser(clap::value_parser!(super::Format)).default_value("text").help("Output format"));
+    check_global_flags(Cli::command().subcommand(explain))
+}
+
 impl CommandFactory for Cli {
     fn command() -> Command {
         Self::augment_args(Command::new("sofi"))
