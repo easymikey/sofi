@@ -257,7 +257,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join("Cargo.toml"),
-            "[package]\nname = 'page'\nversion = '0.0.0'\nedition = '2024'\n\
+            "[workspace]\n[package]\nname = 'page'\nversion = '0.0.0'\nedition = '2024'\n\
              [dependencies]\nmaud = '=0.27.0'\n",
         )
         .unwrap();

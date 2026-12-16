@@ -47,13 +47,11 @@
 mod mixed_fragment;
 
 /// Full Shoelace fixture.
-#[allow(clippy::useless_conversion, reason = "generated numeric conversion trait")]
 pub mod library {
     include!(concat!(env!("OUT_DIR"), "/library.rs"));
     kitgen::bind_maud!(crate::library);
 }
 /// A second kit with renamed tags.
-#[allow(clippy::useless_conversion, reason = "generated numeric conversion trait")]
 pub mod ui {
     include!(concat!(env!("OUT_DIR"), "/ui.rs"));
     kitgen::bind_maud!(ui);
@@ -66,6 +64,17 @@ pub fn form() -> maud::Markup {
 #[cfg(test)]
 mod tests {
     use super::{library, ui};
+    mod kit {
+        include!(concat!(env!("OUT_DIR"), "/style_slot.rs"));
+    }
+    #[test]
+    fn own_class_preserves_shorthand() {
+        assert_eq!(
+            kit::XPanel::new().add_class("foo").class("bar"),
+            kit::XPanel::new().class("foo bar")
+        );
+    }
+
     #[test]
     fn bracket_flag_does_not_bind_a_caller_constant() {
         #[allow(non_upper_case_globals, reason = "regression for a caller binding named flag")]
@@ -168,9 +177,6 @@ mod tests {
     }
     #[test]
     fn named_style_slot_does_not_shadow_element_attribute() {
-        mod kit {
-            include!(concat!(env!("OUT_DIR"), "/style_slot.rs"));
-        }
         for style in [Some("color: red"), None] {
             let actual = kitgen::maud_html!(kit; x-panel "style"=[style] { x-panel slot="style"; });
             let mut builder = kit::XPanel::new().style(kit::XPanel::new());

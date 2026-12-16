@@ -109,9 +109,6 @@ impl ElementBuf {
         };
         self.set_entry(std::borrow::Cow::Owned(key), Some(value.to_string()));
     }
-    fn set_children(&mut self, html: String) {
-        self.children = html;
-    }
     #[allow(clippy::disallowed_methods)]
     fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
         let Some(val) = html else {
@@ -123,14 +120,6 @@ impl ElementBuf {
         } else {
             self.slots.push((slot, val));
         }
-    }
-    fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
-        self.set_slot(
-            slot,
-            Some(
-                format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>"),
-            ),
-        );
     }
     fn write_to<W: core::fmt::Write + ?Sized>(
         &self,
@@ -214,7 +203,7 @@ pub trait OptNum: Copy {
 #[allow(dead_code)]
 impl OptNum for f64 {
     fn into_opt_f64(self) -> Option<f64> {
-        Some(f64::from(self))
+        Some(self)
     }
 }
 #[allow(dead_code)]
@@ -972,7 +961,11 @@ impl SlAlert {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An icon to show in the alert. Works best with `<sl-icon>`.
@@ -990,8 +983,13 @@ impl SlAlert {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
 }
@@ -1112,8 +1110,13 @@ impl SlAnimatedImage {
     /// Takes free content, written inside `<span slot="play-icon" style="display:contents">`. A generated element goes through `play_icon` and carries the slot itself.
     pub fn play_icon_markup(self, play_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(play_icon_markup).to_string();
-        this.0.set_slot_markup("play-icon", &html);
+        let mut html = "<span slot=\"play-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(play_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("play-icon", Some(html));
         this
     }
     /// Optional pause icon to use instead of the default. Works best with `<sl-icon>`.
@@ -1131,8 +1134,16 @@ impl SlAnimatedImage {
     /// Takes free content, written inside `<span slot="pause-icon" style="display:contents">`. A generated element goes through `pause_icon` and carries the slot itself.
     pub fn pause_icon_markup(self, pause_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(pause_icon_markup).to_string();
-        this.0.set_slot_markup("pause-icon", &html);
+        let mut html = "<span slot=\"pause-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(pause_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("pause-icon", Some(html));
         this
     }
 }
@@ -1371,7 +1382,11 @@ impl SlAnimation {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1592,8 +1607,13 @@ impl SlAvatar {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
 }
@@ -1775,7 +1795,11 @@ impl SlBadge {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1836,7 +1860,11 @@ impl SlBreadcrumb {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The separator to use between breadcrumb items. Works best with `<sl-icon>`.
@@ -1854,8 +1882,13 @@ impl SlBreadcrumb {
     /// Takes free content, written inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator` and carries the slot itself.
     pub fn separator_markup(self, separator_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(separator_markup).to_string();
-        this.0.set_slot_markup("separator", &html);
+        let mut html = "<span slot=\"separator\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(separator_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("separator", Some(html));
         this
     }
 }
@@ -2436,7 +2469,11 @@ impl SlButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// A presentational prefix icon or similar element.
@@ -2454,8 +2491,13 @@ impl SlButton {
     /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
     pub fn prefix_markup(self, prefix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(prefix_markup).to_string();
-        this.0.set_slot_markup("prefix", &html);
+        let mut html = "<span slot=\"prefix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(prefix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("prefix", Some(html));
         this
     }
     /// A presentational suffix icon or similar element.
@@ -2473,8 +2515,13 @@ impl SlButton {
     /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
     pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(suffix_markup).to_string();
-        this.0.set_slot_markup("suffix", &html);
+        let mut html = "<span slot=\"suffix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(suffix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("suffix", Some(html));
         this
     }
 }
@@ -2609,7 +2656,11 @@ impl SlBreadcrumbItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An optional prefix, usually an icon or icon button.
@@ -2627,8 +2678,13 @@ impl SlBreadcrumbItem {
     /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
     pub fn prefix_markup(self, prefix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(prefix_markup).to_string();
-        this.0.set_slot_markup("prefix", &html);
+        let mut html = "<span slot=\"prefix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(prefix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("prefix", Some(html));
         this
     }
     /// An optional suffix, usually an icon or icon button.
@@ -2646,8 +2702,13 @@ impl SlBreadcrumbItem {
     /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
     pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(suffix_markup).to_string();
-        this.0.set_slot_markup("suffix", &html);
+        let mut html = "<span slot=\"suffix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(suffix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("suffix", Some(html));
         this
     }
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<sl-breadcrumb>` instead.
@@ -2665,8 +2726,13 @@ impl SlBreadcrumbItem {
     /// Takes free content, written inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator` and carries the slot itself.
     pub fn separator_markup(self, separator_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(separator_markup).to_string();
-        this.0.set_slot_markup("separator", &html);
+        let mut html = "<span slot=\"separator\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(separator_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("separator", Some(html));
         this
     }
 }
@@ -2726,7 +2792,11 @@ impl SlButtonGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2791,7 +2861,11 @@ impl SlCard {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An optional header for the card.
@@ -2809,8 +2883,13 @@ impl SlCard {
     /// Takes free content, written inside `<span slot="header" style="display:contents">`. A generated element goes through `header` and carries the slot itself.
     pub fn header_markup(self, header_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_markup).to_string();
-        this.0.set_slot_markup("header", &html);
+        let mut html = "<span slot=\"header\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(header_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header", Some(html));
         this
     }
     /// An optional footer for the card.
@@ -2828,8 +2907,13 @@ impl SlCard {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
     /// An optional image to render at the start of the card.
@@ -2847,8 +2931,13 @@ impl SlCard {
     /// Takes free content, written inside `<span slot="image" style="display:contents">`. A generated element goes through `image` and carries the slot itself.
     pub fn image_markup(self, image_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(image_markup).to_string();
-        this.0.set_slot_markup("image", &html);
+        let mut html = "<span slot=\"image\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(image_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("image", Some(html));
         this
     }
 }
@@ -3151,7 +3240,11 @@ impl SlCarousel {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Optional next icon to use instead of the default. Works best with `<sl-icon>`.
@@ -3169,8 +3262,13 @@ impl SlCarousel {
     /// Takes free content, written inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon` and carries the slot itself.
     pub fn next_icon_markup(self, next_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(next_icon_markup).to_string();
-        this.0.set_slot_markup("next-icon", &html);
+        let mut html = "<span slot=\"next-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(next_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("next-icon", Some(html));
         this
     }
     /// Optional previous icon to use instead of the default. Works best with `<sl-icon>`.
@@ -3188,8 +3286,16 @@ impl SlCarousel {
     /// Takes free content, written inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon` and carries the slot itself.
     pub fn previous_icon_markup(self, previous_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(previous_icon_markup).to_string();
-        this.0.set_slot_markup("previous-icon", &html);
+        let mut html = "<span slot=\"previous-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(previous_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("previous-icon", Some(html));
         this
     }
 }
@@ -3319,7 +3425,11 @@ impl SlCarouselItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3599,7 +3709,11 @@ impl SlCheckbox {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Text that describes how to use the checkbox. Alternatively, you can use the `help-text` attribute.
@@ -3617,9 +3731,15 @@ impl SlCheckbox {
     /// Takes free content, written inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot` and carries the slot itself.
     pub fn help_text_slot_markup(self, help_text_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(help_text_slot_markup)
-            .to_string();
-        this.0.set_slot_markup("help-text", &html);
+        let mut html = "<span slot=\"help-text\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(help_text_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("help-text", Some(html));
         this
     }
 }
@@ -3974,8 +4094,15 @@ impl SlColorPicker {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
 }
@@ -4309,8 +4436,13 @@ impl SlCopyButton {
     /// Takes free content, written inside `<span slot="copy-icon" style="display:contents">`. A generated element goes through `copy_icon` and carries the slot itself.
     pub fn copy_icon_markup(self, copy_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(copy_icon_markup).to_string();
-        this.0.set_slot_markup("copy-icon", &html);
+        let mut html = "<span slot=\"copy-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(copy_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("copy-icon", Some(html));
         this
     }
     /// The icon to show when the content is copied. Works best with `<sl-icon>`.
@@ -4328,8 +4460,16 @@ impl SlCopyButton {
     /// Takes free content, written inside `<span slot="success-icon" style="display:contents">`. A generated element goes through `success_icon` and carries the slot itself.
     pub fn success_icon_markup(self, success_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(success_icon_markup).to_string();
-        this.0.set_slot_markup("success-icon", &html);
+        let mut html = "<span slot=\"success-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(success_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("success-icon", Some(html));
         this
     }
     /// The icon to show when a copy error occurs. Works best with `<sl-icon>`.
@@ -4347,8 +4487,16 @@ impl SlCopyButton {
     /// Takes free content, written inside `<span slot="error-icon" style="display:contents">`. A generated element goes through `error_icon` and carries the slot itself.
     pub fn error_icon_markup(self, error_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(error_icon_markup).to_string();
-        this.0.set_slot_markup("error-icon", &html);
+        let mut html = "<span slot=\"error-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(error_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("error-icon", Some(html));
         this
     }
 }
@@ -4529,7 +4677,11 @@ impl SlDetails {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The details' summary. Alternatively, you can use the `summary` attribute.
@@ -4547,8 +4699,15 @@ impl SlDetails {
     /// Takes free content, written inside `<span slot="summary" style="display:contents">`. A generated element goes through `summary_slot` and carries the slot itself.
     pub fn summary_slot_markup(self, summary_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(summary_slot_markup).to_string();
-        this.0.set_slot_markup("summary", &html);
+        let mut html = "<span slot=\"summary\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(summary_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("summary", Some(html));
         this
     }
     /// Optional expand icon to use instead of the default. Works best with `<sl-icon>`.
@@ -4566,8 +4725,16 @@ impl SlDetails {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// Optional collapse icon to use instead of the default. Works best with `<sl-icon>`.
@@ -4585,8 +4752,16 @@ impl SlDetails {
     /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
     pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(collapse_icon_markup).to_string();
-        this.0.set_slot_markup("collapse-icon", &html);
+        let mut html = "<span slot=\"collapse-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(collapse_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("collapse-icon", Some(html));
         this
     }
 }
@@ -4716,7 +4891,11 @@ impl SlDialog {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The dialog's label. Alternatively, you can use the `label` attribute.
@@ -4734,8 +4913,15 @@ impl SlDialog {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
@@ -4753,9 +4939,16 @@ impl SlDialog {
     /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
     pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_actions_markup)
-            .to_string();
-        this.0.set_slot_markup("header-actions", &html);
+        let mut html = "<span slot=\"header-actions\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(header_actions_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header-actions", Some(html));
         this
     }
     /// The dialog's footer, usually one or more buttons representing various options.
@@ -4773,8 +4966,13 @@ impl SlDialog {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
 }
@@ -4922,7 +5120,11 @@ impl SlDivider {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5194,7 +5396,11 @@ impl SlDrawer {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The drawer's label. Alternatively, you can use the `label` attribute.
@@ -5212,8 +5418,15 @@ impl SlDrawer {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Optional actions to add to the header. Works best with `<sl-icon-button>`.
@@ -5231,9 +5444,16 @@ impl SlDrawer {
     /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
     pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_actions_markup)
-            .to_string();
-        this.0.set_slot_markup("header-actions", &html);
+        let mut html = "<span slot=\"header-actions\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(header_actions_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header-actions", Some(html));
         this
     }
     /// The drawer's footer, usually one or more buttons representing various options.
@@ -5251,8 +5471,13 @@ impl SlDrawer {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
 }
@@ -5622,7 +5847,11 @@ impl SlDropdown {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The dropdown's trigger, usually a `<sl-button>` element.
@@ -5640,8 +5869,13 @@ impl SlDropdown {
     /// Takes free content, written inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger` and carries the slot itself.
     pub fn trigger_markup(self, trigger_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(trigger_markup).to_string();
-        this.0.set_slot_markup("trigger", &html);
+        let mut html = "<span slot=\"trigger\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(trigger_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("trigger", Some(html));
         this
     }
 }
@@ -5791,7 +6025,11 @@ impl SlFormatBytes {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6364,7 +6602,11 @@ impl SlFormatDate {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6585,7 +6827,11 @@ impl SlFormatNumber {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6695,7 +6941,11 @@ impl SlIcon {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6835,7 +7085,11 @@ impl SlInclude {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -7024,7 +7278,11 @@ impl SlIconButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -7132,8 +7390,13 @@ impl SlImageComparer {
     /// Takes free content, written inside `<span slot="before" style="display:contents">`. A generated element goes through `before` and carries the slot itself.
     pub fn before_markup(self, before_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(before_markup).to_string();
-        this.0.set_slot_markup("before", &html);
+        let mut html = "<span slot=\"before\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(before_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("before", Some(html));
         this
     }
     /// The after image, an `<img>` or `<svg>` element.
@@ -7151,8 +7414,13 @@ impl SlImageComparer {
     /// Takes free content, written inside `<span slot="after" style="display:contents">`. A generated element goes through `after` and carries the slot itself.
     pub fn after_markup(self, after_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(after_markup).to_string();
-        this.0.set_slot_markup("after", &html);
+        let mut html = "<span slot=\"after\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(after_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("after", Some(html));
         this
     }
     /// The icon used inside the handle.
@@ -7170,8 +7438,13 @@ impl SlImageComparer {
     /// Takes free content, written inside `<span slot="handle" style="display:contents">`. A generated element goes through `handle` and carries the slot itself.
     pub fn handle_markup(self, handle_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(handle_markup).to_string();
-        this.0.set_slot_markup("handle", &html);
+        let mut html = "<span slot=\"handle\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(handle_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("handle", Some(html));
         this
     }
 }
@@ -7995,8 +8268,15 @@ impl SlInput {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Used to prepend a presentational icon or similar element to the input.
@@ -8014,8 +8294,13 @@ impl SlInput {
     /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
     pub fn prefix_markup(self, prefix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(prefix_markup).to_string();
-        this.0.set_slot_markup("prefix", &html);
+        let mut html = "<span slot=\"prefix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(prefix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("prefix", Some(html));
         this
     }
     /// Used to append a presentational icon or similar element to the input.
@@ -8033,8 +8318,13 @@ impl SlInput {
     /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
     pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(suffix_markup).to_string();
-        this.0.set_slot_markup("suffix", &html);
+        let mut html = "<span slot=\"suffix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(suffix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("suffix", Some(html));
         this
     }
     /// An icon to use in lieu of the default clear icon.
@@ -8052,8 +8342,16 @@ impl SlInput {
     /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
     pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(clear_icon_markup).to_string();
-        this.0.set_slot_markup("clear-icon", &html);
+        let mut html = "<span slot=\"clear-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(clear_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("clear-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default show password icon.
@@ -8074,9 +8372,16 @@ impl SlInput {
         show_password_icon_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(show_password_icon_markup)
-            .to_string();
-        this.0.set_slot_markup("show-password-icon", &html);
+        let mut html = "<span slot=\"show-password-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(show_password_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("show-password-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default hide password icon.
@@ -8097,9 +8402,16 @@ impl SlInput {
         hide_password_icon_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hide_password_icon_markup)
-            .to_string();
-        this.0.set_slot_markup("hide-password-icon", &html);
+        let mut html = "<span slot=\"hide-password-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(hide_password_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hide-password-icon", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
@@ -8117,9 +8429,15 @@ impl SlInput {
     /// Takes free content, written inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot` and carries the slot itself.
     pub fn help_text_slot_markup(self, help_text_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(help_text_slot_markup)
-            .to_string();
-        this.0.set_slot_markup("help-text", &html);
+        let mut html = "<span slot=\"help-text\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(help_text_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("help-text", Some(html));
         this
     }
 }
@@ -8187,7 +8505,11 @@ impl SlMenu {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -8238,7 +8560,11 @@ impl SlMenuLabel {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -8368,7 +8694,11 @@ impl SlMutationObserver {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -8522,7 +8852,11 @@ impl SlMenuItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Used to prepend an icon or similar element to the menu item.
@@ -8540,8 +8874,13 @@ impl SlMenuItem {
     /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
     pub fn prefix_markup(self, prefix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(prefix_markup).to_string();
-        this.0.set_slot_markup("prefix", &html);
+        let mut html = "<span slot=\"prefix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(prefix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("prefix", Some(html));
         this
     }
     /// Used to append an icon or similar element to the menu item.
@@ -8559,8 +8898,13 @@ impl SlMenuItem {
     /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
     pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(suffix_markup).to_string();
-        this.0.set_slot_markup("suffix", &html);
+        let mut html = "<span slot=\"suffix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(suffix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("suffix", Some(html));
         this
     }
     /// Used to denote a nested menu.
@@ -8578,8 +8922,13 @@ impl SlMenuItem {
     /// Takes free content, written inside `<span slot="submenu" style="display:contents">`. A generated element goes through `submenu` and carries the slot itself.
     pub fn submenu_markup(self, submenu_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(submenu_markup).to_string();
-        this.0.set_slot_markup("submenu", &html);
+        let mut html = "<span slot=\"submenu\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(submenu_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("submenu", Some(html));
         this
     }
 }
@@ -8720,7 +9069,11 @@ impl SlOption {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Used to prepend an icon or similar element to the menu item.
@@ -8738,8 +9091,13 @@ impl SlOption {
     /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
     pub fn prefix_markup(self, prefix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(prefix_markup).to_string();
-        this.0.set_slot_markup("prefix", &html);
+        let mut html = "<span slot=\"prefix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(prefix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("prefix", Some(html));
         this
     }
     /// Used to append an icon or similar element to the menu item.
@@ -8757,8 +9115,13 @@ impl SlOption {
     /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
     pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(suffix_markup).to_string();
-        this.0.set_slot_markup("suffix", &html);
+        let mut html = "<span slot=\"suffix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(suffix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("suffix", Some(html));
         this
     }
 }
@@ -9348,7 +9711,11 @@ impl SlPopup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
@@ -9366,8 +9733,15 @@ impl SlPopup {
     /// Takes free content, written inside `<span slot="anchor" style="display:contents">`. A generated element goes through `anchor_slot` and carries the slot itself.
     pub fn anchor_slot_markup(self, anchor_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(anchor_slot_markup).to_string();
-        this.0.set_slot_markup("anchor", &html);
+        let mut html = "<span slot=\"anchor\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(anchor_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("anchor", Some(html));
         this
     }
 }
@@ -9542,7 +9916,11 @@ impl SlProgressBar {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -9706,7 +10084,11 @@ impl SlProgressRing {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -9969,7 +10351,11 @@ impl SlRadio {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -10126,7 +10512,11 @@ impl SlQrCode {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -10291,7 +10681,11 @@ impl SlRadioButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// A presentational prefix icon or similar element.
@@ -10309,8 +10703,13 @@ impl SlRadioButton {
     /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
     pub fn prefix_markup(self, prefix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(prefix_markup).to_string();
-        this.0.set_slot_markup("prefix", &html);
+        let mut html = "<span slot=\"prefix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(prefix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("prefix", Some(html));
         this
     }
     /// A presentational suffix icon or similar element.
@@ -10328,8 +10727,13 @@ impl SlRadioButton {
     /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
     pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(suffix_markup).to_string();
-        this.0.set_slot_markup("suffix", &html);
+        let mut html = "<span slot=\"suffix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(suffix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("suffix", Some(html));
         this
     }
 }
@@ -10524,7 +10928,11 @@ impl SlRadioGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
@@ -10542,8 +10950,15 @@ impl SlRadioGroup {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the radio group. Alternatively, you can use the `help-text` attribute.
@@ -10561,9 +10976,15 @@ impl SlRadioGroup {
     /// Takes free content, written inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot` and carries the slot itself.
     pub fn help_text_slot_markup(self, help_text_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(help_text_slot_markup)
-            .to_string();
-        this.0.set_slot_markup("help-text", &html);
+        let mut html = "<span slot=\"help-text\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(help_text_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("help-text", Some(html));
         this
     }
 }
@@ -10815,8 +11236,15 @@ impl SlRange {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
@@ -10834,9 +11262,15 @@ impl SlRange {
     /// Takes free content, written inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot` and carries the slot itself.
     pub fn help_text_slot_markup(self, help_text_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(help_text_slot_markup)
-            .to_string();
-        this.0.set_slot_markup("help-text", &html);
+        let mut html = "<span slot=\"help-text\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(help_text_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("help-text", Some(html));
         this
     }
 }
@@ -11086,7 +11520,11 @@ impl SlRating {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -11335,7 +11773,11 @@ impl SlRelativeTime {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -11416,7 +11858,11 @@ impl SlResizeObserver {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -11522,7 +11968,11 @@ impl SlSkeleton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -11962,7 +12412,11 @@ impl SlSelect {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
@@ -11980,8 +12434,15 @@ impl SlSelect {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Used to prepend a presentational icon or similar element to the combobox.
@@ -11999,8 +12460,13 @@ impl SlSelect {
     /// Takes free content, written inside `<span slot="prefix" style="display:contents">`. A generated element goes through `prefix` and carries the slot itself.
     pub fn prefix_markup(self, prefix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(prefix_markup).to_string();
-        this.0.set_slot_markup("prefix", &html);
+        let mut html = "<span slot=\"prefix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(prefix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("prefix", Some(html));
         this
     }
     /// Used to append a presentational icon or similar element to the combobox.
@@ -12018,8 +12484,13 @@ impl SlSelect {
     /// Takes free content, written inside `<span slot="suffix" style="display:contents">`. A generated element goes through `suffix` and carries the slot itself.
     pub fn suffix_markup(self, suffix_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(suffix_markup).to_string();
-        this.0.set_slot_markup("suffix", &html);
+        let mut html = "<span slot=\"suffix\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(suffix_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("suffix", Some(html));
         this
     }
     /// An icon to use in lieu of the default clear icon.
@@ -12037,8 +12508,16 @@ impl SlSelect {
     /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
     pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(clear_icon_markup).to_string();
-        this.0.set_slot_markup("clear-icon", &html);
+        let mut html = "<span slot=\"clear-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(clear_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("clear-icon", Some(html));
         this
     }
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
@@ -12056,8 +12535,16 @@ impl SlSelect {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
@@ -12075,9 +12562,15 @@ impl SlSelect {
     /// Takes free content, written inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot` and carries the slot itself.
     pub fn help_text_slot_markup(self, help_text_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(help_text_slot_markup)
-            .to_string();
-        this.0.set_slot_markup("help-text", &html);
+        let mut html = "<span slot=\"help-text\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(help_text_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("help-text", Some(html));
         this
     }
 }
@@ -12131,7 +12624,11 @@ impl SlSpinner {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -12435,7 +12932,11 @@ impl SlSwitch {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Text that describes how to use the switch. Alternatively, you can use the `help-text` attribute.
@@ -12453,9 +12954,15 @@ impl SlSwitch {
     /// Takes free content, written inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot` and carries the slot itself.
     pub fn help_text_slot_markup(self, help_text_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(help_text_slot_markup)
-            .to_string();
-        this.0.set_slot_markup("help-text", &html);
+        let mut html = "<span slot=\"help-text\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(help_text_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("help-text", Some(html));
         this
     }
 }
@@ -12738,8 +13245,13 @@ impl SlSplitPanel {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// Content to place in the end panel.
@@ -12757,8 +13269,13 @@ impl SlSplitPanel {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
@@ -12776,8 +13293,13 @@ impl SlSplitPanel {
     /// Takes free content, written inside `<span slot="divider" style="display:contents">`. A generated element goes through `divider` and carries the slot itself.
     pub fn divider_markup(self, divider_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(divider_markup).to_string();
-        this.0.set_slot_markup("divider", &html);
+        let mut html = "<span slot=\"divider\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(divider_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("divider", Some(html));
         this
     }
 }
@@ -13098,7 +13620,11 @@ impl SlTabGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Used for grouping tabs in the tab group. Must be `<sl-tab>` elements.
@@ -13116,8 +13642,13 @@ impl SlTabGroup {
     /// Takes free content, written inside `<span slot="nav" style="display:contents">`. A generated element goes through `nav` and carries the slot itself.
     pub fn nav_markup(self, nav_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(nav_markup).to_string();
-        this.0.set_slot_markup("nav", &html);
+        let mut html = "<span slot=\"nav\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(nav_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("nav", Some(html));
         this
     }
 }
@@ -13306,7 +13837,11 @@ impl SlTab {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -13381,7 +13916,11 @@ impl SlTabPanel {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -13999,8 +14538,15 @@ impl SlTextarea {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `help-text` attribute.
@@ -14018,9 +14564,15 @@ impl SlTextarea {
     /// Takes free content, written inside `<span slot="help-text" style="display:contents">`. A generated element goes through `help_text_slot` and carries the slot itself.
     pub fn help_text_slot_markup(self, help_text_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(help_text_slot_markup)
-            .to_string();
-        this.0.set_slot_markup("help-text", &html);
+        let mut html = "<span slot=\"help-text\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(help_text_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("help-text", Some(html));
         this
     }
 }
@@ -14224,7 +14776,11 @@ impl SlTag {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -14459,7 +15015,11 @@ impl SlTooltip {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The content to render in the tooltip. Alternatively, you can use the `content` attribute.
@@ -14477,8 +15037,15 @@ impl SlTooltip {
     /// Takes free content, written inside `<span slot="content" style="display:contents">`. A generated element goes through `content_slot` and carries the slot itself.
     pub fn content_slot_markup(self, content_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(content_slot_markup).to_string();
-        this.0.set_slot_markup("content", &html);
+        let mut html = "<span slot=\"content\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(content_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("content", Some(html));
         this
     }
 }
@@ -14697,7 +15264,11 @@ impl SlTree {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The icon to show when the tree item is expanded. Works best with `<sl-icon>`.
@@ -14715,8 +15286,16 @@ impl SlTree {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// The icon to show when the tree item is collapsed. Works best with `<sl-icon>`.
@@ -14734,8 +15313,16 @@ impl SlTree {
     /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
     pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(collapse_icon_markup).to_string();
-        this.0.set_slot_markup("collapse-icon", &html);
+        let mut html = "<span slot=\"collapse-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(collapse_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("collapse-icon", Some(html));
         this
     }
 }
@@ -14983,7 +15570,11 @@ impl SlTreeItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The icon to show when the tree item is expanded.
@@ -15001,8 +15592,16 @@ impl SlTreeItem {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// The icon to show when the tree item is collapsed.
@@ -15020,8 +15619,16 @@ impl SlTreeItem {
     /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
     pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(collapse_icon_markup).to_string();
-        this.0.set_slot_markup("collapse-icon", &html);
+        let mut html = "<span slot=\"collapse-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(collapse_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("collapse-icon", Some(html));
         this
     }
 }
@@ -15068,7 +15675,11 @@ impl SlVisuallyHidden {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -16765,8 +17376,185 @@ impl Tag {
     /// ```
     #[must_use]
     pub fn fouc_css(self) -> String {
-        let selector = self.name().replace('.', "\\.");
-        format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+        self.fouc_rule().to_owned()
+    }
+    const fn fouc_rule(self) -> &'static str {
+        match self {
+            Self::SlAlert => {
+                "sl-alert:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlAnimatedImage => {
+                "sl-animated-image:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlAnimation => {
+                "sl-animation:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlAvatar => {
+                "sl-avatar:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlBadge => {
+                "sl-badge:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlBreadcrumb => {
+                "sl-breadcrumb:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlButton => {
+                "sl-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlBreadcrumbItem => {
+                "sl-breadcrumb-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlButtonGroup => {
+                "sl-button-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlCard => {
+                "sl-card:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlCarousel => {
+                "sl-carousel:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlCarouselItem => {
+                "sl-carousel-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlCheckbox => {
+                "sl-checkbox:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlColorPicker => {
+                "sl-color-picker:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlCopyButton => {
+                "sl-copy-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlDetails => {
+                "sl-details:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlDialog => {
+                "sl-dialog:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlDivider => {
+                "sl-divider:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlDrawer => {
+                "sl-drawer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlDropdown => {
+                "sl-dropdown:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlFormatBytes => {
+                "sl-format-bytes:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlFormatDate => {
+                "sl-format-date:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlFormatNumber => {
+                "sl-format-number:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlIcon => {
+                "sl-icon:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlInclude => {
+                "sl-include:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlIconButton => {
+                "sl-icon-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlImageComparer => {
+                "sl-image-comparer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlInput => {
+                "sl-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlMenu => {
+                "sl-menu:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlMenuLabel => {
+                "sl-menu-label:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlMutationObserver => {
+                "sl-mutation-observer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlMenuItem => {
+                "sl-menu-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlOption => {
+                "sl-option:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlPopup => {
+                "sl-popup:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlProgressBar => {
+                "sl-progress-bar:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlProgressRing => {
+                "sl-progress-ring:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlRadio => {
+                "sl-radio:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlQrCode => {
+                "sl-qr-code:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlRadioButton => {
+                "sl-radio-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlRadioGroup => {
+                "sl-radio-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlRange => {
+                "sl-range:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlRating => {
+                "sl-rating:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlRelativeTime => {
+                "sl-relative-time:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlResizeObserver => {
+                "sl-resize-observer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlSkeleton => {
+                "sl-skeleton:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlSelect => {
+                "sl-select:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlSpinner => {
+                "sl-spinner:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlSwitch => {
+                "sl-switch:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlSplitPanel => {
+                "sl-split-panel:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTabGroup => {
+                "sl-tab-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTab => {
+                "sl-tab:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTabPanel => {
+                "sl-tab-panel:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTextarea => {
+                "sl-textarea:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTag => {
+                "sl-tag:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTooltip => {
+                "sl-tooltip:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTree => {
+                "sl-tree:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlTreeItem => {
+                "sl-tree-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SlVisuallyHidden => {
+                "sl-visually-hidden:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+        }
     }
     const fn index(self) -> usize {
         match self {
@@ -17259,26 +18047,7 @@ pub fn fouc_css_for(tags: &[Tag]) -> String {
             continue;
         }
         *slot = true;
-        let name = tag.name();
-        let mut last = 0;
-        for (idx, byte) in name.bytes().enumerate() {
-            if byte == b'.' {
-                let _ = core::fmt::Write::write_str(
-                    &mut out,
-                    name.get(last..idx).unwrap_or_default(),
-                );
-                let _ = core::fmt::Write::write_str(&mut out, "\\.");
-                last = idx + 1;
-            }
-        }
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            name.get(last..).unwrap_or_default(),
-        );
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
-        );
+        let _ = core::fmt::Write::write_str(&mut out, tag.fouc_rule());
     }
     out
 }

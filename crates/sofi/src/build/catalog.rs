@@ -10,12 +10,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Component {
-    pub(super) tag: TagName,
+    tag: TagName,
     original: TagName,
     builder: Option<String>,
     variant: String,
     module: EntrySpecifier,
     dependencies: Vec<TagName>,
+}
+
+impl Component {
+    pub(super) fn tag(&self) -> &str {
+        self.tag.as_str()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

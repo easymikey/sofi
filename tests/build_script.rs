@@ -353,15 +353,12 @@ mod tests {
         let root = tmp.path().join("missing");
         let manifest = "fixtures/button.json";
         let plan = Codegen::file("out/button.rs", Elements::new(manifest));
-        let text = Elements::new(manifest).generate().unwrap().to_string();
-        let (header, rest) = text.split_once("\n\n").unwrap();
-        let standalone = format!("{header}\n#![cfg_attr(rustfmt, rustfmt::skip)]\n\n{rest}");
-        let files = BTreeMap::from([(PathBuf::from("out/button.rs"), standalone)]);
+        let files = plan.output().unwrap().files;
+        assert_eq!(files.keys().collect::<Vec<_>>(), [Path::new("out/button.rs")]);
         assert_eq!(
             pending_changes(&plan, &root, "out"),
-            OutputFilePlan { write: files.clone(), ..OutputFilePlan::default() }
+            OutputFilePlan { write: files, ..OutputFilePlan::default() }
         );
-        assert_eq!(plan.output().unwrap().files, files);
         assert!(!root.exists());
     }
 
@@ -383,16 +380,22 @@ mod tests {
     }
 
     #[test]
-    fn a_file_placement_is_the_display_text() {
+    fn standalone_file_passes_rustfmt_check() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let manifest = "fixtures/button.json";
         let output =
             Codegen::file("out/button.rs", Elements::new(manifest)).write_to(root).unwrap();
-        let text = Elements::new(manifest).generate().unwrap().to_string();
-        let (header, rest) = text.split_once("\n\n").unwrap();
-        let expected = format!("{header}\n#![cfg_attr(rustfmt, rustfmt::skip)]\n\n{rest}");
-        assert_eq!(output.files, BTreeMap::from([(PathBuf::from("out/button.rs"), expected)]));
+        let path = Path::new("out/button.rs");
+        assert!(output.files.get(path).is_some_and(|text| !text.contains("rustfmt::skip")));
+        let status = Command::new("rustfmt")
+            .args(["--check", "--edition", "2024"])
+            .arg(root.join(path))
+            .status();
+        assert!(
+            status.as_ref().is_ok_and(std::process::ExitStatus::success)
+                || status.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        );
     }
 
     #[test]

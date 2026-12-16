@@ -7,6 +7,30 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_types::element::TagName;
 
+struct Rule<'a>(&'a str);
+
+impl core::fmt::Display for Rule<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write_selector(f, self.0)?;
+        f.write_str(":is(:not(:defined),[defer-hydration]){visibility:hidden}")
+    }
+}
+
+fn write_selector(f: &mut core::fmt::Formatter<'_>, name: &str) -> core::fmt::Result {
+    let mut parts = name.split('.');
+    f.write_str(parts.next().unwrap_or_default())?;
+    for part in parts {
+        write!(f, "\\.{part}")?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "maud")]
+mod guard;
+
+#[cfg(feature = "maud")]
+pub(crate) use guard::fouc_guard;
+
 /// The `IMPORT_MAP` and `IMPORT_MAP_TAG` constants holding `imports`.
 pub(crate) fn import_map(imports: &str) -> TokenStream {
     let tag_html = format!("<script type=\"importmap\">{imports}</script>");
@@ -212,6 +236,7 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
         url_count,
         words,
     } = rows;
+    let rules = names.iter().map(|name| Rule(name).to_string());
     let thread_local = tag_thread_local(tag);
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
@@ -251,8 +276,11 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
             /// ```
             #[must_use]
             pub fn fouc_css(self) -> String {
-                let selector = self.name().replace('.', "\\.");
-                format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+                self.fouc_rule().to_owned()
+            }
+
+            const fn fouc_rule(self) -> &'static str {
+                match self { #(Self::#variants => #rules,)* }
             }
 
             const fn index(self) -> usize {
@@ -450,23 +478,7 @@ fn page_helpers(tag: &Ident) -> TokenStream {
                     continue;
                 }
                 *slot = true;
-                let name = tag.name();
-                let mut last = 0;
-                for (idx, byte) in name.bytes().enumerate() {
-                    if byte == b'.' {
-                        let _ = core::fmt::Write::write_str(
-                            &mut out,
-                            name.get(last..idx).unwrap_or_default(),
-                        );
-                        let _ = core::fmt::Write::write_str(&mut out, "\\.");
-                        last = idx + 1;
-                    }
-                }
-                let _ = core::fmt::Write::write_str(&mut out, name.get(last..).unwrap_or_default());
-                let _ = core::fmt::Write::write_str(
-                    &mut out,
-                    ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
-                );
+                let _ = core::fmt::Write::write_str(&mut out, tag.fouc_rule());
             }
             out
         }

@@ -8,6 +8,8 @@ pub use sofi_types::codegen::{Error, Errors, PlacementProblem};
 /// boxes it as its source.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GenerationError {
+    #[error("cannot format generated Rust: {0}")]
+    Format(#[source] std::io::Error),
     /// The generated Rust does not parse.
     #[cfg(feature = "pretty")]
     #[error("cannot emit Rust")]

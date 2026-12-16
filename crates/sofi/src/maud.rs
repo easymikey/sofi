@@ -77,6 +77,14 @@ pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
     BuildElements::build(manifest)
 }
 
+fn render_markup(arg: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+    quote! {{
+        let mut buf = String::new();
+        maud::Render::render_to(&#arg, &mut buf);
+        maud::PreEscaped(buf)
+    }}
+}
+
 /// `maud::Render` for each element, and `script_tags_markup`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Maud;
@@ -91,7 +99,7 @@ impl backend::Generator for Maud {
             ty: quote! { maud::Markup },
             param: quote! { impl maud::Render },
             write: quote! { f.write_str(&value.0)?; },
-            convert: |arg| quote! { maud::Render::render(&#arg) },
+            convert: render_markup,
             equality: Equality::NotComparable,
         }
     }
@@ -140,19 +148,17 @@ impl backend::Generator for TypedMaud {
         let ty = element.struct_name;
         let tokens = quote! {
             #render
-            impl #ty {
-                #[doc(hidden)]
-                pub fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
+            impl __SofiElement for #ty {
+                fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
                     if is_name(name) { self.0.set_flag(name, flag); }
                     self
                 }
-                #[doc(hidden)]
-                pub fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
+                fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
                     match value { Some(value) => self.attr(name, value), None => self }
                 }
-                #[doc(hidden)]
-                pub fn __sofi_children(mut self, children: impl maud::Render) -> Self {
-                    self.0.set_children(maud::Render::render(&children).0);
+                fn __sofi_children(mut self, children: impl maud::Render) -> Self {
+                    self.0.children.clear();
+                    maud::Render::render_to(&children, &mut self.0.children);
                     self
                 }
             }
@@ -167,41 +173,13 @@ impl backend::Generator for TypedMaud {
     }
 }
 
-/// Returns `(fouc_css, when_defined_guard_js)` for the given custom element tags,
-/// or `None` when `tags` is empty.
-#[cfg(any(feature = "maud", feature = "build"))]
-pub(crate) fn fouc_guard_parts<'a>(
-    tags: impl IntoIterator<Item = &'a str>,
-) -> Option<(String, String)> {
-    let tags: Vec<&str> = tags.into_iter().collect();
-    if tags.is_empty() {
-        return None;
-    }
-    let css = tags
-        .iter()
-        .map(|tag| {
-            let selector = tag.replace('.', "\\.");
-            format!(
-                "html:not([data-sofi-ready]) {selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}"
-            )
-        })
-        .collect::<Vec<_>>()
-        .concat();
-    let quoted_tags = tags.iter().map(|tag| format!("\"{tag}\"")).collect::<Vec<_>>().join(",");
-    let js = format!(
-        "(()=>{{const r=document.documentElement,d=()=>r.setAttribute(\"data-sofi-ready\",\"\"),t=setTimeout(d,120);if(!window.customElements){{d();return}}Promise.all([{quoted_tags}].map(n=>customElements.whenDefined(n))).then(()=>{{clearTimeout(t);d()}})}})()"
-    );
-    Some((css, js))
-}
-
 fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
-    let guard = fouc_guard_parts(elements.iter().map(|code| code.element.tag.as_str())).map(
-        |(fouc_css, guard_js)| {
-            quote! {
-                style { (maud::PreEscaped(#fouc_css)) }
-                script { (maud::PreEscaped(#guard_js)) }
-            }
-        },
+    let tags: Vec<_> = elements.iter().map(|code| code.element.tag.as_str()).collect();
+    let guard = crate::codegen::scripts::fouc_guard(&tags).unwrap_or_default();
+    let url =
+        url.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+    let head = format!(
+        r#"<link rel="modulepreload" href="{url}">{guard}<script type="module" src="{url}"></script>"#
     );
     quote! {
         /// Loads the self-contained module produced by `sofi sync --bundle`.
@@ -212,12 +190,9 @@ fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2:
         /// In a Maud layout: `maud::html! { head { (ui::bundle_head_markup()) } }`
         /// (where `ui` is this generated module).
         #[must_use]
-        pub fn bundle_head_markup() -> maud::Markup {
-            maud::html! {
-                link rel="modulepreload" href=(#url);
-                #guard
-                script type="module" src=(#url) {}
-            }
+        pub fn bundle_head_markup() -> maud::PreEscaped<&'static str> {
+            const HEAD: &str = #head;
+            maud::PreEscaped(HEAD)
         }
     }
 }
@@ -233,8 +208,8 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
 
         /// [`import_map`] as maud markup.
         #[must_use]
-        pub fn import_map_markup() -> maud::Markup {
-            maud::PreEscaped(import_map())
+        pub fn import_map_markup() -> maud::PreEscaped<&'static str> {
+            maud::PreEscaped(IMPORT_MAP_TAG)
         }
 
         /// [`preload_tags`] as maud markup.
@@ -260,18 +235,27 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
 
 #[cfg(feature = "maud-macro")]
 fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x100_0000_01b3;
+    let globals = crate::codegen::ssr_schema();
     let rows: Vec<_> = elements.iter().map(schema_row).collect();
-    let hash = rows.iter().fold(0xcbf2_9ce4_8422_2325_u64, |acc, row| {
-        row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+    let hash = core::iter::once(&globals).chain(&rows).fold(FNV_OFFSET, |acc, row| {
+        row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
     });
     let export_name = quote::format_ident!("__sofi_schema_{hash:016x}");
     quote! {
+        #[doc(hidden)]
+        pub trait __SofiElement: Sized {
+            fn __sofi_raw_flag(self, name: &'static str, flag: bool) -> Self;
+            fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self;
+            fn __sofi_children(self, children: impl maud::Render) -> Self;
+        }
         #[doc(hidden)]
         #[macro_export]
         #[allow(unused_macros, reason = "templates are optional")]
         macro_rules! #export_name {
             ($sofi:ident, $kit:path; $($markup:tt)*) => {
-                $sofi::lower_maud! { $kit; [#(#rows)*] $($markup)* }
+                $sofi::lower_maud! { $kit; [{ #globals }; #(#rows)*] $($markup)* }
             };
         }
         #[doc(hidden)]
@@ -290,10 +274,10 @@ fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
         let flag = field.attribute.ty.kind == crate::model::ValueKind::Boolean;
         quote! { #attr #setter #flag }
     });
-    let globals = code.global_schema;
+    let excluded = code.global_schema;
     let children =
         code.children == backend::Children::Default || code.element.named_slots().next().is_some();
-    quote! { #tag #ty #children { #globals #(#attrs)* } }
+    quote! { #tag #ty #children [#excluded] { #(#attrs)* } }
 }
 
 #[cfg(test)]
@@ -318,7 +302,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            generated.contains(r#"link rel = "modulepreload" href = ("/assets/bundle.abc.js")"#),
+            generated.contains(r#"link rel=\"modulepreload\" href=\"/assets/bundle.abc.js\""#),
             "{generated}"
         );
         assert!(
@@ -331,7 +315,7 @@ mod tests {
             "{generated}"
         );
         assert!(
-            generated.contains(r#"script type = "module" src = ("/assets/bundle.abc.js")"#),
+            generated.contains(r#"script type=\"module\" src=\"/assets/bundle.abc.js\""#),
             "{generated}"
         );
         assert!(generated.contains("customElements.whenDefined"), "{generated}");

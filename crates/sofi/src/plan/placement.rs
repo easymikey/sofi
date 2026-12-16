@@ -163,14 +163,24 @@ fn place_source(
 ) -> Result<(Files, GeneratedModule), Errors> {
     match layout {
         Layout::File => {
-            let text = source.module_source.code_for(format);
+            let text = format.apply(source.module_source.code())?;
             let module = source.into_module(codegen::RenderedSource(text.clone()));
             Ok((Files::One(text), module))
         }
         #[cfg(feature = "pretty")]
-        Layout::Modules => place_split(source, path, link, Gating::Ungated),
+        Layout::Modules => place_split(
+            source,
+            path,
+            codegen::ModuleLayout { link, gating: Gating::Ungated },
+            format,
+        ),
         #[cfg(feature = "pretty")]
-        Layout::Features => place_split(source, path, link, Gating::PerFeature),
+        Layout::Features => place_split(
+            source,
+            path,
+            codegen::ModuleLayout { link, gating: Gating::PerFeature },
+            format,
+        ),
     }
 }
 
@@ -178,8 +188,8 @@ fn place_source(
 fn place_split(
     source: crate::plan::elements::GeneratedSource,
     path: &Path,
-    link: Link<'_>,
-    gating: Gating,
+    layout: codegen::ModuleLayout<'_>,
+    format: codegen::HeaderFormat,
 ) -> Result<(Files, GeneratedModule), Errors> {
     let module_source = source.module_source;
     let elements = source.elements;
@@ -187,16 +197,11 @@ fn place_split(
     let diagnostics = source.diagnostics;
     let inputs = source.inputs;
     let package_json = source.package_json;
-    let split = codegen::split_with(
-        module_source,
-        &elements,
-        &structs,
-        codegen::ModuleLayout { link, gating },
-    )?;
+    let split = codegen::split_with(module_source, &elements, &structs, layout)?;
     let files = once(("mod.rs".to_owned(), split.shared))
         .chain(split.files)
-        .map(|(name, text)| (path.join(name), text))
-        .collect();
+        .map(|(name, text)| format.apply(text).map(|formatted| (path.join(name), formatted)))
+        .collect::<Result<_, _>>()?;
     let features = split.features.map(FeatureTable::from_map);
     let module = GeneratedModule {
         diagnostics,

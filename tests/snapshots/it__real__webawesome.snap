@@ -109,9 +109,6 @@ impl ElementBuf {
         };
         self.set_entry(std::borrow::Cow::Owned(key), Some(value.to_string()));
     }
-    fn set_children(&mut self, html: String) {
-        self.children = html;
-    }
     #[allow(clippy::disallowed_methods)]
     fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
         let Some(val) = html else {
@@ -123,14 +120,6 @@ impl ElementBuf {
         } else {
             self.slots.push((slot, val));
         }
-    }
-    fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
-        self.set_slot(
-            slot,
-            Some(
-                format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>"),
-            ),
-        );
     }
     fn write_to<W: core::fmt::Write + ?Sized>(
         &self,
@@ -214,7 +203,7 @@ pub trait OptNum: Copy {
 #[allow(dead_code)]
 impl OptNum for f64 {
     fn into_opt_f64(self) -> Option<f64> {
-        Some(f64::from(self))
+        Some(self)
     }
 }
 #[allow(dead_code)]
@@ -1192,7 +1181,11 @@ impl WaIcon {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1775,7 +1768,11 @@ impl WaAccordionItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The accordion item's label. Alternatively, use the `label` attribute.
@@ -1793,8 +1790,15 @@ impl WaAccordionItem {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Optional expand/collapse icon. Works best with `<wa-icon>`.
@@ -1812,8 +1816,13 @@ impl WaAccordionItem {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
 }
@@ -1985,7 +1994,11 @@ impl WaSpinner {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2339,7 +2352,11 @@ impl WaStep {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Optional text shown under the label.
@@ -2357,8 +2374,16 @@ impl WaStep {
     /// Takes free content, written inside `<span slot="description" style="display:contents">`. A generated element goes through `description` and carries the slot itself.
     pub fn description_markup(self, description_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(description_markup).to_string();
-        this.0.set_slot_markup("description", &html);
+        let mut html = "<span slot=\"description\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(description_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("description", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, that replaces the step number, checkmark, or loading indicator.
@@ -2376,8 +2401,13 @@ impl WaStep {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
 }
@@ -2706,7 +2736,11 @@ impl WaCheckbox {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Text that describes how to use the checkbox. Alternatively, you can use the `hint` attribute.
@@ -2724,8 +2758,13 @@ impl WaCheckbox {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -2971,7 +3010,11 @@ impl WaTreeItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The icon to show when the tree item is expanded.
@@ -2989,8 +3032,16 @@ impl WaTreeItem {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// The icon to show when the tree item is collapsed.
@@ -3008,8 +3059,16 @@ impl WaTreeItem {
     /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
     pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(collapse_icon_markup).to_string();
-        this.0.set_slot_markup("collapse-icon", &html);
+        let mut html = "<span slot=\"collapse-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(collapse_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("collapse-icon", Some(html));
         this
     }
 }
@@ -3151,7 +3210,11 @@ impl WaCarouselItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3485,7 +3548,11 @@ impl WaAccordion {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3628,8 +3695,13 @@ impl WaAnimatedImage {
     /// Takes free content, written inside `<span slot="play-icon" style="display:contents">`. A generated element goes through `play_icon` and carries the slot itself.
     pub fn play_icon_markup(self, play_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(play_icon_markup).to_string();
-        this.0.set_slot_markup("play-icon", &html);
+        let mut html = "<span slot=\"play-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(play_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("play-icon", Some(html));
         this
     }
     /// Optional pause icon to use instead of the default. Works best with `<wa-icon>`.
@@ -3647,8 +3719,16 @@ impl WaAnimatedImage {
     /// Takes free content, written inside `<span slot="pause-icon" style="display:contents">`. A generated element goes through `pause_icon` and carries the slot itself.
     pub fn pause_icon_markup(self, pause_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(pause_icon_markup).to_string();
-        this.0.set_slot_markup("pause-icon", &html);
+        let mut html = "<span slot=\"pause-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(pause_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("pause-icon", Some(html));
         this
     }
 }
@@ -3909,7 +3989,11 @@ impl WaAnimation {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4151,8 +4235,13 @@ impl WaAvatar {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
 }
@@ -4464,7 +4553,11 @@ impl WaBadge {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An element, such as `<wa-icon>`, placed before the label.
@@ -4482,8 +4575,13 @@ impl WaBadge {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed after the label.
@@ -4501,8 +4599,13 @@ impl WaBadge {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
 }
@@ -4715,7 +4818,11 @@ impl WaBreadcrumbItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An element, such as `<wa-icon>`, placed before the label.
@@ -4733,8 +4840,13 @@ impl WaBreadcrumbItem {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed after the label.
@@ -4752,8 +4864,13 @@ impl WaBreadcrumbItem {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// The separator to use for the breadcrumb item. This will only change the separator for this item. If you want to change it for all items in the group, set the separator on `<wa-breadcrumb>` instead.
@@ -4771,8 +4888,13 @@ impl WaBreadcrumbItem {
     /// Takes free content, written inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator` and carries the slot itself.
     pub fn separator_markup(self, separator_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(separator_markup).to_string();
-        this.0.set_slot_markup("separator", &html);
+        let mut html = "<span slot=\"separator\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(separator_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("separator", Some(html));
         this
     }
 }
@@ -4856,7 +4978,11 @@ impl WaBreadcrumb {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The separator to use between breadcrumb items. Works best with `<wa-icon>`.
@@ -4874,8 +5000,13 @@ impl WaBreadcrumb {
     /// Takes free content, written inside `<span slot="separator" style="display:contents">`. A generated element goes through `separator` and carries the slot itself.
     pub fn separator_markup(self, separator_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(separator_markup).to_string();
-        this.0.set_slot_markup("separator", &html);
+        let mut html = "<span slot=\"separator\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(separator_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("separator", Some(html));
         this
     }
 }
@@ -5553,7 +5684,11 @@ impl WaButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An element, such as `<wa-icon>`, placed before the label.
@@ -5571,8 +5706,13 @@ impl WaButton {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed after the label.
@@ -5590,8 +5730,13 @@ impl WaButton {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
 }
@@ -5725,7 +5870,11 @@ impl WaButtonGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5987,7 +6136,11 @@ impl WaCallout {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An icon to show in the callout. Works best with `<wa-icon>`.
@@ -6005,8 +6158,13 @@ impl WaCallout {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
 }
@@ -6251,7 +6409,11 @@ impl WaCard {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An optional header for the card.
@@ -6269,8 +6431,13 @@ impl WaCard {
     /// Takes free content, written inside `<span slot="header" style="display:contents">`. A generated element goes through `header` and carries the slot itself.
     pub fn header_markup(self, header_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_markup).to_string();
-        this.0.set_slot_markup("header", &html);
+        let mut html = "<span slot=\"header\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(header_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header", Some(html));
         this
     }
     /// An optional footer for the card.
@@ -6288,8 +6455,13 @@ impl WaCard {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
     /// An optional media section to render at the start of the card.
@@ -6307,8 +6479,13 @@ impl WaCard {
     /// Takes free content, written inside `<span slot="media" style="display:contents">`. A generated element goes through `media` and carries the slot itself.
     pub fn media_markup(self, media_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(media_markup).to_string();
-        this.0.set_slot_markup("media", &html);
+        let mut html = "<span slot=\"media\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(media_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("media", Some(html));
         this
     }
     /// An optional actions section to render at the end for the horizontal card.
@@ -6326,8 +6503,13 @@ impl WaCard {
     /// Takes free content, written inside `<span slot="actions" style="display:contents">`. A generated element goes through `actions` and carries the slot itself.
     pub fn actions_markup(self, actions_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(actions_markup).to_string();
-        this.0.set_slot_markup("actions", &html);
+        let mut html = "<span slot=\"actions\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(actions_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("actions", Some(html));
         this
     }
     /// An optional actions section to render in the header of the vertical card.
@@ -6345,9 +6527,16 @@ impl WaCard {
     /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
     pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_actions_markup)
-            .to_string();
-        this.0.set_slot_markup("header-actions", &html);
+        let mut html = "<span slot=\"header-actions\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(header_actions_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header-actions", Some(html));
         this
     }
     /// An optional actions section to render in the footer of the vertical card.
@@ -6365,9 +6554,16 @@ impl WaCard {
     /// Takes free content, written inside `<span slot="footer-actions" style="display:contents">`. A generated element goes through `footer_actions` and carries the slot itself.
     pub fn footer_actions_markup(self, footer_actions_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_actions_markup)
-            .to_string();
-        this.0.set_slot_markup("footer-actions", &html);
+        let mut html = "<span slot=\"footer-actions\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(footer_actions_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer-actions", Some(html));
         this
     }
 }
@@ -6681,7 +6877,11 @@ impl WaCarousel {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Optional next icon to use instead of the default. Works best with `<wa-icon>`.
@@ -6699,8 +6899,13 @@ impl WaCarousel {
     /// Takes free content, written inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon` and carries the slot itself.
     pub fn next_icon_markup(self, next_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(next_icon_markup).to_string();
-        this.0.set_slot_markup("next-icon", &html);
+        let mut html = "<span slot=\"next-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(next_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("next-icon", Some(html));
         this
     }
     /// Optional previous icon to use instead of the default. Works best with `<wa-icon>`.
@@ -6718,8 +6923,16 @@ impl WaCarousel {
     /// Takes free content, written inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon` and carries the slot itself.
     pub fn previous_icon_markup(self, previous_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(previous_icon_markup).to_string();
-        this.0.set_slot_markup("previous-icon", &html);
+        let mut html = "<span slot=\"previous-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(previous_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("previous-icon", Some(html));
         this
     }
 }
@@ -7050,7 +7263,11 @@ impl WaCheckboxGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The checkbox group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
@@ -7068,8 +7285,15 @@ impl WaCheckboxGroup {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the checkbox group. Alternatively, you can use the `hint` attribute.
@@ -7087,8 +7311,13 @@ impl WaCheckboxGroup {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -7967,8 +8196,15 @@ impl WaInput {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
@@ -7986,8 +8222,13 @@ impl WaInput {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the end of the input control.
@@ -8005,8 +8246,13 @@ impl WaInput {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// An icon to use in lieu of the default clear icon.
@@ -8024,8 +8270,16 @@ impl WaInput {
     /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
     pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(clear_icon_markup).to_string();
-        this.0.set_slot_markup("clear-icon", &html);
+        let mut html = "<span slot=\"clear-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(clear_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("clear-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default show password icon.
@@ -8046,9 +8300,16 @@ impl WaInput {
         show_password_icon_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(show_password_icon_markup)
-            .to_string();
-        this.0.set_slot_markup("show-password-icon", &html);
+        let mut html = "<span slot=\"show-password-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(show_password_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("show-password-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default hide password icon.
@@ -8069,9 +8330,16 @@ impl WaInput {
         hide_password_icon_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hide_password_icon_markup)
-            .to_string();
-        this.0.set_slot_markup("hide-password-icon", &html);
+        let mut html = "<span slot=\"hide-password-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(hide_password_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hide-password-icon", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
@@ -8089,8 +8357,13 @@ impl WaInput {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -8702,7 +8975,11 @@ impl WaPopup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The element the popup will be anchored to. If the anchor lives outside of the popup, you can use the `anchor` attribute or property instead.
@@ -8720,8 +8997,15 @@ impl WaPopup {
     /// Takes free content, written inside `<span slot="anchor" style="display:contents">`. A generated element goes through `anchor_slot` and carries the slot itself.
     pub fn anchor_slot_markup(self, anchor_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(anchor_slot_markup).to_string();
-        this.0.set_slot_markup("anchor", &html);
+        let mut html = "<span slot=\"anchor\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(anchor_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("anchor", Some(html));
         this
     }
 }
@@ -9363,8 +9647,15 @@ impl WaColorPicker {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// The color picker's form hint. Alternatively, you can use the `hint` attribute.
@@ -9382,8 +9673,13 @@ impl WaColorPicker {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -9611,8 +9907,13 @@ impl WaComparison {
     /// Takes free content, written inside `<span slot="before" style="display:contents">`. A generated element goes through `before` and carries the slot itself.
     pub fn before_markup(self, before_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(before_markup).to_string();
-        this.0.set_slot_markup("before", &html);
+        let mut html = "<span slot=\"before\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(before_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("before", Some(html));
         this
     }
     /// The after content, often an `<img>` or `<svg>` element.
@@ -9630,8 +9931,13 @@ impl WaComparison {
     /// Takes free content, written inside `<span slot="after" style="display:contents">`. A generated element goes through `after` and carries the slot itself.
     pub fn after_markup(self, after_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(after_markup).to_string();
-        this.0.set_slot_markup("after", &html);
+        let mut html = "<span slot=\"after\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(after_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("after", Some(html));
         this
     }
     /// The icon used inside the handle.
@@ -9649,8 +9955,13 @@ impl WaComparison {
     /// Takes free content, written inside `<span slot="handle" style="display:contents">`. A generated element goes through `handle` and carries the slot itself.
     pub fn handle_markup(self, handle_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(handle_markup).to_string();
-        this.0.set_slot_markup("handle", &html);
+        let mut html = "<span slot=\"handle\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(handle_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("handle", Some(html));
         this
     }
 }
@@ -9985,7 +10296,11 @@ impl WaTooltip {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -10325,7 +10640,11 @@ impl WaCopyButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The icon to show in the default copy state. Works best with `<wa-icon>`.
@@ -10343,8 +10662,13 @@ impl WaCopyButton {
     /// Takes free content, written inside `<span slot="copy-icon" style="display:contents">`. A generated element goes through `copy_icon` and carries the slot itself.
     pub fn copy_icon_markup(self, copy_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(copy_icon_markup).to_string();
-        this.0.set_slot_markup("copy-icon", &html);
+        let mut html = "<span slot=\"copy-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(copy_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("copy-icon", Some(html));
         this
     }
     /// The icon to show when the content is copied. Works best with `<wa-icon>`.
@@ -10362,8 +10686,16 @@ impl WaCopyButton {
     /// Takes free content, written inside `<span slot="success-icon" style="display:contents">`. A generated element goes through `success_icon` and carries the slot itself.
     pub fn success_icon_markup(self, success_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(success_icon_markup).to_string();
-        this.0.set_slot_markup("success-icon", &html);
+        let mut html = "<span slot=\"success-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(success_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("success-icon", Some(html));
         this
     }
     /// The icon to show when a copy error occurs. Works best with `<wa-icon>`.
@@ -10381,8 +10713,16 @@ impl WaCopyButton {
     /// Takes free content, written inside `<span slot="error-icon" style="display:contents">`. A generated element goes through `error_icon` and carries the slot itself.
     pub fn error_icon_markup(self, error_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(error_icon_markup).to_string();
-        this.0.set_slot_markup("error-icon", &html);
+        let mut html = "<span slot=\"error-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(error_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("error-icon", Some(html));
         this
     }
 }
@@ -10640,7 +10980,11 @@ impl WaDetails {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The details' summary. Alternatively, you can use the `summary` attribute.
@@ -10658,8 +11002,15 @@ impl WaDetails {
     /// Takes free content, written inside `<span slot="summary" style="display:contents">`. A generated element goes through `summary_slot` and carries the slot itself.
     pub fn summary_slot_markup(self, summary_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(summary_slot_markup).to_string();
-        this.0.set_slot_markup("summary", &html);
+        let mut html = "<span slot=\"summary\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(summary_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("summary", Some(html));
         this
     }
     /// Optional expand icon to use instead of the default. Works best with `<wa-icon>`.
@@ -10677,8 +11028,16 @@ impl WaDetails {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// Optional collapse icon to use instead of the default. Works best with `<wa-icon>`.
@@ -10696,8 +11055,16 @@ impl WaDetails {
     /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
     pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(collapse_icon_markup).to_string();
-        this.0.set_slot_markup("collapse-icon", &html);
+        let mut html = "<span slot=\"collapse-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(collapse_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("collapse-icon", Some(html));
         this
     }
 }
@@ -10950,7 +11317,11 @@ impl WaDialog {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The dialog's label. Alternatively, you can use the `label` attribute.
@@ -10968,8 +11339,15 @@ impl WaDialog {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Optional actions to add to the header. Works best with `<wa-button>`.
@@ -10987,9 +11365,16 @@ impl WaDialog {
     /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
     pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_actions_markup)
-            .to_string();
-        this.0.set_slot_markup("header-actions", &html);
+        let mut html = "<span slot=\"header-actions\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(header_actions_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header-actions", Some(html));
         this
     }
     /// The dialog's footer, usually one or more buttons representing various options.
@@ -11007,8 +11392,13 @@ impl WaDialog {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
 }
@@ -11312,7 +11702,11 @@ impl WaDivider {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -11636,7 +12030,11 @@ impl WaDrawer {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The drawer's label. Alternatively, you can use the `label` attribute.
@@ -11654,8 +12052,15 @@ impl WaDrawer {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Optional actions to add to the header. Works best with `<wa-button>`.
@@ -11673,9 +12078,16 @@ impl WaDrawer {
     /// Takes free content, written inside `<span slot="header-actions" style="display:contents">`. A generated element goes through `header_actions` and carries the slot itself.
     pub fn header_actions_markup(self, header_actions_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_actions_markup)
-            .to_string();
-        this.0.set_slot_markup("header-actions", &html);
+        let mut html = "<span slot=\"header-actions\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(header_actions_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header-actions", Some(html));
         this
     }
     /// The drawer's footer, usually one or more buttons representing various options.
@@ -11693,8 +12105,13 @@ impl WaDrawer {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
 }
@@ -12118,7 +12535,11 @@ impl WaDropdownItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An optional icon to display before the label.
@@ -12136,8 +12557,13 @@ impl WaDropdownItem {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
     /// Additional content or details to display after the label.
@@ -12155,8 +12581,13 @@ impl WaDropdownItem {
     /// Takes free content, written inside `<span slot="details" style="display:contents">`. A generated element goes through `details` and carries the slot itself.
     pub fn details_markup(self, details_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(details_markup).to_string();
-        this.0.set_slot_markup("details", &html);
+        let mut html = "<span slot=\"details\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(details_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("details", Some(html));
         this
     }
     /// Submenu items, typically `<wa-dropdown-item>` elements, to create a nested menu.
@@ -12174,8 +12605,13 @@ impl WaDropdownItem {
     /// Takes free content, written inside `<span slot="submenu" style="display:contents">`. A generated element goes through `submenu` and carries the slot itself.
     pub fn submenu_markup(self, submenu_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(submenu_markup).to_string();
-        this.0.set_slot_markup("submenu", &html);
+        let mut html = "<span slot=\"submenu\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(submenu_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("submenu", Some(html));
         this
     }
 }
@@ -12457,7 +12893,11 @@ impl WaDropdown {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The element that triggers the dropdown, such as a `<wa-button>` or `<button>`.
@@ -12475,8 +12915,13 @@ impl WaDropdown {
     /// Takes free content, written inside `<span slot="trigger" style="display:contents">`. A generated element goes through `trigger` and carries the slot itself.
     pub fn trigger_markup(self, trigger_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(trigger_markup).to_string();
-        this.0.set_slot_markup("trigger", &html);
+        let mut html = "<span slot=\"trigger\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(trigger_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("trigger", Some(html));
         this
     }
 }
@@ -12715,7 +13160,11 @@ impl WaFormatBytes {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -13310,7 +13759,11 @@ impl WaFormatDate {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -13553,7 +14006,11 @@ impl WaFormatNumber {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -13718,7 +14175,11 @@ impl WaInclude {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -13867,7 +14328,11 @@ impl WaIntersectionObserver {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -14211,8 +14676,15 @@ impl WaKnownDate {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the known date. Alternatively, use the `hint` attribute.
@@ -14230,8 +14702,13 @@ impl WaKnownDate {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -14308,7 +14785,11 @@ impl WaMarkdown {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -14460,7 +14941,11 @@ impl WaMutationObserver {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -15024,8 +15509,15 @@ impl WaNumberInput {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the start of the input control.
@@ -15043,8 +15535,13 @@ impl WaNumberInput {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the end of the input control (before steppers).
@@ -15062,8 +15559,13 @@ impl WaNumberInput {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// An icon to use in lieu of the default increment icon.
@@ -15081,9 +15583,16 @@ impl WaNumberInput {
     /// Takes free content, written inside `<span slot="increment-icon" style="display:contents">`. A generated element goes through `increment_icon` and carries the slot itself.
     pub fn increment_icon_markup(self, increment_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(increment_icon_markup)
-            .to_string();
-        this.0.set_slot_markup("increment-icon", &html);
+        let mut html = "<span slot=\"increment-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(increment_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("increment-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default decrement icon.
@@ -15101,9 +15610,16 @@ impl WaNumberInput {
     /// Takes free content, written inside `<span slot="decrement-icon" style="display:contents">`. A generated element goes through `decrement_icon` and carries the slot itself.
     pub fn decrement_icon_markup(self, decrement_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(decrement_icon_markup)
-            .to_string();
-        this.0.set_slot_markup("decrement-icon", &html);
+        let mut html = "<span slot=\"decrement-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(decrement_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("decrement-icon", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
@@ -15121,8 +15637,13 @@ impl WaNumberInput {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -15419,7 +15940,11 @@ impl WaTag {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -15869,7 +16394,11 @@ impl WaSelect {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The input's label. Alternatively, you can use the `label` attribute.
@@ -15887,8 +16416,15 @@ impl WaSelect {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the start of the combobox.
@@ -15906,8 +16442,13 @@ impl WaSelect {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the end of the combobox.
@@ -15925,8 +16466,13 @@ impl WaSelect {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// An icon to use in lieu of the default clear icon.
@@ -15944,8 +16490,16 @@ impl WaSelect {
     /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
     pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(clear_icon_markup).to_string();
-        this.0.set_slot_markup("clear-icon", &html);
+        let mut html = "<span slot=\"clear-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(clear_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("clear-icon", Some(html));
         this
     }
     /// The icon to show when the control is expanded and collapsed. Rotates on open and close.
@@ -15963,8 +16517,16 @@ impl WaSelect {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
@@ -15982,8 +16544,13 @@ impl WaSelect {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -16187,7 +16754,11 @@ impl WaOption {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An element, such as `<wa-icon>`, placed before the label.
@@ -16205,8 +16776,13 @@ impl WaOption {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed after the label.
@@ -16224,8 +16800,13 @@ impl WaOption {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
 }
@@ -16777,8 +17358,15 @@ impl WaOtpInput {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Optional hint text. Use this for hints that contain HTML. When `hint` attribute is set it takes priority.
@@ -16796,8 +17384,13 @@ impl WaOtpInput {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -17161,7 +17754,11 @@ impl WaPage {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The banner that gets display above the header. The banner will not be shown if no content is provided.
@@ -17179,8 +17776,13 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="banner" style="display:contents">`. A generated element goes through `banner` and carries the slot itself.
     pub fn banner_markup(self, banner_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(banner_markup).to_string();
-        this.0.set_slot_markup("banner", &html);
+        let mut html = "<span slot=\"banner\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(banner_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("banner", Some(html));
         this
     }
     /// The header to display at the top of the page. If a banner is present, the header will appear below the banner. The header will not be shown if there is no content.
@@ -17198,8 +17800,13 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="header" style="display:contents">`. A generated element goes through `header` and carries the slot itself.
     pub fn header_markup(self, header_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(header_markup).to_string();
-        this.0.set_slot_markup("header", &html);
+        let mut html = "<span slot=\"header\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(header_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("header", Some(html));
         this
     }
     /// A subheader to display below the `header`. This is a good place to put things like breadcrumbs.
@@ -17217,8 +17824,13 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="subheader" style="display:contents">`. A generated element goes through `subheader` and carries the slot itself.
     pub fn subheader_markup(self, subheader_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(subheader_markup).to_string();
-        this.0.set_slot_markup("subheader", &html);
+        let mut html = "<span slot=\"subheader\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(subheader_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("subheader", Some(html));
         this
     }
     /// The left side of the page. If you slot an element in here, you will override the default `navigation` slot and will be handling navigation on your own. This also will not disable the fallback behavior of the navigation button. This section "sticks" to the top as the page scrolls.
@@ -17236,8 +17848,13 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="menu" style="display:contents">`. A generated element goes through `menu` and carries the slot itself.
     pub fn menu_markup(self, menu_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(menu_markup).to_string();
-        this.0.set_slot_markup("menu", &html);
+        let mut html = "<span slot=\"menu\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(menu_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("menu", Some(html));
         this
     }
     /// The header for a navigation area. On mobile this will be the header for `<wa-drawer>`.
@@ -17258,9 +17875,16 @@ impl WaPage {
         navigation_header_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(navigation_header_markup)
-            .to_string();
-        this.0.set_slot_markup("navigation-header", &html);
+        let mut html = "<span slot=\"navigation-header\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(navigation_header_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("navigation-header", Some(html));
         this
     }
     /// The main content to display in the navigation area. This is displayed on the left side of the page, if `menu` is not used. This section "sticks" to the top as the page scrolls.
@@ -17278,8 +17902,16 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="navigation" style="display:contents">`. A generated element goes through `navigation` and carries the slot itself.
     pub fn navigation_markup(self, navigation_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(navigation_markup).to_string();
-        this.0.set_slot_markup("navigation", &html);
+        let mut html = "<span slot=\"navigation\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(navigation_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("navigation", Some(html));
         this
     }
     /// The footer for a navigation area. On mobile this will be the footer for `<wa-drawer>`.
@@ -17300,9 +17932,16 @@ impl WaPage {
         navigation_footer_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(navigation_footer_markup)
-            .to_string();
-        this.0.set_slot_markup("navigation-footer", &html);
+        let mut html = "<span slot=\"navigation-footer\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(navigation_footer_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("navigation-footer", Some(html));
         this
     }
     /// Use this slot to slot in your own button + icon for toggling the navigation drawer. By default it is a `<wa-button>` + a 3 bars `<wa-icon>`
@@ -17323,9 +17962,16 @@ impl WaPage {
         navigation_toggle_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(navigation_toggle_markup)
-            .to_string();
-        this.0.set_slot_markup("navigation-toggle", &html);
+        let mut html = "<span slot=\"navigation-toggle\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(navigation_toggle_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("navigation-toggle", Some(html));
         this
     }
     /// Use this to slot in your own icon for toggling the navigation drawer. By default it is 3 bars `<wa-icon>`.
@@ -17351,9 +17997,17 @@ impl WaPage {
         navigation_toggle_icon_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(navigation_toggle_icon_markup)
-            .to_string();
-        this.0.set_slot_markup("navigation-toggle-icon", &html);
+        let mut html = "<span slot=\"navigation-toggle-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html >
+                ::into(navigation_toggle_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("navigation-toggle-icon", Some(html));
         this
     }
     /// Header to display inline above the main content.
@@ -17371,8 +18025,16 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="main-header" style="display:contents">`. A generated element goes through `main_header` and carries the slot itself.
     pub fn main_header_markup(self, main_header_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(main_header_markup).to_string();
-        this.0.set_slot_markup("main-header", &html);
+        let mut html = "<span slot=\"main-header\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(main_header_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("main-header", Some(html));
         this
     }
     /// Footer to display inline below the main content.
@@ -17390,8 +18052,16 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="main-footer" style="display:contents">`. A generated element goes through `main_footer` and carries the slot itself.
     pub fn main_footer_markup(self, main_footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(main_footer_markup).to_string();
-        this.0.set_slot_markup("main-footer", &html);
+        let mut html = "<span slot=\"main-footer\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(main_footer_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("main-footer", Some(html));
         this
     }
     /// Content to be shown on the right side of the page. Typically contains a table of contents, ads, etc. This section "sticks" to the top as the page scrolls.
@@ -17409,8 +18079,13 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="aside" style="display:contents">`. A generated element goes through `aside` and carries the slot itself.
     pub fn aside_markup(self, aside_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(aside_markup).to_string();
-        this.0.set_slot_markup("aside", &html);
+        let mut html = "<span slot=\"aside\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(aside_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("aside", Some(html));
         this
     }
     /// The "skip to content" slot. You can override this If you would like to override the `Skip to content` button and add additional "Skip to X", they can be inserted here.
@@ -17431,9 +18106,16 @@ impl WaPage {
         skip_to_content_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(skip_to_content_markup)
-            .to_string();
-        this.0.set_slot_markup("skip-to-content", &html);
+        let mut html = "<span slot=\"skip-to-content\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(skip_to_content_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("skip-to-content", Some(html));
         this
     }
     /// The content to display in the footer. This is always displayed underneath the viewport so will always make the page "scrollable".
@@ -17451,8 +18133,13 @@ impl WaPage {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
 }
@@ -17906,8 +18593,16 @@ impl WaPagination {
     /// Takes free content, written inside `<span slot="previous-icon" style="display:contents">`. A generated element goes through `previous_icon` and carries the slot itself.
     pub fn previous_icon_markup(self, previous_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(previous_icon_markup).to_string();
-        this.0.set_slot_markup("previous-icon", &html);
+        let mut html = "<span slot=\"previous-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(previous_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("previous-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default next icon.
@@ -17925,8 +18620,13 @@ impl WaPagination {
     /// Takes free content, written inside `<span slot="next-icon" style="display:contents">`. A generated element goes through `next_icon` and carries the slot itself.
     pub fn next_icon_markup(self, next_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(next_icon_markup).to_string();
-        this.0.set_slot_markup("next-icon", &html);
+        let mut html = "<span slot=\"next-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(next_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("next-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default first icon.
@@ -17944,8 +18644,16 @@ impl WaPagination {
     /// Takes free content, written inside `<span slot="first-icon" style="display:contents">`. A generated element goes through `first_icon` and carries the slot itself.
     pub fn first_icon_markup(self, first_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(first_icon_markup).to_string();
-        this.0.set_slot_markup("first-icon", &html);
+        let mut html = "<span slot=\"first-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(first_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("first-icon", Some(html));
         this
     }
     /// An icon to use in lieu of the default last icon.
@@ -17963,8 +18671,13 @@ impl WaPagination {
     /// Takes free content, written inside `<span slot="last-icon" style="display:contents">`. A generated element goes through `last_icon` and carries the slot itself.
     pub fn last_icon_markup(self, last_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(last_icon_markup).to_string();
-        this.0.set_slot_markup("last-icon", &html);
+        let mut html = "<span slot=\"last-icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(last_icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("last-icon", Some(html));
         this
     }
 }
@@ -18202,7 +18915,11 @@ impl WaPopover {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -18403,7 +19120,11 @@ impl WaProgressBar {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -18588,7 +19309,11 @@ impl WaProgressRing {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -18910,7 +19635,11 @@ impl WaQrCode {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -19178,7 +19907,11 @@ impl WaRadio {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -19557,7 +20290,11 @@ impl WaRadioGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The radio group's label. Required for proper accessibility. Alternatively, you can use the `label` attribute.
@@ -19575,8 +20312,15 @@ impl WaRadioGroup {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the radio group. Alternatively, you can use the `hint` attribute.
@@ -19594,8 +20338,13 @@ impl WaRadioGroup {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -19838,7 +20587,11 @@ impl WaRandomContent {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -20197,7 +20950,11 @@ impl WaRating {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -20458,7 +21215,11 @@ impl WaRelativeTime {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -20561,7 +21322,11 @@ impl WaResizeObserver {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -20709,7 +21474,11 @@ impl WaScroller {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -20906,7 +21675,11 @@ impl WaSkeleton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -21465,8 +22238,15 @@ impl WaSlider {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute. instead.
@@ -21484,8 +22264,13 @@ impl WaSlider {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
     /// One or more reference labels to show visually below the slider.
@@ -21503,8 +22288,13 @@ impl WaSlider {
     /// Takes free content, written inside `<span slot="reference" style="display:contents">`. A generated element goes through `reference` and carries the slot itself.
     pub fn reference_markup(self, reference_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(reference_markup).to_string();
-        this.0.set_slot_markup("reference", &html);
+        let mut html = "<span slot=\"reference\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(reference_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("reference", Some(html));
         this
     }
 }
@@ -21882,8 +22672,13 @@ impl WaSplitPanel {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// Content to place in the end panel.
@@ -21901,8 +22696,13 @@ impl WaSplitPanel {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// The divider. Useful for slotting in a custom icon that renders as a handle.
@@ -21920,8 +22720,13 @@ impl WaSplitPanel {
     /// Takes free content, written inside `<span slot="divider" style="display:contents">`. A generated element goes through `divider` and carries the slot itself.
     pub fn divider_markup(self, divider_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(divider_markup).to_string();
-        this.0.set_slot_markup("divider", &html);
+        let mut html = "<span slot=\"divider\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(divider_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("divider", Some(html));
         this
     }
 }
@@ -22228,7 +23033,11 @@ impl WaStepper {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -22616,7 +23425,11 @@ impl WaSwitch {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Text that describes how to use the switch. Alternatively, you can use the `hint` attribute.
@@ -22634,8 +23447,13 @@ impl WaSwitch {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -22815,7 +23633,11 @@ impl WaTabPanel {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -22973,7 +23795,11 @@ impl WaTab {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -23217,7 +24043,11 @@ impl WaTabGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Used for grouping tabs in the tab group. Must be `<wa-tab>` elements. Note that `<wa-tab>` will set this slot on itself automatically.
@@ -23235,8 +24065,13 @@ impl WaTabGroup {
     /// Takes free content, written inside `<span slot="nav" style="display:contents">`. A generated element goes through `nav` and carries the slot itself.
     pub fn nav_markup(self, nav_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(nav_markup).to_string();
-        this.0.set_slot_markup("nav", &html);
+        let mut html = "<span slot=\"nav\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(nav_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("nav", Some(html));
         this
     }
 }
@@ -23948,8 +24783,15 @@ impl WaTagInput {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the start of the control.
@@ -23967,8 +24809,13 @@ impl WaTagInput {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element, such as `<wa-icon>`, placed at the end of the control.
@@ -23986,8 +24833,13 @@ impl WaTagInput {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// An icon to use in lieu of the default clear icon.
@@ -24005,8 +24857,16 @@ impl WaTagInput {
     /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
     pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(clear_icon_markup).to_string();
-        this.0.set_slot_markup("clear-icon", &html);
+        let mut html = "<span slot=\"clear-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(clear_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("clear-icon", Some(html));
         this
     }
     /// Text that describes how to use the tag input. Alternatively, you can use the `hint` attribute.
@@ -24024,8 +24884,13 @@ impl WaTagInput {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -24708,8 +25573,15 @@ impl WaTextarea {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the input. Alternatively, you can use the `hint` attribute.
@@ -24727,8 +25599,13 @@ impl WaTextarea {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
 }
@@ -25211,8 +26088,15 @@ impl WaTimeInput {
     /// Takes free content, written inside `<span slot="label" style="display:contents">`. A generated element goes through `label_slot` and carries the slot itself.
     pub fn label_slot_markup(self, label_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(label_slot_markup).to_string();
-        this.0.set_slot_markup("label", &html);
+        let mut html = "<span slot=\"label\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(label_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("label", Some(html));
         this
     }
     /// Text that describes how to use the time picker. Alternatively, use the `hint` attribute.
@@ -25230,8 +26114,13 @@ impl WaTimeInput {
     /// Takes free content, written inside `<span slot="hint" style="display:contents">`. A generated element goes through `hint_slot` and carries the slot itself.
     pub fn hint_slot_markup(self, hint_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(hint_slot_markup).to_string();
-        this.0.set_slot_markup("hint", &html);
+        let mut html = "<span slot=\"hint\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(hint_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("hint", Some(html));
         this
     }
     /// An element placed at the start of the input.
@@ -25249,8 +26138,13 @@ impl WaTimeInput {
     /// Takes free content, written inside `<span slot="start" style="display:contents">`. A generated element goes through `start` and carries the slot itself.
     pub fn start_markup(self, start_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(start_markup).to_string();
-        this.0.set_slot_markup("start", &html);
+        let mut html = "<span slot=\"start\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(start_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("start", Some(html));
         this
     }
     /// An element placed at the end of the input.
@@ -25268,8 +26162,13 @@ impl WaTimeInput {
     /// Takes free content, written inside `<span slot="end" style="display:contents">`. A generated element goes through `end` and carries the slot itself.
     pub fn end_markup(self, end_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(end_markup).to_string();
-        this.0.set_slot_markup("end", &html);
+        let mut html = "<span slot=\"end\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(end_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("end", Some(html));
         this
     }
     /// An icon to use in lieu of the default clear icon.
@@ -25287,8 +26186,16 @@ impl WaTimeInput {
     /// Takes free content, written inside `<span slot="clear-icon" style="display:contents">`. A generated element goes through `clear_icon` and carries the slot itself.
     pub fn clear_icon_markup(self, clear_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(clear_icon_markup).to_string();
-        this.0.set_slot_markup("clear-icon", &html);
+        let mut html = "<span slot=\"clear-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(clear_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("clear-icon", Some(html));
         this
     }
     /// The icon to show on the popup toggle button. Defaults to a clock icon.
@@ -25306,8 +26213,16 @@ impl WaTimeInput {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// Content shown below the column picker in the popup. Replaces the default Now button when present.
@@ -25325,8 +26240,13 @@ impl WaTimeInput {
     /// Takes free content, written inside `<span slot="footer" style="display:contents">`. A generated element goes through `footer` and carries the slot itself.
     pub fn footer_markup(self, footer_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(footer_markup).to_string();
-        this.0.set_slot_markup("footer", &html);
+        let mut html = "<span slot=\"footer\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(footer_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("footer", Some(html));
         this
     }
 }
@@ -25685,7 +26605,11 @@ impl WaToastItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// An optional icon to show at the start of the toast item.
@@ -25703,8 +26627,13 @@ impl WaToastItem {
     /// Takes free content, written inside `<span slot="icon" style="display:contents">`. A generated element goes through `icon` and carries the slot itself.
     pub fn icon_markup(self, icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(icon_markup).to_string();
-        this.0.set_slot_markup("icon", &html);
+        let mut html = "<span slot=\"icon\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(icon_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("icon", Some(html));
         this
     }
 }
@@ -25937,7 +26866,11 @@ impl WaToast {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -26192,7 +27125,11 @@ impl WaTree {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// The icon to show when the tree item is expanded. Works best with `<wa-icon>`.
@@ -26210,8 +27147,16 @@ impl WaTree {
     /// Takes free content, written inside `<span slot="expand-icon" style="display:contents">`. A generated element goes through `expand_icon` and carries the slot itself.
     pub fn expand_icon_markup(self, expand_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(expand_icon_markup).to_string();
-        this.0.set_slot_markup("expand-icon", &html);
+        let mut html = "<span slot=\"expand-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(expand_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("expand-icon", Some(html));
         this
     }
     /// The icon to show when the tree item is collapsed. Works best with `<wa-icon>`.
@@ -26229,8 +27174,16 @@ impl WaTree {
     /// Takes free content, written inside `<span slot="collapse-icon" style="display:contents">`. A generated element goes through `collapse_icon` and carries the slot itself.
     pub fn collapse_icon_markup(self, collapse_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(collapse_icon_markup).to_string();
-        this.0.set_slot_markup("collapse-icon", &html);
+        let mut html = "<span slot=\"collapse-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(collapse_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("collapse-icon", Some(html));
         this
     }
 }
@@ -26612,8 +27565,16 @@ impl WaZoomableFrame {
     /// Takes free content, written inside `<span slot="zoom-in-icon" style="display:contents">`. A generated element goes through `zoom_in_icon` and carries the slot itself.
     pub fn zoom_in_icon_markup(self, zoom_in_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(zoom_in_icon_markup).to_string();
-        this.0.set_slot_markup("zoom-in-icon", &html);
+        let mut html = "<span slot=\"zoom-in-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(zoom_in_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("zoom-in-icon", Some(html));
         this
     }
     /// The slot that contains the zoom out icon.
@@ -26631,8 +27592,16 @@ impl WaZoomableFrame {
     /// Takes free content, written inside `<span slot="zoom-out-icon" style="display:contents">`. A generated element goes through `zoom_out_icon` and carries the slot itself.
     pub fn zoom_out_icon_markup(self, zoom_out_icon_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(zoom_out_icon_markup).to_string();
-        this.0.set_slot_markup("zoom-out-icon", &html);
+        let mut html = "<span slot=\"zoom-out-icon\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(zoom_out_icon_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("zoom-out-icon", Some(html));
         this
     }
 }
@@ -28775,8 +29744,230 @@ impl Tag {
     /// ```
     #[must_use]
     pub fn fouc_css(self) -> String {
-        let selector = self.name().replace('.', "\\.");
-        format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+        self.fouc_rule().to_owned()
+    }
+    const fn fouc_rule(self) -> &'static str {
+        match self {
+            Self::WaIcon => {
+                "wa-icon:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaAccordionItem => {
+                "wa-accordion-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaSpinner => {
+                "wa-spinner:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaStep => {
+                "wa-step:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaCheckbox => {
+                "wa-checkbox:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTreeItem => {
+                "wa-tree-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaCarouselItem => {
+                "wa-carousel-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaAccordion => {
+                "wa-accordion:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaAnimatedImage => {
+                "wa-animated-image:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaAnimation => {
+                "wa-animation:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaAvatar => {
+                "wa-avatar:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaBadge => {
+                "wa-badge:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaBreadcrumbItem => {
+                "wa-breadcrumb-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaBreadcrumb => {
+                "wa-breadcrumb:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaButton => {
+                "wa-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaButtonGroup => {
+                "wa-button-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaCallout => {
+                "wa-callout:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaCard => {
+                "wa-card:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaCarousel => {
+                "wa-carousel:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaCheckboxGroup => {
+                "wa-checkbox-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaInput => {
+                "wa-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaPopup => {
+                "wa-popup:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaColorPicker => {
+                "wa-color-picker:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaComparison => {
+                "wa-comparison:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTooltip => {
+                "wa-tooltip:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaCopyButton => {
+                "wa-copy-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaDetails => {
+                "wa-details:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaDialog => {
+                "wa-dialog:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaDivider => {
+                "wa-divider:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaDrawer => {
+                "wa-drawer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaDropdownItem => {
+                "wa-dropdown-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaDropdown => {
+                "wa-dropdown:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaFormatBytes => {
+                "wa-format-bytes:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaFormatDate => {
+                "wa-format-date:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaFormatNumber => {
+                "wa-format-number:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaInclude => {
+                "wa-include:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaIntersectionObserver => {
+                "wa-intersection-observer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaKnownDate => {
+                "wa-known-date:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaMarkdown => {
+                "wa-markdown:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaMutationObserver => {
+                "wa-mutation-observer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaNumberInput => {
+                "wa-number-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTag => {
+                "wa-tag:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaSelect => {
+                "wa-select:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaOption => {
+                "wa-option:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaOtpInput => {
+                "wa-otp-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaPage => {
+                "wa-page:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaPagination => {
+                "wa-pagination:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaPopover => {
+                "wa-popover:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaProgressBar => {
+                "wa-progress-bar:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaProgressRing => {
+                "wa-progress-ring:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaQrCode => {
+                "wa-qr-code:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaRadio => {
+                "wa-radio:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaRadioGroup => {
+                "wa-radio-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaRandomContent => {
+                "wa-random-content:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaRating => {
+                "wa-rating:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaRelativeTime => {
+                "wa-relative-time:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaResizeObserver => {
+                "wa-resize-observer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaScroller => {
+                "wa-scroller:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaSkeleton => {
+                "wa-skeleton:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaSlider => {
+                "wa-slider:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaSplitPanel => {
+                "wa-split-panel:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaStepper => {
+                "wa-stepper:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaSwitch => {
+                "wa-switch:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTabPanel => {
+                "wa-tab-panel:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTab => {
+                "wa-tab:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTabGroup => {
+                "wa-tab-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTagInput => {
+                "wa-tag-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTextarea => {
+                "wa-textarea:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTimeInput => {
+                "wa-time-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaToastItem => {
+                "wa-toast-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaToast => {
+                "wa-toast:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaTree => {
+                "wa-tree:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::WaZoomableFrame => {
+                "wa-zoomable-frame:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+        }
     }
     const fn index(self) -> usize {
         match self {
@@ -29380,26 +30571,7 @@ pub fn fouc_css_for(tags: &[Tag]) -> String {
             continue;
         }
         *slot = true;
-        let name = tag.name();
-        let mut last = 0;
-        for (idx, byte) in name.bytes().enumerate() {
-            if byte == b'.' {
-                let _ = core::fmt::Write::write_str(
-                    &mut out,
-                    name.get(last..idx).unwrap_or_default(),
-                );
-                let _ = core::fmt::Write::write_str(&mut out, "\\.");
-                last = idx + 1;
-            }
-        }
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            name.get(last..).unwrap_or_default(),
-        );
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
-        );
+        let _ = core::fmt::Write::write_str(&mut out, tag.fouc_rule());
     }
     out
 }

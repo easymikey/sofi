@@ -432,6 +432,14 @@ fn ssr_setter(
                 }
             },
         ),
+        AttributeFormat::Text if attr_name == "class" => (
+            quote! { impl #opt_str_ty },
+            quote! {
+                if let Some(value) = #field.as_opt_cow() {
+                    this.0.add_class(&value);
+                }
+            },
+        ),
         AttributeFormat::Text => (
             quote! { impl #opt_str_ty },
             quote! {
@@ -502,12 +510,13 @@ fn ssr_children_setters(children: Children, content: &ElementContent) -> TokenSt
     }
     let ElementContent { ty, param, to_html, .. } = content;
     let arg = format_ident!("children");
-    let html_expr = to_html(&arg, ty);
+    let html_expr = to_html(&arg, ty, &quote! { &mut this.0.children });
     quote! {
         /// Sets the default slot.
         pub fn children(self, #arg: #param) -> Self {
             let mut this = self;
-            this.0.set_children(#html_expr);
+            this.0.children.clear();
+            #html_expr
             this
         }
     }
@@ -545,7 +554,7 @@ fn ssr_slots_code(
                 " Takes free content, written inside `{span}`. A generated element goes through \
                  `{field}` and carries the slot itself."
             );
-            let markup_html = to_html(&markup_id, ty);
+            let markup_html = to_html(&markup_id, ty, &quote! { &mut html });
             quote! {
                 #slot_doc
                 #[doc = #element_note]
@@ -563,8 +572,10 @@ fn ssr_slots_code(
                 #[doc = #markup_note]
                 pub fn #markup_id(self, #markup_id: #param) -> Self {
                     let mut this = self;
-                    let html = #markup_html;
-                    this.0.set_slot_markup(#slot, &html);
+                    let mut html = #span.to_owned();
+                    #markup_html
+                    let _ = core::fmt::Write::write_str(&mut html, "</span>");
+                    this.0.set_slot(#slot, Some(html));
                     this
                 }
             }

@@ -600,14 +600,21 @@ fn maud_attribute(cursor: Cursor<'_>) -> Step<'_, Option<Attribute>> {
         Some(c) if is_name(c) => {
             let (attribute, cursor) = cursor.take_while(is_name);
             let cursor = cursor.skip_space();
-            let (value, cursor) = match cursor.peek() {
-                Some('=') => maud_value(cursor.bump().skip_space()),
-                Some('[') => (None, skip_group(cursor)),
-                _ => (None, cursor),
-            };
+            let (value, cursor) = attribute_value(cursor);
             Step { output: Some((attribute.to_owned(), value)), cursor, done: false }
         }
         _ => Step { output: None, cursor, done: true },
+    }
+}
+
+fn attribute_value(cursor: Cursor<'_>) -> (Option<String>, Cursor<'_>) {
+    match cursor.peek() {
+        Some('=') => maud_value(cursor.bump().skip_space()),
+        Some('?') if cursor.bump().skip_space().peek() == Some('[') => {
+            (None, skip_group(cursor.bump().skip_space()))
+        }
+        Some('[') => (None, skip_group(cursor)),
+        _ => (None, cursor),
     }
 }
 
@@ -620,6 +627,21 @@ fn skip_shorthand(cursor: Cursor<'_>) -> Cursor<'_> {
     if cursor.peek() == Some('[') { skip_group(cursor) } else { cursor }
 }
 
+fn skip_directive_value(cursor: Cursor<'_>) -> Cursor<'_> {
+    let first = skip_branch(cursor);
+    std::iter::successors(Some(first), |next| {
+        (next.peek() == Some('@') && next.bump().skip_space().take_while(is_name).0 == "else")
+            .then(|| skip_branch(*next))
+    })
+    .last()
+    .unwrap_or(first)
+}
+
+fn skip_branch(at: Cursor<'_>) -> Cursor<'_> {
+    let block = skip_statement(at.bump());
+    if block.peek() == Some('{') { skip_group(block).skip_space() } else { block }
+}
+
 /// The value after `=`: a string is kept, anything else skipped.
 fn maud_value(cursor: Cursor<'_>) -> (Option<String>, Cursor<'_>) {
     match cursor.peek() {
@@ -628,6 +650,7 @@ fn maud_value(cursor: Cursor<'_>) -> (Option<String>, Cursor<'_>) {
             (Some(value), cursor)
         }
         Some('(' | '[' | '{') => (None, skip_group(cursor)),
+        Some('@') => (None, skip_directive_value(cursor)),
         _ => (None, cursor.take_while(|next| is_name(next) || next == '.').1),
     }
 }
@@ -639,6 +662,24 @@ mod tests {
     type ExpectedAttr<'a> = (&'a str, Option<&'a str>);
     type ExpectedTag<'a> = (&'a str, &'a [ExpectedAttr<'a>]);
     type ActualTag<'a> = (&'a str, Vec<ExpectedAttr<'a>>);
+
+    #[test]
+    fn maud_dynamic_attributes_preserve_elements() {
+        let source = r#"html! {
+            x-if label=@if a { "A" } @else if b { "B" } @else { "C" };
+            x-match label=@match value { true => "yes", false => "no" };
+            x-flag disabled?[enabled] { x-child; }
+        }"#;
+        let tags = maud_tags(source);
+        assert_eq!(
+            tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["x-if", "x-match", "x-flag", "x-child"]
+        );
+        assert_eq!(
+            tags.iter().flat_map(|t| &t.attributes).collect::<Vec<_>>(),
+            [&("label".into(), None), &("label".into(), None), &("disabled".into(), None)]
+        );
+    }
 
     #[test]
     fn finds_only_template_invocations_in_rust_code() {

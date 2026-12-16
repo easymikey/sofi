@@ -37,8 +37,7 @@ pub(super) struct Head<'a> {
 
 pub(super) fn helpers(config: Head<'_>, assets: &[(&str, String)], filename: &str) -> TokenStream {
     let Head { mode, backend, prefix, styles, tags } = config;
-    let guard = crate::maud::fouc_guard_parts(tags.iter().copied())
-        .map(|(css, js)| format!("<style>{css}</style><script>{js}</script>"));
+    let guard = crate::codegen::scripts::fouc_guard(tags);
     let head: String = styles
         .iter()
         .map(|name| format!("<link rel=\"stylesheet\" href=\"{prefix}/{name}\">"))
@@ -46,7 +45,9 @@ pub(super) fn helpers(config: Head<'_>, assets: &[(&str, String)], filename: &st
         .chain([format!("<script type=\"module\" src=\"{prefix}/{filename}\"></script>")])
         .collect();
     let (ty, expr) = match backend {
-        Backend::Maud => (quote!(::maud::Markup), quote!(::maud::PreEscaped(HEAD.to_owned()))),
+        Backend::Maud => {
+            (quote!(::maud::PreEscaped<&'static str>), quote!(::maud::PreEscaped(HEAD)))
+        }
         Backend::Askama => {
             (quote!(::askama::filters::Safe<&'static str>), quote!(::askama::filters::Safe(HEAD)))
         }

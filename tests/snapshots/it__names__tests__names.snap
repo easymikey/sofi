@@ -109,9 +109,6 @@ impl ElementBuf {
         };
         self.set_entry(std::borrow::Cow::Owned(key), Some(value.to_string()));
     }
-    fn set_children(&mut self, html: String) {
-        self.children = html;
-    }
     #[allow(clippy::disallowed_methods)]
     fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
         let Some(val) = html else {
@@ -123,14 +120,6 @@ impl ElementBuf {
         } else {
             self.slots.push((slot, val));
         }
-    }
-    fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
-        self.set_slot(
-            slot,
-            Some(
-                format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>"),
-            ),
-        );
     }
     fn write_to<W: core::fmt::Write + ?Sized>(
         &self,
@@ -214,7 +203,7 @@ pub trait OptNum: Copy {
 #[allow(dead_code)]
 impl OptNum for f64 {
     fn into_opt_f64(self) -> Option<f64> {
-        Some(f64::from(self))
+        Some(self)
     }
 }
 #[allow(dead_code)]
@@ -893,7 +882,11 @@ impl XA {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
     /// Takes a generated element, or an array or a `Vec` of them, each written with `slot="type"` on its root tag and no wrapper. An empty array or `Vec` leaves the slot unset. Free content goes through `type_slot_markup`.
@@ -909,8 +902,13 @@ impl XA {
     /// Takes free content, written inside `<span slot="type" style="display:contents">`. A generated element goes through `type_slot` and carries the slot itself.
     pub fn type_slot_markup(self, type_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(type_slot_markup).to_string();
-        this.0.set_slot_markup("type", &html);
+        let mut html = "<span slot=\"type\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(type_slot_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("type", Some(html));
         this
     }
     /// Takes a generated element, or an array or a `Vec` of them, each written with `slot="children"` on its root tag and no wrapper. An empty array or `Vec` leaves the slot unset. Free content goes through `children_slot_markup`.
@@ -926,8 +924,15 @@ impl XA {
     /// Takes free content, written inside `<span slot="children" style="display:contents">`. A generated element goes through `children_slot` and carries the slot itself.
     pub fn children_slot_markup(self, children_slot_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(children_slot_markup).to_string();
-        this.0.set_slot_markup("children", &html);
+        let mut html = "<span slot=\"children\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(children_slot_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("children", Some(html));
         this
     }
 }
@@ -973,7 +978,11 @@ impl XAB {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1013,7 +1022,11 @@ impl X1 {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1053,7 +1066,11 @@ impl MyElement {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1093,7 +1110,11 @@ impl AB {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1140,7 +1161,11 @@ impl XD {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1272,8 +1297,19 @@ impl Tag {
     /// ```
     #[must_use]
     pub fn fouc_css(self) -> String {
-        let selector = self.name().replace('.', "\\.");
-        format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+        self.fouc_rule().to_owned()
+    }
+    const fn fouc_rule(self) -> &'static str {
+        match self {
+            Self::XA => "x-a:is(:not(:defined),[defer-hydration]){visibility:hidden}",
+            Self::XAB => "x-a-b:is(:not(:defined),[defer-hydration]){visibility:hidden}",
+            Self::X1 => "x-1:is(:not(:defined),[defer-hydration]){visibility:hidden}",
+            Self::MyElement => {
+                "my-élément:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::AB => "a--b:is(:not(:defined),[defer-hydration]){visibility:hidden}",
+            Self::XD => "x-d:is(:not(:defined),[defer-hydration]){visibility:hidden}",
+        }
     }
     const fn index(self) -> usize {
         match self {
@@ -1468,26 +1504,7 @@ pub fn fouc_css_for(tags: &[Tag]) -> String {
             continue;
         }
         *slot = true;
-        let name = tag.name();
-        let mut last = 0;
-        for (idx, byte) in name.bytes().enumerate() {
-            if byte == b'.' {
-                let _ = core::fmt::Write::write_str(
-                    &mut out,
-                    name.get(last..idx).unwrap_or_default(),
-                );
-                let _ = core::fmt::Write::write_str(&mut out, "\\.");
-                last = idx + 1;
-            }
-        }
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            name.get(last..).unwrap_or_default(),
-        );
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
-        );
+        let _ = core::fmt::Write::write_str(&mut out, tag.fouc_rule());
     }
     out
 }

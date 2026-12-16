@@ -12,8 +12,8 @@ pub(super) struct ElementContent {
     pub(super) write: TokenStream,
     /// Converts the setter argument identifier into `ty`.
     pub(super) convert: fn(&Ident) -> TokenStream,
-    /// Converts the setter argument identifier into an escaped HTML `String` for `ElementBuf`.
-    pub(super) to_html: fn(&Ident, &TokenStream) -> TokenStream,
+    /// Writes escaped HTML into the destination buffer.
+    pub(super) to_html: fn(&Ident, &TokenStream, &TokenStream) -> TokenStream,
     pub(super) comparable: bool,
 }
 
@@ -21,12 +21,12 @@ fn convert_into(arg: &Ident) -> TokenStream {
     quote! { #arg.into() }
 }
 
-fn html_to_string(arg: &Ident, ty: &TokenStream) -> TokenStream {
-    quote! { ::core::convert::Into::<#ty>::into(#arg).to_string() }
+fn html_to_string(arg: &Ident, ty: &TokenStream, buf: &TokenStream) -> TokenStream {
+    quote! { let _ = core::fmt::Write::write_fmt(#buf, format_args!("{}", ::core::convert::Into::<#ty>::into(#arg))); }
 }
 
-fn foreign_to_html(arg: &Ident, _ty: &TokenStream) -> TokenStream {
-    quote! { maud::Render::render(&#arg).0 }
+fn foreign_to_html(arg: &Ident, _ty: &TokenStream, buf: &TokenStream) -> TokenStream {
+    quote! { maud::Render::render_to(&#arg, #buf); }
 }
 
 /// `content` for the elements of a file whose content enum is named `html`

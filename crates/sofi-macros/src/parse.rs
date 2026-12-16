@@ -8,10 +8,16 @@ use syn::{
     parenthesized, parse::ParseStream, token,
 };
 
+#[derive(Clone)]
+pub(super) struct Attr {
+    pub(super) method: Ident,
+    pub(super) flag: bool,
+}
+
 pub(super) struct Element {
     pub(super) ty: Ident,
     pub(super) children: bool,
-    pub(super) attrs: BTreeMap<String, (Ident, bool)>,
+    pub(super) attrs: Attributes,
 }
 pub(super) struct Kit {
     pub(super) path: Path,
@@ -23,18 +29,33 @@ fn sequence<T, C: FromIterator<T>>(
 ) -> Result<C> {
     std::iter::from_fn(|| (!input.is_empty()).then(&mut next)).collect()
 }
-fn row(input: ParseStream<'_>) -> Result<(String, Element)> {
+type Attributes = BTreeMap<String, Attr>;
+fn attributes(input: ParseStream<'_>) -> Result<Attributes> {
+    let fields;
+    braced!(fields in input);
+    sequence(&fields, || {
+        Ok((
+            fields.parse::<LitStr>()?.value(),
+            Attr {
+                method: fields.call(Ident::parse_any)?,
+                flag: fields.parse::<syn::LitBool>()?.value,
+            },
+        ))
+    })
+}
+fn row(input: ParseStream<'_>, globals: &Attributes) -> Result<(String, Element)> {
     let name = input.parse::<LitStr>()?.value();
     let ty = input.call(Ident::parse_any)?;
     let children = input.parse::<syn::LitBool>()?.value;
-    let fields;
-    braced!(fields in input);
-    let attrs = sequence(&fields, || {
-        Ok((
-            fields.parse::<LitStr>()?.value(),
-            (fields.call(Ident::parse_any)?, fields.parse::<syn::LitBool>()?.value),
-        ))
-    })?;
+    let excluded;
+    bracketed!(excluded in input);
+    let excluded: Vec<_> = sequence(&excluded, || excluded.parse::<LitStr>().map(|s| s.value()))?;
+    let attrs = globals
+        .iter()
+        .filter(|(k, _)| !excluded.contains(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .chain(attributes(input)?)
+        .collect();
     Ok((name, Element { ty, children, attrs }))
 }
 pub(super) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
@@ -42,7 +63,9 @@ pub(super) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
     input.parse::<Token![;]>()?;
     let rows;
     bracketed!(rows in input);
-    let tags = sequence(&rows, || row(&rows))?;
+    let globals = attributes(&rows)?;
+    rows.parse::<Token![;]>()?;
+    let tags = sequence(&rows, || row(&rows, &globals))?;
     let body = body(&Kit { path, tags }, input)?;
     Ok(quote! { ::maud::html! { #body } })
 }
@@ -151,12 +174,17 @@ fn match_body(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     Ok(quote! { { #markup } })
 }
 fn arm(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
-    let (pat, guard, arrow) = arm_head(input)?;
+    let ArmHead { pat, guard, arrow } = arm_head(input)?;
     let markup = one(kit, input)?;
     let comma = input.parse::<Option<Token![,]>>()?;
     Ok(quote! { #pat #guard #arrow #markup #comma })
 }
-fn arm_head(input: ParseStream<'_>) -> Result<(Pat, TokenStream, Token![=>])> {
+struct ArmHead {
+    pat: Pat,
+    guard: TokenStream,
+    arrow: Token![=>],
+}
+fn arm_head(input: ParseStream<'_>) -> Result<ArmHead> {
     let pat = Pat::parse_multi_with_leading_vert(input)?;
     let guard = if input.peek(Token![if]) {
         let kw = input.parse::<Token![if]>()?;
@@ -166,7 +194,7 @@ fn arm_head(input: ParseStream<'_>) -> Result<(Pat, TokenStream, Token![=>])> {
         TokenStream::new()
     };
     let arrow = input.parse::<Token![=>]>()?;
-    Ok((pat, guard, arrow))
+    Ok(ArmHead { pat, guard, arrow })
 }
 pub(super) fn attr_directive(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) && input.peek2(Token![let]) {
@@ -202,7 +230,7 @@ fn attr_match_body(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
     Ok(quote! { { #body } })
 }
 fn attr_arm(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
-    let (pat, guard, arrow) = arm_head(input)?;
+    let ArmHead { pat, guard, arrow } = arm_head(input)?;
     let body = attr_one(buf, input)?;
     let comma = input.parse::<Option<Token![,]>>()?;
     Ok(quote! { #pat #guard #arrow { #body } #comma })

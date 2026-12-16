@@ -224,7 +224,15 @@ pub(super) fn ssr_globals_call(
         })
         .collect();
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
-    let schema = ssr_schema(&picked);
+    let schema = SSR_GLOBALS
+        .iter()
+        .filter(|(name, kind)| {
+            cfg!(feature = "maud-macro")
+                && !matches!(kind, Global::Pairs(_))
+                && picked.iter().all(|(_, _, global)| global != name)
+        })
+        .map(|(name, _)| quote! { #name })
+        .collect();
     (
         quote! {
             __sofi_globals!(#allow #owner; opt_str: #opt_str; text: #(#text),*; int: #(#int),*; flag: #(#flag),*; pairs: #(#pair),*);
@@ -233,21 +241,19 @@ pub(super) fn ssr_globals_call(
     )
 }
 
-/// Keep the template lookup table in lockstep with the actual setter allocation.
-fn ssr_schema(picked: &[(Ident, Global, &str)]) -> TokenStream {
-    if !cfg!(feature = "maud-macro") {
-        return TokenStream::new();
-    }
-    picked
-        .iter()
-        .filter(|(_, kind, _)| !matches!(kind, Global::Pairs(_)))
+#[cfg(feature = "maud-macro")]
+pub(crate) fn ssr_schema() -> TokenStream {
+    SSR_GLOBALS
+        .into_iter()
+        .filter(|(_, kind)| !matches!(kind, Global::Pairs(_)))
         .map(ssr_schema_field)
         .collect()
 }
 
-fn ssr_schema_field((field, kind, name): &(Ident, Global, &str)) -> TokenStream {
+#[cfg(feature = "maud-macro")]
+fn ssr_schema_field((name, kind): (&str, Global)) -> TokenStream {
     let flag = matches!(kind, Global::Flag);
-    let setter = if *name == "class" { field_ident("add_class") } else { field.clone() };
+    let setter = field_ident(if name == "class" { "add_class" } else { name });
     quote! { #name #setter #flag }
 }
 
@@ -413,6 +419,8 @@ fn num_impl(opt_num: &Ident, name: &str, cast: bool) -> TokenStream {
             Some(quote! { #[allow(clippy::as_conversions, clippy::cast_precision_loss)] }),
             quote! { Some(self as f64) },
         )
+    } else if name == "f64" {
+        (None, quote! { Some(self) })
     } else {
         (None, quote! { Some(f64::from(self)) })
     };
@@ -536,10 +544,6 @@ pub(super) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream 
 
 fn element_buf_slots_and_write() -> TokenStream {
     quote! {
-        fn set_children(&mut self, html: String) {
-            self.children = html;
-        }
-
         #[allow(clippy::disallowed_methods)]
         fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
             let Some(val) = html else {
@@ -551,13 +555,6 @@ fn element_buf_slots_and_write() -> TokenStream {
             } else {
                 self.slots.push((slot, val));
             }
-        }
-
-        fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
-            self.set_slot(
-                slot,
-                Some(format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>")),
-            );
         }
 
         fn write_to<W: core::fmt::Write + ?Sized>(

@@ -10,6 +10,40 @@ use quote::{format_ident, quote};
 
 use crate::{Error, error::GenerationError};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "only standalone Rust files are piped to rustfmt; build scripts never spawn it"
+)]
+pub(super) fn rustfmt(code: String) -> std::io::Result<String> {
+    use std::{
+        io::{self, Write},
+        process::{Command, Stdio},
+    };
+    let mut child = match Command::new("rustfmt")
+        .args(["--emit", "stdout", "--edition", "2024"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(code),
+        result => result?,
+    };
+    let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("missing rustfmt stdin"))?;
+    let written = stdin.write_all(code.as_bytes());
+    drop(stdin);
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "rustfmt {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    written?;
+    String::from_utf8(output.stdout).map_err(io::Error::other)
+}
+
 fn unraw(ident: &Ident) -> String {
     let text = ident.to_string();
     text.strip_prefix("r#").unwrap_or(&text).to_owned()

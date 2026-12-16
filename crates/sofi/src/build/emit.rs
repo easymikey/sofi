@@ -44,7 +44,7 @@ pub(super) fn write(
     }
     let vocabulary = syn::parse2(crate::codegen::bundle_tokens(&styles)).map_err(super::invalid)?;
     writeln!(code, "#[allow(dead_code)] mod __sofi_vocabulary {{\n{}\n}}\n#[allow(unused_imports)] pub use __sofi_vocabulary::*;", prettyplease::unparse(&vocabulary)).map_err(io::Error::other)?;
-    let tags: Vec<&str> = generated.components.iter().map(|c| c.tag.as_str()).collect();
+    let tags: Vec<&str> = generated.components.iter().map(super::catalog::Component::tag).collect();
     let helpers = super::render::helpers(
         super::render::Head {
             mode: project.mode,

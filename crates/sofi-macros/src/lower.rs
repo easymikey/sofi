@@ -100,7 +100,8 @@ pub(super) fn element(
     let span = name_tokens.span();
     let path = &kit.path;
     let ty = &schema.ty;
-    Ok(quote_spanned! {span=> (#path::#ty::new() #attrs #children) })
+    let methods = quote! { use #path::__SofiElement as _; };
+    Ok(quote_spanned! {span=> ({ #methods #path::#ty::new() #attrs #children }) })
 }
 fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> Result<TokenStream> {
     let inner;
@@ -135,12 +136,15 @@ fn attribute(
     let (key, tokens) = name(input)?;
     let span = tokens.span();
     let has_value = input.parse::<Option<Token![=]>>()?.is_some();
+    if !has_value && input.peek(Token![?]) && input.peek2(token::Bracket) {
+        input.parse::<Token![?]>()?;
+    }
     let bracketed = input.peek(token::Bracket);
     let setter = schema.attrs.get(&key);
     if setter.is_none() && raw(&key) {
         return raw_attribute(input, &tokens, &key, has_value);
     }
-    let (mut method, flag) = setter.cloned().ok_or_else(|| {
+    let parse::Attr { mut method, flag } = setter.cloned().ok_or_else(|| {
         let hint = suggestion(&key, schema.attrs.keys());
         Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`{hint}"))
     })?;
