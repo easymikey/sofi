@@ -12,7 +12,7 @@ use oxc_ast::ast::{
     BindingPattern, Class, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
     ModuleExportName, Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
     TSImportTypeQualifier, TSInterfaceDeclaration, TSInterfaceHeritage, TSSignature, TSType,
-    TSTypeAliasDeclaration, TSTypeParameter, VariableDeclarator,
+    TSTypeAliasDeclaration, TSTypeParameter, UnaryOperator, VariableDeclarator,
 };
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
@@ -278,12 +278,19 @@ impl ArenaChain<'_> {
     }
 }
 
+pub(crate) fn is_declaration_path(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"].iter().any(|suffix| path.ends_with(suffix))
+}
+
 /// The preferred declaration file for a manifest module path such as `a/b.js`.
 fn preferred_entry(types_dir: &Path, module: &str) -> PathBuf {
     let path = types_dir.join(module.trim_start_matches("./"));
+    if is_declaration_path(module) {
+        return path;
+    }
     let extension = match path.extension().and_then(|ext| ext.to_str()) {
-        Some("mjs") => "d.mts",
-        Some("cjs") => "d.cts",
+        Some("mjs" | "mts") => "d.mts",
+        Some("cjs" | "cts") => "d.cts",
         _ => "d.ts",
     };
     path.with_extension(extension)
@@ -1445,7 +1452,7 @@ fn index_enum<'a>(en: &'a TSEnumDeclaration<'a>, module: &mut ArenaModule<'a>) {
         .body
         .members
         .iter()
-        .scan(0.0_f64, |next, member| Some(enum_member(member, next)))
+        .scan(Some(0.0), |next, member| Some(enum_member(member, next)))
         .collect();
     if let Some(members) = members {
         module.types.insert(name, ArenaTypeDef::Enum(members.clone()));
@@ -1453,7 +1460,7 @@ fn index_enum<'a>(en: &'a TSEnumDeclaration<'a>, module: &mut ArenaModule<'a>) {
     }
 }
 
-fn enum_member(member: &TSEnumMember<'_>, next: &mut f64) -> Option<UnionMember> {
+fn enum_member(member: &TSEnumMember<'_>, next: &mut Option<f64>) -> Option<UnionMember> {
     let label = match &member.id {
         TSEnumMemberName::Identifier(id) => id.name.as_str().to_owned(),
         TSEnumMemberName::String(s) | TSEnumMemberName::ComputedString(s) => {
@@ -1461,21 +1468,36 @@ fn enum_member(member: &TSEnumMember<'_>, next: &mut f64) -> Option<UnionMember>
         }
         TSEnumMemberName::ComputedTemplateString(_) => return None,
     };
-    match member.initializer.as_ref() {
-        Some(Expression::StringLiteral(s)) => Some(UnionMember::StringLiteral {
-            value: s.value.as_str().to_owned(),
-            label: Some(label),
-        }),
-        Some(Expression::NumericLiteral(n)) => {
-            *next = n.value + 1.0;
-            Some(UnionMember::NumberLiteral { text: format!("{}", n.value), label: Some(label) })
+    let value = match member.initializer.as_ref() {
+        Some(Expression::StringLiteral(s)) => {
+            *next = None;
+            return Some(UnionMember::StringLiteral {
+                value: s.value.as_str().to_owned(),
+                label: Some(label),
+            });
         }
-        None => {
-            let text = format!("{next}");
-            *next += 1.0;
-            Some(UnionMember::NumberLiteral { text, label: Some(label) })
-        }
-        Some(_) => None,
+        Some(Expression::NumericLiteral(n)) => n.value,
+        Some(Expression::UnaryExpression(unary)) => signed_number(unary)?,
+        None => (*next)?,
+        Some(_) => return None,
+    };
+    if !value.is_finite() {
+        return None;
+    }
+    *next = Some(value + 1.0);
+    Some(UnionMember::NumberLiteral { text: value.to_string(), label: Some(label) })
+}
+
+fn signed_number(unary: &oxc_ast::ast::UnaryExpression<'_>) -> Option<f64> {
+    let Expression::NumericLiteral(n) = &unary.argument else { return None };
+    match unary.operator {
+        UnaryOperator::UnaryNegation => Some(-n.value),
+        UnaryOperator::UnaryPlus => Some(n.value),
+        UnaryOperator::LogicalNot
+        | UnaryOperator::BitwiseNot
+        | UnaryOperator::Typeof
+        | UnaryOperator::Void
+        | UnaryOperator::Delete => None,
     }
 }
 
@@ -1498,6 +1520,14 @@ mod tests {
         package_name::PackageName,
         pin::{Pin, Pins},
     };
+
+    #[rstest::rstest]
+    #[case("dist/icon.d.ts")]
+    #[case("dist/icon.d.mts")]
+    #[case("dist/icon.d.cts")]
+    fn declaration_entry_is_idempotent(#[case] module: &str) {
+        assert_eq!(preferred_entry(Path::new("kit"), module), Path::new("kit").join(module));
+    }
 
     #[cfg(feature = "packages")]
     fn load(root: &str, modules: &[&str]) -> Declarations {

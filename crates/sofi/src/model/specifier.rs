@@ -41,12 +41,15 @@ fn specifier(
     let module = module.as_str().trim_start_matches("./");
     let path = prefixed_path(module, dir);
     let path = javascript_path(&path);
-    let path = package_json
+    let export = package_json
         .get("exports")
-        .and_then(|exports| reverse_export(exports, &format!("./{path}"), BROWSER))
-        .and_then(|subpath| Some(subpath.strip_prefix("./")?.to_owned()))
-        .unwrap_or(path);
-    Some(Module::Specifier(ModuleSpecifier::new(name, &path)))
+        .and_then(|exports| reverse_export(exports, &format!("./{path}"), BROWSER));
+    let specifier = match export.as_deref() {
+        Some(".") => ModuleSpecifier(name.to_owned()),
+        Some(subpath) => ModuleSpecifier::new(name, subpath.strip_prefix("./")?),
+        None => ModuleSpecifier::new(name, &path),
+    };
+    Some(Module::Specifier(specifier))
 }
 
 /// `module` under `dir` unless `module` already equals `dir` or starts with
@@ -66,9 +69,11 @@ fn prefixed_path(module: &str, dir: Option<&str>) -> String {
 /// `path` with a TypeScript source extension turned into the JavaScript the
 /// build writes; declarations stay.
 fn javascript_path(path: &str) -> String {
+    if crate::manifest::declarations::is_declaration_path(path) {
+        return path.to_owned();
+    }
     [(".mts", ".mjs"), (".cts", ".cjs"), (".ts", ".js")]
         .iter()
-        .filter(|_| !path.ends_with(".d.ts"))
         .find_map(|(from, to)| Some(format!("{}{to}", path.strip_suffix(from)?)))
         .unwrap_or_else(|| path.to_owned())
 }
@@ -103,6 +108,10 @@ mod tests {
     }
 
     #[rstest]
+    #[case::root_export("dist/index.js", Some(json!({".":"./dist/index.js"})), "@acme/ui")]
+    #[case::declaration("dist/icon.d.ts", None, "@acme/ui/dist/icon.d.ts")]
+    #[case::esm_declaration("dist/icon.d.mts", None, "@acme/ui/dist/icon.d.mts")]
+    #[case::commonjs_declaration("dist/icon.d.cts", None, "@acme/ui/dist/icon.d.cts")]
     #[case::manifest_relative_without_exports(
         "components/button.js",
         None,

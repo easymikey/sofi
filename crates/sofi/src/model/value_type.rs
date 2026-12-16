@@ -75,7 +75,7 @@ pub(super) fn host_name_kind<'a>(
         ("Array" | "ReadonlyArray", [element]) => {
             is_host(element, scope).then_some(HostKind::Opaque)
         }
-        ("Function", []) => Some(HostKind::Function),
+        ("Function" | "function" | "__func__", []) => Some(HostKind::Function),
         ("Element", []) => Some(HostKind::Element),
         ("Date", []) => Some(HostKind::Date),
         (
@@ -444,6 +444,65 @@ mod tests {
             Declarations::new(Path::new("").into(), [(file.into(), defs)].into(), None, None);
         let scope = TypeLookup::new(&package, Path::new(file), &[]);
         parse_in(expr, Some(&scope))
+    }
+
+    #[rstest::rstest]
+    #[case::scalar("true", ValueKind::Boolean)]
+    #[case::union("false | number", ValueKind::Union(vec![UnionMember::Boolean, UnionMember::Number]))]
+    #[case::field("{ ok: true }", ValueKind::Json(JsonShape::Object {
+        name: None,
+        fields: vec![Field { name: "ok".into(), shape: JsonShape::Boolean, presence: Presence::Required }],
+        dropped: vec![],
+    }))]
+    #[case::map(
+        "Record<`data-${string}`, string>",
+        ValueKind::Json(JsonShape::Map(Box::new(JsonShape::String)))
+    )]
+    #[case::callback("function", ValueKind::JsOnly(HostValue { kind: HostKind::Function, text: "function".into() }))]
+    fn lowers_literals_pattern_keys_and_callbacks(
+        #[case] input: &str,
+        #[case] expected: ValueKind,
+    ) {
+        assert_eq!(parse_type(input).kind, expected);
+    }
+
+    #[test]
+    fn child_field_overrides_inherited_type_and_presence() {
+        let dts = "interface Base { value?: string } interface Child extends Base { value: 'yes' }";
+        let expected = parse_dts("a.d.ts", "interface Child { value: 'yes' }", "Child");
+        assert_eq!(parse_dts("a.d.ts", dts, "Child"), expected);
+    }
+
+    #[test]
+    fn enum_counts_from_negative_initializer() {
+        let dts = "enum Step { Prev = -1, Current, Next }";
+        let actual = parse_dts("a.d.ts", dts, "Step");
+        assert_eq!(
+            actual,
+            alias_ty(
+                "Step",
+                [("Prev", "-1"), ("Current", "0"), ("Next", "1")]
+                    .into_iter()
+                    .map(|(label, text)| UnionMember::NumberLiteral {
+                        text: text.into(),
+                        label: Some(label.into())
+                    })
+                    .collect()
+            )
+        );
+    }
+
+    #[test]
+    fn enum_rejects_implicit_member_after_string() {
+        let ty = parse_dts("a.d.ts", "enum Invalid { A = 'a', B }", "Invalid");
+        assert_eq!(ty.kind, ValueKind::Unknown("Invalid".into()));
+    }
+
+    #[rstest::rstest]
+    #[case::pattern("'inf' extends `${number}` ? string : boolean")]
+    #[case::inferred("'NaN' extends `${infer N extends number}` ? string : boolean")]
+    fn non_finite_template_numbers_are_rejected(#[case] expr: &str) {
+        assert_eq!(parse_type(expr).kind, ValueKind::Boolean);
     }
 
     fn str_lit(value: &str) -> UnionMember {

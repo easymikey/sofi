@@ -130,6 +130,7 @@ struct MappedGroup<'a> {
 #[derive(Clone, Debug)]
 enum ObjectLayer<'a> {
     Literal {
+        chain: Option<Rc<EvalChain<'a>>>,
         fields: Vec<AstField<'a>>,
         index: BTreeMap<String, usize>,
         span_id: (u32, u32),
@@ -143,6 +144,7 @@ enum ObjectLayer<'a> {
         index: BTreeMap<String, usize>,
     },
     Mapped {
+        chain: Option<Rc<EvalChain<'a>>>,
         groups: Vec<MappedGroup<'a>>,
         index: BTreeMap<String, usize>,
         param: &'a str,
@@ -162,6 +164,7 @@ enum ObjectLayer<'a> {
 #[derive(Clone, Debug)]
 enum LazyValue<'a> {
     Ast {
+        chain: Option<Rc<EvalChain<'a>>>,
         body: &'a TSType<'a>,
         file: Option<&'a Path>,
         source: &'a str,
@@ -283,20 +286,22 @@ struct EvalCtx<'ar, 'a> {
 struct EvalScope<'r, 'ar, 'a> {
     ctx: &'r EvalCtx<'ar, 'a>,
     env: &'r Option<Rc<EnvFrame<'a>>>,
-    chain: Option<&'r EvalChain<'r, 'a>>,
+    chain: Option<&'r Rc<EvalChain<'a>>>,
 }
 
-struct EvalChain<'r, 'a> {
+#[derive(Debug)]
+struct EvalChain<'a> {
     file: Option<&'a Path>,
     name: &'a str,
     arg_keys: Vec<String>,
-    parent: Option<&'r EvalChain<'r, 'a>>,
+    parent: Option<Rc<EvalChain<'a>>>,
 }
 
 type AliasCacheKey<'a> = (&'a Path, &'a str, Vec<String>, Vec<&'a Path>);
 
 struct EvalState<'ar, 'a> {
     steps: usize,
+    shape_depth: usize,
     cutoff_hits: usize,
     arena: Option<&'ar ArenaDeclarations<'a>>,
     declarations: Option<&'a Declarations>,
@@ -409,6 +414,7 @@ pub(crate) fn lookup_analysis_in<'a>(
     };
     let mut state = EvalState {
         steps: 0,
+        shape_depth: 0,
         cutoff_hits: 0,
         arena: Some(arena),
         declarations: Some(declarations),
@@ -499,8 +505,14 @@ fn make_root_eval<'ar, 'a>(
     scope: Option<&'ar TypeLookup<'_>>,
 ) -> (EvalCtx<'ar, 'a>, Option<Rc<EnvFrame<'a>>>, EvalState<'ar, 'a>) {
     let declarations = arena.map(ArenaDeclarations::declarations);
-    let mut state =
-        EvalState { steps: 0, cutoff_hits: 0, arena, declarations, alias_cache: BTreeMap::new() };
+    let mut state = EvalState {
+        steps: 0,
+        shape_depth: 0,
+        cutoff_hits: 0,
+        arena,
+        declarations,
+        alias_cache: BTreeMap::new(),
+    };
     let (ctx, env) = match (arena, scope) {
         (Some(arena), Some(lookup)) => {
             let ctx = root_eval_ctx(Some(arena), source, lookup.file(), lookup);
@@ -552,9 +564,9 @@ fn bind_class_defaults<'ar, 'a>(
     state: &mut EvalState<'ar, 'a>,
 ) -> Option<Rc<EnvFrame<'a>>> {
     let class = class?;
-    let file = base_ctx.file?;
-    let (decl_file, params, decl_source) = arena
-        .class_type_scope(file, class)
+    let (decl_file, params, decl_source) = base_ctx
+        .file
+        .and_then(|file| arena.class_type_scope(file, class))
         .or_else(|| {
             base_ctx
                 .declaration_file
@@ -562,9 +574,7 @@ fn bind_class_defaults<'ar, 'a>(
                 .and_then(|f| arena.class_type_scope(f, class))
         })
         .or_else(|| {
-            arena
-                .declarations()
-                .package_entry()
+            package_fallback(base_ctx)
                 .and_then(|entry| arena.path_key(entry))
                 .and_then(|entry| arena.class_type_scope(entry, class))
         })?;
@@ -786,21 +796,21 @@ fn instance_name(name: &str, arguments: &[String]) -> String {
     std::iter::once(name.to_owned()).chain(capitalised.flatten()).collect()
 }
 
-fn chain_depth(chain: Option<&EvalChain<'_, '_>>) -> usize {
-    core::iter::successors(chain, |node| node.parent).take(MAX_EVAL_DEPTH).count()
+fn chain_depth(chain: Option<&Rc<EvalChain<'_>>>) -> usize {
+    core::iter::successors(chain, |node| node.parent.as_ref()).take(MAX_EVAL_DEPTH).count()
 }
 
 fn chain_hits_cycle(
-    chain: Option<&EvalChain<'_, '_>>,
+    chain: Option<&Rc<EvalChain<'_>>>,
     file: Option<&Path>,
     name: &str,
     arg_keys: &[String],
 ) -> bool {
-    let same = |node: &&EvalChain<'_, '_>| node.file == file && node.name == name;
-    let exact = core::iter::successors(chain, |node| node.parent)
+    let same = |node: &&Rc<EvalChain<'_>>| node.file == file && node.name == name;
+    let exact = core::iter::successors(chain, |node| node.parent.as_ref())
         .filter(same)
         .any(|node| node.arg_keys == arg_keys);
-    let capped = core::iter::successors(chain, |node| node.parent)
+    let capped = core::iter::successors(chain, |node| node.parent.as_ref())
         .filter(same)
         .nth(MAX_SELF_RECURSION)
         .is_some();
@@ -1126,6 +1136,7 @@ fn eval_members<'ar, 'a>(
         members.iter().filter_map(|m| ast_field_from_member(m, scope.ctx.source)).collect();
     let index = fields.iter().enumerate().map(|(i, f)| (f.key.name.clone(), i)).collect();
     let layer = ObjectLayer::Literal {
+        chain: scope.chain.cloned(),
         fields,
         index,
         span_id,
@@ -1144,6 +1155,7 @@ fn eval_index_sig_object<'ar, 'a>(
 ) -> EvalObject<'a> {
     let key = eval_ts_type(scope, &index.parameter.type_annotation.type_annotation, state);
     let value = LazyValue::Ast {
+        chain: scope.chain.cloned(),
         body: &index.type_annotation.type_annotation,
         file: scope.ctx.file,
         source: scope.ctx.source,
@@ -1185,6 +1197,7 @@ fn literal_layer<'a>(
     }
     let index = fields.iter().enumerate().map(|(i, f)| (f.key.name.clone(), i)).collect();
     Some(ObjectLayer::Literal {
+        chain: scope.chain.cloned(),
         fields,
         index,
         span_id,
@@ -1305,21 +1318,19 @@ fn eval_host_array_elem<'ar, 'a>(
         .then(|| EvalType::Host(HostKind::Opaque, format_ts_type(full_ty, scope.ctx.source, scope)))
 }
 
+fn package_fallback<'a>(ctx: &EvalCtx<'_, 'a>) -> Option<&'a Path> {
+    let decls = ctx.declarations?;
+    let entry = decls.package_entry()?;
+    ctx.file.is_none_or(|file| file != entry && decls.is_package_own(file)).then_some(entry)
+}
+
 fn is_declared_in_ctx(ctx: &EvalCtx<'_, '_>, name: &str) -> bool {
     let Some(decls) = ctx.declarations else {
         return false;
     };
-    let Some(file) = ctx.file else {
-        return false;
-    };
-    decls.declares(file, name, None)
+    ctx.file.is_some_and(|file| decls.declares(file, name, None))
         || ctx.declaration_file.is_some_and(|df| decls.declares(df, name, None))
-        || decls
-            .is_package_own(file)
-            .then(|| decls.package_entry())
-            .flatten()
-            .filter(|entry| *entry != file)
-            .is_some_and(|entry| decls.declares_exported(entry, name, None))
+        || package_fallback(ctx).is_some_and(|entry| decls.declares_exported(entry, name, None))
 }
 
 fn resolve_target_in_ctx<'ar, 'a>(
@@ -1336,19 +1347,15 @@ fn resolve_target_in_ctx<'ar, 'a>(
     if let Some(ref_file) = referenced_file(ctx, name) {
         return resolve_in_file(arena, ref_file, (name, exp), &ctx.packages);
     }
-    let file = ctx.file?;
-    let local = resolve_in_file(arena, file, (name, lex), &ctx.packages)
+    let local = ctx
+        .file
+        .and_then(|file| resolve_in_file(arena, file, (name, lex), &ctx.packages))
         .or_else(|| {
             ctx.declaration_file
                 .and_then(|df| resolve_in_file(arena, df, (name, lex), &ctx.packages))
         })
         .or_else(|| {
-            arena
-                .declarations()
-                .is_package_own(file)
-                .then(|| arena.declarations().package_entry())
-                .flatten()
-                .filter(|entry| *entry != file)
+            package_fallback(ctx)
                 .and_then(|entry| resolve_in_file(arena, entry, (name, exp), &ctx.packages))
         });
     local.or_else(|| {
@@ -1530,12 +1537,12 @@ fn eval_uncached_alias<'ar, 'a>(
         package_range: false,
         packages: def.packages,
     };
-    let next_chain = EvalChain {
+    let next_chain = Rc::new(EvalChain {
         file: Some(def.file),
         name: def.name,
         arg_keys: call.arg_keys,
-        parent: scope.chain,
-    };
+        parent: scope.chain.cloned(),
+    });
     let empty_env = None;
     let base_scope = EvalScope { ctx: &next_ctx, env: &empty_env, chain: Some(&next_chain) };
     let BoundEnv::Ok(bound_env) = bind_alias_params(base_scope, def.params, call.args, state)
@@ -1594,8 +1601,12 @@ fn eval_interface_call<'ar, 'a>(
         package_range: false,
         packages: next_packages,
     };
-    let next_chain =
-        EvalChain { file: Some(def.file), name: def.name, arg_keys, parent: scope.chain };
+    let next_chain = Rc::new(EvalChain {
+        file: Some(def.file),
+        name: def.name,
+        arg_keys,
+        parent: scope.chain.cloned(),
+    });
     let empty_env = None;
     let base_scope = EvalScope { ctx: &next_ctx, env: &empty_env, chain: Some(&next_chain) };
     let BoundEnv::Ok(bound_env) = bind_alias_params(base_scope, def.params, args, state) else {
@@ -1908,6 +1919,7 @@ fn eval_record<'ar, 'a>(
     };
     let key_ty = eval_ts_type(scope, a, state);
     let val = LazyValue::Ast {
+        chain: scope.chain.cloned(),
         body: b,
         file: scope.ctx.file,
         source: scope.ctx.source,
@@ -2655,6 +2667,7 @@ fn eval_open_mapped<'a>(
     EvalType::Object(object_with_index_sig(
         key,
         LazyValue::Ast {
+            chain: scope.chain.cloned(),
             body,
             file: scope.ctx.file,
             source: scope.ctx.source,
@@ -2696,6 +2709,7 @@ fn build_mapped_object<'ar, 'a>(
     let groups = group_mapped_entries(entries);
     let index = groups.iter().enumerate().map(|(i, g)| (g.key.name.clone(), i)).collect();
     let layer = ObjectLayer::Mapped {
+        chain: scope.chain.cloned(),
         groups,
         index,
         param: param_name,
@@ -3188,6 +3202,10 @@ fn capture_infer_hole<'a>(
     true
 }
 
+fn finite_number(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 fn coerce_inferred_str<'a>(
     m: &mut InferMatch<'_, '_, 'a>,
     sub: &str,
@@ -3198,7 +3216,7 @@ fn coerce_inferred_str<'a>(
     };
     let c_ty = eval_ts_type(m.scope, c_ast, m.state);
     let candidate = if matches!(c_ty, EvalType::Number) {
-        sub.parse::<f64>().ok().map(|n| EvalType::NumberLit {
+        finite_number(sub).map(|n| EvalType::NumberLit {
             text: sub.to_owned(),
             key: num_key_from_f64(n),
             label: None,
@@ -3682,7 +3700,7 @@ fn find_sep_end(rest: &str, sep: &str) -> Option<usize> {
 fn hole_matches_str(hole: &HoleKind, chunk: &str) -> bool {
     match hole {
         HoleKind::String | HoleKind::Unknown => true,
-        HoleKind::Number => chunk.parse::<f64>().is_ok(),
+        HoleKind::Number => finite_number(chunk).is_some(),
         HoleKind::Boolean => matches!(chunk, "true" | "false"),
     }
 }
@@ -3819,7 +3837,7 @@ fn obj_props<'a>(
 }
 
 fn object_key_optional(obj: &EvalObject<'_>, key: &str) -> bool {
-    obj.layers.iter().find_map(|layer| layer_key_optional(layer, key)).unwrap_or(false)
+    obj.layers.iter().rev().find_map(|layer| layer_key_optional(layer, key)).unwrap_or(false)
 }
 
 fn layer_key_optional(layer: &ObjectLayer<'_>, key: &str) -> Option<bool> {
@@ -3854,7 +3872,13 @@ fn lookup_object_prop<'a>(
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<(EvalType<'a>, bool)> {
-    obj.layers.iter().find_map(|layer| lookup_layer_prop(layer, key, state))
+    // Derived fields follow their bases. Explicit fields outrank index signatures.
+    let layers = obj.layers.iter().rev();
+    layers
+        .clone()
+        .filter(|layer| !matches!(layer, ObjectLayer::IndexSig { .. }))
+        .chain(layers.filter(|layer| matches!(layer, ObjectLayer::IndexSig { .. })))
+        .find_map(|layer| lookup_layer_prop(layer, key, state))
 }
 
 fn lookup_layer_prop<'a>(
@@ -3863,9 +3887,15 @@ fn lookup_layer_prop<'a>(
     state: &mut EvalState<'_, 'a>,
 ) -> Option<(EvalType<'a>, bool)> {
     match layer {
-        ObjectLayer::Literal { fields, index, file, source, env, packages, .. } => {
+        ObjectLayer::Literal { fields, index, file, source, env, packages, chain, .. } => {
             let field = fields.get(*index.get(&key.name)?)?;
-            let ctx = LayerCtx { file: *file, source, env: env.as_ref(), packages };
+            let ctx = LayerCtx {
+                file: *file,
+                source,
+                env: env.as_ref(),
+                packages,
+                chain: chain.as_ref(),
+            };
             let val = eval_field_body(&field.body, ctx, state);
             Some((val, field.optional))
         }
@@ -3873,9 +3903,26 @@ fn lookup_layer_prop<'a>(
             let field = fields.get(*index.get(&key.name)?)?;
             Some((field.value.clone(), field.optional))
         }
-        ObjectLayer::Mapped { groups, index, param, body, file, source, env, packages, .. } => {
+        ObjectLayer::Mapped {
+            groups,
+            index,
+            param,
+            body,
+            file,
+            source,
+            env,
+            packages,
+            chain,
+            ..
+        } => {
             let group = groups.get(*index.get(&key.name)?)?;
-            let ctx = LayerCtx { file: *file, source, env: env.as_ref(), packages };
+            let ctx = LayerCtx {
+                file: *file,
+                source,
+                env: env.as_ref(),
+                packages,
+                chain: chain.as_ref(),
+            };
             let val =
                 eval_mapped_group(ctx, MappedEval { param, body: (*body)? }, &group.inputs, state);
             Some((val, group.optional))
@@ -3922,6 +3969,7 @@ fn eval_field_body<'a>(
 
 #[derive(Clone, Copy)]
 struct LayerCtx<'l, 'a> {
+    chain: Option<&'l Rc<EvalChain<'a>>>,
     file: Option<&'a Path>,
     source: &'a str,
     env: Option<&'l Rc<EnvFrame<'a>>>,
@@ -3944,14 +3992,18 @@ fn eval_in_layer<'a>(
         packages: layer.packages.to_vec(),
     };
     let env_opt = layer.env.cloned();
-    let scope = EvalScope { ctx: &ctx, env: &env_opt, chain: None };
+    let scope = EvalScope { ctx: &ctx, env: &env_opt, chain: layer.chain };
     eval_ts_type(scope, body, state)
 }
 
 impl<'a> LazyValue<'a> {
     fn eval(&self, state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
-        let Self::Ast { body, file, source, env, packages } = self;
-        eval_in_layer(LayerCtx { file: *file, source, env: env.as_ref(), packages }, body, state)
+        let Self::Ast { body, file, source, env, packages, chain } = self;
+        eval_in_layer(
+            LayerCtx { file: *file, source, env: env.as_ref(), packages, chain: chain.as_ref() },
+            body,
+            state,
+        )
     }
 }
 
@@ -4236,7 +4288,7 @@ fn single_concrete_kind<'a>(
     match single {
         EvalType::String | EvalType::TemplatePattern(_) => Some((ValueKind::String, false)),
         EvalType::Number => Some((ValueKind::Number, false)),
-        EvalType::Boolean => Some((ValueKind::Boolean, false)),
+        EvalType::Boolean | EvalType::BooleanLit(_) => Some((ValueKind::Boolean, false)),
         EvalType::StringLit { value, label } => {
             let members =
                 vec![UnionMember::StringLiteral { value: value.clone(), label: label.clone() }];
@@ -4312,12 +4364,22 @@ fn union_member_of(item: &EvalType<'_>) -> Option<UnionMember> {
         }
         EvalType::String | EvalType::TemplatePattern(_) => Some(UnionMember::String),
         EvalType::Number => Some(UnionMember::Number),
-        EvalType::Boolean => Some(UnionMember::Boolean),
+        EvalType::Boolean | EvalType::BooleanLit(_) => Some(UnionMember::Boolean),
         _ => None,
     }
 }
 
 fn eval_to_shape<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Option<JsonShape> {
+    if state.shape_depth >= MAX_EVAL_DEPTH {
+        return None;
+    }
+    state.shape_depth += 1;
+    let result = shape_at_depth(ty, state);
+    state.shape_depth -= 1;
+    result
+}
+
+fn shape_at_depth<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Option<JsonShape> {
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "non-literal enum member values cannot be statically evaluated"
@@ -4325,7 +4387,7 @@ fn eval_to_shape<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Option
     match ty {
         EvalType::String | EvalType::TemplatePattern(_) => Some(JsonShape::String),
         EvalType::Number => Some(JsonShape::Number),
-        EvalType::Boolean => Some(JsonShape::Boolean),
+        EvalType::Boolean | EvalType::BooleanLit(_) => Some(JsonShape::Boolean),
         EvalType::StringLit { value, label } => Some(JsonShape::Union {
             name: None,
             members: vec![UnionMember::StringLiteral {
@@ -4368,6 +4430,7 @@ fn is_json_map_key(key: &EvalType<'_>) -> bool {
     )]
     match key {
         EvalType::String
+        | EvalType::TemplatePattern(_)
         | EvalType::Number
         | EvalType::StringLit { .. }
         | EvalType::NumberLit { .. } => true,
