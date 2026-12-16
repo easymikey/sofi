@@ -24,6 +24,7 @@ use crate::{
 pub enum Error {
     /// The text is not the JSON of a packument.
     #[error("the answer of {} about {name} is not a packument", registry.as_str())]
+    #[diagnostic(code(SOFI0316), help("{}", crate::diagnostics::registry::PACKUMENT))]
     Packument {
         /// The package asked for.
         name: PackageName,
@@ -91,9 +92,7 @@ impl Packument {
 /// A release is published, but has no supported digest for its pin.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 #[error("{0} is published with only a legacy shasum")]
-#[diagnostic(help(
-    "use a version or registry that provides SHA-256, SHA-384 or SHA-512 in dist.integrity"
-))]
+#[diagnostic(code(SOFI0318), help("{}", crate::diagnostics::registry::SHASUM))]
 pub struct LegacyShasum(pub PackageId);
 
 /// One version of a package.

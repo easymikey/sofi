@@ -80,6 +80,26 @@ pub enum GlobProblem {
     UpperCase(String),
 }
 
+impl GlobProblem {
+    /// Returns the stable code accepted by `sofi explain`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::codegen::GlobProblem;
+    /// let issue = GlobProblem::Empty;
+    /// assert_eq!(issue.diagnostic_code(), "SOFI0615");
+    /// ```
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::Empty => "SOFI0615",
+            Self::Character(_) => "SOFI0616",
+            Self::UpperCase(_) => "SOFI0617",
+        }
+    }
+}
+
 /// What is wrong with the patterns of a rename rule.
 ///
 /// # Examples
@@ -107,6 +127,26 @@ pub enum RenameProblem {
     /// A pattern has a `?`, which has no counterpart in the new tag.
     #[error("a pattern has a `?`")]
     QuestionMark,
+}
+
+impl RenameProblem {
+    /// Returns the stable code accepted by `sofi explain`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::codegen::RenameProblem;
+    /// let issue = RenameProblem::MoreThanOneStar;
+    /// assert_eq!(issue.diagnostic_code(), "SOFI0619");
+    /// ```
+    #[must_use]
+    pub const fn diagnostic_code(self) -> &'static str {
+        match self {
+            Self::MoreThanOneStar => "SOFI0619",
+            Self::UnequalStars => "SOFI0620",
+            Self::QuestionMark => "SOFI0621",
+        }
+    }
 }
 
 /// A rename rule written `FROM=TO`, as a command line or config value: both
@@ -237,6 +277,26 @@ pub enum RuleError {
     /// The patterns cannot rename tags together.
     #[error(transparent)]
     Pair(#[from] RenameProblem),
+}
+
+impl RuleError {
+    /// Returns the stable code accepted by `sofi explain`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::codegen::RuleError;
+    /// let issue = RuleError::NotARule("sl-button".into());
+    /// assert_eq!(issue.diagnostic_code(), "SOFI0618");
+    /// ```
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::NotARule(_) => "SOFI0618",
+            Self::FromGlob(problem) | Self::ToGlob(problem) => problem.diagnostic_code(),
+            Self::Pair(problem) => problem.diagnostic_code(),
+        }
+    }
 }
 
 impl core::str::FromStr for RenameRule {
@@ -541,6 +601,38 @@ pub enum Diagnostic {
     },
 }
 
+impl Diagnostic {
+    /// Returns the stable code accepted by `sofi explain`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::codegen::Diagnostic;
+    /// let issue = Diagnostic::InvalidPackageJson {
+    ///     path: "package.json".into(), problem: "expected value".into(),
+    /// };
+    /// assert_eq!(issue.diagnostic_code(), "SOFI0601");
+    /// ```
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::InvalidPackageJson { .. } => "SOFI0601",
+            Self::DuplicateTag { .. } => "SOFI0602",
+            Self::InvalidTag { .. } => "SOFI0603",
+            Self::InvalidName { .. } => "SOFI0604",
+            Self::Unsupported { what: Unsupported::Tag, .. } => "SOFI0605",
+            Self::Unsupported { what: Unsupported::Name(_), .. } => "SOFI0606",
+            Self::InvalidDependency { .. } => "SOFI0607",
+            Self::UnknownDependency { .. } => "SOFI0608",
+            Self::Unresolved { .. } => "SOFI0609",
+            Self::MissingDependency { .. } => "SOFI0610",
+            Self::UnusedRename { .. } => "SOFI0611",
+            Self::PrefixConflict { .. } => "SOFI0612",
+            Self::UnusedGlob { .. } => "SOFI0613",
+        }
+    }
+}
+
 /// What kind of member of an element a [`Diagnostic::Unresolved`] is about.
 ///
 /// # Examples
@@ -728,35 +820,43 @@ mod tests {
             path: PathBuf::from("a/package.json"),
             problem: "expected value at line 1".to_owned(),
         },
-        "a/package.json: expected value at line 1"
+        "a/package.json: expected value at line 1",
+        "SOFI0601"
     )]
     #[case::missing_dependency(
         |_| Diagnostic::MissingDependency { name: "@acme/ui".to_owned(), version: "1.2.3".to_owned() },
-        "dependency @acme/ui@1.2.3 is not in the cache; run sofi fetch"
+        "dependency @acme/ui@1.2.3 is not in the cache; run sofi fetch",
+        "SOFI0610"
     )]
     #[case::unused_rename(
         |_| Diagnostic::UnusedRename { from: "sl-*".to_owned() },
-        "rename \"sl-*\" renames no kept tag"
+        "rename \"sl-*\" renames no kept tag",
+        "SOFI0611"
     )]
     #[case::unused_glob(
         |_| Diagnostic::UnusedGlob { glob: "x-b*".to_owned(), closest: None },
-        "tag glob \"x-b*\" matches no tag"
+        "tag glob \"x-b*\" matches no tag",
+        "SOFI0613"
     )]
     #[case::unused_glob_closest(
         |tag| Diagnostic::UnusedGlob { glob: "x-b*".to_owned(), closest: Some(tag) },
-        "tag glob \"x-b*\" matches no tag; did you mean \"x-a\"?"
+        "tag glob \"x-b*\" matches no tag; did you mean \"x-a\"?",
+        "SOFI0613"
     )]
     #[case::duplicate_tag(
         |tag| Diagnostic::DuplicateTag { tag, module: "m.js".to_owned() },
-        "duplicate tag <x-a> in \"m.js\", keeping the first"
+        "duplicate tag <x-a> in \"m.js\", keeping the first",
+        "SOFI0602"
     )]
     #[case::invalid_tag(
         |_| Diagnostic::InvalidTag { tag: "Plain".to_owned(), module: "m.js".to_owned() },
-        "tag \"Plain\" in \"m.js\" is not a custom element name, skipping it"
+        "tag \"Plain\" in \"m.js\" is not a custom element name, skipping it",
+        "SOFI0603"
     )]
     #[case::invalid_name(
         |tag| Diagnostic::InvalidName { tag, name: "a b".to_owned() },
-        "<x-a> name \"a b\" is not a markup name, skipping it"
+        "<x-a> name \"a b\" is not a markup name, skipping it",
+        "SOFI0604"
     )]
     #[case::unsupported_name(
         |tag| Diagnostic::Unsupported {
@@ -764,19 +864,23 @@ mod tests {
             tag,
             what: Unsupported::Name("a b".to_owned()),
         },
-        "<x-a> \"a b\" is not a maud markup name, no prop"
+        "<x-a> \"a b\" is not a maud markup name, no prop",
+        "SOFI0606"
     )]
     #[case::unsupported_tag(
         |tag| Diagnostic::Unsupported { backend: "maud", tag, what: Unsupported::Tag },
-        "<x-a> is not a valid Maud tag, no component markup"
+        "<x-a> is not a valid Maud tag, no component markup",
+        "SOFI0605"
     )]
     #[case::invalid_dependency(
         |tag| Diagnostic::InvalidDependency { tag, dependency: "Plain".to_owned() },
-        "<x-a> depends on \"Plain\", which is not a custom element name"
+        "<x-a> depends on \"Plain\", which is not a custom element name",
+        "SOFI0607"
     )]
     #[case::unknown_dependency(
         |tag: TagName| Diagnostic::UnknownDependency { tag: tag.clone(), dependency: tag },
-        "<x-a> depends on <x-a>, which the manifest does not declare"
+        "<x-a> depends on <x-a>, which the manifest does not declare",
+        "SOFI0608"
     )]
     #[case::unresolved(
         |tag| Diagnostic::Unresolved {
@@ -785,13 +889,17 @@ mod tests {
             name: "a\nb".to_owned(),
             ty: "TemplateResult | undefined".to_owned(),
         },
-        "<x-a> property a\\nb: type \"TemplateResult | undefined\" is not modelled"
+        "<x-a> property a\\nb: type \"TemplateResult | undefined\" is not modelled",
+        "SOFI0609"
     )]
     fn diagnostics_explain_generation_problems(
         #[case] diagnostic: fn(TagName) -> Diagnostic,
         #[case] text: &str,
+        #[case] code: &str,
     ) {
-        assert_eq!(diagnostic("x-a".parse().unwrap()).to_string(), text);
+        let issue = diagnostic("x-a".parse().unwrap());
+        assert_eq!(issue.to_string(), text);
+        assert_eq!(issue.diagnostic_code(), code);
     }
 
     #[test]

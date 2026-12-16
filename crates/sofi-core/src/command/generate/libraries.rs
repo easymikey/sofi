@@ -55,7 +55,7 @@ pub enum Problem {
     /// A registry dependency, or a dependency of a path library, has no entry
     /// in `[pins]`.
     #[error("{name} has no pin in {}", Section::Pins.in_file(config))]
-    #[diagnostic(help("run sofi update"))]
+    #[diagnostic(code(SOFI0522), help("{}", crate::diagnostics::native_help(self)))]
     NotPinned {
         /// The package.
         name: String,
@@ -64,7 +64,7 @@ pub enum Problem {
     },
     /// The pinned version is not in the dependency's range.
     #[error("the pin {version} does not satisfy {range}")]
-    #[diagnostic(help("run sofi update"))]
+    #[diagnostic(code(SOFI0523), help("{}", crate::diagnostics::native_help(self)))]
     PinOutsideRange {
         /// The pinned version.
         version: Version,
@@ -73,11 +73,11 @@ pub enum Problem {
     },
     /// A registry dependency needs the cache, which has no place to be.
     #[error("there is no cache directory")]
-    #[diagnostic(help("set XDG_CACHE_HOME or HOME"))]
+    #[diagnostic(code(SOFI0524), help("{}", crate::diagnostics::native_help(self)))]
     NoCache,
     /// The pinned package is not in the cache.
     #[error("{0} is not in the cache")]
-    #[diagnostic(help("run sofi fetch"))]
+    #[diagnostic(code(SOFI0525), help("{}", crate::diagnostics::native_help(self)))]
     NotCached(PackageId),
     /// The library's package.json cannot be read.
     #[error(transparent)]
@@ -85,6 +85,7 @@ pub enum Problem {
     File(#[from] file::Error),
     /// The package.json is malformed.
     #[error("{} is not JSON at line {line} column {column}", path.display())]
+    #[diagnostic(code(SOFI0526))]
     NotJson {
         /// The package.json.
         path: PathBuf,
@@ -95,6 +96,7 @@ pub enum Problem {
     },
     /// The dependency key is not the package.json `name`.
     #[error("{} names {found}, not {name}", path.display())]
+    #[diagnostic(code(SOFI0527))]
     NameMismatch {
         /// The dependency key.
         name: String,
@@ -105,18 +107,21 @@ pub enum Problem {
     },
     /// The package.json has no `customElements` field.
     #[error("{} has no customElements field inside the package", path.display())]
+    #[diagnostic(code(SOFI0528))]
     NoCustomElements {
         /// The package.json.
         path: PathBuf,
     },
     /// Printing the features table needs the `features` layout.
     #[error("print-features needs the features layout, not {layout}")]
+    #[diagnostic(code(SOFI0529))]
     PrintFeatures {
         /// The layout.
         layout: &'static str,
     },
     /// A module layout needs a directory, not a `.rs` file.
     #[error("the layout {layout} writes a directory, not the file {}", output.display())]
+    #[diagnostic(code(SOFI0530))]
     LayoutForFile {
         /// The layout.
         layout: &'static str,
@@ -125,6 +130,7 @@ pub enum Problem {
     },
     /// The output has no last component to name the module directory.
     #[error("{} has no directory name", output.display())]
+    #[diagnostic(code(SOFI0531))]
     NoDirName {
         /// The output.
         output: PathBuf,
@@ -151,6 +157,7 @@ pub struct Entry {
 pub enum Error {
     /// The config file cannot be read as one.
     #[error("cannot use the config file")]
+    #[diagnostic(code(SOFI0532))]
     Config {
         /// Everything wrong with the text.
         #[related]
@@ -158,6 +165,7 @@ pub enum Error {
     },
     /// Every entry that cannot be used.
     #[error("some entries of the config file cannot be used")]
+    #[diagnostic(code(SOFI0533))]
     Entries {
         /// One per problem.
         #[related]
@@ -931,6 +939,37 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bGl0AAAAAAAAAAAAAAAAAAAAAAAAAA
         (lines.collect(), help.map(str::to_owned))
     }
 
+    fn cause_code(diagnostic: &dyn miette::Diagnostic) -> String {
+        diagnostic.diagnostic_source().unwrap().code().unwrap().to_string()
+    }
+
+    #[test]
+    fn related_entries_keep_their_own_codes_when_reported_separately() {
+        use miette::Diagnostic as _;
+        let entry = |name: &str, problem| Entry {
+            path: "sofi.toml".into(),
+            name: name.to_owned(),
+            problem,
+        };
+        let error = Error::Entries {
+            problems: vec![
+                entry("ui", Problem::NoCache),
+                entry(
+                    "kit",
+                    Problem::NameMismatch {
+                        name: "kit".to_owned(),
+                        found: "ui".to_owned(),
+                        path: "kit/package.json".into(),
+                    },
+                ),
+            ],
+        };
+        let related = error.related().unwrap().map(cause_code).collect::<Vec<_>>();
+        assert_eq!(related, ["SOFI0524", "SOFI0527"]);
+        let separate = error.separately().into_iter().map(|d| cause_code(&*d)).collect::<Vec<_>>();
+        assert_eq!(separate, related);
+    }
+
     #[test]
     fn a_plan_asks_for_the_config_file_first() {
         let round = run(ListJobs(flags(false)), &Responses::default(), Verbosity::Normal);
@@ -1212,7 +1251,12 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             [Path::new("app/out/a.rs")]
         );
         assert_eq!(report.effects.removed_paths().collect::<Vec<_>>(), [Path::new("app/out/b.rs")]);
-        assert_eq!(report.stderr, ["  ⚠ app/out/k.rs is not generated by sofi so it is kept"]);
+        assert_eq!(
+            report.stderr,
+            [
+                "  ⚠ app/out/k.rs is not generated by sofi so it is kept  Keep handwritten files outside the generated module directory. (sofi explain SOFI0614)"
+            ]
+        );
         assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }
@@ -1237,7 +1281,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
     #[case::clean(
         Generate { check: true, ..flags(false) },
         a_warning(),
-        &["  ⚠ in app/a/cem.json, app/a/package.json: bad"],
+        &["  ⚠ in app/a/cem.json, app/a/package.json: bad  Fix the reported package.json and rerun generation. (sofi explain SOFI0601)"],
         ExitStatus::Success
     )]
     #[case::json(
@@ -1249,13 +1293,13 @@ b = { path = "b", output = "b", layout = "modules" }"#;
     #[case::json_warning(
         Generate { check: true, format: Format::Json, ..flags(false) },
         a_warning(),
-        &[r#"{"kind":"warn","manifest":"app/a/cem.json","diagnostic":{"kind":"invalid_package_json","path":"app/a/package.json","problem":"bad"}}"#],
+        &[r#"{"kind":"warn","manifest":"app/a/cem.json","diagnostic":{"kind":"invalid_package_json","path":"app/a/package.json","problem":"bad"},"code":"SOFI0601","help":"Fix the reported package.json and rerun generation."}"#],
         ExitStatus::Success
     )]
     #[case::json_keep(
         Generate { format: Format::Json, ..flags(false) },
         a_keep(),
-        &[r#"{"kind":"keep","path":"app/out/k.rs"}"#],
+        &[r#"{"kind":"keep","path":"app/out/k.rs","code":"SOFI0614","help":"Keep handwritten files outside the generated module directory."}"#],
         ExitStatus::Success
     )]
     fn check_reports_changes_without_writing_files(

@@ -1,6 +1,10 @@
 //! Stable diagnostic codes and their explanations for the CLI and reference pages.
 
+mod config;
+mod findings;
 mod general;
+mod generation;
+pub(crate) mod registry;
 
 /// Describes one diagnostic without including data from a particular run.
 ///
@@ -44,7 +48,9 @@ pub struct Entry {
 /// assert!(codes.is_sorted());
 /// ```
 pub fn entries() -> impl Iterator<Item = &'static Entry> {
-    [general::ENTRIES].into_iter().flatten()
+    [general::ENTRIES, config::ENTRIES, registry::ENTRIES, generation::ENTRIES, findings::ENTRIES]
+        .into_iter()
+        .flatten()
 }
 
 /// Finds an exact, case-sensitive code or returns `None` for an unknown or retired code.
@@ -59,6 +65,16 @@ pub fn entries() -> impl Iterator<Item = &'static Entry> {
 #[must_use]
 pub fn lookup(code: &str) -> Option<&'static Entry> {
     entries().find(|entry| entry.code == code)
+}
+
+/// Short help for records emitted directly by commands rather than the CLI renderer.
+pub(crate) fn help(code: &str) -> &'static str {
+    lookup(code).map(|entry| entry.help).unwrap_or_default()
+}
+
+/// Keep native miette help available to callers outside the CLI renderer.
+pub(crate) fn native_help(error: &dyn miette::Diagnostic) -> &'static str {
+    error.code().map(|code| help(&code.to_string())).unwrap_or_default()
 }
 
 #[cfg(test)]

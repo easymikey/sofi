@@ -164,13 +164,15 @@ impl<E: Into<error::Error>> From<E> for Stop {
 }
 
 /// Why a search that a command survives found nothing.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum ResolutionFailure {
     /// The search itself failed.
     #[error(transparent)]
+    #[diagnostic(transparent)]
     Search(#[from] resolve::Error),
     /// A registry did not hand a packument over.
     #[error(transparent)]
+    #[diagnostic(transparent)]
     Registry(#[from] RegistryError),
 }
 

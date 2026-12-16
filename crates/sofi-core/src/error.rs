@@ -44,6 +44,7 @@ pub enum Error {
     ),
     /// The config file, every problem of it.
     #[error("cannot use the config file")]
+    #[diagnostic(code(SOFI0221))]
     Config {
         /// Everything wrong with the text.
         #[related]

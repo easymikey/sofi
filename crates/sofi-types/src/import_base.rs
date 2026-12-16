@@ -35,19 +35,24 @@ pub struct ImportBase(String);
 /// assert_eq!("".parse::<ImportBase>(), Err(ImportBaseProblem::Empty));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "cli", derive(miette::Diagnostic))]
 #[non_exhaustive]
 pub enum ImportBaseProblem {
     /// The base is empty.
     #[error("the import base is empty")]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0240)))]
     Empty,
     /// The base is neither a path from the root nor an absolute http(s) URL.
-    #[error("{0:?} is neither a path from the root (/vendor) nor an absolute http(s) URL")]
+    #[error("{:?} is neither a path from the root (/vendor) nor an absolute http(s) URL", crate::range::diagnostic_value(.0))]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0241)))]
     Neither(String),
     /// The base is the root itself, so a package would sit beside the pages.
     #[error("the import base is the root itself, give a directory such as /vendor")]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0242)))]
     Root,
     /// The base has a character that cannot be in the prefix of a URL.
     #[error("the import base has {0:?}, which a URL prefix cannot have")]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0243)))]
     Character(char),
 }
 

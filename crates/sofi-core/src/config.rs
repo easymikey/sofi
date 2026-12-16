@@ -181,11 +181,22 @@ pub struct LibraryGeneration {
     pub settings: CodegenSettings,
 }
 
+// Even a name or scope can contain a misplaced registry URL. Keep the
+// original fields for callers while omitting credentials from the display.
+fn displayed_value(text: &str) -> alloc::borrow::Cow<'_, str> {
+    if text.contains(":/") || text.starts_with("//") {
+        crate::registry_url::RedactedUrl::from(text).to_string().into()
+    } else {
+        text.into()
+    }
+}
+
 /// Something wrong with the text of the config file.
 #[derive(Debug, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The config file is not TOML, or not the TOML of a config file.
     #[error("cannot read {}", path.display())]
+    #[diagnostic(code(SOFI0200))]
     Toml {
         /// The config file.
         path: PathBuf,
@@ -195,6 +206,7 @@ pub enum Error {
     },
     /// The config file is not TOML that can be edited.
     #[error("cannot edit {}", path.display())]
+    #[diagnostic(code(SOFI0201))]
     TomlEdit {
         /// The config file.
         path: PathBuf,
@@ -204,17 +216,18 @@ pub enum Error {
     },
     /// The config file has no `[dependencies]` table.
     #[error("{} has no {} table", path.display(), Section::Dependencies.in_file(path))]
-    #[diagnostic(help("run sofi add <package> to add a library"))]
+    #[diagnostic(code(SOFI0202), help("{}", crate::diagnostics::native_help(self)))]
     NoDependencies {
         /// The config file.
         path: PathBuf,
     },
     /// The `version` of a registry dependency is not an npm range.
     #[error(transparent)]
+    #[diagnostic(transparent)]
     Range(#[from] ParseError),
     /// A table without `output` has a key that only means something with one.
     #[error("{key} has no meaning without output")]
-    #[diagnostic(help("set output to generate code, or drop {key}"))]
+    #[diagnostic(code(SOFI0203), help("set output to generate code, or drop {key}"))]
     KeyWithoutOutput {
         /// The key.
         key: &'static str,
@@ -223,74 +236,84 @@ pub enum Error {
     #[error(
         "bundle requires loader = \"bundle\" and assets may only list its companion .min.js.map file"
     )]
+    #[diagnostic(code(SOFI0204))]
     BundleSettings,
     /// The explicitly selected file is not a minified JavaScript bundle.
-    #[error("bundle {} must name a .min.js file", path.display())]
+    #[error("bundle {} must name a .min.js file", displayed_value(&path.display().to_string()))]
+    #[diagnostic(code(SOFI0205))]
     BundleFile {
         /// The selected file.
         path: PathBuf,
     },
     /// The `output` of an entry to write is not UTF-8, so TOML cannot hold it.
     #[error("the output {} is not UTF-8", path.display())]
+    #[diagnostic(code(SOFI0206))]
     OutputNotUtf8 {
         /// The output.
         path: PathBuf,
     },
     /// The `[vendor]` directory is empty.
     #[error("[vendor] dir is empty")]
-    #[diagnostic(help("set dir to a directory such as \"public/vendor\""))]
+    #[diagnostic(code(SOFI0207), help("{}", crate::diagnostics::native_help(self)))]
     EmptyVendorDir,
     /// The `[vendor]` directory to write is not UTF-8, so TOML cannot hold it.
     #[error("the vendor directory {} is not UTF-8", path.display())]
+    #[diagnostic(code(SOFI0208))]
     VendorDirNotUtf8 {
         /// The directory.
         path: PathBuf,
     },
     /// `[vendor]` is a value, so keys cannot be written into it.
     #[error("[vendor] of {} is not a table", path.display())]
+    #[diagnostic(code(SOFI0209))]
     VendorNotATable {
         /// The config file.
         path: PathBuf,
     },
     /// A `[vendor]` `scan` pattern is empty or absolute.
-    #[error("[vendor] scan entry {pattern:?} must be a non-empty relative path or glob")]
+    #[error("[vendor] scan entry {:?} must be a non-empty relative path or glob", displayed_value(.pattern))]
+    #[diagnostic(code(SOFI0210))]
     InvalidVendorScan {
         /// The invalid pattern.
         pattern: String,
     },
     /// An `import-base` or `[vendor] url-prefix` is invalid.
     #[error(transparent)]
+    #[diagnostic(transparent)]
     ImportBase(#[from] ImportBaseProblem),
     /// A dependency has neither `path` nor `version`.
     #[error("it has neither path nor version")]
-    #[diagnostic(help("set path to a library folder or version to an npm range"))]
+    #[diagnostic(code(SOFI0211), help("{}", crate::diagnostics::native_help(self)))]
     NoSource,
     /// The `path` or `version` of a dependency is not a string.
     #[error("{key} is not a string")]
+    #[diagnostic(code(SOFI0212))]
     NotAString {
         /// The key.
         key: &'static str,
     },
     /// A dependency has both `path` and `version`.
     #[error("it has both path and version")]
-    #[diagnostic(help("keep path for a library folder or version for an npm package"))]
+    #[diagnostic(code(SOFI0213), help("{}", crate::diagnostics::native_help(self)))]
     TwoSources,
     /// Only scoped npm dependencies may set a registry.
     #[error("registry requires a scoped npm package and a version")]
+    #[diagnostic(code(SOFI0214))]
     RegistryWithoutScope,
     /// A registry address is not a valid npm registry URL.
     #[error("registry is not an npm registry URL")]
+    #[diagnostic(transparent)]
     RegistryUrl(#[source] ParseError),
     /// Two declarations route one scope to different registries.
     #[error("conflicting registry URLs for {scope}")]
-    #[diagnostic(help("use one registry URL for all packages in {scope}"))]
+    #[diagnostic(code(SOFI0215), help("use one registry URL for all packages in {scope}"))]
     RegistryConflict {
         /// The npm scope.
         scope: String,
     },
     /// A named registry refers to a value that is not an npm scope.
-    #[error("registry {name} has an invalid npm scope {scope:?}")]
-    #[diagnostic(help("use scopes like @acme, without a package name"))]
+    #[error("registry {} has an invalid npm scope {:?}", displayed_value(.name), displayed_value(.scope))]
+    #[diagnostic(code(SOFI0216), help("{}", crate::diagnostics::native_help(self)))]
     RegistryScope {
         /// The registry name in the config.
         name: String,
@@ -299,11 +322,11 @@ pub enum Error {
     },
     /// An argument to the scope setter is not a package scope.
     #[error("invalid npm scope")]
-    #[diagnostic(help("use a scope like @acme, without a package name"))]
+    #[diagnostic(code(SOFI0217), help("{}", crate::diagnostics::native_help(self)))]
     InvalidPackageScope,
     /// Two named declarations disagree about TLS at the same endpoint.
-    #[error("registry {name} has conflicting strict-ssl settings for {}", url.as_str())]
-    #[diagnostic(help("use one strict-ssl setting for each registry URL"))]
+    #[error("registry {} has conflicting strict-ssl settings for {}", displayed_value(.name), url.as_str())]
+    #[diagnostic(code(SOFI0218), help("{}", crate::diagnostics::native_help(self)))]
     RegistryTlsConflict {
         /// The registry name in the config.
         name: String,
@@ -312,12 +335,14 @@ pub enum Error {
     },
     /// `[dependencies]` is a value, so no entry can be written into it.
     #[error("{} of {} is not a table", Section::Dependencies.in_file(path), path.display())]
+    #[diagnostic(code(SOFI0219))]
     DependenciesNotATable {
         /// The config file.
         path: PathBuf,
     },
     /// A key on the way to `[package.metadata.sofi]` is a value, so the config cannot be written.
     #[error("{key} of {} is not a table", path.display())]
+    #[diagnostic(code(SOFI0220))]
     MetadataNotATable {
         /// The `Cargo.toml`.
         path: PathBuf,
@@ -334,7 +359,7 @@ pub enum Problem {
     #[diagnostic(transparent)]
     File(Error),
     /// Of one dependency or named registry entry.
-    #[error("{}: the entry {name} cannot be used", path.display())]
+    #[error("{}: the entry {} cannot be used", path.display(), displayed_value(.name))]
     Entry {
         /// The config file.
         path: PathBuf,
@@ -705,6 +730,37 @@ mod tests {
     };
 
     type Outcome = Result<(), Box<dyn Error>>;
+
+    #[test]
+    fn invalid_entries_keep_distinct_codes_and_their_context() {
+        use miette::Diagnostic as _;
+        let text = r#"[dependencies]
+ui = { version = "latest", output = "src/ui.rs", import-base = "/" }
+"#;
+        let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
+        let aggregate = crate::error::Error::from(problems);
+        let codes = aggregate
+            .related()
+            .unwrap()
+            .map(|problem| problem.diagnostic_source().unwrap().code().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["SOFI0251", "SOFI0242"]);
+        assert!(
+            aggregate
+                .related()
+                .unwrap()
+                .all(|problem| problem.to_string().contains("the entry ui"))
+        );
+    }
+
+    #[test]
+    fn a_registry_problem_delegates_the_code_without_exposing_credentials() {
+        use miette::Diagnostic as _;
+        let text = "registry = 'https://private-marker@npm.example'";
+        let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
+        assert_eq!(problems[0].code().unwrap().to_string(), "SOFI0259");
+        assert!(!format!("{problems:?}").contains("private-marker"));
+    }
 
     #[rstest]
     #[case::digit("3d-viewer", "_3d_viewer")]

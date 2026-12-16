@@ -45,6 +45,7 @@ sofi-io.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+toml_edit = { workspace = true, features = ["display"] }
 ureq.workspace = true
 
 [dev-dependencies]
@@ -52,7 +53,6 @@ base64.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
 sofi-testkit = { path = "../sofi-testkit" }
-toml_edit = { workspace = true, features = ["display"] }
 
 [lints]
 workspace = true

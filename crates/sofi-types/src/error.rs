@@ -6,9 +6,9 @@ use core::{
     fmt,
     iter::{Chain, Once, once, successors},
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::element::TagName;
+use crate::{element::TagName, reconcile::FeatureConflict};
 
 /// A foreign error kept as the source of an [`Error`] without naming its type.
 pub type Source = Box<dyn CoreError + Send + Sync>;
@@ -150,6 +150,60 @@ pub enum Error {
     },
 }
 
+impl Error {
+    /// Stable diagnostic code of the underlying generation failure.
+    #[must_use]
+    pub fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::Read { .. } => "SOFI0500",
+            Self::Pins { .. } => "SOFI0501",
+            Self::BothConfigs { .. } => "SOFI0502",
+            Self::Write { source, .. } => write_code(source),
+            Self::Symlink { .. } => "SOFI0504",
+            Self::Stdout(_) => "SOFI0505",
+            Self::Json { .. } => "SOFI0506",
+            Self::In { error, .. } => error.diagnostic_code(),
+            Self::OutDir => "SOFI0507",
+            Self::Placement { problem, .. } => problem.diagnostic_code(),
+            Self::RenamedTag { .. } => "SOFI0508",
+            Self::RenameCollision { .. } => "SOFI0509",
+            Self::NoElements { .. } => "SOFI0510",
+            Self::NothingSelected { .. } => "SOFI0511",
+            Self::Internal { .. } => "SOFI0512",
+        }
+    }
+
+    /// Primary path named by this diagnostic, preserving the manifest context.
+    #[must_use]
+    pub fn diagnostic_path(&self) -> Option<&Path> {
+        match self {
+            Self::Read { path, .. }
+            | Self::Pins { path, .. }
+            | Self::Write { path, .. }
+            | Self::Json { path, .. }
+            | Self::Placement { path, .. } => Some(path),
+            Self::BothConfigs { sofi_toml, .. } => Some(sofi_toml),
+            Self::Symlink { link } => Some(link),
+            Self::In { manifest, .. }
+            | Self::NoElements { manifest }
+            | Self::NothingSelected { manifest, .. }
+            | Self::Internal { manifest, .. } => Some(manifest),
+            Self::Stdout(_)
+            | Self::OutDir
+            | Self::RenamedTag { .. }
+            | Self::RenameCollision { .. } => None,
+        }
+    }
+}
+
+// Feature table merges carry the typed conflict through io::Error::other.
+fn write_code(source: &std::io::Error) -> &'static str {
+    match source.get_ref() {
+        Some(error) if error.is::<FeatureConflict>() => FeatureConflict::DIAGNOSTIC_CODE,
+        _ => "SOFI0503",
+    }
+}
+
 /// What is wrong with a path of a plan.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -174,6 +228,21 @@ pub enum PlacementProblem {
     /// sofi did not write it and will not overwrite it.
     #[error("{} exists and was not written by sofi; move it or pick another path", .0.display())]
     NotGenerated(PathBuf),
+}
+
+impl PlacementProblem {
+    /// Stable diagnostic code for this placement failure.
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::Absolute => "SOFI0513",
+            Self::NotUtf8 => "SOFI0514",
+            Self::Parent => "SOFI0515",
+            Self::Empty => "SOFI0516",
+            Self::Overlaps(_) => "SOFI0517",
+            Self::NotGenerated(_) => "SOFI0518",
+        }
+    }
 }
 
 /// One or more [`Error`]s, never none: what a run that can fail in several
@@ -303,10 +372,24 @@ mod tests {
     use serde::de::Error as _;
 
     use super::{Error, Errors, PlacementProblem};
-    use crate::element::TagName;
+    use crate::{element::TagName, reconcile::FeatureConflict};
 
     fn io() -> std::io::Error {
         std::io::Error::other("x")
+    }
+
+    #[test]
+    fn feature_conflict_survives_write_context_without_classifying_by_message() {
+        let conflict = FeatureConflict {
+            feature: "ui-card".to_owned(),
+            existing: Vec::new(),
+            incoming: vec!["ui-icon".to_owned()],
+        };
+        let write = |source| Error::Write { path: "Cargo.toml".into(), source };
+        let ordinary = write(std::io::Error::other(conflict.to_string()));
+        let feature = write(std::io::Error::other(conflict));
+        assert_eq!(ordinary.diagnostic_code(), "SOFI0503");
+        assert_eq!(feature.diagnostic_code(), "SOFI0519");
     }
 
     fn placement(problem: PlacementProblem) -> Error {

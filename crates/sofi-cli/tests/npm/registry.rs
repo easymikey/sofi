@@ -377,7 +377,7 @@ local = {{ path = "local" }}
         assert_eq!(
             stderr(&output),
             format!(
-                "looking up @acme/ui-kit from {url}\n  × cannot ask the registry\n  ╰─▶   × {host} returned HTTP 401 for @acme/ui-kit\n        help: no token was sent; for private packages add //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n\n",
+                "looking up @acme/ui-kit from {url}\n  × cannot ask the registry\n  ╰─▶   × {host} returned HTTP 401 for @acme/ui-kit\n        help: no token was sent; for private packages add //{host}/:_authToken=${{NPM_TOKEN}} to .npmrc\n              Run `sofi explain SOFI0315` for details.\n\n",
                 url = private.url,
                 host = private.host()
             )

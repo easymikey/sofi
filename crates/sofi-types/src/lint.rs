@@ -103,6 +103,30 @@ pub enum MarkupFinding {
 }
 
 impl MarkupFinding {
+    /// Returns the stable code accepted by `sofi explain`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::{element::InvalidTagName, lint::MarkupFinding};
+    /// # fn main() -> Result<(), InvalidTagName> {
+    /// let finding = MarkupFinding::UnknownElement {
+    ///     line: 3, tag: "x-a".parse()?, suggestion: None,
+    /// };
+    /// assert_eq!(finding.diagnostic_code(), "SOFI0701");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::UnknownElement { .. } => "SOFI0701",
+            Self::UnknownAttribute { .. } => "SOFI0702",
+            Self::BadValue { .. } => "SOFI0703",
+            Self::UnknownSlot { .. } => "SOFI0704",
+        }
+    }
+
     /// The 1-based line of the element's start.
     ///
     /// # Examples
@@ -185,11 +209,13 @@ mod tests {
     #[rstest]
     #[case::element(
         MarkupFinding::UnknownElement { line: 1, tag: tag(), suggestion: None },
-        "unknown element <sl-button>"
+        "unknown element <sl-button>",
+        "SOFI0701"
     )]
     #[case::element_suggested(
         MarkupFinding::UnknownElement { line: 1, tag: tag(), suggestion: Some("sl-buton".into()) },
-        "unknown element <sl-button> (did you mean <sl-buton>?)"
+        "unknown element <sl-button> (did you mean <sl-buton>?)",
+        "SOFI0701"
     )]
     #[case::attribute_suggested(
         MarkupFinding::UnknownAttribute {
@@ -198,11 +224,13 @@ mod tests {
             name: "colour".into(),
             suggestion: Some("color".into()),
         },
-        "<sl-button> unknown attribute \"colour\" (did you mean \"color\"?)"
+        "<sl-button> unknown attribute \"colour\" (did you mean \"color\"?)",
+        "SOFI0702"
     )]
     #[case::attribute(
         MarkupFinding::UnknownAttribute { line: 2, tag: tag(), name: "colour".into(), suggestion: None },
-        "<sl-button> unknown attribute \"colour\""
+        "<sl-button> unknown attribute \"colour\"",
+        "SOFI0702"
     )]
     #[case::value(
         MarkupFinding::BadValue {
@@ -212,7 +240,8 @@ mod tests {
             value: "huge".into(),
             allowed: vec!["small".into(), "large".into()],
         },
-        "<sl-button> size: value \"huge\" not in \"small\" | \"large\""
+        "<sl-button> size: value \"huge\" not in \"small\" | \"large\"",
+        "SOFI0703"
     )]
     #[case::slot_suggested(
         MarkupFinding::UnknownSlot {
@@ -221,17 +250,21 @@ mod tests {
             slot: "icn".into(),
             suggestion: Some("icon".into()),
         },
-        "<sl-button> unknown slot \"icn\" (did you mean \"icon\"?)"
+        "<sl-button> unknown slot \"icn\" (did you mean \"icon\"?)",
+        "SOFI0704"
     )]
     #[case::slot(
         MarkupFinding::UnknownSlot { line: 4, tag: tag(), slot: "icn".into(), suggestion: None },
-        "<sl-button> unknown slot \"icn\""
+        "<sl-button> unknown slot \"icn\"",
+        "SOFI0704"
     )]
     fn a_markup_finding_displays_its_diagnostic(
         #[case] finding: MarkupFinding,
         #[case] expected: &str,
+        #[case] code: &str,
     ) {
         assert_eq!(finding.to_string(), expected);
+        assert_eq!(finding.diagnostic_code(), code);
     }
 
     #[test]

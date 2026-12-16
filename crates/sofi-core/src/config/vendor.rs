@@ -30,15 +30,18 @@ pub struct AssetPath(PathBuf);
 pub enum AssetPathError {
     /// There is no path in it.
     #[error("an asset path is empty")]
+    #[diagnostic(code(SOFI0230))]
     Empty,
     /// It starts at a root or a drive, not in the package.
     #[error("{path} is not relative to the package")]
+    #[diagnostic(code(SOFI0231))]
     Absolute {
         /// The text.
         path: String,
     },
     /// It goes up out of the package.
     #[error("{path} leaves the package")]
+    #[diagnostic(code(SOFI0232))]
     Parent {
         /// The text.
         path: String,

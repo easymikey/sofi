@@ -21,6 +21,7 @@ use crate::{
         },
     },
     config::{Dependency, read_file},
+    diagnostics,
     elements::{FileFinding, LintRequest, LintTarget, MarkupSource, Syntax},
     error,
     exports::PackagePath,
@@ -116,9 +117,7 @@ pub enum Error {
     Config(#[from] LibrariesError),
     /// The config file has no custom element libraries to lint against.
     #[error("{} has no custom element libraries to lint against", path.display())]
-    #[diagnostic(help(
-        "add a library with `customElements` in package.json or pass --manifest <PATH>"
-    ))]
+    #[diagnostic(code(SOFI0705), help("{}", diagnostics::native_help(self)))]
     NoLibraries {
         /// The config file.
         path: PathBuf,
@@ -292,12 +291,20 @@ struct JsonFinding<'a> {
     line: usize,
     tag: &'a str,
     message: &'a str,
+    code: &'static str,
+    help: &'static str,
 }
 
 /// The finding as one line of `format`.
 fn finding_line(FileFinding { file, finding }: &FileFinding, format: Format) -> String {
+    let code = finding.diagnostic_code();
+    let help = diagnostics::help(code);
     match format {
-        Format::Text => format!("{}:{}: {finding}", file.display(), finding.line()),
+        Format::Text => format!(
+            "{}:{}: {finding}  {help} (sofi explain {code})",
+            file.display(),
+            finding.line()
+        ),
         // A line of text always serializes.
         Format::Json => serde_json::to_string(&JsonFinding {
             kind: "finding",
@@ -305,6 +312,8 @@ fn finding_line(FileFinding { file, finding }: &FileFinding, format: Format) -> 
             line: finding.line(),
             tag: finding.tag().as_str(),
             message: &finding.to_string(),
+            code,
+            help,
         })
         .into_iter()
         .collect(),
@@ -334,6 +343,18 @@ mod tests {
     use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
+
+    #[test]
+    fn no_libraries_reports_the_catalog_help_for_the_config_path() {
+        let error = Error::NoLibraries { path: "app/sofi.toml".into() };
+        let code = miette::Diagnostic::code(&error).unwrap().to_string();
+        assert_eq!(code, "SOFI0705");
+        assert!(error.to_string().contains("app/sofi.toml"));
+        assert_eq!(
+            miette::Diagnostic::help(&error).unwrap().to_string(),
+            diagnostics::lookup(&code).unwrap().help
+        );
+    }
 
     fn lint(format: Format) -> Lint {
         Lint {
@@ -406,12 +427,12 @@ mod tests {
     #[rstest]
     #[case::text(
         Format::Text,
-        &["page.html:13: unknown element <sl-buton> (did you mean <sl-button>?)"]
+        &["page.html:13: unknown element <sl-buton> (did you mean <sl-button>?)  Check the tag spelling, selected manifests and rename rules. (sofi explain SOFI0701)"]
     )]
     #[case::json(
         Format::Json,
         &[
-            r#"{"kind":"finding","file":"page.html","line":13,"tag":"sl-buton","message":"unknown element <sl-buton> (did you mean <sl-button>?)"}"#
+            r#"{"kind":"finding","file":"page.html","line":13,"tag":"sl-buton","message":"unknown element <sl-buton> (did you mean <sl-button>?)","code":"SOFI0701","help":"Check the tag spelling, selected manifests and rename rules."}"#
         ]
     )]
     fn a_finding_is_reported_with_failure_status_in_either_format(

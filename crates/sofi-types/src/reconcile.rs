@@ -88,6 +88,11 @@ pub struct FeatureConflict {
     pub incoming: Vec<String>,
 }
 
+impl FeatureConflict {
+    /// Stable diagnostic code for incompatible feature definitions.
+    pub const DIAGNOSTIC_CODE: &'static str = "SOFI0519";
+}
+
 /// A Cargo `[features]` table with conflict-checking associative merge.
 ///
 /// # Examples
@@ -222,6 +227,17 @@ pub enum ReconcileConflict {
     /// Two placements defined the same Cargo feature key.
     #[error(transparent)]
     Feature(#[from] FeatureConflict),
+}
+
+impl ReconcileConflict {
+    /// Stable diagnostic code for the conflict that prevents reconciliation.
+    #[must_use]
+    pub const fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::ForeignFile { .. } => "SOFI0518",
+            Self::Feature(_) => FeatureConflict::DIAGNOSTIC_CODE,
+        }
+    }
 }
 
 /// Desired output state passed into [`reconcile`].

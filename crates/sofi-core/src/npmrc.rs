@@ -17,19 +17,22 @@ use sofi_types::validated::{NonEmptyVec, Validated, collect_validated, zip_valid
 pub enum Error {
     /// A `${NAME}` names a variable the environment does not have.
     #[error("the variable {name} that .npmrc uses is not set")]
-    #[diagnostic(help("set {name}, or remove the .npmrc line that uses it"))]
+    #[diagnostic(code(SOFI0300), help("set {name}, or remove the .npmrc line that uses it"))]
     MissingVariable {
         /// The variable's name.
         name: String,
     },
     /// A variable reference is not closed on its line.
     #[error("unclosed variable reference in .npmrc")]
+    #[diagnostic(code(SOFI0301))]
     UnclosedVariable,
     /// An invalid registry setting contained an environment variable.
     #[error("the expanded registry setting in .npmrc is not a registry URL")]
+    #[diagnostic(code(SOFI0302))]
     InterpolatedUrl,
     /// `key` is the `.npmrc` key whose value is not a registry URL.
     #[error("the value of {key} in .npmrc is not a registry URL")]
+    #[diagnostic(code(SOFI0303))]
     Url {
         /// The `.npmrc` key.
         key: String,
@@ -40,6 +43,7 @@ pub enum Error {
     },
     /// Multiple `.npmrc` lines or variables failed validation.
     #[error("{}", crate::error::separated(.errors, "; "))]
+    #[diagnostic(code(SOFI0304))]
     Multiple {
         /// Every problem found in `.npmrc`.
         #[related]
@@ -389,6 +393,7 @@ fn parse_all(text: &Text) -> Validated<(Routes, Tokens), Error> {
 #[cfg(test)]
 mod tests {
 
+    use miette::Diagnostic as _;
     use rstest::rstest;
 
     use super::*;
@@ -665,6 +670,16 @@ mod tests {
     }
 
     #[test]
+    fn invalid_expanded_registry_exposes_no_parser_diagnostic() {
+        let text = Text::with_env("registry=${URL}".to_owned(), |_| Some("private".to_owned()));
+        let error = Registries::read(&text).unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "SOFI0302");
+        assert!(error.diagnostic_source().is_none());
+        assert!(core::error::Error::source(&error).is_none());
+        assert!(!error.to_string().contains("private"));
+    }
+
+    #[test]
     fn parse_all_accumulates_errors_across_routes_and_tokens() {
         let text = Text::new(
             "registry=not-a-url\n\
@@ -680,6 +695,9 @@ mod tests {
         assert!(matches!(errors[3], Error::MissingVariable { ref name } if name == "TOKEN"));
 
         let combined = Registries::read(&text).unwrap_err();
+        assert_eq!(combined.code().unwrap().to_string(), "SOFI0304");
+        let codes = combined.related().unwrap().map(|error| error.code().unwrap().to_string());
+        assert_eq!(codes.collect::<Vec<_>>(), ["SOFI0303", "SOFI0300", "SOFI0300", "SOFI0300"]);
         assert!(
             matches!(combined, Error::Multiple { errors: ref nested } if nested.len() == 4),
             "expected Error::Multiple with 4 errors, got {combined:?}"

@@ -104,6 +104,7 @@ pub enum Error {
         "no version of {name} satisfies {}",
         crate::error::separated(.requirements, " and ")
     )]
+    #[diagnostic(code(SOFI0400))]
     Conflict {
         /// The package.
         name: PackageName,
@@ -116,6 +117,7 @@ pub enum Error {
     LegacyShasum(#[from] LegacyShasum),
     /// A dependency of `by`, as written, whose name or range cannot be read.
     #[error("{by} has a dependency {dependency} that cannot be read")]
+    #[diagnostic(code(SOFI0401))]
     Dependency {
         /// Who has the dependency.
         by: Requester,
@@ -127,6 +129,7 @@ pub enum Error {
     },
     /// The search tried every step it is allowed.
     #[error("no set of versions agrees within the search limit")]
+    #[diagnostic(code(SOFI0402))]
     Unsettled,
 }
 
@@ -790,10 +793,9 @@ mod tests {
         let search = |requests: &[_]| resolve_wave(requests, &PreferredVersions::new(), &packages);
         let legacy =
             LegacyShasum(PackageId { name: name("app")?, version: Version::parse("1.1.0")? });
-        assert_eq!(
-            search(&requirements(&[("app", "1.1.0")])?),
-            ControlFlow::Break(Err(legacy.into()))
-        );
+        let error = search(&requirements(&[("app", "1.1.0")])?).break_value().unwrap().unwrap_err();
+        assert_eq!(error, legacy.into());
+        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), "SOFI0318");
         assert!(matches!(search(&requirements(&[("app", "^1")])?), ControlFlow::Break(Ok(_))));
         assert!(matches!(
             search(&requirements(&[("app", "^2")])?),
@@ -1129,19 +1131,19 @@ mod tests {
         &[("a", "^2"), ("b", "*")],
         expected_conflict("c", &[("^2", Some(("a", "2.0.0"))), ("^1", Some(("b", "1.0.0")))])?,
         "no version of c satisfies ^2 asked by a@2.0.0 and ^1 asked by b@1.0.0",
-        None,
+        ("SOFI0400", None),
     )]
     #[case::project_vs_dependency(
         &[("lib", "^1.1.0"), ("util", "^1")],
         expected_conflict("lib", &[("^1.1.0", None), ("^2", Some(("util", "1.0.0")))])?,
         "no version of lib satisfies ^1.1.0 asked by the project and ^2 asked by util@1.0.0",
-        None,
+        ("SOFI0400", None),
     )]
     #[case::unsatisfied_range(
         &[("lib", "^9")],
         expected_conflict("lib", &[("^9", None)])?,
         "no version of lib satisfies ^9 asked by the project",
-        None,
+        ("SOFI0400", None),
     )]
     #[case::bad_dependency_range(
         &[("odd", "*")],
@@ -1151,7 +1153,7 @@ mod tests {
             source: ParseError::Range { text: "banana".to_owned() },
         },
         "odd@1.0.0 has a dependency lib that cannot be read",
-        Some("banana is not an npm range"),
+        ("SOFI0401", Some("banana is not an npm range")),
     )]
     #[case::workspace_dependency_failure(
         &[("ws", "^2")],
@@ -1161,17 +1163,21 @@ mod tests {
             source: ParseError::Range { text: "workspace:*".to_owned() },
         },
         "ws@2.0.0 has a dependency x that cannot be read",
-        Some("workspace:* is not an npm range"),
+        ("SOFI0401", Some("workspace:* is not an npm range")),
     )]
     fn resolution_errors_name_package_requesters_and_causes(
         #[case] reqs: &[(&str, &str)],
         #[case] error: Error,
         #[case] message: &str,
-        #[case] cause: Option<&str>,
+        #[case] diagnostic: (&str, Option<&str>),
     ) -> TestResult {
+        let (code, cause) = diagnostic;
         assert_eq!(error.to_string(), message);
         assert_eq!(core::error::Error::source(&error).map(ToString::to_string).as_deref(), cause);
-        assert_eq!(settle(reqs, &[])?, ControlFlow::Break(Err(error)));
+        let actual = settle(reqs, &[])?.break_value().unwrap().unwrap_err();
+        assert_eq!(actual, error);
+        let failure = crate::plan::ResolutionFailure::from(actual);
+        assert_eq!(miette::Diagnostic::code(&failure).unwrap().to_string(), code);
         Ok(())
     }
 

@@ -38,7 +38,9 @@ mod tests {
             [
                 "  × cannot generate from a.json",
                 "  ├─▶ cannot place \"\"",
-                "  ╰─▶ the path is empty"
+                "  ╰─▶ the path is empty",
+                "  help: Give the placement a file or directory name relative to the output root.",
+                "        Run `sofi explain SOFI0516` for details."
             ]
         );
     }
@@ -48,7 +50,7 @@ mod tests {
         assert_eq!(
             render_errors([GenerationError(&Error::OutDir)], Format::Json).stderr,
             [
-                r#"{"message":"OUT_DIR is not set, run from a build script","severity":"error","causes":[],"labels":[],"related":[],"kind":"error"}"#
+                r#"{"message":"OUT_DIR is not set, run from a build script","code":"SOFI0507","severity":"error","causes":[],"labels":[],"related":[],"kind":"error","help":"Call run from build.rs or use write_to with an explicit directory."}"#
             ]
         );
     }

@@ -8,30 +8,45 @@ use crate::registry_url::RedactedUrl;
 // Already parsed and `Ord`; a wrapper would only forward.
 pub use nodejs_semver::Version;
 
+// Values pasted into the wrong configuration field can still contain URL
+// credentials. Keep the original value for API callers, not for display.
+pub(crate) fn diagnostic_value(text: &str) -> &str {
+    let userinfo = text.rsplit_once('@').is_some_and(|(user, _)| user.contains(':'));
+    if userinfo || (text.contains("//") && text.contains(['@', '?', '#'])) {
+        "<redacted URL>"
+    } else {
+        text
+    }
+}
+
 /// Why a text is not a name, range, digest or URL of this module.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[cfg_attr(feature = "cli", derive(miette::Diagnostic))]
 pub enum ParseError {
     /// The text is not a package name.
-    #[error("{text} is not a package name")]
+    #[error("{} is not a package name", diagnostic_value(.text))]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0250)))]
     PackageName {
         /// The refused text.
         text: String,
     },
     /// The text is not an npm range.
-    #[error("{text} is not an npm range")]
+    #[error("{} is not an npm range", diagnostic_value(.text))]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0251)))]
     Range {
         /// The refused text.
         text: String,
     },
     /// The text has no sha256, sha384 or sha512 digest.
     #[error("{text} has no sha256, sha384 or sha512 digest")]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0252)))]
     Integrity {
         /// The refused text.
         text: String,
     },
     /// The digest of the hash is not as long as its algorithm makes it.
     #[error("{text} has a {algorithm} digest of {found} bytes, not {}", algorithm.digest_len())]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0253)))]
     IntegrityLength {
         /// The refused hash.
         text: String,
@@ -42,6 +57,7 @@ pub enum ParseError {
     },
     /// The text has two different digests of its strongest algorithm.
     #[error("{text} has several {algorithm} digests, and a package has one")]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0254)))]
     IntegrityAmbiguous {
         /// The refused text.
         text: String,
@@ -51,6 +67,7 @@ pub enum ParseError {
     /// The text is not a URL.
     #[cfg(feature = "cli")]
     #[error("{url} is not a URL")]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0255)))]
     Url {
         /// The refused text, without the credential.
         url: RedactedUrl,
@@ -63,7 +80,7 @@ pub enum ParseError {
     #[error("{url} is not an https URL")]
     #[cfg_attr(
         feature = "cli",
-        diagnostic(help("start the URL with https, as in https://npm.acme.dev"))
+        diagnostic(code(SOFI0256), help("start the URL with https, as in https://npm.acme.dev"))
     )]
     UnsupportedOrigin {
         /// The refused URL.
@@ -74,7 +91,10 @@ pub enum ParseError {
     #[error("{url} would send the token unencrypted")]
     #[cfg_attr(
         feature = "cli",
-        diagnostic(help("use https, or http only for localhost, 127.0.0.1 or [::1]"))
+        diagnostic(
+            code(SOFI0257),
+            help("use https, or http only for localhost, 127.0.0.1 or [::1]")
+        )
     )]
     Insecure {
         /// The refused URL.
@@ -83,6 +103,7 @@ pub enum ParseError {
     /// The registry base URL contains a query or fragment.
     #[cfg(feature = "cli")]
     #[error("registry URL {url} contains a query or fragment")]
+    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0258)))]
     RegistryQueryOrFragment {
         /// The registry address with sensitive parts removed.
         url: RedactedUrl,
@@ -92,7 +113,10 @@ pub enum ParseError {
     #[error("the URL {url} carries a user name or password")]
     #[cfg_attr(
         feature = "cli",
-        diagnostic(help("remove the user name and password, and put a token in .npmrc"))
+        diagnostic(
+            code(SOFI0259),
+            help("remove the user name and password, and put a token in .npmrc")
+        )
     )]
     Credentials {
         /// The refused URL, without the credential.

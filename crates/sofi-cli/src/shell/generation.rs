@@ -98,9 +98,9 @@ fn manifest_error(manifest: &Manifest, errors: sofi::Errors) -> elements::Error 
 
 /// The text of `error` and of each error under it, as `a: b: c`.
 fn error_chain(error: &sofi::Error) -> String {
-    let error: &dyn std::error::Error = error;
-    std::iter::successors(Some(error), |error| error.source())
-        .map(ToString::to_string)
+    let error: &(dyn core::error::Error + 'static) = error;
+    core::iter::successors(Some(error), |error| error.source())
+        .map(crate::render::cause_message)
         .collect::<Vec<_>>()
         .join(": ")
 }

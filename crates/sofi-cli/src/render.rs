@@ -12,11 +12,45 @@ use sofi_core::diagnostics;
 
 pub(crate) use sofi_core::report::Format;
 
-/// An error of sofi on its way to the user. It gives no advice: its
-/// message and causes say what is wrong.
-#[derive(Debug, thiserror::Error, Diagnostic)]
+/// Keep the generator's display and source chain intact while exposing its typed code.
+#[derive(Debug, thiserror::Error)]
 #[error(transparent)]
 pub(crate) struct GenerationError<'a>(pub(crate) &'a sofi::Error);
+
+impl Diagnostic for GenerationError<'_> {
+    fn code(&self) -> Option<Box<dyn fmt::Display + '_>> {
+        Some(Box::new(self.0.diagnostic_code()))
+    }
+
+    fn source_code(&self) -> Option<&dyn SourceCode> {
+        self.0.diagnostic_path()?;
+        Some(self)
+    }
+}
+
+// Only the filename is available. Do not invent labels or read the file again.
+impl SourceCode for GenerationError<'_> {
+    fn read_span<'a>(
+        &'a self,
+        span: &miette::SourceSpan,
+        _before: usize,
+        _after: usize,
+    ) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
+        let path = self
+            .0
+            .diagnostic_path()
+            .filter(|_| span.offset() == 0 && span.is_empty())
+            .ok_or(miette::MietteError::OutOfBounds)?;
+        Ok(Box::new(miette::MietteSpanContents::new_named(
+            path.display().to_string(),
+            b"",
+            *span,
+            0,
+            0,
+            0,
+        )))
+    }
+}
 
 /// A diagnostic as it appears in text mode.
 struct TextDiagnostic<'a>(&'a dyn Diagnostic);
@@ -34,11 +68,13 @@ impl fmt::Display for TextDiagnostic<'_> {
 
 // Miette renders each typed cause and related diagnostic independently. Put a
 // registered code in its actionable hint instead of repeating it in the header.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{original}")]
 struct TextNode<'a> {
     original: &'a dyn Diagnostic,
     entry: Option<&'static diagnostics::Entry>,
     cause: Option<Box<Self>>,
+    source: Option<TextCause>,
     related: Vec<Self>,
 }
 
@@ -48,25 +84,67 @@ impl<'a> TextNode<'a> {
     }
 
     fn new(original: &'a dyn Diagnostic) -> Self {
+        let cause = original.diagnostic_source().map(Self::new).map(Box::new);
+        let source = original.source().filter(|_| cause.is_none()).map(TextCause::new);
         Self {
             original,
             entry: registered(original),
-            cause: original.diagnostic_source().map(Self::new).map(Box::new),
+            cause,
+            source,
             related: original.related().into_iter().flatten().map(Self::new).collect(),
         }
     }
 }
 
-impl fmt::Display for TextNode<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self.original, f)
+// Miette walks the standard source chain itself. Adapt every link, including
+// generator errors that wrap a pins failure in manifest context.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+struct TextCause {
+    message: String,
+    source: Option<Box<Self>>,
+}
+
+impl TextCause {
+    fn new(error: &(dyn Error + 'static)) -> Self {
+        Self { message: cause_message(error), source: error.source().map(Self::new).map(Box::new) }
     }
 }
 
-impl Error for TextNode<'_> {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.original.source()
-    }
+/// Renders one standard cause, including before diff and lint flatten a chain.
+pub(crate) fn cause_message(source: &(dyn Error + 'static)) -> String {
+    toml_location(source).unwrap_or_else(|| source.to_string())
+}
+
+fn cause_ref<'a, T: Error + 'static>(source: &'a (dyn Error + 'static)) -> Option<&'a T> {
+    source.downcast_ref::<T>().or_else(|| source.downcast_ref::<Box<T>>().map(Box::as_ref))
+}
+
+// toml_edit exposes byte spans but only prints line and column. Never pass its
+// source excerpt, key path or rejected value to either CLI renderer.
+fn toml_location(source: &(dyn Error + 'static)) -> Option<String> {
+    use core::num::NonZeroUsize;
+
+    let span = match cause_ref::<toml_edit::de::Error>(source) {
+        Some(error) => error.span(),
+        None => cause_ref::<toml_edit::TomlError>(source)?.span(),
+    };
+    let Some(span) = span else {
+        return Some("invalid TOML configuration".to_owned());
+    };
+    let message = source.to_string();
+    let coordinates = message
+        .lines()
+        .next()
+        .and_then(|header| header.strip_prefix("TOML parse error at line "))
+        .and_then(|line| line.split_once(", column "))
+        .and_then(|(line, column)| {
+            Some((line.parse::<NonZeroUsize>().ok()?, column.parse::<NonZeroUsize>().ok()?))
+        });
+    Some(match coordinates {
+        Some((line, column)) => format!("TOML parse error at line {line}, column {column}"),
+        None => format!("TOML parse error at byte {}", span.start),
+    })
 }
 
 impl Diagnostic for TextNode<'_> {
@@ -75,7 +153,7 @@ impl Diagnostic for TextNode<'_> {
     }
 
     fn help(&self) -> Option<Box<dyn fmt::Display + '_>> {
-        text_help(self.original, self.entry)
+        text_help(self)
     }
 
     fn severity(&self) -> Option<Severity> {
@@ -103,12 +181,14 @@ impl Diagnostic for TextNode<'_> {
     }
 }
 
-fn text_help<'a>(
-    original: &'a dyn Diagnostic,
-    entry: Option<&'static diagnostics::Entry>,
-) -> Option<Box<dyn fmt::Display + 'a>> {
-    let Some(entry) = entry else { return original.help() };
-    let help = original.help().unwrap_or_else(|| Box::new(entry.help));
+fn text_help<'a>(node: &TextNode<'a>) -> Option<Box<dyn fmt::Display + 'a>> {
+    let Some(entry) = node.entry else { return node.original.help() };
+    // Forwarding wrappers expose their cause's native help to API callers.
+    // Miette already renders the same hint on that cause.
+    if node.cause.as_ref().and_then(|c| c.entry).is_some_and(|cause| entry.code == cause.code) {
+        return None;
+    }
+    let help = node.original.help().unwrap_or_else(|| Box::new(entry.help));
     Some(Box::new(format!("{help}\nRun `sofi explain {}` for details.", entry.code)))
 }
 
@@ -209,15 +289,20 @@ fn json_report(
 fn cause_messages(error: &dyn Diagnostic) -> impl Iterator<Item = Value> + '_ {
     diagnostic_causes(error).map(|cause| match cause {
         Cause::Diagnostic(diagnostic) => diagnostic.to_string().into(),
-        Cause::Standard(source) => source.to_string().into(),
+        Cause::Standard(source) => cause_message(source).into(),
     })
 }
 
 fn filename(error: &dyn Diagnostic, source: &dyn SourceCode) -> String {
-    error
+    // Generator diagnostics can name a file without having its text or a label.
+    let span = error
         .labels()
         .and_then(|mut labels| labels.next())
-        .and_then(|label| source.read_span(label.inner(), 0, 0).ok())
+        .map(|label| *label.inner())
+        .unwrap_or_else(|| (0, 0).into());
+    source
+        .read_span(&span, 0, 0)
+        .ok()
         .and_then(|contents| contents.name().map(str::to_owned))
         .unwrap_or_default()
 }
@@ -227,7 +312,104 @@ mod tests {
     use miette::{Diagnostic, LabeledSpan, MietteDiagnostic, NamedSource, SourceSpan};
     use serde_json::{Value, json};
 
-    use super::{Format, render};
+    use super::{Format, GenerationError, render};
+    use crate::generate::report::render_errors;
+
+    const INVALID_TOML: &str = "[package]\ntoken = 'private-marker' !";
+
+    #[rstest::rstest]
+    #[case::read(toml_edit::de::from_str::<String>(INVALID_TOML).unwrap_err())]
+    #[case::edit(INVALID_TOML.parse::<toml_edit::DocumentMut>().unwrap_err())]
+    fn native_toml_causes_show_only_coordinates_with_or_without_a_box(
+        #[case] error: impl core::error::Error + 'static,
+    ) {
+        let expected = "TOML parse error at line 2, column 26";
+        assert_eq!(super::cause_message(&error), expected);
+        assert_eq!(super::cause_message(&Box::new(error)), expected);
+    }
+
+    #[rstest::rstest]
+    fn toml_reports_keep_coordinates_but_not_rejected_values(
+        #[values(Format::Text, Format::Json)] format: Format,
+    ) {
+        let text = "[dependencies]\nui = { backend = 'private-marker' }";
+        let problems =
+            sofi_core::config::read_file(std::path::Path::new("sofi.toml"), text).unwrap_err();
+        let error = sofi_core::error::Error::from(problems);
+        let report = render(&error, format).join("\n");
+        assert!(report.contains("line 2, column 18"), "{report}");
+        assert!(!report.contains("private-marker"));
+    }
+
+    #[test]
+    fn a_spanless_pin_error_keeps_its_api_context_but_only_shows_a_safe_fallback() {
+        use sofi_core::config::{ConfigDocument, Error as ConfigError};
+
+        let input = "[pins]\nprivate-marker = {}";
+        let error = ConfigDocument::parse(std::path::Path::new("sofi.toml"), input).unwrap_err();
+        assert!(matches!(
+            &error,
+            ConfigError::Toml { source, .. }
+                if source.span().is_none()
+                    && source.message() == "pin private-marker is missing string field `version`"
+        ));
+        let text = render(&error, Format::Text).join("\n");
+        assert!(text.contains("invalid TOML configuration"));
+        assert!(!text.contains("private-marker"));
+        let json = &render(&error, Format::Json)[0];
+        assert!(!json.contains("private-marker"));
+        let record: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(record["causes"], json!(["invalid TOML configuration"]));
+    }
+
+    #[test]
+    fn a_download_reports_forwarded_help_once_and_keeps_the_cause() {
+        use sofi_core::{fetch, package_name::PackageId};
+
+        let id = PackageId { name: "kit".parse().unwrap(), version: "1.0.0".parse().unwrap() };
+        let help = "check read permission on packages.example";
+        let source = fetch::RegistryError::Unauthorized {
+            name: id.name.clone(),
+            authority: "packages.example".into(),
+            status: 403,
+            help: help.into(),
+        };
+        let error = fetch::Error::Download { id, source };
+        let text = render(&error, Format::Text).join("\n");
+        assert_eq!(text.matches("sofi explain SOFI0315").count(), 1, "{text}");
+        assert_eq!(text.matches(help).count(), 1, "{text}");
+        let record: Value = serde_json::from_str(&render(&error, Format::Json)[0]).unwrap();
+        assert_eq!(record["code"], "SOFI0315");
+        assert_eq!(record["help"], help);
+        assert_eq!(record["causes"], json!(["packages.example returned HTTP 403 for kit"]));
+    }
+
+    #[test]
+    fn generation_reports_preserve_manifest_and_placement_causes() {
+        let error = sofi::Error::In {
+            manifest: "lib/cem.json".into(),
+            error: Box::new(sofi::Error::Placement {
+                path: "../ui.rs".into(),
+                problem: sofi::PlacementProblem::Parent,
+            }),
+        };
+        let report = |format| render_errors([GenerationError(&error)], format);
+        let json = report(Format::Json);
+        assert_eq!(json.status, sofi_core::report::ExitStatus::Error);
+        assert_eq!(json.stderr.len(), 1);
+        let record: Value = serde_json::from_str(&json.stderr[0]).unwrap();
+        assert_eq!(record["code"], "SOFI0515");
+        assert_eq!(record["filename"], "lib/cem.json");
+        assert_eq!(record["message"], "cannot generate from lib/cem.json");
+        assert_eq!(
+            record["causes"],
+            json!(["cannot place \"../ui.rs\"", "the path has a `..` component"])
+        );
+        assert_eq!(record["labels"], json!([]));
+        let text = report(Format::Text).stderr.join("\n");
+        assert!(text.contains("sofi explain SOFI0515"));
+        assert!(text.contains(record["help"].as_str().unwrap()));
+    }
 
     /// An error with a head, an optional help and an optional cause.
     #[derive(Debug, thiserror::Error, Diagnostic)]

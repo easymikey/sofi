@@ -33,13 +33,16 @@ impl From<&str> for RedactedUrl {
     }
 }
 
-/// `text` without what lies between its `://` and the last `@` of its authority.
+/// Keep the scheme and leading slashes even for malformed or scheme-relative URLs.
 fn without_userinfo(text: &str) -> String {
-    let start = text.find("://").map(|at| at + 3).unwrap_or(0);
-    let rest = text.get(start..).unwrap_or_default();
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let rest = text.split_once("://").map(|(_, rest)| rest).unwrap_or(text).trim_start_matches('/');
+    let authority = rest.split('/').next().unwrap_or(rest);
     let userinfo = authority.rsplit_once('@').map(|(user, _)| user.len() + 1).unwrap_or(0);
-    format!("{}{}", text.get(..start).unwrap_or_default(), rest.get(userinfo..).unwrap_or_default())
+    format!(
+        "{}{}",
+        text.strip_suffix(rest).unwrap_or_default(),
+        rest.get(userinfo..).unwrap_or_default()
+    )
 }
 
 /// `url` as shown for the `text` it was parsed from, without its credential.
