@@ -278,21 +278,16 @@ mod tests {
     #[cfg(feature = "tooling")]
     #[test]
     fn bundle_head_markup_emits_modulepreload_and_fouc_css() {
-        let dir = tempfile::tempdir().unwrap();
-        let manifest = crate::files::write::fixture_manifest(
-            &dir,
-            "custom-elements.json",
+        let generated = crate::Elements::<super::Maud>::from_manifest_json(
             r#"{"modules":[{"path":"kit.js","declarations":[
                 {"name":"XButton","customElement":true,"tagName":"x-button"},
                 {"name":"XDotV1","customElement":true,"tagName":"x.dot-v1"}
             ]}]}"#,
         )
-        .unwrap();
-        let generated = crate::Elements::<super::Maud>::new(&manifest)
-            .bundle_url(Some("/assets/bundle.abc.js".to_owned()))
-            .generate()
-            .unwrap()
-            .to_string();
+        .bundle_url(Some("/assets/bundle.abc.js".to_owned()))
+        .generate()
+        .unwrap()
+        .to_string();
         assert!(
             generated.contains(r#"link rel=\"modulepreload\" href=\"/assets/bundle.abc.js\""#),
             "{generated}"

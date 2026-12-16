@@ -1,70 +1,53 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
+use sofi_testkit::fixture;
 use syn::{Meta, Token, ext::IdentExt, punctuated::Punctuated, visit::Visit};
 use toml_edit::DocumentMut;
 
-fn files_at(entry: &fs::DirEntry, matches: fn(&Path) -> bool) -> Vec<PathBuf> {
-    let path = entry.path();
-    if entry.file_type().unwrap().is_dir() {
-        return files(&path, matches);
+fn files(path: PathBuf, excluded: &[PathBuf], matches: fn(&Path) -> bool) -> Vec<PathBuf> {
+    if !fixture::directory(&path).unwrap() {
+        return matches(&path).then_some(path).into_iter().collect();
     }
-    matches(&path).then_some(path).into_iter().collect()
-}
-
-fn files(dir: &Path, matches: fn(&Path) -> bool) -> Vec<PathBuf> {
-    if dir.ends_with(".git") || dir.ends_with("target") || dir.ends_with(".unlazy/worktrees") {
-        return Vec::new();
-    }
-    fs::read_dir(dir).unwrap().flat_map(|entry| files_at(&entry.unwrap(), matches)).collect()
+    fixture::entries(path)
+        .unwrap()
+        .into_iter()
+        .filter(|child| !excluded.contains(child))
+        .flat_map(|child| files(child, excluded, matches))
+        .collect()
 }
 
 // Visit actual Rust attributes, not doc examples, strings or tokens emitted by quote!.
-struct LintAttributes<'a> {
-    file: &'a Path,
-    direct: usize,
-    conditional: usize,
-}
+struct Suppressions(bool);
 
-fn check_attribute(attrs: &mut LintAttributes<'_>, meta: &Meta, conditional: bool) {
-    let Some(name) = meta.path().get_ident().map(IdentExt::unraw) else { return };
-    assert!(name != "allow", "unexpected allow in {}", attrs.file.display());
-    if name == "expect" {
-        attrs.conditional += usize::from(conditional);
-        attrs.direct += usize::from(!conditional);
-    }
+fn suppresses_lint(meta: &Meta) -> bool {
+    let Some(name) = meta.path().get_ident().map(IdentExt::unraw) else { return false };
     if name != "cfg_attr" {
-        return;
+        return name == "allow" || name == "expect";
     }
     let args = meta
         .require_list()
         .unwrap()
         .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
         .unwrap();
-    // The first argument is a cfg predicate; the rest are attributes.
-    for attr in args.iter().skip(1) {
-        check_attribute(attrs, attr, true);
-    }
+    // Skip the predicate, but check every nested attribute even on inactive branches.
+    args.iter().skip(1).any(suppresses_lint)
 }
 
-impl<'ast> Visit<'ast> for LintAttributes<'_> {
+impl<'ast> Visit<'ast> for Suppressions {
     fn visit_attribute(&mut self, i: &'ast syn::Attribute) {
-        check_attribute(self, &i.meta, false);
+        self.0 |= suppresses_lint(&i.meta);
     }
 }
 
-fn expectations(crates: &Path, path: &Path) -> Option<(PathBuf, (usize, usize))> {
-    let source = fs::read_to_string(path).unwrap();
+fn has_suppression(path: &Path) -> bool {
+    let source = fixture::text(path).unwrap();
     let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let relative = path.strip_prefix(crates).unwrap();
-    let mut attrs = LintAttributes { file: relative, direct: 0, conditional: 0 };
-    attrs.visit_file(&file);
-    (attrs.direct != 0 || attrs.conditional != 0)
-        .then(|| (relative.to_owned(), (attrs.direct, attrs.conditional)))
+    let mut suppressions = Suppressions(false);
+    suppressions.visit_file(&file);
+    suppressions.0
 }
 
 // Any new external dependency of the bottom layer needs review for IO.
@@ -144,25 +127,31 @@ const ALLOWED_SHELL_SYSCALLS: &[&str] = &[
     "std::process::Command::new",
 ];
 
+const CLI_METHODS: &[&str] = &[
+    "std::io::stdout",
+    "std::io::stderr",
+    "std::env::args",
+    "std::env::args_os",
+    "std::env::current_exe",
+    "std::thread::scope",
+];
+const TESTKIT_METHODS: &[&str] = &["std::thread::spawn", "std::env::current_exe"];
+const TESTKIT_TYPES: &[&str] =
+    &["std::net::TcpListener", "std::net::TcpStream", "std::time::Instant"];
+
 fn permitted_omission(shell: &str, key: &str, path: &str) -> bool {
     match (shell, key) {
-        ("sofi-testkit", "disallowed-types") => {
-            matches!(path, "std::net::TcpListener" | "std::net::TcpStream" | "std::time::Instant")
+        ("sofi-testkit", "disallowed-types") => TESTKIT_TYPES.contains(&path),
+        ("sofi-testkit", "disallowed-methods") => {
+            ALLOWED_SHELL_SYSCALLS.contains(&path) || TESTKIT_METHODS.contains(&path)
         }
-        ("sofi-testkit", "disallowed-methods") => path == "std::thread::spawn",
         ("sofi-cli", "disallowed-methods") => {
-            ALLOWED_SHELL_SYSCALLS.contains(&path)
-                || matches!(
-                    path,
-                    "std::io::stdout"
-                        | "std::io::stderr"
-                        | "std::env::args"
-                        | "std::env::args_os"
-                        | "std::env::current_exe"
-                        | "std::thread::scope"
-                )
+            ALLOWED_SHELL_SYSCALLS.contains(&path) || CLI_METHODS.contains(&path)
         }
-        ("sofi-io", "disallowed-methods") => ALLOWED_SHELL_SYSCALLS.contains(&path),
+        ("sofi-io", "disallowed-methods") => {
+            ALLOWED_SHELL_SYSCALLS.contains(&path)
+                || matches!(path, "std::io::stdout" | "std::env::current_exe")
+        }
         _ => false,
     }
 }
@@ -171,13 +160,24 @@ fn banned_path(value: &toml_edit::Value) -> &str {
     value.as_inline_table().unwrap()["path"].as_str().unwrap()
 }
 
+fn banned_paths<'a>(config: &'a DocumentMut, key: &str) -> BTreeSet<&'a str> {
+    config[key].as_array().unwrap().iter().map(banned_path).collect()
+}
+
+fn require_bans<'a>(config: &DocumentMut, key: &str, required: impl Iterator<Item = &'a str>) {
+    let banned = banned_paths(config, key);
+    for path in required {
+        assert!(banned.contains(path), "missing core ban in {key}: {path}");
+    }
+}
+
 fn remove_permitted_omissions(
     expected: &mut DocumentMut,
     config: &DocumentMut,
     shell: &str,
     key: &str,
 ) {
-    let retained: BTreeSet<_> = config[key].as_array().unwrap().iter().map(banned_path).collect();
+    let retained = banned_paths(config, key);
     expected[key].as_array_mut().unwrap().retain(|value| {
         let path = banned_path(value);
         retained.contains(path) || !permitted_omission(shell, key, path)
@@ -195,7 +195,10 @@ fn check_shell_config(root_config: &DocumentMut, shell: &str, text: &str) {
 }
 
 fn check_configs(root_config: &DocumentMut, repo: &Path) {
-    for path in files(repo, |p| p.ends_with("clippy.toml") || p.ends_with(".clippy.toml")) {
+    let excluded = [".git", "target", ".unlazy/worktrees"].map(|dir| repo.join(dir));
+    for path in files(repo.to_owned(), &excluded, |p| {
+        p.ends_with("clippy.toml") || p.ends_with(".clippy.toml")
+    }) {
         check_config(root_config, repo, &path);
     }
 }
@@ -205,7 +208,7 @@ fn check_config(root_config: &DocumentMut, repo: &Path, path: &Path) {
     if relative == Path::new("clippy.toml") {
         return;
     }
-    let text = fs::read_to_string(path).unwrap();
+    let text = fixture::text(path).unwrap();
     // Generated-code consumers use Clippy defaults. Their marker files must
     // contain no settings, and no nested override is allowed.
     if relative == Path::new("tests/compile/clippy.toml")
@@ -226,7 +229,7 @@ fn root() -> PathBuf {
 }
 
 fn non_command_imports_command(path: &Path) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
+    let text = fixture::text(path).unwrap();
     let prod = text.split("#[cfg(test)]").next().unwrap_or("");
     prod.contains("crate::command").then(|| path.display().to_string())
 }
@@ -236,51 +239,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expect_attributes_are_frozen_to_architectural_boundaries() {
-        let crates = root().join("crates");
-        let actual: BTreeMap<_, _> =
-            files(&crates, |p| p.extension().is_some_and(|ext| ext == "rs"))
-                .into_iter()
-                .filter_map(|path| expectations(&crates, &path))
-                .collect();
-        let frozen = [
-            ("sofi/src/build.rs", 1),
-            ("sofi/src/codegen/pretty.rs", 1),
-            ("sofi/src/files/read.rs", 1),
-            ("sofi/src/files/write.rs", 1),
-            ("sofi/src/lib.rs", 1),
-            ("sofi/src/packages.rs", 1),
-        ];
-        assert_eq!(
-            actual,
-            frozen.map(|(file, count)| (PathBuf::from(file), (count, 0))).into(),
-            "(direct, conditional) expectations"
-        );
+    fn zero_allow_or_expect_in_workspace_sources() {
+        let repo = root();
+        let excluded =
+            ["tests/snapshots", "tests/typed-maud", "tests/compile"].map(|dir| repo.join(dir));
+        let rust_source = |p: &Path| p.extension().is_some_and(|ext| ext == "rs");
+        let violations: BTreeSet<_> = ["crates", "tests"]
+            .into_iter()
+            .flat_map(|dir| files(repo.join(dir), &excluded, rust_source))
+            .filter(|path| has_suppression(path))
+            .map(|path| path.strip_prefix(&repo).unwrap().to_owned())
+            .collect();
+        assert!(violations.is_empty(), "allow or expect attributes in {violations:#?}");
     }
 
     #[test]
     fn crate_dependency_dag_respects_functional_core() {
-        let output = Command::new(env!("CARGO"))
-            .current_dir(root())
-            .args(["metadata", "--no-deps", "--format-version", "1"])
-            .output()
-            .unwrap();
+        let output = fixture::cargo_metadata(&root()).unwrap();
         assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
         let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         check_workspace(&metadata);
     }
 
     #[test]
+    fn root_config_disallows_shell_io_in_functional_core() {
+        let config: DocumentMut = include_str!("../clippy.toml").parse().unwrap();
+        let methods = ALLOWED_SHELL_SYSCALLS.iter().chain(CLI_METHODS).chain(TESTKIT_METHODS);
+        let types = TESTKIT_TYPES.iter().copied().chain([
+            "std::time::SystemTime",
+            "std::sync::Mutex",
+            "std::cell::RefCell",
+        ]);
+        require_bans(&config, "disallowed-methods", methods.copied());
+        require_bans(&config, "disallowed-types", types);
+    }
+
+    #[test]
     fn clippy_configs_match_root_except_os_io_syscalls() {
         let repo = root();
-        let root_config: DocumentMut =
-            fs::read_to_string(repo.join("clippy.toml")).unwrap().parse().unwrap();
+        let root_config: DocumentMut = include_str!("../clippy.toml").parse().unwrap();
         check_configs(&root_config, &repo);
     }
 
     #[test]
     fn glossary_is_present_and_free_of_implementation_noise() {
-        let text = fs::read_to_string(root().join("GLOSSARY.md")).unwrap();
+        let text = fixture::text(root().join("GLOSSARY.md")).unwrap();
         assert!(
             !text.trim().is_empty() && text.contains("## Language") && text.contains("_Avoid_:")
         );
@@ -305,9 +308,9 @@ mod tests {
             "plan.rs",
             "plan",
         ];
-        let violations: Vec<_> = fs::read_dir(&dir)
+        let violations: Vec<_> = fixture::entries(&dir)
             .unwrap()
-            .filter_map(|entry| Some(entry.ok()?.path()))
+            .into_iter()
             .filter(|path| path.extension().is_some_and(|e| e == "rs"))
             .filter(|path| !path.file_name().is_some_and(|n| exempt.iter().any(|e| n == *e)))
             .filter_map(|path| non_command_imports_command(&path))

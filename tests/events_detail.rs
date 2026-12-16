@@ -1,18 +1,19 @@
 #[cfg(test)]
 mod tests {
     use sofi::html::Elements;
+    use sofi_testkit::fixture;
 
     /// The generated module of a library of `files` (name and text) whose
     /// manifest is `manifest`.
     fn generate(manifest: &str, files: &[(&str, &str)]) -> String {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("dist")).unwrap();
+        fixture::new_dir(dir.path().join("dist")).unwrap();
         files
             .iter()
-            .try_for_each(|(name, text)| std::fs::write(dir.path().join(name), text))
+            .try_for_each(|(name, text)| fixture::put(dir.path().join(name), text))
             .unwrap();
         let path = dir.path().join("custom-elements.json");
-        std::fs::write(&path, manifest).unwrap();
+        fixture::put(&path, manifest).unwrap();
         Elements::new(&path)
             .meta(true)
             .generate()

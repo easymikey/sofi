@@ -123,7 +123,7 @@ impl HeaderFormat {
     pub(crate) fn apply(self, code: String) -> Result<String, Error> {
         match self {
             Self::Included => Ok(code),
-            Self::Standalone => pretty::rustfmt(code)
+            Self::Standalone => sofi_io::rustfmt(code)
                 .map_err(|error| crate::error::GenerationError::Format(error).into()),
         }
     }
@@ -340,7 +340,7 @@ pub(crate) fn generate_module(
         || buf_name.is_some()
         || (tag.is_some() && !(elements.is_empty() && dependencies.is_empty()))
     {
-        crate::claim(&mut json.helpers, Helper::WriteEscaped);
+        json.require(Helper::WriteEscaped);
     }
     let output = json.finish(module);
     let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), &output.helpers);
@@ -573,7 +573,14 @@ fn backend_items(
         #[cfg(feature = "askama")]
         html: ctx.html,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        parent_types: json.taken.0.taken.difference(&reserved_types).map(String::as_str).collect(),
+        parent_types: json
+            .taken
+            .0
+            .taken
+            .iter()
+            .filter(|name| !reserved_types.contains(*name))
+            .map(String::as_str)
+            .collect(),
     };
     let renders =
         view.elements.iter().map(|code| backend.element_items(code.struct_name)).collect();
@@ -634,7 +641,7 @@ fn alias_enum(
 ) -> (Option<Ident>, Option<TokenStream>) {
     let (id, new) = alias(json, declared, AliasRef::Members(members));
     let item = new.then(|| {
-        crate::claim(&mut json.emitted_enums, id.to_string());
+        json.emitted_enums.record(id.to_string());
         union_enum(&id, None, members, json)
     });
     (Some(id), item)

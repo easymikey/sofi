@@ -169,8 +169,8 @@ pub(super) fn globals(
     let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
     let pair = setter_names(&picked, |kind| matches!(kind, Global::Pairs(_)));
     if texts.is_some() || !pairs.is_empty() {
-        crate::claim(helpers, Helper::WriteGlobals);
-        crate::claim(helpers, Helper::WriteEscaped);
+        *helpers = &*helpers
+            | &std::collections::BTreeSet::from([Helper::WriteGlobals, Helper::WriteEscaped]);
     }
     // An attribute on a macro call is unused, so the call hands it to the impl.
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });

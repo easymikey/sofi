@@ -1,5 +1,6 @@
 use sofi_compile_tests::for_html::button;
 use sofi_compile_tests::for_html::reserved;
+use sofi_testkit::fixture;
 
 use button::{Html, SlButton, SlButtonVariant};
 
@@ -155,7 +156,7 @@ mod tests {
     fn reserved_builder_helper_names_and_own_class_avoid_collisions() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::put(
             &manifest,
             r#"{"modules":[{"path":"el.js","declarations":[
             {"name":"XWidget","customElement":true,"tagName":"x-widget","attributes":[
@@ -224,7 +225,7 @@ mod tests {
     fn ssr_slots_and_cased_attributes_exclude_colliding_global_setters() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::put(
             &manifest,
             r#"{"modules":[{"path":"el.js","declarations":[{
                 "name":"XSlot",

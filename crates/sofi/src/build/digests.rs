@@ -3,7 +3,8 @@
 use super::{digest, safe_destination, write_changed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::{collections::BTreeMap, fs, io, path::Path};
+use sofi_io as fs;
+use std::{collections::BTreeMap, io, path::Path};
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 struct Stamp {
@@ -49,12 +50,12 @@ const NAME: &str = "sofi-local-digests-v1.json";
 impl Index {
     pub(super) fn load(out: &Path) -> io::Result<Self> {
         let path = safe_destination(out, Path::new(NAME))?;
-        Ok(fs::File::open(path).map_or_else(|_| Self::default(), read_index))
+        Ok(fs::open(path).map(read_index).unwrap_or_default())
     }
 
     pub(super) fn save(&self, out: &Path) -> io::Result<()> {
         let path = safe_destination(out, Path::new(NAME))?;
-        save_index(out, &path, self)
+        save_index(&path, self)
     }
 
     pub(super) fn hash(
@@ -71,31 +72,34 @@ impl Index {
             Some((s, h)) if reusable => (Some(s), h),
             _ => read_verified(path, before.as_ref(), open)?,
         };
-        self.current.extend(after.map(|s| (key, (s, hash.clone()))));
+        record(&mut self.current, key, after, &hash);
         Ok(hash)
     }
 }
 
-fn save_index(out: &Path, path: &Path, index: &Index) -> io::Result<()> {
+fn record(
+    current: &mut BTreeMap<String, (Stamp, String)>,
+    key: String,
+    after: Option<Stamp>,
+    hash: &str,
+) {
+    if let Some(stamp) = after {
+        current.entry(key).or_insert_with(|| (stamp, hash.to_owned()));
+    }
+}
+
+fn save_index(path: &Path, index: &Index) -> io::Result<()> {
     if !index.recertify {
         return write_changed(path, &serde_json::to_vec(&index.current)?);
     }
     // Identical bytes still need a new certification time after a racy rehash.
-    let mut tmp = tempfile::NamedTempFile::new_in(out)?;
-    serde_json::to_writer(&mut tmp, &index.current)?;
-    tmp.persist(path)?;
-    Ok(())
+    fs::replace(path, &serde_json::to_vec(&index.current)?)
 }
 
 fn read_index(file: fs::File) -> Index {
-    let certified_at = file
-        .metadata()
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos());
+    let certified_at = fs::modified_nanos(&file);
     Index {
-        previous: crate::files::read::file_bytes(file)
+        previous: fs::file_bytes(file)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default(),

@@ -3,9 +3,9 @@
 //! the backend printed as text is spliced in here, indented to the macro.
 
 use core::fmt::Write as _;
+use std::collections::BTreeMap;
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Ident, TokenStream, TokenTree};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
@@ -14,47 +14,13 @@ use syn::ext::IdentExt as _;
 
 use crate::{Error, error::GenerationError};
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "only standalone Rust files are piped to rustfmt; build scripts never spawn it"
-)]
-pub(super) fn rustfmt(code: String) -> std::io::Result<String> {
-    use std::{
-        io::{self, Write},
-        process::{Command, Stdio},
-    };
-    let mut child = match Command::new("rustfmt")
-        .args(["--emit", "stdout", "--edition", "2024"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(code),
-        result => result?,
-    };
-    let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("missing rustfmt stdin"))?;
-    let written = stdin.write_all(code.as_bytes());
-    drop(stdin);
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "rustfmt {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-    written?;
-    String::from_utf8(output.stdout).map_err(io::Error::other)
-}
-
 /// Macro bodies by placeholder. A component names its body by the struct it
 /// belongs to and a role, the macro it goes into: the placeholder of the
 /// `view` body of `SlButton` is `__sofi_body_SlButton_view`.
 #[derive(Debug, Default)]
 pub(crate) struct Bodies {
     entries: BTreeMap<String, String>,
-    duplicates: BTreeSet<String>,
+    first_duplicate: Option<String>,
 }
 
 impl Bodies {
@@ -78,8 +44,8 @@ impl Bodies {
     /// The bodies of both.
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
-    pub(crate) fn merge(mut self, mut other: Self) -> Self {
-        self.duplicates.append(&mut other.duplicates);
+    pub(crate) fn merge(mut self, other: Self) -> Self {
+        self.first_duplicate = self.first_duplicate.into_iter().chain(other.first_duplicate).min();
         other.entries.into_iter().fold(self, insert_entry)
     }
 
@@ -119,13 +85,13 @@ impl Bodies {
 }
 
 fn verify_bodies(bodies: &Bodies, tokens: &TokenStream) -> Result<(), GenerationError> {
-    if bodies.entries.is_empty() && bodies.duplicates.is_empty() {
+    if bodies.entries.is_empty() && bodies.first_duplicate.is_none() {
         return Ok(());
     }
     let scan = scan_tokens(tokens, &bodies.entries);
     let duplicate = bodies
-        .duplicates
-        .first()
+        .first_duplicate
+        .as_ref()
         .map(|placeholder| GenerationError::DuplicateBody(placeholder.clone()));
     let in_body = find_body_placeholder(&bodies.entries);
     let in_text = [scan.placeholder_in_literal, in_body]
@@ -150,7 +116,8 @@ fn insert_entry(mut bodies: Bodies, (key, body): (String, String)) -> Bodies {
             slot.insert(body);
         }
         Entry::Occupied(slot) => {
-            crate::claim(&mut bodies.duplicates, slot.key().clone());
+            bodies.first_duplicate =
+                bodies.first_duplicate.into_iter().chain([slot.key().clone()]).min();
         }
     }
     bodies
@@ -558,6 +525,25 @@ fn b() {
         assert_eq!(
             spliced(&dup, &quote! {}, &view(&name("One"))),
             "two markup bodies for __sofi_body_One_view"
+        );
+    }
+
+    #[test]
+    fn merged_duplicate_diagnostic_uses_the_smallest_placeholder() {
+        let left = Bodies::default().with(&name("Zulu"), "view", String::new()).with(
+            &name("Zulu"),
+            "view",
+            String::new(),
+        );
+        let right = Bodies::default().with(&name("Alpha"), "view", String::new()).with(
+            &name("Alpha"),
+            "view",
+            String::new(),
+        );
+        let merged = left.merge(right);
+        assert_eq!(
+            spliced(&merged, &quote! {}, ""),
+            "two markup bodies for __sofi_body_Alpha_view"
         );
     }
 

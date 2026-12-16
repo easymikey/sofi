@@ -3315,11 +3315,11 @@ fn make_union<'a>(items: impl IntoIterator<Item = EvalType<'a>>) -> EvalType<'a>
     let mut items = items.into_iter().flat_map(union_items);
     let Some(first) = items.next() else { return EvalType::Never };
     let Some(second) = items.next() else { return first };
-    let mut seen = BTreeSet::new();
+    let mut seen = crate::Seen::default();
     let flat: Vec<_> = [first, second]
         .into_iter()
         .chain(items)
-        .filter(|item| crate::claim(&mut seen, eval_key(item)))
+        .filter(|item| seen.record(eval_key(item)))
         .collect();
     if flat.iter().any(|x| matches!(x, EvalType::Any)) {
         return EvalType::Any;
@@ -3403,8 +3403,8 @@ fn obj_keys(obj: &EvalObject<'_>) -> Vec<PropKey> {
     obj.layers
         .iter()
         .flat_map(layer_keys)
-        .scan(BTreeSet::new(), |seen, key| {
-            Some(crate::claim(seen, key.name.clone()).then_some(key))
+        .scan(crate::Seen::default(), |seen, key| {
+            Some(seen.record(key.name.clone()).then_some(key))
         })
         .flatten()
         .collect()
@@ -3742,12 +3742,12 @@ fn lower_eval_union<'a>(
         let member = UnionMember::try_from(items.into_iter().next()?).ok()?;
         return Some(wrap_alias_kind(alias_hint, vec![member]));
     }
-    let mut seen = BTreeSet::new();
+    let mut seen = crate::Seen::default();
     let members = items
         .into_iter()
         .map(UnionMember::try_from)
         .filter(|result| match result {
-            Ok(member) => crate::claim(&mut seen, member.clone()),
+            Ok(member) => seen.record(member.clone()),
             Err(NotUnionMember) => true,
         })
         .collect::<Result<Vec<_>, _>>()
@@ -3960,7 +3960,7 @@ fn write_ts_type(
         arguments: BTreeMap::new(),
         context: Precedence::Loose,
         shadowed: BTreeMap::new(),
-        inferred: BTreeSet::new(),
+        inferred: crate::Seen::default(),
     };
     printer.visit_ts_type(ty);
     let tail = Span::new(printer.cursor, span.end).source_text(source);
@@ -3982,7 +3982,7 @@ struct TypePrinter<'s, 'a, 'env> {
     arguments: BTreeMap<&'a str, Precedence>,
     context: Precedence,
     shadowed: BTreeMap<&'a str, usize>,
-    inferred: BTreeSet<&'a str>,
+    inferred: crate::Seen<&'a str>,
 }
 
 // Only the first live binding matters: shadowing a local again leaves it local.
@@ -4045,7 +4045,7 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
     }
 
     fn visit_ts_infer_type(&mut self, it: &TSInferType<'a>) {
-        crate::claim(&mut self.inferred, it.type_parameter.name.name.as_str());
+        self.inferred.record(it.type_parameter.name.name.as_str());
         walk::walk_ts_infer_type(self, it);
     }
 
@@ -4058,7 +4058,7 @@ impl<'a> Visit<'a> for TypePrinter<'_, 'a, '_> {
         self.context = Precedence::Loose;
         let depth = self.shadowed.len();
         let bindings = core::mem::replace(&mut self.inferred, outer);
-        shadow(&mut self.shadowed, bindings);
+        shadow(&mut self.shadowed, bindings.into_keys());
         self.visit_ts_type(&it.true_type);
         restore(&mut self.shadowed, depth);
         self.visit_ts_type(&it.false_type);

@@ -4329,6 +4329,7 @@ dependencies = [
  "sha2",
  "sofi-compile-tests",
  "sofi-core",
+ "sofi-io",
  "sofi-macros",
  "sofi-types",
  "strsim",
@@ -4356,6 +4357,7 @@ dependencies = [
  "sha2",
  "sofi",
  "sofi-core",
+ "sofi-io",
  "sofi-testkit",
  "tar",
  "tempfile",
@@ -4405,6 +4407,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofi-io"
+version = "0.5.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "sofi-macros"
 version = "0.5.0"
 dependencies = [
@@ -4431,6 +4440,7 @@ dependencies = [
  "serde_json",
  "sofi",
  "sofi-compile-tests",
+ "sofi-testkit",
  "sofi-types",
  "syn 2.0.119",
  "tempfile",

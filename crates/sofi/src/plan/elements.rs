@@ -51,6 +51,8 @@ use crate::{
 #[must_use]
 pub struct Elements<B> {
     pub(crate) manifest: PathBuf,
+    #[cfg(test)]
+    fixture: Option<String>,
     types: Option<PathBuf>,
     import_base: ImportBase,
     bundle_url: Option<String>,
@@ -102,6 +104,8 @@ impl<B: Backend + Default> Elements<B> {
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
         Self {
             manifest: manifest.into(),
+            #[cfg(test)]
+            fixture: None,
             types: None,
             import_base: ImportBase::default(),
             bundle_url: None,
@@ -326,21 +330,14 @@ impl<B: Backend + Default> Elements<B> {
         validate_selection(self.select(scripts)?, &self.manifest, allow_empty)
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_manifest_json(json: &str) -> Self {
+        Self { fixture: Some(json.to_owned()), ..Self::new("custom-elements.json") }
+    }
+
     fn select(&self, scripts: Scripts) -> Result<Selected, Errors> {
-        let packages = Packages {
-            #[cfg(feature = "packages")]
-            cache: self.cache.as_ref(),
-            pins: self.pins.as_ref(),
-        };
-        let import_base = (self.loader == Loader::ImportMap).then_some(&self.import_base);
         let allocator = oxc_allocator::Allocator::default();
-        let inputs = read::read(
-            (&allocator, &self.manifest),
-            (self.types.as_deref(), &self.tokens),
-            import_base,
-            packages,
-        )
-        .map_err(Errors::from)?;
+        let inputs = inputs(self, &allocator).map_err(Errors::from)?;
         let read::Inputs { source, manifest, package_json, tokens_css, tracked } = inputs;
         let read::ManifestInputs { manifest, declarations, cache_diagnostics } = manifest?;
         let (all, manifest_diagnostics) = model::elements(&manifest, Some(&declarations));
@@ -439,6 +436,29 @@ impl<B: Backend + Default> Elements<B> {
             package_json: package_json.map(|package| package.path),
         })
     }
+}
+
+fn inputs<'a, B>(
+    elements: &Elements<B>,
+    allocator: &'a oxc_allocator::Allocator,
+) -> Result<read::Inputs<'a>, Error> {
+    #[cfg(test)]
+    if let Some(json) = &elements.fixture {
+        return read::fixture(json);
+    }
+
+    let packages = Packages {
+        #[cfg(feature = "packages")]
+        cache: elements.cache.as_ref(),
+        pins: elements.pins.as_ref(),
+    };
+    let import_base = (elements.loader == Loader::ImportMap).then_some(&elements.import_base);
+    read::read(
+        (allocator, &elements.manifest),
+        (elements.types.as_deref(), &elements.tokens),
+        import_base,
+        packages,
+    )
 }
 
 /// Validated, renamed elements with package specifiers, before Rust code generation.

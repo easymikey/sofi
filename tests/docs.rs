@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use sofi_testkit::fixture;
 
     #[test]
     fn documents_sections_and_deprecations() {
@@ -34,7 +35,7 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom-elements.json");
-        std::fs::write(&path, manifest.to_string()).unwrap();
+        fixture::put(&path, manifest.to_string()).unwrap();
         let code = sofi::Elements::<sofi::Html>::new(path).generate().unwrap().to_string();
         let file = syn::parse_file(&code).unwrap();
         let element = file
@@ -102,14 +103,10 @@ mod tests {
         let code = crate::support::fixture_code::<sofi::Html>(fixture);
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("lib.rs");
-        std::fs::write(&file, code).unwrap();
-        let output = std::process::Command::new("rustdoc")
-            .args(["--test", "--edition", "2024", "--crate-name", "hostile"])
-            .arg(&file)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{text}\n{}", String::from_utf8_lossy(&output.stderr));
+        fixture::put(&file, code).unwrap();
+        let output = fixture::doctests("hostile", &file).unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(output.status.success(), "{text}\n{}", String::from_utf8(output.stderr).unwrap());
         assert!(text.contains("running 0 tests"), "{text}");
     }
 }

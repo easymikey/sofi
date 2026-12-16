@@ -6,7 +6,7 @@ use super::{
 use crate::{Cache, Elements, TagName, used::UsedMentions};
 use serde::{Deserialize, Serialize};
 use sofi_core::codegen::Backend;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Component {
@@ -52,7 +52,7 @@ pub(super) struct Generated {
 }
 
 pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
-    let mut tags: BTreeSet<_> =
+    let mut tags: crate::Seen<_> =
         rows.iter().filter(|row| mentioned(row, mentions)).map(|row| &row.tag).collect();
     if tags.is_empty() {
         return BTreeSet::new();
@@ -60,19 +60,28 @@ pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Se
     // Keep every module sharing a tag contiguous without allocating a Vec per tag.
     let mut by_tag: Vec<_> = rows.iter().collect();
     by_tag.sort_unstable_by_key(|row| &row.tag);
-    let mut frontier: VecDeque<_> = tags.iter().copied().collect();
-    while let Some(tag) = frontier.pop_front() {
-        let start = by_tag.partition_point(|row| &row.tag < tag);
-        let tail = by_tag.get(start..).unwrap_or_default();
-        let matching = tail.iter().take_while(|row| &row.tag == tag);
-        frontier.extend(
-            matching.flat_map(|row| &row.dependencies).filter(|dep| crate::claim(&mut tags, *dep)),
-        );
+    let mut frontier: Vec<_> = tags.iter().copied().collect();
+    while !frontier.is_empty() {
+        frontier = frontier
+            .into_iter()
+            .flat_map(|tag| dependencies(&by_tag, tag))
+            .filter(|dep| tags.record(*dep))
+            .collect();
     }
     rows.iter()
         .filter(|r| tags.contains(&r.tag))
         .map(|r| Selected { tag: r.tag.clone(), module: r.module.clone() })
         .collect()
+}
+
+fn dependencies<'a>(
+    by_tag: &'a [&'a Component],
+    tag: &'a TagName,
+) -> impl Iterator<Item = &'a TagName> {
+    let start = by_tag.partition_point(|row| &row.tag < tag);
+    let tail = by_tag.get(start..).unwrap_or_default();
+    let matching = tail.iter().take_while(move |row| &row.tag == tag);
+    matching.flat_map(|row| &row.dependencies)
 }
 
 pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Option<String> {
@@ -95,31 +104,44 @@ fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
 }
 
 pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Generated, BuildError> {
-    let mut generated = Generated { components: Vec::new(), modules: BTreeMap::new() };
-    for lib in &project.libs {
-        let (rows, code) = match lib.settings.backend {
-            Backend::Html => library::<crate::Html>(lib, project, cache),
-            #[cfg(feature = "maud-macro")]
-            Backend::Maud => library::<crate::maud::TypedMaud>(lib, project, cache),
-            #[cfg(not(feature = "maud-macro"))]
-            Backend::Maud => library::<crate::maud::Maud>(lib, project, cache),
-            Backend::Askama => library::<crate::askama::Askama>(lib, project, cache),
-            Backend::Leptos => library::<crate::leptos::Leptos>(lib, project, cache),
-            Backend::Dioxus => library::<crate::dioxus::Dioxus>(lib, project, cache),
-        }?;
-        let package = lib.name.as_str().trim_start_matches('@');
-        let name = sofi_core::config::rust_name(&format!("lib_{package}"));
-        let conflict =
-            || BuildError::InvalidInput(format!("conflicting library module name {name}"));
-        generated
-            .modules
-            .insert(name.clone(), code)
-            .is_none()
-            .then_some(())
-            .ok_or_else(conflict)?;
-        generated.components.extend(rows);
+    let mut modules = BTreeMap::new();
+    let rows = project
+        .libs
+        .iter()
+        .map(|lib| {
+            let (rows, code) = match lib.settings.backend {
+                Backend::Html => library::<crate::Html>(lib, project, cache),
+                #[cfg(feature = "maud-macro")]
+                Backend::Maud => library::<crate::maud::TypedMaud>(lib, project, cache),
+                #[cfg(not(feature = "maud-macro"))]
+                Backend::Maud => library::<crate::maud::Maud>(lib, project, cache),
+                Backend::Askama => library::<crate::askama::Askama>(lib, project, cache),
+                Backend::Leptos => library::<crate::leptos::Leptos>(lib, project, cache),
+                Backend::Dioxus => library::<crate::dioxus::Dioxus>(lib, project, cache),
+            }?;
+            let package = lib.name.as_str().trim_start_matches('@');
+            let name = sofi_core::config::rust_name(&format!("lib_{package}"));
+            add_module(&mut modules, name, code)?;
+            Ok::<_, BuildError>(rows)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Generated { modules, components: rows.into_iter().flatten().collect() })
+}
+
+fn add_module(
+    modules: &mut BTreeMap<String, String>,
+    name: String,
+    code: String,
+) -> Result<(), BuildError> {
+    match modules.entry(name) {
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(code);
+            Ok(())
+        }
+        std::collections::btree_map::Entry::Occupied(slot) => {
+            Err(BuildError::InvalidInput(format!("conflicting library module name {}", slot.key())))
+        }
     }
-    Ok(generated)
 }
 
 fn library<B: crate::Backend + Default>(

@@ -1,10 +1,5 @@
 //! Cargo-driven bindings and self-contained browser assets. No CLI, Node, or network.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the build-script adapter owns project and OUT_DIR I/O"
-)]
-
 pub mod bundle;
 mod catalog;
 mod digests;
@@ -18,9 +13,9 @@ use crate::{Cache, used::UsedMentions};
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use sofi_io as fs;
 use std::{
     collections::BTreeSet,
-    fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
@@ -75,7 +70,7 @@ pub fn sync_used_bundle() -> Result<(), BuildError> {
     let root = crate::packages::env_path("CARGO_MANIFEST_DIR")
         .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
     let out = crate::packages::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
-    let mut cargo = io::stdout().lock();
+    let mut cargo = sofi_io::stdout().lock();
     let (cache, inputs) = cache_inputs(crate::packages::env_path);
     inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;
@@ -186,7 +181,7 @@ enum OutputStatus {
 
 fn output_status(previous: Option<&State>, out: &Path) -> OutputStatus {
     let complete = previous.is_some_and(|s| {
-        s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| f.is_file()))
+        s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| fs::is_file(&f)))
     });
     if complete { OutputStatus::Complete } else { OutputStatus::Incomplete }
 }
@@ -228,7 +223,7 @@ fn selection_warning(
 
 fn remove_stale(out: &Path, path: &Path) -> io::Result<()> {
     let dest = safe_destination(out, path)?;
-    if dest.is_file() {
+    if fs::is_file(&dest) {
         fs::remove_file(dest)?;
     }
     Ok(())
@@ -265,28 +260,11 @@ fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
     read_text_bytes(path).map_err(|err| at_path(path, &err))
 }
 
-fn unchanged(path: &Path, bytes: &[u8]) -> io::Result<bool> {
-    use io::Read as _;
-    let mut file = fs::File::open(path)?;
-    let mut buffer = [0; 8192];
-    let equal = bytes.chunks(buffer.len()).all(|chunk| {
-        buffer
-            .get_mut(..chunk.len())
-            .is_some_and(|part| file.read_exact(part).is_ok() && part == chunk)
-    });
-    Ok(equal && file.read(&mut buffer)? == 0)
-}
-
 fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if unchanged(path, bytes).unwrap_or(false) {
+    if fs::unchanged(path, bytes).unwrap_or(false) {
         return Ok(());
     }
-    let parent = path.parent().ok_or_else(|| invalid("output has no directory"))?;
-    fs::create_dir_all(parent)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(bytes)?;
-    tmp.persist(path)?;
-    Ok(())
+    fs::replace(path, bytes)
 }
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
@@ -302,7 +280,7 @@ fn cache_inputs(
 ) -> (Option<Cache>, BTreeSet<&'static str>) {
     let mut inputs = BTreeSet::new();
     let cache = Cache::from_env(|key| {
-        inputs.insert(key);
+        inputs = &inputs | &BTreeSet::from([key]);
         var(key)
     });
     (cache, inputs)
@@ -340,18 +318,19 @@ mod warning_tests {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
         let config =
             format!("[dependencies]\n'@acme/kit'={{path={:?}}}\n", project.to_str().unwrap());
-        fs::write(root.join("sofi.toml"), config).unwrap();
-        fs::create_dir(root.join("src")).unwrap();
+        sofi_io::fixtures::write(root.join("sofi.toml"), config).unwrap();
+        sofi_io::fixtures::create_dir(root.join("src")).unwrap();
         let source = root.join("src/lib.rs");
-        fs::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
+        sofi_io::fixtures::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
         let cold = sync_project(root, &out, None).unwrap().warning.unwrap();
         assert!(cold.contains("<other-notice>") && cold.contains("Check the tag spelling"));
         assert_eq!(sync_project(root, &out, None).unwrap().warning, Some(cold));
-        fs::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
+        sofi_io::fixtures::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
-        fs::write(&source, "fn page() { html! { x-button {} other-notice {} } }").unwrap();
+        sofi_io::fixtures::write(&source, "fn page() { html! { x-button {} other-notice {} } }")
+            .unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
-        fs::write(source, "").unwrap();
+        sofi_io::fixtures::write(source, "").unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
     }
 }

@@ -3,6 +3,7 @@ mod tests {
     //! The same renames through [`sofi::html::Elements`] on the fixture
     //! files.
 
+    use sofi_testkit::fixture;
     use std::error::Error as StdError;
 
     use rstest::rstest;
@@ -33,7 +34,7 @@ mod tests {
             serde_json::json!({"modules": [{"path": "ui.js", "declarations": declarations}]});
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom-elements.json");
-        std::fs::write(&path, manifest.to_string()).unwrap();
+        fixture::put(&path, manifest.to_string()).unwrap();
         let generated = Elements::new(&path).strip_prefix("ui-").generate().unwrap();
         let code = generated.to_string();
         assert!(code.contains("pub struct Button("));

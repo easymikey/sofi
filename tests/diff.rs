@@ -1,12 +1,13 @@
 #[cfg(test)]
 mod tests {
     use sofi::GeneratedModule;
+    use sofi_testkit::fixture;
 
     /// The elements of a manifest with one `x-a` element declaring `slots`.
     fn with_slots(slots: &str) -> GeneratedModule {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::put(
             &path,
             format!(
                 r#"{{"schemaVersion":"1.0.0","modules":[{{"kind":"javascript-module","path":"x.js","declarations":[{{"kind":"class","name":"X","customElement":true,"tagName":"x-a","slots":[{slots}]}}]}}]}}"#
@@ -28,7 +29,7 @@ mod tests {
                 "kind":"field", "name":"callbacks", "type":{"text":ty}
             }]
         }]}]});
-        std::fs::write(&path, manifest.to_string()).unwrap();
+        fixture::put(&path, manifest.to_string()).unwrap();
         sofi::html::Elements::new(path).generate().unwrap()
     }
 
@@ -74,7 +75,7 @@ mod tests {
         let build = |json: &str| {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("custom-elements.json");
-            std::fs::write(&path, json).unwrap();
+            fixture::put(&path, json).unwrap();
             sofi::html::Elements::new(path).generate().unwrap()
         };
         assert_eq!(whats(&build(old_json), &build(new_json)), expected);

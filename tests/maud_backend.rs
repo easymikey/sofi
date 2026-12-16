@@ -1,4 +1,5 @@
 use button::{SlButton, SlButtonVariant};
+use maud::PreEscaped;
 use rstest::rstest;
 use sofi_compile_tests::for_maud::{button, shoelace};
 
@@ -13,7 +14,6 @@ fn button(id: &str) -> shoelace::SlButton {
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::disallowed_methods, reason = "maud::html! expands to String::push_str")]
     use super::*;
 
     #[rstest]
@@ -32,11 +32,11 @@ mod tests {
     #[test]
     fn renders_inside_html_macro() {
         let markup = maud::html! {
-            p { "a & b" }
+            (PreEscaped("<p>")) ("a & b") (PreEscaped("</p>"))
             (SlButton::new()
                 .label("Say \"hi\" & <go>")
                 .variant(SlButtonVariant::Danger)
-                .children(maud::PreEscaped("<b>Go</b>".to_owned())))
+                .children(PreEscaped("<b>Go</b>".to_owned())))
         };
         assert_eq!(
             markup.into_string(),
@@ -47,7 +47,11 @@ mod tests {
 
     #[test]
     fn setters_build_an_element_inside_html_macro() {
-        let markup = maud::html! { form { (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" })) } };
+        let markup = maud::html! {
+            (PreEscaped("<form>"))
+            (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { ("Delete") }))
+            (PreEscaped("</form>"))
+        };
         let chained = SlButton::new().label("Go").disabled(true);
         assert_eq!(
             markup.into_string(),
@@ -71,17 +75,17 @@ mod tests {
 
     #[test]
     fn escapes_children_unless_pre_escaped() {
-        let text = maud::html! { (SlButton::new().children(maud::html! { "<script>" })) };
+        let text = maud::html! { (SlButton::new().children(maud::html! { ("<script>") })) };
         assert_eq!(text.into_string(), "<sl-button>&lt;script&gt;</sl-button>");
         let raw = maud::html! {
-            (SlButton::new().children(maud::PreEscaped("<b>Go</b>".to_owned())))
+            (SlButton::new().children(PreEscaped("<b>Go</b>".to_owned())))
         };
         assert_eq!(raw.into_string(), "<sl-button><b>Go</b></sl-button>");
     }
 
     #[test]
     fn renders_renderable_children_and_named_slot_markup() {
-        let rich = maud::html! { span { "rich" } };
+        let rich = maud::html! { (PreEscaped("<span>rich</span>")) };
         let nested = SlButton::new().label("inner");
         let card =
             shoelace::SlCard::new().children("plain & <escaped>").footer_markup("slot & <text>");
@@ -94,9 +98,9 @@ mod tests {
                 (SlButton::new().children(String::from("owned & <text>")))
                 (SlButton::new().children(rich))
                 (SlButton::new().children(nested))
-                (SlButton::new().children(maud::PreEscaped("<b>Go</b>")))
+                (SlButton::new().children(PreEscaped("<b>Go</b>")))
                 (SlButton::new().children(42))
-                (shoelace::SlCard::new().footer_markup(maud::html! { em { "ok" } }))
+                (shoelace::SlCard::new().footer_markup(maud::html! { (PreEscaped("<em>ok</em>")) }))
             }
             .into_string(),
             concat!(
@@ -112,7 +116,7 @@ mod tests {
 
     #[test]
     fn named_slot_markup_keeps_its_span() {
-        let card = shoelace::SlCard::new().footer_markup(maud::html! { "Total" });
+        let card = shoelace::SlCard::new().footer_markup(maud::html! { ("Total") });
         assert_eq!(
             maud::html! { (card) }.into_string(),
             r#"<sl-card><span slot="footer" style="display:contents">Total</span></sl-card>"#

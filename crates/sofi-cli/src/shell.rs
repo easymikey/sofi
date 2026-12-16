@@ -506,14 +506,14 @@ pub(crate) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool
 }
 
 pub(crate) fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
-    String::from_utf8(sofi::build::read_text_bytes(path.as_ref())?)
+    String::from_utf8(sofi_io::read_text_bytes(path.as_ref())?)
         .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
 }
 
 /// The file at `path` as the plan asks for it; a missing file is an answer,
 /// not an error.
 pub(crate) fn read_file(path: &Path) -> Result<File, FileError> {
-    match sofi::build::read_text_bytes(path) {
+    match sofi_io::read_text_bytes(path) {
         Ok(bytes) => Ok(File::Found { path: path.to_owned(), bytes, mode: mode_of(path) }),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             Ok(File::Missing { path: path.to_owned() })

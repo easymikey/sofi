@@ -65,7 +65,7 @@ fn report_oversize(sender: &mpsc::SyncSender<PathBuf>, path: &Path, err: &io::Er
 
 impl PackageFs for ResolverFs {
     fn is_file(&self, path: &Path) -> bool {
-        path.is_file()
+        sofi_io::is_file(path)
     }
 }
 
@@ -418,7 +418,7 @@ fn read_module<'a, F: PackageFs>(
 }
 
 fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
-    loader.fs.canonicalize(dir).ok().or_else(|| std::path::absolute(dir).ok())
+    loader.fs.canonicalize(dir).ok().or_else(|| sofi_io::absolute(dir).ok())
 }
 
 fn bounded_resolved<F: PackageFs>(
@@ -747,14 +747,8 @@ fn within(roots: &[PathBuf], file: &Path) -> bool {
 /// directory that cannot be read is an error naming it.
 #[cfg(feature = "packages")]
 pub(crate) fn files_in(root: &Path) -> Result<Vec<PathBuf>, Error> {
-    let mut stack = vec![root.to_path_buf()];
-    let mut files = Vec::new();
-    while let Some(dir) = stack.pop() {
-        let (subdirs, entries) = scan_dir(root, &dir)?;
-        stack.extend(subdirs);
-        files.extend(entries);
-    }
-    Ok(files)
+    let batches = crate::files::depth_first(root, |dir| scan_dir(root, &dir));
+    Ok(batches.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
 
 #[cfg(feature = "packages")]
@@ -766,11 +760,11 @@ enum DirItem {
 #[cfg(feature = "packages")]
 fn classify_entry(
     root: &Path,
-    entry: io::Result<std::fs::DirEntry>,
+    entry: io::Result<sofi_io::DirEntry>,
     unread: &impl Fn(io::Error) -> Error,
 ) -> Result<Option<DirItem>, Error> {
     let entry = entry.map_err(unread)?;
-    let kind = entry.file_type().map_err(unread)?;
+    let kind = sofi_io::file_type(&entry).map_err(unread)?;
     if !sofi_types::package_json::ordinary_package_name(&entry.file_name(), kind.is_dir()) {
         return Ok(None);
     }
@@ -789,7 +783,7 @@ fn classify_entry(
 #[cfg(feature = "packages")]
 fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
     let unread = |source| Error::Read { path: dir.to_path_buf(), source };
-    let items: Vec<DirItem> = std::fs::read_dir(dir)
+    let items: Vec<DirItem> = sofi_io::read_dir(dir)
         .map_err(&unread)?
         .filter_map(|entry| classify_entry(root, entry, &unread).transpose())
         .collect::<Result<_, _>>()?;
@@ -837,7 +831,7 @@ mod tests {
     fn a_cached_package_counts_only_under_the_integrity_the_lock_names() {
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
-        let package_json = |into: &Path| std::fs::write(into.join("package.json"), "{}");
+        let package_json = |into: &Path| sofi_io::fixtures::write(into.join("package.json"), "{}");
         let real = integrity(b"lit 3.3.1");
         cache.package(&integrity(b"evil")).store(package_json).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: real.clone() };

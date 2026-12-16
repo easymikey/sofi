@@ -38,12 +38,13 @@ mod client_refs {
     use std::path::Path;
 
     use sofi::leptos::{Codegen, Elements};
+    use sofi_testkit::fixture;
 
     #[test]
     fn parent_import_follows_emitted_types_and_helpers() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::put(
             &manifest,
             r#"{"modules":[{"path":"elements.js","declarations":[
             {"name":"XButton","customElement":true,"tagName":"x-button","attributes":[
@@ -113,7 +114,7 @@ mod client_refs {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::put(
             &manifest,
             r#"{"modules":[{"path":"elements.js","declarations":[
             {"name":"XInput","customElement":true,"tagName":"x-input",

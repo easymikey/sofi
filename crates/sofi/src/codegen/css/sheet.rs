@@ -1,13 +1,13 @@
 //! Read declarations and theme selectors from CSS Syntax tokens; values are opaque.
+use crate::Seen;
 use css_tokenize::Token;
-use std::collections::BTreeSet;
 
 const MAX_DEPTH: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Vocabulary {
-    pub(super) tokens: BTreeSet<String>,
-    pub(super) themes: BTreeSet<(String, String)>,
+    pub(super) tokens: Seen<String>,
+    pub(super) themes: Seen<(String, String)>,
 }
 
 pub(super) fn parse(sheets: &[String]) -> Vocabulary {
@@ -76,7 +76,7 @@ fn declaration(result: &mut Vocabulary, statement: &[Token], depth: usize) {
     if (1..=MAX_DEPTH).contains(&depth)
         && let Some(name) = property(statement)
     {
-        crate::claim(&mut result.tokens, name.to_owned());
+        result.tokens.record(name.to_owned());
     }
 }
 
@@ -98,7 +98,7 @@ fn remember_class(result: &mut Vocabulary, token: &Token, dot: bool) {
         && let Token::Ident(class) = token
         && let Some(name) = theme_name(class)
     {
-        crate::claim(&mut result.themes, (name.to_owned(), class.clone()));
+        result.themes.record((name.to_owned(), class.clone()));
     }
 }
 

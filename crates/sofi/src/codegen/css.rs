@@ -374,10 +374,7 @@ pub(super) fn tokens_module(css_files: &[String], strip_prefix: Option<&str>) ->
     })
 }
 
-fn token_declarations(
-    tokens: &std::collections::BTreeSet<String>,
-    name: impl Fn(&str) -> String,
-) -> TokenStream {
+fn token_declarations(tokens: &crate::Seen<String>, name: impl Fn(&str) -> String) -> TokenStream {
     if tokens.is_empty() {
         return TokenStream::new();
     }

@@ -1,16 +1,17 @@
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
+    use sofi_testkit::fixture;
+    use std::path::Path;
 
     use quote::ToTokens;
     use sofi::{Backend, Cache, Diagnostic, Elements, GeneratedModule, Html, Member, Pin, Pins};
 
     fn fixture(manifest: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("custom-elements.json"), manifest).unwrap();
+        fixture::put(dir.path().join("custom-elements.json"), manifest).unwrap();
         files
             .iter()
-            .try_for_each(|(name, text)| std::fs::write(dir.path().join(name), text))
+            .try_for_each(|(name, text)| fixture::put(dir.path().join(name), text))
             .unwrap();
         dir
     }
@@ -22,24 +23,18 @@ mod tests {
     /// Compile and run a caller of the generated public API, without rendering markup.
     fn run(generated: &GeneratedModule, caller: &str) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("generated.rs"), generated.to_string()).unwrap();
+        fixture::put(dir.path().join("generated.rs"), generated.to_string()).unwrap();
         let main = dir.path().join("main.rs");
-        std::fs::write(
+        fixture::put(
             &main,
             format!("mod generated; use generated::*;\nfn main() {{ {caller} }}\n"),
         )
         .unwrap();
         let executable = dir.path().join("caller");
-        let compiled = Command::new("rustc")
-            .arg("--edition=2024")
-            .arg(&main)
-            .arg("-o")
-            .arg(&executable)
-            .output()
-            .unwrap();
-        assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
-        let output = Command::new(&executable).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let compiled = fixture::rustc().arg(&main).arg("-o").arg(&executable).output().unwrap();
+        assert!(compiled.status.success(), "{}", String::from_utf8(compiled.stderr).unwrap());
+        let output = fixture::run_binary(&executable).unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
     }
 
     fn public_tags(generated: &GeneratedModule) -> Vec<String> {
@@ -193,13 +188,13 @@ mod tests {
         let name = format!("p{number}");
         let pin = Pin { version: "1.0.0".parse().unwrap(), integrity: integrity.parse().unwrap() };
         let package = cache.package(&pin.integrity);
-        std::fs::create_dir_all(package.path()).unwrap();
-        std::fs::write(
+        fixture::new_dir(package.path()).unwrap();
+        fixture::put(
             package.path().join("package.json"),
             format!(r#"{{"name":"{name}","version":"1.0.0","types":"index.d.ts"}}"#),
         )
         .unwrap();
-        std::fs::write(package.path().join("index.d.ts"), source).unwrap();
+        fixture::put(package.path().join("index.d.ts"), source).unwrap();
         (name.parse().unwrap(), pin)
     }
 

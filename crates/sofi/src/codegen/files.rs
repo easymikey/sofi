@@ -337,20 +337,20 @@ fn dependencies(
     items: &[NamedItem],
     included: impl Fn(&str) -> bool,
 ) -> BTreeMap<&str, BTreeSet<&str>> {
-    let mut deps = BTreeMap::new();
+    let mut deps = BTreeMap::<_, crate::Seen<_>>::new();
     let keyed = items.iter().filter_map(|(key, names, _)| Some((key.as_deref()?, names)));
     for (key, names) in keyed.filter(|(key, _)| included(key)) {
         let refs = deps.entry(key).or_default();
         let local = names.iter().map(String::as_str).filter(|&name| name != key && included(name));
         add_references(refs, local);
     }
-    deps
+    deps.into_iter().map(|(key, refs)| (key, refs.into_keys().collect())).collect()
 }
 
-fn add_references<'a>(refs: &mut BTreeSet<&'a str>, names: impl Iterator<Item = &'a str>) {
-    names.for_each(|name| {
-        crate::claim(refs, name);
-    });
+fn add_references<'a>(refs: &mut crate::Seen<&'a str>, names: impl Iterator<Item = &'a str>) {
+    for name in names {
+        refs.record(name);
+    }
 }
 
 /// A second distinct element reaching a helper makes it shared. Several roots
@@ -504,23 +504,21 @@ fn closure<'a>(
     seen: BTreeSet<&'a str>,
     frontier: impl IntoIterator<Item = &'a str>,
 ) -> BTreeSet<&'a str> {
-    let mut visited = seen;
-    let first: BTreeSet<&'a str> = frontier
-        .into_iter()
-        .filter(|name| allowed(name) && crate::claim(&mut visited, *name))
-        .collect();
+    let mut visited: crate::Seen<_> = seen.into_iter().collect();
+    let first: BTreeSet<&'a str> =
+        frontier.into_iter().filter(|name| allowed(name) && visited.record(*name)).collect();
     drop(
         core::iter::successors(Some(first).filter(|f| !f.is_empty()), |current| {
             let next: BTreeSet<&'a str> = current
                 .iter()
                 .flat_map(|name| deps.get(name).into_iter().flatten().copied())
-                .filter(|name| allowed(name) && crate::claim(&mut visited, *name))
+                .filter(|name| allowed(name) && visited.record(*name))
                 .collect();
             (!next.is_empty()).then_some(next)
         })
         .last(),
     );
-    visited
+    visited.into_keys().collect()
 }
 
 /// Puts each entry of a shared array that names an element struct behind
@@ -700,7 +698,7 @@ fn key(item: &syn::Item) -> Option<String> {
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
 fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
+    let mut names = crate::Seen::default();
     if let syn::Item::Enum(item) = item {
         item.variants
             .iter()
@@ -708,24 +706,21 @@ fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
     } else {
         collect_idents(item.to_token_stream(), &mut names);
     }
-    let mut in_bodies = BTreeSet::new();
-    for name in &names {
+    let mut in_bodies = crate::Seen::default();
+    for name in names.iter() {
         collect_idents(bodies.tokens(name), &mut in_bodies);
     }
-    if !in_bodies.is_empty() {
-        names.append(&mut in_bodies);
-    }
-    names
+    names.into_keys().chain(in_bodies.into_keys()).collect()
 }
 
 /// Identifiers that are unqualified or follow `self::`.
 pub(crate) fn idents(tokens: TokenStream) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
+    let mut names = crate::Seen::default();
     collect_idents(tokens, &mut names);
-    names
+    names.into_keys().collect()
 }
 
-fn collect_idents(tokens: TokenStream, names: &mut BTreeSet<String>) {
+fn collect_idents(tokens: TokenStream, names: &mut crate::Seen<String>) {
     tokens.into_iter().fold((0, false), |prefix, tree| tree_idents(prefix, tree, names));
 }
 
@@ -733,11 +728,11 @@ fn collect_idents(tokens: TokenStream, names: &mut BTreeSet<String>) {
 fn tree_idents(
     (colons, after_self): (usize, bool),
     tree: TokenTree,
-    names: &mut BTreeSet<String>,
+    names: &mut crate::Seen<String>,
 ) -> (usize, bool) {
     match tree {
         TokenTree::Ident(ident) if colons < 2 || after_self => {
-            crate::claim(names, ident.to_string());
+            names.record(ident.to_string());
             (0, ident == "self")
         }
         TokenTree::Group(group) => {

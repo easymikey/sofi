@@ -100,14 +100,14 @@ impl PackageRegistry {
 
 pub(super) fn preloaded(
     cached: &[(PackageId, PathBuf)],
-    mut by_name: BTreeMap<PackageName, PackageDir>,
+    by_name: BTreeMap<PackageName, PackageDir>,
 ) -> std::io::Result<PackageRegistry> {
     let transitive = cached
         .iter()
         .filter(|(id, _)| !by_name.contains_key(&id.name))
         .map(|(id, root)| Ok((id.name.clone(), load_package_dir(root)?)))
         .collect::<std::io::Result<Vec<_>>>()?;
-    by_name.extend(transitive);
+    let by_name = by_name.into_iter().chain(transitive).collect();
     Ok(PackageRegistry { by_name, locked_entries: None })
 }
 
@@ -296,19 +296,16 @@ pub fn reachable_package_files(
 ) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, String> {
     let arena = Allocator::default();
     let graph = trace_graph(&arena, registry, entry_specifiers)?;
-    Ok(graph
-        .modules
-        .iter()
-        .filter_map(|module| registry.package_relative(&module.path))
-        .fold(BTreeMap::new(), insert_package_file))
-}
-
-fn insert_package_file(
-    mut per_pkg: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
-    (pkg_root, rel): (PathBuf, PathBuf),
-) -> BTreeMap<PathBuf, BTreeSet<PathBuf>> {
-    per_pkg.entry(pkg_root).or_default().insert(rel);
-    per_pkg
+    let mut files: Vec<_> =
+        graph.modules.iter().filter_map(|module| registry.package_relative(&module.path)).collect();
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(files
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter_map(|group| {
+            let root = group.first()?.0.clone();
+            Some((root, group.iter().map(|(_, rel)| rel.clone()).collect()))
+        })
+        .collect())
 }
 
 /// Result of bundling and minifying the reachable ESM graph.
@@ -424,28 +421,26 @@ fn trace_graph<'a>(
     entry_specifiers: &[String],
 ) -> Result<ModuleGraph<'a>, String> {
     let resolver = registry_resolver(registry);
-    let mut tracer =
-        Tracer { arena, registry, resolver: &resolver, ids: BTreeMap::new(), modules: Vec::new() };
+    let mut tracer = Tracer {
+        arena,
+        registry,
+        resolver: &resolver,
+        ids: BTreeMap::new(),
+        modules: BTreeMap::new(),
+    };
     let entries = entry_specifiers
         .iter()
-        .try_fold(Vec::new(), |entries, spec| push_entry(&mut tracer, entries, spec));
+        .filter_map(|spec| visit_entry_spec(&mut tracer, spec).transpose())
+        .collect::<Result<Vec<_>, _>>();
     if let Ok(path) = resolver.oversized.try_recv() {
         return Err(super::at_path(&path, &crate::files::read::too_large()).to_string());
     }
-    Ok(ModuleGraph { modules: tracer.modules, entries: entries? })
-}
-
-fn push_entry(
-    tracer: &mut Tracer<'_, '_>,
-    mut entries: Vec<usize>,
-    spec: &str,
-) -> Result<Vec<usize>, String> {
-    if let Some(id) = visit_entry_spec(tracer, spec)?
-        && !entries.contains(&id)
-    {
-        entries.push(id);
-    }
-    Ok(entries)
+    let mut seen = vec![false; tracer.modules.len()];
+    let entries = entries?
+        .into_iter()
+        .filter(|id| seen.get_mut(*id).is_some_and(|visited| !std::mem::replace(visited, true)))
+        .collect();
+    Ok(ModuleGraph { modules: tracer.modules.into_values().collect(), entries })
 }
 
 struct Tracer<'a, 'r> {
@@ -453,7 +448,7 @@ struct Tracer<'a, 'r> {
     registry: &'r PackageRegistry,
     resolver: &'r BrowserResolver,
     ids: BTreeMap<PathBuf, usize>,
-    modules: Vec<ParsedModule<'a>>,
+    modules: BTreeMap<usize, ParsedModule<'a>>,
 }
 
 fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<usize>, String> {
@@ -477,26 +472,25 @@ fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>
 
 fn visit_module_path(tracer: &mut Tracer<'_, '_>, path: &Path) -> Result<usize, String> {
     let canonical = canonical_or(path);
-    if let Some(&id) = tracer.ids.get(&canonical) {
-        return Ok(id);
+    // Reserve the traversal ID before following imports so cycles reuse it.
+    let id = tracer.ids.len();
+    match tracer.ids.entry(canonical.clone()) {
+        std::collections::btree_map::Entry::Occupied(slot) => return Ok(*slot.get()),
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(id);
+        }
     }
-    let id = tracer.modules.len();
-    let _: Option<usize> = tracer.ids.insert(canonical.clone(), id);
     let source = crate::files::read::text(&canonical)
         .map_err(|err| format!("cannot read JS module {}: {err}", canonical.display()))?;
     let text = tracer.arena.alloc_str(&source);
     drop(source);
-    tracer.modules.push(ParsedModule {
-        path: canonical.clone(),
-        source: text,
-        analysis: ModuleAnalysis::default(),
-        deps: BTreeMap::new(),
-    });
     let (deps, analysis) = trace_module_dependencies(tracer, &canonical, text)?;
-    if let Some(module) = tracer.modules.get_mut(id) {
-        module.deps = deps;
-        module.analysis = analysis;
-    }
+    tracer.modules.entry(id).or_insert(ParsedModule {
+        path: canonical,
+        source: text,
+        analysis,
+        deps,
+    });
     Ok(id)
 }
 
@@ -634,7 +628,7 @@ fn assemble_bundle(graph: &ModuleGraph<'_>) -> Result<String, String> {
         let () = writeln!(out, "function(__ex) {{\n{rewritten}\n}},").unwrap_or(());
         Ok::<_, String>(())
     })?;
-    out.push_str("];\n");
+    out += "];\n";
     graph.entries.iter().for_each(|entry_id| {
         let () = writeln!(out, "__e({entry_id});").unwrap_or(());
     });
@@ -642,9 +636,16 @@ fn assemble_bundle(graph: &ModuleGraph<'_>) -> Result<String, String> {
 }
 
 struct ModuleRewrite {
-    hoisted_imports: Vec<String>,
-    hoisted_exports: Vec<String>,
-    edits: Vec<(usize, usize, String)>,
+    hoisted_imports: String,
+    hoisted_exports: String,
+    // Final key component keeps source order for edits with equal spans.
+    edits: BTreeMap<(usize, usize, usize), String>,
+}
+
+impl ModuleRewrite {
+    fn edit(&mut self, start: usize, end: usize, replacement: String) {
+        self.edits.entry((start, end, self.edits.len())).or_insert(replacement);
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -679,9 +680,9 @@ fn rewrite_module(module: &ParsedModule<'_>, graph: &ModuleGraph<'_>) -> Result<
         source: module.source,
         deps: &module.deps,
         rewrite: ModuleRewrite {
-            hoisted_imports: Vec::new(),
-            hoisted_exports: Vec::new(),
-            edits: Vec::new(),
+            hoisted_imports: String::new(),
+            hoisted_exports: String::new(),
+            edits: BTreeMap::new(),
         },
         next_tmp: 0,
     };
@@ -721,7 +722,7 @@ fn rewrite_require(
     });
     let expr = if raw { format!("(0,__e({id}).default)") } else { format!("__e({id})") };
     let (start, end) = span_range(ctx.source, span);
-    ctx.rewrite.edits.push((start, end, expr));
+    ctx.rewrite.edit(start, end, expr);
     Ok(())
 }
 
@@ -748,7 +749,7 @@ fn visit_dynamic_import(ctx: &mut RewriteCtx<'_>, span: Option<Span>, spec: &str
         return;
     };
     let (start, end) = span_range(ctx.source, full_span);
-    ctx.rewrite.edits.push((start, end, format!("Promise.resolve(__e({dep_id}))")));
+    ctx.rewrite.edit(start, end, format!("Promise.resolve(__e({dep_id}))"));
 }
 
 fn visit_top_statement(ctx: &mut RewriteCtx<'_>, stmt: &Statement<'_>) -> Result<(), String> {
@@ -791,7 +792,7 @@ fn rewrite_import(
             .is_some_and(|specs| !specs.is_empty() && specs.iter().all(is_type_import_spec));
     if only_types {
         let (start, end) = span_range(ctx.source, decl.span);
-        ctx.rewrite.edits.push((start, end, String::new()));
+        ctx.rewrite.edit(start, end, String::new());
         return Ok(());
     }
     let source_spec = decl.source.value.as_str();
@@ -799,13 +800,13 @@ fn rewrite_import(
         return Err(unresolved_spec_error(ctx.path, source_spec));
     };
     let (start, end) = span_range(ctx.source, decl.span);
-    ctx.rewrite.edits.push((start, end, String::new()));
+    ctx.rewrite.edit(start, end, String::new());
     let Some(specifiers) = &decl.specifiers else {
-        ctx.rewrite.hoisted_imports.push(format!("__e({dep_id});"));
+        let () = writeln!(ctx.rewrite.hoisted_imports, "__e({dep_id});").unwrap_or(());
         return Ok(());
     };
     let tmp = fresh_tmp(ctx, "imp");
-    ctx.rewrite.hoisted_imports.push(format!("const {tmp} = __e({dep_id});"));
+    let () = writeln!(ctx.rewrite.hoisted_imports, "const {tmp} = __e({dep_id});").unwrap_or(());
     specifiers.iter().for_each(|specifier| {
         push_import_binding(&mut ctx.rewrite.hoisted_imports, &tmp, specifier);
     });
@@ -813,7 +814,7 @@ fn rewrite_import(
 }
 
 fn push_import_binding(
-    hoisted: &mut Vec<String>,
+    hoisted: &mut String,
     mod_var: &str,
     specifier: &oxc_ast::ast::ImportDeclarationSpecifier<'_>,
 ) {
@@ -823,15 +824,16 @@ fn push_import_binding(
     match specifier {
         ImportDefaultSpecifier(s) => {
             let local = s.local.name.as_str();
-            hoisted.push(format!("const {local} = {mod_var}.default;"));
+            let () = writeln!(hoisted, "const {local} = {mod_var}.default;").unwrap_or(());
         }
         ImportNamespaceSpecifier(s) => {
             let local = s.local.name.as_str();
-            hoisted.push(format!("const {local} = {mod_var};"));
+            let () = writeln!(hoisted, "const {local} = {mod_var};").unwrap_or(());
         }
         ImportSpecifier(s) if !s.import_kind.is_type() => {
             let key = js_string_literal(s.imported.name().as_str());
-            hoisted.push(format!("const {} = {mod_var}[{key}];", s.local.name.as_str()));
+            let () = writeln!(hoisted, "const {} = {mod_var}[{key}];", s.local.name.as_str())
+                .unwrap_or(());
         }
         ImportSpecifier(_) => {}
     }
@@ -841,26 +843,25 @@ fn rewrite_export_decl(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportDecl
     let (outer_start, _) = span_range(ctx.source, decl.span);
     let (inner_start, _) = span_range(ctx.source, decl.declaration.span());
     if inner_start > outer_start {
-        ctx.rewrite.edits.push((outer_start, inner_start, String::new()));
+        ctx.rewrite.edit(outer_start, inner_start, String::new());
     }
     decl.declaration.bound_names(&mut |id| {
         let name = id.name.as_str();
-        ctx.rewrite.hoisted_exports.push(export_getter(name, name));
+        let () =
+            writeln!(ctx.rewrite.hoisted_exports, "{}", export_getter(name, name)).unwrap_or(());
     });
 }
 
 fn rewrite_export_named(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportNamedDeclaration<'_>) {
     let (start, end) = span_range(ctx.source, decl.span);
-    ctx.rewrite.edits.push((start, end, String::new()));
+    ctx.rewrite.edit(start, end, String::new());
     if decl.export_kind.is_type() {
         return;
     }
-    ctx.rewrite.hoisted_exports.extend(
-        decl.specifiers
-            .iter()
-            .filter(|spec| !spec.export_kind.is_type())
-            .map(|spec| export_getter(spec.exported.name().as_str(), spec.local.name().as_str())),
-    );
+    decl.specifiers.iter().filter(|spec| !spec.export_kind.is_type()).for_each(|spec| {
+        let name = export_getter(spec.exported.name().as_str(), spec.local.name().as_str());
+        let () = writeln!(ctx.rewrite.hoisted_exports, "{name}").unwrap_or(());
+    });
 }
 
 fn rewrite_export_from(
@@ -871,7 +872,7 @@ fn rewrite_export_from(
         || (!decl.specifiers.is_empty() && decl.specifiers.iter().all(|s| s.export_kind.is_type()));
     if only_types {
         let (start, end) = span_range(ctx.source, decl.span);
-        ctx.rewrite.edits.push((start, end, String::new()));
+        ctx.rewrite.edit(start, end, String::new());
         return Ok(());
     }
     let source_spec = decl.source.value.as_str();
@@ -880,7 +881,7 @@ fn rewrite_export_from(
     };
     let (start, end) = span_range(ctx.source, decl.span);
     if decl.specifiers.is_empty() {
-        ctx.rewrite.edits.push((start, end, format!("__e({dep_id});")));
+        ctx.rewrite.edit(start, end, format!("__e({dep_id});"));
         return Ok(());
     }
     let tmp = fresh_tmp(ctx, "re");
@@ -894,7 +895,7 @@ fn rewrite_export_from(
         "const {tmp} = __e({dep_id}); Object.defineProperties(__ex, {{ {} }});",
         props.join(", ")
     );
-    ctx.rewrite.edits.push((start, end, replacement));
+    ctx.rewrite.edit(start, end, replacement);
     Ok(())
 }
 
@@ -923,9 +924,9 @@ fn push_anonymous_default_export(
     (inner_start, inner_end): (usize, usize),
     outer_end: usize,
 ) {
-    ctx.rewrite.edits.push((outer_start, inner_start, "__ex.default = ".to_owned()));
+    ctx.rewrite.edit(outer_start, inner_start, "__ex.default = ".to_owned());
     if !ctx.source.get(inner_end..outer_end).is_some_and(|tail| tail.contains(';')) {
-        ctx.rewrite.edits.push((inner_end, inner_end, ";".to_owned()));
+        ctx.rewrite.edit(inner_end, inner_end, ";".to_owned());
     }
 }
 
@@ -946,9 +947,10 @@ fn push_named_default_export(
     name: &str,
 ) {
     if inner_start > outer_start {
-        ctx.rewrite.edits.push((outer_start, inner_start, String::new()));
+        ctx.rewrite.edit(outer_start, inner_start, String::new());
     }
-    ctx.rewrite.hoisted_exports.push(export_getter("default", name));
+    let () =
+        writeln!(ctx.rewrite.hoisted_exports, "{}", export_getter("default", name)).unwrap_or(());
 }
 
 fn rewrite_export_all(
@@ -957,7 +959,7 @@ fn rewrite_export_all(
 ) -> Result<(), String> {
     if decl.export_kind.is_type() {
         let (start, end) = span_range(ctx.source, decl.span);
-        ctx.rewrite.edits.push((start, end, String::new()));
+        ctx.rewrite.edit(start, end, String::new());
         return Ok(());
     }
     let source_spec = decl.source.value.as_str();
@@ -966,7 +968,7 @@ fn rewrite_export_all(
     };
     let replacement = export_all_replacement(ctx, dep_id, decl.exported.as_ref());
     let (start, end) = span_range(ctx.source, decl.span);
-    ctx.rewrite.edits.push((start, end, replacement));
+    ctx.rewrite.edit(start, end, replacement);
     Ok(())
 }
 
@@ -991,36 +993,30 @@ fn export_getter(exported: &str, local: &str) -> String {
     format!("Object.defineProperty(__ex, {key}, {{ enumerable: true, get: () => {local} }});")
 }
 
-fn apply_edits(source: &str, mut rewrite: ModuleRewrite) -> String {
-    rewrite.edits.sort_by_key(|(start, end, _)| (*start, *end));
-    let lines = rewrite.hoisted_exports.iter().chain(&rewrite.hoisted_imports);
-    let prefix = lines.clone().map(|line| line.len() + 1).sum::<usize>();
-    let growth = rewrite
-        .edits
-        .iter()
-        .map(|(start, end, text)| text.len().saturating_sub(end - start))
-        .sum::<usize>();
-    let mut out = String::with_capacity(prefix + source.len() + growth);
-    lines.for_each(|line| {
-        let () = writeln!(out, "{line}").unwrap_or(());
-    });
-    let (mut out, cursor) =
-        rewrite.edits.into_iter().fold((out, 0), |state, edit| apply_one_edit(source, state, edit));
-    out.push_str(source.get(cursor..).unwrap_or_default());
+fn apply_edits(source: &str, rewrite: ModuleRewrite) -> String {
+    let mut out = rewrite.hoisted_exports;
+    out.reserve(rewrite.hoisted_imports.len() + source.len());
+    out += &rewrite.hoisted_imports;
+    let mut cursor = 0;
+    for ((start, end, _), replacement) in rewrite.edits {
+        cursor = apply_one_edit(source, &mut out, cursor, (start, end, replacement));
+    }
+    out += source.get(cursor..).unwrap_or_default();
     out
 }
 
 fn apply_one_edit(
     source: &str,
-    (mut body, cursor): (String, usize),
+    out: &mut String,
+    cursor: usize,
     (start, end, replacement): (usize, usize, String),
-) -> (String, usize) {
+) -> usize {
     if start < cursor || end > source.len() {
-        return (body, cursor);
+        return cursor;
     }
-    body.push_str(source.get(cursor..start).unwrap_or_default());
-    body.push_str(&replacement);
-    (body, end)
+    *out += source.get(cursor..start).unwrap_or_default();
+    *out += &replacement;
+    end
 }
 
 fn span_range(source: &str, span: Span) -> (usize, usize) {
@@ -1108,7 +1104,7 @@ fn is_external_url(specifier: &str) -> bool {
 /// Returns the canonical path if present, or the supplied path otherwise.
 #[must_use]
 pub fn canonical_or(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    sofi_io::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -1128,7 +1124,7 @@ mod tests {
     ) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_path_buf();
-        std::fs::write(
+        sofi_io::fixtures::write(
             root.join("package.json"),
             r#"{
             "name":"@ui/kit", "module":"module.js", "browser":"browser.js",
@@ -1141,7 +1137,7 @@ mod tests {
         .unwrap();
         for file in ["module.js", "browser.js", "button.js", "private.js", "blocked.js", "icon.js"]
         {
-            std::fs::write(root.join(file), "export {};").unwrap();
+            sofi_io::fixtures::write(root.join(file), "export {};").unwrap();
         }
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&root)).unwrap();
         let result = reachable_package_files(&registry, &[spec.to_owned()]);
@@ -1162,12 +1158,12 @@ mod tests {
     fn browser_fallback_does_not_expose_private_files(#[case] exports: &str, #[case] spec: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_path_buf();
-        std::fs::write(
+        sofi_io::fixtures::write(
             root.join("package.json"),
             format!(r#"{{"name":"kit","exports":{exports}}}"#),
         )
         .unwrap();
-        std::fs::write(root.join("private.js"), "export {};").unwrap();
+        sofi_io::fixtures::write(root.join("private.js"), "export {};").unwrap();
         let registry = PackageRegistry::new(&[], &[root]).unwrap();
         let error = reachable_package_files(&registry, &[spec.to_owned()]).unwrap_err();
         assert!(error.contains(spec), "{error}");
@@ -1180,10 +1176,10 @@ mod tests {
     fn bare_links_cannot_escape_their_registered_root(#[case] manifest: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("pkg");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("package.json"), manifest).unwrap();
-        std::fs::write(tmp.path().join("outside.js"), "export {};").unwrap();
-        std::os::unix::fs::symlink("../outside.js", root.join("link.js")).unwrap();
+        sofi_io::fixtures::create_dir(&root).unwrap();
+        sofi_io::fixtures::write(root.join("package.json"), manifest).unwrap();
+        sofi_io::fixtures::write(tmp.path().join("outside.js"), "export {};").unwrap();
+        sofi_io::fixtures::symlink("../outside.js", root.join("link.js")).unwrap();
         let registry = PackageRegistry::new(&[], &[root]).unwrap();
         let err = reachable_package_files(&registry, &["kit/link".to_owned()]).unwrap_err();
         assert!(err.contains("escapes package directory"), "{err}");
@@ -1194,15 +1190,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let pkg_a = tmp.path().join("kit");
         let pkg_b = tmp.path().join("lit");
-        std::fs::create_dir_all(pkg_a.join("dist")).unwrap();
-        std::fs::create_dir_all(pkg_b.join("sub")).unwrap();
+        sofi_io::create_dir_all(pkg_a.join("dist")).unwrap();
+        sofi_io::create_dir_all(pkg_b.join("sub")).unwrap();
 
-        std::fs::write(
+        sofi_io::fixtures::write(
             pkg_a.join("package.json"),
             r#"{"name":"@ui/kit","version":"1.0.0","exports":{"./dist/*":"./dist/*"}}"#,
         )
         .unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(
             pkg_a.join("dist/button.js"),
             "
             import { html } from 'lit';
@@ -1211,7 +1207,7 @@ mod tests {
             ",
         )
         .unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(
             pkg_a.join("dist/shared.js"),
             r#"
             export * from 'lit/sub';
@@ -1219,18 +1215,19 @@ mod tests {
             "#,
         )
         .unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(
             pkg_a.join("dist/unused.js"),
             r#"export const UNUSED_MARKER = "should_never_appear";"#,
         )
         .unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(
             pkg_b.join("package.json"),
             r#"{"name":"lit","version":"3.0.0","exports":{".":"./index.js","./sub":"./sub/ok.js"}}"#,
         )
         .unwrap();
-        std::fs::write(pkg_b.join("index.js"), "export function html(s) { return s; }").unwrap();
-        std::fs::write(pkg_b.join("sub/ok.js"), r#"export const ok = "ok";"#).unwrap();
+        sofi_io::fixtures::write(pkg_b.join("index.js"), "export function html(s) { return s; }")
+            .unwrap();
+        sofi_io::fixtures::write(pkg_b.join("sub/ok.js"), r#"export const ok = "ok";"#).unwrap();
 
         let lit_id = PackageId { name: "lit".parse().unwrap(), version: "3.0.0".parse().unwrap() };
         let registry =
@@ -1259,13 +1256,13 @@ mod tests {
     #[test]
     fn browser_bundle_defines_only_global_node_env() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(
             tmp.path().join("package.json"),
             r#"{"name":"mode-check","main":"index.js"}"#,
         )
         .unwrap();
-        std::fs::write(tmp.path().join("index.js"), "import './dep.js';").unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(tmp.path().join("index.js"), "import './dep.js';").unwrap();
+        sofi_io::fixtures::write(
             tmp.path().join("dep.js"),
             "
             if (process.env.NODE_ENV !== 'production') globalThis.devOnly();
@@ -1301,8 +1298,9 @@ mod tests {
     fn dynamic_imports_decode_literals_and_leave_expressions_at_runtime() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = canonical_or(tmp.path());
-        std::fs::write(pkg.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#).unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#)
+            .unwrap();
+        sofi_io::fixtures::write(
             pkg.join("index.js"),
             r"
             export const load = () => import('./\x6cazy.js');
@@ -1310,7 +1308,8 @@ mod tests {
         ",
         )
         .unwrap();
-        std::fs::write(pkg.join("lazy.js"), "export const value = 'LAZY_MARKER';").unwrap();
+        sofi_io::fixtures::write(pkg.join("lazy.js"), "export const value = 'LAZY_MARKER';")
+            .unwrap();
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/index.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
@@ -1333,9 +1332,9 @@ mod tests {
     ) {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = canonical_or(tmp.path());
-        std::fs::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        std::fs::write(pkg.join("index.js"), source).unwrap();
-        std::fs::write(pkg.join(dependency), "{}").unwrap();
+        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        sofi_io::fixtures::write(pkg.join("index.js"), source).unwrap();
+        sofi_io::fixtures::write(pkg.join(dependency), "{}").unwrap();
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/index.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
@@ -1354,12 +1353,12 @@ mod tests {
     fn oversized_text_in_bundle_reports_path(#[case] input: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = canonical_or(tmp.path());
-        std::fs::create_dir(root.join("sub")).unwrap();
-        std::fs::write(root.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        std::fs::write(root.join("index.js"), "import './sub';").unwrap();
-        std::fs::write(root.join("sub/index.js"), "").unwrap();
+        sofi_io::fixtures::create_dir(root.join("sub")).unwrap();
+        sofi_io::fixtures::write(root.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        sofi_io::fixtures::write(root.join("index.js"), "import './sub';").unwrap();
+        sofi_io::fixtures::write(root.join("sub/index.js"), "").unwrap();
         let oversized = root.join(input);
-        std::fs::File::create(&oversized).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
+        sofi_io::fixtures::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
         let err = PackageRegistry::new(&[], &[root])
             .and_then(|registry| bundle_esm(&registry, &["ui/index.js".into()]))
             .unwrap_err();
@@ -1368,13 +1367,13 @@ mod tests {
     }
 
     fn bundle_json_module(pkg: &Path, source: &str) -> Result<BundledJs, String> {
-        std::fs::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        sofi_io::fixtures::write(
             pkg.join("index.js"),
             "import data from './data.json'; globalThis.data = data;",
         )
         .unwrap();
-        std::fs::write(pkg.join("data.json"), source).unwrap();
+        sofi_io::fixtures::write(pkg.join("data.json"), source).unwrap();
         let registry = PackageRegistry::new(&[], &[pkg.to_owned()]).unwrap();
         bundle_esm(&registry, &["ui/index.js".to_owned()])
     }
@@ -1408,8 +1407,8 @@ mod tests {
     fn invalid_script_is_traceable_but_fails_bundling_with_its_path() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = canonical_or(tmp.path());
-        std::fs::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        std::fs::write(pkg.join("broken.js"), "const x = ;").unwrap();
+        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        sofi_io::fixtures::write(pkg.join("broken.js"), "const x = ;").unwrap();
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/broken.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
@@ -1440,22 +1439,26 @@ mod tests {
     fn rejects_relative_traversal_and_unresolved_static_specifiers() {
         let tmp = tempfile::tempdir().unwrap();
         let outside = tmp.path().join("outside.js");
-        std::fs::write(&outside, "export const SECRET = 1;").unwrap();
+        sofi_io::fixtures::write(&outside, "export const SECRET = 1;").unwrap();
         let pkg = tmp.path().join("pkg");
-        std::fs::create_dir_all(&pkg).unwrap();
-        std::fs::write(
+        sofi_io::create_dir_all(&pkg).unwrap();
+        sofi_io::fixtures::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./index.js":"./index.js"}}"#,
         )
         .unwrap();
-        std::fs::write(pkg.join("index.js"), "import '../outside.js'; export const ok = 1;")
-            .unwrap();
+        sofi_io::fixtures::write(
+            pkg.join("index.js"),
+            "import '../outside.js'; export const ok = 1;",
+        )
+        .unwrap();
 
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let escape_err = bundle_esm(&registry, &["ui/index.js".to_owned()]).unwrap_err();
         assert!(escape_err.contains("escapes package directory"), "{escape_err}");
 
-        std::fs::write(pkg.join("index.js"), "import 'https://cdn.example/x.js';").unwrap();
+        sofi_io::fixtures::write(pkg.join("index.js"), "import 'https://cdn.example/x.js';")
+            .unwrap();
         let ext_err = bundle_esm(&registry, &["ui/index.js".to_owned()]).unwrap_err();
         assert!(ext_err.contains("unresolved or external module specifier"), "{ext_err}");
     }
@@ -1464,13 +1467,13 @@ mod tests {
     fn anonymous_default_export_asi_and_cyclic_function_exports_bundle_cleanly() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = tmp.path().join("pkg");
-        std::fs::create_dir_all(&pkg).unwrap();
-        std::fs::write(
+        sofi_io::create_dir_all(&pkg).unwrap();
+        sofi_io::fixtures::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./a.js":"./a.js","./b.js":"./b.js"}}"#,
         )
         .unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(
             pkg.join("a.js"),
             "import { useA } from './b.js';\n\
              export function ping() { return 'pong'; }\n\
@@ -1478,7 +1481,7 @@ mod tests {
              [useA()].join(',');\n",
         )
         .unwrap();
-        std::fs::write(
+        sofi_io::fixtures::write(
             pkg.join("b.js"),
             "import { ping } from './a.js';\n\
              export function useA() { return ping(); }\n",

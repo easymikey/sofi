@@ -2,6 +2,7 @@
 mod tests {
     use rstest::rstest;
     use sofi::{Diagnostic, Input, Member, html::Elements};
+    use sofi_testkit::fixture;
 
     /// The diagnostics of generating from `exports/{manifest}`.
     fn manifest_diagnostics(manifest: &str) -> Vec<Diagnostic> {
@@ -26,7 +27,7 @@ mod tests {
     #[test]
     fn a_missing_export_watches_the_mapped_declaration() {
         let generated = Elements::new("fixtures/exports/missing.json").generate().unwrap();
-        let root = std::fs::canonicalize("fixtures/exports").unwrap();
+        let root = fixture::root("fixtures/exports").unwrap();
         assert!(generated.inputs.contains(&Input::Absent { path: root.join("types/absent.d.ts") }));
     }
 
@@ -47,25 +48,25 @@ mod tests {
         #[case] package: &str,
     ) {
         let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = fixture::root(tmp.path()).unwrap();
         let manifest = root.join("custom-elements.json");
-        std::fs::copy("fixtures/exports/missing.json", &manifest).unwrap();
-        std::fs::write(root.join("package.json"), package).unwrap();
-        std::fs::write(
+        fixture::copy_manifest("fixtures/exports/missing.json", &manifest).unwrap();
+        fixture::put(root.join("package.json"), package).unwrap();
+        fixture::put(
             root.join("missing.d.ts"),
             format!("export * from '{specifier}'; export * from 'ambient';"),
         )
         .unwrap();
         let ambient = root.join("node_modules/ambient");
-        std::fs::create_dir_all(&ambient).unwrap();
+        fixture::new_dir(&ambient).unwrap();
         let declaration = "export type Gone = 'a' | 'b';";
-        std::fs::write(ambient.join("index.d.ts"), declaration).unwrap();
+        fixture::put(ambient.join("index.d.ts"), declaration).unwrap();
         let path = root.join("view.d.ts");
         let missing = Elements::new(&manifest).generate().unwrap();
         assert!(matches!(missing.diagnostics().next(), Some(Diagnostic::Unresolved { .. })));
         assert!(missing.inputs.contains(&Input::Absent { path: path.clone() }));
 
-        std::fs::write(&path, declaration).unwrap();
+        fixture::put(&path, declaration).unwrap();
         let generated = Elements::new(&manifest).generate().unwrap();
         assert_eq!(generated.diagnostics().next(), None);
         assert!(generated.inputs.contains(&Input::Project { path }));
@@ -80,14 +81,14 @@ mod tests {
     fn missing_declarations_outside_the_package_are_not_watched(#[case] specifier: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("pkg");
-        std::fs::create_dir(&root).unwrap();
-        std::os::unix::fs::symlink(tmp.path(), root.join("link")).unwrap();
-        std::os::unix::fs::symlink(tmp.path().join("absent"), root.join("dangling")).unwrap();
+        fixture::new_dir(&root).unwrap();
+        fixture::link(tmp.path(), root.join("link")).unwrap();
+        fixture::link(tmp.path().join("absent"), root.join("dangling")).unwrap();
         let manifest = root.join("custom-elements.json");
-        std::fs::copy("fixtures/exports/missing.json", &manifest).unwrap();
-        std::fs::write(root.join("package.json"), r##"{"imports":{"#view":"./link/view.js"}}"##)
+        fixture::copy_manifest("fixtures/exports/missing.json", &manifest).unwrap();
+        fixture::put(root.join("package.json"), r##"{"imports":{"#view":"./link/view.js"}}"##)
             .unwrap();
-        std::fs::write(root.join("missing.d.ts"), format!("export * from '{specifier}';")).unwrap();
+        fixture::put(root.join("missing.d.ts"), format!("export * from '{specifier}';")).unwrap();
         let generated = Elements::new(manifest).generate().unwrap();
         assert!(
             !generated.inputs.iter().any(

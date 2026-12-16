@@ -159,7 +159,12 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
     {
         json.add(from_event(&ty, &read, shape, &base));
     }
-    let doc = format!(" Detail: [`{}`].", ty.to_string().replace(' ', ""));
+    let ty = ty.to_string().replace(' ', "");
+    let doc = if matches!(shape, super::JsonShape::Tuple(_)) {
+        format!(" Detail: `{ty}`.")
+    } else {
+        format!(" Detail: [`{ty}`].")
+    };
     quote! { #[doc = #doc] }
 }
 
@@ -461,7 +466,7 @@ fn ssr_setter(
             },
         ),
         AttributeFormat::Number => {
-            crate::claim(&mut json.helpers, Helper::JsNumber);
+            json.require(Helper::JsNumber);
             (
                 quote! { impl #opt_num_ty },
                 quote! {
@@ -932,7 +937,7 @@ pub(super) fn render_attribute(
             (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped)
         }
     };
-    crate::claim(&mut json.helpers, helper);
+    json.require(helper);
     let body = quote! { f.write_str(#open)?; #write f.write_str("\"")?; };
     quote! { if let Some(value) = &self.#field { #body } }
 }

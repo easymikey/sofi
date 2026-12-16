@@ -2,6 +2,8 @@
 mod tests {
     use rstest::rstest;
     use sofi::{Cache, Diagnostic, Member, Pin, Pins, html::Elements};
+    #[cfg(unix)]
+    use sofi_testkit::fixture;
 
     fn mode() -> Diagnostic {
         Diagnostic::Unresolved {
@@ -74,13 +76,12 @@ mod tests {
         let pins = dep();
         let package = cache.package(&pins.get("dep").unwrap().integrity);
         let manifest = package.path().join("package.json");
-        std::fs::create_dir_all(package.path()).unwrap();
-        std::fs::write(&manifest, r#"{"name":"dep","types":"index.d.ts"}"#).unwrap();
-        std::fs::write(package.path().join("index.d.ts"), "export type Mode = 'linked';").unwrap();
+        fixture::new_dir(package.path()).unwrap();
+        fixture::put(&manifest, r#"{"name":"dep","types":"index.d.ts"}"#).unwrap();
+        fixture::put(package.path().join("index.d.ts"), "export type Mode = 'linked';").unwrap();
         let link = manifest.ancestors().nth(level).unwrap();
         let target = tmp.path().join("other");
-        std::fs::rename(link, &target).unwrap();
-        std::os::unix::fs::symlink(target, link).unwrap();
+        fixture::redirect(link, &target).unwrap();
         let generated = Elements::new("fixtures/boundary/inside-ok/custom-elements.json")
             .cache(cache)
             .pins(pins)
@@ -129,19 +130,16 @@ mod tests {
     #[cfg(unix)]
     fn a_types_directory_that_links_outside_the_package_is_not_read() {
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(
-            outside.path().join("secret.d.ts"),
-            "export type Secret = 'leak' | 'out';\n",
-        )
-        .unwrap();
+        fixture::put(outside.path().join("secret.d.ts"), "export type Secret = 'leak' | 'out';\n")
+            .unwrap();
         let package = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path(), package.path().join("t")).unwrap();
-        std::fs::write(
+        fixture::link(outside.path(), package.path().join("t")).unwrap();
+        fixture::put(
             package.path().join("package.json"),
             r#"{"name": "linked", "types": "t/index.d.ts"}"#,
         )
         .unwrap();
-        std::fs::copy(
+        fixture::copy_manifest(
             "fixtures/boundary/by-package-json/custom-elements.json",
             package.path().join("custom-elements.json"),
         )

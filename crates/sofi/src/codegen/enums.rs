@@ -25,16 +25,16 @@ pub(super) fn named_union_enum(
     json: &mut Json,
 ) -> TokenStream {
     if members.iter().any(|member| matches!(member, UnionMember::Number)) {
-        crate::claim(&mut json.helpers, Helper::JsNumber);
+        json.require(Helper::JsNumber);
     }
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();
     if let Some(literals) = literals {
         let other = other_variant(variants);
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = crate::Seen::default();
         let parse_arms = literals
             .iter()
             .zip(variants)
-            .filter(|&(lit, _)| crate::claim(&mut seen, *lit))
+            .filter(|&(lit, _)| seen.record(*lit))
             .map(|(lit, variant)| quote! { #lit => Self::#variant, });
         let serde_impls = json.serde.then(|| literal_serde_impls(name));
         return quote! {

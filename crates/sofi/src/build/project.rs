@@ -11,9 +11,10 @@ use sofi_core::{
     file::File,
     package_json::PackageJson,
 };
+use sofi_io as fs;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -31,7 +32,7 @@ pub(super) struct Project {
     pub cached: Vec<(PackageId, PathBuf)>,
     pub local: Vec<PathBuf>,
     pub libs: Vec<Library>,
-    pub styles: Vec<String>,
+    pub styles: BTreeMap<usize, String>,
     pub assets: BTreeMap<String, PathBuf>,
     pub pins: Pins,
     pub prefix: String,
@@ -63,21 +64,27 @@ fn children(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn walk(path: &Path, visit: &mut impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-    if !path.is_dir() {
-        return visit(path);
+fn files(root: &Path) -> impl Iterator<Item = io::Result<PathBuf>> {
+    crate::files::depth_first(root, |path| descend(root, path)).filter_map(Result::transpose)
+}
+
+fn descend(root: &Path, path: PathBuf) -> io::Result<(Vec<PathBuf>, Option<PathBuf>)> {
+    if path != root {
+        reject_link(&path)?;
     }
-    for child in children(path)?.into_iter().filter(|p| {
+    if !fs::is_dir(&path) {
+        return Ok((Vec::new(), Some(path)));
+    }
+    let mut paths = children(&path)?;
+    paths.retain(|p| {
         !matches!(p.file_name().and_then(|n| n.to_str()), Some("target" | "node_modules" | ".git"))
-    }) {
-        reject_link(&child)?;
-        walk(&child, visit)?;
-    }
-    Ok(())
+    });
+    paths.reverse();
+    Ok((paths, None))
 }
 
 fn reject_link(path: &Path) -> io::Result<()> {
-    if path.is_symlink() {
+    if fs::is_symlink(path) {
         return Err(invalid(format!("symlink in build input: {}", path.display())));
     }
     Ok(())
@@ -130,15 +137,15 @@ pub(super) fn load(
     let backend = config.build.backend.unwrap_or_default();
     let scan = config.vendor.as_ref().map(|v| v.scan.clone()).unwrap_or_default();
     let scan_watches = scan.iter().filter_map(|pattern| scan_watch(root, pattern));
-    let mut watches: BTreeSet<_> = [cargo, root.join("src")]
+    let watches: BTreeSet<_> = [cargo, root.join("src")]
         .into_iter()
-        .chain([standalone, root.join("templates")].into_iter().filter(|p| p.exists()))
+        .chain([standalone, root.join("templates")].into_iter().filter(|p| fs::exists(p)))
         .chain(scan_watches)
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
         .collect();
     watches
         .iter()
-        .filter(|p| p.exists())
+        .filter(|p| fs::exists(p))
         .try_for_each(|watch| checked_input(watch, out).map(drop))?;
     let mut project = Project {
         root: root.into(),
@@ -147,7 +154,7 @@ pub(super) fn load(
         entry_files: BTreeMap::new(),
         packages: BTreeMap::new(),
         libs: Vec::new(),
-        styles: Vec::new(),
+        styles: BTreeMap::new(),
         assets: BTreeMap::new(),
         pins: config.pins.clone(),
         prefix,
@@ -156,12 +163,20 @@ pub(super) fn load(
         mode: super::output_mode(),
         scan,
     };
-    config.dependencies.iter().try_for_each(|(name, dep)| {
-        add(&mut project, name, dep, &config)
-            .map_err(|source| BuildError::Library { name: name.clone(), source })
-    })?;
+    let additions = config
+        .dependencies
+        .iter()
+        .map(|(name, dep)| {
+            add(&mut project, name, dep, &config)
+                .map_err(|source| BuildError::Library { name: name.clone(), source })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let (local, libs): (Vec<_>, Vec<_>) = additions.into_iter().unzip();
+    project.local = local.into_iter().flatten().collect();
+    project.libs = libs.into_iter().flatten().collect();
     project.backend = head_backend(&project.libs, config.build.backend)?;
-    let facts = collect_inputs(&project, out, &mut watches)?;
+    let (facts, additional) = collect_inputs(&project, out)?;
+    let watches = watches.into_iter().chain(additional).collect();
     let inputs =
         KeyInputs { config: &text, out, tool, mode: project.mode, cached: &project.cached };
     let key = fingerprint(&inputs, &facts);
@@ -174,7 +189,7 @@ fn scan_watch(root: &Path, pattern: &str) -> Option<PathBuf> {
         pattern.split(['/', '\\']).take_while(|seg| !seg.contains(['*', '?'])).collect();
     let candidate =
         if dir_prefix.as_os_str().is_empty() { root.to_path_buf() } else { root.join(dir_prefix) };
-    candidate.exists().then_some(candidate)
+    fs::exists(&candidate).then_some(candidate)
 }
 
 fn add(
@@ -182,7 +197,7 @@ fn add(
     name: &PackageName,
     dep: &Dependency,
     config: &ConfigEntries,
-) -> io::Result<()> {
+) -> io::Result<(Option<PathBuf>, Option<Library>)> {
     let (source, settings, build_options) = match dep {
         Dependency::WithOutput(lib) => (&lib.source, Some(&lib.settings), None),
         Dependency::WithoutOutput(source, options) => {
@@ -190,11 +205,7 @@ fn add(
         }
     };
     let root = match source {
-        Source::Path(path) => {
-            let root = fs::canonicalize(project.root.join(path))?;
-            project.local.push(root.clone());
-            root
-        }
+        Source::Path(path) => fs::canonicalize(project.root.join(path))?,
         Source::Registry(range) => project
             .cached
             .iter()
@@ -204,15 +215,17 @@ fn add(
                 invalid(format!("no matching pin for {name}@{range}; run 'sofi update'"))
             })?,
     };
+    let local = matches!(source, Source::Path(_)).then(|| root.clone());
     let package: PackageJson =
         serde_json::from_slice(&super::text_bytes(&root.join("package.json"))?).map_err(invalid)?;
     if package.name.as_ref() != Some(name) {
         return Err(invalid(format!("package.json at {} does not name {name}", root.display())));
     }
     verify_requirements(name, &package, config)?;
-    drop(
-        project.packages.insert(name.clone(), super::bundle::PackageDir::resolved(&root, &package)),
-    );
+    project
+        .packages
+        .entry(name.clone())
+        .or_insert_with(|| super::bundle::PackageDir::resolved(&root, &package));
     let id =
         package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
     config
@@ -223,7 +236,7 @@ fn add(
         .try_for_each(|asset| add_assets(project, &root, &id, asset.as_path()))?;
     let bundle = explicit_entry(project, (&root, &id), name, config)?;
     if package.custom_elements.is_none() && settings.is_none() && build_options.is_none() {
-        return Ok(());
+        return Ok((local, None));
     }
     let manifest = package
         .custom_elements_target()
@@ -260,8 +273,7 @@ fn add(
             .ok_or_else(|| invalid("invalid token filename"))?;
         asset(project, format!("tokens/{name}/{filename}"), token.clone())
     })?;
-    project.libs.push(Library { name: name.clone(), manifest, settings, bundle });
-    Ok(())
+    Ok((local, Some(Library { name: name.clone(), manifest, settings, bundle })))
 }
 
 fn verify_requirements(
@@ -299,21 +311,22 @@ fn explicit_entry(
     };
     add_assets(project, root, id, rel)?;
     let specifier = name.to_string();
-    drop(project.entry_files.insert(specifier.clone(), root.join(rel)));
+    project.entry_files.entry(specifier.clone()).or_insert_with(|| root.join(rel));
     Ok(Some(specifier))
 }
 
 fn add_assets(project: &mut Project, root: &Path, id: &str, rel: &Path) -> io::Result<()> {
     let path = root.join(rel);
     inside(root, &path)?;
-    walk(&path, &mut |p| {
+    files(&path).try_for_each(|file| {
+        let p = file?;
         let relative = p
             .strip_prefix(root)
             .map_err(invalid)?
             .to_str()
             .ok_or_else(|| invalid("non-UTF8 asset path"))?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        asset(project, format!("{id}/{relative}"), p.into())
+        asset(project, format!("{id}/{relative}"), p)
     })
 }
 
@@ -327,9 +340,10 @@ fn asset(project: &mut Project, dest: String, path: PathBuf) -> io::Result<()> {
     if Path::new(&dest).extension().is_some_and(|ext| ext == "css")
         && !project.assets.contains_key(&dest)
     {
-        project.styles.push(dest.clone());
+        // Keep stylesheet cascade order even though assets are keyed by URL.
+        project.styles.entry(project.assets.len()).or_insert_with(|| dest.clone());
     }
-    drop(project.assets.insert(dest, path));
+    project.assets.entry(dest).or_insert(path);
     Ok(())
 }
 
@@ -342,7 +356,7 @@ pub(super) struct ToolIdentity {
 
 impl ToolIdentity {
     pub(super) fn current() -> io::Result<Self> {
-        let executable = std::env::current_exe()?;
+        let executable = fs::current_exe()?;
         let metadata = fs::metadata(&executable)?;
         let modified =
             metadata.modified()?.duration_since(std::time::UNIX_EPOCH).map_err(invalid)?;
@@ -358,37 +372,39 @@ struct KeyInputs<'a> {
     cached: &'a [(PackageId, PathBuf)],
 }
 
+fn collect_file(
+    facts: &mut BTreeMap<PathBuf, String>,
+    file: io::Result<PathBuf>,
+) -> io::Result<()> {
+    facts.entry(file?).or_default();
+    Ok(())
+}
+
 fn collect_inputs(
     project: &Project,
     out: &Path,
-    watches: &mut BTreeSet<PathBuf>,
-) -> io::Result<BTreeMap<PathBuf, String>> {
+) -> io::Result<(BTreeMap<PathBuf, String>, Vec<PathBuf>)> {
     let mutable: BTreeSet<_> = project
         .local
         .iter()
         .chain(project.libs.iter().filter_map(|l| l.settings.types.as_ref()))
         .chain(project.assets.values())
         .collect();
-    let mut files = BTreeSet::new();
-    let mut collect = |file: &Path| {
-        files.insert(file.to_owned());
-        Ok(())
-    };
-    mutable.into_iter().try_for_each(|path| {
-        let real = checked_input(path, out)?;
-        watches.insert(real.clone());
-        walk(&real, &mut collect)
-    })?;
-    let mut index = super::digests::Index::load(out)?;
-    let facts = files
+    let mut facts = BTreeMap::new();
+    let watches = mutable
         .into_iter()
         .map(|path| {
-            let content = index.hash(&path, |p| fs::File::open(p))?;
-            Ok((path, content))
+            let real = checked_input(path, out)?;
+            files(&real).try_for_each(|file| collect_file(&mut facts, file))?;
+            Ok(real)
         })
         .collect::<io::Result<_>>()?;
+    let mut index = super::digests::Index::load(out)?;
+    for (path, content) in &mut facts {
+        *content = index.hash(path, |p| fs::open(p))?;
+    }
     index.save(out)?;
-    Ok(facts)
+    Ok((facts, watches))
 }
 
 fn fingerprint(inputs: &KeyInputs<'_>, facts: &BTreeMap<PathBuf, String>) -> String {
@@ -437,10 +453,11 @@ pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
         (project.root.join("templates"), SourceKind::Html),
     ]
     .into_iter()
-    .try_fold(Vec::new(), |mut files, (path, kind)| {
-        read_sources(&path, kind, &mut files)?;
-        Ok::<_, io::Error>(files)
-    })?;
+    .map(|(path, kind)| read_sources(&path, kind))
+    .collect::<io::Result<Vec<_>>>()?
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
     Ok(UsedMentions::scan(&files))
 }
 
@@ -463,25 +480,26 @@ fn checked_input(path: &Path, out: &Path) -> io::Result<PathBuf> {
     Ok(real)
 }
 
-fn read_sources(dir: &Path, kind: SourceKind, files: &mut Vec<SourceFile>) -> io::Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
+fn read_sources(dir: &Path, layout: SourceKind) -> io::Result<Vec<SourceFile>> {
+    if !fs::is_dir(dir) {
+        return Ok(Vec::new());
     }
-    walk(dir, &mut |p| read_source(p, kind, files))
+    files(dir)
+        .filter_map(|file| file.and_then(|path| read_source(&path, layout)).transpose())
+        .collect()
 }
 
-fn read_source(path: &Path, layout: SourceKind, files: &mut Vec<SourceFile>) -> io::Result<()> {
+fn read_source(path: &Path, layout: SourceKind) -> io::Result<Option<SourceFile>> {
     let source = match layout {
         SourceKind::Html => crate::files::read::scan_file_kind(path),
         SourceKind::Rust => path.extension().is_some_and(|ext| ext == "rs").then_some(layout),
     };
-    if let Some(kind) = source {
-        files.push(SourceFile {
-            kind,
-            text: crate::files::read::text(path).map_err(|err| super::at_path(path, &err))?,
-        });
-    }
-    Ok(())
+    source
+        .map(|kind| {
+            let text = crate::files::read::text(path).map_err(|err| super::at_path(path, &err))?;
+            Ok(SourceFile { kind, text })
+        })
+        .transpose()
 }
 
 fn safe_url(s: &str) -> bool {

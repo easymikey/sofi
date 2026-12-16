@@ -98,13 +98,53 @@ pub use sofi_types::{
     range::{ParseError, Version},
 };
 
-/// Adds `key` to `set`; whether it was new.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the generator's bookkeeping sets change in place; rebuilding one per item is quadratic"
-)]
-pub(crate) fn claim<T: Ord>(set: &mut std::collections::BTreeSet<T>, key: T) -> bool {
-    set.insert(key)
+/// Assign distinct keys consecutive ordinals on first sight, but enumerate
+/// them in key order. No removals: every existing ordinal is below `len`.
+#[derive(Debug, Clone)]
+struct Seen<T>(std::collections::BTreeMap<T, usize>);
+
+impl<T> Default for Seen<T> {
+    fn default() -> Self {
+        Self(std::collections::BTreeMap::new())
+    }
+}
+
+impl<T: Ord> FromIterator<T> for Seen<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        iter.into_iter().fold(Self::default(), Self::with)
+    }
+}
+
+impl<T: Ord> Seen<T> {
+    fn with(mut self, key: T) -> Self {
+        self.record(key);
+        self
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether this is the first occurrence of `key`.
+    fn record(&mut self, key: T) -> bool {
+        let next = self.0.len();
+        *self.0.entry(key).or_insert(next) == next
+    }
+
+    fn contains<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        self.0.contains_key(key)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.0.keys()
+    }
+
+    fn into_keys(self) -> impl Iterator<Item = T> {
+        self.0.into_keys()
+    }
 }
 
 /// The Rust module generated from one manifest, with its inputs and diagnostics.

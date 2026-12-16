@@ -83,7 +83,8 @@ fn descriptions(problems: &[Problem]) -> String {
         .iter()
         .map(|problem| {
             std::error::Error::source(problem)
-                .map_or_else(|| problem.to_string(), |cause| format!("{problem}: {cause}"))
+                .map(|cause| format!("{problem}: {cause}"))
+                .unwrap_or_else(|| problem.to_string())
         })
         .collect::<Vec<_>>()
         .join("\n")

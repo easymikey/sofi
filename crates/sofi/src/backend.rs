@@ -662,21 +662,14 @@ impl RenderedComponents {
         index: usize,
         output: ComponentOutput,
     ) -> (ComponentMemberIr, BTreeSet<RuntimeHelper>) {
-        claim_all(&mut self.helpers, output.helpers);
-        claim_all(&mut self.used_support, output.support.iter().copied());
+        self.helpers = &self.helpers | &output.helpers;
+        self.used_support = &self.used_support | &output.support;
         self.bodies = std::mem::take(&mut self.bodies).merge(output.bodies);
         let member = ComponentMemberIr {
             role: ComponentMemberRole::Component(index),
             tokens: output.tokens,
         };
         (member, output.support)
-    }
-}
-
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
-fn claim_all<T: Ord>(target: &mut BTreeSet<T>, items: impl IntoIterator<Item = T>) {
-    for item in items {
-        crate::claim(target, item);
     }
 }
 
@@ -770,7 +763,7 @@ fn render_element_component(
     let filtered = ElementCode { fields, ..*code };
     let mut rendered = render(&filtered);
     if needs_parent_import(&filtered.fields, &rendered.helpers, parent_types) {
-        crate::claim(&mut rendered.support, RuntimeHelper::ParentImport);
+        rendered.support = &rendered.support | &BTreeSet::from([RuntimeHelper::ParentImport]);
     }
     rendered
 }

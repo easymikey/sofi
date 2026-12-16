@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use sofi_testkit::fixture;
 
     use crate::support::parsed;
     use sofi::dioxus::{Dioxus, Elements};
@@ -9,7 +10,7 @@ mod tests {
     fn binding_locals_preserve_manifest_prop_names() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::put(
             &manifest,
             r#"{"modules": [{"path": "x.js", "declarations": [{
                 "name": "XInput", "customElement": true, "tagName": "x-input",

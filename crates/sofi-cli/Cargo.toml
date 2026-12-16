@@ -23,6 +23,8 @@ include = [
 [[bin]]
 name = "sofi"
 path = "src/main.rs"
+# The entry point delegates to sofi_cli::command. Its docs would overwrite the sofi library.
+doc = false
 
 [[test]]
 name = "it"
@@ -39,6 +41,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true
 sofi = { workspace = true, features = ["build"] }
 sofi-core.workspace = true
+sofi-io.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

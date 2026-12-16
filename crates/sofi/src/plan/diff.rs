@@ -351,23 +351,13 @@ pub fn diff<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use super::*;
     use crate::html;
 
-    /// The elements of the fixture manifest `name` of this crate's tests.
-    fn generated(name: &str) -> GeneratedModule {
-        html::Elements::new(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name),
-        )
-        .generate()
-        .unwrap()
-    }
-
     #[test]
     fn diff_against_no_module_adds_or_removes_every_element() {
-        let module = generated("button.json");
+        let module = build_module(include_str!("../../../../tests/fixtures/button.json"));
         let added = diff(None, &module);
         let removed = diff(&module, None);
         assert_eq!(added.len(), module.elements().len());
@@ -378,15 +368,12 @@ mod tests {
 
     #[test]
     fn diff_of_a_module_with_itself_is_empty() {
-        let module = generated("button.json");
+        let module = build_module(include_str!("../../../../tests/fixtures/button.json"));
         assert_eq!(diff(&module, &module), Vec::new());
     }
 
     fn build_module(json: &str) -> GeneratedModule {
-        let dir = tempfile::tempdir().unwrap();
-        let path =
-            crate::files::write::fixture_manifest(&dir, "custom-elements.json", json).unwrap();
-        html::Elements::new(path).generate().unwrap()
+        html::Elements::from_manifest_json(json).generate().unwrap()
     }
 
     #[rstest::rstest]

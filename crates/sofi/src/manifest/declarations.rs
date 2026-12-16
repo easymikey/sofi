@@ -659,11 +659,11 @@ fn lookup_binding<'a>(
     link: &Chain<'_>,
     extra: &[&Path],
 ) -> Option<BindingTarget<'a>> {
-    search_binding(declarations, link, extra, &mut BTreeSet::new())
+    search_binding(declarations, link, extra, &mut crate::Seen::default())
 }
 
 // A shorter path or a different package history can still reach a binding.
-type StarVisits<'a> = BTreeSet<(&'a Path, String, Namespace, usize, BTreeSet<&'a Path>)>;
+type StarVisits<'a> = crate::Seen<(&'a Path, String, Namespace, usize, BTreeSet<&'a Path>)>;
 
 fn search_binding<'a>(
     declarations: &'a Declarations,
@@ -691,7 +691,7 @@ fn search_binding<'a>(
             .collect::<BTreeSet<_>>()
     };
     if module.stars.len() > 1
-        && !crate::claim(visits, (file, link.name.to_owned(), link.namespace, depth, packages()))
+        && !visits.record((file, link.name.to_owned(), link.namespace, depth, packages()))
     {
         return None;
     }

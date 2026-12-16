@@ -134,9 +134,9 @@ pub(super) struct Json {
     /// Declared types indexed by declared name, preserving colliding definitions.
     pub(super) aliases: std::collections::BTreeMap<String, Vec<(Alias, Ident)>>,
     /// Named enums already emitted.
-    pub(super) emitted_enums: std::collections::BTreeSet<String>,
+    pub(super) emitted_enums: crate::Seen<String>,
     /// Generated type methods already emitted, including JSON writers and client readers.
-    pub(super) emitted_methods: std::collections::BTreeSet<(String, MethodKind)>,
+    pub(super) emitted_methods: crate::Seen<(String, MethodKind)>,
     /// The runtime helpers the emitted code calls.
     pub(super) helpers: std::collections::BTreeSet<Helper>,
     /// With client readers, types get `from_js` and event details
@@ -147,6 +147,10 @@ pub(super) struct Json {
 }
 
 impl Json {
+    pub(super) fn require(&mut self, helper: Helper) {
+        self.helpers = &self.helpers | &std::collections::BTreeSet::from([helper]);
+    }
+
     pub(super) fn new(interop: Interop, serde: bool) -> Self {
         let taken = Names::taking([
             "String",
@@ -169,8 +173,8 @@ impl Json {
             items: TokenStream::new(),
             taken: TypeNames(taken),
             aliases: std::collections::BTreeMap::new(),
-            emitted_enums: std::collections::BTreeSet::new(),
-            emitted_methods: std::collections::BTreeSet::new(),
+            emitted_enums: crate::Seen::default(),
+            emitted_methods: crate::Seen::default(),
             helpers: std::collections::BTreeSet::new(),
             interop,
             serde,
@@ -178,7 +182,7 @@ impl Json {
     }
 
     pub(super) fn claim_method(&mut self, name: String, kind: MethodKind) -> bool {
-        crate::claim(&mut self.emitted_methods, (name, kind))
+        self.emitted_methods.record((name, kind))
     }
 
     /// Place generated types before the port's own items, sharing runtime helpers.
@@ -337,7 +341,7 @@ fn union_items(
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
     let names = std::cell::LazyCell::new(|| variants(members));
-    if crate::claim(&mut types.json.emitted_enums, id.to_string()) {
+    if types.json.emitted_enums.record(id.to_string()) {
         let item = named_union_enum(id, members, &names, types.json);
         types.json.add(item);
     }
@@ -685,11 +689,11 @@ fn other_arm(json: &mut Json, variants: &[Ident], members: &[UnionMember]) -> To
 pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenStream {
     match shape {
         JsonShape::String => {
-            crate::claim(&mut json.helpers, Helper::WriteJsonStr);
+            json.require(Helper::WriteJsonStr);
             quote! { self::write_json_str(out, #value); }
         }
         JsonShape::Number => {
-            crate::claim(&mut json.helpers, Helper::JsNumber);
+            json.require(Helper::JsNumber);
             quote! {
                 let number: f64 = *#value;
                 if number.is_finite() {
@@ -716,7 +720,7 @@ pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenS
         }
         JsonShape::Tuple(items) => write_tuple(json, items, value),
         JsonShape::Map(inner) => {
-            crate::claim(&mut json.helpers, Helper::WriteJsonStr);
+            json.require(Helper::WriteJsonStr);
             let item = format_ident!("{value}_item");
             let inner = write(json, inner, &item);
             quote! {
@@ -862,7 +866,7 @@ fn union_from_js(
     let number_literal =
         members.iter().any(|member| matches!(member, UnionMember::NumberLiteral { .. }));
     if literal || number_literal {
-        crate::claim(&mut json.helpers, Helper::JsNumber);
+        json.require(Helper::JsNumber);
     }
     let (literals, open): (Vec<_>, Vec<_>) =
         members.iter().zip(variants).partition(|(member, _)| {

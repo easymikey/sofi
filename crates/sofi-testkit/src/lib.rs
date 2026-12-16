@@ -1,4 +1,6 @@
-//! Loopback HTTP fixtures for the CLI tests.
+//! Integration fixtures for Sofi and its CLI.
+
+pub mod fixture;
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},

@@ -1,8 +1,6 @@
 //! Lowers a manifest to the element model: inheritance, slots, events,
 //! dependencies.
 
-use std::collections::BTreeSet;
-
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{TSType, TSTypeName};
 use sofi_types::element::{InvalidTagName, TagName};
@@ -42,7 +40,7 @@ fn split<T>(
 /// The first item of each key, in order.
 fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T> {
     items
-        .scan(BTreeSet::new(), |seen, item| Some(crate::claim(seen, key(&item)).then_some(item)))
+        .scan(crate::Seen::default(), |seen, item| Some(seen.record(key(&item)).then_some(item)))
         .flatten()
         .collect()
 }
@@ -146,7 +144,7 @@ pub(crate) fn elements(
         });
     let (elements, diagnostics): (Vec<_>, Vec<_>) = tagged
         .chain(registered)
-        .scan(BTreeSet::new(), |seen_tags, candidate| {
+        .scan(crate::Seen::default(), |seen_tags, candidate| {
             Some(candidate_element(&index, seen_tags, &candidate))
         })
         .unzip();
@@ -162,7 +160,7 @@ type ElementCandidate<'m> =
 /// `seen_tags` records already-claimed tags in O(log N).
 fn candidate_element(
     index: &DeclarationIndex<'_, '_, '_>,
-    seen_tags: &mut BTreeSet<TagName>,
+    seen_tags: &mut crate::Seen<TagName>,
     &(path, import, declaration, text, ref parsed): &ElementCandidate<'_>,
 ) -> (Option<Element>, Vec<crate::Diagnostic>) {
     let Ok(tag) = parsed else {
@@ -170,7 +168,7 @@ fn candidate_element(
             crate::Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
         return (None, vec![invalid]);
     };
-    if !crate::claim(seen_tags, tag.clone()) {
+    if !seen_tags.record(tag.clone()) {
         let duplicate =
             crate::Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
         return (None, vec![duplicate]);

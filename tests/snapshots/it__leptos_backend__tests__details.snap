@@ -766,7 +766,7 @@ pub enum XDetailsEvent {
     XNumber,
     /// Detail: [`Vec<XDetailsListDetail>`].
     XList,
-    /// Detail: [`(String,Option<f64>,)`].
+    /// Detail: `(String,Option<f64>,)`.
     XPair,
     /// Detail: [`XDetailsPickDetail`].
     XPick,

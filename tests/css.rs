@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use sofi_compile_tests::for_html::css;
+    use sofi_testkit::fixture;
 
     use css::{CssProperty, Part, Slot, State, XCss, XCssCssProperty, XCssPart, XCssState};
 
@@ -76,7 +77,7 @@ mod tests {
     fn feature_collision_diagnostic_names_the_shared_tokens_module() {
         let dir = tempfile::tempdir().unwrap();
         let css = dir.path().join("theme.css");
-        std::fs::write(&css, ":root { --a: 1px; }").unwrap();
+        fixture::put(&css, ":root { --a: 1px; }").unwrap();
         // Both the CSS constant and the stripped x-a element are named A.
         let elements = sofi::html::Elements::new("fixtures/dependent.json")
             .strip_prefix("x-")
@@ -92,7 +93,7 @@ mod tests {
     fn tokens_from_scans_css_custom_properties_and_tracks_input() {
         let dir = tempfile::tempdir().unwrap();
         let css_path = dir.path().join("theme.css");
-        std::fs::write(
+        fixture::put(
             &css_path,
             "/* --sl-ignored-comment: 1px; */\n\
              :root {\n\

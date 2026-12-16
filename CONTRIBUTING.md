@@ -10,8 +10,12 @@ The workspace layers flow in one direction:
 
 - `sofi-types`: internal shared types.
 - `sofi`: the `build.rs` codegen library.
-- `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates (verified by [tests/architecture.rs](tests/architecture.rs)).
+- `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
+- `sofi-io`: filesystem, environment and process adapters for `sofi` and `sofi-cli`. Publish it before those crates.
+- `sofi-testkit`: unpublished test fixtures, including the local HTTP server.
 - `sofi-cli`: thin I/O shell around `sofi-core`.
+
+[Architecture tests](tests/architecture.rs) check the core's workspace dependencies, reject lint suppressions in handwritten sources and compare shell Clippy settings against the root policy.
 
 Follow these design rules across all crates:
 

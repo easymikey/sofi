@@ -22,10 +22,31 @@ macro_rules! generated {
 
 /// The dependency-free HTML port.
 pub mod for_html {
+    /// A page fixture whose tags can also be inspected during unwinding, when
+    /// `render_page` cannot return the head to its caller.
+    pub mod scripts_shoelace {
+        include!(concat!(env!("OUT_DIR"), "/for_html/scripts_shoelace.rs"));
+
+        /// The tags currently registered on this thread, in page head order.
+        pub fn current_tags() -> Vec<Tag> {
+            Tag::with_rendered(|cell| {
+                let bits = cell.get();
+                Tag::ALL
+                    .iter()
+                    .copied()
+                    .filter(|tag| {
+                        let index = tag.index();
+                        bits.get(index / 64).is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
+                    })
+                    .collect()
+            })
+        }
+    }
+
     generated!("for_html", files: [
         bare, button, button_serde, css, deprecated, escaping, events, json, lion, material_web, names,
         properties, reserved, scripts_acme, scripts_dialog, scripts_material,
-        scripts_shoelace, scripts_webawesome, shoelace, stripped_helpers, webawesome
+        scripts_webawesome, shoelace, stripped_helpers, webawesome
     ], modules: [
         colliding_features, colliding_modules, details_features, details_split,
         keyword_features, keyword_modules

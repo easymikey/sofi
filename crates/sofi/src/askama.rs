@@ -68,7 +68,8 @@ impl backend::Generator for Askama {
 fn askama_module_items(module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
     let mut output = backend::BackendOutput::default();
     let html_impls = if let Some(html) = module.html {
-        crate::claim(&mut output.helpers, Helper::WriteEscaped);
+        output.helpers =
+            &output.helpers | &std::collections::BTreeSet::from([Helper::WriteEscaped]);
         html_safe_impl(html)
     } else {
         quote! {}

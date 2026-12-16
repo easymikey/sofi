@@ -303,7 +303,7 @@ impl Codegen {
     /// # }
     /// ```
     pub fn output(&self) -> Result<CodegenOutput, Errors> {
-        self.standalone_output().map(|(output, _)| output)
+        self.output_for(codegen::HeaderFormat::Standalone).map(|(output, _)| output)
     }
 
     /// Returns the same files as [`Self::output`] and editor data from the same
@@ -329,7 +329,7 @@ impl Codegen {
     ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
         use crate::custom_data::CustomDataElements;
 
-        let (output, placements) = self.standalone_output()?;
+        let (output, placements) = self.output_for(codegen::HeaderFormat::Standalone)?;
         let elements = placements
             .into_iter()
             .flat_map(|placement| CustomDataElements::from(&placement.generated).0)
@@ -337,11 +337,14 @@ impl Codegen {
         Ok((output, CustomDataElements(elements)))
     }
 
-    fn standalone_output(&self) -> Result<(CodegenOutput, Vec<GeneratedPlacement>), Errors> {
+    fn output_for(
+        &self,
+        format: codegen::HeaderFormat,
+    ) -> Result<(CodegenOutput, Vec<GeneratedPlacement>), Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
+        let results = self.generate_placements(format, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements(codegen::HeaderFormat::Standalone);
+        let results = self.generate_placements(format);
         let (validation, placements) = results.partition_results();
         let (output, _, feature_check) = build_output(&placements);
         both(validation, feature_check).map(|((), ())| (output, placements))
@@ -481,18 +484,18 @@ fn unresolved_key(manifest: &Path, diagnostic: &Diagnostic) -> Option<Unresolved
     ))
 }
 
-fn is_unseen(manifest: &Path, diagnostic: &Diagnostic, seen: &BTreeSet<UnresolvedKey>) -> bool {
+fn is_unseen(manifest: &Path, diagnostic: &Diagnostic, seen: &crate::Seen<UnresolvedKey>) -> bool {
     !unresolved_key(manifest, diagnostic).is_some_and(|key| seen.contains(&key))
 }
 
 fn record_unresolved(
     manifest: &Path,
     diagnostics: &[Diagnostic],
-    seen: &mut BTreeSet<UnresolvedKey>,
+    seen: &mut crate::Seen<UnresolvedKey>,
 ) {
     diagnostics.iter().filter_map(|diagnostic| unresolved_key(manifest, diagnostic)).for_each(
         |key| {
-            crate::claim(seen, key);
+            seen.record(key);
         },
     );
 }
@@ -503,7 +506,7 @@ fn record_unresolved(
 fn deduplicate_diagnostics(placements: Vec<GeneratedPlacement>) -> Vec<GeneratedPlacement> {
     placements
         .into_iter()
-        .scan(BTreeSet::new(), |seen, placement| Some(placement.without_repeats(seen)))
+        .scan(crate::Seen::default(), |seen, placement| Some(placement.without_repeats(seen)))
         .collect()
 }
 
@@ -733,7 +736,7 @@ impl GeneratedPlacement {
 
     /// This placement without the [`Diagnostic::Unresolved`] that `seen` already
     /// recorded for its manifest.
-    fn without_repeats(self, seen: &mut BTreeSet<UnresolvedKey>) -> Self {
+    fn without_repeats(self, seen: &mut crate::Seen<UnresolvedKey>) -> Self {
         let manifest = &self.manifest;
         let diagnostics: Vec<Diagnostic> = self
             .generated
@@ -862,7 +865,7 @@ impl GeneratedModule {
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(test)]
-const BUTTON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/button.json");
+const BUTTON: &str = include_str!("../../../../tests/fixtures/button.json");
 
 #[cfg(test)]
 #[derive(Debug)]
@@ -896,7 +899,7 @@ impl Describe for CountingGenerator {
 
 #[cfg(test)]
 fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen {
-    let inner = Elements::new(BUTTON);
+    let inner = Elements::from_manifest_json(BUTTON);
     let elements =
         Arc::new(CountingGenerator { inner, generation_count: Arc::clone(generation_count) });
     let placement = Placement { path: path.into(), layout: Layout::File, elements };
@@ -907,13 +910,18 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 mod tests {
     use super::*;
 
+    // Exercise placement and validation without starting a rustfmt process.
+    fn generated(plan: &Codegen) -> Result<CodegenOutput, Errors> {
+        plan.output_for(codegen::HeaderFormat::Included).map(|(output, _)| output)
+    }
+
     #[test]
     fn the_output_generates_each_placement_once() {
         let generation_count = Arc::new(AtomicUsize::new(0));
         let plan: Codegen =
             ["a.rs", "b.rs"].map(|path| counted_placement(path, &generation_count)).into();
 
-        let output = plan.output();
+        let output = generated(&plan);
 
         assert!(output.is_ok(), "{:?}", output.as_ref().err());
         assert_eq!(generation_count.load(Ordering::SeqCst), 2);
@@ -927,13 +935,13 @@ mod tests {
             .into();
 
         #[cfg(feature = "pretty")]
-        let results = plan.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
+        let results = plan.generate_placements(codegen::HeaderFormat::Included, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = plan.generate_placements(codegen::HeaderFormat::Standalone);
+        let results = plan.generate_placements(codegen::HeaderFormat::Included);
         assert_eq!(results.manifests.len(), 4);
         assert_eq!(generation_count.load(Ordering::SeqCst), 1);
 
-        let err = plan.output().unwrap_err().to_string();
+        let err = generated(&plan).unwrap_err().to_string();
         assert!(err.contains(r#"cannot place "/abs.rs""#), "{err}");
         assert!(err.contains(r#"cannot place "../up.rs""#), "{err}");
         assert!(err.contains(r#"cannot place """#), "{err}");
@@ -943,36 +951,24 @@ mod tests {
     #[cfg(feature = "pretty")]
     #[test]
     fn conflicting_feature_tables_fail_instead_of_overwriting() {
-        let tmp = tempfile::tempdir().unwrap();
-        let m1 = write::fixture_manifest(
-            &tmp,
-            "m1.json",
+        let m1 = Elements::<crate::Html>::from_manifest_json(
             r#"{"modules":[{"path":"a.js","declarations":[
                 {"name":"A","customElement":true,"tagName":"x-a","dependencies":["x-b"]},
                 {"name":"B","customElement":true,"tagName":"x-b"}
             ]}]}"#,
-        )
-        .unwrap();
-        let m2 = write::fixture_manifest(
-            &tmp,
-            "m2.json",
+        );
+        let m2 = Elements::<crate::Html>::from_manifest_json(
             r#"{"modules":[{"path":"a.js","declarations":[
                 {"name":"A","customElement":true,"tagName":"x-a"}
             ]}]}"#,
-        )
-        .unwrap();
+        );
 
-        let idempotent = Codegen::from([
-            Codegen::features("a", Elements::<crate::Html>::new(&m1)),
-            Codegen::features("b", Elements::<crate::Html>::new(&m1)),
-        ]);
-        idempotent.output().unwrap();
+        let idempotent =
+            Codegen::from([Codegen::features("a", m1.clone()), Codegen::features("b", m1.clone())]);
+        generated(&idempotent).unwrap();
 
-        let conflicting = Codegen::from([
-            Codegen::features("a", Elements::<crate::Html>::new(&m1)),
-            Codegen::features("b", Elements::<crate::Html>::new(&m2)),
-        ]);
-        let err = conflicting.output().unwrap_err().to_string();
+        let conflicting = Codegen::from([Codegen::features("a", m1), Codegen::features("b", m2)]);
+        let err = generated(&conflicting).unwrap_err().to_string();
         assert!(err.contains("x-a"), "{err}");
         assert!(err.contains("conflicts"), "{err}");
     }
@@ -982,7 +978,7 @@ mod tests {
         path: &str,
         diagnostics: Vec<Diagnostic>,
     ) -> GeneratedPlacement {
-        let module = Elements::<crate::Html>::new(BUTTON).generate().unwrap();
+        let module = Elements::<crate::Html>::from_manifest_json(BUTTON).generate().unwrap();
         GeneratedPlacement {
             manifest: PathBuf::from(manifest),
             path: PlacementPath(PathBuf::from(path)),
@@ -993,7 +989,8 @@ mod tests {
 
     #[test]
     fn deduplicate_diagnostics_keeps_first_per_manifest_and_keeps_other_diagnostics() {
-        let unresolved = Elements::<crate::Html>::new(BUTTON).generate().unwrap().diagnostics;
+        let unresolved =
+            Elements::<crate::Html>::from_manifest_json(BUTTON).generate().unwrap().diagnostics;
         assert_ne!(unresolved.len(), 0);
         let unused = Diagnostic::UnusedRename { from: "x-*".to_owned() };
         let with_unused: Vec<Diagnostic> =

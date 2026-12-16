@@ -14,7 +14,7 @@ pub(crate) fn slot_base(taken: &Names, slot: &str) -> String {
 /// `snake_case`).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Names {
-    pub(super) taken: std::collections::BTreeSet<String>,
+    pub(super) taken: crate::Seen<String>,
     /// The last count handed out per base, so repeats do not recount.
     pub(super) counts: std::collections::BTreeMap<String, usize>,
 }
@@ -28,7 +28,7 @@ impl Names {
 
     /// Marks `name` as taken in this scope; returns whether it was newly taken.
     pub(crate) fn reserve(&mut self, name: String) -> bool {
-        crate::claim(&mut self.taken, name)
+        self.taken.record(name)
     }
 
     /// The names with `bases` taken in order (repeats get `2`, `3`).
