@@ -284,12 +284,11 @@ fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
 mod tests {
     #[cfg(feature = "tooling")]
     #[test]
-    #[expect(clippy::disallowed_methods, reason = "test writes a temporary fixture manifest")]
     fn bundle_head_markup_emits_modulepreload_and_fouc_css() {
         let dir = tempfile::tempdir().unwrap();
-        let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
-            &manifest,
+        let manifest = crate::files::write::fixture_manifest(
+            &dir,
+            "custom-elements.json",
             r#"{"modules":[{"path":"kit.js","declarations":[
                 {"name":"XButton","customElement":true,"tagName":"x-button"},
                 {"name":"XDotV1","customElement":true,"tagName":"x.dot-v1"}

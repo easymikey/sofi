@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+use syn::ext::IdentExt as _;
 
 use crate::{
     TagName,
@@ -148,11 +149,11 @@ fn scan_file(mut mentions: UsedMentions, file: &SourceFile) -> UsedMentions {
     mentions
 }
 
-fn record_markup(mentions: &mut UsedMentions, tags: Vec<lint::StartTag>) {
-    for tag in tags.into_iter().map(|tag| tag.name).filter(|name| is_custom_tag(name)) {
+fn record_markup(mentions: &mut UsedMentions, tags: impl IntoIterator<Item = lint::StartTag>) {
+    tags.into_iter().map(|tag| tag.name).filter(|name| is_custom_tag(name)).for_each(|tag| {
         crate::claim(&mut mentions.markup, tag.clone());
         crate::claim(&mut mentions.tags, tag);
-    }
+    });
 }
 
 fn is_custom_tag(name: &str) -> bool {
@@ -165,27 +166,22 @@ fn scan_rust(text: &str, mentions: &mut UsedMentions) {
         mentions.incomplete = true;
         return;
     };
-    scan_tokens(stream.clone(), text, mentions);
-    record_markup(mentions, lint::maud_tags_in_stream(text, stream));
-}
-
-fn scan_tokens(stream: TokenStream, source: &str, mentions: &mut UsedMentions) {
-    let mut lifetime = false;
-    for token in stream.into_iter().filter(|t| !lint::is_doc_comment(source, t)) {
-        lifetime = scan_token(token, lifetime, source, mentions);
-    }
+    lint::walk(text, stream).fold(false, |lifetime, event| match event {
+        lint::Event::Token(token) => scan_token(token, lifetime, mentions),
+        lint::Event::Tag(tag) => {
+            record_markup(mentions, [tag]);
+            lifetime
+        }
+    });
 }
 
 // A tick marks the next identifier as a lifetime or label, not a component.
-fn scan_token(token: TokenTree, lifetime: bool, source: &str, mentions: &mut UsedMentions) -> bool {
+fn scan_token(token: TokenTree, lifetime: bool, mentions: &mut UsedMentions) -> bool {
     match token {
-        TokenTree::Group(group) => scan_tokens(group.stream(), source, mentions),
         TokenTree::Ident(ident) if !lifetime => {
-            let name = ident.to_string();
-            let name = name.strip_prefix("r#").map(str::to_owned).unwrap_or(name);
-            crate::claim(&mut mentions.idents, name);
+            crate::claim(&mut mentions.idents, ident.unraw().to_string());
         }
-        TokenTree::Ident(_) => {}
+        TokenTree::Group(_) | TokenTree::Ident(_) => {}
         TokenTree::Literal(literal) => collect_literal(literal, mentions),
         TokenTree::Punct(punct) => return punct.as_char() == '\'',
     }
@@ -228,6 +224,14 @@ mod tests {
     )]
     #[case::spaced_tag("html! { sl - button {} }", &["html", "sl", "button"], &["sl-button"])]
     #[case::commented_tag("html! { sl-/* gap */button {} }", &["html", "sl", "button"], &["sl-button"])]
+    #[case::inert_and_nested_templates(
+        "stringify!(html! { x-inert { r#SlRaw } }); html! { x-live { (html! { x-inner; }) } }",
+        &["stringify", "html", "x", "inert", "SlRaw", "live", "inner"], &["x-live", "x-inner"]
+    )]
+    #[case::macro_definition_literals(
+        r#"macro_rules! example { () => { html! { x-hidden { "x-quoted" } } } }"#,
+        &["macro_rules", "example", "html", "x", "hidden"], &["x-quoted"]
+    )]
     #[case::maud_comments(
         "/* é */ html! { /// sl-doc {}\n // sl-fake {}\n /* /* 🦀 */ sl-other {} */ sl-real {} }",
         &["html", "sl", "real"], &["sl-real"]

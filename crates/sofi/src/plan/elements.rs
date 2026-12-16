@@ -252,11 +252,11 @@ impl<B: Backend + Default> Elements<B> {
     /// Returns any errors from reading or validating the manifest.
     #[cfg(feature = "tooling")]
     pub fn selected_module_specifiers(&self) -> Result<Vec<String>, Errors> {
-        let generated = self.generate_source()?;
-        Ok(generated
+        let selected = self.select_for_loader()?;
+        Ok(selected
             .elements
             .into_iter()
-            .chain(generated.dependencies)
+            .chain(selected.dependencies)
             .map(|element| element.module.as_str().to_owned())
             .collect())
     }
@@ -305,25 +305,28 @@ impl<B: Backend + Default> Elements<B> {
 
     /// Generates the parsed module AST and selection outputs without forcing an unparse.
     pub(crate) fn generate_source(&self) -> Result<GeneratedSource, Errors> {
-        #[cfg(feature = "tooling")]
-        let allow_empty = self.allow_empty || self.used.is_some();
-        #[cfg(not(feature = "tooling"))]
-        let allow_empty = false;
-        let scripts = match self.loader {
-            Loader::ImportMap => self.backend.scripts(),
-            Loader::Bundle => Scripts::Omitted,
-        };
-        finish_generated_source(self.generate_allow_empty(scripts)?, &self.manifest, allow_empty)
+        self.render(self.select_for_loader()?)
     }
 
     /// Includes the manifest's script dependencies even for a client-only or prebundled backend.
     #[cfg(feature = "build")]
     pub(crate) fn bundle_source(&self) -> Result<GeneratedSource, Errors> {
-        self.generate_allow_empty(Scripts::Included)?.nonempty(&self.manifest)
+        self.render(validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?)
     }
 
-    /// As [`generate_source`](Self::generate_source), without the check that an element is kept.
-    fn generate_allow_empty(&self, scripts: Scripts) -> Result<GeneratedSource, Errors> {
+    fn select_for_loader(&self) -> Result<Selected, Errors> {
+        let scripts = match self.loader {
+            Loader::ImportMap => self.backend.scripts(),
+            Loader::Bundle => Scripts::Omitted,
+        };
+        #[cfg(feature = "tooling")]
+        let allow_empty = self.allow_empty || self.used.is_some();
+        #[cfg(not(feature = "tooling"))]
+        let allow_empty = false;
+        validate_selection(self.select(scripts)?, &self.manifest, allow_empty)
+    }
+
+    fn select(&self, scripts: Scripts) -> Result<Selected, Errors> {
         let packages = Packages {
             #[cfg(feature = "packages")]
             cache: self.cache.as_ref(),
@@ -338,30 +341,135 @@ impl<B: Backend + Default> Elements<B> {
             packages,
         )
         .map_err(Errors::from)?;
-        let source = inputs.source.clone();
-        let generation = Generation {
+        let read::Inputs { source, manifest, package_json, tokens_css, tracked } = inputs;
+        let read::ManifestInputs { manifest, declarations, cache_diagnostics } = manifest?;
+        let (all, manifest_diagnostics) = model::elements(&manifest, Some(&declarations));
+        let all = (!all.is_empty())
+            .then_some(all)
+            .ok_or_else(|| Error::NoElements { manifest: PathBuf::from(&source) })?;
+        let (elements, dependencies, selection_diagnostics) = select_elements(
+            all,
+            (&self.selection_globs.selection(), &self.rename.split()),
             scripts,
+            #[cfg(feature = "tooling")]
+            self.used.as_deref().map(|mentions| UsedFilter {
+                mentions,
+                backend: &self.backend,
+                imports: self.loader == Loader::ImportMap,
+                strip_prefix: self.strip_prefix.as_deref(),
+                meta: self.meta,
+            }),
+        )?;
+        let (elements, dependencies, invalid_package_json) =
+            apply_package_json(package_json.as_ref(), elements, dependencies);
+        let diagnostics = manifest_diagnostics
+            .into_iter()
+            .chain(selection_diagnostics)
+            .chain(invalid_package_json)
+            .collect();
+        Ok(Selected {
+            elements,
+            dependencies,
+            diagnostics,
+            cache_diagnostics,
+            source,
+            package_json,
+            tokens_css,
+            tracked,
+        })
+    }
+
+    fn render(&self, selected: Selected) -> Result<GeneratedSource, Errors> {
+        let Selected {
+            elements,
+            dependencies,
+            diagnostics,
+            cache_diagnostics,
+            source,
+            package_json,
+            tokens_css,
+            tracked,
+        } = selected;
+        let bundle_url = self.bundle_url.as_deref();
+        let resolved_map = resolved_import_map(
+            self.loader,
+            bundle_url,
+            package_json.as_ref(),
+            (&elements, &dependencies),
+        );
+        let imports = resolved_map.as_ref().map(super::import_map::LibraryImportMap::json);
+        let module_options = codegen::ModuleOptions {
             source: &source,
-            backend: &self.backend,
-            loader: self.loader,
-            bundle_url: self.bundle_url.as_deref(),
-            selection_globs: &self.selection_globs,
-            rename: &self.rename,
+            imports: imports.as_deref(),
+            bundle_url,
+            import_map: resolved_map.as_ref(),
             strip_prefix: self.strip_prefix.as_deref(),
             meta: self.meta,
             serde: self.serde,
-            #[cfg(feature = "tooling")]
-            used: self.used.as_deref(),
+            tokens_css: &tokens_css,
         };
-        generate_core(inputs, &generation)
+        let (module_source, structs, prefix_diagnostics) = codegen::generate_module(
+            &elements,
+            &dependencies.iter().collect::<Vec<_>>(),
+            &self.backend,
+            module_options,
+        )
+        .map_err(|error| crate::error::with_manifest_path(error, Path::new(&source)))?;
+        #[cfg(not(feature = "pretty"))]
+        drop(structs);
+        let interop = self.backend.interop();
+        let diagnostics = diagnostics
+            .into_iter()
+            .chain(elements.iter().flat_map(|element| unresolved(element, interop)))
+            .chain(self.backend.diagnostics(&elements))
+            .chain(prefix_diagnostics)
+            .chain(cache_diagnostics)
+            .collect();
+        Ok(GeneratedSource {
+            module_source,
+            #[cfg(any(feature = "pretty", feature = "tooling"))]
+            elements,
+            #[cfg(feature = "build")]
+            dependencies,
+            #[cfg(feature = "pretty")]
+            structs: structs.iter().map(ToString::to_string).collect(),
+            diagnostics,
+            inputs: tracked.into_iter().collect(),
+            package_json: package_json.map(|package| package.path),
+        })
     }
+}
+
+/// Validated, renamed elements with package specifiers, before Rust code generation.
+struct Selected {
+    elements: Vec<model::Element>,
+    dependencies: Vec<model::Element>,
+    diagnostics: Vec<Diagnostic>,
+    cache_diagnostics: Vec<Diagnostic>,
+    source: String,
+    package_json: Option<read::PackageJson>,
+    tokens_css: Vec<String>,
+    tracked: Vec<crate::Input>,
+}
+
+fn validate_selection(
+    selected: Selected,
+    manifest: &Path,
+    allow_empty: bool,
+) -> Result<Selected, Errors> {
+    if !allow_empty && selected.elements.is_empty() {
+        let hint = selected.diagnostics.iter().find_map(closest_glob);
+        return Err(Error::NothingSelected { manifest: manifest.to_path_buf(), hint }.into());
+    }
+    Ok(selected)
 }
 
 /// Generated AST and metadata ready to format as one file or split directly into modules.
 pub(crate) struct GeneratedSource {
     pub(crate) module_source: codegen::ModuleSource,
+    #[cfg(any(feature = "pretty", feature = "tooling"))]
     pub(crate) elements: Vec<model::Element>,
-    #[cfg(feature = "tooling")]
+    #[cfg(feature = "build")]
     pub(crate) dependencies: Vec<model::Element>,
     #[cfg(feature = "pretty")]
     pub(crate) structs: Vec<String>,
@@ -371,13 +479,6 @@ pub(crate) struct GeneratedSource {
 }
 
 impl GeneratedSource {
-    fn nonempty(self, manifest: &Path) -> Result<Self, Errors> {
-        let hint = self.diagnostics.iter().find_map(closest_glob);
-        let selected = !self.elements.is_empty();
-        let nothing = Error::NothingSelected { manifest: manifest.to_path_buf(), hint };
-        selected.then_some(self).ok_or_else(|| nothing.into())
-    }
-
     pub(crate) fn into_module(self, module_source: codegen::RenderedSource) -> GeneratedModule {
         GeneratedModule {
             diagnostics: self.diagnostics,
@@ -444,14 +545,18 @@ impl Selection {
         &self,
         tags: impl Iterator<Item = &'tag str> + Clone,
     ) -> impl Iterator<Item = Diagnostic> {
-        let unmatched = tags.clone();
+        #[cfg(feature = "tooling")]
+        let candidates = tags.clone();
         self.only
             .iter()
             .chain(&self.except)
-            .filter(move |glob| !unmatched.clone().any(|tag| glob.matches(tag)))
+            .filter(move |glob| !tags.clone().any(|tag| glob.matches(tag)))
             .map(move |glob| Diagnostic::UnusedGlob {
                 glob: glob.glob.to_string(),
-                closest: glob.closest(tags.clone()),
+                #[cfg(feature = "tooling")]
+                closest: glob.closest(candidates.clone()),
+                #[cfg(not(feature = "tooling"))]
+                closest: None,
             })
     }
 }
@@ -469,12 +574,6 @@ impl Glob {
     fn closest<'tag>(&self, tags: impl Iterator<Item = &'tag str>) -> Option<TagName> {
         let text = self.glob.as_str().replace('*', "");
         crate::lint::closest(&text, tags).and_then(|tag| tag.parse().ok())
-    }
-
-    #[cfg(not(feature = "tooling"))]
-    #[expect(clippy::unused_self, reason = "matches tooling signature")]
-    fn closest<'tag>(&self, _tags: impl Iterator<Item = &'tag str>) -> Option<TagName> {
-        None
     }
 
     fn new(glob: TagGlob) -> Self {
@@ -682,130 +781,6 @@ fn rename_element(element: model::Element, rules: &Rules) -> Result<model::Eleme
     let dependency_tags =
         element.dependency_tags.iter().map(|dependency| rules.rename_or_keep(dependency)).collect();
     Ok(model::Element { tag, dependency_tags, ..element })
-}
-
-fn finish_generated_source(
-    generated: GeneratedSource,
-    manifest: &Path,
-    allow_empty: bool,
-) -> Result<GeneratedSource, Errors> {
-    if allow_empty { Ok(generated) } else { generated.nonempty(manifest) }
-}
-
-/// The settings of one generation besides its inputs: the manifest path as
-/// given (`source`), the backend, the tag filter and the rename.
-struct Generation<'a> {
-    scripts: Scripts,
-    source: &'a str,
-    backend: &'a dyn Erased,
-    loader: Loader,
-    bundle_url: Option<&'a str>,
-    selection_globs: &'a SelectionGlobs,
-    rename: &'a Rename,
-    strip_prefix: Option<&'a str>,
-    meta: bool,
-    serde: bool,
-    #[cfg(feature = "tooling")]
-    used: Option<&'a crate::used::UsedMentions>,
-}
-
-/// The generation [`Elements::generate`] runs on what was read. A bad glob,
-/// an invalid renamed tag and a malformed manifest are all reported
-/// together.
-fn generate_core(
-    inputs: read::Inputs<'_>,
-    generation: &Generation<'_>,
-) -> Result<GeneratedSource, Errors> {
-    let Generation {
-        scripts,
-        source,
-        backend,
-        loader,
-        bundle_url,
-        selection_globs,
-        rename,
-        strip_prefix,
-        meta,
-        serde,
-        #[cfg(feature = "tooling")]
-        used,
-    } = *generation;
-    let read::Inputs { manifest, package_json: read_package_json, tokens_css, tracked, .. } =
-        inputs;
-    let package_json = read_package_json.as_ref();
-    let (manifest_elements, manifest_diagnostics, cache_diagnostics) = match manifest {
-        Ok(read::ManifestInputs { manifest, declarations, cache_diagnostics }) => {
-            let (manifest_elements, manifest_diagnostics) =
-                model::elements(&manifest, Some(&declarations));
-            (Ok(manifest_elements), manifest_diagnostics, cache_diagnostics)
-        }
-        Err(error) => (Err(Errors::from(error)), Vec::new(), Vec::new()),
-    };
-    let (rules, selection) = (rename.split(), selection_globs.selection());
-    let manifest_elements = manifest_elements?;
-    if manifest_elements.is_empty() {
-        return Err(Error::NoElements { manifest: PathBuf::from(source) }.into());
-    }
-    let (elements, dependencies, selection_diagnostics) = select_elements(
-        manifest_elements,
-        (&selection, &rules),
-        scripts,
-        #[cfg(feature = "tooling")]
-        used.map(|mentions| UsedFilter {
-            mentions,
-            backend,
-            imports: loader == Loader::ImportMap,
-            strip_prefix,
-            meta,
-        }),
-    )?;
-    let interop = backend.interop();
-    let unresolved: Vec<Diagnostic> =
-        elements.iter().flat_map(|element| unresolved(element, interop)).collect();
-    let (elements, dependencies, invalid_package_json) =
-        apply_package_json(package_json, elements, dependencies);
-    let diagnostics: Vec<Diagnostic> = manifest_diagnostics
-        .into_iter()
-        .chain(selection_diagnostics)
-        .chain(invalid_package_json)
-        .chain(unresolved)
-        .chain(backend.diagnostics(&elements))
-        .collect();
-    let resolved_map =
-        resolved_import_map(loader, bundle_url, package_json, (&elements, &dependencies));
-    let imports = resolved_map.as_ref().map(super::import_map::LibraryImportMap::json);
-    let module_options = codegen::ModuleOptions {
-        source,
-        imports: imports.as_deref(),
-        bundle_url,
-        import_map: resolved_map.as_ref(),
-        strip_prefix,
-        meta,
-        serde,
-        tokens_css: &tokens_css,
-    };
-    let (module_source, structs, prefix_diagnostics) = codegen::generate_module(
-        &elements,
-        &dependencies.iter().collect::<Vec<_>>(),
-        backend,
-        module_options,
-    )
-    .map_err(|error| crate::error::with_manifest_path(error, Path::new(source)))?;
-    #[cfg(not(feature = "pretty"))]
-    drop(structs);
-    let diagnostics: Vec<Diagnostic> =
-        diagnostics.into_iter().chain(prefix_diagnostics).chain(cache_diagnostics).collect();
-    Ok(GeneratedSource {
-        module_source,
-        elements,
-        #[cfg(feature = "tooling")]
-        dependencies,
-        #[cfg(feature = "pretty")]
-        structs: structs.iter().map(ToString::to_string).collect(),
-        diagnostics,
-        inputs: tracked.into_iter().collect(),
-        package_json: read_package_json.map(|package| package.path),
-    })
 }
 
 fn apply_package_json(
@@ -1111,6 +1086,37 @@ mod tests {
         let kept: Vec<i32> =
             first_by_tag(items, |(name, _)| name).into_iter().map(|i| i.1).collect();
         assert_eq!(kept, [2, 1]);
+    }
+
+    #[cfg(feature = "tooling")]
+    #[rstest]
+    #[case::imports(crate::Loader::ImportMap, &["@acme/kit/dist/button.js", "@acme/kit/dist/spinner.js"])]
+    #[case::bundle(crate::Loader::Bundle, &["@acme/kit/dist/button.js"])]
+    fn selected_specifiers_resolve_package_exports_and_script_dependencies(
+        #[case] loader: crate::Loader,
+        #[case] expected: &[&str],
+    ) {
+        let plan =
+            crate::html::Elements::new("../../tests/fixtures/sync-kit/dist/custom-elements.json")
+                .only(globs(["x-button"]))
+                .rename(["x-*=app-*".parse().unwrap()])
+                .loader(loader);
+        assert_eq!(plan.selected_module_specifiers().unwrap(), expected);
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn selected_specifiers_respect_empty_selection_and_typo_hints() {
+        let plan = crate::html::Elements::new("../../tests/fixtures/button.json")
+            .only(globs(["sl-buton"]));
+        assert_eq!(
+            plan.selected_module_specifiers().unwrap_err().to_string(),
+            plan.generate().unwrap_err().to_string()
+        );
+        assert_eq!(
+            plan.allow_empty(true).selected_module_specifiers().unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[cfg(feature = "tooling")]

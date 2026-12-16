@@ -303,13 +303,48 @@ impl Codegen {
     /// # }
     /// ```
     pub fn output(&self) -> Result<CodegenOutput, Errors> {
+        self.standalone_output().map(|(output, _)| output)
+    }
+
+    /// Returns the same files as [`Self::output`] and editor data from the same
+    /// generation, in placement order and under the emitted tags.
+    ///
+    /// # Errors
+    ///
+    /// Reports every bad placement and failed generation together, as [`Self::output`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// let plan = sofi::Codegen::file("ui.rs", sofi::html::Elements::new("custom-elements.json"));
+    /// let (output, data) = plan.output_with_custom_data()?;
+    /// println!("{} tags in {} files", data.0.len(), output.files.len());
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[cfg(feature = "tooling")]
+    pub fn output_with_custom_data(
+        &self,
+    ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
+        use crate::custom_data::CustomDataElements;
+
+        let (output, placements) = self.standalone_output()?;
+        let elements = placements
+            .into_iter()
+            .flat_map(|placement| CustomDataElements::from(&placement.generated).0)
+            .collect();
+        Ok((output, CustomDataElements(elements)))
+    }
+
+    fn standalone_output(&self) -> Result<(CodegenOutput, Vec<GeneratedPlacement>), Errors> {
         #[cfg(feature = "pretty")]
         let results = self.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
         let results = self.generate_placements(codegen::HeaderFormat::Standalone);
         let (validation, placements) = results.partition_results();
         let (output, _, feature_check) = build_output(&placements);
-        both(validation, feature_check).map(|((), ())| output)
+        both(validation, feature_check).map(|((), ())| (output, placements))
     }
 
     /// Writes into `root` the files that differ from what is there, removes
@@ -455,17 +490,21 @@ fn record_unresolved(
     diagnostics: &[Diagnostic],
     seen: &mut BTreeSet<UnresolvedKey>,
 ) {
-    for key in diagnostics.iter().filter_map(|diagnostic| unresolved_key(manifest, diagnostic)) {
-        crate::claim(seen, key);
-    }
+    diagnostics.iter().filter_map(|diagnostic| unresolved_key(manifest, diagnostic)).for_each(
+        |key| {
+            crate::claim(seen, key);
+        },
+    );
 }
 
 /// `placements` with each [`Diagnostic::Unresolved`] kept only in the first
 /// placement of its manifest that has it, so several backends over one
 /// manifest warn once.
 fn deduplicate_diagnostics(placements: Vec<GeneratedPlacement>) -> Vec<GeneratedPlacement> {
-    let mut seen = BTreeSet::new();
-    placements.into_iter().map(|placement| placement.without_repeats(&mut seen)).collect()
+    placements
+        .into_iter()
+        .scan(BTreeSet::new(), |seen, placement| Some(placement.without_repeats(seen)))
+        .collect()
 }
 
 /// A plan against its target: what the placements want and what to write and
@@ -903,21 +942,20 @@ mod tests {
 
     #[cfg(feature = "pretty")]
     #[test]
-    #[expect(clippy::disallowed_methods, reason = "test writes temporary manifest fixtures")]
     fn conflicting_feature_tables_fail_instead_of_overwriting() {
         let tmp = tempfile::tempdir().unwrap();
-        let m1 = tmp.path().join("m1.json");
-        let m2 = tmp.path().join("m2.json");
-        std::fs::write(
-            &m1,
+        let m1 = write::fixture_manifest(
+            &tmp,
+            "m1.json",
             r#"{"modules":[{"path":"a.js","declarations":[
                 {"name":"A","customElement":true,"tagName":"x-a","dependencies":["x-b"]},
                 {"name":"B","customElement":true,"tagName":"x-b"}
             ]}]}"#,
         )
         .unwrap();
-        std::fs::write(
-            &m2,
+        let m2 = write::fixture_manifest(
+            &tmp,
+            "m2.json",
             r#"{"modules":[{"path":"a.js","declarations":[
                 {"name":"A","customElement":true,"tagName":"x-a"}
             ]}]}"#,

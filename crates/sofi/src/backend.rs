@@ -189,15 +189,63 @@ pub(crate) fn value_binding_helpers() -> [TokenStream; 2] {
 ///
 /// The generator hooks are private.
 ///
-/// ```compile_fail,E0624
+/// ```compile_fail,E0599
 /// fn content<B: sofi::Backend>(backend: B) {
 ///     let _ = backend.content();
 /// }
 /// ```
-#[expect(private_bounds, reason = "only built-in generators implement the backend marker")]
-pub trait Backend: Generator + Send + Sync + fmt::Debug {}
+pub trait Backend: sealed::Sealed + Send + Sync + fmt::Debug {}
 
 impl<B: Generator + Send + Sync + fmt::Debug> Backend for B {}
+
+mod sealed {
+    use super::{
+        BackendOutput, Content, Element, ElementCode, Generator, Interop, ModuleCode, Scripts,
+        Setters, Unsupported,
+    };
+
+    /// Only built-in generators supply the private hooks used by the emitter.
+    pub trait Sealed: Sized {
+        /// The generator's options and operations, opaque outside this module's parent.
+        const HOOKS: Hooks<Self>;
+    }
+
+    /// Keeps private generator types out of the public marker's interface.
+    #[derive(Debug)]
+    pub struct Hooks<B> {
+        pub(super) name: &'static str,
+        pub(super) note: &'static str,
+        pub(super) interop: Interop,
+        pub(super) scripts: Scripts,
+        pub(super) setters: Setters,
+        pub(super) reserved_suffixes: &'static [&'static str],
+        pub(super) reserved_fields: &'static [&'static str],
+        pub(super) reserved_prelude_types: &'static [&'static str],
+        pub(super) reserved_component_types: fn(&B, &[Element]) -> Vec<&'static str>,
+        pub(super) content: fn(&B) -> Content,
+        pub(super) unsupported: fn(&B, &Element) -> Vec<Unsupported>,
+        pub(super) element_items: fn(&B, &ElementCode<'_>) -> BackendOutput,
+        pub(super) module_items: fn(&B, &ModuleCode<'_>) -> BackendOutput,
+    }
+
+    impl<B: Generator> Sealed for B {
+        const HOOKS: Hooks<Self> = Hooks {
+            name: B::NAME,
+            note: B::NOTE,
+            interop: B::INTEROP,
+            scripts: B::SCRIPTS,
+            setters: B::SETTERS,
+            reserved_suffixes: B::RESERVED_SUFFIXES,
+            reserved_fields: B::RESERVED_FIELDS,
+            reserved_prelude_types: B::RESERVED_PRELUDE_TYPES,
+            reserved_component_types: B::reserved_component_types,
+            content: B::content,
+            unsupported: B::unsupported,
+            element_items: B::element_items,
+            module_items: B::module_items,
+        };
+    }
+}
 
 /// Supplies the built-in backend's code and options to the emitter.
 pub(crate) trait Generator {
@@ -224,12 +272,9 @@ pub(crate) trait Generator {
     /// (`Props`: `SlButton` reserves `SlButtonProps`).
     const RESERVED_SUFFIXES: &'static [&'static str] = &[];
     /// Prelude statements emitted at the top of `pub mod components`.
-    #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends emit a components module")
-    )]
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
     const COMPONENT_PRELUDE: &'static [&'static str] = &[];
-    /// Type names brought into scope by [`Self::COMPONENT_PRELUDE`] that
+    /// Type names brought into scope by the component prelude that
     /// shortened element struct names must avoid.
     const RESERVED_PRELUDE_TYPES: &'static [&'static str] = &[];
 
@@ -300,57 +345,59 @@ pub(crate) trait Erased: Sync {
 
 impl<B: Backend> Erased for B {
     fn name(&self) -> &'static str {
-        B::NAME
+        B::HOOKS.name
     }
 
     fn header_note(&self) -> &'static str {
-        B::NOTE
+        B::HOOKS.note
     }
 
     fn content(&self) -> Content {
-        B::content(self)
+        (B::HOOKS.content)(self)
     }
 
     fn interop(&self) -> Interop {
-        B::INTEROP
+        B::HOOKS.interop
     }
 
     fn scripts(&self) -> Scripts {
-        B::SCRIPTS
+        B::HOOKS.scripts
     }
     fn setters(&self) -> Setters {
-        B::SETTERS
+        B::HOOKS.setters
     }
 
     fn reserved_type_names(&self, struct_base: &str) -> Vec<String> {
-        B::RESERVED_SUFFIXES.iter().map(|suffix| format!("{struct_base}{suffix}")).collect()
+        B::HOOKS.reserved_suffixes.iter().map(|suffix| format!("{struct_base}{suffix}")).collect()
     }
 
     fn reserved_field_names(&self) -> &'static [&'static str] {
-        B::RESERVED_FIELDS
+        B::HOOKS.reserved_fields
     }
 
     fn reserved_prelude_types(&self) -> &'static [&'static str] {
-        B::RESERVED_PRELUDE_TYPES
+        B::HOOKS.reserved_prelude_types
     }
 
     fn reserved_component_types(&self, elements: &[Element]) -> Vec<&'static str> {
-        B::reserved_component_types(self, elements)
+        (B::HOOKS.reserved_component_types)(self, elements)
     }
 
     fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic> {
+        let name = B::HOOKS.name;
+        let unsupported = B::HOOKS.unsupported;
         elements
             .iter()
-            .flat_map(|e| unsupported_diagnostics(B::NAME, e, B::unsupported(self, e)))
+            .flat_map(|e| unsupported_diagnostics(name, e, unsupported(self, e)))
             .collect()
     }
 
     fn element_items(&self, element: &ElementCode<'_>) -> BackendOutput {
-        B::element_items(self, element)
+        (B::HOOKS.element_items)(self, element)
     }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
-        B::module_items(self, module)
+        (B::HOOKS.module_items)(self, module)
     }
 }
 
@@ -409,10 +456,7 @@ pub(crate) enum Equality {
     /// It does.
     Comparable,
     /// It does not, so element structs with content do not derive it either.
-    #[cfg_attr(
-        not(feature = "maud"),
-        expect(dead_code, reason = "only Maud supplies non-comparable content")
-    )]
+    #[cfg(feature = "maud")]
     NotComparable,
 }
 
@@ -478,34 +522,19 @@ pub(crate) enum Helper {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RuntimeHelper {
     /// `use super::*;` importing parent types and root helpers.
-    #[cfg_attr(
-        not(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends emit a components module")
-    )]
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
     ParentImport,
     /// `mounted_ref` wiring `on_ref` callbacks to mounted elements.
-    #[cfg_attr(
-        not(any(all(test, feature = "pretty"), feature = "leptos")),
-        expect(dead_code, reason = "only Leptos emits mounted_ref")
-    )]
+    #[cfg(any(test, feature = "leptos"))]
     MountedRef,
     /// `changed_value` and `write_value` synchronizing `bind_value` signals.
-    #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends emit value bindings")
-    )]
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
     ValueBinding,
     /// `Listeners`, `use_listeners`, and `listen` attaching DOM event listeners.
-    #[cfg_attr(
-        not(feature = "dioxus"),
-        expect(dead_code, reason = "only Dioxus emits event listener helpers")
-    )]
+    #[cfg(feature = "dioxus")]
     EventListeners,
     /// `SentProperties` and `set_properties` syncing JS properties on mount/render.
-    #[cfg_attr(
-        not(feature = "dioxus"),
-        expect(dead_code, reason = "only Dioxus emits property sync helpers")
-    )]
+    #[cfg(feature = "dioxus")]
     SyncedProperties,
 }
 
@@ -650,19 +679,33 @@ impl RenderedComponents {
         ComponentMemberIr { role: ComponentMemberRole::Support(support), tokens }
     }
 
-    fn absorb(&mut self, index: usize, rendered: ComponentOutput) {
-        #[expect(clippy::disallowed_methods, reason = "accumulate component provenance in order")]
-        self.used_support.extend(rendered.support.iter().copied());
-        #[expect(clippy::disallowed_methods, reason = "accumulate component helpers in order")]
-        self.helpers.extend(rendered.helpers);
-        self.bodies = std::mem::take(&mut self.bodies).merge(rendered.bodies);
-        #[expect(clippy::disallowed_methods, reason = "append one component member per element")]
-        self.members.push(ComponentMemberIr {
+    fn collect(outputs: impl Iterator<Item = ComponentOutput>) -> Self {
+        let mut result = Self::default();
+        (result.members, result.element_support) =
+            outputs.enumerate().map(|(index, output)| result.absorb(index, output)).unzip();
+        result
+    }
+
+    fn absorb(
+        &mut self,
+        index: usize,
+        output: ComponentOutput,
+    ) -> (ComponentMemberIr, BTreeSet<RuntimeHelper>) {
+        claim_all(&mut self.helpers, output.helpers);
+        claim_all(&mut self.used_support, output.support.iter().copied());
+        self.bodies = std::mem::take(&mut self.bodies).merge(output.bodies);
+        let member = ComponentMemberIr {
             role: ComponentMemberRole::Component(index),
-            tokens: rendered.tokens,
-        });
-        #[expect(clippy::disallowed_methods, reason = "record one support set per element")]
-        self.element_support.push(rendered.support);
+            tokens: output.tokens,
+        };
+        (member, output.support)
+    }
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn claim_all<T: Ord>(target: &mut BTreeSet<T>, items: impl IntoIterator<Item = T>) {
+    for item in items {
+        crate::claim(target, item);
     }
 }
 
@@ -779,20 +822,6 @@ fn render_element_component(
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-fn collect_components(
-    elements: &[ElementCode<'_>],
-    parent_types: &BTreeSet<&str>,
-    accepts: fn(&str) -> bool,
-    render: fn(&ElementCode<'_>) -> ComponentOutput,
-) -> RenderedComponents {
-    let mut acc = RenderedComponents::default();
-    for (index, code) in elements.iter().enumerate() {
-        acc.absorb(index, render_element_component(code, parent_types, accepts, render));
-    }
-    acc
-}
-
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl ModuleCode<'_> {
     /// Renders components and records exact support provenance per element.
     pub(crate) fn components(
@@ -800,7 +829,11 @@ impl ModuleCode<'_> {
         accepts: fn(&str) -> bool,
         render: fn(&ElementCode<'_>) -> ComponentOutput,
     ) -> RenderedComponents {
-        collect_components(self.elements, &self.parent_types, accepts, render)
+        RenderedComponents::collect(
+            self.elements
+                .iter()
+                .map(|code| render_element_component(code, &self.parent_types, accepts, render)),
+        )
     }
 }
 
@@ -853,15 +886,57 @@ mod tests {
         assert!(helpers(&JsonShape::Boolean).is_empty());
     }
 
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    #[test]
+    fn shared_helpers_do_not_leak_into_unrelated_components() {
+        let parent = RuntimeHelper::ParentImport;
+        let binding = RuntimeHelper::ValueBinding;
+        let outputs = [
+            ComponentOutput {
+                tokens: quote::quote!(first),
+                helpers: BTreeSet::from([Helper::WriteEscaped]),
+                support: BTreeSet::from([parent]),
+                ..ComponentOutput::default()
+            },
+            ComponentOutput { tokens: quote::quote!(second), ..ComponentOutput::default() },
+            ComponentOutput {
+                tokens: quote::quote!(third),
+                helpers: BTreeSet::from([Helper::WriteEscaped, Helper::JsNumber]),
+                support: BTreeSet::from([parent, binding]),
+                ..ComponentOutput::default()
+            },
+        ];
+        let components = RenderedComponents::collect(outputs.into_iter());
+        assert_eq!(components.helpers, BTreeSet::from([Helper::WriteEscaped, Helper::JsNumber]));
+        assert!(components.has_support(parent));
+        assert!(components.has_support(binding));
+        assert_eq!(
+            components.element_support,
+            [BTreeSet::from([parent]), BTreeSet::new(), BTreeSet::from([parent, binding])]
+        );
+        let actual =
+            components.members.iter().map(|member| (member.role, member.tokens.to_string()));
+        let expected = ["first", "second", "third"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, token)| (ComponentMemberRole::Component(index), token.to_owned()));
+        assert!(actual.eq(expected));
+    }
+
     fn obeys_name_law<B: Backend>() -> bool {
-        !B::NAME.is_empty() && B::NAME.bytes().all(|byte| byte.is_ascii_lowercase())
+        let name = B::HOOKS.name;
+        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase())
     }
 
     #[test]
     fn built_in_backends_obey_the_name_law() {
         assert!(obeys_name_law::<Html>());
+        #[cfg(feature = "askama")]
+        assert!(obeys_name_law::<crate::askama::Askama>());
         #[cfg(feature = "maud")]
         assert!(obeys_name_law::<crate::maud::Maud>());
+        #[cfg(feature = "maud-macro")]
+        assert!(obeys_name_law::<crate::maud::TypedMaud>());
         #[cfg(feature = "leptos")]
         assert!(obeys_name_law::<crate::leptos::Leptos>());
         #[cfg(feature = "dioxus")]

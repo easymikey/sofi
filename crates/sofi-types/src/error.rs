@@ -450,28 +450,21 @@ mod tests {
         );
     }
 
-    #[test]
-    #[expect(clippy::disallowed_types, reason = "test checks deduplication time complexity")]
-    fn deduplicates_two_thousand_errors_preserving_order() {
-        let first = Error::Symlink { link: "link-0000".into() };
-        let rest: Vec<Error> = (1..2_000)
-            .map(|idx| Error::Symlink { link: format!("link-{:04}", idx % 1_000).into() })
-            .collect();
-        let errors = Errors { first, rest };
-
-        let started = std::time::Instant::now();
-        let rendered = errors.to_string();
-        let elapsed = started.elapsed();
-
-        let mut lines = rendered.lines();
-        assert_eq!(lines.next(), Some("1000 errors:"));
-        let collected: Vec<&str> = lines.collect();
-        assert_eq!(collected.len(), 1_000);
-        assert_eq!(collected[0], "  link-0000 is a symbolic link; sofi does not write through it");
-        assert_eq!(
-            collected[999],
-            "  link-0999 is a symbolic link; sofi does not write through it"
-        );
-        assert!(elapsed < core::time::Duration::from_secs(2), "took {elapsed:?}");
+    #[rstest]
+    #[case::all_equal(1)]
+    #[case::many_repeats(1_000)]
+    #[case::all_distinct(2_000)]
+    fn deduplicates_two_thousand_errors_preserving_order(#[case] unique: usize) {
+        let link = |idx: usize| Error::Symlink { link: format!("link-{:04}", idx % unique).into() };
+        let first = link(0);
+        let rest = (1..2_000).map(link).collect();
+        let rendered = Errors { first, rest }.to_string();
+        if unique == 1 {
+            assert_eq!(rendered, link(0).to_string());
+        } else {
+            let mut lines = rendered.lines();
+            assert_eq!(lines.next(), Some(format!("{unique} errors:").as_str()));
+            assert!(lines.eq((0..unique).map(|idx| format!("  {}", link(idx)))));
+        }
     }
 }

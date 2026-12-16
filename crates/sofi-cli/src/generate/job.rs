@@ -252,8 +252,8 @@ impl Job {
         }
     }
 
-    /// The elements for editors, using the job's settings on the HTML backend.
-    pub(crate) fn custom_data_elements(&self) -> impl Iterator<Item = Elements<sofi::Html>> {
+    /// Selects script entries for vendoring with the HTML backend.
+    pub(crate) fn vendor_elements(&self) -> impl Iterator<Item = Elements<sofi::Html>> {
         self.placements
             .iter()
             .map(|placement| sofi::html::Elements::new(&placement.manifest))
@@ -422,7 +422,8 @@ mod tests {
         assert_eq!(validated, [output.join("first.rs")]);
 
         std::fs::write(&package, r#"{"name":"@acme/second"}"#).unwrap();
-        let changes = changes::plan(&job).unwrap();
+        let (changes, _) =
+            changes::plan(&job, &sofi_core::exchange::CustomDataOutputs::default()).unwrap();
         assert_eq!(changes.write.into_keys().collect::<Vec<_>>(), validated);
     }
 

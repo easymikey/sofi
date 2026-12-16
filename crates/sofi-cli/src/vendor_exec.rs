@@ -29,10 +29,9 @@ pub(crate) fn plan(
     request: &VendorRequest,
     cache: Option<&Cache>,
 ) -> Result<VendorOutcome, Vec<String>> {
-    let project_root = project_root(request);
     let registry =
         PackageRegistry::new(&request.packages, &request.libraries).map_err(|err| vec![err])?;
-    let entry_specifiers = collect_entry_specifiers(request, project_root, cache)?;
+    let entry_specifiers = collect_entry_specifiers(request, cache)?;
     let targets = collect_package_targets(request)?;
     let stale = stale_bundles(&request.dir);
 
@@ -42,29 +41,21 @@ pub(crate) fn plan(
     plan_unbundled(request, &registry, &entry_specifiers, (&targets, stale))
 }
 
-fn project_root(request: &VendorRequest) -> &Path {
-    if request.manifest.is_some() {
-        return Path::new(".");
-    }
-    request
-        .config
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-}
-
 fn collect_entry_specifiers(
     request: &VendorRequest,
-    project_root: &Path,
     cache: Option<&Cache>,
 ) -> Result<Vec<String>, Vec<String>> {
-    let mentions = request.used.then(|| {
-        Arc::new(UsedMentions::scan_project_paths(project_root, Some(&request.dir), &request.scan))
-    });
+    let scan = || {
+        Arc::new(UsedMentions::scan_project_paths(
+            Path::new("."),
+            Some(&request.dir),
+            &request.scan,
+        ))
+    };
     if let Some(manifest) = &request.manifest {
         return sofi::html::Elements::new(manifest)
             .cache(cache.cloned())
-            .used_in(mentions)
+            .used_in(request.used.then(scan))
             .selected_module_specifiers()
             .map_err(|err| vec![err.to_string()]);
     }
@@ -86,7 +77,7 @@ fn collect_entry_specifiers(
         .map_err(|problems| report::render_errors(problems, Format::Text).stderr)?;
     let job_specifiers = prepared
         .iter()
-        .flat_map(|(_, job)| job.custom_data_elements())
+        .flat_map(|(_, job)| job.vendor_elements())
         .map(|elements| elements.selected_module_specifiers().map_err(|err| vec![err.to_string()]))
         .collect::<Result<Vec<_>, _>>()?;
     let vendor_only = (!request.used)

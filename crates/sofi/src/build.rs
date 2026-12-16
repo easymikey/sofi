@@ -77,20 +77,18 @@ pub fn sync_used_bundle() -> Result<(), BuildError> {
     let out = crate::packages::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
     let mut cargo = io::stdout().lock();
     let (cache, inputs) = cache_inputs(crate::packages::env_path);
-    for key in inputs {
-        writeln!(cargo, "cargo:rerun-if-env-changed={key}")?;
-    }
+    inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;
     if let Some(warning) = result.warning {
         writeln!(cargo, "cargo:warning={warning}")?;
     }
-    for path in result.watches {
+    result.watches.into_iter().try_for_each(|path| {
         let value = path
             .to_str()
             .filter(|s| !s.contains(['\n', '\r']))
             .ok_or_else(|| invalid("Cargo watch paths must be single-line UTF-8"))?;
-        writeln!(cargo, "cargo:rerun-if-changed={value}")?;
-    }
+        writeln!(cargo, "cargo:rerun-if-changed={value}")
+    })?;
     Ok(())
 }
 
@@ -156,13 +154,11 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     let warning = selection_warning(selected.is_empty(), &generated.components, &mentions);
     let state =
         State { inputs: fingerprint.key, components: generated.components, selected, outputs };
-    for path in previous
+    previous
         .iter()
         .flat_map(|old| old.outputs.difference(&state.outputs))
         .filter(|p| p.starts_with("sofi-assets"))
-    {
-        remove_stale(&out, path)?;
-    }
+        .try_for_each(|path| remove_stale(&out, path))?;
     write_changed(&state_path, &serde_json::to_vec(&state)?)?;
     Ok(SyncResult { watches: fingerprint.watches, warning })
 }

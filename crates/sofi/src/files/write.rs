@@ -361,6 +361,17 @@ fn read_disk_entry(path: &Path) -> Result<Option<DiskEntry>, Error> {
     }
 }
 
+#[cfg(all(test, any(feature = "pretty", feature = "tooling")))]
+pub(crate) fn fixture_manifest(
+    dir: &tempfile::TempDir,
+    name: &str,
+    json: &str,
+) -> std::io::Result<PathBuf> {
+    let path = dir.path().join(name);
+    std::fs::write(&path, json)?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

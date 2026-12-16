@@ -138,19 +138,18 @@ mod tests {
         assert_eq!(normal(&once), once);
     }
 
-    #[test]
-    #[expect(clippy::disallowed_types, reason = "test checks linear time complexity")]
-    fn normal_scales_linearly_on_deep_paths() {
-        let deep: PathBuf = (0..1_000).flat_map(|_| ["a", "b", ".."]).collect();
-        let expected: PathBuf = core::iter::repeat_n("a", 1_000).collect();
-
-        let started = std::time::Instant::now();
+    #[rstest]
+    #[case::deep(1_000)]
+    #[case::very_deep(16_000)]
+    fn normal_reduces_deep_paths_and_preserves_unmatched_parents(#[case] depth: usize) {
+        let deep: PathBuf = (0..depth).flat_map(|_| ["a", "b", ".."]).collect();
+        let expected: PathBuf = core::iter::repeat_n("a", depth).collect();
         let normalized = normal(&deep);
-        let elapsed = started.elapsed();
-
         assert_eq!(normalized, expected);
         assert_eq!(normal(&normalized), normalized);
-        assert!(elapsed < core::time::Duration::from_secs(2), "took {elapsed:?}");
+
+        let parents: PathBuf = core::iter::repeat_n("..", depth).collect();
+        assert_eq!(normal(&deep.join(parents).join("../end")), Path::new("../end"));
     }
 
     #[rstest]

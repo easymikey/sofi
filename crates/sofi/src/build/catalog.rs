@@ -6,7 +6,7 @@ use super::{
 use crate::{Cache, Elements, TagName, used::UsedMentions};
 use serde::{Deserialize, Serialize};
 use sofi_core::codegen::Backend;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Component {
@@ -54,7 +54,21 @@ pub(super) struct Generated {
 pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
     let mut tags: BTreeSet<_> =
         rows.iter().filter(|row| mentioned(row, mentions)).map(|row| &row.tag).collect();
-    while add_dependencies(rows, &mut tags) {}
+    if tags.is_empty() {
+        return BTreeSet::new();
+    }
+    // Keep every module sharing a tag contiguous without allocating a Vec per tag.
+    let mut by_tag: Vec<_> = rows.iter().collect();
+    by_tag.sort_unstable_by_key(|row| &row.tag);
+    let mut frontier: VecDeque<_> = tags.iter().copied().collect();
+    while let Some(tag) = frontier.pop_front() {
+        let start = by_tag.partition_point(|row| &row.tag < tag);
+        let tail = by_tag.get(start..).unwrap_or_default();
+        let matching = tail.iter().take_while(|row| &row.tag == tag);
+        frontier.extend(
+            matching.flat_map(|row| &row.dependencies).filter(|dep| crate::claim(&mut tags, *dep)),
+        );
+    }
     rows.iter()
         .filter(|r| tags.contains(&r.tag))
         .map(|r| Selected { tag: r.tag.clone(), module: r.module.clone() })
@@ -78,17 +92,6 @@ fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
         mentions.matches(row.tag.as_str(), builder, &row.variant)
             || mentions.tags().contains(row.original.as_str())
     })
-}
-
-fn add_dependencies<'a>(rows: &'a [Component], tags: &mut BTreeSet<&'a TagName>) -> bool {
-    let next: Vec<_> = rows
-        .iter()
-        .filter(|row| tags.contains(&row.tag))
-        .flat_map(|row| &row.dependencies)
-        .collect();
-    let before = tags.len();
-    tags.extend(next);
-    tags.len() != before
 }
 
 pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Generated, BuildError> {
@@ -155,3 +158,37 @@ fn library<B: crate::Backend + Default>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use crate::used::{SourceFile, SourceKind};
+
+    #[test]
+    fn duplicate_tags_contribute_all_modules_and_dependencies() {
+        let row = |tag: &str, module: &str, dependency: &str| Component {
+            tag: tag.parse().unwrap(),
+            original: tag.parse().unwrap(),
+            builder: (module == "one").then(|| "Panel".to_owned()),
+            variant: String::new(),
+            module: EntrySpecifier(module.to_owned()),
+            dependencies: vec![dependency.parse().unwrap()],
+        };
+        let rows = [
+            row("x-panel", "one", "x-left"),
+            row("x-left", "left", "x-panel"),
+            row("x-panel", "two", "x-right"),
+            row("x-right", "right", "x-missing"),
+            row("x-other", "other", "x-panel"),
+        ];
+        let mentions = UsedMentions::scan(&[SourceFile {
+            kind: SourceKind::Rust,
+            text: "Panel::new()".to_owned(),
+        }]);
+        let selected = select(&rows, &mentions);
+        assert_eq!(
+            selected.iter().map(Selected::module).collect::<BTreeSet<_>>(),
+            BTreeSet::from(["one", "two", "left", "right"])
+        );
+    }
+}

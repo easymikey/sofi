@@ -382,11 +382,10 @@ mod tests {
         assert_eq!(diff(&module, &module), Vec::new());
     }
 
-    #[expect(clippy::disallowed_methods, reason = "test writes temporary manifest fixtures")]
     fn build_module(json: &str) -> GeneratedModule {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("custom-elements.json");
-        std::fs::write(&path, json).unwrap();
+        let path =
+            crate::files::write::fixture_manifest(&dir, "custom-elements.json", json).unwrap();
         html::Elements::new(path).generate().unwrap()
     }
 

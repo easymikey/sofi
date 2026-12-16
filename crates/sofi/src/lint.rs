@@ -249,52 +249,92 @@ impl<'s> Cursor<'s> {
 
 type Attribute = (String, Option<String>);
 
+// Keep one reusable slot per nesting level. Both scanners use this scratch
+// space across siblings, not a copy of the path for every tag.
+struct Levels<T> {
+    slots: Vec<T>,
+    depth: usize,
+}
+
+impl<T: Default> Levels<T> {
+    fn new() -> Self {
+        Self { slots: Vec::new(), depth: 0 }
+    }
+
+    fn current(&mut self) -> Option<&mut T> {
+        self.slots.get_mut(self.depth.checked_sub(1)?)
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    fn active(&self) -> &[T] {
+        self.slots.get(..self.depth).unwrap_or_default()
+    }
+}
+
+fn enter<T: Default>(levels: &mut Levels<T>, value: T) {
+    if levels.depth == levels.slots.len() {
+        levels.slots.resize_with(levels.depth.max(4) * 2, T::default);
+    }
+    if let Some(slot) = levels.slots.get_mut(levels.depth) {
+        *slot = value;
+        levels.depth += 1;
+    }
+}
+
 pub(crate) fn html_tags(source: &str) -> Vec<StartTag> {
-    std::iter::successors(Some((None, Cursor::new(source), Vec::new())), |(_, cursor, open)| {
-        html_tag(*cursor, open)
+    let mut cursor = Cursor::new(source);
+    let mut open = Levels::new();
+    std::iter::from_fn(|| {
+        let (tag, next) = html_tag(cursor, &mut open)?;
+        cursor = next;
+        Some(tag)
     })
-    .filter_map(|(tag, ..)| tag)
+    .flatten()
     .collect()
 }
 
 /// The tag after the next `<` (`None` for a comment, an end tag or a bare
-/// `<`), the cursor after it and the open tags then; `None` at the end.
+/// `<`) and the cursor after it; `None` at the end.
 fn html_tag<'s>(
     cursor: Cursor<'s>,
-    open: &[String],
-) -> Option<(Option<StartTag>, Cursor<'s>, Vec<String>)> {
+    open: &mut Levels<&'s str>,
+) -> Option<(Option<StartTag>, Cursor<'s>)> {
     let cursor = cursor.skip_past("<");
     if cursor.rest.is_empty() {
         return None;
     }
     if cursor.rest.starts_with("!--") {
-        return Some((None, cursor.skip_past("-->"), open.to_vec()));
+        return Some((None, cursor.skip_past("-->")));
     }
     if cursor.rest.starts_with('/') {
         let (name, cursor) = cursor.bump().take_while(is_name);
-        let name = name.to_ascii_lowercase();
-        let kept = open
+        open.depth = open
+            .active()
             .iter()
-            .rposition(|tag| *tag == name)
-            .map(|at| open.get(..at).unwrap_or(open))
-            .unwrap_or(open);
-        return Some((None, cursor, kept.to_vec()));
+            .rposition(|tag| tag.eq_ignore_ascii_case(name))
+            .unwrap_or(open.depth);
+        return Some((None, cursor));
     }
     let line = cursor.line;
-    let (name, cursor) = cursor.take_while(is_name);
-    let name = name.to_ascii_lowercase();
-    if name.is_empty() {
-        return Some((None, cursor, open.to_vec()));
+    let (raw, cursor) = cursor.take_while(is_name);
+    if raw.is_empty() {
+        return Some((None, cursor));
     }
     let (attributes, self_closing, cursor) = html_attributes(cursor);
     let cursor = cursor.bump();
-    let tag = StartTag { parent: open.last().cloned(), name: name.clone(), line, attributes };
-    if matches!(name.as_str(), "script" | "style") {
-        return Some((Some(tag), cursor.skip_past(&format!("</{name}")), open.to_vec()));
+    let parent = open.active().last().map(|name| name.to_ascii_lowercase());
+    let tag = StartTag { parent, name: raw.to_ascii_lowercase(), line, attributes };
+    if matches!(tag.name.as_str(), "script" | "style") {
+        let end = cursor.skip_past(&format!("</{}", tag.name));
+        return Some((Some(tag), end));
     }
-    let nested = !self_closing && !VOID.contains(&name.as_str());
-    let open = open.iter().cloned().chain(nested.then_some(name)).collect();
-    Some((Some(tag), cursor, open))
+    if !self_closing && !VOID.contains(&tag.name.as_str()) {
+        enter(open, raw);
+    }
+    Some((Some(tag), cursor))
 }
 
 /// Stops at `>` without consuming it. Only a final slash closes the tag.
@@ -335,11 +375,11 @@ fn html_attribute(cursor: Cursor<'_>) -> (Option<Attribute>, Cursor<'_>) {
 }
 
 mod maud_invocations;
-pub(crate) use maud_invocations::{maud_tags, walk as maud_tags_in_stream};
+pub(crate) use maud_invocations::{Event, maud_tags, walk};
 
 // Rust expands documentation comments to synthetic #[doc = "..."] tokens sharing
 // the original comment span. An explicit doc attribute is ordinary Rust syntax.
-pub(crate) fn is_doc_comment(source: &str, token: &proc_macro2::TokenTree) -> bool {
+fn is_doc_comment(source: &str, token: &proc_macro2::TokenTree) -> bool {
     source
         .get(token.span().byte_range())
         .is_some_and(|s| s.starts_with("//") || s.starts_with("/*"))
@@ -362,6 +402,18 @@ mod tests {
         r##"sofi::maud_html!(crate::ui; sl-button variant="pri\u{6d}ary";
             sl-button variant=r#"invalid"#;)"##,
         Syntax::Maud, &[2]
+    )]
+    #[case::deep_sibling_after_close(
+        &format!("<sl-button>{}{}\n<span slot='bad'>", "<div>".repeat(128), "</div>".repeat(128)),
+        Syntax::Html, &[2]
+    )]
+    #[case::unwind_mixed_case(
+        "<SL-BUTTON><div><i></DIV><!-- comment --></unknown>\n<br><span slot='invalid'></sl-button>\n<span slot='invalid'>",
+        Syntax::Html, &[2]
+    )]
+    #[case::nested_template_order(
+        "html! { sl-button { (html! { sl-wrong; })\n span slot=\"invalid\"; } }",
+        Syntax::Maud, &[2, 1]
     )]
     #[case::self_closing_sibling(
         r#"<sl-button /><span slot="invalid"></span>"#, Syntax::Html, &[]

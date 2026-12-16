@@ -523,7 +523,14 @@ fn scan_entry(
     let (prefix_segs, _) = segments.split_at_checked(prefix_len).unwrap_or((&[], &[]));
     let base_dir = prefix_segs.iter().fold(root.to_path_buf(), |path, seg| path.join(seg));
     let prefix_rel = prefix_segs.join("/");
-    scan_glob_dir(&base_dir, &prefix_rel, &segments, skip)
+    let compiled: Vec<_> = segments
+        .into_iter()
+        .map(|segment| match segment {
+            "**" => GlobSegment::Recursive,
+            name => GlobSegment::Name(wildmatch::WildMatch::new(name)),
+        })
+        .collect();
+    scan_glob_dir(&base_dir, &prefix_rel, &compiled, skip)
 }
 
 #[cfg(feature = "tooling")]
@@ -574,10 +581,16 @@ fn scan_dir_entry(
 }
 
 #[cfg(feature = "tooling")]
+enum GlobSegment {
+    Recursive,
+    Name(wildmatch::WildMatch),
+}
+
+#[cfg(feature = "tooling")]
 fn scan_glob_dir(
     dir: &Path,
     rel: &str,
-    pat: &[&str],
+    pat: &[GlobSegment],
     skip: (Option<&Path>, Option<&Path>),
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     std::fs::read_dir(dir)
@@ -592,7 +605,7 @@ fn scan_glob_dir(
 fn scan_glob_entry(
     entry: &std::fs::DirEntry,
     rel: &str,
-    pat: &[&str],
+    pat: &[GlobSegment],
     skip: (Option<&Path>, Option<&Path>),
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let path = entry.path();
@@ -617,20 +630,18 @@ fn scan_glob_entry(
 }
 
 #[cfg(feature = "tooling")]
-fn match_glob_segments(mut pat: &[&str], mut path: &[&str]) -> bool {
-    use wildmatch::WildMatch;
-
+fn match_glob_segments(mut pat: &[GlobSegment], mut path: &[&str]) -> bool {
     let mut retry = None;
     while let [name, tail @ ..] = path {
         (pat, path, retry) = match (pat, retry) {
             // Only the latest ** needs to grow: it can absorb any earlier shift.
-            (["**", rest @ ..], _) => (rest, path, Some((pat, tail))),
-            ([p, rest @ ..], _) if WildMatch::new(p).matches(name) => (rest, tail, retry),
+            ([GlobSegment::Recursive, rest @ ..], _) => (rest, path, Some((pat, tail))),
+            ([GlobSegment::Name(p), rest @ ..], _) if p.matches(name) => (rest, tail, retry),
             (_, Some((star, next))) => (star, next, None),
             (_, None) => return false,
         };
     }
-    pat.iter().all(|segment| *segment == "**")
+    pat.iter().all(|segment| matches!(segment, GlobSegment::Recursive))
 }
 
 #[cfg(feature = "tooling")]

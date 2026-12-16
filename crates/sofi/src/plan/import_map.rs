@@ -36,11 +36,11 @@ impl LibraryImportMap<'_> {
     /// Resolves `specifier` using import map rules (exact match first,
     /// then longest trailing-`/` prefix match).
     pub(crate) fn resolve_url(&self, specifier: &str) -> Option<String> {
-        let entries = self.entries();
-        entries
+        self.library
             .get(specifier)
-            .map(|exact| (*exact).to_owned())
-            .or_else(|| resolve_prefix(&entries, specifier))
+            .or_else(|| self.dependencies?.0.get(specifier))
+            .cloned()
+            .or_else(|| self.resolve_prefix(specifier))
     }
 
     /// Maps only `module_specifiers` to `bundle_url`: the bundle already
@@ -56,25 +56,26 @@ impl LibraryImportMap<'_> {
         Self { dependencies: None, library }
     }
 
-    fn entries(&self) -> BTreeMap<&str, &str> {
+    // Library entries come last: both collect and max_by_key keep the last tie.
+    fn mappings(&self) -> impl Iterator<Item = (&str, &str)> {
         self.dependencies
             .into_iter()
             .flat_map(|deps| deps.0.iter())
             .chain(self.library.iter())
             .map(|(specifier, url)| (specifier.as_str(), url.as_str()))
-            .collect()
     }
-}
 
-fn resolve_prefix(entries: &BTreeMap<&str, &str>, specifier: &str) -> Option<String> {
-    entries
-        .iter()
-        .filter(|(key, _)| key.ends_with('/'))
-        .filter_map(|(prefix, base)| {
-            specifier.strip_prefix(*prefix).map(|rest| (prefix.len(), format!("{base}{rest}")))
-        })
-        .max_by_key(|(len, _)| *len)
-        .map(|(_, url)| url)
+    fn entries(&self) -> BTreeMap<&str, &str> {
+        self.mappings().collect()
+    }
+
+    fn resolve_prefix(&self, specifier: &str) -> Option<String> {
+        self.mappings()
+            .filter(|(key, _)| key.ends_with('/'))
+            .filter_map(|(key, base)| Some((key.len(), base, specifier.strip_prefix(key)?)))
+            .max_by_key(|(len, ..)| *len)
+            .map(|(_, base, rest)| format!("{base}{rest}"))
+    }
 }
 
 /// The import map of a library's non-dev dependencies, and the base the map
@@ -268,17 +269,40 @@ mod tests {
         }
     }
 
-    #[expect(clippy::unnecessary_wraps, reason = "the reader of `of_pins` can fail")]
-    fn read(name: &PackageName, _: &Pin) -> Result<Option<CachedPackage>, Error> {
-        Ok(packages()
-            .into_iter()
-            .find(|(package_name, ..)| *package_name == name.as_str())
-            .map(cached_package))
+    fn imports_from_cache(pins: &Pins) -> Imports {
+        let cache: BTreeMap<_, _> =
+            packages().into_iter().map(|package| (package.0, cached_package(package))).collect();
+        Imports::of_pins(
+            pins,
+            |name, _| Ok(cache.get(name.as_str()).cloned()),
+            ImportBase::default(),
+        )
+        .unwrap()
     }
 
-    #[expect(clippy::unnecessary_wraps, reason = "the reader of `of_pins` can fail")]
-    fn nothing(_: &PackageName, _: &Pin) -> Result<Option<CachedPackage>, Error> {
-        Ok(None)
+    #[rstest]
+    #[case::library_exact("kit", Some("/lib"))]
+    #[case::dependency_exact_beats_library_prefix("kit/main", Some("/main"))]
+    #[case::library_wins_prefix_tie("kit/item", Some("/lib/item"))]
+    #[case::longer_dependency_prefix("kit/sub/item", Some("/nested/item"))]
+    #[case::longer_library_prefix("kit/sub/ui/item", Some("/ui/item"))]
+    #[case::unmapped_sibling("kit-x/item", None)]
+    fn resolves_across_both_maps(#[case] specifier: &str, #[case] expected: Option<&str>) {
+        let dependencies = ImportMap(BTreeMap::from([
+            ("kit".into(), "/dep".into()),
+            ("kit/".into(), "/dep/".into()),
+            ("kit/main".into(), "/main".into()),
+            ("kit/sub/".into(), "/nested/".into()),
+        ]));
+        let map = LibraryImportMap {
+            dependencies: Some(&dependencies),
+            library: BTreeMap::from([
+                ("kit".into(), "/lib".into()),
+                ("kit/".into(), "/lib/".into()),
+                ("kit/sub/ui/".into(), "/ui/".into()),
+            ]),
+        };
+        assert_eq!(map.resolve_url(specifier).as_deref(), expected);
     }
 
     /// The pins of the packages at the `versions` given as `name@version`.
@@ -322,7 +346,7 @@ mod tests {
 
     #[test]
     fn a_self_hosted_map_points_each_package_at_its_entry_file() {
-        let imports = Imports::of_pins(&fixture_pins(), read, ImportBase::default()).unwrap();
+        let imports = imports_from_cache(&fixture_pins());
         assert_eq!(
             pairs(&map(&imports, &[])),
             [
@@ -432,7 +456,7 @@ mod tests {
     #[test]
     fn a_package_without_javascript_gets_no_entry() {
         let pins = pins(&[("@types/tiny", "1.0.0"), ("@lit/shim", "1.0.0")]);
-        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
+        let imports = imports_from_cache(&pins);
         assert_eq!(
             pairs(&imports.dependencies.0),
             [
@@ -445,7 +469,7 @@ mod tests {
     #[test]
     fn a_package_without_an_entry_point_gets_its_prefix_only() {
         let pins = pins(&[("@material/web", "2.5.0")]);
-        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
+        let imports = imports_from_cache(&pins);
         assert_eq!(
             pairs(&imports.dependencies.0),
             [("@material/web/", "/vendor/@material/web@2.5.0/")]
@@ -455,13 +479,13 @@ mod tests {
     #[test]
     fn an_entry_that_is_not_a_file_of_the_package_is_not_listed() {
         let pins = pins(&[("gone", "1.0.0")]);
-        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
+        let imports = imports_from_cache(&pins);
         assert_eq!(pairs(&imports.dependencies.0), [("gone/", "/vendor/gone@1.0.0/")]);
     }
 
     #[test]
     fn a_library_module_points_at_the_file_its_exports_name() {
-        let imports = Imports::of_pins(&Pins::default(), nothing, ImportBase::default()).unwrap();
+        let imports = Imports::default();
         assert_eq!(
             pairs(&map(&imports, &["@ui/kit/button.js", "other/x.js"])),
             [
@@ -473,7 +497,7 @@ mod tests {
 
     #[test]
     fn the_map_names_the_package_json_files_it_read() {
-        let imports = Imports::of_pins(&fixture_pins(), read, ImportBase::default()).unwrap();
+        let imports = imports_from_cache(&fixture_pins());
         assert_eq!(
             imports.read_files,
             [Path::new("/cache/@lit/shim/package.json"), Path::new("/cache/lit/package.json")]
@@ -482,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_sibling_package_with_a_longer_name_is_not_a_library_module() {
-        let imports = Imports::of_pins(&Pins::default(), nothing, ImportBase::default()).unwrap();
+        let imports = Imports::default();
         let library = json!({ "name": "@acme/ui", "version": "1.0.0", "main": "index.js" });
         let specifiers = ["@acme/ui-icons/icon.js", "@acme/ui/button.js"];
         let mapped = imports.with_library(&library, specifiers.into_iter());
@@ -528,7 +552,7 @@ mod tests {
 
     #[test]
     fn library_entries_reject_unsafe_url_paths_and_versions() {
-        let imports = Imports::of_pins(&Pins::default(), nothing, ImportBase::default()).unwrap();
+        let imports = Imports::default();
         let bad_targets = json!({
             "name": "@acme/ui",
             "version": "1.0.0",
@@ -593,7 +617,7 @@ mod tests {
     #[test]
     fn the_json_keeps_markup_out_of_the_script() {
         let base = "/</script>".parse().unwrap();
-        let imports = Imports::of_pins(&Pins::default(), nothing, base).unwrap();
+        let imports = Imports { base, ..Imports::default() };
         assert_eq!(
             imports.with_library(&library(), [].into_iter()).json(),
             r#"{"imports":{"@ui/kit":"/\u003c/script>/@ui/kit@0.0.0/dist/index.js"}}"#

@@ -1,5 +1,5 @@
 //! Resolves only locked cache directories and explicitly configured local inputs.
-use super::{BuildError, OutputMode, digest, invalid};
+use super::{BuildError, OutputMode, invalid};
 use crate::{
     Cache, PackageId, PackageName, Pins,
     used::{SourceFile, SourceKind, UsedMentions},
@@ -136,9 +136,10 @@ pub(super) fn load(
         .chain(scan_watches)
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
         .collect();
-    for watch in watches.iter().filter(|p| p.exists()) {
-        checked_input(watch, out)?;
-    }
+    watches
+        .iter()
+        .filter(|p| p.exists())
+        .try_for_each(|watch| checked_input(watch, out).map(drop))?;
     let mut project = Project {
         root: root.into(),
         cached,
@@ -155,13 +156,15 @@ pub(super) fn load(
         mode: super::output_mode(),
         scan,
     };
-    for (name, dep) in &config.dependencies {
+    config.dependencies.iter().try_for_each(|(name, dep)| {
         add(&mut project, name, dep, &config)
-            .map_err(|source| BuildError::Library { name: name.clone(), source })?;
-    }
+            .map_err(|source| BuildError::Library { name: name.clone(), source })
+    })?;
     project.backend = head_backend(&project.libs, config.build.backend)?;
     let facts = collect_inputs(&project, out, &mut watches)?;
-    let key = fingerprint(&project, &KeyInputs { config: &text, out, tool }, &facts);
+    let inputs =
+        KeyInputs { config: &text, out, tool, mode: project.mode, cached: &project.cached };
+    let key = fingerprint(&inputs, &facts);
     let fingerprint = Fingerprint { key, watches };
     Ok((project, fingerprint))
 }
@@ -212,9 +215,12 @@ fn add(
     );
     let id =
         package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
-    for asset in config.assets.get(name).into_iter().flatten() {
-        add_assets(project, &root, &id, asset.as_path())?;
-    }
+    config
+        .assets
+        .get(name)
+        .into_iter()
+        .flatten()
+        .try_for_each(|asset| add_assets(project, &root, &id, asset.as_path()))?;
     let bundle = explicit_entry(project, (&root, &id), name, config)?;
     if package.custom_elements.is_none() && settings.is_none() && build_options.is_none() {
         return Ok(());
@@ -247,13 +253,13 @@ fn add(
     }
     settings.types = settings.types.map(|p| project.root.join(p));
     settings.tokens = settings.tokens.iter().map(|p| project.root.join(p)).collect();
-    for token in &settings.tokens {
+    settings.tokens.iter().try_for_each(|token| {
         let filename = token
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or_else(|| invalid("invalid token filename"))?;
-        asset(project, format!("tokens/{name}/{filename}"), token.clone())?;
-    }
+        asset(project, format!("tokens/{name}/{filename}"), token.clone())
+    })?;
     project.libs.push(Library { name: name.clone(), manifest, settings, bundle });
     Ok(())
 }
@@ -263,7 +269,7 @@ fn verify_requirements(
     package: &PackageJson,
     config: &ConfigEntries,
 ) -> io::Result<()> {
-    for (name, range) in package.required_dependencies() {
+    package.required_dependencies().into_iter().try_for_each(|(name, range)| {
         let local = matches!(
             config.dependencies.get(name),
             Some(
@@ -275,9 +281,11 @@ fn verify_requirements(
         );
         let range = range.as_ref().map_err(invalid)?;
         let pinned = config.pins.get(name).is_some_and(|pin| range.allows(&pin.version));
-        (local || pinned).then_some(()).ok_or_else(||invalid(format!("{owner} requires {name}@{range}, but no matching pin is configured; run 'sofi update'")))?;
-    }
-    Ok(())
+        let missing = || invalid(format!(
+            "{owner} requires {name}@{range}, but no matching pin is configured; run 'sofi update'"
+        ));
+        (local || pinned).then_some(()).ok_or_else(missing)
+    })
 }
 
 fn explicit_entry(
@@ -346,6 +354,8 @@ struct KeyInputs<'a> {
     config: &'a str,
     out: &'a Path,
     tool: &'a ToolIdentity,
+    mode: OutputMode,
+    cached: &'a [(PackageId, PathBuf)],
 }
 
 fn collect_inputs(
@@ -364,11 +374,11 @@ fn collect_inputs(
         files.insert(file.to_owned());
         Ok(())
     };
-    for path in mutable {
+    mutable.into_iter().try_for_each(|path| {
         let real = checked_input(path, out)?;
         watches.insert(real.clone());
-        walk(&real, &mut collect)?;
-    }
+        walk(&real, &mut collect)
+    })?;
     let mut index = super::digests::Index::load(out)?;
     let facts = files
         .into_iter()
@@ -381,45 +391,54 @@ fn collect_inputs(
     Ok(facts)
 }
 
-fn fingerprint(
-    project: &Project,
-    inputs: &KeyInputs<'_>,
-    facts: &BTreeMap<PathBuf, String>,
-) -> String {
+fn fingerprint(inputs: &KeyInputs<'_>, facts: &BTreeMap<PathBuf, String>) -> String {
     // Bump the format when changing emitted code or selection semantics between releases.
     let mut hash = Sha256::new();
-    hash.update(format!(
-        "sofi-build-v7:{}:{}:{:?}:{}",
-        cfg!(feature = "maud-macro"),
-        env!("CARGO_PKG_VERSION"),
-        project.mode,
-        digest(inputs.config.as_bytes())
-    ));
+    hash.update(b"sofi-build-v8");
+    hash.update([
+        u8::from(cfg!(feature = "maud-macro")),
+        match inputs.mode {
+            OutputMode::Plain => 0,
+            OutputMode::Axum => 1,
+        },
+    ]);
+    hash_field(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
+    hash_field(&mut hash, inputs.config.as_bytes());
     hash.update(inputs.tool.modified_nanos.to_le_bytes());
     hash.update(inputs.tool.len.to_le_bytes());
-    hash.update(digest(inputs.tool.executable.as_os_str().as_encoded_bytes()));
-    hash.update(digest(inputs.out.as_os_str().as_encoded_bytes()));
+    hash_field(&mut hash, inputs.tool.executable.as_os_str().as_encoded_bytes());
+    hash_field(&mut hash, inputs.out.as_os_str().as_encoded_bytes());
+    hash.update(facts.len().to_le_bytes());
     for (path, content) in facts {
-        hash.update(digest(path.as_os_str().as_encoded_bytes()));
-        hash.update(content);
+        hash_field(&mut hash, path.as_os_str().as_encoded_bytes());
+        hash_field(&mut hash, content.as_bytes());
     }
-    for (_, path) in &project.cached {
-        hash.update(digest(path.as_os_str().as_encoded_bytes()));
+    hash.update(inputs.cached.len().to_le_bytes());
+    for (_, path) in inputs.cached {
+        hash_field(&mut hash, path.as_os_str().as_encoded_bytes());
     }
     data_encoding::HEXLOWER.encode(&hash.finalize())
+}
+
+// Frame variable-width fields so bytes cannot move across input boundaries.
+fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update(bytes.len().to_le_bytes());
+    hash.update(bytes);
 }
 
 pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
     if !project.scan.is_empty() {
         return Ok(UsedMentions::scan_project_paths(&project.root, None, &project.scan));
     }
-    let mut files = Vec::new();
-    for (path, kind) in [
+    let files = [
         (project.root.join("src"), SourceKind::Rust),
         (project.root.join("templates"), SourceKind::Html),
-    ] {
+    ]
+    .into_iter()
+    .try_fold(Vec::new(), |mut files, (path, kind)| {
         read_sources(&path, kind, &mut files)?;
-    }
+        Ok::<_, io::Error>(files)
+    })?;
     Ok(UsedMentions::scan(&files))
 }
 
@@ -487,3 +506,25 @@ fn cached_packages(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    fn key(exe: &str, out: &str) -> String {
+        let tool = ToolIdentity { executable: exe.into(), modified_nanos: 1, len: 2 };
+        let inputs = KeyInputs {
+            config: "",
+            out: Path::new(out),
+            tool: &tool,
+            mode: OutputMode::Plain,
+            cached: &[],
+        };
+        fingerprint(&inputs, &BTreeMap::new())
+    }
+
+    #[test]
+    fn moving_a_path_segment_between_executable_and_output_invalidates_the_key() {
+        assert_ne!(key("/bin/tool", "/app/out"), key("/bin/tool/app", "/out"));
+    }
+}
