@@ -244,18 +244,11 @@ mod tests {
                 .filter_map(|path| expectations(&crates, &path))
                 .collect();
         let frozen = [
-            ("sofi-core/src/plan.rs", 1),
-            ("sofi-core/src/resolve.rs", 3),
-            ("sofi-types/src/paths.rs", 1),
-            ("sofi-types/src/registry_url.rs", 1),
             ("sofi/src/build.rs", 1),
-            ("sofi/src/codegen/json.rs", 3),
-            ("sofi/src/codegen/pretty.rs", 2),
+            ("sofi/src/codegen/pretty.rs", 1),
             ("sofi/src/files/read.rs", 1),
             ("sofi/src/files/write.rs", 1),
-            ("sofi/src/lib.rs", 2),
-            ("sofi/src/manifest/cem.rs", 1),
-            ("sofi/src/model/from_manifest.rs", 1),
+            ("sofi/src/lib.rs", 1),
             ("sofi/src/packages.rs", 1),
         ];
         assert_eq!(

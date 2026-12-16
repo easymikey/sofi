@@ -155,16 +155,16 @@ macro_rules! maud_html {
 /// `self` and `super` paths are rejected because a caller may invoke `html!` in another module.
 #[cfg(feature = "maud-macro")]
 #[macro_export]
-#[expect(clippy::crate_in_macro_def, reason = "a bare kit name belongs to the caller, not Sofi")]
 macro_rules! bind_maud {
     (self $(:: $tail:ident)*) => { ::core::compile_error!("bind_maud! cannot bind a self-relative path; use the kit's crate-qualified path, e.g. crate::ui"); };
     (super $(:: $tail:ident)*) => { ::core::compile_error!("bind_maud! cannot bind a super-relative path; use the kit's crate-qualified path, e.g. crate::ui"); };
-    (crate) => { $crate::bind_maud!(@wrapper [crate], $); };
-    ($kit:ident) => { $crate::bind_maud!(@wrapper [crate::$kit], $); };
-    ($($kit:ident)::+) => { $crate::bind_maud!(@wrapper [$($kit)::+], $); };
-    (@wrapper [$($kit:ident)::+], $d:tt) => {
+    // Resolve the root here, before `html!` can be used from a different module.
+    (crate) => { $crate::bind_maud!(@wrapper crate, [], $); };
+    ($kit:ident) => { $crate::bind_maud!(@wrapper crate, [$kit], $); };
+    ($root:ident $(:: $tail:ident)+) => { $crate::bind_maud!(@wrapper $root, [$($tail)::+], $); };
+    (@wrapper $root:ident, [$($tail:ident)::*], $d:tt) => {
         macro_rules! html {
-            ($d($d markup:tt)*) => { $crate::maud_html!($($kit)::+; $d($d markup)*) };
+            ($d($d markup:tt)*) => { $crate::maud_html!($root $(::$tail)*; $d($d markup)*) };
         }
         pub(crate) use html;
     };

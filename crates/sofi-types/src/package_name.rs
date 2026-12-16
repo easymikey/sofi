@@ -1,25 +1,86 @@
 //! Package names, npm scopes, and the id of one exact version.
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
-use core::fmt;
+use core::{cmp::Ordering, fmt};
 
 use crate::{
     pin::Pin,
     range::{ParseError, Version},
 };
 
+// Keep the CLI handle small even when a package ID travels inside an error.
+// A clone shares both the spelling and its proof of a usable registry base.
+#[cfg(feature = "cli")]
+type Name = alloc::sync::Arc<ValidatedName>;
+#[cfg(not(feature = "cli"))]
+type Name = Box<str>;
+
+#[cfg(feature = "cli")]
+struct ValidatedName {
+    text: Box<str>,
+    origin: &'static url::Url,
+}
+
 /// An npm package name: `name` or `@scope/name`.
 ///
 /// `name` or `@scope/name` by npm's rules for old packages: at most 214
 /// characters; each part non-empty, not starting with `.` or `_`, of URL-safe
 /// characters only, so `sofi::package_dir` never leaves the cache.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 #[serde(try_from = "String")]
-pub struct PackageName(Box<str>);
+pub struct PackageName(Name);
 
-impl_str_newtype!(PackageName, err = ParseError, parse = parse_name, doc = "The name as written.");
+impl PartialEq for PackageName {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for PackageName {}
+
+impl PartialOrd for PackageName {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PackageName {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl serde::Serialize for PackageName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_newtype_struct("PackageName", self.as_str())
+    }
+}
+
+impl fmt::Debug for PackageName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("PackageName").field(&self.as_str()).finish()
+    }
+}
+
+impl_str_newtype!(@str_traits PackageName);
+impl_str_newtype!(@parse_traits PackageName, err = ParseError, parse = parse_name);
 
 impl PackageName {
+    /// The name as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        #[cfg(feature = "cli")]
+        let text = &self.0.text;
+        #[cfg(not(feature = "cli"))]
+        let text = &self.0;
+        text
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn npm_origin(&self) -> &url::Url {
+        self.0.origin
+    }
+
     /// The `@scope` of a scoped name.
     ///
     /// # Examples
@@ -34,7 +95,7 @@ impl PackageName {
     /// ```
     #[must_use]
     pub fn scope(&self) -> Option<&str> {
-        self.0.split_once('/').map(|(scope, _)| scope)
+        self.as_str().split_once('/').map(|(scope, _)| scope)
     }
 }
 
@@ -47,10 +108,28 @@ fn parse_name(text: &str) -> Result<PackageName, ParseError> {
             None => valid_part(text),
         };
     if valid {
-        Ok(PackageName(text.into()))
+        #[cfg(feature = "cli")]
+        let name = Name::new(ValidatedName { text: text.into(), origin: npm_origin()? });
+        #[cfg(not(feature = "cli"))]
+        let name = text.into();
+        Ok(PackageName(name))
     } else {
         Err(ParseError::PackageName { text: text.to_owned() })
     }
+}
+
+// Url has no infallible constructor. Validate the shared literal once at
+// the fallible name boundary so even the const registry can return an owned
+// packument Url without parsing or panicking.
+#[cfg(feature = "cli")]
+fn npm_origin() -> Result<&'static url::Url, ParseError> {
+    use crate::registry_url::{RedactedUrl, RegistryUrl};
+    static ORIGIN: std::sync::LazyLock<Result<url::Url, url::ParseError>> =
+        std::sync::LazyLock::new(|| url::Url::parse(RegistryUrl::npmjs().as_str()));
+    ORIGIN.as_ref().map_err(|&reason| ParseError::Url {
+        url: RedactedUrl::from(RegistryUrl::npmjs().as_str()),
+        reason,
+    })
 }
 
 fn valid_part(part: &str) -> bool {
@@ -141,6 +220,17 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn parsed_and_deserialized_names_share_string_key_order() {
+        let first = PackageName::try_from("@a/kit").unwrap();
+        let same: PackageName = serde_json::from_str(r#""@a/kit""#).unwrap();
+        let last = PackageName::try_from("kit").unwrap();
+        let keys = alloc::collections::BTreeSet::from([first.clone(), same, last]);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys.first(), Some(&first));
+        assert_eq!(keys.get("@a/kit"), Some(&first));
+    }
 
     #[rstest]
     fn a_package_name_is_a_plain_name_or_a_scoped_one(

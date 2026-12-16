@@ -25,3 +25,14 @@ fn maud_html_works_across_crates() {
     );
     assert_eq!(rendered.into_string(), "<ui-button>Direct</ui-button>");
 }
+
+// A consumer can also put the generated kit directly at its crate root.
+use sofi_typed_maud_tests::ui::*;
+kitgen::bind_maud!(crate);
+
+mod nested {
+    #[test]
+    fn root_kit_is_visible_from_a_child_module() {
+        let _: maud::Markup = crate::html! { ui-button {} };
+    }
+}

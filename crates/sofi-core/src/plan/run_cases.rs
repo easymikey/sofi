@@ -699,8 +699,46 @@ fn read_all_keeps_config_disjoint_from_extra_paths_and_deduplicates_events() {
     else {
         panic!("expected done");
     };
-    let reading_count = events.iter().filter(|e| matches!(e, Event::Reading(_))).count();
-    assert_eq!(reading_count, 4);
+    assert_eq!(
+        events,
+        vec![
+            Event::Reading("app/sofi.toml".into()),
+            Event::Reading("app/Cargo.toml".into()),
+            Event::Reading("extra-a.txt".into()),
+            Event::Reading("extra-b.txt".into()),
+            Event::Npmrc("app".into()),
+        ]
+    );
+}
+
+#[rstest]
+#[case::failure_before_install(0, Verbosity::Normal, false)]
+#[case::failure_after_install(1, Verbosity::Normal, true)]
+#[case::quiet_install(1, Verbosity::Quiet, false)]
+fn only_downloads_before_the_first_failure_emit_events(
+    #[case] failure: usize,
+    #[case] verbosity: Verbosity,
+    #[case] visible: bool,
+) {
+    use crate::fetch::{Error, FetchOutcome, FetchStatus, PackageKind, Packages};
+    let packages = MultiBatch.packages();
+    let expected = visible.then(|| Event::Installed(packages[0].id.clone()));
+    let fetched = FetchOutcome { status: FetchStatus::Downloaded, kind: PackageKind::Library };
+    let fetch = packages
+        .into_iter()
+        .enumerate()
+        .map(|(index, package)| {
+            let result = if index == failure { Err(Error::NoCache) } else { Ok(fetched) };
+            ((package, MultiBatch.tarball_change_policy()), result)
+        })
+        .collect();
+    let responses = Responses { fetch, ..Responses::default() };
+    let crate::Round::Done { events, result: Err(_), .. } =
+        run(BatchStep(BatchKind::Fetch), &responses, verbosity)
+    else {
+        panic!("expected a fetch error")
+    };
+    assert_eq!(events, expected.into_iter().collect::<Vec<_>>());
 }
 
 #[test]

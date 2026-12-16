@@ -20,6 +20,7 @@ pub mod registry;
 pub mod report;
 pub mod resolve;
 pub mod secret;
+mod stack;
 
 pub use cli::{Cli, Round, Subcommand, execute};
 pub use command::Command;

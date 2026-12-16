@@ -325,7 +325,7 @@ mod tests {
         let ty = cem::TypeText {
             text: text.to_owned(),
             fallback: fallback.map(str::to_owned),
-            references: Vec::new(),
+            references: Box::default(),
         };
         let analyzed = parse_typed_analysis_in(&allocator, Some(&arena), &ty, Some(&scope));
         assert_eq!(analyzed.only_nullish, expected_only_nullish);

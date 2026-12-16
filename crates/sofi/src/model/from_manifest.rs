@@ -316,33 +316,58 @@ impl<'ar, 'a, 'm> DeclarationIndex<'ar, 'a, 'm> {
     }
 }
 
-/// `declaration` and its ancestors depth-first, parents in order, each once,
-/// on an explicit stack without cloning state per step.
+/// Siblings to resume after a superclass or an earlier mixin's entire subtree.
+struct Mixins<'m> {
+    remaining: core::slice::Iter<'m, cem::Reference>,
+    outer: Option<Box<Self>>,
+}
+
+fn next_mixin<'m>(pending: &mut Option<Box<Mixins<'m>>>) -> Option<&'m cem::Reference> {
+    while pending.as_ref()?.remaining.as_slice().is_empty() {
+        *pending = pending.take()?.outer;
+    }
+    pending.as_mut()?.remaining.next()
+}
+
+fn parents<'m, 'a>(
+    current: &'m cem::Declaration,
+    pending: &'a mut Option<Box<Mixins<'m>>>,
+) -> impl Iterator<Item = &'m cem::Reference> + 'a {
+    if !current.mixins.is_empty() {
+        *pending =
+            Some(Box::new(Mixins { remaining: current.mixins.iter(), outer: pending.take() }));
+    }
+    current.superclass.iter().chain(core::iter::from_fn(move || next_mixin(pending)))
+}
+
+fn first_visit<'m>(
+    visited: &mut std::collections::BTreeMap<(&'m str, &'m str), &'m cem::Declaration>,
+    (at, node): ModuleDeclaration<'m>,
+) -> bool {
+    use std::collections::btree_map::Entry;
+
+    let Entry::Vacant(slot) = visited.entry((at, node.name.as_str())) else { return false };
+    slot.insert(node);
+    true
+}
+
+/// Visit ancestors depth-first. Only suspend actual mixin lists: a straight
+/// superclass chain needs no stack frames.
 fn lineage<'m>(
     index: &DeclarationIndex<'_, '_, 'm>,
     path: &'m str,
     declaration: &'m cem::Declaration,
 ) -> Vec<ModuleDeclaration<'m>> {
-    let mut stack = vec![(path, declaration)];
-    let mut visited = BTreeSet::new();
-    core::iter::from_fn(move || pop_fresh(index, &mut stack, &mut visited)).collect()
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "in-place DFS stack/visited state in from_fn avoids cloning per step"
-)]
-fn pop_fresh<'m>(
-    index: &DeclarationIndex<'_, '_, 'm>,
-    stack: &mut Vec<ModuleDeclaration<'m>>,
-    visited: &mut BTreeSet<(&'m str, &'m str)>,
-) -> Option<ModuleDeclaration<'m>> {
-    let (at, current) = core::iter::from_fn(|| stack.pop())
-        .find(|&(at, current)| visited.insert((at, current.name.as_str())))?;
-    stack.extend(
-        current.superclass.iter().chain(&current.mixins).rev().filter_map(|p| index.resolve(p)),
-    );
-    Some((at, current))
+    let mut pending = None;
+    let mut visited =
+        std::collections::BTreeMap::from([((path, declaration.name.as_str()), declaration)]);
+    // Claim on visit, not discovery: a superclass can reach a later mixin first.
+    core::iter::successors(Some((path, declaration)), |&(_, current)| {
+        parents(current, &mut pending)
+            .filter_map(|parent| index.resolve(parent))
+            .find(|&node| first_visit(&mut visited, node))
+    })
+    .collect()
 }
 
 /// The instance fields `node` declares, each with the module path `at` and class name.
@@ -749,6 +774,50 @@ mod tests {
         assert_eq!(first.map(|a| &a.ty.kind), Some(&ValueKind::Boolean));
         let second = element.and_then(|attributes| attributes.get(1));
         assert_eq!(second.and_then(|a| a.description.as_deref()), Some("Label."));
+    }
+
+    #[test]
+    fn superclass_reaches_a_shared_mixin_before_direct_mixins() {
+        let json = r#"{"modules": [{"path": "a.js", "declarations": [
+            {"name": "Child", "customElement": true, "tagName": "x-child",
+             "superclass": {"name": "Base"}, "mixins": [{"name": "Direct"}, {"name": "Shared"}]},
+            {"name": "Base", "mixins": [{"name": "Shared"}], "attributes": [{"name": "base"}]},
+            {"name": "Shared", "superclass": {"name": "Child"},
+             "attributes": [{"name": "common", "type": {"text": "number"}}, {"name": "shared"}]},
+            {"name": "Direct", "attributes": [{"name": "direct"}, {"name": "common", "type": {"text": "boolean"}}]}
+        ]}]}"#;
+        let manifest = serde_json::from_str::<super::Manifest>(json).unwrap();
+        let (elements, _) = super::elements(&manifest, None);
+        let attributes = &elements.first().unwrap().attributes;
+        let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
+        assert_eq!(names, ["base", "common", "shared", "direct"]);
+        assert_eq!(attributes.get(1).map(|a| &a.ty.kind), Some(&ValueKind::Number));
+    }
+
+    fn ancestor(id: usize) -> String {
+        let parent = id + 1;
+        format!(
+            r#"{{"name":"C{id}","superclass":{{"name":"C{parent}"}},
+                    "mixins":[{{"name":"Shared"}}]}}"#
+        )
+    }
+
+    #[test]
+    fn deep_superclass_chain_resumes_pending_mixins_without_recursion() {
+        let ancestors = (1..8192).map(ancestor).collect::<Vec<_>>().join(",");
+        let source = format!(
+            r#"{{"modules":[{{"path":"a.js","declarations":[
+            {{"name":"Child","customElement":true,"tagName":"x-child","superclass":{{"name":"C1"}}}},
+            {ancestors},
+            {{"name":"Shared","attributes":[{{"name":"tail"}}]}},
+            {{"name":"C8192","attributes":[{{"name":"inherited"}}]}}
+        ]}}]}}"#
+        );
+        let manifest = serde_json::from_str::<super::Manifest>(&source).unwrap();
+        let (elements, _) = super::elements(&manifest, None);
+        let attributes = &elements.first().unwrap().attributes;
+        let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
+        assert_eq!(names, ["inherited", "tail"]);
     }
 
     #[test]

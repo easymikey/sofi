@@ -1,7 +1,9 @@
 //! JSON read and write code for typed properties.
 
+use quote::TokenStreamExt as _;
+
 use super::{
-    BackendOutput, Bodies, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
+    BackendOutput, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
     TypeNames, UnionMember, code_text, enums::named_union_enum, field_base, field_ident,
     format_ident, other_variant, pascal, quote, variants,
 };
@@ -127,7 +129,7 @@ pub(super) enum MethodKind {
 /// Type names in the file and the types JSON-valued attributes need, each
 /// emitted once.
 pub(super) struct Json {
-    pub(super) items: std::collections::VecDeque<TokenStream>,
+    items: TokenStream,
     pub(super) taken: TypeNames,
     /// Declared types indexed by declared name, preserving colliding definitions.
     pub(super) aliases: std::collections::BTreeMap<String, Vec<(Alias, Ident)>>,
@@ -142,8 +144,6 @@ pub(super) struct Json {
     pub(super) interop: Interop,
     /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
     pub(super) serde: bool,
-    /// `view!` and `rsx!` bodies, spliced in after printing.
-    pub(super) bodies: Bodies,
 }
 
 impl Json {
@@ -166,7 +166,7 @@ impl Json {
             "Eq",
         ]);
         Self {
-            items: std::collections::VecDeque::new(),
+            items: TokenStream::new(),
             taken: TypeNames(taken),
             aliases: std::collections::BTreeMap::new(),
             emitted_enums: std::collections::BTreeSet::new(),
@@ -174,7 +174,6 @@ impl Json {
             helpers: std::collections::BTreeSet::new(),
             interop,
             serde,
-            bodies: Bodies::default(),
         }
     }
 
@@ -182,22 +181,18 @@ impl Json {
         crate::claim(&mut self.emitted_methods, (name, kind))
     }
 
-    /// Takes in what a port emitted: its helpers join the file's, its items
-    /// the file and its bodies are spliced in after printing. Returns its
-    /// tokens.
-    pub(super) fn absorb(&mut self, emitted: BackendOutput) -> TokenStream {
-        #[expect(clippy::disallowed_methods, reason = "keep the accumulated helpers across ports")]
-        self.helpers.extend(emitted.helpers);
-        #[expect(clippy::disallowed_methods, reason = "append port items to the existing queue")]
-        self.items.extend(emitted.items);
-        self.bodies = std::mem::take(&mut self.bodies).merge(emitted.bodies);
-        emitted.tokens
+    /// Place generated types before the port's own items, sharing runtime helpers.
+    pub(super) fn finish(self, port: BackendOutput) -> BackendOutput {
+        BackendOutput {
+            items: core::iter::once(self.items).chain(port.items).collect(),
+            helpers: &self.helpers | &port.helpers,
+            ..port
+        }
     }
 
-    /// Adds `item` to the file.
+    /// Emit directly into the file's type section in discovery order.
     pub(super) fn add(&mut self, item: TokenStream) {
-        #[expect(clippy::disallowed_methods, reason = "append each item to the existing queue")]
-        self.items.push_back(item);
+        self.items.append_all([item]);
     }
 
     /// The Rust type for `shape`; types it needs are named after `base` and
@@ -921,6 +916,28 @@ pub(super) fn json_string(value: &str) -> String {
 mod tests {
     use super::{Interop, Json, JsonWriter, Types, UnionMember, named_union};
 
+    #[test]
+    fn types_precede_port_items_and_shared_helpers_are_emitted_once() {
+        use super::{BackendOutput, Helper, TokenStream, quote};
+
+        let mut json = Json::new(Interop::ServerOnly, false);
+        json.add(quote! { struct First; });
+        json.add(quote! { struct Second; });
+        json.helpers = [Helper::WriteJsonStr, Helper::JsNumber].into();
+        let output = json.finish(BackendOutput {
+            items: vec![quote! { struct Third; }, quote! { struct Fourth; }],
+            helpers: [Helper::JsNumber, Helper::WriteEscaped].into(),
+            ..BackendOutput::default()
+        });
+        let items: TokenStream = output.items.into_iter().collect();
+        let expected = quote! { struct First; struct Second; struct Third; struct Fourth; };
+        assert_eq!(items.to_string(), expected.to_string());
+        assert_eq!(
+            output.helpers,
+            [Helper::WriteJsonStr, Helper::JsNumber, Helper::WriteEscaped].into()
+        );
+    }
+
     #[cfg(feature = "pretty")]
     #[test]
     fn client_union_reads_a_literal_before_its_open_type_despite_name_collision() {
@@ -931,7 +948,7 @@ mod tests {
         let mut json = Json::new(Interop::ClientReaders, false);
         let mut types = Types { json: &mut json, writer: JsonWriter::Included };
         drop(named_union(&mut types, "Choice", &members));
-        let source = prettyplease::unparse(&syn::parse2(json.items.into_iter().collect()).unwrap());
+        let source = prettyplease::unparse(&syn::parse2(json.items).unwrap());
         let (_, reader_after_literal) = source.split_once("return Some(Self::String2);").unwrap();
         assert!(reader_after_literal.contains("return Some(Self::String(text));"));
     }

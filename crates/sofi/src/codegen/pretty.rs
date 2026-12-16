@@ -3,7 +3,9 @@
 //! the backend printed as text is spliced in here, indented to the macro.
 
 use core::fmt::Write as _;
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Ident, TokenStream, TokenTree};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
@@ -74,6 +76,7 @@ impl Bodies {
     }
 
     /// The bodies of both.
+    #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
     pub(crate) fn merge(mut self, mut other: Self) -> Self {
         self.duplicates.append(&mut other.duplicates);
@@ -140,6 +143,7 @@ fn verify_bodies(bodies: &Bodies, tokens: &TokenStream) -> Result<(), Generation
     duplicate.or(in_text).or(unmatched).map(Err).unwrap_or(Ok(()))
 }
 
+#[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 fn insert_entry(mut bodies: Bodies, (key, body): (String, String)) -> Bodies {
     match bodies.entries.entry(key) {
         Entry::Vacant(slot) => {
@@ -262,23 +266,42 @@ fn record_literal(scan: &mut Scan, entries: &BTreeMap<String, String>, text: &st
     }
 }
 
-/// Yields every non-group token tree in `tokens` depth-first without recursion.
-fn token_trees(tokens: &TokenStream) -> impl Iterator<Item = TokenTree> {
-    let mut stack = vec![tokens.clone().into_iter()];
-    core::iter::from_fn(move || next_token_tree(&mut stack))
+/// Resume the enclosing stream after a group, without recursing or copying siblings.
+struct TokenFrame {
+    tokens: proc_macro2::token_stream::IntoIter,
+    parent: Option<Box<Self>>,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "explicit stack replaces recursion for depth-first TokenTree streaming"
-)]
-fn next_token_tree(stack: &mut Vec<proc_macro2::token_stream::IntoIter>) -> Option<TokenTree> {
+fn token_trees(tokens: &TokenStream) -> impl Iterator<Item = TokenTree> {
+    let mut frame = TokenFrame { tokens: tokens.clone().into_iter(), parent: None };
+    core::iter::from_fn(move || next_token_tree(&mut frame))
+}
+
+fn next_token_tree(frame: &mut TokenFrame) -> Option<TokenTree> {
     loop {
-        match stack.last_mut()?.next() {
-            Some(TokenTree::Group(group)) => stack.push(group.stream().into_iter()),
+        match frame.tokens.next() {
+            Some(TokenTree::Group(group)) => enter_group(frame, &group),
             Some(tree) => return Some(tree),
-            None => drop(stack.pop()),
+            None => *frame = *frame.parent.take()?,
         }
+    }
+}
+
+fn enter_group(frame: &mut TokenFrame, group: &proc_macro2::Group) {
+    let tokens = core::mem::replace(&mut frame.tokens, group.stream().into_iter());
+    frame.parent = Some(Box::new(TokenFrame { tokens, parent: frame.parent.take() }));
+}
+
+/// Even an interrupted scan releases suspended streams iteratively.
+impl Drop for TokenFrame {
+    fn drop(&mut self) {
+        drop_parents(self);
+    }
+}
+
+fn drop_parents(frame: &mut TokenFrame) {
+    while let Some(mut parent) = frame.parent.take() {
+        frame.parent = parent.parent.take();
     }
 }
 
@@ -339,6 +362,15 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn deeply_nested_groups_resume_siblings_in_source_order() {
+        let deep = (0..8192).fold(quote!(center), |inner, _| quote!({ #inner }));
+        assert_eq!(token_trees(&deep).next().unwrap().to_string(), "center");
+        let tokens = quote!(first (second [#deep third] fourth) last);
+        let leaves: TokenStream = token_trees(&tokens).collect();
+        assert_eq!(leaves.to_string(), "first second center third fourth last");
+    }
 
     #[test]
     fn indents_continuation_lines() {

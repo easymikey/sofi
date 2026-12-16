@@ -288,16 +288,16 @@ pub(crate) fn generate_module(
         #[cfg(feature = "maud")]
         bundle_url,
     } = options;
-    let json = &mut Json::new(backend.interop(), serde);
+    let mut json = Json::new(backend.interop(), serde);
     let (property, event, tag, style_types) =
         reserve_metadata(elements, backend, (imports.is_some(), meta), &mut json.taken);
     let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
-    let refs = alloc_refs(&structs, backend, json);
+    let refs = alloc_refs(&structs, backend, &mut json);
     let (content, html_ident) = element_content(backend.content(), elements, &mut json.taken);
     let slotted = slot_types(elements, &mut json.taken, backend.setters());
     let (buf_name, opt_str, opt_num) = opt_idents(elements, backend.setters(), &mut json.taken);
     let event_enums = event_enum_idents(elements, &structs, &mut json.taken);
-    let (enums, alias_items) = attribute_enums(elements, &structs, json);
+    let (enums, alias_items) = attribute_enums(elements, &structs, &mut json);
     let alias_items = alias_items.into_iter().flatten().flatten();
     let tag_variants = tag.as_ref().map(|_| scripts::element_variants(elements));
     let element_ctx = ElementGenContext {
@@ -320,20 +320,19 @@ pub(crate) fn generate_module(
         #[cfg(feature = "askama")]
         html: html_ident.as_ref(),
     };
-    let (items, element_fields) = generate_elements(&element_ctx, json);
-    let events = all_events(elements, &structs, (event.as_ref(), &event_enums), json);
+    let (items, element_fields) = generate_elements(&element_ctx, &mut json);
+    let events = all_events(elements, &structs, (event.as_ref(), &event_enums), &mut json);
     let codes: Vec<_> =
         element_fields.iter().zip(&refs).map(|(fields, name)| fields.code(name.as_ref())).collect();
-    let handles = client_ref::handles(&codes, json);
+    let handles = client_ref::handles(&codes, &mut json);
     let (renders, module) = backend_items(
         &element_ctx,
         &codes,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        json,
+        &json,
     );
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     let (module, components) = with_components(module);
-    let module = json.absorb(module);
     let html = html_ident
         .as_ref()
         .map(|name| html_enum(name, &json.taken.fresh("Renders"), &structs, backend.setters()));
@@ -343,13 +342,15 @@ pub(crate) fn generate_module(
     {
         crate::claim(&mut json.helpers, Helper::WriteEscaped);
     }
-    let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), json);
+    let output = json.finish(module);
+    let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), &output.helpers);
     let import_map_code = imports.map(scripts::import_map);
     let scripts =
         tag.as_ref().map(|tag| scripts::items((elements, &structs), dependencies, tag, import_map));
     let tokens_mod = tokens_module(tokens_css, strip_prefix);
-    let types = json.items.iter();
-    let helpers = json.helpers.iter().map(|helper| helper.item());
+    let types = output.items;
+    let module_tokens = output.tokens;
+    let helpers = output.helpers.iter().map(|helper| helper.item());
     let tokens = quote! {
         #prelude
         #tokens_mod
@@ -361,11 +362,11 @@ pub(crate) fn generate_module(
         #handles
         #import_map_code
         #scripts
-        #module
+        #module_tokens
         #(#helpers)*
     };
     build_module_source(
-        (tokens, std::mem::take(&mut json.bodies)),
+        (tokens, output.bodies),
         (source, backend.header_note()),
         #[cfg(feature = "pretty")]
         refs,
@@ -443,13 +444,13 @@ fn module_prelude(
     ctx: &ElementGenContext<'_>,
     html: Option<&TokenStream>,
     event: Option<&Ident>,
-    json: &Json,
+    helpers: &std::collections::BTreeSet<Helper>,
 ) -> TokenStream {
     let property = ctx.property.map(property_struct);
     let slot_code = ctx.slotted.map(slot_items);
     let event = event.map(event_struct);
     let style_structs = ctx.style_types.structs();
-    let buf_code = ctx.buf.map(|b| element_buf(b, json.helpers.contains(&Helper::JsNumber)));
+    let buf_code = ctx.buf.map(|b| element_buf(b, helpers.contains(&Helper::JsNumber)));
     let opt_traits_code = ctx.opt_str.map(|s| opt_traits(s, ctx.opt_num));
     let globals = ctx.buf.map(|_| globals_macro(ctx.elements.iter().any(touches_deprecated)));
     quote! {

@@ -1,6 +1,10 @@
 //! Registry and tarball URLs, checked once when parsed.
 
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::{
+    cmp::Ordering,
+    hash::{Hash, Hasher},
+    net::{Ipv4Addr, Ipv6Addr},
+};
 
 use url::{Host, Url};
 
@@ -62,8 +66,40 @@ impl_str_newtype!(RedactedUrl, doc = "The redacted URL text.");
 
 /// A registry: https, or http to this machine; no user name or password. The
 /// path has no trailing `/`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RegistryUrl(Box<Url>);
+#[derive(Debug, Clone)]
+pub struct RegistryUrl(Inner);
+
+#[derive(Debug, Clone)]
+enum Inner {
+    NpmJs,
+    Custom(Box<Url>),
+}
+
+impl Eq for RegistryUrl {}
+
+impl PartialEq for RegistryUrl {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Ord for RegistryUrl {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for RegistryUrl {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for RegistryUrl {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
 
 /// `http://` only to this machine, since the token and the packument (with
 /// the integrity that gets pinned) would travel unencrypted.
@@ -92,7 +128,7 @@ impl TryFrom<Url> for RegistryUrl {
             .ok_or_else(|| ParseError::RegistryQueryOrFragment { url: shown() })?;
         let path = url.path().trim_end_matches('/').to_owned();
         url.set_path(&path);
-        Ok(Self(Box::new(url)))
+        Ok(Self(Inner::Custom(Box::new(url))))
     }
 }
 
@@ -119,14 +155,13 @@ impl RegistryUrl {
     /// ```
     #[must_use]
     pub fn as_str(&self) -> &str {
-        self.0.as_str().trim_end_matches('/')
+        match &self.0 {
+            Inner::NpmJs => "https://registry.npmjs.org",
+            Inner::Custom(url) => url.as_str().trim_end_matches('/'),
+        }
     }
 
     /// The public npm registry.
-    ///
-    /// # Panics
-    ///
-    /// Never: the text is a constant that parses.
     ///
     /// # Examples
     ///
@@ -135,9 +170,8 @@ impl RegistryUrl {
     /// assert_eq!(RegistryUrl::npmjs().as_str(), "https://registry.npmjs.org");
     /// ```
     #[must_use]
-    #[expect(clippy::expect_used, reason = "the text is a constant that parses")]
-    pub fn npmjs() -> Self {
-        Self(Box::new(Url::parse("https://registry.npmjs.org").expect("a constant URL")))
+    pub const fn npmjs() -> Self {
+        Self(Inner::NpmJs)
     }
 
     /// `host[:port]`, for messages.
@@ -153,7 +187,10 @@ impl RegistryUrl {
     /// ```
     #[must_use]
     pub fn authority(&self) -> &str {
-        self.0.authority()
+        match &self.0 {
+            Inner::NpmJs => "registry.npmjs.org",
+            Inner::Custom(url) => url.authority(),
+        }
     }
 
     /// The registry base path without a trailing slash.
@@ -169,7 +206,10 @@ impl RegistryUrl {
     /// ```
     #[must_use]
     pub fn path(&self) -> &str {
-        self.0.path().trim_end_matches('/')
+        match &self.0 {
+            Inner::NpmJs => "",
+            Inner::Custom(url) => url.path().trim_end_matches('/'),
+        }
     }
 
     /// The `//host/path/` key under which `.npmrc` keeps the token.
@@ -185,7 +225,7 @@ impl RegistryUrl {
     /// ```
     #[must_use]
     pub fn token_key(&self) -> String {
-        format!("//{}{}/", self.0.authority(), self.0.path().trim_end_matches('/'))
+        format!("//{}{}/", self.authority(), self.path())
     }
 
     /// The URL of the packument of `name`; a scoped name goes out as
@@ -203,7 +243,10 @@ impl RegistryUrl {
     /// ```
     #[must_use]
     pub fn packument_url(&self, name: &PackageName) -> Url {
-        let mut url = Url::clone(&self.0); // mut: Url changes its path only through &mut
+        let mut url = match &self.0 {
+            Inner::NpmJs => name.npm_origin().clone(),
+            Inner::Custom(url) => Url::clone(url),
+        };
         let base = self.path();
         // PathSegmentsMut::push writes %2F, but packument URLs use lowercase %2f.
         let path = match name.as_str().split_once('/') {
@@ -330,6 +373,10 @@ mod tests {
         "https://npm.acme.dev/p#secret",
         "registry URL https://npm.acme.dev/p contains a query or fragment"
     )]
+    #[case::npm_http(
+        "http://registry.npmjs.org",
+        "http://registry.npmjs.org would send the token unencrypted"
+    )]
     #[case::insecure(
         "http://registry.acme.dev/",
         "http://registry.acme.dev would send the token unencrypted"
@@ -407,6 +454,32 @@ mod tests {
         let shown = RedactedUrl::from(text).to_string();
         assert!(shown.contains("host") || shown.contains("::1"), "{shown}");
         assert!(!shown.contains("pw") && !shown.contains("ci"), "{shown}");
+    }
+
+    #[rstest]
+    #[case::root("https://registry.npmjs.org/")]
+    #[case::normalized("https://REGISTRY.npmjs.org:443/base/..///")]
+    fn npm_default_matches_parsed_origin(#[case] text: &str) {
+        use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+        const DEFAULT: RegistryUrl = RegistryUrl::npmjs();
+        let parsed = RegistryUrl::try_from(text).unwrap();
+        assert_eq!(DEFAULT, parsed);
+        assert_eq!(DEFAULT.cmp(&parsed), Ordering::Equal);
+        let hasher = BuildHasherDefault::<DefaultHasher>::default();
+        assert_eq!(hasher.hash_one(DEFAULT), hasher.hash_one(&parsed));
+        assert_eq!(hasher.hash_one(DEFAULT), hasher.hash_one(parsed.as_str()));
+        assert_eq!(DEFAULT.token_key(), "//registry.npmjs.org/");
+        assert!(RegistryUrl::try_from("https://a.example").unwrap() < DEFAULT);
+        assert!(DEFAULT < RegistryUrl::try_from("https://registry.npmjs.org.example").unwrap());
+    }
+
+    #[rstest]
+    #[case::plain(r#""lit""#, "https://registry.npmjs.org/lit")]
+    #[case::scoped(r#""@lit/task""#, "https://registry.npmjs.org/@lit%2ftask")]
+    fn npm_packument_from_serialized_name(#[case] json: &str, #[case] expected: &str) {
+        let name: PackageName = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&name).unwrap(), json);
+        assert_eq!(RegistryUrl::npmjs().packument_url(&name).as_str(), expected);
     }
 
     #[rstest]

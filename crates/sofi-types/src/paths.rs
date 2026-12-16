@@ -19,24 +19,38 @@ use std::{
 /// ```
 #[must_use]
 pub fn normal(path: &Path) -> PathBuf {
-    path.components().fold(Vec::new(), step).into_iter().collect()
+    // A parent cancels the nearest normal component to its left. Flush
+    // excess parents before a root or drive prefix, or at the relative start.
+    let reversed: Vec<_> = path
+        .components()
+        .rev()
+        .map(Some)
+        .chain([None])
+        .scan(0_usize, |pending, part| Some(step(pending, part)))
+        .flat_map(|(part, parents)| core::iter::repeat_n(Component::ParentDir, parents).chain(part))
+        .collect();
+    // Appending to a verbatim Windows path re-normalizes the entire buffer.
+    // Build the suffix separately so the prefix is joined only once.
+    if let Some((Component::Prefix(prefix), tail @ [_, ..])) = reversed.split_last() {
+        return Path::new(prefix.as_os_str()).join(tail.iter().rev().collect::<PathBuf>());
+    }
+    reversed.into_iter().rev().collect()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "linear in-place component stack avoids quadratic Vec rebuilds"
-)]
-fn step<'a>(mut kept: Vec<Component<'a>>, part: Component<'a>) -> Vec<Component<'a>> {
+fn step<'a>(pending: &mut usize, part: Option<Component<'a>>) -> (Option<Component<'a>>, usize) {
     match part {
-        Component::CurDir => {}
-        Component::ParentDir if matches!(kept.last(), Some(Component::Normal(_))) => {
-            kept.pop();
+        Some(Component::ParentDir) => {
+            *pending = pending.saturating_add(1);
+            (None, 0)
         }
-        Component::ParentDir | Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-            kept.push(part);
+        Some(Component::Normal(_)) if *pending > 0 => {
+            *pending -= 1;
+            (None, 0)
         }
+        Some(Component::Normal(_)) => (part, 0),
+        Some(Component::CurDir) => (None, 0),
+        Some(Component::RootDir | Component::Prefix(_)) | None => (part, core::mem::take(pending)),
     }
-    kept
 }
 
 /// Whether `path` is the `root` or inside it, comparing normal forms without regard
@@ -101,16 +115,22 @@ mod tests {
     #[case::unmatched_parents("../../a", "../../a")]
     #[case::parent_of_parent("a/../../b", "../b")]
     #[case::only_dot(".", "")]
+    #[case::root_with_excess_parents("/a/../../../b", "/../../b")]
+    #[case::nested_cancellations("a/b/c/../../d/../e", "a/e")]
     #[case::absolute("/a/./b", "/a/b")]
     fn normal_forms(#[case] path: &str, #[case] want: &str) {
         assert_eq!(normal(Path::new(path)), Path::new(want));
     }
 
     #[cfg(windows)]
-    #[test]
-    fn normal_preserves_drive_relative_parents() {
-        let path = Path::new(r"C:..\..\a");
-        assert_eq!(normal(path), path);
+    #[rstest]
+    #[case::drive_relative(r"C:..\..\a", r"C:..\..\a")]
+    #[case::drive_only(r"C:dir\..", "C:")]
+    #[case::verbatim(r"\\?\C:\a\..\..\b", r"\\?\C:\b")]
+    #[case::drive_root(r"C:\a\..\..\b", r"C:\..\b")]
+    #[case::unc(r"\\host\share\a\..\b", r"\\host\share\b")]
+    fn normal_preserves_windows_prefixes(#[case] path: &str, #[case] want: &str) {
+        assert_eq!(normal(Path::new(path)), Path::new(want));
     }
 
     #[cfg(unix)]

@@ -1,5 +1,4 @@
 //! The subset of the Custom Elements Manifest schema that sofi reads.
-#![expect(clippy::disallowed_methods, reason = "serde derive expansion calls Vec::push")]
 
 use serde::Deserialize;
 
@@ -8,7 +7,7 @@ use super::Deprecated;
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Manifest {
     #[serde(default)]
-    pub(crate) modules: Vec<Module>,
+    pub(crate) modules: Box<[Module]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -16,9 +15,9 @@ pub(crate) struct Module {
     #[serde(default)]
     pub(crate) path: String,
     #[serde(default)]
-    pub(crate) declarations: Vec<Declaration>,
+    pub(crate) declarations: Box<[Declaration]>,
     #[serde(default)]
-    pub(crate) exports: Vec<Export>,
+    pub(crate) exports: Box<[Export]>,
 }
 
 /// The kind of a module export in a Custom Elements Manifest.
@@ -107,60 +106,113 @@ pub(crate) struct Declaration {
     #[serde(default, deserialize_with = "deserialize_deprecated")]
     pub(crate) deprecated: Option<Deprecated>,
     #[serde(default)]
-    pub(crate) attributes: Vec<Attribute>,
+    pub(crate) attributes: Box<[Attribute]>,
     #[serde(default)]
-    pub(crate) slots: Vec<Slot>,
+    pub(crate) slots: Box<[Slot]>,
     #[serde(default)]
-    pub(crate) members: Vec<Member>,
+    pub(crate) members: Box<[Member]>,
     #[serde(default)]
-    pub(crate) events: Vec<Event>,
+    pub(crate) events: Box<[Event]>,
     #[serde(default)]
-    pub(crate) css_parts: Vec<Slot>,
+    pub(crate) css_parts: Box<[Slot]>,
     #[serde(default)]
-    pub(crate) css_properties: Vec<CssProperty>,
+    pub(crate) css_properties: Box<[CssProperty]>,
     #[serde(default)]
-    pub(crate) css_states: Vec<Slot>,
+    pub(crate) css_states: Box<[Slot]>,
     pub(crate) superclass: Option<Reference>,
     #[serde(default)]
-    pub(crate) mixins: Vec<Reference>,
+    pub(crate) mixins: Box<[Reference]>,
     /// Tags the element renders internally; a Shoelace and Web Awesome
     /// extension, `null` in some manifests.
     #[serde(default)]
-    pub(crate) dependencies: Option<Vec<String>>,
+    pub(crate) dependencies: Option<Box<[String]>>,
 }
 
-/// A class member; only fields matter to sofi.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct Member {
-    #[serde(default)]
-    pub(crate) kind: MemberKind,
-    #[serde(default)]
-    pub(crate) name: String,
-    #[serde(default)]
-    pub(crate) readonly: bool,
-    pub(crate) attribute: Option<String>,
-    pub(crate) privacy: Option<Privacy>,
-    #[serde(default, rename = "static")]
-    pub(crate) is_static: bool,
-    /// The JS initializer text, e.g. `'medium'`.
-    pub(crate) default: Option<String>,
-    pub(crate) description: Option<String>,
-    #[serde(flatten, deserialize_with = "preferred_type")]
-    pub(crate) ty: Option<TypeText>,
-    #[serde(default, deserialize_with = "deserialize_deprecated")]
-    pub(crate) deprecated: Option<Deprecated>,
+// A flattened entry accepted objects only. Plain derived structs would also
+// accept arrays as positional fields, even an empty array for a member.
+struct Object<T>(std::marker::PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<T> {
+    type Value = T;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a manifest entry object")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+    }
 }
 
-/// An event the element fires.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct Event {
-    #[serde(default)]
-    pub(crate) name: String,
-    pub(crate) description: Option<String>,
-    #[serde(flatten, deserialize_with = "preferred_type")]
-    pub(crate) ty: Option<TypeText>,
-    #[serde(default, deserialize_with = "deserialize_deprecated")]
-    pub(crate) deprecated: Option<Deprecated>,
+// Read the three sibling type keys directly. Serde's `flatten` would buffer
+// every unknown extension field (including its entire value) for a second pass.
+macro_rules! typed_entry {
+    ($(#[$doc:meta])* struct $entry:ident { $($(#[$attr:meta])* $field:ident: $ty:ty,)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub(crate) struct $entry {
+            $(pub(crate) $field: $ty,)*
+            pub(crate) ty: Option<TypeText>,
+            pub(crate) deprecated: Option<Deprecated>,
+        }
+
+        impl<'de> Deserialize<'de> for $entry {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Wire {
+                    $($(#[$attr])* $field: $ty,)*
+                    #[serde(rename = "type")]
+                    ty: Option<TypeText>,
+                    parsed_type: Option<TypeText>,
+                    expanded_type: Option<TypeText>,
+                    #[serde(default, deserialize_with = "deserialize_deprecated")]
+                    deprecated: Option<Deprecated>,
+                }
+                let raw = deserializer.deserialize_map(Object::<Wire>(std::marker::PhantomData))?;
+                Ok(Self {
+                    $($field: raw.$field,)*
+                    ty: preferred_type(raw.ty, raw.expanded_type.or(raw.parsed_type)),
+                    deprecated: raw.deprecated,
+                })
+            }
+        }
+    };
+}
+
+typed_entry! {
+    /// A class member; only fields matter to sofi.
+    struct Member {
+        #[serde(default)]
+        kind: MemberKind,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        readonly: bool,
+        attribute: Option<String>,
+        privacy: Option<Privacy>,
+        #[serde(default, rename = "static")]
+        is_static: bool,
+        default: Option<String>,
+        description: Option<String>,
+    }
+}
+
+typed_entry! {
+    /// An event the element fires.
+    struct Event {
+        #[serde(default)]
+        name: String,
+        description: Option<String>,
+    }
+}
+
+typed_entry! {
+    struct Attribute {
+        name: String,
+        description: Option<String>,
+        default: Option<String>,
+    }
 }
 
 /// A declaration, superclass or mixin reference.
@@ -173,23 +225,11 @@ pub(crate) struct Reference {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct Attribute {
-    pub(crate) name: String,
-    pub(crate) description: Option<String>,
-    #[serde(flatten, deserialize_with = "preferred_type")]
-    pub(crate) ty: Option<TypeText>,
-    /// The JS initializer text, e.g. `'medium'`.
-    pub(crate) default: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_deprecated")]
-    pub(crate) deprecated: Option<Deprecated>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct TypeText {
     pub(crate) text: String,
     /// Names in `text` and where they are declared.
     #[serde(default)]
-    pub(crate) references: Vec<Reference>,
+    pub(crate) references: Box<[Reference]>,
     /// The analyzer's resolved text (`expandedType` or `parsedType`).
     #[serde(skip)]
     pub(crate) fallback: Option<String>,
@@ -224,30 +264,13 @@ fn deserialize_deprecated<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-/// The type fields an analyzer may write; the resolved ones win.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TypeFields {
-    #[serde(rename = "type")]
-    ty: Option<TypeText>,
-    parsed_type: Option<TypeText>,
-    expanded_type: Option<TypeText>,
-}
-
-/// `type`, with `expandedType` or else `parsedType` kept as the fallback
-/// text for when `type` names something sofi cannot resolve.
-fn preferred_type<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<TypeText>, D::Error> {
-    let fields = TypeFields::deserialize(deserializer)?;
-    let fallback = fields.expanded_type.or(fields.parsed_type);
-    Ok(match (fields.ty, fallback) {
-        (Some(mut ty), fallback) => {
-            ty.fallback = fallback.map(|fallback| fallback.text);
-            Some(ty)
-        }
-        (None, fallback) => fallback,
-    })
+/// Keep the declared type and its references when present; use the analyzer's
+/// resolved text only as a fallback for unresolved names.
+fn preferred_type(declared: Option<TypeText>, resolved: Option<TypeText>) -> Option<TypeText> {
+    match declared {
+        Some(ty) => Some(TypeText { fallback: resolved.map(|fallback| fallback.text), ..ty }),
+        None => resolved,
+    }
 }
 
 #[cfg(test)]
@@ -262,6 +285,34 @@ mod tests {
                 .map(|value| UnionMember::StringLiteral { value: (*value).to_owned(), label: None })
                 .collect(),
         )
+    }
+
+    #[test]
+    fn typed_entries_reject_positional_fields_and_duplicate_types() {
+        serde_json::from_str::<super::Member>("[]").unwrap_err();
+        serde_json::from_str::<super::Attribute>(r#"{"name":"x","type":null,"type":null}"#)
+            .unwrap_err();
+    }
+
+    #[rstest::rstest]
+    #[case::expanded_over_parsed(
+        r#""parsedType":{"text":"number"},"expandedType":{"text":"boolean"}"#,
+        "boolean"
+    )]
+    #[case::null_expanded(r#""parsedType":{"text":"number"},"expandedType":null"#, "number")]
+    fn analyzer_types_supply_missing_types_and_fallbacks(
+        #[case] fields: &str,
+        #[case] expected: &str,
+    ) {
+        let member: super::Member = serde_json::from_str(&format!(
+            r#"{{"type":{{"text":"Alias"}},"extra":{{"type":1}},{fields}}}"#
+        ))
+        .unwrap();
+        let ty = member.ty.unwrap();
+        assert_eq!(ty.text, "Alias");
+        assert_eq!(ty.fallback.as_deref(), Some(expected));
+        let event: super::Event = serde_json::from_str(&format!("{{{fields}}}")).unwrap();
+        assert_eq!(event.ty.unwrap().text, expected);
     }
 
     /// A `parsedType` union beats an unresolvable alias in `type`.

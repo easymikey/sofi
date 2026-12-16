@@ -58,13 +58,14 @@ use crate::{
     error,
     event::{Event, Verbosity},
     exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses, VendorPlans},
-    fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError},
+    fetch::{FetchStatus, Packages, RegistryError},
     file::{self, CopyPairs, Dirs, File, Paths},
     npmrc::Registries,
     package_name::{PackageId, PackageName},
     pin::Pins,
     report::{Format, IntoReport, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Resolution},
+    stack::Stack,
 };
 use answer::{
     Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed, Read,
@@ -187,19 +188,10 @@ impl From<ResolutionFailure> for error::Error {
 struct Shell<'w> {
     responses: &'w Responses,
     verbosity: Verbosity,
-    events: Vec<Event>,
+    events: Stack<Vec<Event>>,
 }
 
 impl<'w> Shell<'w> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the plan's events grow in place; rebuilding the list per event is quadratic"
-    )]
-    fn emit(&mut self, event: Event) {
-        let shown = (event.level() <= self.verbosity).then_some(event);
-        self.events.extend(shown);
-    }
-
     /// Looks up one typed query, emitting its progress event and stopping if absent.
     fn query<Q: Query>(&mut self, query: Q) -> Result<Q::Output, Stop> {
         shell_query(self, query)
@@ -225,10 +217,17 @@ impl<'w> Shell<'w> {
     }
 }
 
-fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
-    if let Some(event) = query.event() {
-        shell.emit(event);
+/// Suspend each visible wave as a chunk, never rebuilding the preceding log.
+fn emit(shell: &mut Shell<'_>, events: impl IntoIterator<Item = Event>) {
+    let shown: Vec<_> =
+        events.into_iter().filter(|event| event.level() <= shell.verbosity).collect();
+    if !shown.is_empty() {
+        shell.events.prepend(shown);
     }
+}
+
+fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
+    emit(shell, query.event());
     Q::table(shell.responses)
         .get(query.key())
         .cloned()
@@ -242,7 +241,7 @@ fn shell_wave<'w, Q: Query + 'w>(
     let requested: Vec<Q> = queries.into_iter().collect();
     let unique: BTreeSet<Q> = requested.iter().cloned().collect();
     let table = Q::table(shell.responses);
-    unique.iter().filter_map(Query::event).for_each(|event| shell.emit(event));
+    emit(shell, unique.iter().filter_map(Query::event));
     let missing: Requests = unique
         .into_iter()
         .filter(|query| !table.contains_key(query.key()))
@@ -291,7 +290,7 @@ impl<'w> Plan<'w, (), stage::Start> {
         verbosity: Verbosity,
         _: &cli::Opening,
     ) -> Self {
-        let shell = Shell { responses, verbosity, events: Vec::new() };
+        let shell = Shell { responses, verbosity, events: Stack::new() };
         Self { shell, format: Format::Text, outcome: Ok(()), stage: PhantomData }
     }
 
@@ -299,9 +298,10 @@ impl<'w> Plan<'w, (), stage::Start> {
     /// shell has to bring before the plan can go on.
     pub(crate) fn plan<C: Command>(self, command: C) -> Round {
         let (format, write) = (command.format(), command.write());
-        let Plan { shell: Shell { events, .. }, outcome, .. } =
+        let Plan { shell: Shell { mut events, .. }, outcome, .. } =
             command.plan(Self { format, ..self });
-        round(outcome, events, format, write)
+        let waves: Vec<_> = core::iter::from_fn(|| events.pop()).collect();
+        round(outcome, waves.into_iter().rev().flatten().collect(), format, write)
     }
 }
 
@@ -686,25 +686,22 @@ fn fetch_all<T: Packages>(shell: &mut Shell<'_>, value: T) -> Result<Fetched<T>,
     let policy = value.tarball_change_policy();
     let packages = value.packages();
     let results = shell.wave(packages.iter().cloned().map(|package| (package, policy)))?;
+    // A failed download ends the plan, but earlier installs remain visible.
+    emit(
+        shell,
+        packages
+            .iter()
+            .zip(&results)
+            .map_while(|(package, result)| Some((package, result.as_ref().ok()?)))
+            .filter(|(_, outcome)| outcome.status == FetchStatus::Downloaded)
+            .map(|(package, _)| Event::Installed(package.id.clone())),
+    );
     let outcomes = packages
         .into_iter()
         .zip(results)
-        .map(|(package, outcome)| record_fetch(shell, package, outcome))
-        .collect::<Result<_, Stop>>()?;
+        .map(|(package, result)| result.map(|outcome| (package.id.name, outcome)))
+        .collect::<Result<_, _>>()?;
     Ok(Fetched { value, outcomes })
-}
-
-fn record_fetch(
-    shell: &mut Shell<'_>,
-    package: Package,
-    outcome: Result<FetchOutcome, crate::fetch::Error>,
-) -> Result<(PackageName, FetchOutcome), Stop> {
-    let outcome = outcome?;
-    let name = package.id.name.clone();
-    if outcome.status == FetchStatus::Downloaded {
-        shell.emit(Event::Installed(package.id));
-    }
-    Ok((name, outcome))
 }
 
 /// Compares the manifest pairs supplied by `value` in one wavefront.
@@ -738,23 +735,31 @@ fn check_markup(shell: &mut Shell<'_>, check: &LintRequest) -> Result<Linted, St
 fn resolve_packages(
     shell: &mut Shell<'_>,
     value: &impl Resolvable,
-    packuments: Packuments,
+    mut packuments: Packuments,
 ) -> Result<Result<Resolution, ResolutionFailure>, Stop> {
-    let step = match value.preferred_versions_for_tree(&packuments) {
+    loop {
+        let step = resolution_step(value, &packuments);
+        let missing = match step {
+            ControlFlow::Break(found) => return Ok(found.map_err(ResolutionFailure::from)),
+            ControlFlow::Continue(missing) => missing,
+        };
+        packuments = match lookup_packuments(shell, value.registries(), missing, packuments)? {
+            Ok(fetched) => fetched,
+            Err(error) => return Ok(Err(error.into())),
+        };
+    }
+}
+
+fn resolution_step(
+    value: &impl Resolvable,
+    packuments: &Packuments,
+) -> ControlFlow<Result<Resolution, resolve::Error>, BTreeSet<PackageName>> {
+    match value.preferred_versions_for_tree(packuments) {
         ControlFlow::Break(Err(error)) => ControlFlow::Break(Err(error)),
-        ControlFlow::Break(Ok(preferred_versions)) => {
-            resolve::resolve_wave(&value.requirements(), &preferred_versions, &packuments)
+        ControlFlow::Break(Ok(pins)) => {
+            resolve::resolve_wave(&value.requirements(), &pins, packuments)
         }
         ControlFlow::Continue(missing) => ControlFlow::Continue(missing),
-    };
-    match step {
-        ControlFlow::Break(found) => Ok(found.map_err(ResolutionFailure::from)),
-        ControlFlow::Continue(missing) => {
-            match lookup_packuments(shell, value.registries(), missing, packuments)? {
-                Ok(fetched) => resolve_packages(shell, value, fetched),
-                Err(error) => Ok(Err(error.into())),
-            }
-        }
     }
 }
 
