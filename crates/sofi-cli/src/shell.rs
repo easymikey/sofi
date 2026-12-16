@@ -1,10 +1,6 @@
 //! The side of the dependency commands that touches the world: files, the
 //! environment, the network and the cache directory. It performs the requests
 //! the core's plans make.
-#![expect(
-    clippy::disallowed_methods,
-    reason = "shell is the IO adapter for filesystem, cache, and CLI requests"
-)]
 
 use std::{
     io::{self, ErrorKind, Read},
@@ -956,18 +952,10 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
 }
 
 #[cfg(test)]
-#[expect(clippy::disallowed_types, reason = "mock HTTP server tests bind a localhost TcpListener")]
 mod tests {
-    use std::{
-        io::{BufRead, BufReader},
-        net::TcpListener,
-        sync::mpsc,
-    };
-
     use rstest::rstest;
     use sofi_core::npmrc::Registries;
-
-    use std::io::Write as _;
+    use sofi_testkit::serve_once;
 
     use super::*;
 
@@ -1490,32 +1478,6 @@ strict-ssl = false"#,
         format!(
             "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         )
-    }
-
-    /// A server on a free port that answers its first request with `answer` and
-    /// sends that request's head to the receiver.
-    fn serve_once(answer: String) -> io::Result<(u16, mpsc::Receiver<String>)> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
-        let (sent, head) = mpsc::channel();
-        std::thread::spawn(move || drop(record_request_and_reply(&listener, &answer, &sent)));
-        Ok((port, head))
-    }
-
-    /// Sends the head of the first request to `listener` to `sent`, lower-cased, and writes `answer`.
-    fn record_request_and_reply(
-        listener: &TcpListener,
-        answer: &str,
-        sent: &mpsc::Sender<String>,
-    ) -> io::Result<()> {
-        let (mut stream, _) = listener.accept()?;
-        let lines = BufReader::new(stream.try_clone()?)
-            .lines()
-            .map_while(Result::ok)
-            .take_while(|line| !line.is_empty())
-            .collect::<Vec<_>>();
-        drop(sent.send(lines.join("\n").to_lowercase()));
-        stream.write_all(answer.as_bytes())
     }
 
     #[test]

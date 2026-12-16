@@ -3,10 +3,6 @@
 //! Add `sofi = { package = "sofi-cli", version = "0.1" }` under
 //! `[build-dependencies]`, then call `sofi::build()` in `build.rs`.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
-#![expect(
-    clippy::disallowed_methods,
-    reason = "CLI shell executes IO effects, env reads, and stdio reporting"
-)]
 
 use std::{
     collections::BTreeMap,
@@ -406,40 +402,68 @@ fn join_net_worker(
 
 /// Performs all requests in a wavefront (bounding network work across at most 4
 /// threads) and merges their responses deterministically for the next round.
-fn fulfil(requests: Requests, env: ShellEnv<'_>, responses: Responses) -> Responses {
-    let (net, local) = partition_requests(requests);
-    let responses =
-        local.into_iter().fold(responses, |acc, request| fulfil_local(request, env, acc));
+fn fulfil(requests: Requests, env: ShellEnv<'_>, mut responses: Responses) -> Responses {
+    let net: Vec<_> = requests
+        .into_iter()
+        .filter_map(|request| fulfil_or_defer(request, env, &mut responses))
+        .collect();
     fulfil_net(&net, env, responses)
 }
 
-fn into_net_request(request: Request) -> Result<NetRequest, Request> {
+/// Record local replies immediately and defer network requests to the parallel batch.
+fn fulfil_or_defer(
+    request: Request,
+    env: ShellEnv<'_>,
+    responses: &mut Responses,
+) -> Option<NetRequest> {
     match request {
-        Request::Packument { name, registry } => Ok(NetRequest::Packument { name, registry }),
-        Request::Advisories { id, registry } => Ok(NetRequest::Advisories { id, registry }),
+        Request::Packument { name, registry } => {
+            return Some(NetRequest::Packument { name, registry });
+        }
+        Request::Advisories { id, registry } => {
+            return Some(NetRequest::Advisories { id, registry });
+        }
         Request::Fetch { package, tarball_change_policy } => {
-            Ok(NetRequest::Fetch { package, tarball_change_policy })
+            return Some(NetRequest::Fetch { package, tarball_change_policy });
         }
-        other @ (Request::Read(_)
-        | Request::CopyCheck(_)
-        | Request::List(_)
-        | Request::Npmrc(_)
-        | Request::Cached(_)
-        | Request::CompareManifests(_)
-        | Request::Lint(_)
-        | Request::Generate(_)
-        | Request::Vendor(_)) => Err(other),
+        Request::Read(path) => {
+            let file = shell::read_file(&path);
+            responses.read.entry(path).insert_entry(file);
+        }
+        Request::CopyCheck(pair) => {
+            let status = shell::check_copy(&pair);
+            responses.copy_check.entry(pair).insert_entry(status);
+        }
+        Request::Npmrc(dir) => {
+            let text = shell::npmrc_beside(&dir);
+            responses.npmrc.entry(dir).insert_entry(text);
+        }
+        Request::List(dir) => {
+            let files = list_directory(&dir, env.cli);
+            responses.list.entry(dir).insert_entry(files);
+        }
+        Request::Cached(key) => {
+            let location = shell::in_cache(env.cache, &key);
+            responses.cached.entry(key).insert_entry(location);
+        }
+        Request::CompareManifests(comparison) => {
+            let diff = shell::compare_manifests(env.cache, &comparison);
+            responses.manifest_diffs.entry(comparison).insert_entry(diff);
+        }
+        Request::Lint(request) => {
+            let findings = shell::lint_markup(env.cache, &request);
+            responses.lint.entry(request).insert_entry(findings);
+        }
+        Request::Generate(request) => {
+            let response = generate::configured::plan(&request, env.cache);
+            responses.generate.entry(*request).insert_entry(response);
+        }
+        Request::Vendor(request) => {
+            let response = vendor_exec::plan(&request, env.cache);
+            responses.vendor.entry(*request).insert_entry(response);
+        }
     }
-}
-
-fn partition_requests(requests: Requests) -> (Vec<NetRequest>, Vec<Request>) {
-    requests.into_iter().fold((Vec::new(), Vec::new()), |(mut net, mut local), request| {
-        match into_net_request(request) {
-            Ok(item) => net.push(item),
-            Err(item) => local.push(item),
-        }
-        (net, local)
-    })
+    None
 }
 
 fn run_net_one(request: &NetRequest, env: ShellEnv<'_>, packuments: &PackumentMap) -> NetResponse {
@@ -494,52 +518,6 @@ fn fulfil_net(net: &[NetRequest], env: ShellEnv<'_>, responses: Responses) -> Re
     });
     results.sort_by_key(|(index, _)| *index);
     results.into_iter().fold(responses, |acc, (_, reply)| record_net(acc, reply))
-}
-
-/// Performs one local shell request and records its response for the next round.
-fn fulfil_local(request: Request, env: ShellEnv<'_>, responses: Responses) -> Responses {
-    match request {
-        Request::Read(path) => {
-            let file = shell::read_file(&path);
-            Responses { read: with(responses.read, path, file), ..responses }
-        }
-        Request::CopyCheck(pair) => {
-            let status = shell::check_copy(&pair);
-            Responses { copy_check: with(responses.copy_check, pair, status), ..responses }
-        }
-        Request::Npmrc(dir) => {
-            let text = shell::npmrc_beside(&dir);
-            Responses { npmrc: with(responses.npmrc, dir, text), ..responses }
-        }
-        Request::List(dir) => {
-            let files = list_directory(&dir, env.cli);
-            Responses { list: with(responses.list, dir, files), ..responses }
-        }
-        Request::Cached(key) => {
-            let location = shell::in_cache(env.cache, &key);
-            Responses { cached: with(responses.cached, key, location), ..responses }
-        }
-        Request::CompareManifests(comparison) => {
-            let diff = shell::compare_manifests(env.cache, &comparison);
-            Responses {
-                manifest_diffs: with(responses.manifest_diffs, comparison, diff),
-                ..responses
-            }
-        }
-        Request::Lint(request) => {
-            let findings = shell::lint_markup(env.cache, &request);
-            Responses { lint: with(responses.lint, request, findings), ..responses }
-        }
-        Request::Generate(request) => {
-            let response = generate::configured::plan(&request, env.cache);
-            Responses { generate: with(responses.generate, *request, response), ..responses }
-        }
-        Request::Vendor(request) => {
-            let response = vendor_exec::plan(&request, env.cache);
-            Responses { vendor: with(responses.vendor, *request, response), ..responses }
-        }
-        Request::Packument { .. } | Request::Advisories { .. } | Request::Fetch { .. } => responses,
-    }
 }
 
 /// The directory `cli` writes the files of a listed folder into.

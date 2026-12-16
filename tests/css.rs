@@ -67,6 +67,22 @@ mod tests {
     }
 
     #[test]
+    fn feature_collision_diagnostic_names_the_shared_tokens_module() {
+        let dir = tempfile::tempdir().unwrap();
+        let css = dir.path().join("theme.css");
+        std::fs::write(&css, ":root { --a: 1px; }").unwrap();
+        // Both the CSS constant and the stripped x-a element are named A.
+        let elements = sofi::html::Elements::new("fixtures/dependent.json")
+            .strip_prefix("x-")
+            .tokens_from(css);
+        let errors = sofi::Codegen::features("elements", elements).output().unwrap_err();
+        assert!(
+            errors.to_string().contains("cannot put elements behind features as tokens names them"),
+            "{errors}"
+        );
+    }
+
+    #[test]
     fn tokens_from_scans_css_custom_properties_and_tracks_input() {
         let dir = tempfile::tempdir().unwrap();
         let css_path = dir.path().join("theme.css");

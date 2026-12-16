@@ -7,12 +7,9 @@ use sofi_types::element::TagName;
 use syn::parse_quote;
 
 use super::{Bodies, ModuleHeader, ModuleSource, Names, field_base, field_ident, render_module};
-use crate::{
-    Error,
-    backend::{ComponentMemberRole, ComponentModulePlan},
-    error::GenerationError,
-    model::Element,
-};
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+use crate::backend::{ComponentMemberRole, ComponentModulePlan};
+use crate::{Error, error::GenerationError, model::Element};
 
 /// The files of a split module.
 pub(crate) struct ModuleFiles {
@@ -107,9 +104,11 @@ fn home_key(
 struct FeatureGates<'a> {
     roots: &'a BTreeMap<String, usize>,
     elements: &'a [Element],
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
     components: Option<&'a ComponentModulePlan>,
 }
 
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn is_component_module(item: &syn::Item, components: Option<&ComponentModulePlan>) -> bool {
     components.is_some() && matches!(item, syn::Item::Mod(module) if module.ident == "components")
 }
@@ -122,9 +121,11 @@ fn gated(
     helper_users: &BTreeMap<String, Vec<usize>>,
 ) -> Result<syn::Item, GenerationError> {
     let Some(gates) = gates else { return Ok(item) };
-    if is_component_module(&item, gates.components)
-        || names.iter().any(|name| gates.roots.contains_key(name))
-    {
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+    if is_component_module(&item, gates.components) {
+        return gate(item, gates);
+    }
+    if names.iter().any(|name| gates.roots.contains_key(name)) {
         return gate(item, gates);
     }
     if let Some(users) = key.as_ref().and_then(|key| helper_users.get(key)) {
@@ -191,7 +192,15 @@ pub(crate) fn split_with(
     structs: &[String],
     ModuleLayout { link, gating }: ModuleLayout<'_>,
 ) -> Result<ModuleFiles, Error> {
-    let ModuleSource { file, source, header_note, bodies, ref_names, components } = module_source;
+    let ModuleSource {
+        file,
+        source,
+        header_note,
+        bodies,
+        ref_names,
+        #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+        components,
+    } = module_source;
     let render = RenderMeta { source: &source, header_note, bodies: &bodies };
     let roots: BTreeMap<String, usize> = structs
         .iter()
@@ -232,11 +241,19 @@ pub(crate) fn split_with(
     let (rest, per_elem) = partition_items(items, homes, structs.len());
     let parts: Vec<FilePart> = per_elem.into_iter().map(part_of).collect();
     let helper_users = gate_by
-        .map(|_| helper_users(&rest, &parts, &bodies, components.as_ref()))
+        .map(|_| {
+            helper_users(
+                &rest,
+                &parts,
+                #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+                (&bodies, components.as_ref()),
+            )
+        })
         .unwrap_or_default();
     let gates = gate_by.map(|feature_roots| FeatureGates {
         roots: feature_roots,
         elements,
+        #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
         components: components.as_ref(),
     });
     let shared = rest
@@ -399,12 +416,14 @@ fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usi
         .collect()
 }
 
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn role_used_by(
     role: ComponentMemberRole,
     index: usize,
     components: Option<&ComponentModulePlan>,
 ) -> bool {
     match role {
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
         ComponentMemberRole::Prelude => true,
         ComponentMemberRole::Component(owner) => owner == index,
         ComponentMemberRole::Support(support) => components
@@ -417,8 +436,10 @@ fn role_used_by(
 fn helper_users(
     shared: &[NamedItem],
     parts: &[FilePart],
-    bodies: &Bodies,
-    components: Option<&ComponentModulePlan>,
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))] (bodies, components): (
+        &Bodies,
+        Option<&ComponentModulePlan>,
+    ),
 ) -> BTreeMap<String, Vec<usize>> {
     let helpers: BTreeMap<&str, BTreeSet<&str>> = shared
         .iter()
@@ -432,8 +453,10 @@ fn helper_users(
     let shared_callers = shared
         .iter()
         .filter(|(key, _, _)| !key.as_deref().is_some_and(|key| helpers.contains_key(key)));
-    let (modules, always): (Vec<_>, Vec<_>) =
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+    let (modules, shared_callers): (Vec<_>, Vec<_>) =
         shared_callers.partition(|(_, _, item)| is_component_module(item, components));
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
     let members: Vec<(ComponentMemberRole, BTreeSet<String>)> = modules
         .into_iter()
         .flat_map(|(_, _, item)| module_members(item))
@@ -444,23 +467,19 @@ fn helper_users(
         &helpers,
         |name| helpers.contains_key(name),
         BTreeSet::new(),
-        always.into_iter().flat_map(|(_, names, _)| names.iter().map(String::as_str)),
+        shared_callers.into_iter().flat_map(|(_, names, _)| names.iter().map(String::as_str)),
     );
-    let enabled: Vec<_> = parts
-        .iter()
-        .enumerate()
-        .map(|(index, (_, _, names))| {
-            let member_refs = members
-                .iter()
-                .filter(|(role, _)| role_used_by(*role, index, components))
-                .flat_map(|(_, refs)| refs.iter().map(String::as_str));
-            closure(
-                &helpers,
-                |name| helpers.contains_key(name),
-                BTreeSet::new(),
-                names.iter().map(String::as_str).chain(member_refs),
-            )
-        })
+    let callers = parts.iter().map(|(_, _, names)| names.iter().map(String::as_str));
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+    let callers = callers.enumerate().map(|(index, names)| {
+        let member_refs = members
+            .iter()
+            .filter(move |(role, _)| role_used_by(*role, index, components))
+            .flat_map(|(_, refs)| refs.iter().map(String::as_str));
+        names.chain(member_refs)
+    });
+    let enabled: Vec<_> = callers
+        .map(|names| closure(&helpers, |name| helpers.contains_key(name), BTreeSet::new(), names))
         .collect();
     helpers
         .keys()
@@ -511,7 +530,10 @@ fn closure<'a>(
 fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, GenerationError> {
     let shown = key(&item).unwrap_or_else(|| "an item".to_owned());
     if let syn::Item::Mod(module) = item {
+        #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
         return gate_module(module, gates);
+        #[cfg(not(any(test, feature = "leptos", feature = "dioxus")))]
+        return Err(GenerationError::SharedNamesElement(module.ident.to_string()));
     }
     if let syn::Item::Const(mut constant) = item
         && let syn::Expr::Reference(reference) = &mut *constant.expr
@@ -527,6 +549,7 @@ fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, Generati
 }
 
 /// `module` with each member put behind a feature by [`gate_member`].
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn gate_module(
     module: syn::ItemMod,
     gates: &FeatureGates<'_>,
@@ -549,6 +572,7 @@ fn gate_module(
 }
 
 /// A member of `components` gated directly from its provenance role.
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn gate_member(
     member: &syn::Item,
     role: ComponentMemberRole,
@@ -560,7 +584,12 @@ fn gate_member(
             let tag = elements.get(owner).map(|element| element.tag.as_str()).unwrap_or_default();
             parse_quote!(#[cfg(feature = #tag)] #member)
         }
-        ComponentMemberRole::Prelude | ComponentMemberRole::Support(_) => {
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
+        ComponentMemberRole::Prelude => {
+            let tags = elements.iter().map(|element| element.tag.as_str());
+            parse_quote!(#[cfg(any(#(feature = #tags),*))] #member)
+        }
+        ComponentMemberRole::Support(_) => {
             let tags = elements
                 .iter()
                 .enumerate()
@@ -571,6 +600,7 @@ fn gate_member(
     }
 }
 
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn module_members(item: &syn::Item) -> &[syn::Item] {
     let syn::Item::Mod(module) = item else { return &[] };
     module.content.as_ref().map(|(_, members)| members.as_slice()).unwrap_or_default()

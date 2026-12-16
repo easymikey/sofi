@@ -311,17 +311,12 @@ fn main() {
         let expected_js = format!(
             "(()=>{{const r=document.documentElement,d=()=>r.setAttribute(\"data-sofi-ready\",\"\"),t=setTimeout(d,120);if(!window.customElements){{d();return}}Promise.all([{quoted_tags}].map(n=>customElements.whenDefined(n))).then(()=>{{clearTimeout(t);d()}})}})()"
         );
+        let url = maud::Render::render(&url).into_string();
         assert_eq!(
             stdout(&page),
-            maud::html! {
-                head {
-                    link rel="modulepreload" href=(url);
-                    style { (maud::PreEscaped(expected_css)) }
-                    script { (maud::PreEscaped(expected_js)) }
-                    script type="module" src=(url) {}
-                }
-            }
-            .into_string()
+            format!(
+                r#"<head><link rel="modulepreload" href="{url}"><style>{expected_css}</style><script>{expected_js}</script><script type="module" src="{url}"></script></head>"#
+            )
         );
         bundle
     }

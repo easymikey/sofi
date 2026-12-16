@@ -15,7 +15,8 @@ mod tests {
 
     fn matches_file(path: &Path, expected: &str) {
         let found = std::env::var_os("SOFI_BLESS")
-            .map_or_else(|| std::fs::read_to_string(path).unwrap(), |_| write(path, expected));
+            .map(|_| write(path, expected))
+            .unwrap_or_else(|| std::fs::read_to_string(path).unwrap());
         assert!(
             found == expected,
             "{} is stale: run `just cli-docs` to generate it from the clap definitions",

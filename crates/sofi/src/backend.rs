@@ -7,17 +7,14 @@ use proc_macro2::{Ident, TokenStream};
 use crate::Diagnostic;
 #[cfg(feature = "leptos")]
 pub(crate) use crate::codegen::PropertyStorage;
+pub(crate) use crate::model::Attribute;
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 use crate::model::JsonShape;
-pub(crate) use crate::{
-    Unsupported,
-    codegen::{Bodies, Names},
-    model::{Attribute, Element},
-};
+pub(crate) use crate::{Unsupported, codegen::Bodies, model::Element};
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use crate::{
     codegen::{
-        docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
+        Names, docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
         markup_expr, property_type_of, slot_base,
     },
     model::{Access, AttributeFormat, JsPropertyType, Nullish, ValueKind},
@@ -200,8 +197,8 @@ impl<B: Generator + Send + Sync + fmt::Debug> Backend for B {}
 
 mod sealed {
     use super::{
-        BackendOutput, Content, Element, ElementCode, Generator, Interop, ModuleCode, Scripts,
-        Setters, Unsupported,
+        BackendOutput, Content, Element, Generator, Ident, Interop, ModuleCode, Scripts, Setters,
+        TokenStream, Unsupported,
     };
 
     /// Only built-in generators supply the private hooks used by the emitter.
@@ -224,7 +221,7 @@ mod sealed {
         pub(super) reserved_component_types: fn(&B, &[Element]) -> Vec<&'static str>,
         pub(super) content: fn(&B) -> Content,
         pub(super) unsupported: fn(&B, &Element) -> Vec<Unsupported>,
-        pub(super) element_items: fn(&B, &ElementCode<'_>) -> BackendOutput,
+        pub(super) element_items: fn(&B, &Ident) -> TokenStream,
         pub(super) module_items: fn(&B, &ModuleCode<'_>) -> BackendOutput,
     }
 
@@ -299,8 +296,8 @@ pub(crate) trait Generator {
 
     /// Items after each element's struct and `Display` impl (maud:
     /// `impl maud::Render`).
-    fn element_items(&self, _element: &ElementCode<'_>) -> BackendOutput {
-        BackendOutput::default()
+    fn element_items(&self, _name: &Ident) -> TokenStream {
+        TokenStream::new()
     }
 
     /// Items once per module, after every element's (leptos and dioxus:
@@ -338,7 +335,7 @@ pub(crate) trait Erased: Sync {
     /// [`Generator::unsupported`].
     fn diagnostics(&self, elements: &[Element]) -> Vec<Diagnostic>;
     /// [`Generator::element_items`].
-    fn element_items(&self, element: &ElementCode<'_>) -> BackendOutput;
+    fn element_items(&self, name: &Ident) -> TokenStream;
     /// [`Generator::module_items`].
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput;
 }
@@ -392,8 +389,8 @@ impl<B: Backend> Erased for B {
             .collect()
     }
 
-    fn element_items(&self, element: &ElementCode<'_>) -> BackendOutput {
-        (B::HOOKS.element_items)(self, element)
+    fn element_items(&self, name: &Ident) -> TokenStream {
+        (B::HOOKS.element_items)(self, name)
     }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
@@ -428,14 +425,12 @@ impl fmt::Debug for dyn Erased + '_ {
 
 /// The type of children and named slots of an element struct.
 #[derive(Debug)]
+#[cfg_attr(not(feature = "maud"), derive(Clone, Copy))]
 pub(crate) enum Content {
     /// The generated `Html { Text, Raw }` enum; it escapes `Text`.
     Html,
     /// A type of the port's framework.
-    #[cfg_attr(
-        not(feature = "maud"),
-        expect(dead_code, reason = "only Maud supplies a foreign content type")
-    )]
+    #[cfg(feature = "maud")]
     Foreign {
         /// The type, as written in the struct.
         ty: TokenStream,
@@ -450,13 +445,13 @@ pub(crate) enum Content {
     },
 }
 
+#[cfg(feature = "maud")]
 /// Whether a [`Content::Foreign`] type has `PartialEq`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Equality {
     /// It does.
     Comparable,
     /// It does not, so element structs with content do not derive it either.
-    #[cfg(feature = "maud")]
     NotComparable,
 }
 
@@ -518,11 +513,10 @@ pub(crate) enum Helper {
 }
 
 /// Module-level runtime helpers a component inside `pub mod components` can require.
-#[cfg(feature = "pretty")]
+#[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RuntimeHelper {
     /// `use super::*;` importing parent types and root helpers.
-    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
     ParentImport,
     /// `mounted_ref` wiring `on_ref` callbacks to mounted elements.
     #[cfg(any(test, feature = "leptos"))]
@@ -539,26 +533,15 @@ pub(crate) enum RuntimeHelper {
 }
 
 /// What enables one member inside `pub mod components` under `Gating::PerFeature`.
-#[cfg(feature = "pretty")]
+#[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ComponentMemberRole {
     /// Prelude imports needed by every component in the module.
-    #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends emit a components module")
-    )]
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
     Prelude,
     /// A support item needed only by components recording that [`RuntimeHelper`].
-    #[cfg_attr(
-        not(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends emit a components module")
-    )]
     Support(RuntimeHelper),
     /// The component generated for element `usize`.
-    #[cfg_attr(
-        not(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only client backends emit a components module")
-    )]
     Component(usize),
 }
 
@@ -571,21 +554,19 @@ pub(crate) struct ComponentMemberIr {
 }
 
 /// Structured IR for `pub mod components` carrying exact per-element support provenance.
-#[cfg(feature = "pretty")]
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Default)]
 pub(crate) struct ComponentModule {
     /// Doc comment for `pub mod components`.
-    #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) doc: &'static str,
     /// Members of `pub mod components`, in emission order.
-    #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) members: Vec<ComponentMemberIr>,
     /// Support provenance recorded per element index.
     pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
 }
 
 /// Send+Sync provenance plan retained by [`ModuleSource`](crate::codegen::ModuleSource).
-#[cfg(feature = "pretty")]
+#[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Default)]
 pub(crate) struct ComponentModulePlan {
     pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
@@ -609,16 +590,6 @@ impl ComponentModule {
     }
 }
 
-#[cfg(all(feature = "pretty", not(any(feature = "leptos", feature = "dioxus"))))]
-impl ComponentModule {
-    pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentModulePlan) {
-        (
-            TokenStream::new(),
-            ComponentModulePlan { element_support: self.element_support, member_roles: Vec::new() },
-        )
-    }
-}
-
 /// What a port emits: code, items for the file, the helpers the code calls,
 /// an optional `components` module IR, and the markup bodies behind placeholders.
 #[derive(Debug, Default)]
@@ -630,7 +601,7 @@ pub(crate) struct BackendOutput {
     /// Helpers `tokens` and `items` call.
     pub(crate) helpers: BTreeSet<Helper>,
     /// The `components` module IR when the backend builds one.
-    #[cfg(feature = "pretty")]
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) component_module: Option<ComponentModule>,
     /// The `view!` and `rsx!` bodies behind the placeholders in `tokens`.
     pub(crate) bodies: Bodies,
@@ -720,10 +691,6 @@ pub(crate) enum Children {
 
 /// An attribute of an element and the field of the element struct it became.
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(
-    not(feature = "dioxus"),
-    expect(dead_code, reason = "only Dioxus reads every field of the shared attribute view")
-)]
 pub(crate) struct FieldCode<'a> {
     /// The field name.
     pub(crate) ident: &'a Ident,
@@ -735,16 +702,9 @@ pub(crate) struct FieldCode<'a> {
 
 /// An element and the Rust code core generated for it so far.
 #[derive(Debug)]
-#[cfg_attr(
-    not(feature = "dioxus"),
-    expect(dead_code, reason = "only Dioxus reads every field of the shared element view")
-)]
 pub(crate) struct ElementCode<'a> {
     /// Global setters excluded from this element's typed Maud schema.
-    #[cfg_attr(
-        not(feature = "maud-macro"),
-        expect(dead_code, reason = "only typed Maud consumes the schema")
-    )]
+    #[cfg(feature = "maud-macro")]
     pub(crate) global_schema: &'a TokenStream,
     /// The element in the model.
     pub(crate) element: &'a Element,
@@ -753,13 +713,16 @@ pub(crate) struct ElementCode<'a> {
     /// Its DOM handle type on a client backend.
     pub(crate) ref_name: Option<&'a Ident>,
     /// Its attribute fields, in attribute order.
-    pub(crate) fields: &'a [FieldCode<'a>],
+    #[cfg(any(feature = "maud-macro", feature = "leptos", feature = "dioxus"))]
+    pub(crate) fields: Vec<FieldCode<'a>>,
     /// Whether it has children.
+    #[cfg(any(feature = "maud-macro", feature = "leptos", feature = "dioxus"))]
     pub(crate) children: Children,
     /// The field names the struct took before its slots and global
     /// attributes: `children`, the names the backend reserves, then the
     /// attributes. Take a port's own prop names from a clone, so they never
     /// rename a slot or a global.
+    #[cfg(feature = "dioxus")]
     pub(crate) field_names: &'a Names,
 }
 
@@ -770,25 +733,15 @@ pub(crate) struct ModuleCode<'a> {
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) parent_types: BTreeSet<&'a str>,
     /// The elements, in module order.
-    #[cfg_attr(
-        not(any(feature = "maud", feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "only Maud and client backends read the shared module view")
-    )]
     pub(crate) elements: &'a [ElementCode<'a>],
     /// The tag enum used by Maud/Askama script helpers, when generated.
-    #[cfg_attr(
-        not(any(feature = "maud", feature = "askama")),
-        expect(dead_code, reason = "only Maud and Askama wrap the script helpers")
-    )]
+    #[cfg(any(feature = "maud", feature = "askama"))]
     pub(crate) tag: Option<&'a Ident>,
     /// The bundled module entry, independent of per-tag import map helpers.
-    #[cfg_attr(not(feature = "maud"), expect(dead_code, reason = "only Maud emits a bundle head"))]
+    #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     /// The generated `Html` enum, when emitted.
-    #[cfg_attr(
-        not(feature = "askama"),
-        expect(dead_code, reason = "only Askama implements traits for Html")
-    )]
+    #[cfg(feature = "askama")]
     pub(crate) html: Option<&'a Ident>,
 }
 
@@ -814,8 +767,9 @@ fn render_element_component(
 ) -> ComponentOutput {
     let fields: Vec<_> =
         code.fields.iter().filter(|field| accepts(&field.attribute.name)).copied().collect();
-    let mut rendered = render(&ElementCode { fields: &fields, ..*code });
-    if needs_parent_import(&fields, &rendered.helpers, parent_types) {
+    let filtered = ElementCode { fields, ..*code };
+    let mut rendered = render(&filtered);
+    if needs_parent_import(&filtered.fields, &rendered.helpers, parent_types) {
         crate::claim(&mut rendered.support, RuntimeHelper::ParentImport);
     }
     rendered

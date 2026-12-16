@@ -191,13 +191,19 @@ pub(super) fn globals(
     }
 }
 
+pub(super) struct SsrGlobals {
+    pub(super) setters: TokenStream,
+    #[cfg(feature = "maud-macro")]
+    pub(super) schema: TokenStream,
+}
+
 /// `__sofi_globals!` invocation for SSR `ElementBuf` elements.
 pub(super) fn ssr_globals_call(
     element: &Element,
     owner: &Ident,
     opt_str: &Ident,
     taken: &Names,
-) -> (TokenStream, TokenStream) {
+) -> SsrGlobals {
     let picked: Vec<(Ident, Global, &str)> = SSR_GLOBALS
         .iter()
         .filter(|(name, _)| {
@@ -213,21 +219,21 @@ pub(super) fn ssr_globals_call(
         Global::Text | Global::Int | Global::Flag => None,
     });
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
+    #[cfg(feature = "maud-macro")]
     let schema = SSR_GLOBALS
         .iter()
         .filter(|(name, kind)| {
-            cfg!(feature = "maud-macro")
-                && !matches!(kind, Global::Pairs(_))
-                && picked.iter().all(|(_, _, global)| global != name)
+            !matches!(kind, Global::Pairs(_)) && picked.iter().all(|(_, _, global)| global != name)
         })
         .map(|(name, _)| quote! { #name })
         .collect();
-    (
-        quote! {
+    SsrGlobals {
+        setters: quote! {
             __sofi_globals!(#allow #owner; opt_str: #opt_str; text: #(#text),*; int: #(#int),*; flag: #(#flag),*; pairs: #(#pair),*);
         },
+        #[cfg(feature = "maud-macro")]
         schema,
-    )
+    }
 }
 
 #[cfg(feature = "maud-macro")]

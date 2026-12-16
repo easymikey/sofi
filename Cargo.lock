@@ -4356,6 +4356,7 @@ dependencies = [
  "sha2",
  "sofi",
  "sofi-core",
+ "sofi-testkit",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -4415,6 +4416,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofi-testkit"
+version = "0.0.0"
+
+[[package]]
 name = "sofi-tests"
 version = "0.0.0"
 dependencies = [
@@ -4429,6 +4434,7 @@ dependencies = [
  "sofi-types",
  "syn 2.0.119",
  "tempfile",
+ "toml_edit",
 ]
 
 [[package]]

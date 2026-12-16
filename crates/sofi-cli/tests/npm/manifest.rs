@@ -18,12 +18,18 @@ fn listed(dir: &Path) -> io::Result<Vec<String>> {
 
 /// `entry` if it is a file, else the files under it, relative to its parent.
 fn files_of(entry: &std::fs::DirEntry) -> io::Result<Vec<String>> {
-    let name = entry.file_name().to_string_lossy().into_owned();
-    let inner = entry.path().is_dir().then(|| listed(&entry.path())).transpose()?;
-    Ok(inner.map_or_else(
-        || vec![name.clone()],
-        |files| files.into_iter().map(|file| format!("{name}/{file}")).collect(),
-    ))
+    let name = entry.file_name().into_string().map_err(|name| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("non-UTF-8 file name: {}", name.display()),
+        )
+    })?;
+    let path = entry.path();
+    if path.is_dir() {
+        Ok(listed(&path)?.into_iter().map(|file| format!("{name}/{file}")).collect())
+    } else {
+        Ok(vec![name])
+    }
 }
 
 /// A library `kit` 1.0.0 in `lib/` of a temp dir, whose package.json says

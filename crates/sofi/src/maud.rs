@@ -104,18 +104,14 @@ impl backend::Generator for Maud {
         }
     }
 
-    fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
-        let name = element.struct_name;
+    fn element_items(&self, name: &proc_macro2::Ident) -> proc_macro2::TokenStream {
         // The element's `Display` output is already HTML: write it unescaped.
-        backend::BackendOutput {
-            tokens: quote! {
-                impl maud::Render for #name {
-                    fn render_to(&self, buf: &mut String) {
-                        let _ = self.write_html(buf);
-                    }
+        quote! {
+            impl maud::Render for #name {
+                fn render_to(&self, buf: &mut String) {
+                    let _ = self.write_html(buf);
                 }
-            },
-            ..backend::BackendOutput::default()
+            }
         }
     }
 
@@ -142,11 +138,9 @@ impl backend::Generator for TypedMaud {
     fn content(&self) -> Content {
         Maud.content()
     }
-    fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
-        let output = Maud.element_items(element);
-        let render = &output.tokens;
-        let ty = element.struct_name;
-        let tokens = quote! {
+    fn element_items(&self, ty: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+        let render = Maud.element_items(ty);
+        quote! {
             #render
             impl __SofiElement for #ty {
                 fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
@@ -162,8 +156,7 @@ impl backend::Generator for TypedMaud {
                     self
                 }
             }
-        };
-        backend::BackendOutput { tokens, ..output }
+        }
     }
     fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
         let output = Maud.module_items(module);

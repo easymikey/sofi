@@ -48,6 +48,7 @@ ureq.workspace = true
 base64.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
+sofi-testkit = { path = "../sofi-testkit" }
 toml_edit.workspace = true
 
 [lints]

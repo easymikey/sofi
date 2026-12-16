@@ -50,10 +50,7 @@ impl Names {
     }
 
     /// Runs `each` on `item` when `Some`, threading these names through.
-    #[cfg_attr(
-        not(any(feature = "leptos", feature = "dioxus")),
-        expect(dead_code, reason = "used by client backends")
-    )]
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) fn thread_opt<T, R>(
         mut self,
         item: Option<T>,

@@ -3,12 +3,11 @@
 // on a free local port, with an optional required bearer token.
 
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    io,
     ops::Deref,
     path::{Path, PathBuf},
     process::{Command, Output},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::mpsc::{self, Receiver},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -72,12 +71,8 @@ impl MiniRegistry {
         token: Option<&str>,
         advisories: &'static str,
     ) -> io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let url = format!("http://{}", listener.local_addr()?);
-        let (base, token) = (url.clone(), token.map(str::to_owned));
         let (sender, seen) = mpsc::channel();
-        let fixture = RegistryFixture { base, token, advisories };
-        std::thread::spawn(move || serve_all(&listener, &fixture, &sender));
+        let url = serve_registry(token.map(str::to_owned), advisories, sender)?;
         Ok(Self { url, seen })
     }
 
@@ -149,55 +144,18 @@ pub(crate) fn add(
     Ok(AddRun { output, project: project_dir })
 }
 
-struct RegistryFixture {
-    base: String,
+fn serve_registry(
     token: Option<String>,
     advisories: &'static str,
-}
-
-/// Serves every connection to `listener` until the process ends.
-fn serve_all(listener: &TcpListener, fixture: &RegistryFixture, seen: &Sender<Option<String>>) {
-    listener.incoming().flatten().for_each(|stream| {
-        // A client that hangs up early only loses its own answer.
-        drop(serve(stream, fixture, seen));
-    });
-}
-
-fn serve(
-    mut stream: TcpStream,
-    fixture: &RegistryFixture,
-    seen: &Sender<Option<String>>,
-) -> io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let head: Vec<String> =
-        reader.by_ref().lines().map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
-    // The body of a POST is read and dropped: closing on it would reset the client.
-    let length = head
-        .iter()
-        .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-    io::copy(&mut reader.take(length), &mut io::sink())?;
-    let path = head.first().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/");
-    let authorization = head
-        .iter()
-        .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-        .map(|(_, value)| value.trim().to_owned());
-    // Told before the answer, so a client that has it has been counted.
-    drop(seen.send(authorization.clone()));
-    let authorized = fixture
-        .token
-        .as_deref()
-        .is_none_or(|token| authorization == Some(format!("Bearer {token}")));
-    let (status, body) = answer(path, authorized, &fixture.base, fixture.advisories);
-    write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    )?;
-    stream.write_all(&body)
+    sender: mpsc::Sender<Option<String>>,
+) -> io::Result<String> {
+    sofi_testkit::serve_registry(move |base, path, authorization| {
+        // Record before replying, so a client that has its answer has been counted.
+        drop(sender.send(authorization.map(str::to_owned)));
+        let bearer = authorization.and_then(|value| value.strip_prefix("Bearer "));
+        let authorized = token.as_deref().is_none_or(|token| bearer == Some(token));
+        answer(path, authorized, base, advisories)
+    })
 }
 
 /// The bulk advisory endpoint of npm, served by the test registry.

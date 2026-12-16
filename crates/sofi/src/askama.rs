@@ -44,23 +44,19 @@ impl backend::Generator for Askama {
         vec!["SafeHtml"]
     }
 
-    fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
-        let name = element.struct_name;
-        backend::BackendOutput {
-            tokens: quote! {
-                impl ::askama::filters::HtmlSafe for #name {}
+    fn element_items(&self, name: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+        quote! {
+            impl ::askama::filters::HtmlSafe for #name {}
 
-                impl ::askama::FastWritable for #name {
-                    fn write_into(
-                        &self,
-                        dest: &mut dyn core::fmt::Write,
-                        _values: &dyn ::askama::Values,
-                    ) -> ::askama::Result<()> {
-                        Ok(self.write_html(dest)?)
-                    }
+            impl ::askama::FastWritable for #name {
+                fn write_into(
+                    &self,
+                    dest: &mut dyn core::fmt::Write,
+                    _values: &dyn ::askama::Values,
+                ) -> ::askama::Result<()> {
+                    Ok(self.write_html(dest)?)
                 }
-            },
-            ..backend::BackendOutput::default()
+            }
         }
     }
 

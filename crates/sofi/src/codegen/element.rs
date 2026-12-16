@@ -1,11 +1,11 @@
 //! Element codes, the element struct, its properties, events and setters.
 
 use super::{
-    Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event, FieldCode,
-    Globals, Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS,
-    SSR_RESERVED_METHODS, Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, ValueKind,
-    code_text, deprecation, docs, element_docs, field_base, field_ident, format_ident, from_event,
-    globals, pascal, prose_text, quote, slot_base, ssr_globals_call, typed, union_enum, write,
+    Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event, Globals,
+    Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS, SSR_RESERVED_METHODS,
+    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, ValueKind, code_text, deprecation,
+    docs, element_docs, field_base, field_ident, format_ident, from_event, globals, pascal,
+    prose_text, quote, slot_base, ssr_globals_call, typed, union_enum, write,
 };
 use super::{
     css::name_enum,
@@ -13,53 +13,36 @@ use super::{
 };
 use crate::{
     Diagnostic,
+    backend::FieldCode,
     model::{Access, AttributeFormat},
 };
 use std::collections::BTreeMap;
 
-/// The attribute names and Rust types each backend reads from its elements.
-pub(super) fn field_codes<'a>(
-    elements: &'a [Element],
-    element_fields: &'a [ElementFields],
-) -> Vec<Vec<FieldCode<'a>>> {
-    elements
-        .iter()
-        .zip(element_fields)
-        .map(|(element, element_fields)| {
-            element
-                .attributes
-                .iter()
-                .zip(&element_fields.field_idents)
-                .zip(&element_fields.attribute_types)
-                .map(|((attribute, ident), ty)| FieldCode { ident, ty, attribute })
-                .collect()
-        })
-        .collect()
-}
+impl ElementFields<'_> {
+    fn fields(&self) -> impl Iterator<Item = FieldCode<'_>> {
+        self.element
+            .attributes
+            .iter()
+            .zip(&self.field_idents)
+            .zip(&self.attribute_types)
+            .map(|((attribute, ident), ty)| FieldCode { ident, ty, attribute })
+    }
 
-/// The element views ports build on: `fields` holds the field names and Rust
-/// types of each element's attributes. `element_fields` supplies the reserved names and children.
-pub(super) fn element_codes<'a>(
-    elements: &'a [Element],
-    names: impl Iterator<Item = (&'a Ident, &'a Option<Ident>)>,
-    fields: &'a [Vec<FieldCode<'a>>],
-    element_fields: &'a [ElementFields],
-) -> Vec<ElementCode<'a>> {
-    elements
-        .iter()
-        .zip(names)
-        .zip(fields)
-        .zip(element_fields)
-        .map(|(((element, (struct_name, ref_name)), fields), element_fields)| ElementCode {
-            element,
-            struct_name,
-            ref_name: ref_name.as_ref(),
-            fields,
-            global_schema: &element_fields.global_schema,
-            field_names: &element_fields.reserved_names,
-            children: element_fields.children,
-        })
-        .collect()
+    pub(super) fn code<'a>(&'a self, ref_name: Option<&'a Ident>) -> ElementCode<'a> {
+        ElementCode {
+            element: self.element,
+            struct_name: self.struct_name,
+            ref_name,
+            #[cfg(any(feature = "maud-macro", feature = "leptos", feature = "dioxus"))]
+            fields: self.fields().collect(),
+            #[cfg(feature = "maud-macro")]
+            global_schema: &self.global_schema,
+            #[cfg(feature = "dioxus")]
+            field_names: &self.reserved_names,
+            #[cfg(any(feature = "maud-macro", feature = "leptos", feature = "dioxus"))]
+            children: self.children,
+        }
+    }
 }
 
 /// The `Property` type, named `name`.
@@ -182,6 +165,7 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
 
 /// An element with its Rust names: its struct and the enum of each
 /// attribute that has one; `slotted` is set when named slots take elements.
+#[derive(Clone, Copy)]
 pub(super) struct NamedElement<'a> {
     pub(super) element: &'a Element,
     pub(super) name: &'a Ident,
@@ -194,24 +178,24 @@ pub(super) struct NamedElement<'a> {
     pub(super) event_enum: Option<&'a Ident>,
 }
 
-pub(super) fn element(
-    named: NamedElement<'_>,
+pub(super) fn element<'a>(
+    input: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
     json: &mut Json,
-) -> (TokenStream, ElementFields) {
+) -> (TokenStream, ElementFields<'a>) {
     match backend.setters() {
-        Setters::Included => element_ssr(named, backend, content, json),
-        Setters::Omitted => element_client(named, backend, content, json),
+        Setters::Included => element_ssr(input, backend, content, json),
+        Setters::Omitted => element_client(input, backend, content, json),
     }
 }
 
-fn element_ssr(
-    NamedElement { element, name, enums, slotted, tag, buf, opt_str, opt_num, event_enum }: NamedElement<'_>,
+fn element_ssr<'a>(
+    NamedElement { element, name, enums, slotted, tag, buf, opt_str, opt_num, event_enum }: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
     json: &mut Json,
-) -> (TokenStream, ElementFields) {
+) -> (TokenStream, ElementFields<'a>) {
     let children = element_children(element);
     let event_reserved: &[&str] =
         if element.events.is_empty() { &[] } else { &["hx_trigger", "hx_trigger_with"] };
@@ -232,20 +216,27 @@ fn element_ssr(
         .zip(enums)
         .map(|(attribute, id)| attribute_type(name, attribute, id.as_ref(), json))
         .collect();
-    let setters: Vec<TokenStream> = element
-        .attributes
-        .iter()
-        .zip(&field_idents)
-        .zip(&attribute_types)
-        .map(|((attribute, field_name), base)| {
-            ssr_setter((attribute, field_name), base, (opt_str, opt_num), json)
-        })
-        .collect();
-    let children_setters = ssr_children_setters(children, content);
-    let (taken, slot_setters) = ssr_slots_code(element, reserved_names.clone(), content, slotted);
+    #[cfg(feature = "dioxus")]
+    let field_names = reserved_names.clone();
+    let (taken, slot_setters) = ssr_slots_code(element, reserved_names, content, slotted);
     let hx_triggers = event_enum.filter(|_| !element.events.is_empty()).map(hx_trigger_methods);
     let opt_str_ident = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
-    let (global_setters, global_schema) = ssr_globals_call(element, name, &opt_str_ident, &taken);
+    let globals = ssr_globals_call(element, name, &opt_str_ident, &taken);
+    let view = ElementFields {
+        element,
+        struct_name: name,
+        field_idents,
+        attribute_types,
+        #[cfg(feature = "dioxus")]
+        reserved_names: field_names,
+        children,
+        #[cfg(feature = "maud-macro")]
+        global_schema: globals.schema,
+    };
+    let setters: Vec<TokenStream> =
+        view.fields().map(|field| ssr_setter(field, (opt_str, opt_num), json)).collect();
+    let children_setters = ssr_children_setters(view.children, content);
+    let global_setters = globals.setters;
     let (open, close) = (format!("<{}", element.tag), format!("</{}>", element.tag));
     let slottable = slotted.map(|kit| ssr_slottable(kit, name, open.len()));
     let (doc, deprecated) = (element_docs(element), deprecation(element.deprecated.as_ref()));
@@ -276,65 +267,54 @@ fn element_ssr(
             }
         }
     };
-    (item, ElementFields { field_idents, attribute_types, reserved_names, children, global_schema })
+    (item, view)
 }
 
-fn element_client(
-    NamedElement { element, name, enums, slotted, tag, .. }: NamedElement<'_>,
+fn element_client<'a>(
+    input: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
     json: &mut Json,
-) -> (TokenStream, ElementFields) {
+) -> (TokenStream, ElementFields<'a>) {
+    let NamedElement { element, name, enums, slotted, tag, .. } = input;
     let setters_mode = backend.setters();
     let vis = setters_mode.field_visibility();
     let children = element_children(element);
-    let (reserved_names, names) = Names::taking(
-        (children == Children::Default)
-            .then_some("children")
-            .into_iter()
-            .chain(RESERVED_METHODS)
-            .chain(backend.reserved_field_names().iter().copied()),
-    )
-    .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
-    let field_idents: Vec<Ident> = names.iter().map(|ident| field_ident(ident)).collect();
+    let (reserved_names, field_idents) = client_names(element, children, backend);
     let enum_items = enum_items(element, enums, json);
-    let (fields, attribute_types): (Vec<TokenStream>, Vec<TokenStream>) = element
-        .attributes
-        .iter()
-        .zip(&field_idents)
-        .zip(enums)
-        .map(|((attribute, field_name), id)| {
-            field(
-                attribute,
-                field_name,
-                attribute_type(name, attribute, id.as_ref(), json),
-                setters_mode,
-            )
-        })
-        .unzip();
-    let renders: Vec<TokenStream> = element
-        .attributes
-        .iter()
-        .zip(&field_idents)
-        .map(|(attribute, field_name)| render_attribute(attribute, field_name, json))
-        .collect();
+    let (fields, attribute_types) = client_fields(&input, &field_idents, setters_mode, json);
+    #[cfg(feature = "dioxus")]
+    let field_names = reserved_names.clone();
+    let view = ElementFields {
+        element,
+        struct_name: name,
+        field_idents,
+        attribute_types,
+        #[cfg(feature = "dioxus")]
+        reserved_names: field_names,
+        children,
+        #[cfg(feature = "maud-macro")]
+        global_schema: TokenStream::new(),
+    };
+    let renders: Vec<TokenStream> =
+        view.fields().map(|field| render_attribute(field.attribute, field.ident, json)).collect();
     let [children_field, children_render, children_setter] =
-        children_parts(children, content, &vis);
+        children_parts(view.children, content, &vis);
     let (taken, (slot_fields, slot_renders, slot_setters)) =
-        slots_code(element, reserved_names.clone(), content, slotted);
-    let input = super::global_attributes::GlobalsInput {
+        slots_code(element, reserved_names, content, slotted);
+    let globals_input = super::global_attributes::GlobalsInput {
         element,
         owner: name,
         taken,
         setters: setters_mode,
-        own_class: own_class_field(element, &field_idents),
+        own_class: own_class_field(element, &view.field_idents),
     };
     let Globals {
         fields: global_fields,
         renders: global_renders,
         setters: global_setters,
         slot: global_slot,
-    } = globals(input, &mut json.helpers);
+    } = globals(globals_input, &mut json.helpers);
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
         quote! { ; }
@@ -347,12 +327,7 @@ fn element_client(
     let with_setters = setters_mode == Setters::Included;
     let must_use = with_setters.then(|| quote! { #[must_use] });
     let inherent = with_setters.then(|| {
-        let setters = element
-            .attributes
-            .iter()
-            .zip(&field_idents)
-            .zip(&attribute_types)
-            .map(|((attribute, field_name), base)| setter(attribute, field_name, base));
+        let setters = view.fields().map(|field| setter(field.attribute, field.ident, field.ty));
         quote! {
             impl #name {
                 /// An element with no attribute set; equals `Default`.
@@ -364,7 +339,7 @@ fn element_client(
         }
     });
     let global_setters = with_setters.then_some(global_setters);
-    let clear = clear_slot(element, &field_idents, global_slot);
+    let clear = clear_slot(element, &view.field_idents, global_slot);
     let slottable = slotted.map(|kit| slottable(kit, name, open.len(), clear.as_ref()));
     let (doc, deprecated) = (element_docs(element), deprecation(element.deprecated.as_ref()));
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
@@ -383,8 +358,47 @@ fn element_client(
             }
         }
     };
-    let global_schema = TokenStream::new();
-    (item, ElementFields { field_idents, attribute_types, reserved_names, children, global_schema })
+    (item, view)
+}
+
+fn client_names(
+    element: &Element,
+    children: Children,
+    backend: &dyn Erased,
+) -> (Names, Vec<Ident>) {
+    let (reserved_names, names) = Names::taking(
+        (children == Children::Default)
+            .then_some("children")
+            .into_iter()
+            .chain(RESERVED_METHODS)
+            .chain(backend.reserved_field_names().iter().copied()),
+    )
+    .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
+    let field_idents: Vec<Ident> = names.iter().map(|ident| field_ident(ident)).collect();
+    (reserved_names, field_idents)
+}
+
+fn client_fields(
+    named: &NamedElement<'_>,
+    field_idents: &[Ident],
+    setters_mode: Setters,
+    json: &mut Json,
+) -> (Vec<TokenStream>, Vec<TokenStream>) {
+    named
+        .element
+        .attributes
+        .iter()
+        .zip(field_idents)
+        .zip(named.enums)
+        .map(|((attribute, field_name), id)| {
+            field(
+                attribute,
+                field_name,
+                attribute_type(named.name, attribute, id.as_ref(), json),
+                setters_mode,
+            )
+        })
+        .unzip()
 }
 
 fn hx_trigger_methods(event_enum: &Ident) -> TokenStream {
@@ -412,8 +426,7 @@ fn hx_trigger_methods(event_enum: &Ident) -> TokenStream {
 }
 
 fn ssr_setter(
-    (attribute, field): (&Attribute, &Ident),
-    base: &TokenStream,
+    FieldCode { ident: field, ty: base, attribute }: FieldCode<'_>,
     (opt_str, opt_num): (Option<&Ident>, Option<&Ident>),
     json: &mut Json,
 ) -> TokenStream {
@@ -782,12 +795,16 @@ fn slotted_parts(
 
 /// What [`element`] leaves for ports: the field names and Rust types of the
 /// attributes, the names taken before the slots and whether it has children.
-pub(super) struct ElementFields {
-    pub(super) field_idents: Vec<Ident>,
-    pub(super) attribute_types: Vec<TokenStream>,
-    pub(super) reserved_names: Names,
-    pub(super) children: Children,
-    pub(super) global_schema: TokenStream,
+pub(super) struct ElementFields<'a> {
+    element: &'a Element,
+    struct_name: &'a Ident,
+    field_idents: Vec<Ident>,
+    attribute_types: Vec<TokenStream>,
+    #[cfg(feature = "dioxus")]
+    reserved_names: Names,
+    children: Children,
+    #[cfg(feature = "maud-macro")]
+    global_schema: TokenStream,
 }
 
 /// The setter of `attribute`, whose field is `field` and whose type without

@@ -32,6 +32,7 @@ sofi-compile-tests = { path = "compile", features = ["maud", "askama"] }
 sofi-types.workspace = true
 syn = { workspace = true, features = ["visit"] }
 tempfile.workspace = true
+toml_edit.workspace = true
 
 [lints]
 workspace = true
