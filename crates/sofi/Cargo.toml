@@ -34,9 +34,9 @@ maud-macro = ["maud", "dep:sofi-macros"]
 askama = []
 leptos = ["pretty"]
 dioxus = ["pretty"]
-pretty = ["dep:prettyplease", "dep:syn"]
+pretty = ["dep:prettyplease"]
 packages = ["dep:tempfile", "dep:toml_edit"]
-tooling = ["dep:strsim", "dep:syn", "proc-macro2/span-locations"]
+tooling = ["dep:strsim", "proc-macro2/span-locations"]
 
 [dependencies]
 css-tokenize.workspace = true
@@ -64,7 +64,7 @@ sofi-core = { workspace = true, optional = true }
 sofi-macros = { workspace = true, optional = true }
 sofi-types = { workspace = true, default-features = false }
 strsim = { workspace = true, optional = true }
-syn = { workspace = true, optional = true }
+syn.workspace = true
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 toml_edit = { workspace = true, optional = true }

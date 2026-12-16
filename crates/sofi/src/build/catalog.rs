@@ -75,10 +75,8 @@ pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Op
 
 fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
     row.builder.as_ref().is_some_and(|builder| {
-        mentions.tags().contains(row.tag.as_str())
+        mentions.matches(row.tag.as_str(), builder, &row.variant)
             || mentions.tags().contains(row.original.as_str())
-            || mentions.idents().contains(builder)
-            || mentions.idents().contains(&row.variant)
     })
 }
 

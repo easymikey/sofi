@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{PackageId, PackageName};
+use crate::{PackageId, PackageName, packages::exports::is_relative_or_internal};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
@@ -162,7 +162,7 @@ fn resolve_from_file_in(
     importer_file: &Path,
     specifier: &str,
 ) -> Result<Option<PathBuf>, String> {
-    if is_relative_or_internal(specifier) {
+    if specifier.starts_with('/') || is_relative_or_internal(specifier) {
         return resolve_local_file(by_name, resolver, importer_file, specifier).map(Some);
     }
     if is_external_url(specifier) {
@@ -1034,15 +1034,6 @@ fn resolve_under_package(
     Ok(full_path)
 }
 
-fn is_relative_or_internal(specifier: &str) -> bool {
-    specifier == "."
-        || specifier == ".."
-        || specifier.starts_with("./")
-        || specifier.starts_with("../")
-        || specifier.starts_with('/')
-        || specifier.starts_with('#')
-}
-
 fn is_external_url(specifier: &str) -> bool {
     specifier.starts_with("http://")
         || specifier.starts_with("https://")
@@ -1228,6 +1219,24 @@ mod tests {
         assert!(files[&pkg].contains(Path::new("broken.js")));
         let err = bundle_esm(&registry, &entries).unwrap_err();
         assert!(err.contains("failed to parse") && err.contains("broken.js"), "{err}");
+    }
+
+    #[rstest::rstest]
+    #[case::current(".", true)]
+    #[case::parent("..", true)]
+    #[case::absolute("/entry.js", true)]
+    #[case::internal("#alias", true)]
+    #[case::dot_name(".hidden/entry.js", false)]
+    #[case::backslash(r"..\entry.js", false)]
+    fn local_imports_require_a_registered_owner(#[case] specifier: &str, #[case] local: bool) {
+        let registry = PackageRegistry::new(&[], &[]).unwrap();
+        let result =
+            registry.resolve_from_file(&browser_resolver(), Path::new("entry.js"), specifier);
+        if local {
+            assert!(result.unwrap_err().contains("outside registered packages"));
+        } else {
+            assert_eq!(result, Ok(None));
+        }
     }
 
     #[test]

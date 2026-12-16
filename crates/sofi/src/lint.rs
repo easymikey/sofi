@@ -461,7 +461,7 @@ fn html_value(cursor: Cursor<'_>) -> (String, Cursor<'_>) {
 }
 
 mod maud_invocations;
-pub(crate) use maud_invocations::maud_tags;
+pub(crate) use maud_invocations::{maud_tags, walk as maud_tags_in_stream};
 
 /// Skips a bracketed group starting at the cursor, strings inside included.
 fn skip_group(cursor: Cursor<'_>) -> Cursor<'_> {

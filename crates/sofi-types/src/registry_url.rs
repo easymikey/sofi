@@ -204,8 +204,13 @@ impl RegistryUrl {
     #[must_use]
     pub fn packument_url(&self, name: &PackageName) -> Url {
         let mut url = Url::clone(&self.0); // mut: Url changes its path only through &mut
-        let base = self.0.path().trim_end_matches('/');
-        url.set_path(&format!("{base}/{}", name.as_str().replace('/', "%2f")));
+        let base = self.path();
+        // PathSegmentsMut::push writes %2F, but packument URLs use lowercase %2f.
+        let path = match name.as_str().split_once('/') {
+            Some((scope, package)) => format!("{base}/{scope}%2f{package}"),
+            None => format!("{base}/{name}"),
+        };
+        url.set_path(&path);
         url
     }
 }
@@ -404,20 +409,34 @@ mod tests {
         assert!(!shown.contains("pw") && !shown.contains("ci"), "{shown}");
     }
 
+    #[rstest]
+    #[case::root("https://npm.acme.dev/", "lit", "https://npm.acme.dev/lit")]
+    #[case::scoped(
+        "https://npm.acme.dev:8443/team%2Fone/npm///",
+        "@acme/ui",
+        "https://npm.acme.dev:8443/team%2Fone/npm/@acme%2fui"
+    )]
+    fn packument_preserves_the_base_and_appends_one_segment(
+        #[case] base: &str,
+        #[case] name: &str,
+        #[case] expected: &str,
+    ) {
+        let registry = RegistryUrl::try_from(base).unwrap();
+        assert_eq!(registry.packument_url(&name.parse().unwrap()).as_str(), expected);
+    }
+
     #[test]
-    fn a_registry_url_names_its_host_key_and_packuments() {
+    fn a_registry_url_names_its_host_and_key() {
         let url = RegistryUrl::try_from("https://npm.acme.dev:8443/private/").unwrap();
         assert_eq!(
             (
                 url.authority().to_owned(),
                 url.token_key(),
-                url.packument_url(&"@acme/ui".parse::<PackageName>().unwrap()).as_str().to_owned(),
                 RegistryUrl::npmjs().authority().to_owned(),
             ),
             (
                 "npm.acme.dev:8443".to_owned(),
                 "//npm.acme.dev:8443/private/".to_owned(),
-                "https://npm.acme.dev:8443/private/@acme%2fui".to_owned(),
                 "registry.npmjs.org".to_owned(),
             )
         );

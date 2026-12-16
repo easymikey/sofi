@@ -98,11 +98,28 @@ mod tests {
     #[case::inner_dot("a/./b", "a/b")]
     #[case::parent("out/../a", "a")]
     #[case::leading_parent("../a", "../a")]
+    #[case::unmatched_parents("../../a", "../../a")]
     #[case::parent_of_parent("a/../../b", "../b")]
     #[case::only_dot(".", "")]
     #[case::absolute("/a/./b", "/a/b")]
     fn normal_forms(#[case] path: &str, #[case] want: &str) {
         assert_eq!(normal(Path::new(path)), Path::new(want));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normal_preserves_drive_relative_parents() {
+        let path = Path::new(r"C:..\..\a");
+        assert_eq!(normal(path), path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normal_preserves_non_utf8_components() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let name = Path::new(OsStr::from_bytes(b"dir-\xff"));
+        assert_eq!(normal(&name.join("out/../src")), name.join("src"));
     }
 
     #[rstest]

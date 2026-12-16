@@ -532,7 +532,7 @@ fn resolve<F: PackageFs>(
     file: &Path,
     specifier: &str,
 ) -> Resolution {
-    if is_relative_specifier(specifier) || specifier.starts_with('#') {
+    if is_relative_or_internal(specifier) {
         return resolve_local(loader, file, specifier);
     }
     let (name, subpath) = split_bare(specifier);
@@ -654,8 +654,12 @@ fn resolve_package_subpath<F: PackageFs>(
     bounded_resolved(loader, loader.resolver.resolve(&dir, subpath))
 }
 
-fn is_relative_specifier(specifier: &str) -> bool {
-    [".", ".."].contains(&specifier) || specifier.starts_with("./") || specifier.starts_with("../")
+// Module specifiers use forward slashes even on Windows, unlike Oxc's TS path test.
+pub(crate) fn is_relative_or_internal(specifier: &str) -> bool {
+    matches!(specifier, "." | "..")
+        || specifier.starts_with("./")
+        || specifier.starts_with("../")
+        || specifier.starts_with('#')
 }
 
 fn package_subpath_specifier(pkg_name: &str, subpath: &str) -> String {
@@ -986,6 +990,7 @@ mod tests {
             resolve_in_virtual(&files, "/lib/sub", "./x.js", None),
             Some(PathBuf::from("/lib/sub/x.d.ts"))
         );
+        assert_eq!(resolve_in_virtual(&files, "/lib", "/lib/a.d.ts", None), None);
         assert_eq!(resolve_in_virtual(&files, "/lib", "lit", None), None);
         assert_eq!(resolve_in_virtual(&files, "/lib/src", "lit", Some(&pkg)), None);
         assert_eq!(resolve_in_virtual(&files, "/lib/src", "kit-other", Some(&pkg)), None);

@@ -21,6 +21,7 @@ base64.workspace = true
 clap = { workspace = true, optional = true }
 miette = { workspace = true, optional = true }
 nodejs-semver.workspace = true
+percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

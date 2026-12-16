@@ -118,15 +118,6 @@ impl TypeNames {
     }
 }
 
-/// Words `r#` makes usable as field names.
-pub(super) const KEYWORDS: [&str; 48] = [
-    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn",
-    "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let",
-    "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return",
-    "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized", "use",
-    "virtual", "where", "while", "yield",
-];
-
 /// `raw` as a `snake_case` field name of ASCII letters, digits and `_`:
 /// no leading `_`, `v` before a leading digit, `empty` for nothing, `_` after
 /// words `r#` cannot take.
@@ -147,10 +138,12 @@ pub(crate) fn field_base(raw: &str) -> String {
 /// The identifier for a [`field_base`] name; keywords become raw.
 #[must_use]
 pub(crate) fn field_ident(name: &str) -> Ident {
-    if KEYWORDS.contains(&name) {
-        Ident::new_raw(name, Span::call_site())
-    } else {
-        Ident::new(name, Span::call_site())
+    // Reuse the call-site span instead of registering a source file per field.
+    let token = proc_macro2::TokenTree::Ident(Ident::new(name, Span::call_site()));
+    match syn::parse2::<Ident>(token.into()) {
+        // syn 2 accepts `gen`, reserved since Rust 2024.
+        Ok(ident) if name != "gen" => ident,
+        Ok(_) | Err(_) => Ident::new_raw(name, Span::call_site()),
     }
 }
 
@@ -170,7 +163,25 @@ pub(crate) fn pascal(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Names;
+    use rstest::rstest;
+
+    use super::{Names, field_base, pascal};
+
+    #[rstest]
+    #[case::ordinary("some-name", "some_name", "SomeName")]
+    #[case::keyword("type", "r#type", "Type")]
+    #[case::rust_2024("gen", "r#gen", "Gen")]
+    #[case::self_type("Self", "self_", "SelfValue")]
+    #[case::super_path("super", "super_", "Super")]
+    #[case::crate_path("crate", "crate_", "Crate")]
+    #[case::underscore("_", "empty", "Empty")]
+    fn generated_names_are_valid_rust(#[case] raw: &str, #[case] field: &str, #[case] ty: &str) {
+        let ident = Names::default().next(&field_base(raw));
+        let name = pascal(raw);
+        assert_eq!(ident.to_string(), field);
+        assert_eq!(name, ty);
+        syn::parse_str::<syn::ItemStruct>(&format!("struct {name} {{ {ident}: bool }}")).unwrap();
+    }
 
     #[test]
     fn taking_reserves_numbered_names_in_order() {

@@ -5,6 +5,7 @@
 
 ### Fixes
 
+- **build:** Recognize escaped tags in Rust strings and keep components when `--used` cannot tokenize a Rust file
 - **types:** Resolve nested TypeScript imports and preserve leading union and intersection separators when substituting type arguments
 - **cli:** Resolve wildcard prereleases consistently, show shortest dependency chains and fetch missing packages during `sync --check` unless offline
 - **cli:** Expand `.npmrc` variables once, preserve local package paths and report malformed `package.json` files

@@ -62,3 +62,17 @@ fn a_template_typo_is_not_a_bundle_entry() {
     assert!(select(&rows, &mentions).is_empty());
     assert!(unknown_warning(&rows, &mentions).unwrap().contains("<ui-inputx>"));
 }
+
+#[rstest::rstest]
+#[case::unclosed_group("fn view() { SlPanel")]
+#[case::unfinished_literal("let tag = \"sl-panel")]
+fn incomplete_rust_does_not_prune_components(#[case] source: &str) {
+    let tag = "sl-panel".parse().unwrap();
+    let rows = cyclic_catalog(&[], &tag);
+    let mentions = UsedMentions::scan(&[
+        SourceFile { kind: SourceKind::Rust, text: source.to_owned() },
+        SourceFile { kind: SourceKind::Html, text: "<sl-other>".to_owned() },
+    ]);
+    assert!(mentions.tags().contains("sl-other"));
+    assert!(select(&rows, &mentions).iter().any(|entry| entry.tag == tag));
+}

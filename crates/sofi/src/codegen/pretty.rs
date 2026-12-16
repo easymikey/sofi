@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use proc_macro2::{Ident, TokenStream, TokenTree};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use quote::{format_ident, quote};
+use syn::ext::IdentExt as _;
 
 use crate::{Error, error::GenerationError};
 
@@ -44,11 +45,6 @@ pub(super) fn rustfmt(code: String) -> std::io::Result<String> {
     String::from_utf8(output.stdout).map_err(io::Error::other)
 }
 
-fn unraw(ident: &Ident) -> String {
-    let text = ident.to_string();
-    text.strip_prefix("r#").unwrap_or(&text).to_owned()
-}
-
 /// Macro bodies by placeholder. A component names its body by the struct it
 /// belongs to and a role, the macro it goes into: the placeholder of the
 /// `view` body of `SlButton` is `__sofi_body_SlButton_view`.
@@ -65,7 +61,7 @@ impl Bodies {
     #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
     #[must_use]
     pub(crate) fn placeholder(name: &Ident, role: &str) -> Ident {
-        format_ident!("{PREFIX}{}_{role}", unraw(name))
+        format_ident!("{PREFIX}{}_{role}", name.unraw())
     }
 
     /// These bodies and `body` as the `role` body of `name`. A second body
@@ -258,13 +254,14 @@ fn scan_tokens(tokens: &TokenStream, entries: &BTreeMap<String, String>) -> Scan
 fn scan_tree(mut scan: Scan, tree: TokenTree, entries: &BTreeMap<String, String>) -> Scan {
     match tree {
         TokenTree::Literal(literal) => record_literal(&mut scan, entries, &literal.to_string()),
-        TokenTree::Ident(ident) => record_ident(&mut scan, unraw(&ident)),
+        TokenTree::Ident(ident) => record_ident(&mut scan, &ident),
         TokenTree::Group(_) | TokenTree::Punct(_) => {}
     }
     scan
 }
 
-fn record_ident(scan: &mut Scan, name: String) {
+fn record_ident(scan: &mut Scan, ident: &Ident) {
+    let name = ident.unraw().to_string();
     if name.starts_with(PREFIX) {
         *scan.ident_counts.entry(name).or_insert(0_usize) += 1;
     }
@@ -419,6 +416,12 @@ mod tests {
         Bodies::default().with(&name("One"), "view", "a".to_owned()),
         quote! {},
         format!("{}\n{}", view(&name("One")), view(&name("One"))),
+        ONCE
+    )]
+    #[case::raw_alias_counts_as_the_same_placeholder(
+        Bodies::default().with(&name("One"), "view", "a".to_owned()),
+        quote! { r#__sofi_body_One_view },
+        view(&name("One")),
         ONCE
     )]
     #[case::without_a_body(

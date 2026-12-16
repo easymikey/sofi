@@ -274,28 +274,10 @@ pub fn is_package_target(path: &str) -> bool {
 /// Whether the path `segment`, once percent-decoded, is not `.`, `..` or
 /// `node_modules` (any case) and holds no `/` or `\`.
 fn is_inner_segment(segment: &str) -> bool {
-    let decoded = percent_decoded(segment).to_ascii_lowercase();
-    !decoded.contains(['/', '\\']) && !matches!(decoded.as_str(), "." | ".." | "node_modules")
-}
-
-/// `text` with each `%XX` replaced by the byte it names, once; a malformed
-/// escape stays as written.
-fn percent_decoded(text: &str) -> String {
-    text.split('%')
-        .enumerate()
-        .map(|(at, part)| match (at, escape(part)) {
-            (0, _) => part.to_owned(),
-            (_, Some((byte, rest))) => format!("{}{rest}", char::from(byte)),
-            (_, None) => format!("%{part}"),
-        })
-        .collect()
-}
-
-/// The byte the two hex digits that start `part` name, and what follows them.
-fn escape(part: &str) -> Option<(u8, &str)> {
-    let (hex, rest) = part.split_at_checked(2)?;
-    let all_hex = hex.bytes().all(|b| b.is_ascii_hexdigit());
-    all_hex.then(|| u8::from_str_radix(hex, 16).ok()).flatten().map(|byte| (byte, rest))
+    let decoded = percent_encoding::percent_decode_str(segment).decode_utf8_lossy();
+    !decoded.contains(['/', '\\'])
+        && !matches!(decoded.as_ref(), "." | "..")
+        && !decoded.eq_ignore_ascii_case("node_modules")
 }
 
 /// Whether a package-relative path can be used verbatim in an import-map URL.
@@ -345,6 +327,19 @@ mod tests {
         });
         assert_eq!(reverse_export(&exports, file, BROWSER).as_deref(), Some(key));
         assert_eq!(export_target(&exports, key, BROWSER).as_deref(), Some(file));
+    }
+
+    #[rstest::rstest]
+    #[case::utf8("./caf%C3%A9.js", Some("./caf%C3%A9.js"))]
+    #[case::malformed("./%zz%2", Some("./%zz%2"))]
+    #[case::single_pass("./%252F", Some("./%252F"))]
+    #[case::hidden_separator("./%C3%A9%2fother", None)]
+    #[case::invalid_utf8_before_separator("./%FF%5Cother", None)]
+    fn export_targets_decode_once_for_validation_only(
+        #[case] target: &str,
+        #[case] expected: Option<&str>,
+    ) {
+        assert_eq!(export_target(&serde_json::json!(target), ".", BROWSER).as_deref(), expected);
     }
 
     #[rstest::rstest]

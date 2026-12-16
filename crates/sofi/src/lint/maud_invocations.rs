@@ -8,7 +8,7 @@ pub(crate) fn maud_tags(source: &str) -> Vec<StartTag> {
     source.parse().map(|stream| walk(source, stream)).unwrap_or_default()
 }
 
-fn walk(source: &str, stream: TokenStream) -> Vec<StartTag> {
+pub(crate) fn walk(source: &str, stream: TokenStream) -> Vec<StartTag> {
     let mut tokens = stream.into_iter().peekable();
     std::iter::from_fn(|| {
         let token = tokens.next()?;

@@ -35,6 +35,7 @@ oxc_resolver = "11.25.0"
 oxc_semantic = "0.152.0"
 oxc_span = "0.152.0"
 oxc_syntax = "0.152.0"
+percent-encoding = { version = "2.3.2", default-features = false, features = ["alloc"] }
 prettyplease = "0.2"
 proc-macro2 = "1"
 quote = "1"
