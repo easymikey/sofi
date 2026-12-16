@@ -14,7 +14,7 @@ use crate::model::{
 pub(super) fn to_type_analysis<'a>(
     value: EvalType<'a>,
     fallback: impl FnOnce() -> String,
-    alias_hint: Option<String>,
+    alias_hint: impl FnOnce() -> Option<String>,
     state: &mut EvalState<'_, 'a>,
 ) -> TypeAnalysis {
     if matches!(value, EvalType::Never) {
@@ -91,7 +91,7 @@ const fn is_eval_opaque(ty: &EvalType<'_>) -> bool {
 
 fn concrete_kind<'a>(
     present: Vec<EvalType<'a>>,
-    alias_hint: Option<String>,
+    alias_hint: impl FnOnce() -> Option<String>,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<ValueKind> {
     let items = collapse_bool_literals(present);
@@ -146,7 +146,7 @@ fn wrap_alias_kind(alias_hint: Option<String>, members: Vec<UnionMember>) -> Val
 
 fn lower_eval_union<'a>(
     items: Vec<EvalType<'a>>,
-    alias_hint: Option<String>,
+    alias_hint: impl FnOnce() -> Option<String>,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<ValueKind> {
     if let [a, b] = items.as_slice()
@@ -157,7 +157,7 @@ fn lower_eval_union<'a>(
     }
     if items.len() == 1 {
         let member = UnionMember::try_from(items.into_iter().next()?).ok()?;
-        return Some(wrap_alias_kind(alias_hint, vec![member]));
+        return Some(wrap_alias_kind(alias_hint(), vec![member]));
     }
     let mut seen = crate::Seen::default();
     let members = items
@@ -169,7 +169,7 @@ fn lower_eval_union<'a>(
         })
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    (!members.is_empty()).then(|| wrap_alias_kind(alias_hint, members))
+    (!members.is_empty()).then(|| wrap_alias_kind(alias_hint(), members))
 }
 
 #[derive(Debug)]
@@ -229,7 +229,7 @@ fn shape_at_depth<'a>(ty: &EvalType<'a>, state: &mut EvalState<'_, 'a>) -> Optio
         EvalType::Tuple(elems) => tuple_to_shape(elems, state),
         EvalType::Object(obj) => object_to_shape(obj, state),
         EvalType::Union(u) => {
-            lower_eval_union(collapse_bool_literals(u.items.clone()), u.name.clone(), state)?
+            lower_eval_union(collapse_bool_literals(u.items.clone()), || u.name.clone(), state)?
                 .into_shape(None)
         }
         EvalType::Never

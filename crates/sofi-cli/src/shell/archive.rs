@@ -6,7 +6,7 @@ use std::{
 };
 
 use sha2::{Digest as _, Sha256, Sha384, Sha512};
-use sofi::PackageDir;
+use sofi::{Cache, PackageDir};
 use sofi_core::{
     fetch::{self, RegistryError},
     file::Cause,
@@ -21,16 +21,25 @@ const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
 /// The most entries a tarball may have, so a small gzip of empty files cannot fill the inodes.
 const MAX_ENTRIES: usize = 100_000;
 
+/// Derive the cache key and verify the download from the same pin. A complete
+/// cache hit needs neither the registry lookup nor the download.
 pub(super) fn store(
-    dir: &PackageDir,
+    cache: &Cache,
     package: &fetch::Package,
-    bytes: &[u8],
-) -> Result<(), fetch::Error> {
-    matches_integrity(bytes, &package.integrity)
+    download: impl FnOnce() -> Result<Vec<u8>, fetch::Error>,
+) -> Result<(PackageDir, fetch::FetchStatus), fetch::Error> {
+    let integrity = &package.integrity;
+    let dir = cache.package(integrity);
+    if dir.exists() {
+        return Ok((dir, fetch::FetchStatus::Cached));
+    }
+    let bytes = download()?;
+    matches_integrity(&bytes, integrity)
         .then_some(())
         .ok_or_else(|| download_error(package, RegistryError::Mismatch))?;
-    dir.store(|into| unpack(bytes, into, MAX_UNPACKED, MAX_ENTRIES))
-        .map_err(|error| unpack_error(package, dir.path(), &error))
+    dir.store(|into| unpack(&bytes, into, MAX_UNPACKED, MAX_ENTRIES))
+        .map_err(|error| unpack_error(package, dir.path(), &error))?;
+    Ok((dir, fetch::FetchStatus::Downloaded))
 }
 
 /// `package` did not unpack into `path` of the cache: the world said `kind`;
@@ -49,12 +58,12 @@ fn unpack_error(package: &fetch::Package, path: &Path, error: &io::Error) -> fet
 
 /// Whether `bytes` has the digest of `integrity`, hashed with its algorithm.
 fn matches_integrity(bytes: &[u8], integrity: &Integrity) -> bool {
-    let hashed = match integrity.algorithm() {
-        Algorithm::Sha256 => Sha256::digest(bytes).to_vec(),
-        Algorithm::Sha384 => Sha384::digest(bytes).to_vec(),
-        Algorithm::Sha512 => Sha512::digest(bytes).to_vec(),
-    };
-    integrity.digest() == hashed
+    let matches = |digest: &[u8]| digest == integrity.digest();
+    match integrity.algorithm() {
+        Algorithm::Sha256 => matches(&Sha256::digest(bytes)),
+        Algorithm::Sha384 => matches(&Sha384::digest(bytes)),
+        Algorithm::Sha512 => matches(&Sha512::digest(bytes)),
+    }
 }
 
 /// Writes the files of the `.tgz` `bytes` into `into`, without their leading
@@ -98,7 +107,6 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi::Cache;
     use sofi_core::exchange::{InCache, PackumentMap};
 
     use super::*;
@@ -108,26 +116,28 @@ mod tests {
     const TINY: &[u8] = include_bytes!("../../tests/fixtures/tiny-1.0.0.tgz");
 
     #[rstest]
-    #[case::its_own_digest(TINY, TINY_INTEGRITY.to_owned(), true)]
-    #[case::among_other_algorithms(TINY, format!("sha1-eA== {TINY_INTEGRITY}"), true)]
-    #[case::other_bytes(&b"tampered"[..], TINY_INTEGRITY.to_owned(), false)]
-    #[case::sha256(TINY, "sha256-BfbZfpKrqG/kKfU6oJJTtbOYP0vpd3bsWTUzFS+ZZMc=".to_owned(), true)]
-    #[case::sha384(TINY, "sha384-92TKRVyyrereR3vlo7F6rZ4iv9koNL1gcTLx4mGvICZKGDfJBPh5iG7WaVV1/dy2".to_owned(), true)]
-    #[case::sha384_of_other_bytes(&b"tampered"[..], "sha384-92TKRVyyrereR3vlo7F6rZ4iv9koNL1gcTLx4mGvICZKGDfJBPh5iG7WaVV1/dy2".to_owned(), false)]
-    fn a_tarball_matches_a_digest_of_its_algorithm(
-        #[case] bytes: &[u8],
-        #[case] integrity: String,
-        #[case] matches: bool,
-    ) {
-        assert_eq!(matches_integrity(bytes, &integrity.parse::<Integrity>().unwrap()), matches);
-    }
-
-    #[test]
-    fn a_tarball_unpacks_without_its_package_directory() {
+    #[case::sha256("sha256-BfbZfpKrqG/kKfU6oJJTtbOYP0vpd3bsWTUzFS+ZZMc=")]
+    #[case::sha384("sha384-92TKRVyyrereR3vlo7F6rZ4iv9koNL1gcTLx4mGvICZKGDfJBPh5iG7WaVV1/dy2")]
+    #[case::sha512(TINY_INTEGRITY)]
+    #[case::among_other_algorithms(&format!("sha1-eA== {TINY_INTEGRITY}"))]
+    fn only_a_matching_tarball_is_published_under_its_digest(#[case] sri: &str) {
         let tmp = tempfile::tempdir().unwrap();
-        let integrity = TINY_INTEGRITY.parse::<Integrity>().unwrap();
-        let tiny = Cache::new(tmp.path()).package(&integrity);
-        tiny.store(|into| unpack(TINY, into, MAX_UNPACKED, MAX_ENTRIES)).unwrap();
+        let cache = Cache::new(tmp.path());
+        let package = fetch::Package { integrity: sri.parse().unwrap(), ..tiny("") };
+        let expected = cache.package(&package.integrity);
+        // A different but still unpackable archive must never reach staging.
+        let mismatch = store(&cache, &package, || Ok([TINY, b"extra"].concat()));
+        assert!(matches!(
+            mismatch,
+            Err(fetch::Error::Download { source: RegistryError::Mismatch, .. })
+        ));
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+
+        let (tiny, status) = store(&cache, &package, || Ok(TINY.to_vec())).unwrap();
+        assert_eq!(status, fetch::FetchStatus::Downloaded);
+        assert_eq!(tiny.path(), expected.path());
+        let (_, hit) = store(&cache, &package, || panic!("cache hit downloaded again")).unwrap();
+        assert_eq!(hit, fetch::FetchStatus::Cached);
         let dir = tiny.path();
         assert_eq!(
             std::fs::read_to_string(dir.join("index.d.ts")).unwrap(),

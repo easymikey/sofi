@@ -70,8 +70,13 @@ impl<T> NonEmptyVec<T> {
     /// Appends `other` after `self`, preserving order.
     #[must_use]
     pub fn append(self, other: Self) -> Self {
-        let (head, tail) = *self.0;
-        Self(Box::new((head, tail.into_iter().chain(other).collect())))
+        self.append_items(other)
+    }
+
+    fn append_items(mut self, items: impl IntoIterator<Item = T>) -> Self {
+        let tail = core::mem::take(&mut self.0.1);
+        self.0.1 = tail.into_iter().chain(items).collect();
+        self
     }
 
     /// Transforms every element with `f`.
@@ -132,9 +137,13 @@ pub fn collect_validated<T, E>(
     results: impl IntoIterator<Item = Validated<T, E>>,
 ) -> Validated<Vec<T>, E> {
     let mut iter = results.into_iter();
-    iter.by_ref()
-        .collect::<Result<Vec<T>, NonEmptyVec<E>>>()
-        .map_err(|first| iter.filter_map(Result::err).fold(first, NonEmptyVec::append))
+    iter.by_ref().collect::<Result<Vec<T>, NonEmptyVec<E>>>().map_err(|first| {
+        let mut remaining = iter.filter_map(Result::err);
+        match remaining.next() {
+            None => first,
+            Some(second) => first.append_items(second.into_iter().chain(remaining.flatten())),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -152,5 +161,35 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.into_vec(), vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn collects_every_error_from_lazy_products_in_order() {
+        let products = (0..4096)
+            .map(|i| zip_validated::<(), (), _>(Err((i, 'a').into()), Err((i, 'b').into())));
+        let errors = collect_validated(products).unwrap_err();
+        assert!(errors.into_iter().eq((0..4096).flat_map(|i| [(i, 'a'), (i, 'b')])));
+    }
+
+    #[test]
+    fn a_single_failed_validation_keeps_its_whole_group() {
+        let errors = NonEmptyVec::from_iter_non_empty([1, 2, 3]).unwrap();
+        let result = collect_validated([Ok(()), Err(errors), Ok(())]);
+        assert_eq!(result.unwrap_err().into_vec(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn drops_successes_as_it_drains_mixed_results_after_failure() {
+        use alloc::rc::Rc;
+
+        let value = Rc::new(());
+        let results =
+            (0..6).inspect(|&i| assert!(i < 2 || Rc::strong_count(&value) == 1)).map(|i| match i {
+                0 | 2 | 4 => Ok(Rc::clone(&value)),
+                1 => Err(NonEmptyVec::from_iter_non_empty([1, 2]).unwrap()),
+                3 => Err(3.into()),
+                _ => Err(NonEmptyVec::from_iter_non_empty([4, 5]).unwrap()),
+            });
+        assert_eq!(collect_validated(results).unwrap_err().into_vec(), [1, 2, 3, 4, 5]);
     }
 }

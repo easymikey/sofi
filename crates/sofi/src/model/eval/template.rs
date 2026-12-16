@@ -76,9 +76,11 @@ fn step_tpl_patterns(
     } else {
         core::slice::from_ref(slot)
     };
-    if acc.len().saturating_mul(arms.len()) > MAX_UNION_VARIANTS {
-        return None;
-    }
+    // Mixed unions expand each boolean to two literals, not one hole.
+    arms.iter().try_fold(MAX_UNION_VARIANTS, |remaining, arm| {
+        let count = 1 + usize::from(matches!(arm, EvalType::Boolean));
+        remaining.checked_sub(acc.len().saturating_mul(count))
+    })?;
     Some(arms.iter().flat_map(|arm| append_slot_arm(&acc, arm, suffix)).collect())
 }
 

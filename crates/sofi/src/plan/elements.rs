@@ -256,7 +256,7 @@ impl<B: Backend + Default> Elements<B> {
     /// Returns any errors from reading or validating the manifest.
     #[cfg(feature = "tooling")]
     pub fn selected_module_specifiers(&self) -> Result<Vec<String>, Errors> {
-        let selected = self.select_for_loader()?;
+        let ValidatedSelection(selected) = self.select_for_loader()?;
         Ok(selected
             .elements
             .into_iter()
@@ -318,7 +318,7 @@ impl<B: Backend + Default> Elements<B> {
         self.render(validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?)
     }
 
-    fn select_for_loader(&self) -> Result<Selected, Errors> {
+    fn select_for_loader(&self) -> Result<ValidatedSelection, Errors> {
         let scripts = match self.loader {
             Loader::ImportMap => self.backend.scripts(),
             Loader::Bundle => Scripts::Omitted,
@@ -376,7 +376,10 @@ impl<B: Backend + Default> Elements<B> {
         })
     }
 
-    fn render(&self, selected: Selected) -> Result<GeneratedSource, Errors> {
+    fn render(
+        &self,
+        ValidatedSelection(selected): ValidatedSelection,
+    ) -> Result<GeneratedSource, Errors> {
         let Selected {
             elements,
             dependencies,
@@ -461,7 +464,7 @@ fn inputs<'a, B>(
     )
 }
 
-/// Validated, renamed elements with package specifiers, before Rust code generation.
+/// Renamed elements with package specifiers, before Rust code generation.
 struct Selected {
     elements: Vec<model::Element>,
     dependencies: Vec<model::Element>,
@@ -473,16 +476,19 @@ struct Selected {
     tracked: Vec<crate::Input>,
 }
 
+/// A selection accepted by the loader's empty-selection policy.
+struct ValidatedSelection(Selected);
+
 fn validate_selection(
     selected: Selected,
     manifest: &Path,
     allow_empty: bool,
-) -> Result<Selected, Errors> {
+) -> Result<ValidatedSelection, Errors> {
     if !allow_empty && selected.elements.is_empty() {
         let hint = selected.diagnostics.iter().find_map(closest_glob);
         return Err(Error::NothingSelected { manifest: manifest.to_path_buf(), hint }.into());
     }
-    Ok(selected)
+    Ok(ValidatedSelection(selected))
 }
 
 /// Generated AST and metadata ready to format as one file or split directly into modules.
@@ -770,11 +776,12 @@ pub(crate) fn invalid_tags<'a>(
     scripts: Scripts,
     rules: &Rules,
 ) -> Result<(), Errors> {
-    let invalid: BTreeMap<TagName, Error> = elements
-        .flat_map(|element| {
-            once(element.tag.clone()).chain(dependencies(element, scripts).iter().cloned())
+    let invalid: BTreeMap<&TagName, Error> = elements
+        .flat_map(|element| once(&element.tag).chain(dependencies(element, scripts)))
+        .filter_map(|tag| {
+            let (_, rule, renamed) = rules.first(tag.as_str())?;
+            rule.checked(tag, renamed).err().map(|error| (tag, error))
         })
-        .filter_map(|tag| rules.rename(&tag).err().map(|error| (tag, error)))
         .collect();
     check(invalid.into_values().collect())
 }
@@ -793,6 +800,9 @@ pub(crate) fn rename_all(
     elements: impl IntoIterator<Item = model::Element>,
     rules: &Rules,
 ) -> Result<Vec<model::Element>, Errors> {
+    if rules.0.is_empty() {
+        return Ok(elements.into_iter().collect());
+    }
     all(elements.into_iter().map(|element| rename_element(element, rules)))
 }
 
@@ -924,8 +934,10 @@ fn select_elements(
         Scripts::Omitted => (Vec::new(), Vec::new()),
     };
     let selected_and_dependencies = || kept.iter().chain(reached.iter().copied());
-    invalid_tags(selected_and_dependencies(), scripts, rules)?;
-    collisions(selected_and_dependencies(), rules)?;
+    if !rules.0.is_empty() {
+        invalid_tags(selected_and_dependencies(), scripts, rules)?;
+        collisions(selected_and_dependencies(), rules)?;
+    }
     let unused_renames =
         || rules.unused(selected_and_dependencies().map(|element| element.tag.as_str()));
     #[cfg(feature = "tooling")]
@@ -936,8 +948,8 @@ fn select_elements(
         .into_iter()
         .chain(unused_renames)
         .chain(unknown.into_iter().map(|(tag, dependency)| Diagnostic::UnknownDependency {
-            tag: rules.rename_or_keep(&tag),
-            dependency: rules.rename_or_keep(&dependency),
+            tag: rules.rename_or_keep(tag),
+            dependency: rules.rename_or_keep(dependency),
         }))
         .collect();
     let reached: BTreeSet<String> = reached.iter().map(|element| element.tag.to_string()).collect();
@@ -1031,7 +1043,72 @@ fn first_by_tag<T>(items: Vec<T>, tag: impl Fn(&T) -> &TagName) -> Vec<T> {
 }
 
 /// An element tag and a dependency of it that the manifest lacks.
-type MissingElementDependency = (TagName, TagName);
+type MissingElementDependency<'a> = (&'a TagName, &'a TagName);
+
+/// Within a breadth-first layer the last parent wins. The roots are in
+/// manifest order; later parents are visited in dependency tag order.
+type Layer<'a> = BTreeMap<&'a TagName, &'a TagName>;
+
+fn schedule<'a>(layer: &mut Layer<'a>, parent: &'a model::Element) {
+    for dependency in &parent.dependency_tags {
+        layer.entry(dependency).and_modify(|tag| *tag = &parent.tag).or_insert(&parent.tag);
+    }
+}
+
+struct Traversal<'a> {
+    all: &'a [model::Element],
+    index: Option<BTreeMap<&'a TagName, &'a model::Element>>,
+    seen: crate::Seen<&'a TagName>,
+    reached: BTreeMap<&'a TagName, &'a model::Element>,
+    pending: Layer<'a>,
+}
+
+/// Avoid building an index for tiny manifests and for a lone initial lookup.
+fn first_definition<'a>(
+    traversal: &mut Traversal<'a>,
+    dependency: &TagName,
+    single: bool,
+) -> Option<&'a model::Element> {
+    let all = traversal.all;
+    if single || all.len() <= 8 {
+        return all.iter().find(|element| &element.tag == dependency);
+    }
+    let by_tag = traversal.index.get_or_insert_with(|| {
+        // Last insert wins, so traverse the manifest backwards.
+        all.iter().rev().map(|element| (&element.tag, element)).collect()
+    });
+    by_tag.get(dependency).copied()
+}
+
+fn visit<'a>(
+    traversal: &mut Traversal<'a>,
+    dependency: &'a TagName,
+    parent: &'a TagName,
+    single: bool,
+) -> Option<MissingElementDependency<'a>> {
+    if !traversal.seen.record(dependency) {
+        return None;
+    }
+    let Some(element) = first_definition(traversal, dependency, single) else {
+        return Some((parent, dependency));
+    };
+    traversal.reached.entry(dependency).or_insert(element);
+    schedule(&mut traversal.pending, element);
+    None
+}
+
+fn next_layer<'a>(traversal: &mut Traversal<'a>) -> Option<Vec<MissingElementDependency<'a>>> {
+    if traversal.pending.is_empty() {
+        return None;
+    }
+    let current = std::mem::take(&mut traversal.pending);
+    let single = traversal.reached.is_empty() && current.len() == 1;
+    let missing = current
+        .into_iter()
+        .filter_map(|(dependency, parent)| visit(traversal, dependency, parent, single))
+        .collect();
+    Some(missing)
+}
 
 /// The elements of `all` that `kept` elements render, directly or through
 /// each other, and are not kept themselves, by tag, and the
@@ -1039,54 +1116,23 @@ type MissingElementDependency = (TagName, TagName);
 fn dependency_elements<'a>(
     kept: impl Iterator<Item = &'a model::Element> + Clone,
     all: &'a [model::Element],
-) -> (Vec<&'a model::Element>, Vec<MissingElementDependency>) {
-    let seen = kept.clone().map(|element| element.tag.clone()).collect();
-    let (dependencies, unknown) = reachable(dependency_parents(kept), seen, all);
-    let dependencies_by_tag: BTreeMap<&str, &model::Element> =
-        dependencies.into_iter().map(|element| (element.tag.as_str(), element)).collect();
-    (dependencies_by_tag.into_values().collect(), unknown)
-}
-
-/// Each dependency tag mapped to the tag of an element that renders it.
-fn dependency_parents<'a>(
-    elements: impl Iterator<Item = &'a model::Element>,
-) -> BTreeMap<TagName, TagName> {
-    elements
-        .flat_map(|element| {
-            element
-                .dependency_tags
-                .iter()
-                .map(|dependency| (dependency.clone(), element.tag.clone()))
-        })
-        .collect()
-}
-
-/// The elements of `all` reached from `pending` past the `seen` tags, and the
-/// dependencies `all` lacks.
-fn reachable(
-    pending: BTreeMap<TagName, TagName>,
-    seen: BTreeSet<TagName>,
-    all: &[model::Element],
-) -> (Vec<&model::Element>, Vec<MissingElementDependency>) {
-    let fresh: Vec<(TagName, TagName)> =
-        pending.into_iter().filter(|(dependency, _)| !seen.contains(dependency)).collect();
-    if fresh.is_empty() {
+) -> (Vec<&'a model::Element>, Vec<MissingElementDependency<'a>>) {
+    let mut pending = Layer::default();
+    for element in kept.clone() {
+        schedule(&mut pending, element);
+    }
+    if pending.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let seen =
-        seen.into_iter().chain(fresh.iter().map(|(dependency, _)| dependency.clone())).collect();
-    let (found, unknown): (Vec<_>, Vec<_>) = fresh
-        .into_iter()
-        .map(|(dependency, tag)| {
-            all.iter().find(|element| element.tag == dependency).ok_or((tag, dependency))
-        })
-        .partition(Result::is_ok);
-    let found: Vec<&model::Element> = found.into_iter().filter_map(Result::ok).collect();
-    let (more, more_unknown) = reachable(dependency_parents(found.iter().copied()), seen, all);
-    (
-        found.into_iter().chain(more).collect(),
-        unknown.into_iter().filter_map(Result::err).chain(more_unknown).collect(),
-    )
+    let mut traversal = Traversal {
+        all,
+        index: None,
+        seen: kept.map(|element| &element.tag).collect(),
+        reached: BTreeMap::new(),
+        pending,
+    };
+    let unknown = std::iter::from_fn(|| next_layer(&mut traversal)).flatten().collect();
+    (traversal.reached.into_values().collect(), unknown)
 }
 
 #[cfg(test)]
@@ -1096,8 +1142,86 @@ mod tests {
     use super::{Rename, Rules, SelectionGlobs, first_by_tag};
     use crate::{Diagnostic, RenameRule, TagGlob, TagName};
 
+    fn element(tag: &str, dependencies: &[&str]) -> crate::model::Element {
+        use crate::model::{Element, Module, ModuleSpecifier, Style};
+
+        let tag: TagName = tag.parse().unwrap();
+        Element {
+            tag: tag.clone(),
+            manifest_tag: tag,
+            summary: None,
+            description: None,
+            deprecated: None,
+            methods: Vec::new(),
+            attributes: Vec::new(),
+            properties: Vec::new(),
+            reflected_properties: Vec::new(),
+            events: Vec::new(),
+            slots: Vec::new(),
+            style: Style::default(),
+            module: Module::Specifier(ModuleSpecifier::new("pkg", "el.js")),
+            dependency_tags: dependencies.iter().map(|name| name.parse().unwrap()).collect(),
+        }
+    }
+
+    #[rstest]
+    #[case::small(0)]
+    #[case::larger_manifest(32)]
+    fn dependencies_keep_first_definition_and_last_parent_at_shallowest_depth(
+        #[case] extra: usize,
+    ) {
+        let kept = [element("x-z", &["x-c", "x-y"]), element("x-r", &["x-y", "x-b", "x-b"])];
+        let others = [
+            element("x-c", &["x-m", "x-r", "x-y"]),
+            element("x-b", &["x-m", "x-a", "x-d"]),
+            element("x-b", &["x-wrong"]),
+            element("x-a", &["x-b", "x-m", "x-e"]),
+        ]
+        .into_iter()
+        .chain((0..extra).map(|i| element(&format!("x-{i}"), &[])))
+        .collect::<Vec<_>>();
+        let (found, missing) = super::dependency_elements(kept.iter(), &others);
+        assert_eq!(found.iter().map(|e| e.tag.as_str()).collect::<Vec<_>>(), ["x-a", "x-b", "x-c"]);
+        assert_eq!(
+            missing.iter().map(|(p, d)| (p.as_str(), d.as_str())).collect::<Vec<_>>(),
+            [("x-r", "x-y"), ("x-b", "x-d"), ("x-c", "x-m"), ("x-a", "x-e")]
+        );
+    }
+
+    #[test]
+    fn long_dependency_chain_closes_back_to_root() {
+        let root = element("x-0", &["x-1"]);
+        let others: Vec<_> = (1..=8192)
+            .zip((2..=8192).chain([0]))
+            .map(|(i, next)| element(&format!("x-{i}"), &[&format!("x-{next}")]))
+            .collect();
+        let (found, missing) = super::dependency_elements(std::iter::once(&root), &others);
+        assert_eq!(found.len(), others.len());
+        assert_eq!(missing, []);
+    }
+
     fn globs<const N: usize>(texts: [&str; N]) -> [TagGlob; N] {
         texts.map(|text| text.parse().unwrap())
+    }
+
+    #[test]
+    fn missing_dependency_uses_renamed_parent_and_child() {
+        let plan = crate::html::Elements::from_manifest_json(
+            r#"{"modules":[{"path":"x.js","declarations":[
+            {"name":"Root","customElement":true,"tagName":"x-root","dependencies":["x-child"]},
+            {"name":"Child","customElement":true,"tagName":"x-child","dependencies":["x-missing"]}
+        ]}]}"#,
+        )
+        .only(globs(["x-root"]))
+        .rename(["x-*=app-*".parse().unwrap()]);
+        let selected = plan.generate().unwrap();
+        assert_eq!(
+            selected.diagnostics,
+            [Diagnostic::UnknownDependency {
+                tag: "app-child".parse().unwrap(),
+                dependency: "app-missing".parse().unwrap(),
+            }]
+        );
     }
 
     #[test]

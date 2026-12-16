@@ -138,7 +138,7 @@ pub(crate) fn analyze_arms_in_arena<'a>(
         let non_nullish: Vec<_> = arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
         format_union_arms(&non_nullish, eval_scope)
     };
-    let alias_hint = single_named_ref_hint(eval_scope, arms);
+    let alias_hint = || single_named_ref_hint(eval_scope, arms);
     to_type_analysis(combined, fallback, alias_hint, &mut state)
 }
 
@@ -232,7 +232,7 @@ fn run_eval_single<'ar, 'a>(
     let (ctx, env, mut state) = make_root_eval(arena, source, scope);
     let eval_scope = EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
     let value = eval_ts_type(eval_scope, ty, &mut state);
-    let alias_hint = single_nested_ref_hint(eval_scope, ty);
+    let alias_hint = || single_nested_ref_hint(eval_scope, ty);
     to_type_analysis(value, || format_fallback(ty, eval_scope), alias_hint, &mut state)
 }
 
@@ -257,6 +257,71 @@ const fn span_pair(span: Span) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use crate::model::{ValueKind, typescript::parse_type};
+
+    #[test]
+    fn cutoff_in_deep_default_does_not_poison_shallow_alias() {
+        use crate::manifest::declarations::{self, Declarations};
+        use crate::model::typescript::{TypeLookup, parse_in};
+        use core::fmt::Write as _;
+        use std::path::Path;
+
+        let mut links = String::new();
+        (1..super::MAX_EVAL_DEPTH)
+            .try_for_each(|i| write!(links, "type Link{i} = Link{};", i + 1))
+            .unwrap();
+        let source = format!(
+            "{links} type Link{}<T = Leaf> = T; type Leaf = string;",
+            super::MAX_EVAL_DEPTH
+        );
+        let defs = declarations::parse(&source, |_| declarations::Resolution::Nowhere(None));
+        let package =
+            Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
+        let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
+        let expr = format!("[Link1, Link{}][1]", super::MAX_EVAL_DEPTH);
+        assert_eq!(parse_in(&expr, Some(&scope)).kind, ValueKind::String);
+    }
+
+    #[rstest::rstest]
+    #[case::at_limit(10, "boolean | number | string", 4096)]
+    #[case::over_limit(11, "boolean | number", 1)]
+    fn mixed_boolean_arm_obeys_template_expansion_limit(
+        #[case] slots: usize,
+        #[case] tail: &str,
+        #[case] expected: usize,
+    ) {
+        let allocator = super::Allocator::default();
+        let expr = format!("`{}${{{tail}}}`", "${boolean}".repeat(slots));
+        let (ast, source) = super::parse_type_in_arena(&allocator, &expr).unwrap();
+        let (ctx, env, mut state) = super::make_root_eval(None, source, None);
+        let scope = super::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
+        let result = super::eval_ts_type(scope, ast, &mut state);
+        if expected == 1 {
+            assert!(matches!(result, super::EvalType::TemplatePattern(_)));
+        } else {
+            assert!(
+                matches!(result, super::EvalType::Union(union) if union.items.len() == expected)
+            );
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::single("ReferrerPolicy", Some("ReferrerPolicy"))]
+    #[case::early_exit("string", None)]
+    fn deep_union_hint(#[case] text: &str, #[case] expected: Option<&str>) {
+        use oxc_allocator::CloneIn;
+        let allocator = super::Allocator::default();
+        let (leaf, source) = super::parse_type_in_arena(&allocator, text).unwrap();
+        let (pair, _) = super::parse_type_in_arena(&allocator, "never | null").unwrap();
+        // Construct the tree iteratively to exercise the hint walk independently of parser limits.
+        let tree = (0..16_384).fold(leaf.clone_in(&allocator), |inner, _| {
+            let super::TSType::TSUnionType(mut union) = pair.clone_in(&allocator) else { panic!() };
+            union.types[0] = inner;
+            super::TSType::TSUnionType(union)
+        });
+        let (ctx, env, _) = super::make_root_eval(None, source, None);
+        let scope = super::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
+        assert_eq!(super::single_nested_ref_hint(scope, &tree).as_deref(), expected);
+    }
 
     #[test]
     fn template_backtracking_stops_at_the_evaluation_budget() {

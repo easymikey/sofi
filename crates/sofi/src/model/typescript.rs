@@ -1,9 +1,6 @@
 //! Parses CEM `type.text` into an Oxc arena and provides lexical lookup scopes.
 
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Statement, TSType, TSTypeOperatorOperator};
@@ -40,11 +37,11 @@ pub(super) struct TypedAnalysis<'a> {
 #[derive(Debug)]
 pub(crate) struct TypeLookup<'p> {
     declarations: &'p declarations::Declarations,
-    file: Cow<'p, Path>,
+    file: PathBuf,
     declaration_file: Option<PathBuf>,
     references: &'p [cem::Reference],
     range: LookupRange,
-    class_name: Option<String>,
+    class_name: Option<&'p str>,
 }
 
 /// How far a name the file does not import is looked up.
@@ -59,12 +56,12 @@ enum LookupRange {
 impl<'p> TypeLookup<'p> {
     pub(crate) fn new(
         declarations: &'p declarations::Declarations,
-        file: &Path,
+        file: impl Into<PathBuf>,
         references: &'p [cem::Reference],
     ) -> Self {
         Self {
             declarations,
-            file: Cow::Owned(file.to_path_buf()),
+            file: file.into(),
             declaration_file: None,
             references,
             range: LookupRange::File,
@@ -74,15 +71,10 @@ impl<'p> TypeLookup<'p> {
 
     /// Also resolves type names in the declaration file defining `name`, when
     /// `self.file` re-exports `name` from a chunk that keeps field types private.
-    pub(super) fn for_declaration(self, name: &str) -> Self {
+    /// Bind generic defaults from the same class used to find the declaration.
+    pub(super) fn for_declaration(self, name: &'p str) -> Self {
         let declaration_file = self.declarations.declaration_file(&self.file, name);
-        Self { declaration_file, ..self }
-    }
-
-    /// Records the enclosing class name so class generic parameter defaults
-    /// (`<Value = unknown>`) are bound during arena evaluation.
-    pub(super) fn with_class_params(self, class: &str) -> Self {
-        Self { class_name: Some(class.to_owned()), ..self }
+        Self { declaration_file, class_name: Some(name), ..self }
     }
 
     /// This scope, also finding names declared anywhere in the package.
@@ -107,16 +99,12 @@ impl<'p> TypeLookup<'p> {
     }
 
     pub(super) fn class_name(&self) -> Option<&str> {
-        self.class_name.as_deref()
+        self.class_name
     }
 
     /// The file whose public exports a local manifest reference names.
     pub(super) fn referenced_file(&self, name: &str) -> Option<PathBuf> {
-        self.references
-            .iter()
-            .find(|reference| reference.name == name && reference.package.is_none())
-            .and_then(|reference| reference.module.as_deref())
-            .map(|module| self.declarations.entry(module))
+        local_reference_module(self.references, name).map(|module| self.declarations.entry(module))
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
@@ -136,9 +124,17 @@ impl<'p> TypeLookup<'p> {
                 .is_package_own(&self.file)
                 .then(|| self.declarations.package_entry())
                 .flatten()
-                .filter(|entry| *entry != &*self.file)
+                .filter(|entry| *entry != self.file)
                 .is_some_and(|entry| self.declarations.declares_exported(entry, name, None))
     }
+}
+
+// A local reference without a module shadows later entries of the same name.
+pub(super) fn local_reference_module<'a>(
+    refs: &'a [cem::Reference],
+    name: &str,
+) -> Option<&'a str> {
+    refs.iter().find(|r| r.name == name && r.package.is_none())?.module.as_deref()
 }
 
 /// Unwraps parentheses and `readonly` type operators.
@@ -287,10 +283,36 @@ mod tests {
             cem,
             declarations::{self, DeclarationSource, Declarations},
         },
-        model::{Nullish, TypeLookup},
+        model::{Nullish, TypeLookup, ValueKind},
     };
 
     use super::parse_typed_analysis_in;
+
+    #[rstest::rstest]
+    #[case::first_local_wins(Some("first.js"), ValueKind::Number)]
+    #[case::moduleless_local_blocks_later_reference(None, ValueKind::String)]
+    fn manifest_reference_order(#[case] module: Option<&str>, #[case] expected: ValueKind) {
+        let files = [
+            ("root.d.ts", "type Choice = string;"),
+            ("first.d.ts", "export type Choice = number;"),
+            ("other.d.ts", "export type Choice = boolean;"),
+        ];
+        let modules = files
+            .into_iter()
+            .map(|(path, src)| {
+                (path.into(), declarations::parse(src, |_| declarations::Resolution::Nowhere(None)))
+            })
+            .collect();
+        let package = Declarations::new(Path::new("").into(), modules, None, None);
+        let refs = [(Some("external"), Some("other.js")), (None, module), (None, Some("other.js"))]
+            .map(|(external, module)| cem::Reference {
+                name: "Choice".to_owned(),
+                module: module.map(str::to_owned),
+                package: external.map(str::to_owned),
+            });
+        let scope = TypeLookup::new(&package, Path::new("root.d.ts"), &refs);
+        assert_eq!(super::parse_in("Choice", Some(&scope)).kind, expected);
+    }
 
     #[rstest::rstest]
     #[case::string_union_with_missing_blocks_null_fallback(

@@ -36,11 +36,11 @@ impl LibraryImportMap<'_> {
     /// Resolves `specifier` using import map rules (exact match first,
     /// then longest trailing-`/` prefix match).
     pub(crate) fn resolve_url(&self, specifier: &str) -> Option<String> {
-        self.library
-            .get(specifier)
-            .or_else(|| self.dependencies?.0.get(specifier))
-            .cloned()
-            .or_else(|| self.resolve_prefix(specifier))
+        self.lookup(specifier).cloned().or_else(|| resolve_prefix(self, specifier))
+    }
+
+    fn lookup(&self, key: &str) -> Option<&String> {
+        self.library.get(key).or_else(|| self.dependencies?.0.get(key))
     }
 
     /// Maps only `module_specifiers` to `bundle_url`: the bundle already
@@ -69,13 +69,33 @@ impl LibraryImportMap<'_> {
         self.mappings().collect()
     }
 
-    fn resolve_prefix(&self, specifier: &str) -> Option<String> {
+    fn scan_prefix(&self, specifier: &str) -> Option<String> {
         self.mappings()
             .filter(|(key, _)| key.ends_with('/'))
             .filter_map(|(key, base)| Some((key.len(), base, specifier.strip_prefix(key)?)))
             .max_by_key(|(len, ..)| *len)
             .map(|(_, base, rest)| format!("{base}{rest}"))
     }
+}
+
+fn resolve_prefix(map: &LibraryImportMap<'_>, specifier: &str) -> Option<String> {
+    // A single scan is cheap for tiny maps. Otherwise try the longest
+    // candidates first, excluding the exact key already checked. Cap the
+    // probes so slash-heavy paths cannot trigger quadratic comparisons.
+    const MAX_PROBES: usize = 8;
+    if map.library.len() <= 4 && map.dependencies.is_none_or(|deps| deps.0.len() <= 4) {
+        return map.scan_prefix(specifier);
+    }
+    let shorter = specifier.strip_suffix('/').unwrap_or(specifier);
+    let mut slashes = shorter.rmatch_indices('/');
+    slashes
+        .by_ref()
+        .take(MAX_PROBES)
+        .find_map(|(slash, _)| {
+            let (key, rest) = specifier.split_at_checked(slash.checked_add(1)?)?;
+            map.lookup(key).map(|base| format!("{base}{rest}"))
+        })
+        .or_else(|| slashes.next().and_then(|_| map.scan_prefix(specifier)))
 }
 
 /// The import map of a library's non-dev dependencies, and the base the map
@@ -101,9 +121,7 @@ impl Imports {
         let (read_files, entries): (Vec<_>, Vec<_>) = pins
             .iter()
             .map(|(name, pin)| Ok(package_entries(&base, read(name, pin)?, name, &pin.version)))
-            .collect::<Result<Vec<_>, Error>>()?
-            .into_iter()
-            .unzip();
+            .collect::<Result<_, Error>>()?;
         Ok(Self {
             base,
             dependencies: ImportMap(entries.into_iter().flatten().collect()),
@@ -177,11 +195,15 @@ fn package_entries(
     (Some(package.package_json), entries)
 }
 
+fn into_string(value: Value) -> Option<String> {
+    if let Value::String(text) = value { Some(text) } else { None }
+}
+
 fn browser_package_json(value: Value) -> PackageJson {
     match value {
         Value::Object(mut obj) => {
-            let module = obj.get("module").and_then(Value::as_str).map(str::to_owned);
-            let main = obj.get("main").and_then(Value::as_str).map(str::to_owned);
+            let module = obj.remove("module").and_then(into_string);
+            let main = obj.remove("main").and_then(into_string);
             let exports = obj.remove("exports");
             PackageJson { exports, module, main, ..PackageJson::default() }
         }
@@ -211,7 +233,7 @@ fn library_entries<'a>(
     specifiers
         .filter_map(|s| {
             let subpath = s.strip_prefix(name).filter(|rest| rest.starts_with('/'))?;
-            Some((s.to_owned(), export(subpath)?))
+            export(subpath).map(|target| (s.to_owned(), target))
         })
         .chain(entry)
         .collect()
@@ -303,6 +325,54 @@ mod tests {
             ]),
         };
         assert_eq!(map.resolve_url(specifier).as_deref(), expected);
+    }
+
+    #[rstest]
+    #[case::tiny(0)]
+    #[case::many_exports(1024)]
+    fn resolution_matches_a_full_scan(#[case] extra: usize) {
+        let dependencies = ImportMap(
+            (0..extra)
+                .map(|n| (format!("kit/export{n}"), format!("/export{n}")))
+                .chain([
+                    ("kit/".into(), "/dep/".into()),
+                    ("kit//雪/".into(), "/snow/".into()),
+                    ("kit//雪/main".into(), "/main".into()),
+                ])
+                .collect(),
+        );
+        let map = LibraryImportMap {
+            dependencies: Some(&dependencies),
+            library: BTreeMap::from([
+                ("kit/".into(), "/lib/".into()),
+                ("kit///".into(), "/three/".into()),
+                ("/".into(), "/root/".into()),
+            ]),
+        };
+        let deep = "/".repeat(16_384);
+        for specifier in [
+            "",
+            "kit",
+            "kit/",
+            "kit//",
+            "kit////",
+            "kit//雪/",
+            "kit//雪/main",
+            "kit//雪/🌨?path=a/b#雪",
+            "/x",
+            "missing/path",
+            &format!("kit{deep}end"),
+            &format!("kit/sub{deep}"),
+            &format!("missing{deep}"),
+        ] {
+            let expected = map
+                .mappings()
+                .filter(|(key, _)| *key == specifier || key.ends_with('/'))
+                .filter_map(|(key, base)| Some((key.len(), base, specifier.strip_prefix(key)?)))
+                .max_by_key(|(len, ..)| *len)
+                .map(|(_, base, rest)| format!("{base}{rest}"));
+            assert_eq!(map.resolve_url(specifier), expected, "{specifier}");
+        }
     }
 
     /// The pins of the packages at the `versions` given as `name@version`.

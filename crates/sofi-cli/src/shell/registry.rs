@@ -1,6 +1,6 @@
 //! Resolve pinned releases and reuse cached packages and packuments before downloading.
 
-use sofi::{Cache, PackageDir};
+use sofi::Cache;
 use sofi_core::{
     exchange::{InCache, PackumentMap, PackumentResponse},
     fetch::{self, RegistryError},
@@ -30,8 +30,10 @@ pub(crate) fn fetch(
     package: &fetch::Package,
     packuments: &PackumentMap,
 ) -> Result<fetch::FetchOutcome, fetch::Error> {
-    let (dir, status) =
-        cache_package(http, cache.ok_or(fetch::Error::NoCache)?, package, packuments)?;
+    let (dir, status) = archive::store(cache.ok_or(fetch::Error::NoCache)?, package, || {
+        let tarball = resolve_tarball_url(http, package, packuments)?;
+        download_tarball(http, package, &tarball).map_err(|e| download_error(package, e))
+    })?;
     let manifest_path = read_text(dir.path().join("package.json"))
         .ok()
         .and_then(|json| serde_json::from_str::<PackageJson>(&json).ok())
@@ -81,27 +83,6 @@ fn resolve_tarball_url(
         RegistryError::NoVersion { id: package.id.clone(), registry: registry.clone() }
     };
     Err(download_error(package, cause))
-}
-
-/// `package` in `cache` and its directory: left alone when it is there under
-/// its digest, else downloaded, which only a tarball with that digest is.
-fn cache_package(
-    http: &HttpPool,
-    cache: &Cache,
-    package: &fetch::Package,
-    packuments: &PackumentMap,
-) -> Result<(PackageDir, fetch::FetchStatus), fetch::Error> {
-    let integrity = &package.integrity;
-    // The digest is known, so a cached package needs no registry.
-    let dir = cache.package(integrity);
-    if dir.exists() {
-        return Ok((dir, fetch::FetchStatus::Cached));
-    }
-    let tarball = resolve_tarball_url(http, package, packuments)?;
-    let bytes =
-        download_tarball(http, package, &tarball).map_err(|e| download_error(package, e))?;
-    archive::store(&dir, package, &bytes)?;
-    Ok((dir, fetch::FetchStatus::Downloaded))
 }
 
 #[cfg(test)]

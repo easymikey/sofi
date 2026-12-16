@@ -317,6 +317,29 @@ impl<'de> serde::Deserialize<'de> for DependencyEntry {
     }
 }
 
+// A registry or vendor table permits an implicit empty dependency map, even
+// when the table's contents will fail validation.
+struct ConfiguredFile {
+    registry: Option<String>,
+    registries: BTreeMap<String, RawRegistry>,
+    vendor: Option<RawVendor>,
+    build: BuildConfig,
+    dependencies: BTreeMap<String, DependencyEntry>,
+    pins: Pins,
+}
+
+fn require_config(path: &Path, raw: RawConfig) -> Validated<ConfiguredFile, Problem> {
+    let RawConfig { registry, registries, vendor, build, dependencies, pins } = raw;
+    let dependencies = dependencies
+        .or_else(|| {
+            (registry.is_some() || !registries.is_empty() || vendor.is_some()).then(BTreeMap::new)
+        })
+        .ok_or_else(|| {
+            NonEmptyVec::from(Problem::File(Error::NoDependencies { path: path.to_path_buf() }))
+        })?;
+    Ok(ConfiguredFile { registry, registries, vendor, build, dependencies, pins })
+}
+
 fn validate_file(
     path: &Path,
     parsed: Result<Option<RawConfig>, toml_edit::de::Error>,
@@ -327,19 +350,9 @@ fn validate_file(
             source: Box::new(source),
         }))
     })?;
-    let RawConfig { registry, registries, vendor, build, dependencies: raw_deps, pins } =
-        raw_config.unwrap_or_default();
+    let ConfiguredFile { registry, registries, vendor, build, dependencies: raw_deps, pins } =
+        require_config(path, raw_config.unwrap_or_default())?;
     let vendor = parse_vendor(vendor);
-    let raw_deps = raw_deps
-        .or_else(|| {
-            (registry.is_some()
-                || !registries.is_empty()
-                || vendor.as_ref().is_ok_and(Option::is_some))
-            .then(BTreeMap::new)
-        })
-        .ok_or_else(|| {
-            NonEmptyVec::from(Problem::File(Error::NoDependencies { path: path.to_path_buf() }))
-        })?;
     let parsed_entries = collect_validated(
         raw_deps.into_iter().map(|(name, DependencyEntry(raw))| parse_dependency(path, &name, raw)),
     );

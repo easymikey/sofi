@@ -483,13 +483,12 @@ fn members<'m>(
 /// The scope that resolves names in `ty`, declared on `class` in manifest module `path`.
 fn type_scope<'p>(
     declarations: Option<&'p declarations::Declarations>,
-    (path, class): (&str, &str),
+    (path, class): (&str, &'p str),
     ty: &'p cem::TypeText,
 ) -> Option<TypeLookup<'p>> {
     declarations.map(|declarations| {
-        TypeLookup::new(declarations, &declarations.entry(path), &ty.references)
+        TypeLookup::new(declarations, declarations.entry(path), &ty.references)
             .for_declaration(class)
-            .with_class_params(class)
     })
 }
 

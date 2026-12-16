@@ -25,11 +25,10 @@ use crate::manifest::declarations::{Chain, LookupOutcome, ResolvedType};
 use crate::model::HostValue;
 #[cfg(test)]
 use crate::model::typescript::TypeLookup;
-use crate::model::typescript::{type_arguments, unparen};
+use crate::model::typescript::{local_reference_module, type_arguments, unparen};
 use crate::model::value_type::host_name_kind;
 #[cfg(test)]
 use crate::model::{Nullish, TypeAnalysis, TypeCertainty, ValueKind, ValueType};
-use core::ops::ControlFlow;
 #[cfg(test)]
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -70,28 +69,47 @@ pub(super) fn single_nested_ref_hint<'a>(
     scope: EvalScope<'_, '_, 'a>,
     ty: &'a TSType<'a>,
 ) -> Option<String> {
-    let single = unique_reference(None, ty).continue_value()??;
-    named_ref_hint(scope, single)
+    named_ref_hint(scope, unique_reference(ty)?)
 }
 
-// Only the unsplit AST path flattens nested unions. A non-reference or a second
-// present arm rules out a hint without visiting the remaining subtrees.
-fn unique_reference<'a>(
-    found: Option<&'a TSTypeReference<'a>>,
-    ty: &'a TSType<'a>,
-) -> ControlFlow<(), Option<&'a TSTypeReference<'a>>> {
-    let arm = unparen(ty);
+// Suspend only nonempty sibling slices. Flat unions and tail descents need no heap.
+struct Pending<'a>(&'a [TSType<'a>], Option<Box<Self>>);
+
+fn next_union_node<'a>(cursor: &mut Pending<'a>) -> Option<&'a TSType<'a>> {
+    let (head, rest) = cursor.0.split_first()?;
+    let arm = unparen(head);
+    cursor.0 = rest;
     if let TSType::TSUnionType(union) = arm {
-        return union.types.iter().try_fold(found, unique_reference);
+        suspend_siblings(cursor);
+        cursor.0 = &union.types;
     }
-    if is_ast_nullish_or_never(arm) {
-        return ControlFlow::Continue(found);
+    if cursor.0.is_empty()
+        && let Some(parent) = cursor.1.take()
+    {
+        *cursor = *parent;
     }
-    if let (None, TSType::TSTypeReference(reference)) = (found, arm) {
-        ControlFlow::Continue(Some(reference))
-    } else {
-        ControlFlow::Break(())
+    Some(arm)
+}
+
+fn suspend_siblings(cursor: &mut Pending<'_>) {
+    if !cursor.0.is_empty() {
+        cursor.1 = Some(Box::new(Pending(cursor.0, cursor.1.take())));
     }
+}
+
+fn unique_reference<'a>(ty: &'a TSType<'a>) -> Option<&'a TSTypeReference<'a>> {
+    let mut cursor = Pending(core::slice::from_ref(ty), None);
+    let mut present = core::iter::from_fn(|| next_union_node(&mut cursor))
+        .filter(|arm| !matches!(arm, TSType::TSUnionType(_)) && !is_ast_nullish_or_never(arm));
+    let result = match present.next() {
+        Some(TSType::TSTypeReference(reference)) if present.next().is_none() => Some(&**reference),
+        _ => None,
+    };
+    // Early exits must also discard suspended frames iteratively.
+    while let Some(parent) = cursor.1 {
+        cursor = *parent;
+    }
+    result
 }
 
 fn named_ref_hint<'a>(
@@ -260,17 +278,21 @@ pub(super) fn eval_type_ref<'ar, 'a>(
     {
         return bound.val.clone();
     }
-    let declared = is_declared_in_ctx(scope.ctx, name);
     match (name, args) {
         ("String", []) => return EvalType::String,
         ("Number", []) => return EvalType::Number,
         ("Boolean", []) => return EvalType::Boolean,
-        ("Array" | "ReadonlyArray", [elem]) if !declared => {
+        ("Array" | "ReadonlyArray", [elem]) if !is_declared_in_ctx(scope.ctx, name) => {
             return eval_array(scope, elem, full_ty, state);
+        }
+        ("Array" | "ReadonlyArray", [_]) => {
+            return eval_declared_or_builtin(scope, name, args, state);
         }
         _ => {}
     }
-    if !declared && let Some(kind) = host_name_kind(name, args, None) {
+    if let Some(kind) = host_name_kind(name, args, None)
+        && !is_declared_in_ctx(scope.ctx, name)
+    {
         return EvalType::from(HostValue { kind, text: format_ts_type(full_ty, scope) });
     }
     eval_declared_or_builtin(scope, name, args, state)
@@ -317,7 +339,8 @@ fn resolve_target_in_ctx<'ar, 'a>(
         (Namespace::Lexical, Namespace::Exported)
     };
     if let Some(ref_file) = referenced_file(ctx, name) {
-        return resolve_in_file(arena, ref_file, (name, exp), &ctx.packages);
+        let query = TargetQuery { file: ref_file, name, namespace: exp };
+        return arena.resolve_target(query, &ctx.packages);
     }
     let local = ctx
         .file
@@ -338,11 +361,7 @@ fn resolve_target_in_ctx<'ar, 'a>(
 fn referenced_file<'a>(ctx: &EvalCtx<'_, 'a>, name: &str) -> Option<&'a Path> {
     let arena = ctx.arena?;
     let decls = ctx.declarations?;
-    let module = ctx
-        .references
-        .iter()
-        .find(|r| r.name == name && r.package.is_none())
-        .and_then(|r| r.module.as_deref())?;
+    let module = local_reference_module(ctx.references, name)?;
     let entry = decls.entry(module);
     arena.path_key(&entry)
 }
@@ -436,11 +455,10 @@ fn eval_resolved_target<'ar, 'a>(
     };
     let chain = Rc::new(EvalChain { file, binding, arg_keys, parent: scope.chain.cloned() });
     let base_scope = EvalScope { ctx: &ctx, env: None, chain: Some(&chain) };
-    let BoundEnv::Ok(bound_env) = bind_alias_params(base_scope, params, args, state) else {
+    let Some(bound) = bind_alias_params(base_scope, params, args, state) else {
         return record_cutoff(state);
     };
-    let before_cutoffs = state.cutoff_hits;
-    let body_scope = EvalScope { env: bound_env.as_ref(), ..base_scope };
+    let body_scope = EvalScope { env: bound.env.as_ref(), ..base_scope };
     let result = match body {
         TypeBody::Alias(ty) => eval_ts_type(body_scope, ty, state),
         TypeBody::Interface { extends, members } => {
@@ -449,9 +467,7 @@ fn eval_resolved_target<'ar, 'a>(
     };
     let texts = cache_key.as_ref().map(|key| &key.arg_texts).unwrap_or(&interface_args);
     let result = stamp_alias_name(result, name, texts);
-    if state.cutoff_hits == before_cutoffs
-        && let Some(key) = cache_key
-    {
+    if let Some(key) = bound.into_cache_key(cache_key, state) {
         state.alias_cache.entry(key).or_insert_with(|| result.clone());
     }
     result
@@ -523,9 +539,19 @@ fn eval_heritage<'ar, 'a>(
     eval_declared_or_builtin(scope, name, args, state)
 }
 
-enum BoundEnv<'a> {
-    Ok(Option<Rc<EnvFrame<'a>>>),
-    Missing,
+struct BoundParams<'a> {
+    env: Option<Rc<EnvFrame<'a>>>,
+    before_cutoffs: usize,
+}
+
+impl<'a> BoundParams<'a> {
+    fn into_cache_key(
+        self,
+        key: Option<AliasCacheKey<'a>>,
+        state: &EvalState<'_, 'a>,
+    ) -> Option<AliasCacheKey<'a>> {
+        key.filter(|_| self.before_cutoffs == state.cutoff_hits)
+    }
 }
 
 fn bind_alias_params<'ar, 'a>(
@@ -533,7 +559,9 @@ fn bind_alias_params<'ar, 'a>(
     params: &'a [TSTypeParameter<'a>],
     args: Vec<BoundParam<'a>>,
     state: &mut EvalState<'ar, 'a>,
-) -> BoundEnv<'a> {
+) -> Option<BoundParams<'a>> {
+    // Defaults evaluate in the current chain and may hit its limit before the body runs.
+    let before_cutoffs = state.cutoff_hits;
     let mut iter = args.into_iter();
     params
         .iter()
@@ -542,8 +570,7 @@ fn bind_alias_params<'ar, 'a>(
             let bound = next_param_value(step_scope, &mut iter, param, state)?;
             Some(Some(push_frame(env.as_ref(), vec![(param.name.name.as_str().to_owned(), bound)])))
         })
-        .map(BoundEnv::Ok)
-        .unwrap_or(BoundEnv::Missing)
+        .map(|env| BoundParams { env, before_cutoffs })
 }
 
 fn next_param_value<'ar, 'a>(
@@ -785,7 +812,7 @@ pub(crate) fn lookup_analysis_in<'a>(
     }
     let is_alias = matches!(target, ArenaTarget::Alias { .. });
     let val = eval_resolved_target(root_scope, target, &[], &mut state);
-    let mut analysis = to_type_analysis(val, || resolved_name.to_owned(), None, &mut state);
+    let mut analysis = to_type_analysis(val, || resolved_name.to_owned(), || None, &mut state);
     if is_alias && let ValueKind::Alias { members, .. } = analysis.ty.kind {
         analysis.ty.kind = ValueKind::Union(members);
     }

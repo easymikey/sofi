@@ -1585,6 +1585,68 @@ lit = "^3"
     }
 
     #[test]
+    fn absent_dependencies_require_a_registry_or_vendor_table() -> Outcome {
+        let path = Path::new("sofi.toml");
+        assert_eq!(
+            read_file(path, "").unwrap_err(),
+            [Problem::File(ConfigError::NoDependencies { path: path.into() })]
+        );
+        let (_, file) = read_file(path, "[vendor]\ndir = 'assets'\n").map_err(debug)?;
+        assert!(file.dependencies.is_empty());
+        assert_eq!(file.vendor.ok_or("missing vendor")?.dir, Path::new("assets"));
+        Ok(())
+    }
+
+    #[test]
+    fn vendor_errors_keep_their_order_between_registry_errors() {
+        let text = r#"registry = "bad-default"
+[vendor]
+dir = ""
+url-prefix = "/"
+scan = ["/first", "src", "/last"]
+[registries.other]
+url = "bad-other"
+scopes = ["invalid"]
+"#;
+        let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
+        assert_eq!(
+            problems,
+            [
+                Problem::File(ConfigError::RegistryUrl(
+                    RegistryUrl::try_from("bad-default").unwrap_err()
+                )),
+                Problem::File(ConfigError::EmptyVendorDir),
+                Problem::File(ConfigError::ImportBase(ImportBaseProblem::Root)),
+                Problem::File(ConfigError::InvalidVendorScan { pattern: "/first".into() }),
+                Problem::File(ConfigError::InvalidVendorScan { pattern: "/last".into() }),
+                Problem::File(ConfigError::RegistryScope {
+                    name: "other".into(),
+                    scope: "invalid".into()
+                }),
+                Problem::File(ConfigError::RegistryUrl(
+                    RegistryUrl::try_from("bad-other").unwrap_err()
+                )),
+            ]
+        );
+    }
+
+    #[rstest]
+    #[case::empty_dir("dir = ''", ConfigError::EmptyVendorDir)]
+    #[case::prefix(
+        "dir = 'assets'\nurl-prefix = '/'",
+        ConfigError::ImportBase(ImportBaseProblem::Root)
+    )]
+    #[case::absolute_scan("dir = 'vendor'\nscan = ['/src']", ConfigError::InvalidVendorScan { pattern: "/src".into() })]
+    fn vendor_errors_survive_without_dependencies(
+        #[case] settings: &str,
+        #[case] expected: ConfigError,
+    ) {
+        let text = format!("[vendor]\n{settings}\n");
+        let errors = read_file(Path::new("sofi.toml"), &text).unwrap_err();
+        assert_eq!(errors, [Problem::File(expected)]);
+    }
+
+    #[test]
     fn rejects_empty_vendor_dir_and_invalid_url_prefix() {
         let empty = "[vendor]\ndir = \"  \"\n[dependencies]\nlit = \"^3\"\n";
         let empty_err = read_file(Path::new("sofi.toml"), empty).unwrap_err();
