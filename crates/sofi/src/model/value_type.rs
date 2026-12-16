@@ -75,7 +75,7 @@ pub(super) fn host_name_kind<'a>(
         ("Array" | "ReadonlyArray", [element]) => {
             is_host(element, scope).then_some(HostKind::Opaque)
         }
-        ("Function" | "function" | "__func__", []) => Some(HostKind::Function),
+        ("Function" | "function", []) => Some(HostKind::Function),
         ("Element", []) => Some(HostKind::Element),
         ("Date", []) => Some(HostKind::Date),
         (
@@ -464,6 +464,22 @@ mod tests {
         #[case] expected: ValueKind,
     ) {
         assert_eq!(parse_type(input).kind, expected);
+    }
+
+    #[test]
+    fn function_names_are_not_rewritten() {
+        assert_eq!(parse_type("__func__").kind, ValueKind::Unknown("__func__".into()));
+        assert_eq!(parse_type("'function' | 'myfunction'").kind, lit(&["function", "myfunction"]));
+        assert_eq!(
+            parse_type("function | undefined"),
+            ValueType {
+                kind: ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Function,
+                    text: "function".into()
+                }),
+                nullish: Nullish::Undefined,
+            }
+        );
     }
 
     #[test]

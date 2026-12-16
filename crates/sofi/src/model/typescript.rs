@@ -175,17 +175,12 @@ pub(crate) fn text_of(span: Span, source: &str) -> &str {
 }
 
 /// Parses inline CEM `type.text` into `allocator` via `type __Sofi = (\n{text}\n);`.
-/// Falls back once to renaming unquoted `function` keywords to `__func__` for `@type {function}`.
 pub(crate) fn parse_type_in_arena<'a>(
     allocator: &'a Allocator,
     text: &str,
 ) -> Option<(&'a TSType<'a>, &'a str)> {
     let wrapped = allocator.alloc_str(&format!("type __Sofi = (\n{text}\n);"));
-    if let Some(ty) = parse_alias_in_arena(allocator, wrapped) {
-        return Some((ty, wrapped));
-    }
-    let renamed = allocator.alloc_str(&function_as_name(wrapped));
-    let ty = parse_alias_in_arena(allocator, renamed)?;
+    let ty = parse_alias_in_arena(allocator, wrapped)?;
     Some((ty, wrapped))
 }
 
@@ -291,58 +286,6 @@ fn is_required_value(
             && fallback.is_some_and(TypeCertainty::is_strictly_concrete))
 }
 
-/// `source` with every word `function` outside `'`, `"`, or `` ` `` string
-/// literals replaced by `__func__` of equal byte length so spans stay exact.
-pub(super) fn function_as_name(source: &str) -> String {
-    let mut pos = 0usize;
-    core::iter::from_fn(move || next_function_segment(source, &mut pos)).collect()
-}
-
-fn next_function_segment<'s>(source: &'s str, pos: &mut usize) -> Option<Cow<'s, str>> {
-    let rest = source.get(*pos..).filter(|s| !s.is_empty())?;
-    let Some(delim) = rest.chars().next().filter(|c| matches!(c, '\'' | '"' | '`')) else {
-        let end = rest.find(['\'', '"', '`']).unwrap_or(rest.len());
-        *pos += end;
-        return Some(Cow::Owned(function_words_renamed(rest.get(..end).unwrap_or_default())));
-    };
-    let head = delim.len_utf8();
-    let end = head + closing_quote(rest.get(head..).unwrap_or_default(), delim);
-    *pos += end;
-    Some(Cow::Borrowed(rest.get(..end).unwrap_or_default()))
-}
-
-fn closing_quote(rest: &str, delim: char) -> usize {
-    rest.char_indices()
-        .try_fold(false, |escaped, (i, c)| match (escaped, c) {
-            (false, '\\') => core::ops::ControlFlow::Continue(true),
-            (false, c) if c == delim => core::ops::ControlFlow::Break(i + c.len_utf8()),
-            _ => core::ops::ControlFlow::Continue(false),
-        })
-        .break_value()
-        .unwrap_or(rest.len())
-}
-
-/// `text` with each whole word `function` replaced by `__func__`.
-pub(super) fn function_words_renamed(text: &str) -> String {
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let end = |at: usize| at + "function".len();
-    let mut last = 0usize;
-    let prefix: String = text
-        .match_indices("function")
-        .map(|(at, _)| at)
-        .filter(|&at| {
-            !text.get(..at).unwrap_or_default().ends_with(word)
-                && !text.get(end(at)..).unwrap_or_default().starts_with(word)
-        })
-        .flat_map(|at| {
-            let slice = text.get(last..at).unwrap_or_default();
-            last = end(at);
-            [slice, "__func__"]
-        })
-        .collect();
-    format!("{prefix}{}", text.get(last..).unwrap_or_default())
-}
-
 /// The members of union `ty`, or `ty` itself when it is not a union.
 pub(super) fn union_members<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
     let ty = unparen(ty);
@@ -369,23 +312,7 @@ mod tests {
         model::{Nullish, TypeLookup},
     };
 
-    use super::{function_as_name, parse_typed_analysis_in};
-
-    #[rstest::rstest]
-    #[case::double_containing_single(r#""a'b" | function"#, r#""a'b" | __func__"#)]
-    #[case::single_containing_double(r#"'a"b' | function"#, r#"'a"b' | __func__"#)]
-    #[case::escaped_single_quote(r"'a\'b' | function", r"'a\'b' | __func__")]
-    #[case::template_containing_single("`a'b` | function", "`a'b` | __func__")]
-    #[case::word_boundaries(
-        r#""function" | function | myfunction"#,
-        r#""function" | __func__ | myfunction"#
-    )]
-    fn function_as_name_tracks_quote_delimiters_and_escapes(
-        #[case] input: &str,
-        #[case] expected: &str,
-    ) {
-        assert_eq!(function_as_name(input), expected);
-    }
+    use super::parse_typed_analysis_in;
 
     #[rstest::rstest]
     #[case::string_union_with_missing_blocks_null_fallback(
