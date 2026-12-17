@@ -1,4 +1,6 @@
 use kitgen::{Codegen, Elements, maud::TypedMaud};
+use proc_macro2::{LexError, TokenStream};
+use quote::quote;
 use std::{collections::BTreeMap, env, error::Error, fs, path::PathBuf};
 
 const MANIFEST: &str = "../fixtures/shoelace-2.20.1.json";
@@ -18,6 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Elements::<TypedMaud>::new("../fixtures/button.json").rename(["sl-*=ui-*".parse()?]),
         ),
     ])
+    .quiet()
     .run()?;
     // Derive the independent oracle from the manifest, not from the schema under test.
     let manifest: serde_json::Value = serde_json::from_slice(&fs::read(MANIFEST)?)?;
@@ -32,9 +35,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert!(!tags.is_empty());
     // In this unrenamed fixture the declaration name is the public builder name.
     let cases = tags
-        .iter()
-        .map(|(tag, builder)| format!("check!({builder}, {tag:?}; {tag});\n"))
-        .collect::<String>();
-    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("all.rs"), format!("{{ {cases} }}"))?;
+        .into_iter()
+        .map(|(tag, builder)| {
+            let builder = builder.parse::<TokenStream>()?;
+            let markup = tag.parse::<TokenStream>()?;
+            Ok(quote! { check!(#builder, #tag; #markup); })
+        })
+        .collect::<Result<TokenStream, LexError>>()?;
+    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("all.rs"), quote!({ #cases }).to_string())?;
     Ok(())
 }

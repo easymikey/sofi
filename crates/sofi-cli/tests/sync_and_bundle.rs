@@ -334,6 +334,16 @@ mod tests {
         assert_eq!(stdout(&run).trim_end(), expected);
     }
 
+    macro_rules! fragment {
+        ($builder:ident) => {
+            stringify!(
+                pub fn response() -> maud::Markup {
+                    maud::html! { (crate::ui::$builder::new()) }
+                }
+            )
+        };
+    }
+
     #[test]
     fn maud_bundle_head_tracks_components_used_only_in_fragments() {
         let tmp = tempfile::tempdir().unwrap();
@@ -363,8 +373,8 @@ fn main() {
         )
         .unwrap();
 
-        let old = render_synced_fragment(dir, "XButton", &["x-button", "x-spinner"]);
-        let new = render_synced_fragment(dir, "XCard", &["x-card"]);
+        let old = render_synced_fragment(dir, fragment!(XButton), &["x-button", "x-spinner"]);
+        let new = render_synced_fragment(dir, fragment!(XCard), &["x-card"]);
         assert_ne!(old, new);
         assert!(!old.exists(), "stale entry after fragment change");
 
@@ -375,12 +385,8 @@ fn main() {
         assert!(!bindings.contains("pub fn bundle_head_markup("));
     }
 
-    fn render_synced_fragment(dir: &Path, builder: &str, tags: &[&str]) -> PathBuf {
-        std::fs::write(
-            dir.join("src/fragment.rs"),
-            format!("pub fn response() -> maud::Markup {{ maud::html! {{ (crate::ui::{builder}::new()) }} }}"),
-        )
-        .unwrap();
+    fn render_synced_fragment(dir: &Path, source: &str, tags: &[&str]) -> PathBuf {
+        std::fs::write(dir.join("src/fragment.rs"), source).unwrap();
         let sync = sofi_in(dir, &["sync", "--used", "--bundle", "--cache", "cache"]).unwrap();
         assert!(sync.status.success(), "{}", stderr(&sync));
         let bundle = find_bundle_file(&dir.join("static")).unwrap();

@@ -4,19 +4,12 @@
 mod tests {
     use std::{fs, io, path::Path, process::Command};
 
-    fn readme_test() -> String {
-        let mut blocks = include_str!("../../../README.md").split("```rust\n").skip(1);
-        let example = blocks.next().expect("missing Rust example in README");
-        assert!(blocks.next().is_none(), "expected one Rust example");
-        let (source, _) = example.split_once("```").expect("unclosed Rust example");
-        format!(
-            "{source}
-#[tokio::test]
-async fn readme_example() {{
-    let _: maud::Markup = notice().await;
-}}
-"
-        )
+    fn readme_example() -> &'static str {
+        let readme = include_str!("../../../README.md");
+        let (_, example) = readme
+            .split_once("<!-- starter-example -->\n```rust\n")
+            .expect("missing starter example in README");
+        example.split_once("\n```").expect("unclosed starter example").0
     }
 
     fn run(command: &mut Command) -> io::Result<()> {
@@ -54,8 +47,10 @@ async fn readme_example() {{
 
         // The README test must not mask a starter that ships no tests.
         run(&mut nextest)?;
-        fs::create_dir_all(project.join("tests"))?;
-        fs::write(project.join("tests/readme.rs"), readme_test())?;
+        let tests = project.join("tests/readme");
+        fs::create_dir_all(&tests)?;
+        fs::write(tests.join("example.rs"), readme_example())?;
+        fs::write(tests.join("main.rs"), include_str!("fixtures/readme.rs"))?;
         run(nextest.args(["--test", "readme"]))
     }
 }

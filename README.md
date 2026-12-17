@@ -38,6 +38,7 @@ For an existing project, follow the [manifest and package walkthrough](docs/gett
 
 Open <http://127.0.0.1:3000> and click **Request a notice**. The server renders a `starter-notice` fragment; htmx swaps it into the page. In the generated app, the binding targets the kit inside the bundle, not the shared bundle module:
 
+<!-- starter-example -->
 ```rust
 mod ui {
     include!(concat!(env!("OUT_DIR"), "/ui.rs"));

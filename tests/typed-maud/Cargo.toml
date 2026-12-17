@@ -25,6 +25,8 @@ axum = { version = "0.8", default-features = false }
 
 [build-dependencies]
 kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud", "pretty"] }
+proc-macro2.workspace = true
+quote.workspace = true
 serde_json.workspace = true
 
 # Generated code is consumer code, not implementation of the generator.

@@ -4397,6 +4397,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "maud",
+ "proc-macro2",
+ "quote",
  "serde_json",
  "sofi",
 ]
