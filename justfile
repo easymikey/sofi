@@ -57,8 +57,23 @@ cli-docs:
     SOFI_BLESS=1 cargo test -q -p sofi-cli --test it cli_docs::tests::the_cli_reference
 
 # check minimal Maud consumers without compiling them
-check-features:
-    python3 scripts/check-features.py
+check-features: _maud-runtime _maud-build _maud-tests
+
+# Host proc macros may use syn/full even when the target does not.
+tree := "cargo tree --locked --no-default-features --prefix none --format '{lib} {f}'"
+target := tree + ' --edges normal,no-proc-macro -p sofi --features'
+
+_maud-runtime graph=(shell(target + ' maud-macro')):
+    {{ assert(graph == 'sofi maud-macro', 'unexpected Maud runtime dependencies: ' + graph) }}
+
+_maud-build graph=(shell(target + ' axum,maud')):
+    {{ assert(graph !~ '(?m)^(clap|clap_builder|clap_complete|clap_derive|similar|prettyplease) ', 'unexpected CLI or formatting dependency') }}
+    {{ assert(graph !~ '(?m)^sofi .*\b(askama|dioxus|leptos|maud-macro|pretty)\b', 'unexpected Sofi backend, macro or formatter') }}
+    {{ assert(graph !~ '(?m)^sofi_(core|types) .*\bcli\b', 'unexpected CLI feature') }}
+    {{ assert(graph !~ '(?m)^syn .*\bfull\b', 'unexpected syn/full on the target') }}
+
+_maud-tests graph=(shell(tree + ' -p sofi-tests --features maud --edges normal,dev,build')):
+    {{ assert(graph !~ '(?m)^(askama |sofi(_compile_tests)? .*\baskama\b)', 'Maud tests pulled in Askama') }}
 
 # check unused dependencies, licenses, bans, and sources
 deps:
