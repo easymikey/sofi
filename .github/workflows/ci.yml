@@ -62,19 +62,26 @@ jobs:
         run: rm -rf target/doc
 
   tests:
-    name: tests & generated apps
+    name: workspace tests & generated apps
     runs-on: ubuntu-latest
     steps:
       - *checkout
       - uses: ./.github/actions/setup
       - *tools
-      - run: just test-all
-      - name: exclude temporary builds from cache
-        run: rm -rf target/tests/trybuild
+      - run: just test-workspace
+
+  compile-tests:
+    name: generated compile tests
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - *tools
+      - run: just test-compile
 
   # Preserve the required check when a prerequisite fails or is skipped.
   ci:
-    needs: [quality, rust, tests]
+    needs: [quality, rust, tests, compile-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -85,8 +92,9 @@ jobs:
             | :--- | :--- |
             | style & dependencies | ${{ needs.quality.result == 'success' && '✅ passed' || needs.quality.result }} |
             | clippy & documentation | ${{ needs.rust.result == 'success' && '✅ passed' || needs.rust.result }} |
-            | tests & generated apps | ${{ needs.tests.result == 'success' && '✅ passed' || needs.tests.result }} |
+            | workspace tests & generated apps | ${{ needs.tests.result == 'success' && '✅ passed' || needs.tests.result }} |
+            | generated compile tests | ${{ needs.compile-tests.result == 'success' && '✅ passed' || needs.compile-tests.result }} |
         run: echo "$REPORT" >> "$GITHUB_STEP_SUMMARY"
       - name: require all checks to pass
-        if: needs.quality.result != 'success' || needs.rust.result != 'success' || needs.tests.result != 'success'
+        if: needs.quality.result != 'success' || needs.rust.result != 'success' || needs.tests.result != 'success' || needs.compile-tests.result != 'success'
         run: exit 1

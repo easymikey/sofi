@@ -37,9 +37,15 @@ test *filter:
     cargo bin cargo-nextest run --workspace --exclude sofi-compile-tests --all-features --locked --no-tests=warn -E 'not binary(compile_fail)' {{ filter }}
 
 # run the full test suite including doctests, generated consumer tests, and trybuild
-test-all: test-consumer
+test-all: test-workspace test-compile
+
+# run workspace tests, doctests, and generated consumer tests
+test-workspace: test-consumer
     CARGO_ALIAS_NEXTEST="bin cargo-nextest" cargo bin cargo-insta test --workspace --exclude sofi-compile-tests --all-features --test-runner nextest --dnd --unreferenced=reject --check
     cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
+
+# compile generated bindings across backends and verify trybuild compile-fail guarantees
+test-compile:
     cargo bin cargo-nextest run -p sofi-compile-tests --lib --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --no-default-features --features maud --test compile_fail --locked
 
