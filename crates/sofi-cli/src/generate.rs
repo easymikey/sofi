@@ -27,7 +27,7 @@ use sofi_core::{
 
 use sofi_core::{
     cli::Generate,
-    validated::{NonEmptyVec, Validated, collect_validated, zip_validated},
+    validated::{self, NonEmptyVec, Validated},
 };
 
 /// Checked generation inputs. Config entries get their layouts when the plan reads them.
@@ -163,19 +163,19 @@ pub(crate) fn check_custom_data_outputs<'a>(
     if html.is_none() && css.is_none() {
         return Ok(VerifiedOutputs { custom_data: outputs });
     }
-    let custom_res = collect_validated(
+    let custom_res = validated::collect(
         [("--vscode-data", html), ("--css-data", css)].into_iter().filter_map(|(flag, path)| {
             path.map(|path| OutputPath::new(flag, path.to_owned()).map_err(NonEmptyVec::from))
         }),
     );
-    let rust_res = collect_validated(jobs.flat_map(|(name, job)| {
+    let rust_res = validated::collect(jobs.flat_map(|(name, job)| {
         job.output_paths().map(move |path| OutputPath::new(name, path).map_err(NonEmptyVec::from))
     }));
-    let (custom_data, rust) = zip_validated(custom_res, rust_res)?;
+    let (custom_data, rust) = validated::zip(custom_res, rust_res)?;
     let collisions = custom_data.iter().enumerate().flat_map(|(i, output)| {
         rust.iter().chain(custom_data.iter().take(i)).filter_map(|other| output.collision(other))
     });
-    match NonEmptyVec::from_iter_non_empty(collisions) {
+    match NonEmptyVec::try_from_iter(collisions) {
         None => Ok(VerifiedOutputs { custom_data: outputs }),
         Some(problems) => Err(problems),
     }

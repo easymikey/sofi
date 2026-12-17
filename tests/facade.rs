@@ -19,7 +19,7 @@ mod tests {
         plan.write_to(out.path()).unwrap();
 
         // then
-        assert!(fixture::regular_file(out.path().join("pages.rs")).unwrap());
-        assert!(fixture::regular_file(out.path().join("app.rs")).unwrap());
+        assert!(fixture::is_file(out.path().join("pages.rs")).unwrap());
+        assert!(fixture::is_file(out.path().join("app.rs")).unwrap());
     }
 }

@@ -99,7 +99,7 @@ maud = "=0.27.0"
 rstest.workspace = true
 sha2.workspace = true
 sofi-compile-tests = { path = "../../tests/compile", features = ["maud"] }
-sofi-io = { workspace = true, features = ["fixtures"] }
+sofi-testkit = { path = "../sofi-testkit" }
 syn = { workspace = true, features = ["full", "visit"] }
 tempfile.workspace = true
 

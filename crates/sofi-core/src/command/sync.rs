@@ -200,7 +200,7 @@ fn sync_report(generated: Generated<SyncGenerateStep>) -> Report {
     let gen_report = generation.report(gen_response);
     let mut report = generate::combine_reports([vendor_report, gen_report], Format::Text);
     if report.status == ExitStatus::Error {
-        report.effects = crate::report::FileChanges::new();
+        report.changes = crate::report::FileChanges::new();
     }
     report
 }

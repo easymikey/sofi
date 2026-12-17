@@ -81,6 +81,7 @@ impl Case {
         Self { only: Some(glob), ..self }
     }
 
+    #[cfg(any(feature = "real-kits", feature = "maud", feature = "leptos", feature = "dioxus"))]
     const fn rename(self, rule: &'static str) -> Self {
         Self { rename: Some(rule), ..self }
     }
@@ -125,8 +126,7 @@ fn plan<B: Backend + Default + 'static>(dir: &str, cases: &[Case]) -> Result<Cod
     cases.iter().map(|case| case.codegen::<B>(dir)).collect()
 }
 
-/// Every manifest the tests of `sofi` generate code from: the dependency-free
-/// port needs no framework, so it is always compiled.
+/// The HTML fixtures need no framework. Only the full kits are optional.
 const HTML: &[Case] = &[
     Case::new("bare", "fixtures/bare.json"),
     Case::new("button", "fixtures/button.json"),
@@ -142,20 +142,28 @@ const HTML: &[Case] = &[
     Case::new("json", "fixtures/json.json"),
     Case::new("keyword_features", "fixtures/keyword-tags.json").features(),
     Case::new("keyword_modules", "fixtures/keyword-tags.json").modules(),
+    #[cfg(feature = "real-kits")]
     Case::new("lion", "fixtures/lion-0.26.0.json").types("fixtures/lion/dist-types"),
+    #[cfg(feature = "real-kits")]
     Case::new("material_web", "fixtures/material-web-2.5.0.json"),
     Case::new("names", "fixtures/names.json").types("fixtures/names"),
     Case::new("properties", "fixtures/properties.json").meta(),
     Case::new("reserved", "fixtures/reserved.json"),
     Case::new("slot_entities", "fixtures/slot-entities.json"),
     Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
+    #[cfg(feature = "real-kits")]
     Case::new("scripts_acme", "fixtures/scripts/shoelace/custom-elements.json")
         .rename("sl-*=acme-*"),
     Case::new("scripts_dialog", "fixtures/scripts/shoelace/custom-elements.json").only("sl-dialog"),
+    #[cfg(feature = "real-kits")]
     Case::new("scripts_material", "fixtures/scripts/material/custom-elements.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("scripts_shoelace", "fixtures/scripts/shoelace/custom-elements.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("scripts_webawesome", "fixtures/scripts/webawesome/custom-elements.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json").meta(),
+    #[cfg(feature = "real-kits")]
     Case::new("webawesome", "fixtures/webawesome-3.14.0.json").types("fixtures/webawesome"),
 ];
 
@@ -164,13 +172,16 @@ const MAUD: &[Case] = &[
     Case::new("button", "fixtures/button.json"),
     Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
     Case::new("deprecated", "fixtures/deprecated.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
 ];
 
 #[cfg(feature = "askama")]
 const ASKAMA: &[Case] = &[
     Case::new("button", "fixtures/button.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
 ];
 
@@ -189,7 +200,9 @@ const LEPTOS: &[Case] = &[
     Case::new("details_features", "fixtures/details.json").features(),
     Case::new("plain", "fixtures/plain.json"),
     Case::new("raw", "fixtures/raw.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
 ];
 
@@ -210,7 +223,9 @@ const DIOXUS: &[Case] = &[
     Case::new("plain", "fixtures/plain.json"),
     Case::new("property", "fixtures/property.json"),
     Case::new("raw", "fixtures/raw.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
+    #[cfg(feature = "real-kits")]
     Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
     Case::new("slot_entities", "fixtures/slot-entities.json"),
     Case::new("slot_and_property", "fixtures/slot-and-property.json"),
@@ -233,6 +248,7 @@ fn main() -> Result<(), BuildError> {
     ]
     .into_iter()
     .collect::<Codegen>()
+    .quiet()
     .run()?;
     Ok(())
 }

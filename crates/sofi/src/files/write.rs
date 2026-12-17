@@ -160,6 +160,7 @@ fn place(staged: &StagedFile) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sofi_testkit::fixture;
 
     fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
         place(&stage_file_under(root, path, bytes)?)
@@ -175,8 +176,8 @@ mod tests {
     #[test]
     fn a_failing_write_leaves_the_earlier_files_as_they_were() {
         let dir = tempfile::tempdir().unwrap();
-        sofi_io::fixtures::write(dir.path().join("a.rs"), "old").unwrap();
-        sofi_io::fixtures::create_dir(dir.path().join("b.rs")).unwrap();
+        fixture::write(dir.path().join("a.rs"), "old").unwrap();
+        fixture::create_dir(dir.path().join("b.rs")).unwrap();
         let write = BTreeMap::from([
             (PathBuf::from("a.rs"), "new".to_owned()),
             (PathBuf::from("b.rs"), "new".to_owned()),
@@ -185,7 +186,7 @@ mod tests {
         assert_eq!(
             (
                 result.is_err(),
-                sofi_io::fixtures::read_to_string(dir.path().join("a.rs")).unwrap(),
+                fixture::read_text(dir.path().join("a.rs")).unwrap(),
                 names(dir.path())
             ),
             (true, "old".to_owned(), vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")])
@@ -197,8 +198,8 @@ mod tests {
     fn linked_module_paths_are_refused_during_discovery_and_removal() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        sofi_io::fixtures::create_dir(root.join("sources")).unwrap();
-        sofi_io::fixtures::symlink(root.join("sources"), root.join("modules")).unwrap();
+        fixture::create_dir(root.join("sources")).unwrap();
+        fixture::symlink(root.join("sources"), root.join("modules")).unwrap();
         let list = target_disk_entries(root, ["modules".into()], &BTreeMap::new());
         let remove = apply(root, &BTreeMap::new(), &BTreeSet::from(["modules/old.rs".into()]));
         assert!(matches!(list, Err(Error::Symlink { .. })));
@@ -210,7 +211,7 @@ mod tests {
     fn linked_rust_sources_are_refused_during_discovery() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        sofi_io::fixtures::symlink(root.join("absent"), root.join("old.rs")).unwrap();
+        fixture::symlink(root.join("absent"), root.join("old.rs")).unwrap();
         let listed = target_disk_entries(root, [PathBuf::new()], &BTreeMap::new());
         let planned =
             target_disk_entries(root, [], &BTreeMap::from([("old.rs".into(), String::new())]));
@@ -233,9 +234,9 @@ mod tests {
         sofi_io::create_dir_all(&outside).unwrap();
         sofi_io::create_dir_all(&root).unwrap();
         let outside_file = outside.join("run.sh");
-        sofi_io::fixtures::write(&outside_file, "mine").unwrap();
+        fixture::write(&outside_file, "mine").unwrap();
         let link_target = if link_dir { outside.as_path() } else { outside_file.as_path() };
-        sofi_io::fixtures::symlink(link_target, root.join(expected_link_rel)).unwrap();
+        fixture::symlink(link_target, root.join(expected_link_rel)).unwrap();
         let result = write_under(&root, &root.join(write_rel), b"evil");
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -244,7 +245,7 @@ mod tests {
                 root.join(expected_link_rel).display()
             )
         );
-        assert_eq!(sofi_io::fixtures::read_to_string(&outside_file).unwrap(), "mine");
+        assert_eq!(fixture::read_text(&outside_file).unwrap(), "mine");
         assert_eq!(names(&outside), [PathBuf::from("run.sh")]);
     }
 
@@ -254,20 +255,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let real = dir.path().join("real");
         let root = dir.path().join("vendor");
-        sofi_io::fixtures::create_dir(&real).unwrap();
-        sofi_io::fixtures::symlink(&real, &root).unwrap();
+        fixture::create_dir(&real).unwrap();
+        fixture::symlink(&real, &root).unwrap();
         write_under(&root, &root.join("a/b.js"), b"new").unwrap();
-        assert_eq!(sofi_io::fixtures::read_to_string(real.join("a/b.js")).unwrap(), "new");
+        assert_eq!(fixture::read_text(real.join("a/b.js")).unwrap(), "new");
     }
 
     #[test]
     fn non_utf8_files_are_preserved_as_foreign_entries() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        sofi_io::fixtures::create_dir(root.join("ui")).unwrap();
-        sofi_io::fixtures::write(root.join("ui/binary.rs"), [0xff, 0xfe]).unwrap();
-        sofi_io::fixtures::write(root.join("planned.rs"), [0xff]).unwrap();
-        sofi_io::fixtures::write(root.join("ok.rs"), "text").unwrap();
+        fixture::create_dir(root.join("ui")).unwrap();
+        fixture::write(root.join("ui/binary.rs"), [0xff, 0xfe]).unwrap();
+        fixture::write(root.join("planned.rs"), [0xff]).unwrap();
+        fixture::write(root.join("ok.rs"), "text").unwrap();
 
         let entries = target_disk_entries(
             root,
@@ -293,11 +294,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let stale = root.join("old.rs");
-        sofi_io::fixtures::write(&stale, "old").unwrap();
+        fixture::write(&stale, "old").unwrap();
         let write = BTreeMap::from([(PathBuf::from("out/a.rs"), "text".to_owned())]);
         let remove = BTreeSet::from([PathBuf::from("old.rs")]);
         apply(root, &write, &remove).unwrap();
-        assert_eq!(sofi_io::fixtures::read_to_string(root.join("out/a.rs")).unwrap(), "text");
+        assert_eq!(fixture::read_text(root.join("out/a.rs")).unwrap(), "text");
         assert_eq!(sofi_io::symlink_metadata(&stale).unwrap_err().kind(), ErrorKind::NotFound);
     }
 
@@ -306,13 +307,14 @@ mod tests {
     fn unreadable_files_in_module_dirs_propagate_read_errors() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        sofi_io::fixtures::create_dir(root.join("ui")).unwrap();
+        fixture::create_dir(root.join("ui")).unwrap();
         let unreadable = root.join("ui/secret.rs");
-        sofi_io::fixtures::write(&unreadable, "fn secret() {}").unwrap();
-        sofi_io::fixtures::chmod(&unreadable, 0o000).unwrap();
+        fixture::write(&unreadable, "fn secret() {}").unwrap();
+        let file = sofi_io::open(&unreadable).unwrap();
+        fixture::chmod(&file, 0o000).unwrap();
 
         let entries_err = target_disk_entries(root, ["ui".into()], &BTreeMap::new());
-        sofi_io::fixtures::chmod(&unreadable, 0o644).unwrap();
+        fixture::chmod(&file, 0o644).unwrap();
 
         assert!(matches!(entries_err, Err(Error::Read { .. })));
     }

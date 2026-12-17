@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::validated::{NonEmptyVec, collect_validated};
+use sofi_types::validated::{self, NonEmptyVec};
 
 use crate::{
     codegen::{RenameRule, TagGlob},
@@ -213,7 +213,7 @@ impl LintConfig<LibraryDirectory> {
         let found: BTreeMap<PathBuf, File> = pending.paths().into_iter().zip(files).collect();
         let LintProject { config, sources } = pending.project;
         let LibraryConfig { path: config_path, dir: config_dir, pins } = config;
-        let targets: Vec<LintTarget> = collect_validated(
+        let targets: Vec<LintTarget> = validated::collect(
             pending
                 .entries
                 .into_iter()

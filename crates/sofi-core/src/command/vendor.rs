@@ -434,25 +434,25 @@ pub(crate) fn outcome_report(
         };
     }
     let guard_root = vendor_dir.map(Path::to_path_buf);
-    let effects =
-        outcome.writes.into_iter().fold(FileChanges::new(), |effects, write| match write.source {
-            VendorWriteSource::Copy(from) => effects.with_copy(
+    let changes =
+        outcome.writes.into_iter().fold(FileChanges::new(), |changes, write| match write.source {
+            VendorWriteSource::Copy(from) => changes.with_copy(
                 CopyPair { from, to: write.destination },
                 guard_root.clone(),
                 Some(VENDORED_FILE_MODE),
             ),
             VendorWriteSource::Bytes(bytes) => {
-                effects.with_generated_write(write.destination, bytes, guard_root.clone())
+                changes.with_generated_write(write.destination, bytes, guard_root.clone())
             }
         });
-    let effects = match guard_root {
+    let changes = match guard_root {
         Some(root) => outcome
             .removals
             .into_iter()
-            .fold(effects, |effects, remove| effects.with_generated_remove(remove, root.clone())),
-        None => effects,
+            .fold(changes, |changes, remove| changes.with_generated_remove(remove, root.clone())),
+        None => changes,
     };
-    Report { effects, lines: outcome.lines, ..Report::default() }
+    Report { changes, lines: outcome.lines, ..Report::default() }
 }
 
 /// Plans file copies under `out` from the config entries or manifest dependencies.
@@ -1078,8 +1078,8 @@ fn group_summary(
     format!("{label}: {count} files written to {}", out.display())
 }
 
-fn add_copy_effect(effects: FileChanges, out: &Path, copy: PlannedCopy) -> FileChanges {
-    effects.with_copy(CopyPair { from: copy.from, to: copy.to }, Some(out.to_path_buf()), copy.mode)
+fn add_copy_change(changes: FileChanges, out: &Path, copy: PlannedCopy) -> FileChanges {
+    changes.with_copy(CopyPair { from: copy.from, to: copy.to }, Some(out.to_path_buf()), copy.mode)
 }
 
 impl CopyPlan {
@@ -1100,10 +1100,10 @@ impl CopyPlan {
         let skipped_summary =
             (skipped > 0).then(|| format!("skipped {skipped} type-only package{plural}"));
         let lines = group_summaries.chain(skipped_summary).collect();
-        let effects = file_copies
+        let changes = file_copies
             .into_iter()
-            .fold(FileChanges::new(), |effects, copy| add_copy_effect(effects, &out, copy));
-        Report { effects, lines, ..Report::default() }
+            .fold(FileChanges::new(), |changes, copy| add_copy_change(changes, &out, copy));
+        Report { changes, lines, ..Report::default() }
     }
 }
 
@@ -1215,7 +1215,7 @@ mod tests {
         };
         let result = || run(vendor(), &answers, Verbosity::Normal);
         assert_eq!(round_error(result()).map(|err| err.to_string()).as_deref(), error);
-        assert_eq!(round_report(result()).map(|report| report.effects.len()), expected);
+        assert_eq!(round_report(result()).map(|report| report.changes.len()), expected);
     }
 
     #[test]
@@ -1287,7 +1287,7 @@ mod tests {
         let answers = if use_assets { with_assets(base) } else { base };
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
         let copied: Vec<_> =
-            report.effects.copied_files().map(|(path, _)| path.display().to_string()).collect();
+            report.changes.copied_files().map(|(path, _)| path.display().to_string()).collect();
         assert_eq!(copied, expected_copied);
         assert_eq!(report.lines, expected_lines);
     }
@@ -1351,7 +1351,7 @@ mod tests {
                 mode: Some(0o755),
             },
         );
-        assert_eq!(report.effects.ops(), &BTreeMap::from([copied]));
+        assert_eq!(report.changes.ops(), &BTreeMap::from([copied]));
         assert_eq!(report.lines, ["kit@1.0.0: 1 files written to static"]);
     }
 
@@ -1383,7 +1383,7 @@ mod tests {
                 mode: Some(copied),
             },
         );
-        assert_eq!(report.effects.ops(), &BTreeMap::from([expected]));
+        assert_eq!(report.changes.ops(), &BTreeMap::from([expected]));
     }
 
     fn kit_copy_request(name: &str) -> Request {
@@ -1496,16 +1496,16 @@ mod tests {
             .iter()
             .chain(plan.subpath_exports.iter().map(|(_, target)| target))
             .map(|target| target.join_under(Path::new("static/kit@1.0.0")))
-            .filter(|dest| report.effects.copied_from(dest).is_none())
+            .filter(|dest| report.changes.copied_from(dest).is_none())
             .map(|dest| dest.display().to_string())
             .collect();
         assert!(missing.is_empty(), "missing vendored targets: {missing:?}");
         assert_eq!(plan.entry.as_deref(), Some("dist/index.mjs"));
-        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/docs/guide.js")), None);
-        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/test/helper.js")), None);
-        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/.secret.json")), None);
+        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/docs/guide.js")), None);
+        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/test/helper.js")), None);
+        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/.secret.json")), None);
         assert_eq!(
-            report.effects.copied_from(Path::new("static/kit@1.0.0/dist/button.d.ts")),
+            report.changes.copied_from(Path::new("static/kit@1.0.0/dist/button.d.ts")),
             None
         );
     }
@@ -1573,7 +1573,7 @@ mod tests {
 
         let report = round_report(run(command, &answers, Verbosity::Normal)).unwrap();
 
-        assert_eq!(report.effects.len(), 2);
+        assert_eq!(report.changes.len(), 2);
         assert_eq!(report.lines, vec!["ui/custom-elements.json: 2 files written to static"]);
     }
 }

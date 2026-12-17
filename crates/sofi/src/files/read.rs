@@ -26,7 +26,7 @@ use crate::{
     plan::import_map::Imports,
 };
 
-pub(crate) use sofi_io::{read_text_bytes as text_bytes, too_large};
+pub(crate) use sofi_io::{read_text_bytes as text_bytes, text_file_too_large};
 
 pub(crate) fn text(path: &Path) -> io::Result<String> {
     oxc_resolver::FileSystemOs::validate_string(text_bytes(path)?)
@@ -819,6 +819,7 @@ fn should_skip_source_dir(dir: &Path, skip: Option<&Path>) -> bool {
 mod tests {
     use super::*;
     use crate::test_support::integrity;
+    use sofi_testkit::fixture;
     use sofi_types::integrity::Integrity;
 
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
@@ -827,7 +828,7 @@ mod tests {
     fn library(cached_integrity: &Integrity) -> io::Result<tempfile::TempDir> {
         let tmp = tempfile::tempdir()?;
         let pinned_integrity = integrity(b"lit 3.3.1");
-        sofi_io::fixtures::write(
+        fixture::write(
             tmp.path().join("sofi.toml"),
             format!(
                 "[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{pinned_integrity}\" }}\n"
@@ -835,7 +836,7 @@ mod tests {
         )?;
         let package_json = r#"{ "main": "index.js" }"#;
         let dir = Cache::new(tmp.path().join("cache")).package(cached_integrity);
-        dir.store(|into| sofi_io::fixtures::write(into.join("package.json"), package_json))?;
+        dir.store(|into| fixture::write(into.join("package.json"), package_json))?;
         Ok(tmp)
     }
 
@@ -849,14 +850,14 @@ mod tests {
         let root = sofi_io::canonicalize(tmp.path()).unwrap();
         let manifest = root.join("custom-elements.json");
         let css = root.join("tokens.css");
-        sofi_io::fixtures::write(
+        fixture::write(
             &manifest,
             r#"{"schemaVersion":"1.0.0","modules":[{"kind":"javascript-module","path":"x.js"}]}"#,
         )
         .unwrap();
-        sofi_io::fixtures::write(&css, "").unwrap();
+        fixture::write(&css, "").unwrap();
         let oversized = root.join(input);
-        sofi_io::fixtures::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
+        fixture::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
         let allocator = Allocator::default();
         let packages = Packages { cache: None, pins: None };
         let result = read((&allocator, &manifest), (None, &[css]), None, packages);
@@ -874,8 +875,8 @@ mod tests {
     fn a_file_is_shown_relative_to_the_manifest_directory_as_given() {
         let tmp = tempfile::tempdir().unwrap();
         sofi_io::create_dir_all(tmp.path().join("lib/dist")).unwrap();
-        sofi_io::fixtures::write(tmp.path().join("lib/dist/x.d.ts"), "").unwrap();
-        sofi_io::fixtures::write(tmp.path().join("sofi.toml"), "").unwrap();
+        fixture::write(tmp.path().join("lib/dist/x.d.ts"), "").unwrap();
+        fixture::write(tmp.path().join("sofi.toml"), "").unwrap();
         let real = |path: &str| sofi_io::canonicalize(tmp.path().join(path)).unwrap();
         let paths = InputPaths {
             manifest_dir: PathBuf::from("lib"),
@@ -911,12 +912,12 @@ mod tests {
     /// for in vain, with lit 3.3.1 pinned and missing from the cache.
     fn absent(declarations: &str) -> (tempfile::TempDir, Vec<Input>) {
         let tmp = tempfile::tempdir().unwrap();
-        sofi_io::fixtures::write(tmp.path().join("package.json"), "{}").unwrap();
-        sofi_io::fixtures::write(tmp.path().join("x.d.ts"), declarations).unwrap();
+        fixture::write(tmp.path().join("package.json"), "{}").unwrap();
+        fixture::write(tmp.path().join("x.d.ts"), declarations).unwrap();
         let manifest = tmp.path().join("custom-elements.json");
         let modules =
             r#"{"schemaVersion":"1.0.0","modules":[{"kind":"javascript-module","path":"x.js"}]}"#;
-        sofi_io::fixtures::write(&manifest, modules).unwrap();
+        fixture::write(&manifest, modules).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: integrity(b"lit 3.3.1") };
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
         let cache = Cache::new(tmp.path().join("cache"));
@@ -960,7 +961,7 @@ mod tests {
         let link = manifest.ancestors().nth(level).unwrap();
         let target = tmp.path().join("other");
         sofi_io::rename(link, &target).unwrap();
-        sofi_io::fixtures::symlink(target, link).unwrap();
+        fixture::symlink(target, link).unwrap();
         let imports = imports(tmp.path());
         assert_eq!(imports.read_files, Vec::<PathBuf>::new());
         let map = imports.with_library(&serde_json::json!({}), [].into_iter()).json();
@@ -981,7 +982,7 @@ mod tests {
         let dir = cache.package(&integrity(b"shoelace")).path().to_path_buf();
         sofi_io::create_dir_all(dir.join("dist")).unwrap();
         let manifest = dir.join("dist/custom-elements.json");
-        sofi_io::fixtures::write(&manifest, r#"{"schemaVersion":"1.0.0","modules":[]}"#).unwrap();
+        fixture::write(&manifest, r#"{"schemaVersion":"1.0.0","modules":[]}"#).unwrap();
         let pkg = serde_json::json!({"name": "@shoelace-style/shoelace", "version": "2.20.1"});
         let label =
             portable_source(&manifest, Some(&cache), Some(&(dir.join("package.json"), Ok(pkg))));
@@ -992,6 +993,7 @@ mod tests {
 #[cfg(test)]
 #[cfg(feature = "tooling")]
 mod scan_tests {
+    use sofi_testkit::fixture;
     use std::path::Path;
 
     use crate::used::UsedMentions;
@@ -1015,7 +1017,7 @@ mod scan_tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(file);
         sofi_io::create_dir_all(path.parent().unwrap()).unwrap();
-        sofi_io::fixtures::write(path, "").unwrap();
+        fixture::write(path, "").unwrap();
         let files =
             super::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()]).unwrap();
         assert_eq!(!files.is_empty(), matched);
@@ -1026,7 +1028,7 @@ mod scan_tests {
         let tmp = tempfile::tempdir().unwrap();
         let views = tmp.path().join("views/partials");
         sofi_io::create_dir_all(&views).unwrap();
-        sofi_io::fixtures::write(views.join("card.hbs"), "<sl-card>").unwrap();
+        fixture::write(views.join("card.hbs"), "<sl-card>").unwrap();
         let files =
             super::project_sources_with_scan(tmp.path(), None, &["views/**/*.hbs".into()]).unwrap();
         assert_eq!(
@@ -1046,7 +1048,7 @@ mod scan_tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("templates/app");
         sofi_io::create_dir_all(&root).unwrap();
-        sofi_io::fixtures::write(root.join("README.md"), "<sl-example>").unwrap();
+        fixture::write(root.join("README.md"), "<sl-example>").unwrap();
         let files = super::project_sources_with_scan(&root, None, &[pattern.into()]).unwrap();
         assert_eq!(files, []);
     }
@@ -1059,10 +1061,10 @@ mod scan_tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("templates/partials");
         sofi_io::create_dir_all(&dir).unwrap();
-        sofi_io::fixtures::write(dir.join("logo.png"), [0xff, 0xfe]).unwrap();
-        sofi_io::fixtures::write(dir.join("font.woff2"), "<sl-asset></sl-asset>").unwrap();
-        sofi_io::fixtures::write(dir.join("card.j2"), "<sl-card></sl-card>").unwrap();
-        sofi_io::fixtures::write(dir.join("notice.txt"), "<sl-notice></sl-notice>").unwrap();
+        fixture::write(dir.join("logo.png"), [0xff, 0xfe]).unwrap();
+        fixture::write(dir.join("font.woff2"), "<sl-asset></sl-asset>").unwrap();
+        fixture::write(dir.join("card.j2"), "<sl-card></sl-card>").unwrap();
+        fixture::write(dir.join("notice.txt"), "<sl-notice></sl-notice>").unwrap();
         let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
         let mentions = UsedMentions::scan_project_paths(tmp.path(), None, &scan);
         assert_eq!(
@@ -1083,10 +1085,10 @@ mod scan_tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("project");
         sofi_io::create_dir_all(root.join("pages/vendor/sub")).unwrap();
-        sofi_io::fixtures::symlink(&root, root.join("alias")).unwrap();
-        sofi_io::fixtures::symlink(root.join("pages/vendor"), root.join("vendor-alias")).unwrap();
-        sofi_io::fixtures::write(root.join("pages/vendor/sub/ignore.html"), "ignore").unwrap();
-        sofi_io::fixtures::write(root.join("pages/keep.html"), "keep").unwrap();
+        fixture::symlink(&root, root.join("alias")).unwrap();
+        fixture::symlink(root.join("pages/vendor"), root.join("vendor-alias")).unwrap();
+        fixture::write(root.join("pages/vendor/sub/ignore.html"), "ignore").unwrap();
+        fixture::write(root.join("pages/keep.html"), "keep").unwrap();
         let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
         let files = super::project_sources_with_scan(&root, Some(Path::new("vendor-alias")), &scan)
             .unwrap();
@@ -1106,11 +1108,11 @@ mod scan_tests {
         let root = tmp.path();
         sofi_io::create_dir_all(root.join("templates")).unwrap();
         sofi_io::create_dir_all(root.join("src")).unwrap();
-        sofi_io::fixtures::write(root.join("templates/z.rs"), "last").unwrap();
-        sofi_io::fixtures::write(root.join("templates/a.txt"), "middle").unwrap();
-        sofi_io::fixtures::write(root.join("src/b.rs"), "first").unwrap();
-        sofi_io::fixtures::write(root.join("src/a.txt"), "ignored").unwrap();
-        sofi_io::fixtures::write(root.join("outside.rs"), "ignored").unwrap();
+        fixture::write(root.join("templates/z.rs"), "last").unwrap();
+        fixture::write(root.join("templates/a.txt"), "middle").unwrap();
+        fixture::write(root.join("src/b.rs"), "first").unwrap();
+        fixture::write(root.join("src/a.txt"), "ignored").unwrap();
+        fixture::write(root.join("outside.rs"), "ignored").unwrap();
         let defaults = super::project_sources_with_scan(root, None, &[]).unwrap();
         assert_eq!(
             defaults.iter().map(|f| (f.kind, f.text.as_str())).collect::<Vec<_>>(),
@@ -1124,9 +1126,9 @@ mod scan_tests {
     fn scan_templates_excludes_explicit_binary_before_reading() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("templates");
-        sofi_io::fixtures::create_dir(&dir).unwrap();
+        fixture::create_dir(&dir).unwrap();
         let logo = dir.join("logo.png");
-        sofi_io::fixtures::write(&logo, [0xff, 0xfe]).unwrap();
+        fixture::write(&logo, [0xff, 0xfe]).unwrap();
         assert_eq!(
             super::scan_target(&logo, super::ScanScope { root: tmp.path(), skip: None }),
             []
@@ -1137,7 +1139,7 @@ mod scan_tests {
     fn oversized_text_scan_reports_path_and_disables_pruning() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("page.html");
-        sofi_io::fixtures::sparse(&path, 64 * 1024 * 1024 + 1).unwrap();
+        fixture::sparse(&path, 64 * 1024 * 1024 + 1).unwrap();
         let err =
             super::project_sources_with_scan(tmp.path(), None, &["*.html".into()]).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
@@ -1155,21 +1157,16 @@ mod scan_tests {
         sofi_io::create_dir_all(root.join("crates/other/src")).unwrap();
         sofi_io::create_dir_all(root.join("public/vendor")).unwrap();
 
-        sofi_io::fixtures::write(root.join("src/main.rs"), "let _ = \"sl-default\";\n").unwrap();
-        sofi_io::fixtures::write(root.join("crates/pages/src/lib.rs"), "use ui::SlPage;\n")
-            .unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(root.join("src/main.rs"), "let _ = \"sl-default\";\n").unwrap();
+        fixture::write(root.join("crates/pages/src/lib.rs"), "use ui::SlPage;\n").unwrap();
+        fixture::write(
             root.join("crates/pages/views/card.askama"),
             "<sl-template></sl-template>\n",
         )
         .unwrap();
-        sofi_io::fixtures::write(root.join("crates/other/src/lib.rs"), "use ui::SlIgnoredCrate;\n")
+        fixture::write(root.join("crates/other/src/lib.rs"), "use ui::SlIgnoredCrate;\n").unwrap();
+        fixture::write(root.join("public/vendor/skip.html"), "<sl-vendored></sl-vendored>\n")
             .unwrap();
-        sofi_io::fixtures::write(
-            root.join("public/vendor/skip.html"),
-            "<sl-vendored></sl-vendored>\n",
-        )
-        .unwrap();
 
         let default = UsedMentions::scan_project(root, Some(Path::new("public/vendor")));
         assert!(default.tags().contains("sl-default"));

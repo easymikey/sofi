@@ -76,9 +76,9 @@ mod tests {
         let pins = dep();
         let package = cache.package(&pins.get("dep").unwrap().integrity);
         let manifest = package.path().join("package.json");
-        fixture::new_dir(package.path()).unwrap();
-        fixture::put(&manifest, r#"{"name":"dep","types":"index.d.ts"}"#).unwrap();
-        fixture::put(package.path().join("index.d.ts"), "export type Mode = 'linked';").unwrap();
+        fixture::create_dir(package.path()).unwrap();
+        fixture::write(&manifest, r#"{"name":"dep","types":"index.d.ts"}"#).unwrap();
+        fixture::write(package.path().join("index.d.ts"), "export type Mode = 'linked';").unwrap();
         let link = manifest.ancestors().nth(level).unwrap();
         let target = tmp.path().join("other");
         fixture::redirect(link, &target).unwrap();
@@ -130,16 +130,19 @@ mod tests {
     #[cfg(unix)]
     fn a_types_directory_that_links_outside_the_package_is_not_read() {
         let outside = tempfile::tempdir().unwrap();
-        fixture::put(outside.path().join("secret.d.ts"), "export type Secret = 'leak' | 'out';\n")
-            .unwrap();
+        fixture::write(
+            outside.path().join("secret.d.ts"),
+            "export type Secret = 'leak' | 'out';\n",
+        )
+        .unwrap();
         let package = tempfile::tempdir().unwrap();
-        fixture::link(outside.path(), package.path().join("t")).unwrap();
-        fixture::put(
+        fixture::symlink(outside.path(), package.path().join("t")).unwrap();
+        fixture::write(
             package.path().join("package.json"),
             r#"{"name": "linked", "types": "t/index.d.ts"}"#,
         )
         .unwrap();
-        fixture::copy_manifest(
+        fixture::copy(
             "fixtures/boundary/by-package-json/custom-elements.json",
             package.path().join("custom-elements.json"),
         )

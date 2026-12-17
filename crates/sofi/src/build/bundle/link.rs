@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
 use super::{
+    BundleError,
     registry::PackageRegistry,
     trace::{ModuleGraph, ParsedModule, trace_graph},
 };
@@ -40,14 +41,14 @@ pub struct BundledJs {
 pub fn bundle_esm(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
-) -> Result<BundledJs, String> {
+) -> Result<BundledJs, BundleError> {
     bundle_entries(registry, entry_specifiers.iter().map(String::as_str))
 }
 
 pub(in crate::build) fn bundle_entries<'s>(
     registry: &PackageRegistry,
     entry_specifiers: impl Iterator<Item = &'s str>,
-) -> Result<BundledJs, String> {
+) -> Result<BundledJs, BundleError> {
     // Keep source and AST together only through linking, not through minification.
     let unminified = {
         let arena = Allocator::default();
@@ -103,11 +104,11 @@ fn fold_browser_define<'a>(visitor: &mut BrowserDefines<'a>, expr: &mut Expressi
     }
 }
 
-pub(super) fn minify_esm(source: &str) -> Result<String, String> {
+pub(super) fn minify_esm(source: &str) -> Result<String, BundleError> {
     let allocator = Allocator::default();
     let mut ret = Parser::new(&allocator, source, SourceType::mjs()).parse();
     if let Some(err) = ret.diagnostics.first() {
-        return Err(format!("internal bundler generated invalid JS: {err}"));
+        return Err(BundleError::Link(format!("internal bundler generated invalid JS: {err}")));
     }
     let scoping = SemanticBuilder::new().build(&ret.program).semantic.into_scoping();
     if scoping.root_unresolved_references().contains_key("process") {
@@ -123,7 +124,7 @@ pub(super) fn minify_esm(source: &str) -> Result<String, String> {
         .code)
 }
 
-fn assemble_bundle(graph: &ModuleGraph<'_>) -> Result<String, String> {
+fn assemble_bundle(graph: &ModuleGraph<'_>) -> Result<String, BundleError> {
     if graph.modules.is_empty() {
         return Ok(String::new());
     }
@@ -149,7 +150,7 @@ fn assemble_bundle(graph: &ModuleGraph<'_>) -> Result<String, String> {
     graph.modules.iter().try_for_each(|module| {
         let rewritten = rewrite_module(module, graph)?;
         let () = writeln!(out, "function(__ex) {{\n{rewritten}\n}},").unwrap_or(());
-        Ok::<_, String>(())
+        Ok::<_, BundleError>(())
     })?;
     out += "];\n";
     graph.entries.iter().for_each(|entry_id| {
@@ -169,13 +170,6 @@ impl ModuleRewrite {
     fn edit(&mut self, start: usize, end: usize, replacement: String) {
         self.edits.entry((start, end, self.edits.len())).or_insert(replacement);
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("invalid JSON module {}: {source}", path.display())]
-struct JsonModuleError<'a> {
-    path: &'a Path,
-    source: serde_json::Error,
 }
 
 // IgnoredAny uses a growable stack instead of serde_json's normal recursion limit.
@@ -201,8 +195,8 @@ fn check_json_depth(text: &str) -> Result<(), serde_json::Error> {
     Ok(())
 }
 
-fn rewrite_json_module<'a>(path: &'a Path, source: &str) -> Result<String, JsonModuleError<'a>> {
-    let invalid = |err| JsonModuleError { path, source: err };
+fn rewrite_json_module(path: &Path, source: &str) -> Result<String, BundleError> {
+    let invalid = |err| BundleError::JsonModule { path: path.into(), source: err };
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
     check_json_depth(text).map_err(invalid)?;
     // Validate the entire document without rounding numbers or rejecting 1e400.
@@ -220,12 +214,15 @@ fn rewrite_json_module<'a>(path: &'a Path, source: &str) -> Result<String, JsonM
     Ok(format!("__ex.default = JSON.parse({literal});"))
 }
 
-fn rewrite_module(module: &ParsedModule<'_>, graph: &ModuleGraph<'_>) -> Result<String, String> {
+fn rewrite_module(
+    module: &ParsedModule<'_>,
+    graph: &ModuleGraph<'_>,
+) -> Result<String, BundleError> {
     if module.path.extension().and_then(|e| e.to_str()) == Some("json") {
-        return rewrite_json_module(&module.path, module.source).map_err(|err| err.to_string());
+        return rewrite_json_module(&module.path, module.source);
     }
     if let Some(err) = &module.analysis.parse_error {
-        return Err(format!("failed to parse {}: {err}", module.path.display()));
+        return Err(BundleError::Parse { path: module.path.clone(), message: err.clone() });
     }
     let mut ctx = RewriteCtx {
         path: &module.path,
@@ -267,7 +264,7 @@ fn rewrite_require(
     graph: &ModuleGraph<'_>,
     span: Span,
     spec: &str,
-) -> Result<(), String> {
+) -> Result<(), BundleError> {
     let &id = ctx.deps.get(spec).ok_or_else(|| unresolved_spec_error(ctx.path, spec))?;
     let raw = graph.modules.get(id).is_some_and(|target| {
         target.analysis.wrapper || target.path.extension().is_some_and(|ext| ext == "json")
@@ -286,8 +283,11 @@ struct RewriteCtx<'a> {
     next_tmp: usize,
 }
 
-fn unresolved_spec_error(path: &Path, spec: &str) -> String {
-    format!("cannot bundle `{}`: unresolved or external module specifier `{spec}`", path.display())
+fn unresolved_spec_error(path: &Path, spec: &str) -> BundleError {
+    BundleError::Link(format!(
+        "cannot bundle `{}`: unresolved or external module specifier `{spec}`",
+        path.display()
+    ))
 }
 
 fn fresh_tmp(ctx: &mut RewriteCtx<'_>, prefix: &str) -> String {
@@ -304,7 +304,7 @@ fn visit_dynamic_import(ctx: &mut RewriteCtx<'_>, span: Option<Span>, spec: &str
     ctx.rewrite.edit(start, end, format!("Promise.resolve(__e({dep_id}))"));
 }
 
-fn visit_top_statement(ctx: &mut RewriteCtx<'_>, stmt: &Statement<'_>) -> Result<(), String> {
+fn visit_top_statement(ctx: &mut RewriteCtx<'_>, stmt: &Statement<'_>) -> Result<(), BundleError> {
     let Some(decl) = stmt.as_module_declaration() else {
         return Ok(());
     };
@@ -336,7 +336,7 @@ fn is_type_import_spec(specifier: &oxc_ast::ast::ImportDeclarationSpecifier<'_>)
 fn rewrite_import(
     ctx: &mut RewriteCtx<'_>,
     decl: &oxc_ast::ast::ImportDeclaration<'_>,
-) -> Result<(), String> {
+) -> Result<(), BundleError> {
     let only_types = decl.import_kind.is_type()
         || decl
             .specifiers
@@ -419,7 +419,7 @@ fn rewrite_export_named(ctx: &mut RewriteCtx<'_>, decl: &oxc_ast::ast::ExportNam
 fn rewrite_export_from(
     ctx: &mut RewriteCtx<'_>,
     decl: &oxc_ast::ast::ExportFromDeclaration<'_>,
-) -> Result<(), String> {
+) -> Result<(), BundleError> {
     let only_types = decl.export_kind.is_type()
         || (!decl.specifiers.is_empty() && decl.specifiers.iter().all(|s| s.export_kind.is_type()));
     if only_types {
@@ -508,7 +508,7 @@ fn push_named_default_export(
 fn rewrite_export_all(
     ctx: &mut RewriteCtx<'_>,
     decl: &oxc_ast::ast::ExportAllDeclaration<'_>,
-) -> Result<(), String> {
+) -> Result<(), BundleError> {
     if decl.export_kind.is_type() {
         let (start, end) = span_range(ctx.source, decl.span);
         ctx.rewrite.edit(start, end, String::new());

@@ -11,13 +11,11 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(feature = "pretty")]
-use sofi_types::reconcile::ModuleGating;
 use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
     element::TagName,
     paths::{normal, overlap},
-    reconcile::{FeatureConflict, FeatureTable, ManagedOutput, scope_for},
+    reconcile::{FeatureConflict, FeatureTable, ForeignFileConflict, ManagedOutput},
 };
 
 use super::elements::GeneratedSource;
@@ -56,6 +54,15 @@ use crate::{
 #[must_use]
 pub struct Codegen {
     placements: Vec<Placement>,
+    pub(super) warnings: Warnings,
+}
+
+/// Suppression wins when plans combine; the default is the identity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Warnings {
+    #[default]
+    Emit,
+    Suppress,
 }
 
 /// A validated relative placement path under an output root with only
@@ -171,6 +178,7 @@ impl Codegen {
     ) -> Self {
         let path: PathBuf = path.into();
         Self {
+            warnings: Warnings::Emit,
             placements: vec![Placement {
                 path: normal(&path),
                 layout,
@@ -179,12 +187,33 @@ impl Codegen {
         }
     }
 
+    /// Suppresses manifest diagnostics and `[features]` hints from [`Self::run`].
+    ///
+    /// Cargo still receives `cargo::rerun-if-changed=` directives and warnings
+    /// for paths it cannot watch safely. Errors still fail the build.
+    /// Combining plans makes the whole plan quiet if any input is quiet.
+    /// An empty collection leaves other plans unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use sofi::{Codegen, html::Elements};
+    ///
+    /// fn main() -> Result<(), sofi::Errors> {
+    ///     Codegen::file("ui.rs", Elements::new("custom-elements.json")).quiet().run()
+    /// }
+    /// ```
+    pub fn quiet(self) -> Self {
+        Self { warnings: Warnings::Suppress, ..self }
+    }
+
     /// For a build script: writes the plan into `OUT_DIR` and tells cargo
     /// what to watch. Prints `cargo::rerun-if-changed=` for every manifest,
     /// also of a placement that failed, so cargo runs the script again once
     /// the manifest is fixed, and for the package.json and `.d.ts` files that
     /// were read; then, when nothing failed, `cargo::warning=` for every
-    /// diagnostic.
+    /// diagnostic unless [`Self::quiet`] is set. With `packages` enabled,
+    /// feature hints omit entries already satisfied by the crate's `Cargo.toml`.
     ///
     /// # Errors
     ///
@@ -384,7 +413,13 @@ fn place_checked(
 
 impl FromIterator<Codegen> for Codegen {
     fn from_iter<I: IntoIterator<Item = Self>>(iter: I) -> Self {
-        Self { placements: iter.into_iter().flat_map(|plan| plan.placements).collect() }
+        let mut warnings = Warnings::default();
+        let placements = iter
+            .into_iter()
+            .inspect(|plan| warnings = warnings.max(plan.warnings))
+            .flat_map(|plan| plan.placements)
+            .collect();
+        Self { placements, warnings }
     }
 }
 
@@ -497,10 +532,10 @@ impl PlacementResults {
         root: Result<impl AsRef<Path>, Error>,
     ) -> Result<WritePlan, Errors> {
         let (validation, placements, output) = build_output(self);
-        let scopes: Vec<_> = placements.iter().map(GeneratedPlacement::scope).collect();
+        let outputs: Vec<_> = placements.iter().map(GeneratedPlacement::managed_output).collect();
         let target = root
             .map_err(Errors::from)
-            .and_then(|dir| WritePlan::plan(dir.as_ref(), placements, output, &scopes));
+            .and_then(|dir| WritePlan::plan(dir.as_ref(), placements, output, &outputs));
         both(validation, target).map(|((), write_plan)| write_plan)
     }
 }
@@ -594,7 +629,7 @@ impl WritePlan {
         root: &Path,
         placements: Vec<GeneratedPlacement>,
         output: CodegenOutput,
-        scopes: &[ManagedOutput],
+        outputs: &[ManagedOutput],
     ) -> Result<Self, Errors> {
         let dirs = placements.iter().filter_map(GeneratedPlacement::dir);
         let disk = write::target_disk_entries(root, dirs, &output.files)?;
@@ -602,9 +637,12 @@ impl WritePlan {
             .files
             .keys()
             .filter(|path| disk.get(*path) == Some(&write::Target::Foreign))
-            .map(|path| Error::Placement {
-                path: scope_path(scope_for(scopes, path)),
-                problem: PlacementProblem::NotGenerated(root.join(path)),
+            .map(|path| ForeignFileConflict::new(outputs, path))
+            .map(|conflict| Error::Placement {
+                path: match conflict.output {
+                    ManagedOutput::SingleFile(path) | ManagedOutput::ModuleDir(path) => path,
+                },
+                problem: PlacementProblem::NotGenerated(root.join(conflict.path)),
             });
         check(conflicts.collect())?;
         let write = output
@@ -632,13 +670,6 @@ impl WritePlan {
     pub(crate) fn apply(&self) -> Result<(), Error> {
         let files = self.output.files.iter().filter(|(path, _)| self.write.contains(*path));
         write::apply(&self.root, files, &self.remove)
-    }
-}
-
-fn scope_path(scope: ManagedOutput) -> PathBuf {
-    match scope {
-        ManagedOutput::SingleFile(path) => path,
-        ManagedOutput::ModuleDir { dir, .. } => dir,
     }
 }
 
@@ -798,17 +829,12 @@ impl GeneratedPlacement {
     }
 
     /// The managed output of this placement under the output root.
-    fn scope(&self) -> ManagedOutput {
+    fn managed_output(&self) -> ManagedOutput {
+        let path = self.path.as_path().to_path_buf();
         match &self.destination {
-            Destination::File => ManagedOutput::SingleFile(self.path.as_path().to_path_buf()),
+            Destination::File => ManagedOutput::SingleFile(path),
             #[cfg(feature = "pretty")]
-            Destination::Modules { features } => ManagedOutput::ModuleDir {
-                dir: self.path.as_path().to_path_buf(),
-                gating: features
-                    .as_ref()
-                    .map(|_| ModuleGating::Features)
-                    .unwrap_or(ModuleGating::Plain),
-            },
+            Destination::Modules { .. } => ManagedOutput::ModuleDir(path),
         }
     }
 
@@ -902,11 +928,12 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
     let elements =
         Arc::new(CountingGenerator { inner, generation_count: Arc::clone(generation_count) });
     let placement = Placement { path: path.into(), layout: Layout::File, elements };
-    Codegen { placements: vec![placement] }
+    Codegen { placements: vec![placement], warnings: Warnings::Emit }
 }
 
 #[cfg(test)]
 mod tests {
+    use sofi_testkit::fixture;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -928,9 +955,9 @@ mod tests {
         let alias = dir.path().join("ui/MOD.rs");
         let expected = &generated.files[Path::new("ui/mod.rs")];
         sofi_io::remove_file(&path).unwrap();
-        sofi_io::fixtures::write(alias, old.unwrap_or(expected)).unwrap();
+        fixture::write(alias, old.unwrap_or(expected)).unwrap();
         plan.write_to(dir.path()).unwrap();
-        assert_eq!(sofi_io::fixtures::read_to_string(path).unwrap(), *expected);
+        assert_eq!(fixture::read_text(path).unwrap(), *expected);
         assert_eq!(
             sofi_io::read_dir(dir.path().join("ui")).unwrap().count(),
             generated.files.len()
@@ -948,8 +975,8 @@ mod tests {
             files: BTreeMap::from([(path.clone(), text)]),
             ..CodegenOutput::default()
         };
-        let scopes = [ManagedOutput::SingleFile(path.clone())];
-        let plan = |output| WritePlan::plan(dir.path(), vec![], output, &scopes).unwrap();
+        let outputs = [ManagedOutput::SingleFile(path.clone())];
+        let plan = |output| WritePlan::plan(dir.path(), vec![], output, &outputs).unwrap();
         let initial = plan(at_limit);
         initial.apply().unwrap();
         let same = plan(initial.output);
@@ -965,7 +992,7 @@ mod tests {
             std::io::ErrorKind::FileTooLarge
         );
         let file = dir.path().join(&path);
-        sofi_io::fixtures::set_modified(&file, std::time::Duration::from_secs(60)).unwrap();
+        fixture::set_modified(&file, std::time::Duration::from_secs(60)).unwrap();
         let before = sofi_io::metadata(&file).unwrap().modified().unwrap();
         let repeated = plan(changed.output);
         repeated.apply().unwrap();
@@ -1053,10 +1080,14 @@ mod tests {
 
         let idempotent =
             Codegen::from([Codegen::features("a", m1.clone()), Codegen::features("b", m1.clone())]);
-        generated(&idempotent).unwrap();
+        assert_eq!(generated(&idempotent).unwrap().features["x-a"], ["x-b"]);
 
         let conflicting = Codegen::from([Codegen::features("a", m1), Codegen::features("b", m2)]);
-        let err = generated(&conflicting).unwrap_err().to_string();
+        let errors = generated(&conflicting).unwrap_err();
+        let diagnostics: Vec<_> =
+            errors.iter().map(|error| (error.diagnostic_code(), error.diagnostic_path())).collect();
+        assert_eq!(diagnostics, [("SOFI0519", Some(Path::new("b")))]);
+        let err = errors.to_string();
         assert!(err.contains("x-a"), "{err}");
         assert!(err.contains("conflicts"), "{err}");
     }

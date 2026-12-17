@@ -650,7 +650,7 @@ fn print_event(event: &Event) {
     drop(writeln!(std::io::stderr(), "{event}"));
 }
 
-/// Applies `report.effects` in a staged transaction and prints the report.
+/// Applies `report.changes` in a staged transaction and prints the report.
 fn carry_out(
     report: Report,
     cli: &Cli,
@@ -666,7 +666,7 @@ fn carry_out(
     let quiet_pins = cli.quiet
         && format == Format::Json
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
-    commit_effects(report.effects, responses, verbosity)?;
+    commit_changes(report.changes, responses, verbosity)?;
     // A closed stream only loses the lines, not the run.
     report.lines.iter().for_each(|line| drop(writeln!(std::io::stdout(), "{line}")));
     report
@@ -692,14 +692,14 @@ struct ProjectEdit<'r> {
     order: u8,
 }
 
-enum GeneratedSource {
+enum StagedSource {
     Bytes(Vec<u8>),
     Copy(PathBuf),
 }
 
 struct GeneratedWrite {
     path: PathBuf,
-    source: GeneratedSource,
+    source: StagedSource,
     guard_root: Option<PathBuf>,
     mode: Option<u32>,
     role: FileRole,
@@ -710,9 +710,9 @@ struct GeneratedRemove {
     guard_root: PathBuf,
 }
 
-struct PartitionedEffects<'r>(Vec<ClassifiedOp<'r>>);
+struct PartitionedChanges<'r>(Vec<ClassifiedOp<'r>>);
 
-impl<'r> PartitionedEffects<'r> {
+impl<'r> PartitionedChanges<'r> {
     fn project_edits(&self) -> Vec<&ProjectEdit<'r>> {
         let mut edits: Vec<_> = self
             .0
@@ -753,15 +753,15 @@ struct StagedWrite {
     role: FileRole,
 }
 
-/// Executes `effects` in one staged order:
+/// Executes `changes` in one staged order:
 /// validate all preconditions -> stage generated temp files -> commit CAS edits
 /// -> rename ordinary outputs then `mod.rs` -> execute guarded removals.
-fn commit_effects(
-    effects: FileChanges,
+fn commit_changes(
+    changes: FileChanges,
     responses: &Responses,
     verbosity: Verbosity,
 ) -> Result<(), file::Error> {
-    let grouped = partition_effects(effects, responses)?;
+    let grouped = partition_changes(changes, responses)?;
     let staged: Vec<StagedWrite> =
         grouped.writes().map(stage_generated).collect::<Result<_, _>>()?;
     grouped
@@ -777,17 +777,17 @@ fn commit_effects(
     grouped.into_removes().try_for_each(execute_remove)
 }
 
-fn partition_effects(
-    effects: FileChanges,
+fn partition_changes(
+    changes: FileChanges,
     responses: &Responses,
-) -> Result<PartitionedEffects<'_>, file::Error> {
-    effects
+) -> Result<PartitionedChanges<'_>, file::Error> {
+    changes
         .into_ops()
         .into_iter()
         .map(|entry| classify_op(entry, responses))
         .filter_map(Result::transpose)
         .collect::<Result<_, _>>()
-        .map(PartitionedEffects)
+        .map(PartitionedChanges)
 }
 
 fn classify_op(
@@ -802,7 +802,7 @@ fn classify_op(
         FileOp::Write { bytes, policy: WritePolicy::Generated { guard_root, mode, role } } => {
             validate_generated_write(GeneratedWrite {
                 path,
-                source: GeneratedSource::Bytes(bytes),
+                source: StagedSource::Bytes(bytes),
                 guard_root,
                 mode,
                 role,
@@ -811,7 +811,7 @@ fn classify_op(
         }
         FileOp::Copy { from, guard_root, mode } => validate_generated_write(GeneratedWrite {
             path,
-            source: GeneratedSource::Copy(from),
+            source: StagedSource::Copy(from),
             guard_root,
             mode,
             role: FileRole::Ordinary,
@@ -845,11 +845,11 @@ fn validate_generated_write(write: GeneratedWrite) -> Result<Option<GeneratedWri
         return Err(write_error(write.path, Cause::from(std::io::ErrorKind::IsADirectory)));
     }
     let unchanged = match &write.source {
-        GeneratedSource::Bytes(bytes) => {
+        StagedSource::Bytes(bytes) => {
             // Staging checks metadata again after creating missing parents.
             write.mode.is_none() && existing.is_ok() && shell::output_matches(&write.path, bytes)?
         }
-        GeneratedSource::Copy(from) => check_copy_source(from)?,
+        StagedSource::Copy(from) => check_copy_source(from)?,
     };
     Ok((!unchanged).then_some(write))
 }
@@ -874,10 +874,10 @@ fn stage_generated(write: &GeneratedWrite) -> Result<StagedWrite, file::Error> {
         result => write.mode.is_none().then_some(result.map_err(failed)?.permissions()),
     };
     let temp = match &write.source {
-        GeneratedSource::Bytes(bytes) => {
+        StagedSource::Bytes(bytes) => {
             stage_bytes(parent, bytes, write.mode, existing_permissions).map_err(failed)?
         }
-        GeneratedSource::Copy(from) => {
+        StagedSource::Copy(from) => {
             stage_copy(parent, from, write.mode, existing_permissions).map_err(failed)?
         }
     };
@@ -1084,7 +1084,7 @@ mod tests {
         std::fs::write(&outside, "mine").unwrap();
         std::os::unix::fs::symlink(&outside, &path).unwrap();
         let report = Report {
-            effects: FileChanges::new().with_write(
+            changes: FileChanges::new().with_write(
                 path.clone(),
                 b"evil".to_vec(),
                 WritePolicy::generated(Some(vendor), Some(0o755), FileRole::Ordinary),
@@ -1104,12 +1104,12 @@ mod tests {
         let path = dir.path().join("editor.json");
         std::fs::write(&path, "original").unwrap();
         shell::chmod(&path, 0).unwrap();
-        let effects = FileChanges::new().with_generated_write(
+        let changes = FileChanges::new().with_generated_write(
             path.clone(),
             b"new".to_vec(),
             Some(dir.path().to_owned()),
         );
-        let result = commit_effects(effects, &Responses::default(), Verbosity::Quiet);
+        let result = commit_changes(changes, &Responses::default(), Verbosity::Quiet);
         shell::chmod(&path, 0o600).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
         assert!(matches!(result, Err(file::Error::Read { path: failed, .. }) if failed == path));
@@ -1122,11 +1122,11 @@ mod tests {
         let blocker = dir.path().join("z_blocker");
         std::fs::write(&blocker, "not a dir").unwrap();
         let bad_target = blocker.join("nested/editor.json");
-        let effects = FileChanges::new()
+        let changes = FileChanges::new()
             .with_generated_write(first.clone(), b"new".to_vec(), Some(dir.path().to_owned()))
             // Omit guard_root on the second target so pre-validation passes and staging hits ENOTDIR.
             .with_generated_write(bad_target.clone(), b"{}".to_vec(), None);
-        let report = Report { effects, ..Report::default() };
+        let report = Report { changes, ..Report::default() };
         let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
         let err = carry_out(report, &cli, Format::Text, &Responses::default()).unwrap_err();
         assert!(matches!(err, file::Error::Write { path, .. } if path == bad_target));
@@ -1142,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn partition_effects_orders_guarded_project_ascending_and_marks_module_root() {
+    fn partition_changes_orders_guarded_project_ascending_and_marks_module_root() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("sofi.toml");
         let npmrc = dir.path().join(".npmrc");
@@ -1153,7 +1153,7 @@ mod tests {
                 .collect(),
             ..Responses::default()
         };
-        let effects = FileChanges::new()
+        let changes = FileChanges::new()
             .with_write(
                 npmrc.clone(),
                 b"rc".to_vec(),
@@ -1170,7 +1170,7 @@ mod tests {
                 b"struct Btn;".to_vec(),
                 Some(dir.path().to_owned()),
             );
-        let grouped = partition_effects(effects, &responses).unwrap();
+        let grouped = partition_changes(changes, &responses).unwrap();
         let cas_paths: Vec<_> =
             grouped.project_edits().into_iter().map(|e| e.path.clone()).collect();
         assert_eq!(cas_paths, [config, npmrc]);
@@ -1192,7 +1192,7 @@ mod tests {
         let link = dir.path().join("old.rs");
         std::os::unix::fs::symlink(dir.path().join("absent"), &link).unwrap();
         let report = Report {
-            effects: FileChanges::new().with_generated_remove(link.clone(), dir.path().to_owned()),
+            changes: FileChanges::new().with_generated_remove(link.clone(), dir.path().to_owned()),
             ..Report::default()
         };
         let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
@@ -1213,14 +1213,14 @@ mod tests {
             read: paths.iter().map(|path| (path.clone(), shell::read_file(path))).collect(),
             ..Responses::default()
         };
-        let effects = FileChanges::new()
+        let changes = FileChanges::new()
             .with_project_edit(config.clone(), b"planned".to_vec(), Expected::OriginalRead)
             .with_write(
                 registry.clone(),
                 b"planned".to_vec(),
                 WritePolicy::guarded_project(Expected::OriginalRead, 1),
             );
-        let report = Report { effects, ..Report::default() };
+        let report = Report { changes, ..Report::default() };
         std::fs::write(&registry, "# concurrent edit").unwrap();
         let cli = Cli::try_parse_from(["sofi", "add", "lit"]).unwrap();
         assert_eq!(
@@ -1262,7 +1262,7 @@ mod tests {
         shell::chmod(&src, 0o777).unwrap();
 
         let report = Report {
-            effects: FileChanges::new().with_copy(
+            changes: FileChanges::new().with_copy(
                 file::CopyPair { from: src.clone(), to: dst.clone() },
                 Some(vendor.clone()),
                 Some(0o755),
@@ -1285,7 +1285,7 @@ mod tests {
         let link = dir.path().join("link.js");
         std::os::unix::fs::symlink(&src, &link).unwrap();
         let symlink_src_report = Report {
-            effects: FileChanges::new().with_copy(
+            changes: FileChanges::new().with_copy(
                 file::CopyPair { from: link.clone(), to: dst.clone() },
                 Some(vendor.clone()),
                 Some(0o644),
@@ -1300,7 +1300,7 @@ mod tests {
         std::fs::remove_file(&dst).unwrap();
         std::os::unix::fs::symlink(dir.path().join("outside.js"), &dst).unwrap();
         let symlink_dst_report = Report {
-            effects: FileChanges::new().with_copy(
+            changes: FileChanges::new().with_copy(
                 file::CopyPair { from: src, to: dst.clone() },
                 Some(vendor),
                 Some(0o644),

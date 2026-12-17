@@ -24,6 +24,7 @@ macro_rules! generated {
 pub mod for_html {
     /// A page fixture whose tags can also be inspected during unwinding, when
     /// `render_page` cannot return the head to its caller.
+    #[cfg(feature = "real-kits")]
     pub mod scripts_shoelace {
         include!(concat!(env!("OUT_DIR"), "/for_html/scripts_shoelace.rs"));
 
@@ -44,23 +45,28 @@ pub mod for_html {
     }
 
     generated!("for_html", files: [
-        bare, button, button_serde, css, deprecated, escaping, events, json, lion, material_web, names,
-        properties, reserved, scripts_acme, scripts_dialog, scripts_material,
-        scripts_webawesome, shoelace, slot_entities, stripped_helpers, webawesome
+        bare, button, button_serde, css, deprecated, escaping, events, json, names,
+        properties, reserved, scripts_dialog, slot_entities, stripped_helpers
     ], modules: [
         colliding_features, colliding_modules, details_features, details_split,
         keyword_features, keyword_modules
     ]);
+    #[cfg(feature = "real-kits")]
+    generated!("for_html", files: [
+        lion, material_web, scripts_acme, scripts_material, scripts_webawesome, shoelace, webawesome
+    ], modules: []);
 }
 
 /// The maud port.
 #[cfg(feature = "maud")]
 pub mod for_maud {
-    generated!("for_maud", files: [button, button_acme, deprecated, shoelace],
-        modules: [shoelace_split]);
+    generated!("for_maud", files: [button, button_acme, deprecated], modules: []);
+    #[cfg(feature = "real-kits")]
+    generated!("for_maud", files: [shoelace], modules: [shoelace_split]);
 
     /// Generated files must work with `include!()` even when another item
     /// precedes them, and private generated items must not emit `dead_code`.
+    #[cfg(feature = "real-kits")]
     #[deny(dead_code)]
     pub mod include_after_item {
         /// A preceding item to prove `include!()` needs no inner crate/module attributes.
@@ -73,15 +79,19 @@ pub mod for_maud {
 /// The askama port.
 #[cfg(feature = "askama")]
 pub mod for_askama {
-    generated!("for_askama", files: [button, shoelace], modules: []);
+    generated!("for_askama", files: [button], modules: []);
+    #[cfg(feature = "real-kits")]
+    generated!("for_askama", files: [shoelace], modules: []);
 }
 
 /// The leptos port.
 #[cfg(feature = "leptos")]
 pub mod for_leptos {
     generated!("for_leptos", files: [
-        binary_tag, binding_locals, button, button_acme, clash, details, dotted_tag, emoji_tag, plain, raw, shoelace, unicode_tag
-    ], modules: [details_features, shoelace_split]);
+        binary_tag, binding_locals, button, button_acme, clash, details, dotted_tag, emoji_tag, plain, raw, unicode_tag
+    ], modules: [details_features]);
+    #[cfg(feature = "real-kits")]
+    generated!("for_leptos", files: [shoelace], modules: [shoelace_split]);
 
     #[cfg(test)]
     mod tests {
@@ -158,9 +168,11 @@ pub mod for_leptos {
 #[cfg(feature = "dioxus")]
 pub mod for_dioxus {
     generated!("for_dioxus", files: [
-        binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw, shoelace,
+        binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw,
         slot_and_property, slot_entities, stripped_helpers, unicode_tag
-    ], modules: [details_features, shoelace_split]);
+    ], modules: [details_features]);
+    #[cfg(feature = "real-kits")]
+    generated!("for_dioxus", files: [shoelace], modules: [shoelace_split]);
 
     #[cfg(test)]
     mod tests {

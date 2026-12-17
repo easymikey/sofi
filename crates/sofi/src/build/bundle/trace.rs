@@ -5,7 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::registry::{BrowserResolver, PackageRegistry, canonical_or, registry_resolver};
+use super::BundleError;
+use super::registry::{BrowserResolver, PackageRegistry, canonicalize_or_keep, registry_resolver};
 use crate::{
     PackageName,
     packages::exports::{is_relative_or_internal, split_bare},
@@ -27,7 +28,7 @@ use oxc_span::{SourceType, Span};
 pub fn reachable_package_files(
     registry: &PackageRegistry,
     entry_specifiers: &[String],
-) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, String> {
+) -> Result<BTreeMap<PathBuf, BTreeSet<PathBuf>>, BundleError> {
     let mut tracer = Tracer::new(registry, None);
     tracer.trace_entries(entry_specifiers.iter().map(String::as_str))?;
     let mut files: Vec<_> = tracer
@@ -61,7 +62,7 @@ pub(super) fn trace_graph<'a, 's>(
     arena: &'a Allocator,
     registry: &PackageRegistry,
     entry_specifiers: impl Iterator<Item = &'s str>,
-) -> Result<ModuleGraph<'a>, String> {
+) -> Result<ModuleGraph<'a>, BundleError> {
     let mut tracer = Tracer::new(registry, Some(arena));
     let ids = tracer.trace_entries(entry_specifiers)?;
     let mut seen = vec![false; tracer.modules.len()];
@@ -94,17 +95,17 @@ impl<'a, 'r> Tracer<'a, 'r> {
     fn trace_entries<'s>(
         &mut self,
         specs: impl Iterator<Item = &'s str>,
-    ) -> Result<Vec<usize>, String> {
+    ) -> Result<Vec<usize>, BundleError> {
         let entries = specs.filter_map(|spec| visit_entry_spec(self, spec).transpose()).collect();
         self.resolver.oversized.try_recv().ok().map(|p| oversized_error(&p)).unwrap_or(entries)
     }
 }
 
-fn oversized_error(path: &Path) -> Result<Vec<usize>, String> {
-    Err(crate::build::at_path(path, &crate::files::read::too_large()).to_string())
+fn oversized_error(path: &Path) -> Result<Vec<usize>, BundleError> {
+    Err(BundleError::Io { path: path.into(), source: crate::files::read::text_file_too_large() })
 }
 
-fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<usize>, String> {
+fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<usize>, BundleError> {
     if let Some(path) = tracer.registry.locked_entries.as_ref().and_then(|files| files.get(spec)) {
         return visit_module_path(tracer, path, spec, None).map(Some);
     }
@@ -114,11 +115,11 @@ fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<us
     visit_module_path(tracer, &path, spec, None).map(Some)
 }
 
-fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>, String> {
+fn missing_entry(registry: &PackageRegistry, spec: &str) -> Result<Option<usize>, BundleError> {
     if registry.locked_entries.is_some() {
-        return Err(format!(
+        return Err(BundleError::Resolve(format!(
             "component module `{spec}` does not resolve in the locked package set"
-        ));
+        )));
     }
     Ok(None)
 }
@@ -128,8 +129,8 @@ fn visit_module_path<'r>(
     path: &Path,
     via: &str,
     parent: Option<&'r PackageName>,
-) -> Result<usize, String> {
-    let canonical = canonical_or(path);
+) -> Result<usize, BundleError> {
+    let canonical = canonicalize_or_keep(path);
     // A bundle needs one copy per physical module. Unbundled relative imports
     // must keep the importer's URL even when they enter a nested package.
     let route = if tracer.bundle_arena.is_some() {
@@ -148,7 +149,7 @@ fn visit_module_path<'r>(
         }
     }
     let source = crate::files::read::text(&canonical)
-        .map_err(|err| format!("cannot read JS module {}: {err}", canonical.display()))?;
+        .map_err(|source| BundleError::Io { path: canonical.clone(), source })?;
     let Some(arena) = tracer.bundle_arena else {
         // Only owned specifiers outlive this module's source and parser arena.
         let specs = module_dependencies(&Allocator::default(), &canonical, &source).0;
@@ -244,7 +245,7 @@ fn trace_dependency<'r>(
     file: &Path,
     spec: &str,
     route: Option<&'r PackageName>,
-) -> Result<Option<usize>, String> {
+) -> Result<Option<usize>, BundleError> {
     tracer
         .registry
         .resolve_from_file(&tracer.resolver, file, spec)?

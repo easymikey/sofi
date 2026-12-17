@@ -51,7 +51,7 @@ pub enum BuildError {
     },
     /// Browser entry resolution or JavaScript bundling failed.
     #[error("cannot bundle browser modules: {0}")]
-    Bundle(String),
+    Bundle(#[from] super::bundle::BundleError),
     /// Invalid requested configuration or inputs.
     #[error("{0}")]
     InvalidInput(String),
@@ -96,7 +96,7 @@ impl BuildError {
             Self::MissingPackage(_) => "SOFI0109",
             Self::Library { .. } => "SOFI0821",
             Self::Codegen { source, .. } => generator_code(source),
-            Self::Bundle(_) => "SOFI0822",
+            Self::Bundle(source) => source.diagnostic_code(),
             Self::InvalidInput(_) => "SOFI0823",
             Self::Path { .. } => "SOFI0824",
             Self::Io(_) => "SOFI0825",
@@ -192,6 +192,7 @@ fn cause_ref<'a, T: StdError + 'static>(cause: &'a (dyn StdError + 'static)) -> 
 mod tests {
     use super::BuildError;
     use crate::{Error, Errors};
+    use sofi_testkit::fixture;
 
     #[test]
     fn build_script_reports_generator_codes_in_source_order_without_changing_display() {
@@ -224,7 +225,7 @@ mod tests {
     fn malformed_build_config_does_not_expose_toml_in_build_script_output() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("sofi.toml");
-        sofi_io::fixtures::write(&config, "[dependencies]\nkit = 'private-value").unwrap();
+        fixture::write(&config, "[dependencies]\nkit = 'private-value").unwrap();
         let error =
             super::super::sync_used_bundle_to_out_dir(root.path(), &root.path().join("out"), None)
                 .unwrap_err();

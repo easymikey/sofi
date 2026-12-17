@@ -37,14 +37,14 @@ const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz"
 
 /// A report that says `lines` and writes `out.txt`.
 fn output_report(lines: Vec<String>) -> Report {
-    let effects = FileChanges::new().with_generated_write("out.txt".into(), vec![1], None);
-    Report { effects, lines, ..Report::default() }
+    let changes = FileChanges::new().with_generated_write("out.txt".into(), vec![1], None);
+    Report { changes, lines, ..Report::default() }
 }
 
 /// The report of a round, as its lines and how many files it writes.
 fn report_output(command: impl Command, responses: &Responses) -> Option<(Vec<String>, usize)> {
     round_report(run(command, responses, Verbosity::Normal))
-        .map(|report| (report.lines, report.effects.len()))
+        .map(|report| (report.lines, report.changes.len()))
 }
 
 /// The answers of a project whose `path` is `text`.
@@ -404,7 +404,7 @@ fn fulfil_from_pool(
 fn report_key(
     report: Report,
 ) -> (FileChanges, Vec<String>, Vec<String>, usize, crate::report::ExitStatus) {
-    (report.effects, report.lines, report.stderr, report.errors.len(), report.status)
+    (report.changes, report.lines, report.stderr, report.errors.len(), report.status)
 }
 
 fn check_and_append_events(

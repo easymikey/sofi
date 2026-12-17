@@ -3,7 +3,7 @@
 #[path = "registry_edit.rs"]
 mod registry_edit;
 
-use sofi_types::validated::{NonEmptyVec, Validated, collect_validated};
+use sofi_types::validated::{self, NonEmptyVec, Validated};
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
@@ -172,7 +172,7 @@ impl ConfigDocument {
     ///
     /// The problems of the entries that have no single source.
     pub fn dependencies(&self) -> Result<Vec<(String, Source)>, Vec<Problem>> {
-        collect_validated(
+        validated::collect(
             self.entries(DEPENDENCIES).map(|(name, item)| source_of(&self.path, name, item)),
         )
         .map_err(NonEmptyVec::into_vec)

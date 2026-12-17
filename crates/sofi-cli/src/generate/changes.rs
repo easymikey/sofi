@@ -8,13 +8,12 @@ use sofi::{CodegenOutput, Error, Errors, PlacementProblem};
 use sofi_core::{
     exchange::CodegenChanges,
     report::reconcile::{
-        DiskEntry, FeatureTable, GENERATED_HEADER, ManagedOutput, ModuleGating, ReconcileConflict,
-        ReconcileInput, reconcile,
+        DiskEntry, ForeignFileConflict, GENERATED_HEADER, ManagedOutput, ReconcileInput, reconcile,
     },
     validated::NonEmptyVec,
 };
 
-use super::job::{DirectoryLayout, Job, JobOutput};
+use super::job::{Job, JobOutput};
 
 /// What `job` would change, or every problem with it.
 pub(crate) fn plan(job: &Job, mut generated: CodegenOutput) -> Result<CodegenChanges, Errors> {
@@ -28,10 +27,10 @@ fn reconcile_job(
     disk: &BTreeMap<PathBuf, DiskEntry>,
 ) -> Result<CodegenChanges, Errors> {
     let root = job.output().root();
-    let scopes = job_scopes(job.output(), &generated);
+    let outputs = job_outputs(job.output(), &generated);
     let CodegenOutput { files, diagnostics, features, .. } = generated;
-    let input = ReconcileInput { scopes, files, features: FeatureTable::new() };
-    let plan = reconcile(&input, disk).map_err(|conflicts| combine_conflicts(root, conflicts))?;
+    let input = ReconcileInput { outputs: &outputs, files: &files };
+    let plan = reconcile(input, disk).map_err(|conflicts| combine_conflicts(root, conflicts))?;
     Ok(CodegenChanges {
         root: root.to_path_buf(),
         diagnostics,
@@ -46,7 +45,7 @@ fn reconcile_job(
     })
 }
 
-fn combine_conflicts(root: &Path, conflicts: NonEmptyVec<ReconcileConflict>) -> Errors {
+fn combine_conflicts(root: &Path, conflicts: NonEmptyVec<ForeignFileConflict>) -> Errors {
     let (head, tail) = conflicts.into_parts();
     let first = Errors::from(reconcile_error(root, head));
     tail.into_iter()
@@ -55,37 +54,21 @@ fn combine_conflicts(root: &Path, conflicts: NonEmptyVec<ReconcileConflict>) -> 
         .fold(first, Errors::combine)
 }
 
-fn job_scopes(output: &JobOutput, generated: &CodegenOutput) -> Vec<ManagedOutput> {
+fn job_outputs(output: &JobOutput, generated: &CodegenOutput) -> Vec<ManagedOutput> {
     match output {
-        JobOutput::ModuleDir { dir, layout, .. } => {
-            let gating = match layout {
-                DirectoryLayout::Modules => ModuleGating::Plain,
-                DirectoryLayout::Features => ModuleGating::Features,
-            };
-            vec![ManagedOutput::ModuleDir { dir: dir.clone(), gating }]
-        }
+        JobOutput::ModuleDir { dir, .. } => vec![ManagedOutput::ModuleDir(dir.clone())],
         JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => {
             generated.files.keys().cloned().map(ManagedOutput::SingleFile).collect()
         }
     }
 }
 
-fn reconcile_error(root: &Path, conflict: ReconcileConflict) -> Error {
-    match conflict {
-        ReconcileConflict::ForeignFile { scope, path } => {
-            let placement = match scope {
-                ManagedOutput::SingleFile(file) => file,
-                ManagedOutput::ModuleDir { dir, .. } => dir,
-            };
-            Error::Placement {
-                path: placement,
-                problem: PlacementProblem::NotGenerated(root.join(path)),
-            }
-        }
-        ReconcileConflict::Feature(conflict) => Error::Write {
-            path: PathBuf::from("Cargo.toml"),
-            source: std::io::Error::other(conflict),
+fn reconcile_error(root: &Path, conflict: ForeignFileConflict) -> Error {
+    Error::Placement {
+        path: match conflict.output {
+            ManagedOutput::SingleFile(path) | ManagedOutput::ModuleDir(path) => path,
         },
+        problem: PlacementProblem::NotGenerated(root.join(conflict.path)),
     }
 }
 
@@ -253,6 +236,7 @@ mod tests {
     #[case::file("out/a.rs", Layout::File, "a.rs", "a.rs")]
     #[case::each("out", Layout::File, "a.rs", "a.rs")]
     #[case::modules("out/gen", Layout::Modules, "gen/button.rs", "gen")]
+    #[case::features("out/gen", Layout::Features, "gen/button.rs", "gen")]
     fn the_error_names_the_placement_of_the_file(
         #[case] output: &str,
         #[case] layout: Layout,
@@ -261,13 +245,12 @@ mod tests {
     ) {
         let disk = BTreeMap::from([(PathBuf::from(file), DiskEntry::Utf8("// mine".to_owned()))]);
 
-        let errors: Vec<String> =
-            reconcile_job(&job(output, layout), generated_output(file), &disk)
-                .unwrap_err()
-                .into_iter()
-                .map(|error| error.to_string())
-                .collect();
+        let errors: Vec<_> = reconcile_job(&job(output, layout), generated_output(file), &disk)
+            .unwrap_err()
+            .into_iter()
+            .map(|error| (error.diagnostic_code(), error.to_string()))
+            .collect();
 
-        assert_eq!(errors, [format!("cannot place {placement:?}")]);
+        assert_eq!(errors, [("SOFI0518", format!("cannot place {placement:?}"))]);
     }
 }

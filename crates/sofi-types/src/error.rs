@@ -8,7 +8,10 @@ use core::{
 };
 use std::path::{Path, PathBuf};
 
-use crate::{element::TagName, reconcile::FeatureConflict};
+use crate::{
+    element::TagName,
+    reconcile::{FeatureConflict, ForeignFileConflict},
+};
 
 /// A foreign error kept as the source of an [`Error`] without naming its type.
 pub type Source = Box<dyn CoreError + Send + Sync>;
@@ -240,7 +243,7 @@ impl PlacementProblem {
             Self::Parent => "SOFI0515",
             Self::Empty => "SOFI0516",
             Self::Overlaps(_) => "SOFI0517",
-            Self::NotGenerated(_) => "SOFI0518",
+            Self::NotGenerated(_) => ForeignFileConflict::DIAGNOSTIC_CODE,
         }
     }
 }

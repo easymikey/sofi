@@ -18,7 +18,7 @@ use crate::{
     command::Command,
     diagnostics,
     plan::{Plan, Project, answer::Generated},
-    report::{EffectConflict, ExitStatus, FileChanges, FileOp, Format, Report},
+    report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
@@ -191,14 +191,14 @@ fn error_report(errors: Arc<Errors>) -> Report {
 
 /// Report of `--vscode-data` / `--css-data` outputs, each guarded at its own parent directory.
 fn custom_data_report(files: Vec<(PathBuf, String)>) -> Report {
-    let effects = files.into_iter().fold(FileChanges::new(), |plan, (path, text)| {
+    let changes = files.into_iter().fold(FileChanges::new(), |plan, (path, text)| {
         let guard_root = path.parent().map(Path::to_path_buf);
         plan.with_generated_write(path, text.into_bytes(), guard_root)
     });
-    Report { effects, ..Report::default() }
+    Report { changes, ..Report::default() }
 }
 
-fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
+fn conflict_line(conflict: &FileChangeConflict, format: Format) -> String {
     let code = "SOFI0520";
     let help = diagnostics::help(code);
     match format {
@@ -217,10 +217,10 @@ fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
     }
 }
 
-fn record_effect(
+fn record_change(
     paths: &mut BTreeMap<PathBuf, Option<FileOp>>,
     (path, op): (PathBuf, FileOp),
-) -> Option<EffectConflict> {
+) -> Option<FileChangeConflict> {
     match paths.entry(path) {
         Entry::Vacant(slot) => {
             slot.insert(Some(op));
@@ -228,7 +228,7 @@ fn record_effect(
         }
         Entry::Occupied(mut slot) => {
             slot.get_mut().take_if(|existing| *existing != op)?;
-            Some(EffectConflict { path: slot.key().clone() })
+            Some(FileChangeConflict { path: slot.key().clone() })
         }
     }
 }
@@ -238,9 +238,9 @@ fn record_job(
     mut report: Report,
     format: Format,
 ) -> Report {
-    let messages = core::mem::take(&mut report.effects)
+    let messages = core::mem::take(&mut report.changes)
         .into_iter()
-        .filter_map(|entry| record_effect(paths, entry))
+        .filter_map(|entry| record_change(paths, entry))
         .map(|conflict| {
             report.status = ExitStatus::Error;
             conflict_line(&conflict, format)
@@ -256,7 +256,7 @@ pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format:
     let mut jobs: Vec<_> =
         reports.into_iter().map(|report| record_job(&mut paths, report, format)).collect();
     Report {
-        effects: paths.into_iter().filter_map(|(path, op)| Some((path, op?))).collect(),
+        changes: paths.into_iter().filter_map(|(path, op)| Some((path, op?))).collect(),
         status: jobs.iter().map(|job| job.status).max().unwrap_or_default(),
         lines: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.lines)).collect(),
         stderr: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.stderr)).collect(),
@@ -265,7 +265,7 @@ pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format:
     }
 }
 
-fn changes_effects(run: RunOptions, changes: &CodegenChanges) -> FileChanges {
+fn file_changes(run: RunOptions, changes: &CodegenChanges) -> FileChanges {
     if run.check {
         return FileChanges::new();
     }
@@ -297,8 +297,7 @@ impl RunOptions {
             Format::Json => (table.into_iter().chain(messages).collect(), Vec::new()),
             Format::Text => (table, messages),
         };
-        let effects = changes_effects(self, changes);
-        Report { effects, lines, stderr, status, ..Report::default() }
+        Report { changes: file_changes(self, changes), lines, stderr, status, ..Report::default() }
     }
 
     /// Combines every job and custom data result of a [`CodegenResponse`] into
@@ -318,7 +317,7 @@ impl RunOptions {
 }
 
 /// The lines about `changes`: what was skipped, the diff of each change under
-/// `--check`, the files kept. As JSON every effect is a line, written or due.
+/// `--check`, the files kept. As JSON every file change is a line, written or due.
 /// The caller sends them to stdout as JSON, else to stderr.
 fn change_lines(run: RunOptions, changes: &CodegenChanges) -> Vec<String> {
     let as_json = matches!(run.format, Format::Json);
@@ -503,7 +502,7 @@ mod tests {
         );
 
         assert_eq!(report.errors.len(), 1);
-        assert_eq!(report.effects.len(), 1);
+        assert_eq!(report.changes.len(), 1);
         assert_eq!(report.status, ExitStatus::Error);
     }
 
@@ -523,14 +522,14 @@ mod tests {
 
         assert_eq!(report.status, ExitStatus::Success);
         assert_eq!(
-            report.effects.get(Path::new("ui.rs")),
+            report.changes.get(Path::new("ui.rs")),
             Some(&FileOp::Write {
                 bytes: b"pub fn ui() {}\n".to_vec(),
                 policy: WritePolicy::generated(Some(PathBuf::new()), None, FileRole::Ordinary),
             })
         );
         assert_eq!(
-            report.effects.get(Path::new("../editor.json")),
+            report.changes.get(Path::new("../editor.json")),
             Some(&FileOp::Write {
                 bytes: b"{}\n".to_vec(),
                 policy: WritePolicy::generated(Some("..".into()), None, FileRole::Ordinary),
@@ -547,7 +546,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&merged.stderr.join("\n")).unwrap();
         assert_eq!(json["code"], "SOFI0520");
         assert_eq!(json["help"], diagnostics::help("SOFI0520"));
-        assert_eq!(json["message"], "conflicting file effect at sofi.toml");
+        assert_eq!(json["message"], "conflicting file change at sofi.toml");
     }
 
     #[test]
@@ -588,19 +587,19 @@ mod tests {
         assert_eq!(
             merged.stderr,
             [format!(
-                "conflicting file effect at out/a.rs  {} (sofi explain SOFI0520)",
+                "conflicting file change at out/a.rs  {} (sofi explain SOFI0520)",
                 diagnostics::help("SOFI0520")
             )]
         );
         assert_eq!(
-            merged.effects.get(Path::new("sofi.toml")),
+            merged.changes.get(Path::new("sofi.toml")),
             Some(&FileOp::Write {
                 bytes: b"[pins]\n".to_vec(),
                 policy: WritePolicy::guarded_project(Expected::OriginalRead, 0),
             })
         );
-        assert_eq!(merged.effects.written_bytes(Path::new("out/keep.rs")), Some(&b"keep\n"[..]));
-        assert_eq!(merged.effects.get(Path::new("out/a.rs")), None);
+        assert_eq!(merged.changes.written_bytes(Path::new("out/keep.rs")), Some(&b"keep\n"[..]));
+        assert_eq!(merged.changes.get(Path::new("out/a.rs")), None);
     }
 
     #[test]

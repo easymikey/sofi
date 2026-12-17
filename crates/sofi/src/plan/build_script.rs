@@ -5,11 +5,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sofi_types::reconcile::FeatureTable;
+
 #[cfg(feature = "pretty")]
 use crate::codegen::Link;
 use crate::{
     Codegen, Error, Errors, Input,
-    plan::placement::{GeneratedPlacement, WritePlan},
+    plan::placement::{GeneratedPlacement, Warnings, WritePlan},
 };
 
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
@@ -38,7 +40,10 @@ pub(super) fn run_in(
     let inputs = apply_result.is_ok().then_some(&write_plan.output.inputs);
     emit_rerun(stdout, &manifests, inputs, root.as_deref())?;
     apply_result?;
-    print_all(stdout, &warning_lines(&notes(&write_plan))).map_err(Errors::from)
+    if plan.warnings == Warnings::Emit {
+        print_all(stdout, &warning_lines(&notes(&write_plan)))?;
+    }
+    Ok(())
 }
 
 fn emit_rerun(
@@ -103,31 +108,72 @@ fn watched(input: &Input, out: &Path) -> Option<Result<PathBuf, Error>> {
     Some(Ok(path.clone()))
 }
 
-/// What a build script says of `write_plan`, a line each: the diagnostic of
-/// every placement with its manifest, then for a feature layout the table to
-/// add to Cargo.toml.
+/// What a build script says of each placement: diagnostics and missing features.
 fn notes(write_plan: &WritePlan) -> Vec<String> {
+    #[cfg(feature = "packages")]
+    let manifest = (!write_plan.output.features.is_empty())
+        .then(|| crate::packages::env_path("CARGO_MANIFEST_DIR"))
+        .flatten()
+        .and_then(|root| crate::files::read::text(&root.join("Cargo.toml")).ok());
+    #[cfg(feature = "packages")]
+    let satisfied = satisfied_features(&write_plan.output.features, manifest.as_deref());
+    #[cfg(not(feature = "packages"))]
+    let satisfied = BTreeSet::new();
     write_plan
         .placements
         .iter()
-        .flat_map(|placement| placement_notes(write_plan, placement))
+        .flat_map(|placement| placement_notes(write_plan, placement, &satisfied))
         .collect()
 }
 
-/// The notes of one placement.
-fn placement_notes(write_plan: &WritePlan, placement: &GeneratedPlacement) -> Vec<String> {
+#[cfg(feature = "packages")]
+fn satisfied_features<'a>(
+    required: &'a std::collections::BTreeMap<String, Vec<String>>,
+    manifest: Option<&str>,
+) -> BTreeSet<&'a str> {
+    // A malformed or unavailable manifest must not hide a hint or fail generation.
+    let doc = manifest.and_then(|text| text.parse::<toml_edit::DocumentMut>().ok());
+    let Some(features) =
+        doc.as_ref().and_then(|doc| doc.get("features")).and_then(toml_edit::Item::as_table_like)
+    else {
+        return BTreeSet::new();
+    };
+    required
+        .iter()
+        .filter_map(|(name, dependencies)| {
+            let array = features.get(name)?.as_array()?;
+            let listed =
+                array.iter().map(toml_edit::Value::as_str).collect::<Option<BTreeSet<_>>>()?;
+            dependencies.iter().all(|dep| listed.contains(dep.as_str())).then_some(name.as_str())
+        })
+        .collect()
+}
+
+fn placement_notes(
+    write_plan: &WritePlan,
+    placement: &GeneratedPlacement,
+    satisfied: &BTreeSet<&str>,
+) -> Vec<String> {
     let warnings = placement
         .diagnostics()
         .map(|diagnostic| format!("{}: {diagnostic}", placement.manifest().display()));
-    let features = placement.feature_table().map(|table| {
-        let dir = write_plan.dir_of(placement);
-        format!(
-            "add to Cargo.toml for the features of {}:\n{}",
-            dir.display(),
-            table.to_toml_table()
-        )
-    });
+    let features = placement
+        .feature_table()
+        .and_then(|table| feature_hint(&write_plan.dir_of(placement), table, satisfied));
     warnings.chain(features).collect()
+}
+
+fn feature_hint(dir: &Path, table: &FeatureTable, satisfied: &BTreeSet<&str>) -> Option<String> {
+    let missing = FeatureTable::from_map(
+        table
+            .as_map()
+            .iter()
+            .filter(|(name, _)| !satisfied.contains(name.as_str()))
+            .map(|(name, deps)| (name.clone(), deps.clone()))
+            .collect(),
+    );
+    (!missing.is_empty())
+        .then(|| format!("add to Cargo.toml for the features of {}:\n{missing}", dir.display()))
 }
 
 /// `cargo::warning=` for every one of `notes`.
@@ -245,14 +291,102 @@ mod tests {
     }
 
     #[test]
-    fn features_print_the_table_to_add() {
-        let features =
-            sofi_types::reconcile::FeatureTable::from_map(std::collections::BTreeMap::from([(
-                "sl-button".to_owned(),
-                vec!["sl-icon".to_owned()],
-            )]));
+    fn quiet_propagates_associatively_with_an_empty_identity() {
+        let empty = Codegen::from([]);
+        let plain = Codegen::file("a.rs", crate::html::Elements::new("a.json"));
+        let quiet = Codegen::file("b.rs", crate::html::Elements::new("b.json")).quiet();
+        let combine = |a: &Codegen, b: &Codegen| Codegen::from([a.clone(), b.clone()]);
+        assert_eq!(combine(&plain, &empty).warnings, Warnings::Emit);
+        assert_eq!(combine(&empty, &plain).warnings, Warnings::Emit);
+        assert_eq!(combine(&quiet, &empty).warnings, Warnings::Suppress);
+        assert_eq!(combine(&empty, &quiet).warnings, Warnings::Suppress);
+        let left = combine(&combine(&plain, &quiet), &plain);
+        let right = combine(&plain, &combine(&quiet, &plain));
+        assert_eq!(left.warnings, Warnings::Suppress);
+        assert_eq!(left.warnings, right.warnings);
+    }
+
+    #[test]
+    fn quiet_keeps_unwatchable_path_warnings_and_errors() {
+        let out = tempfile::tempdir().unwrap();
+        let plan = Codegen::file("a.rs", crate::html::Elements::new("bad\npath.json")).quiet();
+        let mut lines = Vec::new();
+        assert!(run_in(&plan, Ok(out.path().to_owned()), &mut lines).is_err());
         assert_eq!(
-            warning_lines(&[features.to_toml_table()]),
+            lines,
+            b"cargo::warning=not watched, the path has a line break: \"bad\\npath.json\"\n"
+        );
+    }
+
+    #[cfg(feature = "pretty")]
+    fn run(plan: &Codegen) -> String {
+        let out = tempfile::tempdir().unwrap();
+        let mut lines = Vec::new();
+        run_in(plan, Ok(out.path().to_owned()), &mut lines).unwrap();
+        String::from_utf8(lines).unwrap()
+    }
+
+    #[cfg(feature = "pretty")]
+    #[test]
+    fn quiet_keeps_watches_but_skips_diagnostics_and_hints() {
+        let plan =
+            Codegen::features("ui", crate::html::Elements::new("../../tests/fixtures/button.json"));
+        let verbose = run(&plan);
+        assert!(verbose.contains("cargo::warning=add to Cargo.toml"));
+        assert!(verbose.contains("HTMLFormElement"));
+        let quiet = run(&plan.quiet());
+        assert!(quiet.contains("cargo::rerun-if-changed=../../tests/fixtures/button.json"));
+        assert!(!quiet.contains("cargo::warning="));
+        assert_eq!(
+            quiet.lines().collect::<Vec<_>>(),
+            verbose
+                .lines()
+                .filter(|line| line.starts_with("cargo::rerun-if-changed="))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[cfg(feature = "packages")]
+    fn feature_lines(text: Option<&str>) -> String {
+        let table = FeatureTable::from_map(std::collections::BTreeMap::from([
+            ("x-a".to_owned(), vec!["x-b".to_owned(), "x-c".to_owned()]),
+            ("x-b".to_owned(), vec![]),
+            ("x-c".to_owned(), vec![]),
+        ]));
+        let satisfied = satisfied_features(table.as_map(), text);
+        feature_hint(Path::new("ui"), &table, &satisfied)
+            .map(|hint| warnings(&hint))
+            .unwrap_or_default()
+    }
+
+    #[cfg(feature = "packages")]
+    #[test]
+    fn feature_hints_require_all_dependencies_but_allow_extra_entries() {
+        assert_eq!(
+            feature_lines(Some("[features]\nx-a=['x-c','extra','x-b']\nx-b=[]\nx-c=[]")),
+            ""
+        );
+        assert_eq!(
+            feature_lines(Some("[features]\nx-a=['x-b']\nx-b=[]")),
+            "cargo::warning=add to Cargo.toml for the features of ui:\n\
+             cargo::warning=[features]\n\
+             cargo::warning=\"x-a\" = [\"x-b\", \"x-c\"]\n\
+             cargo::warning=\"x-c\" = []\n"
+        );
+        let full = feature_lines(None);
+        assert!(full.contains("cargo::warning=\"x-b\" = []"));
+        assert_eq!(feature_lines(Some("[features]\nx-b=['bad'")), full);
+        assert_eq!(feature_lines(Some("[features]\nx-b=false")), full);
+    }
+
+    #[test]
+    fn features_print_the_table_to_add() {
+        let features = FeatureTable::from_map(std::collections::BTreeMap::from([(
+            "sl-button".to_owned(),
+            vec!["sl-icon".to_owned()],
+        )]));
+        assert_eq!(
+            warning_lines(&[features.to_string()]),
             "cargo::warning=[features]\ncargo::warning=\"sl-button\" = [\"sl-icon\"]\n"
         );
     }

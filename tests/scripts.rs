@@ -228,7 +228,7 @@ mod tests {
     fn preload_tags_emit_deduplicated_modulepreload_links() {
         let dir = tempfile::tempdir().unwrap();
         let pkg = dir.path().join("package.json");
-        fixture::put(
+        fixture::write(
             &pkg,
             r#"{
                 "name": "@ui/kit",
@@ -238,7 +238,7 @@ mod tests {
         )
         .unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        fixture::put(
+        fixture::write(
             &manifest,
             r#"{"modules":[
                 {"path":"dist/button.js","declarations":[{"name":"UiButton","customElement":true,"tagName":"ui-button"}]},

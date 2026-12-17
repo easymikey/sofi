@@ -7,13 +7,13 @@ mod tests {
     /// manifest is `manifest`.
     fn generate(manifest: &str, files: &[(&str, &str)]) -> String {
         let dir = tempfile::tempdir().unwrap();
-        fixture::new_dir(dir.path().join("dist")).unwrap();
+        fixture::create_dir(dir.path().join("dist")).unwrap();
         files
             .iter()
-            .try_for_each(|(name, text)| fixture::put(dir.path().join(name), text))
+            .try_for_each(|(name, text)| fixture::write(dir.path().join(name), text))
             .unwrap();
         let path = dir.path().join("custom-elements.json");
-        fixture::put(&path, manifest).unwrap();
+        fixture::write(&path, manifest).unwrap();
         Elements::new(&path)
             .meta(true)
             .generate()

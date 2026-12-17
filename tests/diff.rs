@@ -7,7 +7,7 @@ mod tests {
     fn with_slots(slots: &str) -> GeneratedModule {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom-elements.json");
-        fixture::put(
+        fixture::write(
             &path,
             format!(
                 r#"{{"schemaVersion":"1.0.0","modules":[{{"kind":"javascript-module","path":"x.js","declarations":[{{"kind":"class","name":"X","customElement":true,"tagName":"x-a","slots":[{slots}]}}]}}]}}"#
@@ -29,7 +29,7 @@ mod tests {
                 "kind":"field", "name":"callbacks", "type":{"text":ty}
             }]
         }]}]});
-        fixture::put(&path, manifest.to_string()).unwrap();
+        fixture::write(&path, manifest.to_string()).unwrap();
         sofi::html::Elements::new(path).generate().unwrap()
     }
 
@@ -75,7 +75,7 @@ mod tests {
         let build = |json: &str| {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("custom-elements.json");
-            fixture::put(&path, json).unwrap();
+            fixture::write(&path, json).unwrap();
             sofi::html::Elements::new(path).generate().unwrap()
         };
         assert_eq!(whats(&build(old_json), &build(new_json)), expected);

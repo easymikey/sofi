@@ -1,24 +1,30 @@
 //! Built-in zero-Node ESM dependency tracer and Oxc bundler (`--used` and `--bundle`).
 
+mod error;
 mod link;
 mod registry;
 mod trace;
 
+pub use error::BundleError;
 pub(super) use link::bundle_entries;
 pub use link::{BundledJs, bundle_esm};
-pub(super) use registry::{PackageDir, preloaded};
-pub use registry::{PackageRegistry, canonical_or};
+pub use registry::PackageRegistry;
+pub(super) use registry::{RegisteredPackage, preloaded};
 pub use trace::reachable_package_files;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::{link::minify_esm, registry::browser_resolver};
+    use super::{
+        link::minify_esm,
+        registry::{browser_resolver, canonicalize_or_keep},
+    };
     use crate::PackageId;
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;
     use oxc_span::SourceType;
     use sha2::{Digest as _, Sha256};
+    use sofi_testkit::fixture;
     use std::{
         collections::{BTreeMap, BTreeSet},
         fmt::Write as _,
@@ -37,7 +43,7 @@ mod tests {
     ) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_path_buf();
-        sofi_io::fixtures::write(
+        fixture::write(
             root.join("package.json"),
             r#"{
             "name":"@ui/kit", "module":"module.js", "browser":"browser.js",
@@ -50,14 +56,14 @@ mod tests {
         .unwrap();
         for file in ["module.js", "browser.js", "button.js", "private.js", "blocked.js", "icon.js"]
         {
-            sofi_io::fixtures::write(root.join(file), "export {};").unwrap();
+            fixture::write(root.join(file), "export {};").unwrap();
         }
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&root)).unwrap();
         let result = reachable_package_files(&registry, &[spec.to_owned()]);
         if let Some(file) = expected {
             assert_eq!(result.unwrap()[&root], BTreeSet::from([PathBuf::from(file)]));
         } else {
-            assert!(result.unwrap_err().contains(spec));
+            assert!(result.unwrap_err().to_string().contains(spec));
         }
     }
 
@@ -71,15 +77,15 @@ mod tests {
     fn browser_fallback_does_not_expose_private_files(#[case] exports: &str, #[case] spec: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().to_path_buf();
-        sofi_io::fixtures::write(
+        fixture::write(
             root.join("package.json"),
             format!(r#"{{"name":"kit","exports":{exports}}}"#),
         )
         .unwrap();
-        sofi_io::fixtures::write(root.join("private.js"), "export {};").unwrap();
+        fixture::write(root.join("private.js"), "export {};").unwrap();
         let registry = PackageRegistry::new(&[], &[root]).unwrap();
         let error = reachable_package_files(&registry, &[spec.to_owned()]).unwrap_err();
-        assert!(error.contains(spec), "{error}");
+        assert!(error.to_string().contains(spec), "{error}");
     }
 
     #[cfg(unix)]
@@ -89,13 +95,27 @@ mod tests {
     fn bare_links_cannot_escape_their_registered_root(#[case] manifest: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("pkg");
-        sofi_io::fixtures::create_dir(&root).unwrap();
-        sofi_io::fixtures::write(root.join("package.json"), manifest).unwrap();
-        sofi_io::fixtures::write(tmp.path().join("outside.js"), "export {};").unwrap();
-        sofi_io::fixtures::symlink("../outside.js", root.join("link.js")).unwrap();
+        fixture::create_dir(&root).unwrap();
+        fixture::write(root.join("package.json"), manifest).unwrap();
+        fixture::write(tmp.path().join("outside.js"), "export {};").unwrap();
+        fixture::symlink("../outside.js", root.join("link.js")).unwrap();
         let registry = PackageRegistry::new(&[], &[root]).unwrap();
         let err = reachable_package_files(&registry, &["kit/link".to_owned()]).unwrap_err();
-        assert!(err.contains("escapes package directory"), "{err}");
+        assert!(err.to_string().contains("escapes package directory"), "{err}");
+    }
+
+    #[test]
+    fn malformed_manifest_is_optional_for_discovery_but_required_for_a_pin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let manifest = root.join("package.json");
+        fixture::write(&manifest, "{").unwrap();
+        PackageRegistry::new(&[], std::slice::from_ref(&root)).unwrap();
+        let id = PackageId { name: "kit".parse().unwrap(), version: "1.0.0".parse().unwrap() };
+        let err = preloaded(vec![(id, root)], BTreeMap::new(), BTreeMap::new()).unwrap_err();
+        assert!(
+            matches!(err, BundleError::PackageManifest { path, source } if path == manifest && source.is_eof())
+        );
     }
 
     #[test]
@@ -106,12 +126,12 @@ mod tests {
         sofi_io::create_dir_all(pkg_a.join("dist")).unwrap();
         sofi_io::create_dir_all(pkg_b.join("sub")).unwrap();
 
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg_a.join("package.json"),
             r#"{"name":"@ui/kit","version":"1.0.0","exports":{"./dist/*":"./dist/*"}}"#,
         )
         .unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg_a.join("dist/button.js"),
             "
             import { html } from 'lit';
@@ -120,7 +140,7 @@ mod tests {
             ",
         )
         .unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg_a.join("dist/shared.js"),
             r#"
             export * from 'lit/sub';
@@ -128,19 +148,18 @@ mod tests {
             "#,
         )
         .unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg_a.join("dist/unused.js"),
             r#"export const UNUSED_MARKER = "should_never_appear";"#,
         )
         .unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg_b.join("package.json"),
             r#"{"name":"lit","version":"3.0.0","exports":{".":"./index.js","./sub":"./sub/ok.js"}}"#,
         )
         .unwrap();
-        sofi_io::fixtures::write(pkg_b.join("index.js"), "export function html(s) { return s; }")
-            .unwrap();
-        sofi_io::fixtures::write(pkg_b.join("sub/ok.js"), r#"export const ok = "ok";"#).unwrap();
+        fixture::write(pkg_b.join("index.js"), "export function html(s) { return s; }").unwrap();
+        fixture::write(pkg_b.join("sub/ok.js"), r#"export const ok = "ok";"#).unwrap();
 
         let lit_id = PackageId { name: "lit".parse().unwrap(), version: "3.0.0".parse().unwrap() };
         let registry =
@@ -169,13 +188,13 @@ mod tests {
     #[test]
     fn browser_bundle_defines_only_global_node_env() {
         let tmp = tempfile::tempdir().unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             tmp.path().join("package.json"),
             r#"{"name":"mode-check","main":"index.js"}"#,
         )
         .unwrap();
-        sofi_io::fixtures::write(tmp.path().join("index.js"), "import './dep.js';").unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(tmp.path().join("index.js"), "import './dep.js';").unwrap();
+        fixture::write(
             tmp.path().join("dep.js"),
             "
             if (process.env.NODE_ENV !== 'production') globalThis.devOnly();
@@ -210,10 +229,9 @@ mod tests {
     #[test]
     fn dynamic_imports_decode_literals_and_leave_expressions_at_runtime() {
         let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonical_or(tmp.path());
-        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#)
-            .unwrap();
-        sofi_io::fixtures::write(
+        let pkg = canonicalize_or_keep(tmp.path());
+        fixture::write(pkg.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#).unwrap();
+        fixture::write(
             pkg.join("index.js"),
             r"
             export const load = () => import('./\x6cazy.js');
@@ -221,8 +239,7 @@ mod tests {
         ",
         )
         .unwrap();
-        sofi_io::fixtures::write(pkg.join("lazy.js"), "export const value = 'LAZY_MARKER';")
-            .unwrap();
+        fixture::write(pkg.join("lazy.js"), "export const value = 'LAZY_MARKER';").unwrap();
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/index.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
@@ -244,10 +261,10 @@ mod tests {
         #[case] retained: &str,
     ) {
         let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonical_or(tmp.path());
-        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        sofi_io::fixtures::write(pkg.join("index.js"), source).unwrap();
-        sofi_io::fixtures::write(pkg.join(dependency), "{}").unwrap();
+        let pkg = canonicalize_or_keep(tmp.path());
+        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        fixture::write(pkg.join("index.js"), source).unwrap();
+        fixture::write(pkg.join(dependency), "{}").unwrap();
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/index.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
@@ -265,28 +282,31 @@ mod tests {
     #[case::resolver_probe("sub/package.json")]
     fn oversized_text_in_bundle_reports_path(#[case] input: &str) {
         let tmp = tempfile::tempdir().unwrap();
-        let root = canonical_or(tmp.path());
-        sofi_io::fixtures::create_dir(root.join("sub")).unwrap();
-        sofi_io::fixtures::write(root.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        sofi_io::fixtures::write(root.join("index.js"), "import './sub';").unwrap();
-        sofi_io::fixtures::write(root.join("sub/index.js"), "").unwrap();
+        let root = canonicalize_or_keep(tmp.path());
+        fixture::create_dir(root.join("sub")).unwrap();
+        fixture::write(root.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        fixture::write(root.join("index.js"), "import './sub';").unwrap();
+        fixture::write(root.join("sub/index.js"), "").unwrap();
         let oversized = root.join(input);
-        sofi_io::fixtures::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
+        fixture::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
         let err = PackageRegistry::new(&[], &[root])
             .and_then(|registry| bundle_esm(&registry, &["ui/index.js".into()]))
             .unwrap_err();
-        assert!(err.contains(&oversized.display().to_string()), "{err}");
-        assert!(err.contains("64 MiB"), "{err}");
+        assert!(
+            matches!(&err, BundleError::Io { path, source } if path == &oversized && source.kind() == std::io::ErrorKind::FileTooLarge)
+        );
+        assert!(err.to_string().contains(&oversized.display().to_string()), "{err}");
+        assert!(err.to_string().contains("64 MiB"), "{err}");
     }
 
-    fn bundle_json_module(pkg: &Path, source: &str) -> Result<BundledJs, String> {
-        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        sofi_io::fixtures::write(
+    fn bundle_json_module(pkg: &Path, source: &str) -> Result<BundledJs, BundleError> {
+        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        fixture::write(
             pkg.join("index.js"),
             "import data from './data.json'; globalThis.data = data;",
         )
         .unwrap();
-        sofi_io::fixtures::write(pkg.join("data.json"), source).unwrap();
+        fixture::write(pkg.join("data.json"), source).unwrap();
         let registry = PackageRegistry::new(&[], &[pkg.to_owned()]).unwrap();
         bundle_esm(&registry, &["ui/index.js".to_owned()])
     }
@@ -303,10 +323,10 @@ mod tests {
     #[case::missing_exponent("[1e+]")]
     fn invalid_json_module_reports_dependency_path(#[case] source: &str) {
         let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonical_or(tmp.path());
+        let pkg = canonicalize_or_keep(tmp.path());
         let err = bundle_json_module(&pkg, source).unwrap_err();
-        assert!(err.contains("JSON"), "{err}");
-        assert!(err.contains(&pkg.join("data.json").display().to_string()), "{err}");
+        assert!(err.to_string().contains("JSON"), "{err}");
+        assert!(err.to_string().contains(&pkg.join("data.json").display().to_string()), "{err}");
     }
 
     #[test]
@@ -316,7 +336,10 @@ mod tests {
         let nested = format!("{}{quoted}{}", "[".repeat(127), "]".repeat(127));
         bundle_json_module(tmp.path(), &nested).unwrap();
         let err = bundle_json_module(tmp.path(), &format!("[{nested}]")).unwrap_err();
-        assert!(err.contains("data.json") && err.contains("recursion limit"), "{err}");
+        assert!(
+            err.to_string().contains("data.json") && err.to_string().contains("recursion limit"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -342,13 +365,13 @@ mod tests {
     #[test]
     fn reachable_files_belong_to_the_innermost_registered_package() {
         let tmp = tempfile::tempdir().unwrap();
-        let outer = canonical_or(tmp.path());
+        let outer = canonicalize_or_keep(tmp.path());
         let inner = outer.join("child");
-        sofi_io::fixtures::create_dir(&inner).unwrap();
-        sofi_io::fixtures::write(outer.join("package.json"), r#"{"name":"app"}"#).unwrap();
-        sofi_io::fixtures::write(outer.join("index.js"), "import 'ui/button.js';").unwrap();
-        sofi_io::fixtures::write(inner.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        sofi_io::fixtures::write(inner.join("button.js"), "export const button = 1;").unwrap();
+        fixture::create_dir(&inner).unwrap();
+        fixture::write(outer.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        fixture::write(outer.join("index.js"), "import 'ui/button.js';").unwrap();
+        fixture::write(inner.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        fixture::write(inner.join("button.js"), "export const button = 1;").unwrap();
         let registry = PackageRegistry::new(&[], &[outer.clone(), inner.clone()]).unwrap();
         assert_eq!(
             reachable_package_files(&registry, &["app/index.js".to_owned()]).unwrap(),
@@ -362,17 +385,14 @@ mod tests {
     #[test]
     fn wide_graph_shares_one_cyclic_dependency_across_import_kinds() {
         let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonical_or(tmp.path());
-        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        sofi_io::fixtures::write(
-            pkg.join("shared.js"),
-            "import './index.js'; globalThis.sharedMarker();",
-        )
-        .unwrap();
+        let pkg = canonicalize_or_keep(tmp.path());
+        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        fixture::write(pkg.join("shared.js"), "import './index.js'; globalThis.sharedMarker();")
+            .unwrap();
         let branches = (0..64).map(|id| format!("branch{id}.js"));
         let mut index = String::new();
         branches.clone().for_each(|name| writeln!(index, "import './{name}';").unwrap());
-        sofi_io::fixtures::write(pkg.join("index.js"), index).unwrap();
+        fixture::write(pkg.join("index.js"), index).unwrap();
         branches
             .clone()
             .zip(
@@ -380,7 +400,7 @@ mod tests {
                     .into_iter()
                     .cycle(),
             )
-            .for_each(|(name, source)| sofi_io::fixtures::write(pkg.join(name), source).unwrap());
+            .for_each(|(name, source)| fixture::write(pkg.join(name), source).unwrap());
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/index.js".to_owned(), "ui/branch0.js".to_owned()];
         let expected =
@@ -403,8 +423,8 @@ mod tests {
         let locked = preloaded(Vec::new(), BTreeMap::new(), BTreeMap::new()).unwrap();
         let expected =
             "component module `missing/button.js` does not resolve in the locked package set";
-        assert_eq!(reachable_package_files(&locked, &entries).unwrap_err(), expected);
-        assert_eq!(bundle_esm(&locked, &entries).unwrap_err(), expected);
+        assert_eq!(reachable_package_files(&locked, &entries).unwrap_err().to_string(), expected);
+        assert_eq!(bundle_esm(&locked, &entries).unwrap_err().to_string(), expected);
     }
 
     #[test]
@@ -416,23 +436,30 @@ mod tests {
         assert_eq!(bundle_esm(&registry, &[]).unwrap().code, "");
         let entries = ["kit".to_owned()];
         let error = bundle_esm(&registry, &entries).unwrap_err();
-        assert!(error.contains("browser.js"), "{error}");
-        sofi_io::fixtures::write(path, "globalThis.loaded();").unwrap();
+        assert!(
+            matches!(&error, BundleError::Io { path: file, source } if file == &path && source.kind() == std::io::ErrorKind::NotFound)
+        );
+        assert!(error.to_string().contains("browser.js"), "{error}");
+        fixture::write(path, "globalThis.loaded();").unwrap();
         assert!(bundle_esm(&registry, &entries).unwrap().code.contains("loaded"));
     }
 
     #[test]
     fn invalid_script_is_traceable_but_fails_bundling_with_its_path() {
         let tmp = tempfile::tempdir().unwrap();
-        let pkg = canonical_or(tmp.path());
-        sofi_io::fixtures::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
-        sofi_io::fixtures::write(pkg.join("broken.js"), "const x = ;").unwrap();
+        let pkg = canonicalize_or_keep(tmp.path());
+        fixture::write(pkg.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+        fixture::write(pkg.join("broken.js"), "const x = ;").unwrap();
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let entries = ["ui/broken.js".to_owned()];
         let files = reachable_package_files(&registry, &entries).unwrap();
         assert!(files[&pkg].contains(Path::new("broken.js")));
         let err = bundle_esm(&registry, &entries).unwrap_err();
-        assert!(err.contains("failed to parse") && err.contains("broken.js"), "{err}");
+        assert!(matches!(&err, BundleError::Parse { path, .. } if path.ends_with("broken.js")));
+        assert!(
+            err.to_string().contains("failed to parse") && err.to_string().contains("broken.js"),
+            "{err}"
+        );
     }
 
     #[rstest::rstest]
@@ -447,9 +474,9 @@ mod tests {
         let result =
             registry.resolve_from_file(&browser_resolver(), Path::new("entry.js"), specifier);
         if local {
-            assert!(result.unwrap_err().contains("outside registered packages"));
+            assert!(result.unwrap_err().to_string().contains("outside registered packages"));
         } else {
-            assert_eq!(result, Ok(None));
+            assert_eq!(result.unwrap(), None);
         }
     }
 
@@ -457,28 +484,29 @@ mod tests {
     fn rejects_relative_traversal_and_unresolved_static_specifiers() {
         let tmp = tempfile::tempdir().unwrap();
         let outside = tmp.path().join("outside.js");
-        sofi_io::fixtures::write(&outside, "export const SECRET = 1;").unwrap();
+        fixture::write(&outside, "export const SECRET = 1;").unwrap();
         let pkg = tmp.path().join("pkg");
         sofi_io::create_dir_all(&pkg).unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./index.js":"./index.js"}}"#,
         )
         .unwrap();
-        sofi_io::fixtures::write(
-            pkg.join("index.js"),
-            "import '../outside.js'; export const ok = 1;",
-        )
-        .unwrap();
+        fixture::write(pkg.join("index.js"), "import '../outside.js'; export const ok = 1;")
+            .unwrap();
 
         let registry = PackageRegistry::new(&[], std::slice::from_ref(&pkg)).unwrap();
         let escape_err = bundle_esm(&registry, &["ui/index.js".to_owned()]).unwrap_err();
-        assert!(escape_err.contains("escapes package directory"), "{escape_err}");
+        assert!(matches!(escape_err, BundleError::Resolve(_)));
+        assert!(escape_err.to_string().contains("escapes package directory"), "{escape_err}");
 
-        sofi_io::fixtures::write(pkg.join("index.js"), "import 'https://cdn.example/x.js';")
-            .unwrap();
+        fixture::write(pkg.join("index.js"), "import 'https://cdn.example/x.js';").unwrap();
         let ext_err = bundle_esm(&registry, &["ui/index.js".to_owned()]).unwrap_err();
-        assert!(ext_err.contains("unresolved or external module specifier"), "{ext_err}");
+        assert!(matches!(ext_err, BundleError::Link(_)));
+        assert!(
+            ext_err.to_string().contains("unresolved or external module specifier"),
+            "{ext_err}"
+        );
     }
 
     #[test]
@@ -486,12 +514,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = tmp.path().join("pkg");
         sofi_io::create_dir_all(&pkg).unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./a.js":"./a.js","./b.js":"./b.js"}}"#,
         )
         .unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg.join("a.js"),
             "import { useA } from './b.js';\n\
              export function ping() { return 'pong'; }\n\
@@ -499,7 +527,7 @@ mod tests {
              [useA()].join(',');\n",
         )
         .unwrap();
-        sofi_io::fixtures::write(
+        fixture::write(
             pkg.join("b.js"),
             "import { ping } from './a.js';\n\
              export function useA() { return ping(); }\n",

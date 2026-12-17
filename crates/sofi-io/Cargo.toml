@@ -14,7 +14,6 @@ include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [features]
 packages = ["dep:tempfile"]
-fixtures = []
 
 [dependencies]
 tempfile = { workspace = true, optional = true }

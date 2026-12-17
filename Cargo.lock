@@ -4275,6 +4275,7 @@ dependencies = [
  "sofi-core",
  "sofi-io",
  "sofi-macros",
+ "sofi-testkit",
  "sofi-types",
  "strsim",
  "syn 3.0.9",

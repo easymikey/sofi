@@ -47,7 +47,7 @@ mod client_refs {
         let dir = tempfile::tempdir().unwrap();
         let name = "{ __sofi_body_SlButton_view }.json";
         let manifest = dir.path().join(name);
-        fixture::put(&manifest, include_str!("fixtures/button.json")).unwrap();
+        fixture::write(&manifest, include_str!("fixtures/button.json")).unwrap();
         let output = Codegen::modules("elements", Elements::new(manifest)).output().unwrap();
         let shared = &output.files[Path::new("elements/mod.rs")];
         assert!(shared.lines().next().unwrap().contains(name));
@@ -58,7 +58,7 @@ mod client_refs {
     fn parent_import_follows_emitted_types_and_helpers() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        fixture::put(
+        fixture::write(
             &manifest,
             r#"{"modules":[{"path":"elements.js","declarations":[
             {"name":"XButton","customElement":true,"tagName":"x-button","attributes":[
@@ -128,7 +128,7 @@ mod client_refs {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        fixture::put(
+        fixture::write(
             &manifest,
             r#"{"modules":[{"path":"elements.js","declarations":[
             {"name":"XInput","customElement":true,"tagName":"x-input",

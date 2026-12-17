@@ -17,9 +17,14 @@ pub use watch::absent_watch_path;
 
 const MAX_TEXT_FILE_BYTES: u32 = 64 * 1024 * 1024;
 
-/// The error reported by bounded text probes.
+/// Returns the error reported by oversized text probes.
+///
+/// # Examples
+/// ```
+/// assert_eq!(sofi_io::text_file_too_large().kind(), std::io::ErrorKind::FileTooLarge);
+/// ```
 #[must_use]
-pub fn too_large() -> io::Error {
+pub fn text_file_too_large() -> io::Error {
     io::Error::new(io::ErrorKind::FileTooLarge, "text file exceeds 64 MiB")
 }
 
@@ -36,16 +41,23 @@ pub fn too_large() -> io::Error {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn read_text_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    file_bytes(File::open(path)?)
+    read_file_bytes(File::open(path)?)
 }
 
-/// Read an already opened text input with the same bound as [`read_text_bytes`].
+/// Reads an already opened text input with the same bound as [`read_text_bytes`].
 ///
 /// # Errors
 /// Returns the underlying I/O error or [`io::ErrorKind::FileTooLarge`].
-pub fn file_bytes(file: File) -> io::Result<Vec<u8>> {
+///
+/// # Examples
+/// ```
+/// let file = std::fs::File::open("Cargo.toml")?;
+/// assert!(!sofi_io::read_file_bytes(file)?.is_empty());
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn read_file_bytes(file: File) -> io::Result<Vec<u8>> {
     if file.metadata().is_ok_and(|meta| meta.len() > u64::from(MAX_TEXT_FILE_BYTES)) {
-        return Err(too_large());
+        return Err(text_file_too_large());
     }
     bounded_bytes(file, MAX_TEXT_FILE_BYTES)
 }
@@ -55,17 +67,9 @@ fn bounded_bytes(reader: impl Read, limit: u32) -> io::Result<Vec<u8>> {
     let mut limited = reader.take(u64::from(limit) + 1);
     limited.read_to_end(&mut bytes)?;
     if limited.limit() == 0 {
-        return Err(too_large());
+        return Err(text_file_too_large());
     }
     Ok(bytes)
-}
-
-/// Format standalone Rust code, returning it unchanged when rustfmt is missing.
-///
-/// # Errors
-/// Returns an error on process failure or invalid UTF-8 output.
-pub fn rustfmt(code: String) -> io::Result<String> {
-    Ok(run_rustfmt(&code)?.unwrap_or(code))
 }
 
 /// Formats independent sequences of generated Rust items in one process.
@@ -274,10 +278,6 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn staging_dir(parent: &Path) -> io::Result<tempfile::TempDir> {
     tempfile::tempdir_in(parent)
 }
-
-#[cfg(feature = "fixtures")]
-/// Filesystem fixtures for adapter tests.
-pub mod fixtures;
 
 /// Modification time of an already open file, if available and after the epoch.
 #[must_use]

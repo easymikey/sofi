@@ -129,7 +129,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         key: &fingerprint.key,
         module: Path::new(&project.module),
         mentions: &mentions,
-        outputs: output_status(previous.as_ref(), &out),
+        outputs: artifact_state(previous.as_ref(), &out),
     };
     if plan(previous.as_ref(), inputs) == Plan::Reuse {
         let warning = previous.as_ref().and_then(|s| s.warning(&mentions));
@@ -142,11 +142,12 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
             std::mem::take(&mut project.cached),
             std::mem::take(&mut project.packages),
             std::mem::take(&mut project.entry_files),
-        )?;
+        )
+        .map_err(preload_error)?;
         let mut entries: Vec<_> = selected.iter().map(catalog::Selected::module).collect();
         entries.sort_unstable();
         entries.dedup();
-        bundle::bundle_entries(&registry, entries.into_iter()).map_err(BuildError::Bundle)?
+        bundle::bundle_entries(&registry, entries.into_iter())?
     };
     // A failed publish must not leave the old fingerprint certifying partly replaced files.
     if let Some(old) = &mut previous {
@@ -181,16 +182,16 @@ impl State {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum OutputStatus {
+enum ArtifactState {
     Complete,
     Incomplete,
 }
 
-fn output_status(previous: Option<&State>, out: &Path) -> OutputStatus {
+fn artifact_state(previous: Option<&State>, out: &Path) -> ArtifactState {
     let complete = previous.is_some_and(|s| {
         s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| fs::is_file(&f)))
     });
-    if complete { OutputStatus::Complete } else { OutputStatus::Incomplete }
+    if complete { ArtifactState::Complete } else { ArtifactState::Incomplete }
 }
 
 #[derive(Clone, Copy)]
@@ -198,7 +199,7 @@ struct PlanInputs<'a> {
     key: &'a str,
     module: &'a Path,
     mentions: &'a UsedMentions,
-    outputs: OutputStatus,
+    outputs: ArtifactState,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -211,7 +212,7 @@ fn plan(previous: Option<&State>, inputs: PlanInputs<'_>) -> Plan {
     if previous.is_some_and(|state| {
         state.inputs == inputs.key
             && state.outputs.contains(inputs.module)
-            && inputs.outputs == OutputStatus::Complete
+            && inputs.outputs == ArtifactState::Complete
             && state.selected == catalog::select(&state.components, inputs.mentions)
     }) {
         Plan::Reuse
@@ -244,27 +245,22 @@ fn safe_destination(out: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(destination)
 }
 
+// Cargo has a separate I/O diagnostic for reading pinned inputs before bundling.
+fn preload_error(error: bundle::BundleError) -> io::Error {
+    let kind = if let bundle::BundleError::Io { source, .. } = &error {
+        source.kind()
+    } else {
+        io::ErrorKind::InvalidData
+    };
+    io::Error::new(kind, error)
+}
+
 fn at_path(path: &Path, err: &io::Error) -> io::Error {
     io::Error::new(err.kind(), format!("{}: {err}", path.display()))
 }
 
-/// Reads a text input as bytes before decoding or parsing it.
-///
-/// # Errors
-/// Returns an I/O error if the file is unreadable or larger than 64 MiB.
-///
-/// # Examples
-/// ```
-/// let bytes = sofi::build::read_text_bytes(std::path::Path::new("Cargo.toml"))?;
-/// assert!(!bytes.is_empty());
-/// # Ok::<(), std::io::Error>(())
-/// ```
-pub fn read_text_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    crate::files::read::text_bytes(path)
-}
-
 fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    read_text_bytes(path).map_err(|err| at_path(path, &err))
+    crate::files::read::text_bytes(path).map_err(|err| at_path(path, &err))
 }
 
 fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -317,6 +313,7 @@ mod cache_inputs_tests {
 #[cfg(test)]
 mod warning_tests {
     use super::*;
+    use sofi_testkit::fixture;
 
     #[test]
     fn no_selection_only_warns_about_markup_tags_on_cold_and_warm_builds() {
@@ -326,19 +323,18 @@ mod warning_tests {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
         let config =
             format!("[dependencies]\n'@acme/kit'={{path={:?}}}\n", project.to_str().unwrap());
-        sofi_io::fixtures::write(root.join("sofi.toml"), config).unwrap();
-        sofi_io::fixtures::create_dir(root.join("src")).unwrap();
+        fixture::write(root.join("sofi.toml"), config).unwrap();
+        fixture::create_dir(root.join("src")).unwrap();
         let source = root.join("src/lib.rs");
-        sofi_io::fixtures::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
+        fixture::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
         let cold = sync_project(root, &out, None).unwrap().warning.unwrap();
         assert!(cold.contains("<other-notice>") && cold.contains("Check the tag spelling"));
         assert_eq!(sync_project(root, &out, None).unwrap().warning, Some(cold));
-        sofi_io::fixtures::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
+        fixture::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
-        sofi_io::fixtures::write(&source, "fn page() { html! { x-button {} other-notice {} } }")
-            .unwrap();
+        fixture::write(&source, "fn page() { html! { x-button {} other-notice {} } }").unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
-        sofi_io::fixtures::write(source, "").unwrap();
+        fixture::write(source, "").unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
     }
 }
@@ -346,23 +342,24 @@ mod warning_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+    use sofi_testkit::fixture;
 
     fn unpack_ui(dir: &Path) -> io::Result<()> {
-        fs::fixtures::write(
+        fixture::write(
             dir.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","customElements":"cem.json"}"#,
         )?;
-        fs::fixtures::write(
+        fixture::write(
             dir.join("cem.json"),
             r#"{"modules":[{"path":"button.js","declarations":[
                     {"name":"Button","customElement":true,"tagName":"x-button"}
                 ]}]}"#,
         )?;
-        fs::fixtures::write(dir.join("ui.min.js"), "import 'base';")
+        fixture::write(dir.join("ui.min.js"), "import 'base';")
     }
 
     fn unpack_base(dir: &Path) -> io::Result<()> {
-        fs::fixtures::write(dir.join("package.json"), r#"{"name":"base","version":"1.0.0"}"#)
+        fixture::write(dir.join("package.json"), r#"{"name":"base","version":"1.0.0"}"#)
     }
 
     #[test]
@@ -376,7 +373,7 @@ mod plan_tests {
         cache.package(&ui).store(unpack_ui).unwrap();
         let package = cache.package(&base);
         package.store(unpack_base).unwrap();
-        fs::fixtures::write(
+        fixture::write(
             root.join("sofi.toml"),
             format!(
                 r#"
@@ -391,16 +388,15 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
         .unwrap();
         let sync = || sync_used_bundle_to_out_dir(root, &out, Some(&cache));
         drop(sync().unwrap());
-        fs::fixtures::create_dir(root.join("src")).unwrap();
-        fs::fixtures::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }")
-            .unwrap();
+        fixture::create_dir(root.join("src")).unwrap();
+        fixture::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }").unwrap();
         let error = sync().unwrap_err();
         assert!(format!("{error:?}").contains("SOFI0822"));
         assert!(
-            matches!(&error, BuildError::Bundle(message) if message.contains("index.js")),
+            matches!(&error, BuildError::Bundle(message) if message.to_string().contains("index.js")),
             "{error}"
         );
-        fs::fixtures::write(package.path().join("index.js"), "globalThis.loaded();").unwrap();
+        fixture::write(package.path().join("index.js"), "globalThis.loaded();").unwrap();
         drop(sync().unwrap());
     }
 
@@ -410,27 +406,27 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
         let root = tmp.path();
         let out = root.join("out");
         let kit = root.join("kit");
-        fs::fixtures::create_dir(&kit).unwrap();
-        fs::fixtures::write(kit.join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        fixture::create_dir(&kit).unwrap();
+        fixture::write(kit.join("package.json"), r#"{"name":"kit"}"#).unwrap();
         let config = root.join("sofi.toml");
         let original = "[dependencies]\nkit={path='kit', assets=['icon.svg']}\n";
         let source = kit.join("icon.svg");
         let published = out.join("sofi-assets/kit/icon.svg");
         let sync = || sync_used_bundle_to_out_dir(root, &out, None);
-        fs::fixtures::write(&config, original).unwrap();
-        fs::fixtures::write(&source, "original").unwrap();
+        fixture::write(&config, original).unwrap();
+        fixture::write(&source, "original").unwrap();
         let watches = sync().unwrap();
         assert_eq!(fs::read(&published).unwrap(), b"original");
 
         // Fail after replacing the asset, leaving every original output present.
-        fs::fixtures::create_dir(out.join("blocked.rs")).unwrap();
-        fs::fixtures::write(&config, format!("{original}[build]\nmodule='blocked.rs'\n")).unwrap();
-        fs::fixtures::write(&source, "replacement").unwrap();
+        fixture::create_dir(out.join("blocked.rs")).unwrap();
+        fixture::write(&config, format!("{original}[build]\nmodule='blocked.rs'\n")).unwrap();
+        fixture::write(&source, "replacement").unwrap();
         assert!(matches!(sync(), Err(BuildError::Io(_))));
         assert_eq!(fs::read(&published).unwrap(), b"replacement");
 
-        fs::fixtures::write(config, original).unwrap();
-        fs::fixtures::write(source, "original").unwrap();
+        fixture::write(config, original).unwrap();
+        fixture::write(source, "original").unwrap();
         assert_eq!(sync().unwrap(), watches);
         assert_eq!(fs::read(published).unwrap(), b"original");
     }
@@ -440,7 +436,7 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
     fn failed_comparison_does_not_replace_the_output() {
         let tmp = tempfile::tempdir().unwrap();
         let output = tmp.path().join("ui.rs");
-        fs::fixtures::symlink("ui.rs", &output).unwrap();
+        fixture::symlink("ui.rs", &output).unwrap();
         let error = fs::open(&output).unwrap_err();
         let failed = write_changed(&output, b"new").unwrap_err();
         assert_eq!(failed.raw_os_error(), error.raw_os_error());
@@ -454,7 +450,7 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
             key: "key",
             module: Path::new("ui.rs"),
             mentions: &mentions,
-            outputs: OutputStatus::Complete,
+            outputs: ArtifactState::Complete,
         };
         let state = State {
             inputs: "key".into(),
@@ -470,7 +466,7 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
             Plan::Rebuild
         );
         assert_eq!(
-            plan(Some(&state), PlanInputs { outputs: OutputStatus::Incomplete, ..inputs() }),
+            plan(Some(&state), PlanInputs { outputs: ArtifactState::Incomplete, ..inputs() }),
             Plan::Rebuild
         );
         let changed = State {

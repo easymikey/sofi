@@ -77,7 +77,7 @@ mod tests {
     fn feature_collision_diagnostic_names_the_shared_tokens_module() {
         let dir = tempfile::tempdir().unwrap();
         let css = dir.path().join("theme.css");
-        fixture::put(&css, ":root { --a: 1px; }").unwrap();
+        fixture::write(&css, ":root { --a: 1px; }").unwrap();
         // Both the CSS constant and the stripped x-a element are named A.
         let elements = sofi::html::Elements::new("fixtures/dependent.json")
             .strip_prefix("x-")
@@ -93,7 +93,7 @@ mod tests {
     fn tokens_from_scans_css_custom_properties_and_tracks_input() {
         let dir = tempfile::tempdir().unwrap();
         let css_path = dir.path().join("theme.css");
-        fixture::put(
+        fixture::write(
             &css_path,
             "/* --sl-ignored-comment: 1px; */\n\
              :root {\n\

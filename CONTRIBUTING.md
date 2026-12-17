@@ -12,7 +12,7 @@ The workspace layers flow in one direction:
 - `sofi`: the `build.rs` codegen library.
 - `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
 - `sofi-io`: filesystem, environment and process adapters for `sofi` and `sofi-cli`. Publish it before those crates.
-- `sofi-testkit`: unpublished test fixtures, including the local HTTP server.
+- `sofi-testkit`: unpublished test fixtures, including the local HTTP server. Use `sofi_testkit::fixture` for on-disk fixtures in unit and integration tests.
 - `sofi-cli`: thin I/O shell around `sofi-core`.
 
 [Architecture tests](tests/architecture.rs) check the core's workspace dependencies, reject lint suppressions in handwritten sources and compare shell Clippy settings against the root policy.

@@ -156,7 +156,7 @@ mod tests {
     fn reserved_builder_helper_names_and_own_class_avoid_collisions() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        fixture::put(
+        fixture::write(
             &manifest,
             r#"{"modules":[{"path":"el.js","declarations":[
             {"name":"XWidget","customElement":true,"tagName":"x-widget","attributes":[
@@ -225,7 +225,7 @@ mod tests {
     fn ssr_slots_and_cased_attributes_exclude_colliding_global_setters() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        fixture::put(
+        fixture::write(
             &manifest,
             r#"{"modules":[{"path":"el.js","declarations":[{
                 "name":"XSlot",

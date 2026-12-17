@@ -9,7 +9,7 @@ use std::{
 use sofi_types::{
     cargo_toml::CargoToml,
     import_base::ImportBase,
-    validated::{NonEmptyVec, Validated, collect_validated, zip_validated},
+    validated::{self, NonEmptyVec, Validated},
 };
 
 use super::{
@@ -263,9 +263,9 @@ impl RawDependency {
                 },
             ),
         };
-        let (((((name, source), settings), delivery), registry), import_base) = zip_validated(
-            zip_validated(
-                zip_validated(zip_validated(zip_validated(name, source), settings), delivery),
+        let (((((name, source), settings), delivery), registry), import_base) = validated::zip(
+            validated::zip(
+                validated::zip(validated::zip(validated::zip(name, source), settings), delivery),
                 registry,
             ),
             import_base,
@@ -360,7 +360,7 @@ fn validate_file(
     let ConfiguredFile { registry, registries, vendor, build, dependencies: raw_deps, pins } =
         require_config(path, raw_config.unwrap_or_default())?;
     let vendor = parse_vendor(vendor);
-    let parsed_entries = collect_validated(
+    let parsed_entries = validated::collect(
         raw_deps.into_iter().map(|(name, DependencyEntry(raw))| parse_dependency(path, &name, raw)),
     );
     let default = registry
@@ -368,19 +368,19 @@ fn validate_file(
         .map(RegistryUrl::try_from)
         .transpose()
         .map_err(|error| NonEmptyVec::from(Problem::File(Error::RegistryUrl(error))));
-    let parsed_named = collect_validated(
+    let parsed_named = validated::collect(
         registries.into_iter().map(|(name, raw)| parse_named_registry(name, raw)),
     );
     let named_with_tls = parsed_named
         .and_then(|named| tls_policies_by_url(&named).map(|strict_ssl| (named, strict_ssl)));
-    let entries_and_routes = zip_validated(parsed_entries, named_with_tls).and_then(
+    let entries_and_routes = validated::zip(parsed_entries, named_with_tls).and_then(
         |(checked_entries, (named, strict_ssl))| {
             scope_routes(path, &checked_entries, &named)
                 .map(|scopes| (checked_entries, scopes, strict_ssl))
         },
     );
     let ((default, vendor), (checked_entries, scopes, strict_ssl)) =
-        zip_validated(zip_validated(default, vendor), entries_and_routes)?;
+        validated::zip(validated::zip(default, vendor), entries_and_routes)?;
     let routes = Routes { default, scopes, strict_ssl };
     let roots = checked_entries.iter().map(|entry| entry.name.clone()).collect();
     let (dependencies, assets, files) = checked_entries
@@ -408,7 +408,7 @@ fn parse_vendor(raw: Option<RawVendor>) -> Validated<Option<VendorConfig>, Probl
         .map_err(|err| NonEmptyVec::from(Problem::File(Error::from(err))));
     let scan_ok = validate_vendor_scan(scan);
     let ((validated_dir, validated_prefix), validated_scan) =
-        zip_validated(zip_validated(dir_ok, prefix_ok), scan_ok)?;
+        validated::zip(validated::zip(dir_ok, prefix_ok), scan_ok)?;
     Ok(Some(VendorConfig {
         dir: validated_dir,
         url_prefix: validated_prefix,
@@ -419,7 +419,7 @@ fn parse_vendor(raw: Option<RawVendor>) -> Validated<Option<VendorConfig>, Probl
 }
 
 fn validate_vendor_scan(patterns: Vec<String>) -> Validated<Vec<String>, Problem> {
-    collect_validated(patterns.into_iter().map(validate_scan_pattern))
+    validated::collect(patterns.into_iter().map(validate_scan_pattern))
 }
 
 fn validate_scan_pattern(pattern: String) -> Validated<String, Problem> {
@@ -505,7 +505,7 @@ fn scope_routes(
             cause: Error::RegistryConflict { scope: scope.to_owned() },
         })
     });
-    match NonEmptyVec::from_iter_non_empty(problems) {
+    match NonEmptyVec::try_from_iter(problems) {
         None => Ok(routes),
         Some(problems) => Err(problems),
     }
@@ -519,10 +519,10 @@ fn parse_registry_scope(name: &str, scope: String) -> Validated<PackageScope, Pr
 
 fn parse_named_registry(name: String, raw: RawRegistry) -> Validated<NamedRegistry, Problem> {
     let scopes =
-        collect_validated(raw.scopes.into_iter().map(|scope| parse_registry_scope(&name, scope)));
+        validated::collect(raw.scopes.into_iter().map(|scope| parse_registry_scope(&name, scope)));
     let url = RegistryUrl::try_from(raw.url.as_str())
         .map_err(|error| NonEmptyVec::from(Problem::File(Error::RegistryUrl(error))));
-    let (scopes, url) = zip_validated(scopes, url)?;
+    let (scopes, url) = validated::zip(scopes, url)?;
     Ok(NamedRegistry { name, url, scopes, strict_ssl: raw.strict_ssl.unwrap_or(true) })
 }
 
@@ -537,7 +537,7 @@ fn tls_policies_by_url(named: &[NamedRegistry]) -> Validated<BTreeMap<RegistryUr
             })
             .map(Problem::File)
     });
-    match NonEmptyVec::from_iter_non_empty(problems) {
+    match NonEmptyVec::try_from_iter(problems) {
         None => Ok(policies),
         Some(problems) => Err(problems),
     }
@@ -577,7 +577,7 @@ fn parse_delivery(
     let settings =
         settings_ok.then_some(()).ok_or_else(|| NonEmptyVec::from(Error::BundleSettings));
     let bundle_path = MinJsBundlePath::parse(bundle).map_err(NonEmptyVec::from);
-    let ((), min_js) = zip_validated(settings, bundle_path)?;
+    let ((), min_js) = validated::zip(settings, bundle_path)?;
     let source_map = assets.into_iter().next();
     Ok(PackageDelivery::Bundled { bundle: min_js, source_map })
 }

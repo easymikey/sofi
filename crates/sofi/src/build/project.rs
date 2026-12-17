@@ -28,7 +28,7 @@ pub(super) struct Library {
 pub(super) struct Project {
     root: PathBuf,
     pub entry_files: BTreeMap<String, PathBuf>,
-    pub packages: BTreeMap<PackageName, super::bundle::PackageDir>,
+    pub packages: BTreeMap<PackageName, super::bundle::RegisteredPackage>,
     pub cached: Vec<(PackageId, PathBuf)>,
     pub local: Vec<PathBuf>,
     pub libs: Vec<Library>,
@@ -242,7 +242,7 @@ fn add(
     project
         .packages
         .entry(name.clone())
-        .or_insert_with(|| super::bundle::PackageDir::resolved(&root, &package));
+        .or_insert_with(|| super::bundle::RegisteredPackage::resolved(&root, &package));
     let id =
         package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
     let cached_root = local.is_none().then(|| fs::canonicalize(&root)).transpose()?;
@@ -577,6 +577,7 @@ mod url_policy_tests {
 #[cfg(test)]
 mod fingerprint_tests {
     use super::*;
+    use sofi_testkit::fixture;
 
     #[cfg(unix)]
     #[rstest::rstest]
@@ -592,16 +593,16 @@ mod fingerprint_tests {
         let root = tmp.path();
         let ui = root.join("ui");
         fs::create_dir_all(&ui).unwrap();
-        fs::fixtures::write(
+        fixture::write(
             root.join("sofi.toml"),
             format!("[dependencies]\nui = {{ path = 'ui', {options} }}\n"),
         )
         .unwrap();
         let package = serde_json::json!({"name":"ui", "customElements": manifest});
-        fs::fixtures::write(ui.join("package.json"), package.to_string()).unwrap();
-        fs::fixtures::write(ui.join("first.css"), "").unwrap();
-        fs::fixtures::write(root.join(file), "").unwrap();
-        fs::fixtures::symlink(root, ui.join("link")).unwrap();
+        fixture::write(ui.join("package.json"), package.to_string()).unwrap();
+        fixture::write(ui.join("first.css"), "").unwrap();
+        fixture::write(root.join(file), "").unwrap();
+        fixture::symlink(root, ui.join("link")).unwrap();
         let tool = ToolIdentity::current().unwrap();
         let error = load(root, &root.join("out"), None, &tool).err().unwrap();
         let path = fs::canonicalize(&ui).unwrap().join("link").join(file);
@@ -613,9 +614,9 @@ mod fingerprint_tests {
 
     #[cfg(unix)]
     fn unpack_styles(dir: &Path) -> io::Result<()> {
-        fs::fixtures::write(dir.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#)?;
-        fs::fixtures::write(dir.join("b.css"), "")?;
-        fs::fixtures::write(dir.join("a.css"), "")
+        fixture::write(dir.join("package.json"), r#"{"name":"ui","version":"1.0.0"}"#)?;
+        fixture::write(dir.join("b.css"), "")?;
+        fixture::write(dir.join("a.css"), "")
     }
 
     #[cfg(unix)]
@@ -625,12 +626,12 @@ mod fingerprint_tests {
         let root = tmp.path();
         let out = root.join("out");
         fs::create_dir_all(&out).unwrap();
-        fs::fixtures::symlink(root, root.join("alias")).unwrap();
+        fixture::symlink(root, root.join("alias")).unwrap();
         let cache = Cache::new(root.join("alias/cache"));
         let integrity = crate::test_support::integrity(b"ui");
         let package = cache.package(&integrity);
         package.store(unpack_styles).unwrap();
-        fs::fixtures::write(
+        fixture::write(
             root.join("sofi.toml"),
             format!(
                 r#"

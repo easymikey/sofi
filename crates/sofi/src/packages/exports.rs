@@ -206,7 +206,7 @@ pub(crate) fn declarations<'a>(
     let (fs, oversized) = ResolverFs::reporting();
     let loaded = declarations_with_fs(allocator, roots, entries, (scope, &fs));
     if let Ok(path) = oversized.try_recv() {
-        return Err(Error::Read { path, source: crate::files::read::too_large() });
+        return Err(Error::Read { path, source: crate::files::read::text_file_too_large() });
     }
     Ok(loaded)
 }
@@ -803,6 +803,8 @@ mod tests {
     use crate::{manifest::declarations::DeclarationSource, model::ValueKind};
     use rstest::rstest;
     #[cfg(feature = "packages")]
+    use sofi_testkit::fixture;
+    #[cfg(feature = "packages")]
     use sofi_types::pin::Pin;
 
     #[rstest]
@@ -831,7 +833,7 @@ mod tests {
     fn a_cached_package_counts_only_under_the_integrity_the_lock_names() {
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
-        let package_json = |into: &Path| sofi_io::fixtures::write(into.join("package.json"), "{}");
+        let package_json = |into: &Path| fixture::write(into.join("package.json"), "{}");
         let real = integrity(b"lit 3.3.1");
         cache.package(&integrity(b"evil")).store(package_json).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: real.clone() };

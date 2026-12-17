@@ -275,7 +275,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let round = run(outdated(format), &responses(config)?, Verbosity::Normal);
         let report = round_report(round).ok_or("not done")?;
         assert_eq!(
-            (report.lines, report.effects.is_empty(), report.status),
+            (report.lines, report.changes.is_empty(), report.status),
             (
                 expected.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(),
                 true,

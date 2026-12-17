@@ -10,7 +10,7 @@ mod tests {
     fn binding_locals_preserve_manifest_prop_names() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        fixture::put(
+        fixture::write(
             &manifest,
             r#"{"modules": [{"path": "x.js", "declarations": [{
                 "name": "XInput", "customElement": true, "tagName": "x-input",

@@ -34,8 +34,8 @@ mod tests {
     fn a_manifest_path_through_a_symlinked_directory_resolves_its_types() {
         // given a symlink to the package directory
         let links = tempfile::tempdir().unwrap();
-        let package = fixture::root("fixtures/dotdot/pkg").unwrap();
-        fixture::link(&package, links.path().join("link")).unwrap();
+        let package = fixture::canonicalize("fixtures/dotdot/pkg").unwrap();
+        fixture::symlink(&package, links.path().join("link")).unwrap();
         // when the manifest is reached through the link
         let diagnostics = manifest_diagnostics(links.path().join("link/custom-elements.json"));
         // then nothing is unresolved

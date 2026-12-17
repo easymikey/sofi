@@ -10,7 +10,7 @@ use crate::{
     secret::{Bearer, Text},
 };
 use alloc::{collections::BTreeMap, sync::Arc};
-use sofi_types::validated::{NonEmptyVec, Validated, collect_validated, zip_validated};
+use sofi_types::validated::{self, NonEmptyVec, Validated};
 
 /// Why an `.npmrc` text cannot be used.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -259,7 +259,7 @@ fn entries(text: &Text) -> Validated<Vec<Setting<'_>>, Error> {
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with([';', '#']))
         .filter_map(|line| line.split_once('='));
-    collect_validated(lines.map(|(key, value)| {
+    validated::collect(lines.map(|(key, value)| {
         let interpolated = key.contains("${") || value.contains("${");
         interpolate_all(key.trim(), &|name| text.variable(name)).map(|key| Setting {
             key,
@@ -279,7 +279,7 @@ fn interpolate_all<S: AsRef<str>>(
 ) -> Validated<String, Error> {
     let mut parts = value.split("${");
     let prefix = parts.next().unwrap_or_default();
-    let resolved = collect_validated(parts.map(|part| {
+    let resolved = validated::collect(parts.map(|part| {
         let (name, tail) = part
             .split_once('}')
             .filter(|(name, _)| !name.contains(['\n', '\r']))
@@ -363,7 +363,7 @@ fn read_tokens_all(text: &Text, entries: Vec<Setting<'_>>) -> Validated<Tokens, 
             Some((token_scope(key.strip_suffix(":_authToken")?)?, (line, value)))
         })
         .collect();
-    let resolved = collect_validated(scopes.into_iter().map(|(scope, (line, value))| {
+    let resolved = validated::collect(scopes.into_iter().map(|(scope, (line, value))| {
         interpolate_all(value, &|name| text.variable(name))
             .map(|token| (scope, (line, Bearer::new(format!("Bearer {token}")))))
     }))?;
@@ -376,13 +376,13 @@ fn parse_all(text: &Text) -> Validated<(Routes, Tokens), Error> {
     let lines = entries(text)?;
     let settings: BTreeMap<_, _> = lines.iter().map(|line| (line.key.as_str(), line)).collect();
     let default = settings.get("registry").map(|line| registry_url(text, line)).transpose();
-    let scopes = collect_validated(settings.iter().filter_map(|(key, value)| {
+    let scopes = validated::collect(settings.iter().filter_map(|(key, value)| {
         let scope = key.strip_suffix(":registry").filter(|scope| scope.starts_with('@'))?;
         Some(registry_url(text, value).map(|url| (scope.to_owned(), url)))
     }))
     .map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
     let tokens = read_tokens_all(text, lines);
-    let ((default, scopes), tokens) = zip_validated(zip_validated(default, scopes), tokens)?;
+    let ((default, scopes), tokens) = validated::zip(validated::zip(default, scopes), tokens)?;
     // Only named Sofi registries may relax TLS, never npmrc strict-ssl=false.
     // Keep endpoint policies even when a Sofi scope or default supersedes the npmrc route.
     let strict_ssl =

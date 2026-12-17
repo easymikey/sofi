@@ -258,7 +258,7 @@ fn producers(repo: &Path) -> Coverage {
     let catalog = [core.join("diagnostics"), core.join("diagnostics.rs")];
     let paths = files(crates.clone(), &catalog, |p| p.extension().is_some_and(|ext| ext == "rs"));
     for path in paths.iter().filter(|p| production(p.strip_prefix(&crates).unwrap())) {
-        let source = fixture::text(path).unwrap();
+        let source = fixture::read_text(path).unwrap();
         let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         scan(&mut coverage, path.strip_prefix(&crates).unwrap(), &file.items);
     }

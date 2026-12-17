@@ -371,7 +371,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn report_snapshot(report: &Report) -> String {
         use crate::report::FileOp;
         let files = report
-            .effects
+            .changes
             .ops()
             .iter()
             .filter_map(|(path, op)| match op {
@@ -449,7 +449,7 @@ remote = "^2""#,
         );
         let command = Remove { format: Format::Json, ..remove("lit") };
         let report = removal_report(command, &responses(&config, None)?).ok_or("not done")?;
-        let written = report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no edit")?;
+        let written = report.changes.written_bytes(Path::new("sofi.toml")).ok_or("no edit")?;
         assert_eq!(
             from_utf8(written)?,
             config.replace("lit = { version = \"^3\", output = \"lit.rs\" }\n", "")
@@ -530,7 +530,7 @@ remote = "^2""#,
             removal_report(command, &responses(&config, Some(registry))?).ok_or("not done")?;
 
         let written =
-            report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no config edit")?;
+            report.changes.written_bytes(Path::new("sofi.toml")).ok_or("no config edit")?;
         let expected = config.replace("kit = { version = \"^1\", output = \"kit.rs\" }\n", "");
         assert_eq!(from_utf8(written)?, expected);
         assert_eq!(report.lines, [r#"{"kind":"unused_output","path":"kit.rs"}"#]);

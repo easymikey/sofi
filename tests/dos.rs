@@ -9,7 +9,7 @@ mod tests {
     /// A fresh directory holding `custom-elements.json` with `declarations`.
     fn manifest_in(declarations: &str) -> TempDir {
         let dir = tempfile::tempdir().unwrap();
-        fixture::put(
+        fixture::write(
             dir.path().join("custom-elements.json"),
             format!(
                 r#"{{"schemaVersion":"1.0.0","modules":[{{"kind":"javascript-module","path":"x.js","declarations":[{declarations}]}}]}}"#
@@ -84,7 +84,7 @@ mod tests {
             r#"{"kind":"class","name":"X","customElement":true,"tagName":"x-a","attributes":[{"name":"a"}]}"#,
         );
         (0..10_000).try_for_each(|n| write_chain_link(dir.path(), n)).unwrap();
-        fixture::put(dir.path().join("x.d.ts"), "export * from \"./m0\";\n").unwrap();
+        fixture::write(dir.path().join("x.d.ts"), "export * from \"./m0\";\n").unwrap();
         let probe = dir.path().to_path_buf();
         let code = small_stack(move || generate(&probe));
         assert!(code.contains("pub struct"), "{}", code.chars().take(300).collect::<String>());
@@ -110,7 +110,7 @@ mod tests {
 
     /// `m{n}.d.ts` re-exporting `m{n+1}.d.ts`.
     fn write_chain_link(dir: &Path, n: u32) -> std::io::Result<()> {
-        fixture::put(
+        fixture::write(
             dir.join(format!("m{n}.d.ts")),
             format!("export * from \"./m{}\";\nexport type T{n} = string;\n", n + 1),
         )

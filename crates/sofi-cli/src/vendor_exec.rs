@@ -20,7 +20,7 @@ use sofi_core::{
 };
 
 use crate::{
-    bundle::{self, PackageRegistry},
+    bundle::{self, BundleError, PackageRegistry},
     generate::{configured, report},
     render::GenerationError,
     shell,
@@ -32,16 +32,16 @@ use crate::{
 enum PlanningError {
     #[error("{0}")]
     #[diagnostic(code(SOFI0810))]
-    Registry(String),
+    Registry(#[source] BundleError),
     #[error("{0}")]
     #[diagnostic(code(SOFI0811))]
-    Trace(String),
+    Trace(#[source] BundleError),
     #[error(transparent)]
     #[diagnostic(code(SOFI0812))]
     Destination(std::io::Error),
     #[error("{0}")]
     #[diagnostic(code(SOFI0822))]
-    Bundle(String),
+    Bundle(#[source] BundleError),
 }
 
 fn lines(error: impl miette::Diagnostic) -> Vec<String> {
@@ -69,6 +69,10 @@ pub(crate) fn plan(
     plan_unbundled(request, &registry, &entry_specifiers, (&targets, stale))
 }
 
+fn canonicalize_or_keep(path: &Path) -> PathBuf {
+    sofi_io::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn collect_entry_specifiers(
     request: &VendorRequest,
     cache: Option<&Cache>,
@@ -90,7 +94,7 @@ fn collect_entry_specifiers(
     let jobs =
         if request.jobs.is_empty() { jobs_from_config(request)? } else { request.jobs.clone() };
     let generated_roots: BTreeSet<PathBuf> =
-        jobs.iter().map(|job| bundle::canonical_or(&job.dir)).collect();
+        jobs.iter().map(|job| canonicalize_or_keep(&job.dir)).collect();
     let codegen_request = CodegenRequest {
         config: request.config.clone(),
         jobs,
@@ -194,7 +198,7 @@ fn package_entry_specifiers(
     pkg_dir: &Path,
     generated_roots: &BTreeSet<PathBuf>,
 ) -> Result<Vec<String>, Vec<String>> {
-    if generated_roots.contains(&bundle::canonical_or(pkg_dir)) {
+    if generated_roots.contains(&canonicalize_or_keep(pkg_dir)) {
         return Ok(Vec::new());
     }
     let Ok(text) = shell::read_text(pkg_dir.join("package.json")) else {
@@ -570,6 +574,7 @@ fn is_bundle_filename(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::error::Error as _;
 
     #[test]
     fn registry_error_does_not_repeat_raw_credentials_from_an_invalid_name() {
@@ -580,7 +585,15 @@ mod tests {
         )
         .unwrap();
         let error = PackageRegistry::new(&[], &[dir.path().to_owned()]).unwrap_err();
-        let output = lines(PlanningError::Registry(error)).join("\n");
+        assert!(matches!(error, BundleError::InvalidPackageName { .. }));
+        let planning = PlanningError::Registry(error);
+        let bundle = planning.source().unwrap();
+        assert!(
+            [bundle, bundle.source().unwrap(), &planning]
+                .into_iter()
+                .all(|cause| !format!("{cause} {cause:?}").contains("do-not-print"))
+        );
+        let output = lines(planning).join("\n");
         assert!(output.contains("SOFI0810"));
         assert!(!output.contains("do-not-print"));
     }

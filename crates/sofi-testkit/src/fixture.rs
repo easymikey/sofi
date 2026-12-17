@@ -15,7 +15,14 @@ fn at<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
 ///
 /// # Errors
 /// Reports a missing parent directory or write failure with the fixture path.
-pub fn put(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()> {
+///
+/// # Examples
+/// ```no_run
+/// # use sofi_testkit::fixture;
+/// fixture::write("invalid.txt", [0xff])?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()> {
     let path = path.as_ref();
     at(path, fs::write(path, content))
 }
@@ -24,7 +31,14 @@ pub fn put(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()> 
 ///
 /// # Errors
 /// Reports the path on read or decoding failure.
-pub fn text(path: impl AsRef<Path>) -> io::Result<String> {
+///
+/// # Examples
+/// ```
+/// # use sofi_testkit::fixture;
+/// assert!(fixture::read_text("Cargo.toml")?.contains("[package]"));
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
     let path = path.as_ref();
     at(path, fs::read_to_string(path))
 }
@@ -33,7 +47,14 @@ pub fn text(path: impl AsRef<Path>) -> io::Result<String> {
 ///
 /// # Errors
 /// Reports the path on read failure.
-pub fn bytes(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+///
+/// # Examples
+/// ```
+/// # use sofi_testkit::fixture;
+/// assert!(!fixture::read_bytes("Cargo.toml")?.is_empty());
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn read_bytes(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let path = path.as_ref();
     at(path, fs::read(path))
 }
@@ -55,7 +76,14 @@ pub fn entries(dir: impl AsRef<Path>) -> io::Result<Vec<PathBuf>> {
 ///
 /// # Errors
 /// Returns the metadata error for an inaccessible entry.
-pub fn directory(path: &Path) -> io::Result<bool> {
+///
+/// # Examples
+/// ```
+/// # use sofi_testkit::fixture;
+/// assert!(fixture::is_dir(std::path::Path::new("src"))?);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn is_dir(path: &Path) -> io::Result<bool> {
     Ok(at(path, fs::symlink_metadata(path))?.is_dir())
 }
 
@@ -63,7 +91,14 @@ pub fn directory(path: &Path) -> io::Result<bool> {
 ///
 /// # Errors
 /// Reports the path if the root cannot be resolved.
-pub fn root(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+///
+/// # Examples
+/// ```
+/// # use sofi_testkit::fixture;
+/// assert!(fixture::canonicalize(".")?.is_absolute());
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = path.as_ref();
     at(path, fs::canonicalize(path))
 }
@@ -72,7 +107,14 @@ pub fn root(path: impl AsRef<Path>) -> io::Result<PathBuf> {
 ///
 /// # Errors
 /// Reports a conflict with an existing leaf or a directory creation failure.
-pub fn new_dir(path: impl AsRef<Path>) -> io::Result<()> {
+///
+/// # Examples
+/// ```no_run
+/// # use sofi_testkit::fixture;
+/// fixture::create_dir("project/src/generated")?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     if let Some(parent) = path.parent() {
         at(parent, fs::create_dir_all(parent))?;
@@ -80,11 +122,18 @@ pub fn new_dir(path: impl AsRef<Path>) -> io::Result<()> {
     at(path, fs::create_dir(path))
 }
 
-/// Place a copy of an existing manifest in a temporary project.
+/// Place a copy of an existing file in a temporary project.
 ///
 /// # Errors
 /// Reports copy failures at the destination.
-pub fn copy_manifest(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Result<()> {
+///
+/// # Examples
+/// ```no_run
+/// # use sofi_testkit::fixture;
+/// fixture::copy("Cargo.toml", "project/Cargo.toml")?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn copy(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Result<()> {
     let destination = destination.as_ref();
     at(destination, fs::copy(source, destination))?;
     Ok(())
@@ -94,8 +143,15 @@ pub fn copy_manifest(source: impl AsRef<Path>, destination: impl AsRef<Path>) ->
 ///
 /// # Errors
 /// Reports link creation failures.
+///
+/// # Examples
+/// ```no_run
+/// # use sofi_testkit::fixture;
+/// fixture::symlink("missing.rs", "broken.rs")?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
 #[cfg(unix)]
-pub fn link(target: impl AsRef<Path>, path: impl AsRef<Path>) -> io::Result<()> {
+pub fn symlink(target: impl AsRef<Path>, path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     at(path, std::os::unix::fs::symlink(target, path))
 }
@@ -107,14 +163,21 @@ pub fn link(target: impl AsRef<Path>, path: impl AsRef<Path>) -> io::Result<()> 
 #[cfg(unix)]
 pub fn redirect(path: &Path, target: &Path) -> io::Result<()> {
     fs::rename(path, target)?;
-    link(target, path)
+    symlink(target, path)
 }
 
 /// Check presence without mistaking permission failures for missing output.
 ///
 /// # Errors
 /// Returns the filesystem error if presence cannot be determined.
-pub fn present(path: impl AsRef<Path>) -> io::Result<bool> {
+///
+/// # Examples
+/// ```
+/// # use sofi_testkit::fixture;
+/// assert!(fixture::exists("Cargo.toml")?);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn exists(path: impl AsRef<Path>) -> io::Result<bool> {
     path.as_ref().try_exists()
 }
 
@@ -122,7 +185,14 @@ pub fn present(path: impl AsRef<Path>) -> io::Result<bool> {
 ///
 /// # Errors
 /// Reports missing output and metadata errors with the file path.
-pub fn regular_file(path: impl AsRef<Path>) -> io::Result<bool> {
+///
+/// # Examples
+/// ```
+/// # use sofi_testkit::fixture;
+/// assert!(fixture::is_file("Cargo.toml")?);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn is_file(path: impl AsRef<Path>) -> io::Result<bool> {
     let path = path.as_ref();
     Ok(at(path, fs::metadata(path))?.is_file())
 }
@@ -136,12 +206,63 @@ pub fn remove_conflict(path: impl AsRef<Path>) -> io::Result<()> {
     at(path, fs::remove_file(path))
 }
 
+/// Creates or truncates a fixture to the specified length without writing its contents.
+///
+/// # Errors
+/// Returns a creation or resize error.
+///
+/// # Examples
+/// ```no_run
+/// # use sofi_testkit::fixture;
+/// fixture::sparse(std::path::Path::new("oversized.js"), 64 * 1024 * 1024 + 1)?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn sparse(path: &Path, len: u64) -> io::Result<()> {
+    fs::File::options().write(true).create(true).truncate(true).open(path)?.set_len(len)
+}
+
+/// Sets permissions on an open fixture so even mode `000` can be restored.
+///
+/// # Errors
+/// Returns the permissions error.
+///
+/// # Examples
+/// ```no_run
+/// # use sofi_testkit::fixture;
+/// let file = std::fs::File::open("private.rs")?;
+/// fixture::chmod(&file, 0o600)?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[cfg(unix)]
+pub fn chmod(file: &fs::File, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    file.set_permissions(fs::Permissions::from_mode(mode))
+}
+
+/// Sets the modification time without changing contents.
+///
+/// # Panics
+/// Panics if the requested timestamp is outside the platform's range.
+///
+/// # Errors
+/// Returns an open or timestamp error.
+///
+/// # Examples
+/// ```no_run
+/// # use sofi_testkit::fixture;
+/// fixture::set_modified(std::path::Path::new("old.rs"), std::time::Duration::from_secs(60))?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn set_modified(path: &Path, since_epoch: Duration) -> io::Result<()> {
+    fs::File::options().write(true).open(path)?.set_modified(UNIX_EPOCH + since_epoch)
+}
+
 /// Mark an output with the Unix epoch so even an immediate rewrite is detectable.
 ///
 /// # Errors
 /// Returns open or timestamp errors.
 pub fn mark_unchanged(path: &Path) -> io::Result<()> {
-    fs::File::options().write(true).open(path)?.set_modified(UNIX_EPOCH)
+    set_modified(path, Duration::ZERO)
 }
 
 /// Whether an output still carries the timestamp set by [`mark_unchanged`].
@@ -191,7 +312,7 @@ pub fn manifest_dir() -> Option<PathBuf> {
 /// Returns an error if the file cannot be read or rustfmt cannot be run.
 pub fn check_format(path: impl AsRef<Path>) -> io::Result<ExitStatus> {
     use io::Write as _;
-    let content = bytes(path)?;
+    let content = read_bytes(path)?;
     let mut child = Command::new("rustfmt")
         .args(["--check", "--edition", "2024"])
         .stdin(std::process::Stdio::piped())

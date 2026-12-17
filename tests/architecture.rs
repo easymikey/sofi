@@ -8,7 +8,7 @@ use syn::{Meta, Token, ext::IdentExt, punctuated::Punctuated, visit::Visit};
 use toml_edit::DocumentMut;
 
 fn files(path: PathBuf, excluded: &[PathBuf], matches: fn(&Path) -> bool) -> Vec<PathBuf> {
-    if !fixture::directory(&path).unwrap() {
+    if !fixture::is_dir(&path).unwrap() {
         return matches(&path).then_some(path).into_iter().collect();
     }
     fixture::entries(path)
@@ -43,7 +43,7 @@ impl<'ast> Visit<'ast> for Suppressions {
 }
 
 fn has_suppression(path: &Path) -> bool {
-    let source = fixture::text(path).unwrap();
+    let source = fixture::read_text(path).unwrap();
     let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut suppressions = Suppressions(false);
     suppressions.visit_file(&file);
@@ -207,7 +207,7 @@ fn check_config(root_config: &DocumentMut, repo: &Path, path: &Path) {
     if relative == Path::new("clippy.toml") {
         return;
     }
-    let text = fixture::text(path).unwrap();
+    let text = fixture::read_text(path).unwrap();
     // Generated-code consumers use Clippy defaults. Their marker files must
     // contain no settings, and no nested override is allowed.
     if relative == Path::new("tests/compile/clippy.toml")
@@ -228,7 +228,7 @@ fn root() -> PathBuf {
 }
 
 fn non_command_imports_command(path: &Path) -> Option<String> {
-    let text = fixture::text(path).unwrap();
+    let text = fixture::read_text(path).unwrap();
     let prod = text.split("#[cfg(test)]").next().unwrap_or("");
     prod.contains("crate::command").then(|| path.display().to_string())
 }
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn glossary_is_present_and_free_of_implementation_noise() {
-        let text = fixture::text(root().join("GLOSSARY.md")).unwrap();
+        let text = fixture::read_text(root().join("GLOSSARY.md")).unwrap();
         assert!(
             !text.trim().is_empty() && text.contains("## Language") && text.contains("_Avoid_:")
         );
@@ -319,9 +319,9 @@ mod tests {
     fn core_dependency_check_detects_nested_imports() {
         let tmp = tempfile::tempdir().unwrap();
         let nested = tmp.path().join("config/nested");
-        fixture::new_dir(&nested).unwrap();
+        fixture::create_dir(&nested).unwrap();
         let path = nested.join("plan.rs");
-        fixture::put(&path, "use crate::command;").unwrap();
+        fixture::write(&path, "use crate::command;").unwrap();
         assert_eq!(core_dependency_violations(tmp.path()), [path.display().to_string()]);
     }
 

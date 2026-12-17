@@ -192,7 +192,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                 "title":"prototype pollution", "code":"SOFI0411", "help":crate::diagnostics::help("SOFI0411"),
             })
         );
-        assert!(json.effects.is_empty());
+        assert!(json.changes.is_empty());
         Ok(())
     }
 

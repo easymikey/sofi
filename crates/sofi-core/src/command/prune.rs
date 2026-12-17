@@ -195,7 +195,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn report_snapshot(report: &Report) -> String {
         use crate::report::FileOp;
         let files = report
-            .effects
+            .changes
             .ops()
             .iter()
             .filter_map(|(path, op)| match op {
@@ -307,7 +307,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report = report(prune(format, dry_run), &needed)?;
 
         assert_eq!(report.lines, [line]);
-        assert!(report.effects.is_empty());
+        assert!(report.changes.is_empty());
         assert_eq!(report.status, ExitStatus::Success);
         Ok(())
     }

@@ -6,7 +6,7 @@ use sofi::html::Elements;
 const LIBRARY: &str = "fixtures/ui-kit";
 
 fn library() -> std::io::Result<PathBuf> {
-    fixture::root(LIBRARY)
+    fixture::canonicalize(LIBRARY)
 }
 
 fn manifest() -> std::io::Result<PathBuf> {
@@ -53,7 +53,7 @@ mod tests {
         let node_modules_dirs = dir
             .ancestors()
             .map(|ancestor| ancestor.join("node_modules"))
-            .filter(|candidate| fixture::present(candidate).unwrap())
+            .filter(|candidate| fixture::exists(candidate).unwrap())
             .collect::<Vec<_>>();
 
         // then none holds a node_modules

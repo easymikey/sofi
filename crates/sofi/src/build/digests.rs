@@ -99,7 +99,7 @@ fn save_index(path: &Path, index: &Index) -> io::Result<()> {
 fn read_index(file: fs::File) -> Index {
     let certified_at = fs::modified_nanos(&file);
     Index {
-        previous: fs::file_bytes(file)
+        previous: fs::read_file_bytes(file)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default(),

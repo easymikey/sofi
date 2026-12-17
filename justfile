@@ -41,7 +41,7 @@ test-all: test-consumer
     CARGO_ALIAS_NEXTEST="bin cargo-nextest" cargo bin cargo-insta test --workspace --exclude sofi-compile-tests --all-features --test-runner nextest --dnd --unreferenced=reject --check
     cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --lib --all-features --locked
-    cargo bin cargo-nextest run -p sofi-compile-tests --features maud --test compile_fail --locked
+    cargo bin cargo-nextest run -p sofi-compile-tests --no-default-features --features maud --test compile_fail --locked
 
 # run the standalone starter against this checkout and the locked dependency cache
 test-consumer:

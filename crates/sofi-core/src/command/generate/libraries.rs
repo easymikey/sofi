@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::validated::{NonEmptyVec, collect_validated};
+use sofi_types::validated::{self, NonEmptyVec};
 
 use super::Generate;
 use crate::{
@@ -577,7 +577,7 @@ impl LibraryJobs<LibrarySource> {
             .into_iter()
             .filter_map(|(name, entry)| Some((name.to_string(), entry.into_generation()?)))
             .map(|(name, library)| library_entry(name, library, &project, print_features));
-        let entries = collect_validated(entry_results)
+        let entries = validated::collect(entry_results)
             .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
         Ok(Self { project, entries })
     }
@@ -689,9 +689,10 @@ impl LibraryJobs<LibraryDependencies> {
         let cache_entries: BTreeMap<Integrity, InCache> =
             pending.cache_keys().into_iter().zip(found).collect();
         let LibraryJobs { project, entries } = pending;
-        let jobs =
-            collect_validated(entries.into_iter().map(|entry| entry.job(&project, &cache_entries)))
-                .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
+        let jobs = validated::collect(
+            entries.into_iter().map(|entry| entry.job(&project, &cache_entries)),
+        )
+        .map_err(|problems| Error::Entries { problems: problems.into_vec() })?;
         let vendor = project.vendor.as_ref();
         let vendor_used = vendor.is_some_and(|v| v.used);
         let vendor_dir = vendor.map(|v| project.config.dir.join(&v.dir));
@@ -1247,10 +1248,10 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let report = generation_report(flags(false), changes)?;
 
         assert_eq!(
-            report.effects.written_files().map(|(path, _)| path).collect::<Vec<_>>(),
+            report.changes.written_files().map(|(path, _)| path).collect::<Vec<_>>(),
             [Path::new("app/out/a.rs")]
         );
-        assert_eq!(report.effects.removed_paths().collect::<Vec<_>>(), [Path::new("app/out/b.rs")]);
+        assert_eq!(report.changes.removed_paths().collect::<Vec<_>>(), [Path::new("app/out/b.rs")]);
         assert_eq!(
             report.stderr,
             [
@@ -1311,7 +1312,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let report = generation_report(flags, changes)?;
 
         assert_eq!(
-            ([report.lines, report.stderr].concat(), report.status, report.effects.is_empty()),
+            ([report.lines, report.stderr].concat(), report.status, report.changes.is_empty()),
             (expected_lines.iter().map(ToString::to_string).collect(), status, true)
         );
         Ok(())
@@ -1325,7 +1326,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             round_report(run(flags(false), &answers, Verbosity::Normal)).ok_or("not done")?;
 
         assert_eq!(report.stderr, ["the entries a and b both write x"]);
-        assert_eq!((report.effects.len(), report.status), (0, ExitStatus::Error));
+        assert_eq!((report.changes.len(), report.status), (0, ExitStatus::Error));
         Ok(())
     }
 
@@ -1341,7 +1342,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let report = round_report(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?;
 
         assert_eq!(
-            report.effects.written_bytes(Path::new("app/html.json")),
+            report.changes.written_bytes(Path::new("app/html.json")),
             Some(b"{}\n".as_slice())
         );
         Ok(())

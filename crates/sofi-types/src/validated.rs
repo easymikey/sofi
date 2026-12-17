@@ -31,9 +31,18 @@ impl<T> NonEmptyVec<T> {
         Self(Box::new((head, Vec::new())))
     }
 
-    /// Converts an iterator into `Some(NonEmptyVec)` when non-empty.
+    /// Collects the items in order, returning `None` for an empty iterator.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_types::validated::NonEmptyVec;
+    ///
+    /// assert_eq!(NonEmptyVec::try_from_iter(1..=3).map(NonEmptyVec::into_vec), Some(vec![1, 2, 3]));
+    /// assert_eq!(NonEmptyVec::try_from_iter(0..0), None);
+    /// ```
     #[must_use]
-    pub fn from_iter_non_empty(items: impl IntoIterator<Item = T>) -> Option<Self> {
+    pub fn try_from_iter(items: impl IntoIterator<Item = T>) -> Option<Self> {
         let mut iter = items.into_iter();
         iter.next().map(|head| Self(Box::new((head, iter.collect()))))
     }
@@ -87,6 +96,14 @@ impl<T> NonEmptyVec<T> {
     }
 }
 
+impl<T> TryFrom<Vec<T>> for NonEmptyVec<T> {
+    type Error = ();
+
+    fn try_from(items: Vec<T>) -> Result<Self, Self::Error> {
+        Self::try_from_iter(items).ok_or(())
+    }
+}
+
 impl<T> From<T> for NonEmptyVec<T> {
     fn from(head: T) -> Self {
         Self::singleton(head)
@@ -117,10 +134,16 @@ impl<'a, T> IntoIterator for &'a NonEmptyVec<T> {
 /// # Errors
 ///
 /// Returns accumulated errors from `left` and `right` when either fails.
-pub fn zip_validated<A, B, E>(
-    left: Validated<A, E>,
-    right: Validated<B, E>,
-) -> Validated<(A, B), E> {
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::validated::{self, Validated};
+///
+/// let name: Validated<_, &str> = Ok("button");
+/// assert_eq!(validated::zip(name, Ok(2)), Ok(("button", 2)));
+/// ```
+pub fn zip<A, B, E>(left: Validated<A, E>, right: Validated<B, E>) -> Validated<(A, B), E> {
     match (left, right) {
         (Ok(a), Ok(b)) => Ok((a, b)),
         (Err(errors), Ok(_)) | (Ok(_), Err(errors)) => Err(errors),
@@ -133,9 +156,17 @@ pub fn zip_validated<A, B, E>(
 /// # Errors
 ///
 /// Returns accumulated errors from every `Err` item in `results`.
-pub fn collect_validated<T, E>(
-    results: impl IntoIterator<Item = Validated<T, E>>,
-) -> Validated<Vec<T>, E> {
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::validated;
+///
+/// let result: validated::Validated<_, &str> =
+///     validated::collect([Err("a".into()), Ok(1), Err("b".into())]);
+/// assert_eq!(result.map_err(|errors| errors.into_vec()), Err(vec!["a", "b"]));
+/// ```
+pub fn collect<T, E>(results: impl IntoIterator<Item = Validated<T, E>>) -> Validated<Vec<T>, E> {
     let mut iter = results.into_iter();
     iter.by_ref().collect::<Result<Vec<T>, NonEmptyVec<E>>>().map_err(|first| {
         let mut remaining = iter.filter_map(Result::err);
@@ -151,12 +182,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vector_conversion_requires_a_head_and_preserves_order() {
+        assert_eq!(NonEmptyVec::<u8>::try_from(Vec::new()), Err(()));
+        assert_eq!(NonEmptyVec::<u8>::try_from(vec![1, 2, 3]).unwrap().into_vec(), [1, 2, 3]);
+    }
+
+    #[test]
     fn collects_values_or_accumulates_all_errors_in_order() {
-        let ok: Validated<Vec<i32>, &str> = collect_validated([Ok(1), Ok(2)]);
+        let ok: Validated<Vec<i32>, &str> = collect([Ok(1), Ok(2)]);
         assert_eq!(ok, Ok(vec![1, 2]));
 
-        let err = zip_validated::<_, i32, _>(
-            collect_validated::<i32, _>([Ok(1), Err("a".into()), Err("b".into())]),
+        let err = zip::<_, i32, _>(
+            collect::<i32, _>([Ok(1), Err("a".into()), Err("b".into())]),
             Err(NonEmptyVec::singleton("c")),
         )
         .unwrap_err();
@@ -165,16 +202,16 @@ mod tests {
 
     #[test]
     fn collects_every_error_from_lazy_products_in_order() {
-        let products = (0..4096)
-            .map(|i| zip_validated::<(), (), _>(Err((i, 'a').into()), Err((i, 'b').into())));
-        let errors = collect_validated(products).unwrap_err();
+        let products =
+            (0..4096).map(|i| zip::<(), (), _>(Err((i, 'a').into()), Err((i, 'b').into())));
+        let errors = collect(products).unwrap_err();
         assert!(errors.into_iter().eq((0..4096).flat_map(|i| [(i, 'a'), (i, 'b')])));
     }
 
     #[test]
     fn a_single_failed_validation_keeps_its_whole_group() {
-        let errors = NonEmptyVec::from_iter_non_empty([1, 2, 3]).unwrap();
-        let result = collect_validated([Ok(()), Err(errors), Ok(())]);
+        let errors = NonEmptyVec::try_from_iter([1, 2, 3]).unwrap();
+        let result = collect([Ok(()), Err(errors), Ok(())]);
         assert_eq!(result.unwrap_err().into_vec(), [1, 2, 3]);
     }
 
@@ -186,10 +223,10 @@ mod tests {
         let results =
             (0..6).inspect(|&i| assert!(i < 2 || Rc::strong_count(&value) == 1)).map(|i| match i {
                 0 | 2 | 4 => Ok(Rc::clone(&value)),
-                1 => Err(NonEmptyVec::from_iter_non_empty([1, 2]).unwrap()),
+                1 => Err(NonEmptyVec::try_from_iter([1, 2]).unwrap()),
                 3 => Err(3.into()),
-                _ => Err(NonEmptyVec::from_iter_non_empty([4, 5]).unwrap()),
+                _ => Err(NonEmptyVec::try_from_iter([4, 5]).unwrap()),
             });
-        assert_eq!(collect_validated(results).unwrap_err().into_vec(), [1, 2, 3, 4, 5]);
+        assert_eq!(collect(results).unwrap_err().into_vec(), [1, 2, 3, 4, 5]);
     }
 }

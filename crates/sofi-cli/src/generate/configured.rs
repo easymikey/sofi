@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use sofi::Cache;
 use sofi_core::{
     exchange::{CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
-    validated::{NonEmptyVec, collect_validated},
+    validated::{self, NonEmptyVec},
 };
 
 use super::{
@@ -82,7 +82,7 @@ pub(crate) fn jobs(
             &request.scan,
         ))
     });
-    collect_validated(
+    validated::collect(
         request.jobs.iter().map(|entry| build_job(request, entry, cache, mentions.as_ref())),
     )
     .map_err(NonEmptyVec::into_vec)
@@ -121,7 +121,7 @@ fn prepare_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<JobError>> {
         read_module_name,
     )
     .map_err(|problems| {
-        NonEmptyVec::from_iter_non_empty(problems)
+        NonEmptyVec::try_from_iter(problems)
             .unwrap_or_else(|| NonEmptyVec::from(JobError::MissingOutput))
     })
 }

@@ -35,7 +35,7 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom-elements.json");
-        fixture::put(&path, manifest.to_string()).unwrap();
+        fixture::write(&path, manifest.to_string()).unwrap();
         let code = sofi::Elements::<sofi::Html>::new(path).generate().unwrap().to_string();
         let file = syn::parse_file(&code).unwrap();
         let element = file
@@ -103,7 +103,7 @@ mod tests {
         let code = crate::support::fixture_code::<sofi::Html>(fixture);
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("lib.rs");
-        fixture::put(&file, code).unwrap();
+        fixture::write(&file, code).unwrap();
         let output = fixture::doctests("hostile", &file).unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(output.status.success(), "{text}\n{}", String::from_utf8(output.stderr).unwrap());

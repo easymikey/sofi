@@ -664,26 +664,33 @@ fn add_manifest_edit(edits: FileChanges, (path, text): (PathBuf, String)) -> Fil
 }
 
 fn with_optional_guarded_write(
-    effects: FileChanges,
+    changes: FileChanges,
     file: Option<FileWrite>,
     expected: Expected,
 ) -> FileChanges {
     let Some((path, (bytes, _))) = file else {
-        return effects;
+        return changes;
     };
-    effects.with_write(path, bytes, WritePolicy::guarded_project(expected, 1))
+    changes.with_write(path, bytes, WritePolicy::guarded_project(expected, 1))
 }
 
 impl IntoReport for AddReport {
     fn report(self, format: Format) -> Report {
-        let Self { config: (path, text), cargo, npmrc, build_script, progress, changes, notes } =
-            self;
+        let Self {
+            config: (path, text),
+            cargo,
+            npmrc,
+            build_script,
+            progress,
+            changes: pin_changes,
+            notes,
+        } = self;
         let (lines, stderr) = match format {
             Format::Text => (
                 progress
                     .into_iter()
                     .chain(
-                        changes
+                        pin_changes
                             .iter()
                             .filter(|change| !change.is_removed())
                             .map(ToString::to_string),
@@ -693,16 +700,16 @@ impl IntoReport for AddReport {
                 Vec::new(),
             ),
             Format::Json => (
-                changes.iter().map(pin_change_json).collect(),
+                pin_changes.iter().map(pin_change_json).collect(),
                 progress.into_iter().chain(notes).collect(),
             ),
         };
-        let effects =
+        let changes =
             FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
-        let effects = cargo.into_iter().fold(effects, add_manifest_edit);
-        let effects = with_optional_guarded_write(effects, npmrc, Expected::OriginalRead);
-        let effects = with_optional_guarded_write(effects, build_script, Expected::Missing);
-        Report { effects, lines, stderr, ..Report::default() }
+        let changes = cargo.into_iter().fold(changes, add_manifest_edit);
+        let changes = with_optional_guarded_write(changes, npmrc, Expected::OriginalRead);
+        let changes = with_optional_guarded_write(changes, build_script, Expected::Missing);
+        Report { changes, lines, stderr, ..Report::default() }
     }
 }
 
@@ -831,7 +838,7 @@ mod tests {
     fn report_snapshot(report: &Report) -> String {
         use crate::report::FileOp;
         let files = report
-            .effects
+            .changes
             .ops()
             .iter()
             .filter_map(|(path, op)| match op {
