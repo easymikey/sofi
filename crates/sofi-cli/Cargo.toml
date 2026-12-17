@@ -39,8 +39,8 @@ miette = { workspace = true, features = ["fancy-no-syscall"] }
 rustls.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sofi = { workspace = true, features = ["build"] }
-sofi-core.workspace = true
+sofi = { workspace = true, features = ["askama", "build", "dioxus", "leptos", "maud", "pretty"] }
+sofi-core = { workspace = true, features = ["cli"] }
 sofi-io.workspace = true
 tar.workspace = true
 tempfile.workspace = true

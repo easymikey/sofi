@@ -119,6 +119,7 @@ pub(crate) fn read_validated(
 }
 
 // Only a TOML error needs the original text again: DocumentMut no longer carries spans.
+#[cfg(feature = "cli")]
 pub(super) fn read_document(
     path: &Path,
     location: ConfigLocation,

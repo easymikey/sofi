@@ -259,19 +259,8 @@ impl GenerationSetup {
             File::Found { path, .. } => (build_script_instructions(&path, snippet), None),
             File::Missing { path } => new_build_script(path, snippet.to_owned()),
         };
-        let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
-        let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
-        let binding =
-            (setup.backend == Backend::Maud).then(|| typed_binding_hint(&setup.origin.name));
-        let library = steps
-            .into_iter()
-            .chain(cargo.is_none().then(missing_manifest_hint))
-            .chain([include.to_owned()])
-            .chain(binding)
-            .chain([serve.to_owned()])
-            .collect();
         Ok(setup.add(InitInstructions {
-            library,
+            library: steps,
             script: Vec::new(),
             build_script,
             cargo,
@@ -284,19 +273,39 @@ impl GenerationSetup {
     }
 }
 
+pub(super) fn build_script_hints(
+    steps: Vec<String>,
+    name: &str,
+    backend: Backend,
+    missing_manifest: bool,
+) -> Vec<String> {
+    let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
+    let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
+    let binding = (backend == Backend::Maud).then(|| typed_binding_hint(name));
+    steps
+        .into_iter()
+        .chain(missing_manifest.then(|| missing_manifest_hint(backend)))
+        .chain([include.to_owned()])
+        .chain(binding)
+        .chain([serve.to_owned()])
+        .collect()
+}
+
 fn typed_binding_hint(name: &str) -> String {
     let name = name.trim_start_matches('@');
     let module = crate::config::rust_name(&format!("lib_{name}"));
     format!(
-        "For typed Maud templates, enable `maud-macro` on both the normal and build sofi dependencies \
-         and add `maud = \"0.27\"` to [dependencies]. Inside mod ui add \
+        "For typed Maud templates, enable `maud` on `sofi` in [build-dependencies]. \
+         In [dependencies], use `sofi` from the same source with `default-features = false, features = [\"maud-macro\"]` \
+         and add `maud = \"0.27\"`. Inside mod ui add \
          `sofi::bind_maud!(crate::ui::{module});`, then render with `ui::html!`."
     )
 }
 
-fn missing_manifest_hint() -> String {
+fn missing_manifest_hint(backend: Backend) -> String {
+    let features = super::scaffold::build_features(backend).collect::<toml_edit::Array>();
     format!(
-        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{}\", features = [\"build\"] }}",
+        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{}\", features = {features} }}",
         env!("CARGO_PKG_VERSION")
     )
 }

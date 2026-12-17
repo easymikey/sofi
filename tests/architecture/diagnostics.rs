@@ -38,7 +38,7 @@ fn options(meta: &Meta, name: &str) -> Vec<Meta> {
     let mut args = arguments(meta).into_iter();
     let Some(Meta::NameValue(predicate)) = args.next() else { return Vec::new() };
     if !predicate.path.is_ident("feature")
-        || string_literal(&predicate.value).as_deref() != Some("cli")
+        || !matches!(string_literal(&predicate.value).as_deref(), Some("cli" | "config"))
     {
         return Vec::new();
     }

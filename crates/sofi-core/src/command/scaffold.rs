@@ -1,11 +1,16 @@
 //! Guarded edits for the Cargo half of `init --build-rs`. Keep an existing dependency source.
 use super::init::Error;
+use crate::codegen::Backend;
 use std::path::PathBuf;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
 type Edit = (PathBuf, String);
 
-fn build_dependency(text: &str) -> Result<String, Error> {
+pub(super) fn build_features(backend: Backend) -> impl Iterator<Item = &'static str> {
+    core::iter::once("build").chain((backend != Backend::Html).then_some(backend.name()))
+}
+
+fn build_dependency(text: &str, backend: Backend) -> Result<String, Error> {
     let mut doc: DocumentMut = text.parse().map_err(|source| Error::Manifest(Box::new(source)))?;
     let deps = doc
         .entry("build-dependencies")
@@ -27,21 +32,31 @@ fn build_dependency(text: &str) -> Result<String, Error> {
         .or_insert_with(|| toml_edit::value(Array::new()))
         .as_array_mut()
         .ok_or(Error::Features)?;
-    if !features.iter().any(|f| f.as_str() == Some("build")) {
-        features.push("build");
+    for required in build_features(backend) {
+        ensure_feature(features, required);
     }
     Ok(doc.to_string())
 }
 
+fn ensure_feature(features: &mut Array, required: &str) {
+    if !features.iter().any(|f| f.as_str() == Some(required)) {
+        features.push(required);
+    }
+}
+
 /// The selected config can itself be the Cargo manifest. Return only one edit per file.
-pub(super) fn edits(config: Edit, manifest: Option<Edit>) -> Result<(Edit, Option<Edit>), Error> {
+pub(super) fn edits(
+    config: Edit,
+    manifest: Option<Edit>,
+    backend: Backend,
+) -> Result<(Edit, Option<Edit>), Error> {
     let Some((path, original)) = manifest else {
         return Ok((config, None));
     };
     if path == config.0 {
-        return Ok(((path, build_dependency(&config.1)?), None));
+        return Ok(((path, build_dependency(&config.1, backend)?), None));
     }
-    let edited = build_dependency(&original)?;
+    let edited = build_dependency(&original, backend)?;
     Ok((config, (edited != original).then_some((path, edited))))
 }
 
@@ -57,9 +72,12 @@ mod tests {
     #[case::alias("build-dependencies.sofi.package = 'other'", "SOFI0916")]
     #[case::features("build-dependencies.sofi.features = 'build'", "SOFI0917")]
     fn scaffold_failures_are_distinct_and_hide_raw_toml(#[case] text: &str, #[case] code: &str) {
-        let error =
-            edits(("sofi.toml".into(), String::new()), Some(("Cargo.toml".into(), text.into())))
-                .unwrap_err();
+        let error = edits(
+            ("sofi.toml".into(), String::new()),
+            Some(("Cargo.toml".into(), text.into())),
+            Backend::Maud,
+        )
+        .unwrap_err();
         assert!(!error.to_string().contains("private"));
         assert_eq!(error.code().unwrap().to_string(), code);
     }

@@ -1,6 +1,7 @@
 //! `sofi add`: a registry package and the pins of its tree, or a library
 //! folder, into `sofi.toml`, without touching the rest of the file.
 
+use super::init::build_script_hints;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -131,15 +132,22 @@ pub(crate) enum GenerationMode {
     BuildScript,
 }
 
-impl InitInstructions {
-    /// The lines and the file for what `kind` says was added.
-    fn for_kind(self, kind: &DependencyKind) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
-        use DependencyKind::{BuildScript, Library, Script};
-        match kind {
-            Library { .. } | BuildScript => (self.library, self.build_script),
-            Script => (self.script, None),
-        }
+fn instructions_for_kind(
+    instructions: InitInstructions,
+    edit: &DependencyEdit,
+    backend: Backend,
+    missing_manifest: bool,
+) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
+    if matches!(edit.kind, DependencyKind::Script) {
+        return (instructions.script, None);
     }
+    let hints = match instructions.generation {
+        GenerationMode::CommittedModule => instructions.library,
+        GenerationMode::BuildScript => {
+            build_script_hints(instructions.library, &edit.name, backend, missing_manifest)
+        }
+    };
+    (hints, instructions.build_script)
 }
 
 impl Command for Add {
@@ -586,6 +594,19 @@ fn requested_generation(
     }
 }
 
+fn scaffold_backend(
+    mode: GenerationMode,
+    flag: Option<Backend>,
+    doc: &ConfigDocument,
+) -> Result<Backend, error::Error> {
+    // Without a flag, the build script inherits the project's configured backend.
+    let backend = match (mode, flag) {
+        (GenerationMode::BuildScript, None) => doc.entries_for_resolution(None)?.1.build.backend,
+        (GenerationMode::CommittedModule, _) | (GenerationMode::BuildScript, Some(_)) => flag,
+    };
+    Ok(backend.unwrap_or_default())
+}
+
 impl PendingRegistryEdit {
     /// The packages are in the cache: what the added one is decides how its entry is written.
     fn from_packages(fetched: Fetched<ResolvedAddition>) -> Result<Self, error::Error> {
@@ -607,8 +628,8 @@ impl PendingRegistryEdit {
         let cargo = instructions.cargo.take();
         let build_backend =
             matches!(kind, DependencyKind::BuildScript).then_some(backend).flatten();
-        let (hints, build_script) = instructions.for_kind(&kind);
-        let doc = doc.with_dependency(&DependencyEdit { name, source, kind })?.with_pins(&pins);
+        let edit = DependencyEdit { name, source, kind };
+        let doc = doc.with_dependency(&edit)?.with_pins(&pins);
         let doc = match vendor {
             Some(dir) => doc.with_vendor_dir(&dir)?,
             None => doc,
@@ -617,7 +638,10 @@ impl PendingRegistryEdit {
             Some(b) => doc.with_build_backend(b)?,
             None => doc,
         };
-        let (config_edit, cargo) = super::scaffold::edits(doc.into_edit(), cargo)?;
+        let backend = scaffold_backend(instructions.generation, backend, &doc)?;
+        let (hints, build_script) =
+            instructions_for_kind(instructions, &edit, backend, cargo.is_none());
+        let (config_edit, cargo) = super::scaffold::edits(doc.into_edit(), cargo, backend)?;
         Ok(Self {
             route,
             npmrc,

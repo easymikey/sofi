@@ -15,6 +15,7 @@ pub use crate::command::generate::{
 pub use crate::command::vendor::{
     VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite, VendorWriteSource,
 };
+pub use crate::npmrc::Registry;
 use crate::{
     advisory::AdvisoryRecord,
     elements,
@@ -22,11 +23,9 @@ use crate::{
     fetch::{self, FetchOutcome, Package, RegistryError, TarballChangePolicy},
     file::{self, CopyPair, CopyStatus, Dir, File},
     integrity::Integrity,
-    npmrc::Tokens,
     package_name::{PackageId, PackageName},
     registry::Packument,
-    registry_url::{RegistryUrl, TarballUrl},
-    secret::{Bearer, Text},
+    secret::Text,
 };
 
 /// What the cache holds under a digest.
@@ -57,106 +56,6 @@ pub enum InCache {
 pub trait CacheKeys {
     /// The digests to look up.
     fn cache_keys(&self) -> Vec<Integrity>;
-}
-
-/// The registry a package is asked from, and the tokens of `.npmrc` a request
-/// to it may take.
-///
-/// # Examples
-///
-/// ```
-/// # use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
-/// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-/// let registry = Registry::new(RegistryUrl::npmjs(), Default::default());
-/// let z = Registry::new(RegistryUrl::try_from("https://z.dev")?, Default::default());
-/// assert!(registry < z);
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Registry {
-    /// The registry to ask.
-    pub url: RegistryUrl,
-    /// Every token of `.npmrc`: a tarball may sit under another path than the registry.
-    pub tokens: Tokens,
-    pub(crate) verification: CertificateVerification,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum CertificateVerification {
-    Required,
-    Relaxed { nested: BTreeMap<String, bool> },
-}
-
-impl Registry {
-    /// A registry that verifies TLS certificates.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
-    /// assert!(Registry::new(RegistryUrl::npmjs(), Default::default()).strict_ssl());
-    /// ```
-    #[must_use]
-    pub const fn new(url: RegistryUrl, tokens: Tokens) -> Self {
-        Self { url, tokens, verification: CertificateVerification::Required }
-    }
-
-    /// Whether this registry requires TLS certificate verification.
-    #[must_use]
-    pub const fn strict_ssl(&self) -> bool {
-        matches!(self.verification, CertificateVerification::Required)
-    }
-
-    /// Whether an HTTPS request may use this registry's certificate exception.
-    /// A more specific configured endpoint chooses its own verification policy.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use sofi_core::{exchange::Registry, registry_url::RegistryUrl};
-    /// let registry = Registry::new(RegistryUrl::npmjs(), Default::default());
-    /// assert!(!registry.allows_unverified_https("registry.npmjs.org", "/lit"));
-    /// ```
-    #[must_use]
-    pub fn allows_unverified_https(&self, authority: &str, path: &str) -> bool {
-        use CertificateVerification::{Relaxed, Required};
-        match &self.verification {
-            Required => false,
-            Relaxed { nested } => relaxed_https_path(&self.url, nested, authority, path),
-        }
-    }
-
-    /// The token for a request to the registry itself, if `.npmrc` has one.
-    #[must_use]
-    pub fn token(&self) -> Option<&Bearer> {
-        let base = self.url.as_str().split(['?', '#']).next()?.trim_end_matches('/');
-        self.tokens.for_url(&format!("{base}/"))
-    }
-
-    /// The token for the download of `tarball`, if a key of `.npmrc` prefixes
-    /// its URL: only a host with a key gets a token.
-    #[must_use]
-    pub fn tarball_token(&self, tarball: &TarballUrl) -> Option<&Bearer> {
-        self.tokens.for_url(tarball.as_str())
-    }
-}
-
-fn relaxed_https_path(
-    origin: &RegistryUrl,
-    nested: &BTreeMap<String, bool>,
-    authority: &str,
-    path: &str,
-) -> bool {
-    let below = |base: &str| path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/'));
-    origin.as_str().starts_with("https://")
-        && authority.eq_ignore_ascii_case(origin.authority())
-        && below(origin.path())
-        && nested
-            .iter()
-            .filter(|(base, _)| path == base.as_str() || below(base))
-            .max_by_key(|(base, _)| base.len())
-            .is_none_or(|(_, strict)| !strict)
 }
 
 /// Something outside the process a plan has to know before it can go on.

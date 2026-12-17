@@ -7,42 +7,43 @@
 //!
 //! ```no_run
 //! // build.rs
-//! # #[cfg(all(feature = "codegen", any(feature = "maud", feature = "maud-macro")))]
+//! # #[cfg(feature = "maud")]
 //! fn main() -> Result<(), sofi::Errors> {
 //!     sofi::maud::build("../ui-kit/custom-elements.json")
 //! }
-//! # #[cfg(not(all(feature = "codegen", any(feature = "maud", feature = "maud-macro"))))]
+//! # #[cfg(not(feature = "maud"))]
 //! # fn main() {}
 //! ```
-//!
-//! A build script describes the elements to generate with [`Elements`] and
-//! places the module with [`Codegen`]; [`Codegen::run`] writes it under `OUT_DIR`.
-//! [`html::Elements`] selects the elements with or without a backend feature:
-//!
-//! ```no_run
-//! # #[cfg(feature = "codegen")]
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use sofi::{Codegen, html};
-//!
-//! Codegen::file(
-//!     "elements.rs",
-//!     html::Elements::new(
-//!         "node_modules/@shoelace-style/shoelace/dist/custom-elements.json",
-//!     )
-//!     .only(["sl-*".parse()?]),
-//! )
-//! .run()?;
-//! # Ok(())
-//! # }
-//! # #[cfg(not(feature = "codegen"))]
-//! # fn main() {}
-//! ```
-//!
-//! [`Codegen::write_to`] writes under another directory and [`Codegen::output`]
-//! returns the files without writing, for [`reconcile`] to compare with a
-//! disk; [`Elements::generate`] returns the
-//! module of one manifest, whose `Display` is the code. The generated module
-//! is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
+#![cfg_attr(
+    feature = "codegen",
+    doc = r#"
+A build script describes the elements to generate with [`Elements`] and
+places the module with [`Codegen`]; [`Codegen::run`] writes it under `OUT_DIR`.
+[`html::Elements`] selects the elements with or without a backend feature:
+
+```no_run
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use sofi::{Codegen, html};
+
+Codegen::file(
+    "elements.rs",
+    html::Elements::new(
+        "node_modules/@shoelace-style/shoelace/dist/custom-elements.json",
+    )
+    .only(["sl-*".parse()?]),
+)
+.run()?;
+# Ok(())
+# }
+```
+
+[`Codegen::write_to`] writes under another directory and [`Codegen::output`]
+returns the files without writing, for [`reconcile`] to compare with a
+disk; [`Elements::generate`] returns the
+module of one manifest, whose `Display` is the code. The generated module
+is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
+"#
+)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
@@ -74,7 +75,7 @@ pub mod leptos;
 pub mod lint;
 #[cfg(feature = "codegen")]
 mod manifest;
-#[cfg(all(feature = "codegen", any(feature = "maud", feature = "maud-macro")))]
+#[cfg(feature = "maud")]
 pub mod maud;
 #[cfg(feature = "codegen")]
 mod model;

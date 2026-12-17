@@ -6,7 +6,20 @@
 sofi init @acme/ui --backend maud --build-rs
 ```
 
-This adds `sofi` with the `build` feature to `[build-dependencies]` in the app's Cargo.toml. Enable the **`axum` feature on that build-dependency** instead if you want the embedded router. It emits code against the application's own Axum 0.8 dependency; it does not link a web framework or an HTTP client into your build script. Add Maud (with its Axum integration if returning markup from handlers) to normal dependencies.
+This adds `build` and the selected `maud` backend to the app's Sofi build dependency. HTML needs only `build`. For multiple backends, enable each one used by the configured libraries.
+
+For the embedded router below, use `axum` (which includes `build`) and keep `maud`. Disabling default features avoids compiling the optional Rust pretty-printer. The generated router uses the application's own Axum 0.8 dependency. The build script does not link a web framework or HTTP client.
+
+```toml
+[dependencies]
+axum = "0.8"
+maud = { version = "0.27", features = ["axum"] }
+
+[build-dependencies]
+sofi = { version = "0.5", default-features = false, features = ["axum", "maud"] }
+```
+
+For [typed Maud templates](backends.md#typed-maud-templates), also add Sofi with only `maud-macro` to `[dependencies]`.
 
 ```rust
 // build.rs (if it already exists, merge the call rather than replacing it)

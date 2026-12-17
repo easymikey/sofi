@@ -175,6 +175,7 @@ pub(super) fn load(
     project.local = local.into_iter().flatten().collect();
     project.libs = libs.into_iter().flatten().collect();
     project.backend = head_backend(&project.libs, config.build.backend)?;
+    super::catalog::validate_backends(&project)?;
     let (facts, additional) = collect_inputs(&project, out)?;
     let watches = watches.into_iter().chain(additional).collect();
     let inputs =
@@ -435,9 +436,9 @@ fn collect_inputs(
 fn fingerprint(inputs: &KeyInputs<'_>, facts: &BTreeMap<PathBuf, String>) -> String {
     // Bump the format when changing emitted code or selection semantics between releases.
     let mut hash = Sha256::new();
-    hash.update(b"sofi-build-v8");
+    hash.update(b"sofi-build-v9");
     hash.update([
-        u8::from(cfg!(feature = "maud-macro")),
+        u8::from(cfg!(feature = "pretty")),
         match inputs.mode {
             OutputMode::Plain => 0,
             OutputMode::Axum => 1,

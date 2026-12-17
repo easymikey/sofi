@@ -2,8 +2,12 @@
 //! which token that registry gets. The text and the variables come in as
 //! values; reading them is the world's job.
 
+mod registry;
+
+use registry::CertificateVerification;
+pub use registry::Registry;
+
 use crate::{
-    exchange::{CertificateVerification, Registry},
     package_name::PackageName,
     range::ParseError,
     registry_url::RegistryUrl,
@@ -42,7 +46,7 @@ pub enum Error {
         source: ParseError,
     },
     /// Multiple `.npmrc` lines or variables failed validation.
-    #[error("{}", crate::error::separated(.errors, "; "))]
+    #[error("{}", crate::separated(.errors, "; "))]
     #[diagnostic(code(SOFI0304))]
     Multiple {
         /// Every problem found in `.npmrc`.
@@ -176,6 +180,7 @@ pub struct Registries {
 }
 
 impl Registries {
+    #[cfg(feature = "cli")]
     pub(crate) fn with_routes(self, routes: &Routes) -> Self {
         Self {
             routes: Routes {

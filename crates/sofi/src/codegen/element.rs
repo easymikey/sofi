@@ -33,13 +33,13 @@ impl ElementFields<'_> {
             element: self.element,
             struct_name: self.struct_name,
             ref_name,
-            #[cfg(any(feature = "maud-macro", feature = "leptos", feature = "dioxus"))]
+            #[cfg(any(feature = "maud", feature = "leptos", feature = "dioxus"))]
             fields: self.fields().collect(),
-            #[cfg(feature = "maud-macro")]
+            #[cfg(feature = "maud")]
             global_schema: &self.global_schema,
             #[cfg(feature = "dioxus")]
             field_names: &self.reserved_names,
-            #[cfg(any(feature = "maud-macro", feature = "leptos", feature = "dioxus"))]
+            #[cfg(any(feature = "maud", feature = "leptos", feature = "dioxus"))]
             children: self.children,
         }
     }
@@ -235,7 +235,7 @@ fn element_ssr<'a>(
         #[cfg(feature = "dioxus")]
         reserved_names: field_names,
         children,
-        #[cfg(feature = "maud-macro")]
+        #[cfg(feature = "maud")]
         global_schema: globals.schema,
     };
     let setters: Vec<TokenStream> =
@@ -298,7 +298,7 @@ fn element_client<'a>(
         #[cfg(feature = "dioxus")]
         reserved_names: field_names,
         children,
-        #[cfg(feature = "maud-macro")]
+        #[cfg(feature = "maud")]
         global_schema: TokenStream::new(),
     };
     let renders: Vec<TokenStream> =
@@ -823,7 +823,7 @@ pub(super) struct ElementFields<'a> {
     #[cfg(feature = "dioxus")]
     reserved_names: Names,
     children: Children,
-    #[cfg(feature = "maud-macro")]
+    #[cfg(feature = "maud")]
     global_schema: TokenStream,
 }
 

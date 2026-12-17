@@ -107,7 +107,7 @@ pub mod pin;
 pub mod range;
 #[cfg(feature = "model")]
 pub mod reconcile;
-#[cfg(feature = "cli")]
+#[cfg(feature = "config")]
 pub mod registry_url;
 #[cfg(feature = "model")]
 pub mod validated;

@@ -2,7 +2,7 @@
 
 use core::{fmt, str::FromStr};
 
-#[cfg(feature = "cli")]
+#[cfg(feature = "config")]
 use crate::registry_url::RedactedUrl;
 
 // Already parsed and `Ord`; a wrapper would only forward.
@@ -21,32 +21,32 @@ pub(crate) fn diagnostic_value(text: &str) -> &str {
 
 /// Why a text is not a name, range, digest or URL of this module.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[cfg_attr(feature = "cli", derive(miette::Diagnostic))]
+#[cfg_attr(feature = "config", derive(miette::Diagnostic))]
 pub enum ParseError {
     /// The text is not a package name.
     #[error("{} is not a package name", diagnostic_value(.text))]
-    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0250)))]
+    #[cfg_attr(feature = "config", diagnostic(code(SOFI0250)))]
     PackageName {
         /// The refused text.
         text: String,
     },
     /// The text is not an npm range.
     #[error("{} is not an npm range", diagnostic_value(.text))]
-    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0251)))]
+    #[cfg_attr(feature = "config", diagnostic(code(SOFI0251)))]
     Range {
         /// The refused text.
         text: String,
     },
     /// The text has no sha256, sha384 or sha512 digest.
     #[error("{text} has no sha256, sha384 or sha512 digest")]
-    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0252)))]
+    #[cfg_attr(feature = "config", diagnostic(code(SOFI0252)))]
     Integrity {
         /// The refused text.
         text: String,
     },
     /// The digest of the hash is not as long as its algorithm makes it.
     #[error("{text} has a {algorithm} digest of {found} bytes, not {}", algorithm.digest_len())]
-    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0253)))]
+    #[cfg_attr(feature = "config", diagnostic(code(SOFI0253)))]
     IntegrityLength {
         /// The refused hash.
         text: String,
@@ -57,7 +57,7 @@ pub enum ParseError {
     },
     /// The text has two different digests of its strongest algorithm.
     #[error("{text} has several {algorithm} digests, and a package has one")]
-    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0254)))]
+    #[cfg_attr(feature = "config", diagnostic(code(SOFI0254)))]
     IntegrityAmbiguous {
         /// The refused text.
         text: String,
@@ -65,9 +65,9 @@ pub enum ParseError {
         algorithm: crate::integrity::Algorithm,
     },
     /// The text is not a URL.
-    #[cfg(feature = "cli")]
+    #[cfg(feature = "config")]
     #[error("{url} is not a URL")]
-    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0255)))]
+    #[cfg_attr(feature = "config", diagnostic(code(SOFI0255)))]
     Url {
         /// The refused text, without the credential.
         url: RedactedUrl,
@@ -76,10 +76,10 @@ pub enum ParseError {
         reason: url::ParseError,
     },
     /// The URL is neither https nor local http.
-    #[cfg(feature = "cli")]
+    #[cfg(feature = "config")]
     #[error("{url} is not an https URL")]
     #[cfg_attr(
-        feature = "cli",
+        feature = "config",
         diagnostic(code(SOFI0256), help("start the URL with https, as in https://npm.acme.dev"))
     )]
     UnsupportedOrigin {
@@ -87,10 +87,10 @@ pub enum ParseError {
         url: RedactedUrl,
     },
     /// The URL is http to a remote host.
-    #[cfg(feature = "cli")]
+    #[cfg(feature = "config")]
     #[error("{url} would send the token unencrypted")]
     #[cfg_attr(
-        feature = "cli",
+        feature = "config",
         diagnostic(
             code(SOFI0257),
             help("use https, or http only for localhost, 127.0.0.1 or [::1]")
@@ -101,18 +101,18 @@ pub enum ParseError {
         url: RedactedUrl,
     },
     /// The registry base URL contains a query or fragment.
-    #[cfg(feature = "cli")]
+    #[cfg(feature = "config")]
     #[error("registry URL {url} contains a query or fragment")]
-    #[cfg_attr(feature = "cli", diagnostic(code(SOFI0258)))]
+    #[cfg_attr(feature = "config", diagnostic(code(SOFI0258)))]
     RegistryQueryOrFragment {
         /// The registry address with sensitive parts removed.
         url: RedactedUrl,
     },
     /// The URL carries a user name or password.
-    #[cfg(feature = "cli")]
+    #[cfg(feature = "config")]
     #[error("the URL {url} carries a user name or password")]
     #[cfg_attr(
-        feature = "cli",
+        feature = "config",
         diagnostic(
             code(SOFI0259),
             help("remove the user name and password, and put a token in .npmrc")

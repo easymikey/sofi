@@ -14,9 +14,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "cli")]
 pub(crate) use edit::NamedRegistryEdit;
 pub use edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit};
 use sofi_types::import_base::{ImportBase, ImportBaseProblem};
+#[cfg(feature = "cli")]
 pub(crate) use validation::read_validated;
 pub use validation::{read_file, select_config_file};
 pub(crate) use vendor::Bundles;
@@ -24,11 +26,15 @@ pub use vendor::{AssetPath, AssetPathError, Assets};
 
 use crate::{
     codegen::{Backend, CodegenSettings, RenameRule, TagGlob},
-    npmrc::{Registries, Routes},
+    npmrc::Routes,
     package_name::PackageName,
     pin::Pins,
     range::{ParseError, Range},
     registry_url::RegistryUrl,
+};
+#[cfg(feature = "cli")]
+use crate::{
+    npmrc::Registries,
     resolve::{self, Requester, Requirement},
 };
 
@@ -530,6 +536,7 @@ pub struct FetchEntries {
     pub pins: Pins,
 }
 
+#[cfg(feature = "cli")]
 /// A config read for the resolver: the directory its paths are relative to,
 /// the registry packages its libraries ask for, its pins, and the registry
 /// routes from TOML and `.npmrc`.
@@ -543,6 +550,7 @@ pub struct Config {
     routes: Routes,
 }
 
+#[cfg(feature = "cli")]
 impl Config {
     /// A config with no entries, for a project whose file is not there yet.
     ///
@@ -664,6 +672,7 @@ impl Config {
 }
 
 /// The entry of a library that comes from a registry: its key and range.
+#[cfg(feature = "cli")]
 fn registry_entry((key, dependency): (PackageName, Dependency)) -> Option<(PackageName, Range)> {
     match dependency.into_source() {
         Source::Registry(range) => Some((key, range)),
@@ -732,6 +741,7 @@ mod tests {
 
     type Outcome = Result<(), Box<dyn Error>>;
 
+    #[cfg(feature = "cli")]
     #[test]
     fn invalid_entries_keep_distinct_codes_and_their_context() {
         use miette::Diagnostic as _;
@@ -776,6 +786,7 @@ ui = { version = "latest", output = "src/ui.rs", import-base = "/" }
         Ok(())
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn named_registry_tls_policy_follows_the_exact_endpoint() {
         let text = r#"
@@ -860,6 +871,7 @@ strict-ssl = false
         Ok((doc.with_dependency(&edit)?.with_pins(&pins), pins))
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn a_script_is_a_root_of_the_resolution() -> Outcome {
         let text =
@@ -1453,6 +1465,7 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
         );
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn moving_duplicate_scopes_keeps_comments_and_uses_the_first_alias() -> Outcome {
         let text = "[registries.old]

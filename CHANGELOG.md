@@ -5,6 +5,9 @@
 
 ### Breaking
 
+- **build:** Enable each non-HTML backend alongside `build` or `axum`. For typed Maud templates use `maud` on the build dependency and `maud-macro` on the normal dependency. See the [migration example](docs/guides/backends.md#typed-maud-templates).
+- **build:** Bundle and registry operations now return `BundleError` instead of `String`. Match the error variants or use `Display` for messages.
+- **sofi-core:** Use `Report.changes` and `FileChangeConflict` for planned file operations. Reconciliation borrows its inputs and reports `ForeignFileConflict` separately from feature conflicts.
 - **codegen:** Generated `aria`, `data` and `extra` pair fields now hold boxed slices. Use `Some(pairs.into_boxed_slice())` instead of `Some(Box::new(pairs))` for a `Vec` of pairs
 - **sofi-core:** Use `Arc<Release>` instead of `Rc<Release>` with `Packument` and `ResolvedRelease`. Remove `Responses::packument_memo` initializers and supply `Ok(PackumentResponse::from(json.as_str()))` instead of raw JSON in `Responses::packument`
 - **sofi-core:** Move `Generate` fields `meta` and `serde` into `bindings: BindingOptions`, and `Sync` fields `used` and `bundle` into `assets: SyncAssets`. CLI flags are unchanged

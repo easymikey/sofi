@@ -86,26 +86,34 @@ mod tests {
         assert!(!project.path().join("sofi.toml").exists());
     }
 
-    #[test]
-    fn registry_build_scaffold_merges_cargo_metadata_and_existing_build_dependency() {
+    fn build_features(manifest: &toml_edit::DocumentMut) -> Vec<&str> {
+        manifest["build-dependencies"]["sofi"]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect()
+    }
+
+    #[rstest::rstest]
+    #[case::html(&[], &["maud", "build"])]
+    #[case::already_enabled(&["--backend", "maud"], &["maud", "build"])]
+    #[case::new_backend(&["--backend", "askama"], &["maud", "build", "askama"])]
+    fn registry_build_scaffold_merges_cargo_metadata_and_existing_build_dependency(
+        #[case] flags: &[&str],
+        #[case] features: &[&str],
+    ) {
         let registry = MiniRegistry::start(None).unwrap();
         let project = project(&format!("registry={}\n", registry.url)).unwrap();
         let path = project.path().join("Cargo.toml");
         std::fs::write(&path, "[package]\nname='app'\n[package.metadata.sofi.dependencies]\n[build-dependencies.sofi]\npath='../sofi' # keep\nfeatures=['maud']\n").unwrap();
-        let output = sofi(project.path(), "init", &[KIT, "--build-rs"]).unwrap();
+        let args = [&[KIT, "--build-rs"][..], flags].concat();
+        let output = sofi(project.path(), "init", &args).unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         let text = std::fs::read_to_string(path).unwrap();
         let manifest: toml_edit::DocumentMut = text.parse().unwrap();
         assert_eq!(manifest["build-dependencies"]["sofi"]["path"].as_str(), Some("../sofi"));
-        assert_eq!(
-            manifest["build-dependencies"]["sofi"]["features"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(toml_edit::Value::as_str)
-                .collect::<Vec<_>>(),
-            ["maud", "build"]
-        );
+        assert_eq!(build_features(&manifest), features);
         assert!(text.contains(KIT));
         assert!(text.contains("# keep"));
         assert!(!project.path().join("sofi.toml").exists());
@@ -160,15 +168,10 @@ mod tests {
         let manifest = std::fs::read_to_string(cargo).unwrap();
         assert!(manifest.contains("# preserve me"));
         let parsed: toml_edit::DocumentMut = manifest.parse().unwrap();
-        assert_eq!(
-            parsed["build-dependencies"]["sofi"]["features"]
-                .as_array()
-                .unwrap()
-                .get(0)
-                .and_then(toml_edit::Value::as_str),
-            Some("build")
-        );
+        assert_eq!(build_features(&parsed), ["build", "maud"]);
         let transcript = format!("{}{}", stdout(&output), stderr(&output));
+        assert!(transcript.contains(r#"default-features = false, features = ["maud-macro"]"#));
+        assert!(transcript.contains("`maud` on `sofi` in [build-dependencies]"));
         assert!(transcript.contains("sofi::bind_maud!(crate::ui::lib_sofi_fixtures_ui_kit);"));
         assert_eq!(transcript.matches("wrote build.rs").count(), 1, "{transcript}");
         assert!(
@@ -199,7 +202,32 @@ mod tests {
     }
 
     #[test]
-    fn init_prints_the_lines_for_a_build_script_that_exists() {
+    fn init_reuses_the_configured_backend_and_existing_build_feature() {
+        let registry = MiniRegistry::start(None).unwrap();
+        let project = project(&format!("registry={}\n", registry.url)).unwrap();
+        let dir = project.path();
+        std::fs::write(dir.join("sofi.toml"), "[build]\nbackend='dioxus'\n[dependencies]\n")
+            .unwrap();
+        let cargo = dir.join("Cargo.toml");
+        std::fs::write(&cargo, "[build-dependencies]\nsofi = { version = '0.5', default-features = false, features = ['build'] }\n").unwrap();
+        let library = ui_kit().display().to_string();
+        let output = sofi(dir, "init", &[&library, "--build-rs"]).unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let manifest: toml_edit::DocumentMut =
+            std::fs::read_to_string(cargo).unwrap().parse().unwrap();
+        let dep = &manifest["build-dependencies"]["sofi"];
+        assert_eq!(dep["version"].as_str(), Some("0.5"));
+        assert_eq!(dep["default-features"].as_bool(), Some(false));
+        assert_eq!(build_features(&manifest), ["build", "dioxus"]);
+    }
+
+    #[rstest::rstest]
+    #[case::default_backend(&[], r#"features = ["build"]"#)]
+    #[case::explicit_backend(&["--backend", "leptos"], r#"features = ["build", "leptos"]"#)]
+    fn init_prints_the_lines_for_a_build_script_that_exists(
+        #[case] flags: &[&str],
+        #[case] features: &str,
+    ) {
         // given a project that has a build.rs
         let registry = MiniRegistry::start(None).unwrap();
         let project = project(&format!("registry={}\n", registry.url)).unwrap();
@@ -207,7 +235,8 @@ mod tests {
         let library = ui_kit().display().to_string();
 
         // when init adds the ui-kit folder for use from build.rs
-        let output = sofi(project.path(), "init", &[&library, "--build-rs"]).unwrap();
+        let args = [&[library.as_str(), "--build-rs"][..], flags].concat();
+        let output = sofi(project.path(), "init", &args).unwrap();
 
         // then build.rs is left alone and the lines to add are printed
         assert!(output.status.success(), "{}", stderr(&output));
@@ -215,6 +244,7 @@ mod tests {
             std::fs::read_to_string(project.path().join("build.rs")).unwrap(),
             "fn main() {}\n"
         );
+        assert!(stdout(&output).contains(features));
         assert!(stdout(&output).contains("sofi::build::sync_used_bundle("), "{}", stdout(&output));
     }
 }

@@ -278,7 +278,7 @@ mod tests {
             source: "widget.json",
             imports: Some(""),
             import_map: None,
-            #[cfg(any(feature = "maud", feature = "maud-macro"))]
+            #[cfg(feature = "maud")]
             bundle_url: None,
             strip_prefix: None,
             meta: false,
@@ -415,7 +415,7 @@ mod tests {
             source: "widget.json",
             imports: Some(""),
             import_map: None,
-            #[cfg(any(feature = "maud", feature = "maud-macro"))]
+            #[cfg(feature = "maud")]
             bundle_url: None,
             strip_prefix: None,
             meta: false,

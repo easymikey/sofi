@@ -12,17 +12,30 @@ categories = ["development-tools", "command-line-utilities"]
 description = "The pure part of the sofi binary: everything except the real world"
 include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
+[features]
+default = ["cli"]
+config = [
+    "dep:miette",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sofi-types",
+    "dep:thiserror",
+    "dep:toml_edit",
+    "sofi-types/config",
+]
+cli = ["config", "dep:clap", "dep:clap_complete", "dep:similar", "sofi-types/cli"]
+
 # No dependency here can reach a file, a socket or a terminal.
 [dependencies]
-clap.workspace = true
-clap_complete.workspace = true
-miette.workspace = true
-serde.workspace = true
-serde_json = { workspace = true, features = ["raw_value"] }
-similar.workspace = true
-sofi-types = { workspace = true, features = ["cli"] }
-thiserror.workspace = true
-toml_edit = { workspace = true, features = ["display"] }
+clap = { workspace = true, optional = true }
+clap_complete = { workspace = true, optional = true }
+miette = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, features = ["raw_value"], optional = true }
+similar = { workspace = true, optional = true }
+sofi-types = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+toml_edit = { workspace = true, features = ["display"], optional = true }
 
 [dev-dependencies]
 data-encoding.workspace = true

@@ -8,14 +8,14 @@ use crate::{
     range::{ParseError, Version},
 };
 
-// Keep the CLI handle small even when a package ID travels inside an error.
+// Keep the handle small even when a package ID travels inside an error.
 // A clone shares both the spelling and its proof of a usable registry base.
-#[cfg(feature = "cli")]
+#[cfg(feature = "config")]
 type Name = alloc::sync::Arc<ValidatedName>;
-#[cfg(not(feature = "cli"))]
+#[cfg(not(feature = "config"))]
 type Name = Box<str>;
 
-#[cfg(feature = "cli")]
+#[cfg(feature = "config")]
 struct ValidatedName {
     text: Box<str>,
     origin: &'static url::Url,
@@ -69,14 +69,14 @@ impl PackageName {
     /// The name as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        #[cfg(feature = "cli")]
+        #[cfg(feature = "config")]
         let text = &self.0.text;
-        #[cfg(not(feature = "cli"))]
+        #[cfg(not(feature = "config"))]
         let text = &self.0;
         text
     }
 
-    #[cfg(feature = "cli")]
+    #[cfg(feature = "config")]
     pub(crate) fn npm_origin(&self) -> &url::Url {
         self.0.origin
     }
@@ -108,9 +108,9 @@ fn parse_name(text: &str) -> Result<PackageName, ParseError> {
             None => valid_part(text),
         };
     if valid {
-        #[cfg(feature = "cli")]
+        #[cfg(feature = "config")]
         let name = Name::new(ValidatedName { text: text.into(), origin: npm_origin()? });
-        #[cfg(not(feature = "cli"))]
+        #[cfg(not(feature = "config"))]
         let name = text.into();
         Ok(PackageName(name))
     } else {
@@ -121,7 +121,7 @@ fn parse_name(text: &str) -> Result<PackageName, ParseError> {
 // Url has no infallible constructor. Validate the shared literal once at
 // the fallible name boundary so even the const registry can return an owned
 // packument Url without parsing or panicking.
-#[cfg(feature = "cli")]
+#[cfg(feature = "config")]
 fn npm_origin() -> Result<&'static url::Url, ParseError> {
     use crate::registry_url::{RedactedUrl, RegistryUrl};
     static ORIGIN: std::sync::LazyLock<Result<url::Url, url::ParseError>> =

@@ -76,3 +76,45 @@ fn incomplete_rust_does_not_prune_components(#[case] source: &str) {
     assert!(mentions.tags().contains("sl-other"));
     assert!(select(&rows, &mentions).iter().any(|entry| entry.tag == tag));
 }
+
+#[rstest::rstest]
+#[case("html", true)]
+#[case("maud", cfg!(feature = "maud"))]
+#[case("askama", cfg!(feature = "askama"))]
+#[case("dioxus", cfg!(feature = "dioxus"))]
+#[case("leptos", cfg!(feature = "leptos"))]
+fn backend_selection_explains_missing_build_features(#[case] name: &str, #[case] enabled: bool) {
+    use sofi_testkit::fixture;
+    use std::path::Path;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let out = root.join("out");
+    let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
+    let config = format!(
+        "[build]\nbackend='html'\n[dependencies]\n'@acme/kit'={{path={kit:?}, backend='{name}'}}\n"
+    );
+    fixture::write(root.join("sofi.toml"), config).unwrap();
+    let sync = || crate::build::sync_used_bundle_to_out_dir(root, &out, None);
+    if enabled {
+        drop(sync().unwrap());
+        syn::parse_file(&fixture::read_text(out.join("ui.rs")).unwrap()).unwrap();
+    } else {
+        // Backend validation must precede even a read of the previous fingerprint.
+        fixture::create_dir(out.join("sofi-fingerprint.txt")).unwrap();
+        let error = sync().unwrap_err();
+        assert!(matches!(error, BuildError::InvalidInput(_)), "{error}");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "backend '{name}' requires the '{name}' Cargo feature; enable it on sofi in [build-dependencies]"
+            )
+        );
+        fixture::write(
+            root.join("sofi.toml"),
+            format!("[build]\nbackend='{name}'\n[dependencies]\n"),
+        )
+        .unwrap();
+        assert_eq!(sync().unwrap_err().to_string(), error.to_string());
+    }
+}

@@ -102,7 +102,7 @@ pub enum Error {
     /// when no version satisfies it alone).
     #[error(
         "no version of {name} satisfies {}",
-        crate::error::separated(.requirements, " and ")
+        crate::separated(.requirements, " and ")
     )]
     #[diagnostic(code(SOFI0400))]
     Conflict {

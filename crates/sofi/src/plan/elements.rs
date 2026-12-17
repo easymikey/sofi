@@ -408,7 +408,7 @@ impl<B: Backend + Default> Elements<B> {
         let module_options = codegen::ModuleOptions {
             source: &source,
             imports: imports.as_deref(),
-            #[cfg(any(feature = "maud", feature = "maud-macro"))]
+            #[cfg(feature = "maud")]
             bundle_url,
             import_map: resolved_map.as_ref(),
             strip_prefix: self.strip_prefix.as_deref(),
@@ -423,7 +423,7 @@ impl<B: Backend + Default> Elements<B> {
             module_options,
         )
         .map_err(|error| crate::error::with_manifest_path(error, Path::new(&source)))?;
-        #[cfg(not(feature = "pretty"))]
+        #[cfg(not(any(feature = "pretty", feature = "build")))]
         drop(structs);
         let interop = self.backend.interop();
         let diagnostics = diagnostics
@@ -439,7 +439,7 @@ impl<B: Backend + Default> Elements<B> {
             elements,
             #[cfg(feature = "build")]
             dependencies,
-            #[cfg(feature = "pretty")]
+            #[cfg(any(feature = "pretty", feature = "build"))]
             structs: structs.iter().map(ToString::to_string).collect(),
             diagnostics,
             inputs: tracked.into_iter().collect(),
@@ -505,7 +505,7 @@ pub(crate) struct GeneratedSource {
     pub(crate) elements: Vec<model::Element>,
     #[cfg(feature = "build")]
     pub(crate) dependencies: Vec<model::Element>,
-    #[cfg(feature = "pretty")]
+    #[cfg(any(feature = "pretty", feature = "build"))]
     pub(crate) structs: Vec<String>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) inputs: BTreeSet<crate::Input>,

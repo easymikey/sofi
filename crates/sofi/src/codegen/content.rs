@@ -25,7 +25,7 @@ fn html_to_string(arg: &Ident, ty: &TokenStream, buf: &TokenStream) -> TokenStre
     quote! { let _ = core::fmt::Write::write_fmt(#buf, format_args!("{}", ::core::convert::Into::<#ty>::into(#arg))); }
 }
 
-#[cfg(any(feature = "maud", feature = "maud-macro"))]
+#[cfg(feature = "maud")]
 fn foreign_to_html(arg: &Ident, _ty: &TokenStream, buf: &TokenStream) -> TokenStream {
     quote! { maud::Render::render_to(&#arg, #buf); }
 }
@@ -54,7 +54,7 @@ pub(super) fn element_content(
                 html,
             )
         }
-        #[cfg(any(feature = "maud", feature = "maud-macro"))]
+        #[cfg(feature = "maud")]
         Content::Foreign { ty, param, write, convert, equality } => (
             ElementContent {
                 ty,

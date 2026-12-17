@@ -1,27 +1,9 @@
 //! What a run fails with: one enum over the shared modules' errors, and the
 //! bound a plan step's error must meet.
 
-use core::fmt;
 use miette::Diagnostic;
 
 use crate::{advisory, command, config, elements, fetch, file, npmrc, registry, resolve};
-
-pub(crate) fn separated(items: &[impl fmt::Display], separator: &str) -> impl fmt::Display {
-    fmt::from_fn(move |f| write_separated(f, items, separator))
-}
-
-fn write_separated(
-    f: &mut fmt::Formatter<'_>,
-    items: &[impl fmt::Display],
-    separator: &str,
-) -> fmt::Result {
-    let mut prefix = "";
-    for item in items {
-        write!(f, "{prefix}{item}")?;
-        prefix = separator;
-    }
-    Ok(())
-}
 
 /// Why a run failed: what could not be done, over the module's own error.
 /// One variant per shared module.

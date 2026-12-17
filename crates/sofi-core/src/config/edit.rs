@@ -1,5 +1,6 @@
 //! Read and edit TOML documents while preserving comments and layout.
 
+#[cfg(feature = "cli")]
 #[path = "registry_edit.rs"]
 mod registry_edit;
 
@@ -7,19 +8,18 @@ use sofi_types::validated::{self, NonEmptyVec, Validated};
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
-use super::{
-    Config, ConfigEntries, ConfigLocation, DEPENDENCIES, Error, PINS, Problem, Source,
-    checked_registry, default_output, validation,
-};
+#[cfg(feature = "cli")]
+use super::{Config, ConfigEntries, checked_registry, validation};
+use super::{ConfigLocation, DEPENDENCIES, Error, PINS, Problem, Source, default_output};
 use crate::{
     codegen::Backend,
     integrity::Integrity,
-    npmrc::Registries,
     package_name::PackageName,
     pin::{Pin, Pins},
-    range::{Range, Version},
-    registry_url::RegistryUrl,
+    range::Version,
 };
+#[cfg(feature = "cli")]
+use crate::{npmrc::Registries, range::Range, registry_url::RegistryUrl};
 
 const VENDOR: &str = "vendor";
 const VERSION: &str = "version";
@@ -67,7 +67,7 @@ pub struct DependencyEdit {
 }
 
 /// The config file as written, comments and layout kept, for the commands
-/// that edit it; it reads the same keys as [`ConfigEntries`].
+/// that edit it; it reads the same keys as [`ConfigEntries`](super::ConfigEntries).
 #[derive(Debug, Clone)]
 pub struct ConfigDocument {
     doc: DocumentMut,
@@ -84,6 +84,7 @@ struct SettingsTable<'a> {
 }
 
 /// A named registry to add or replace in a config document.
+#[cfg(feature = "cli")]
 pub(crate) struct NamedRegistryEdit<'a> {
     pub(crate) name: &'a str,
     pub(crate) url: &'a RegistryUrl,
@@ -124,6 +125,7 @@ impl ConfigDocument {
         Ok(Self { doc, pins, path: path.to_path_buf(), location })
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn entries_for_resolution(
         &self,
         original: Option<&str>,
@@ -131,14 +133,17 @@ impl ConfigDocument {
         validation::read_document(&self.path, self.location, &self.doc, original)
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn empty_config(&self, registries: Registries) -> Config {
         Config::empty(self.path.parent().map(Path::to_owned).unwrap_or_default(), registries)
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn into_edit(self) -> (PathBuf, String) {
         (self.path, self.doc.to_string())
     }
@@ -147,11 +152,13 @@ impl ConfigDocument {
         self.settings()?.get(DEPENDENCIES)?.as_table_like()?.get(name)
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn contains_dependency(&self, name: &str) -> bool {
         self.dependency(name).is_some()
     }
 
     /// A broken source is allowed here: add is about to replace it.
+    #[cfg(feature = "cli")]
     pub(crate) fn range_of(&self, name: &PackageName) -> Option<Range> {
         match source_in(self.dependency(name.as_str())?).ok()? {
             Source::Registry(range) => Some(range),
@@ -159,6 +166,7 @@ impl ConfigDocument {
         }
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn stored_pins(&self) -> &Pins {
         &self.pins
     }
@@ -196,6 +204,7 @@ impl ConfigDocument {
         Some(self.dependency(name)?.as_table_like()?.get(OUTPUT)?.as_str()?.to_owned())
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn registry_of(&self, name: &PackageName) -> Result<Option<RegistryUrl>, Error> {
         let entry = self.dependency(name.as_str());
         let url = entry.map(|entry| text_of(entry, REGISTRY)).transpose()?.flatten();
@@ -211,6 +220,7 @@ impl ConfigDocument {
         self.edit_settings(|settings| set_dependency(settings, edit))
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn with_build_backend(self, backend: Backend) -> Result<Self, Error> {
         self.edit_settings(|s| set_build_backend(s, backend))
     }
@@ -225,6 +235,7 @@ impl ConfigDocument {
     }
 
     /// Set one npm scope while preserving endpoint policies and other routes.
+    #[cfg(feature = "cli")]
     pub(crate) fn with_scope_registry(
         self,
         scope: &str,
@@ -235,11 +246,13 @@ impl ConfigDocument {
     }
 
     /// The doc with the named registry updated, leaving other tables in place.
+    #[cfg(feature = "cli")]
     pub(crate) fn with_named_registry(self, edit: &NamedRegistryEdit<'_>) -> Result<Self, Error> {
         self.edit_settings(|settings| set_named_registry(settings, edit))
     }
 
     /// The doc with the default registry updated, keeping its comments.
+    #[cfg(feature = "cli")]
     pub(crate) fn with_default_registry(self, url: &RegistryUrl) -> Result<Self, Error> {
         self.edit_settings(|settings| write_registry_url(settings.table, url))
     }
@@ -302,6 +315,7 @@ impl ConfigDocument {
 }
 
 /// Get or create the registry tables under the selected Sofi settings.
+#[cfg(feature = "cli")]
 fn registry_tables<'a>(
     settings: &'a mut dyn TableLike,
     path: &Path,
@@ -315,6 +329,7 @@ fn registry_tables<'a>(
         .ok_or_else(|| Error::MetadataNotATable { path: path.to_owned(), key: "registries" })
 }
 
+#[cfg(feature = "cli")]
 fn write_registry_url(table: &mut dyn TableLike, url: &RegistryUrl) -> Result<(), Error> {
     let Some(item) = table.get_mut(REGISTRY) else {
         drop(table.insert(REGISTRY, value(url.as_str())));
@@ -330,6 +345,7 @@ fn write_registry_url(table: &mut dyn TableLike, url: &RegistryUrl) -> Result<()
     Ok(())
 }
 
+#[cfg(feature = "cli")]
 fn registry_table<'a>(
     entries: &'a mut dyn TableLike,
     name: &str,
@@ -343,6 +359,7 @@ fn registry_table<'a>(
 }
 
 /// Writes the new settings into a registry's table.
+#[cfg(feature = "cli")]
 fn set_named_registry(
     SettingsTable { table: settings, path }: SettingsTable<'_>,
     edit: &NamedRegistryEdit<'_>,
@@ -371,6 +388,7 @@ fn remove_dependency(
     Ok(())
 }
 
+#[cfg(feature = "cli")]
 fn set_build_backend(
     SettingsTable { table, path }: SettingsTable<'_>,
     backend: Backend,

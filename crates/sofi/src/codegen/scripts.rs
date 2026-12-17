@@ -27,10 +27,10 @@ fn write_selector(f: &mut core::fmt::Formatter<'_>, name: &str) -> core::fmt::Re
     Ok(())
 }
 
-#[cfg(any(feature = "maud", feature = "maud-macro"))]
+#[cfg(any(feature = "maud", feature = "build"))]
 mod guard;
 
-#[cfg(any(feature = "maud", feature = "maud-macro"))]
+#[cfg(any(feature = "maud", feature = "build"))]
 pub(crate) use guard::fouc_guard;
 
 /// The `IMPORT_MAP` and `IMPORT_MAP_TAG` constants holding `imports`.

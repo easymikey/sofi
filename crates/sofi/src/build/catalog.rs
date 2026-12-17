@@ -103,22 +103,53 @@ fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
     })
 }
 
+type Generator =
+    fn(&Library, &Project, Option<&Cache>) -> Result<(Vec<Component>, String), BuildError>;
+
+fn generator(backend: Backend) -> Result<Generator, BuildError> {
+    let generate: Option<Generator> = match backend {
+        Backend::Html => Some(library::<crate::Html>),
+        #[cfg(feature = "maud")]
+        Backend::Maud => Some(library::<crate::maud::TypedMaud>),
+        #[cfg(not(feature = "maud"))]
+        Backend::Maud => None,
+        #[cfg(feature = "askama")]
+        Backend::Askama => Some(library::<crate::askama::Askama>),
+        #[cfg(not(feature = "askama"))]
+        Backend::Askama => None,
+        #[cfg(feature = "leptos")]
+        Backend::Leptos => Some(library::<crate::leptos::Leptos>),
+        #[cfg(not(feature = "leptos"))]
+        Backend::Leptos => None,
+        #[cfg(feature = "dioxus")]
+        Backend::Dioxus => Some(library::<crate::dioxus::Dioxus>),
+        #[cfg(not(feature = "dioxus"))]
+        Backend::Dioxus => None,
+    };
+    generate.ok_or_else(|| missing_backend_feature(backend.name()))
+}
+
+fn missing_backend_feature(name: &str) -> BuildError {
+    BuildError::InvalidInput(format!(
+        "backend '{name}' requires the '{name}' Cargo feature; enable it on sofi in [build-dependencies]"
+    ))
+}
+
+// A previous build may have had generators that are unavailable in this one.
+pub(super) fn validate_backends(project: &Project) -> Result<(), BuildError> {
+    std::iter::once(project.backend)
+        .chain(project.libs.iter().map(|lib| lib.settings.backend))
+        .try_for_each(|backend| generator(backend).map(|_| ()))
+}
+
 pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Generated, BuildError> {
     let mut modules = BTreeMap::new();
     let rows = project
         .libs
         .iter()
         .map(|lib| {
-            let (rows, code) = match lib.settings.backend {
-                Backend::Html => library::<crate::Html>(lib, project, cache),
-                #[cfg(feature = "maud-macro")]
-                Backend::Maud => library::<crate::maud::TypedMaud>(lib, project, cache),
-                #[cfg(not(feature = "maud-macro"))]
-                Backend::Maud => library::<crate::maud::Maud>(lib, project, cache),
-                Backend::Askama => library::<crate::askama::Askama>(lib, project, cache),
-                Backend::Leptos => library::<crate::leptos::Leptos>(lib, project, cache),
-                Backend::Dioxus => library::<crate::dioxus::Dioxus>(lib, project, cache),
-            }?;
+            let generate = generator(lib.settings.backend)?;
+            let (rows, code) = generate(lib, project, cache)?;
             let package = lib.name.as_str().trim_start_matches('@');
             let name = sofi_core::config::rust_name(&format!("lib_{package}"));
             add_module(&mut modules, name, code)?;

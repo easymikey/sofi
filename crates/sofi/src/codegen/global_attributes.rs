@@ -193,7 +193,7 @@ pub(super) fn globals(
 
 pub(super) struct SsrGlobals {
     pub(super) setters: TokenStream,
-    #[cfg(feature = "maud-macro")]
+    #[cfg(feature = "maud")]
     pub(super) schema: TokenStream,
 }
 
@@ -219,7 +219,7 @@ pub(super) fn ssr_globals_call(
         Global::Text | Global::Int | Global::Flag => None,
     });
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
-    #[cfg(feature = "maud-macro")]
+    #[cfg(feature = "maud")]
     let schema = SSR_GLOBALS
         .iter()
         .filter(|(name, kind)| {
@@ -231,12 +231,12 @@ pub(super) fn ssr_globals_call(
         setters: quote! {
             __sofi_globals!(#allow #owner; opt_str: #opt_str; text: #(#text),*; int: #(#int),*; flag: #(#flag),*; pairs: #(#pair),*);
         },
-        #[cfg(feature = "maud-macro")]
+        #[cfg(feature = "maud")]
         schema,
     }
 }
 
-#[cfg(feature = "maud-macro")]
+#[cfg(feature = "maud")]
 pub(crate) fn ssr_schema() -> TokenStream {
     SSR_GLOBALS
         .into_iter()
@@ -245,7 +245,7 @@ pub(crate) fn ssr_schema() -> TokenStream {
         .collect()
 }
 
-#[cfg(feature = "maud-macro")]
+#[cfg(feature = "maud")]
 fn ssr_schema_field((name, kind): (&str, Global)) -> TokenStream {
     let flag = matches!(kind, Global::Flag);
     let setter = field_ident(if name == "class" { "add_class" } else { name });

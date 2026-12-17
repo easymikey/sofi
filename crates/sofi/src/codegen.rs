@@ -21,7 +21,7 @@ mod files;
 mod global_attributes;
 #[cfg(feature = "tooling")]
 pub(crate) use global_attributes::has_global_attribute;
-#[cfg(feature = "maud-macro")]
+#[cfg(feature = "maud")]
 pub(crate) use global_attributes::ssr_schema;
 mod idents;
 mod json;
@@ -271,7 +271,7 @@ pub(crate) struct ModuleOptions<'a> {
     /// The import map JSON text the scripts load.
     pub(crate) imports: Option<&'a str>,
     /// The public entry of a self-contained bundle produced by sync.
-    #[cfg(any(feature = "maud", feature = "maud-macro"))]
+    #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     /// The resolved import map entries used for `modulepreload` hints.
     pub(crate) import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
@@ -322,7 +322,7 @@ pub(crate) fn generate_module(
         meta,
         serde,
         tokens_css,
-        #[cfg(any(feature = "maud", feature = "maud-macro"))]
+        #[cfg(feature = "maud")]
         bundle_url,
     } = options;
     let mut json = Json::new(backend.interop(), serde);
@@ -352,7 +352,7 @@ pub(crate) fn generate_module(
         event_enums: &event_enums,
         backend,
         content: &content,
-        #[cfg(any(feature = "maud", feature = "maud-macro"))]
+        #[cfg(feature = "maud")]
         bundle_url,
         #[cfg(feature = "askama")]
         html: html_ident.as_ref(),
@@ -549,7 +549,7 @@ struct ElementGenContext<'a> {
     event_enums: &'a [Option<Ident>],
     backend: &'a dyn Erased,
     content: &'a ElementContent,
-    #[cfg(any(feature = "maud", feature = "maud-macro"))]
+    #[cfg(feature = "maud")]
     bundle_url: Option<&'a str>,
     #[cfg(feature = "askama")]
     html: Option<&'a Ident>,
@@ -597,9 +597,9 @@ fn backend_items(
     let reserved_types = Json::new(backend.interop(), false).taken.0.taken;
     let view = ModuleCode {
         elements: codes,
-        #[cfg(any(feature = "maud", feature = "maud-macro"))]
+        #[cfg(feature = "maud")]
         bundle_url: ctx.bundle_url,
-        #[cfg(any(feature = "maud", feature = "maud-macro", feature = "askama"))]
+        #[cfg(any(feature = "maud", feature = "askama"))]
         tag: ctx.tag,
         #[cfg(feature = "askama")]
         html: ctx.html,
@@ -760,7 +760,7 @@ mod tests {
             source: "café\r\nlabels\t2026.json",
             imports: None,
             import_map: None,
-            #[cfg(any(feature = "maud", feature = "maud-macro"))]
+            #[cfg(feature = "maud")]
             bundle_url: None,
             strip_prefix: None,
             meta: false,
@@ -785,7 +785,7 @@ mod tests {
             source: "fixtures/button.json",
             imports: None,
             import_map: None,
-            #[cfg(any(feature = "maud", feature = "maud-macro"))]
+            #[cfg(feature = "maud")]
             bundle_url: None,
             strip_prefix: None,
             meta: false,

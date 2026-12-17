@@ -1,7 +1,9 @@
 //! Files as values: what a value wants read or listed, and what came back.
 
 use core::fmt;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "cli")]
+use std::path::Path;
+use std::path::PathBuf;
 
 use crate::package_name::PackageId;
 
@@ -235,6 +237,7 @@ impl fmt::Display for Dir {
     label = "this value has no files to read",
     note = "`.read()` goes on a value with `impl file::Paths`, at a value that holds one"
 )]
+#[cfg(feature = "cli")]
 pub trait Paths {
     /// The non-config files to read, disjoint from [`Paths::config`].
     fn paths(&self) -> Vec<PathBuf> {
@@ -265,6 +268,7 @@ pub trait Paths {
     label = "this value has no directories to list",
     note = "`.list()` goes on a value with `impl file::Dirs`, at a value that holds one"
 )]
+#[cfg(feature = "cli")]
 pub trait Dirs {
     /// The directories to list.
     fn dirs(&self) -> Vec<Dir>;
@@ -313,6 +317,7 @@ pub enum CopyStatus {
     label = "this value has no file copy pairs to compare",
     note = "`.check_copies()` goes on a value with `impl file::CopyPairs`, at a value that holds one"
 )]
+#[cfg(feature = "cli")]
 pub trait CopyPairs {
     /// The `(source, destination)` file pairs to check.
     fn pairs(&self) -> Vec<CopyPair>;

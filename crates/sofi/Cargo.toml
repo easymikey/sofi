@@ -26,7 +26,17 @@ pre-release-replacements = [
 ]
 
 [features]
-build = ["packages", "pretty", "tooling", "maud", "askama", "leptos", "dioxus", "dep:sofi-core", "dep:oxc_codegen", "dep:oxc_minifier", "dep:oxc_semantic", "dep:data-encoding", "dep:sha2", "dep:mime_guess"]
+build = [
+    "packages",
+    "tooling",
+    "dep:data-encoding",
+    "dep:mime_guess",
+    "dep:oxc_codegen",
+    "dep:oxc_minifier",
+    "dep:oxc_semantic",
+    "dep:sha2",
+    "dep:sofi-core",
+]
 axum = ["build"]
 default = ["pretty", "packages"]
 codegen = [
@@ -83,7 +93,7 @@ quote = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
-sofi-core = { workspace = true, optional = true }
+sofi-core = { workspace = true, default-features = false, features = ["config"], optional = true }
 sofi-io = { workspace = true, optional = true }
 sofi-macros = { workspace = true, optional = true }
 sofi-types = { workspace = true, default-features = false, features = ["model"], optional = true }

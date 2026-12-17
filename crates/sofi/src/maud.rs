@@ -64,17 +64,25 @@ use quote::quote;
 pub type Elements = crate::Elements<Maud>;
 
 /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
-/// `manifest` with [`Maud`], and prints the cargo lines.
+/// `manifest` with [`TypedMaud`], and prints the cargo lines.
+///
+/// Use [`Elements`] instead to include the same manifest more than once in a crate
+/// without exporting duplicate schema macros.
+///
+/// # Examples
+///
+/// ```no_run
+/// # fn main() -> Result<(), sofi::maud::Errors> {
+/// sofi::maud::build("vendor/custom-elements.json")?;
+/// # Ok(())
+/// # }
+/// ```
 ///
 /// # Errors
 ///
 /// Every failure of reading, generating or writing, together.
 pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
-    #[cfg(feature = "maud-macro")]
-    type BuildElements = crate::Elements<TypedMaud>;
-    #[cfg(not(feature = "maud-macro"))]
-    type BuildElements = Elements;
-    BuildElements::build(manifest)
+    crate::Elements::<TypedMaud>::build(manifest)
 }
 
 fn render_markup(arg: &proc_macro2::Ident) -> proc_macro2::TokenStream {
@@ -127,11 +135,9 @@ impl backend::Generator for Maud {
 
 /// Maud bindings with the lookup table for `sofi::maud_html!`.
 /// Select this marker instead of [`Maud`] for a typed kit; plain generation is unchanged.
-#[cfg(feature = "maud-macro")]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TypedMaud;
 
-#[cfg(feature = "maud-macro")]
 impl backend::Generator for TypedMaud {
     const NAME: &'static str = Maud::NAME;
     const NOTE: &'static str = Maud::NOTE;
@@ -226,7 +232,6 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
     }
 }
 
-#[cfg(feature = "maud-macro")]
 fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x100_0000_01b3;
@@ -257,7 +262,6 @@ fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
     }
 }
 
-#[cfg(feature = "maud-macro")]
 fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
     let tag = code.element.tag.as_str();
     let ty = code.struct_name;

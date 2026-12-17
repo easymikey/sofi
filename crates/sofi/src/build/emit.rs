@@ -52,8 +52,9 @@ pub(super) fn write(
     {
         writeln!(code, "#[allow(unused_imports)] pub use {name}::*;").map_err(io::Error::other)?;
     }
-    let vocabulary = syn::parse2(crate::codegen::bundle_tokens(&styles)).map_err(super::invalid)?;
-    writeln!(code, "#[allow(dead_code)] mod __sofi_vocabulary {{\n{}\n}}\n#[allow(unused_imports)] pub use __sofi_vocabulary::*;", prettyplease::unparse(&vocabulary)).map_err(io::Error::other)?;
+    code += "#[allow(dead_code)] mod __sofi_vocabulary {\n";
+    super::render::write_source(&mut code, &crate::codegen::bundle_tokens(&styles))?;
+    code += "\n}\n#[allow(unused_imports)] pub use __sofi_vocabulary::*;\n";
     let tags: Vec<&str> = generated.components.iter().map(super::catalog::Component::tag).collect();
     let helpers = super::render::helpers(
         super::render::Head {
@@ -66,7 +67,7 @@ pub(super) fn write(
         &assets,
         &filename,
     );
-    code += &prettyplease::unparse(&syn::parse2(helpers).map_err(super::invalid)?);
+    super::render::write_source(&mut code, &helpers)?;
     write_changed(&safe_destination(out, Path::new(&project.module))?, code.as_bytes())?;
     Ok(project
         .assets

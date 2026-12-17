@@ -22,7 +22,8 @@ model = [
     "dep:serde_json",
     "dep:thiserror",
 ]
-cli = ["model", "dep:clap", "dep:miette", "dep:url"]
+config = ["model", "dep:miette", "dep:url"]
+cli = ["config", "dep:clap"]
 
 [dependencies]
 clap = { workspace = true, optional = true }
