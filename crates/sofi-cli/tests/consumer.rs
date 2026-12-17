@@ -1,14 +1,22 @@
-//! Compile the README example and run the tests shipped by `sofi new`.
+//! Run the README example and the tests shipped by `sofi new`.
 
 #[cfg(test)]
 mod tests {
     use std::{fs, io, path::Path, process::Command};
 
-    fn readme_example() -> &'static str {
+    fn readme_test() -> String {
         let mut blocks = include_str!("../../../README.md").split("```rust\n").skip(1);
         let example = blocks.next().expect("missing Rust example in README");
         assert!(blocks.next().is_none(), "expected one Rust example");
-        example.split_once("```").expect("unclosed Rust example").0
+        let (source, _) = example.split_once("```").expect("unclosed Rust example");
+        format!(
+            "{source}
+#[tokio::test]
+async fn readme_example() {{
+    let _: maud::Markup = notice().await;
+}}
+"
+        )
     }
 
     fn run(command: &mut Command) -> io::Result<()> {
@@ -30,19 +38,24 @@ mod tests {
 
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize()?;
         fs::copy(workspace.join("Cargo.lock"), project.join("Cargo.lock"))?;
-        fs::create_dir(project.join("tests"))?;
-        fs::write(project.join("tests/readme.rs"), readme_example())?;
 
         // Resolve the pinned runner from this workspace, not the generated app.
         let sofi = workspace.join("crates/sofi");
         let path = toml_edit::Value::from(sofi.to_str().expect("UTF-8 checkout path"));
-        run(Command::new(env!("CARGO"))
+        let mut nextest = Command::new(env!("CARGO"));
+        nextest
             .current_dir(&workspace)
             .args(["bin", "cargo-nextest", "run", "--offline", "--no-tests=fail"])
             .arg("--manifest-path")
             .arg(project.join("Cargo.toml"))
             .arg("--config")
             .arg(format!("patch.crates-io.sofi.path={path}"))
-            .env("CARGO_TARGET_DIR", workspace.join("target/starter-consumer")))
+            .env("CARGO_TARGET_DIR", workspace.join("target/starter-consumer"));
+
+        // The README test must not mask a starter that ships no tests.
+        run(&mut nextest)?;
+        fs::create_dir_all(project.join("tests"))?;
+        fs::write(project.join("tests/readme.rs"), readme_test())?;
+        run(nextest.args(["--test", "readme"]))
     }
 }
