@@ -109,9 +109,6 @@ impl ElementBuf {
         };
         self.set_entry(std::borrow::Cow::Owned(key), Some(value.to_string()));
     }
-    fn set_children(&mut self, html: String) {
-        self.children = html;
-    }
     #[allow(clippy::disallowed_methods)]
     fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
         let Some(val) = html else {
@@ -123,14 +120,6 @@ impl ElementBuf {
         } else {
             self.slots.push((slot, val));
         }
-    }
-    fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
-        self.set_slot(
-            slot,
-            Some(
-                format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>"),
-            ),
-        );
     }
     fn write_to<W: core::fmt::Write + ?Sized>(
         &self,
@@ -214,7 +203,7 @@ pub trait OptNum: Copy {
 #[allow(dead_code)]
 impl OptNum for f64 {
     fn into_opt_f64(self) -> Option<f64> {
-        Some(f64::from(self))
+        Some(self)
     }
 }
 #[allow(dead_code)]
@@ -517,7 +506,10 @@ pub trait Slottable: core::fmt::Display {
     {
         self.clear_slot();
         let mut html = self.to_string();
-        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        let mut attribute = String::from(" slot=\"");
+        let _ = write_escaped(&mut attribute, slot);
+        let _ = core::fmt::Write::write_char(&mut attribute, '"');
+        html.insert_str(Self::OPEN, &attribute);
         html
     }
 }
@@ -731,8 +723,13 @@ impl LionAccordion {
     /// Takes free content, written inside `<span slot="invoker" style="display:contents">`. A generated element goes through `invoker` and carries the slot itself.
     pub fn invoker_markup(self, invoker_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(invoker_markup).to_string();
-        this.0.set_slot_markup("invoker", &html);
+        let mut html = "<span slot=\"invoker\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(invoker_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("invoker", Some(html));
         this
     }
     /// The content element for the accordion
@@ -750,8 +747,13 @@ impl LionAccordion {
     /// Takes free content, written inside `<span slot="content" style="display:contents">`. A generated element goes through `content` and carries the slot itself.
     pub fn content_markup(self, content_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(content_markup).to_string();
-        this.0.set_slot_markup("content", &html);
+        let mut html = "<span slot=\"content\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(content_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("content", Some(html));
         this
     }
     /// The slot for the accordion, used to rearrange invokers and content
@@ -769,8 +771,14 @@ impl LionAccordion {
     /// Takes free content, written inside `<span slot="_accordion" style="display:contents">`. A generated element goes through `accordion` and carries the slot itself.
     pub fn accordion_markup(self, accordion_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(accordion_markup).to_string();
-        this.0.set_slot_markup("_accordion", &html);
+        let mut html = "<span slot=\"_accordion\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(accordion_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("_accordion", Some(html));
         this
     }
 }
@@ -840,7 +848,11 @@ impl LionButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -906,7 +918,11 @@ impl LionButtonReset {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -967,7 +983,11 @@ impl LionButtonSubmit {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1044,7 +1064,11 @@ impl LionCalendar {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1085,7 +1109,11 @@ impl LionCheckboxGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1205,7 +1233,11 @@ impl LionCheckboxIndeterminate {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1301,7 +1333,11 @@ impl LionCheckbox {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1394,8 +1430,13 @@ impl LionCollapsible {
     /// Takes free content, written inside `<span slot="invoker" style="display:contents">`. A generated element goes through `invoker` and carries the slot itself.
     pub fn invoker_markup(self, invoker_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(invoker_markup).to_string();
-        this.0.set_slot_markup("invoker", &html);
+        let mut html = "<span slot=\"invoker\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(invoker_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("invoker", Some(html));
         this
     }
     /// The content element for the collapsible
@@ -1413,8 +1454,13 @@ impl LionCollapsible {
     /// Takes free content, written inside `<span slot="content" style="display:contents">`. A generated element goes through `content` and carries the slot itself.
     pub fn content_markup(self, content_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(content_markup).to_string();
-        this.0.set_slot_markup("content", &html);
+        let mut html = "<span slot=\"content\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(content_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("content", Some(html));
         this
     }
 }
@@ -1677,8 +1723,13 @@ impl LionCombobox {
     /// Takes free content, written inside `<span slot="listbox" style="display:contents">`. A generated element goes through `listbox` and carries the slot itself.
     pub fn listbox_markup(self, listbox_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(listbox_markup).to_string();
-        this.0.set_slot_markup("listbox", &html);
+        let mut html = "<span slot=\"listbox\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(listbox_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("listbox", Some(html));
         this
     }
     /// The selection display element for the combobox, e.g. &lt;lion-selection-display>
@@ -1699,9 +1750,16 @@ impl LionCombobox {
         selection_display_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(selection_display_markup)
-            .to_string();
-        this.0.set_slot_markup("selection-display", &html);
+        let mut html = "<span slot=\"selection-display\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(selection_display_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("selection-display", Some(html));
         this
     }
 }
@@ -1787,7 +1845,11 @@ impl LionDialog {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1896,8 +1958,13 @@ impl LionDrawer {
     /// Takes free content, written inside `<span slot="invoker" style="display:contents">`. A generated element goes through `invoker` and carries the slot itself.
     pub fn invoker_markup(self, invoker_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(invoker_markup).to_string();
-        this.0.set_slot_markup("invoker", &html);
+        let mut html = "<span slot=\"invoker\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(invoker_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("invoker", Some(html));
         this
     }
     /// The content element for the drawer
@@ -1915,8 +1982,13 @@ impl LionDrawer {
     /// Takes free content, written inside `<span slot="content" style="display:contents">`. A generated element goes through `content` and carries the slot itself.
     pub fn content_markup(self, content_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(content_markup).to_string();
-        this.0.set_slot_markup("content", &html);
+        let mut html = "<span slot=\"content\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(content_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("content", Some(html));
         this
     }
     /// The headline element for the drawer
@@ -1934,8 +2006,13 @@ impl LionDrawer {
     /// Takes free content, written inside `<span slot="headline" style="display:contents">`. A generated element goes through `headline` and carries the slot itself.
     pub fn headline_markup(self, headline_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(headline_markup).to_string();
-        this.0.set_slot_markup("headline", &html);
+        let mut html = "<span slot=\"headline\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(headline_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("headline", Some(html));
         this
     }
 }
@@ -1989,7 +2066,11 @@ impl LionFieldset {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2085,7 +2166,11 @@ impl ChoiceInputFoo {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2181,7 +2266,11 @@ impl ChoiceInputBar {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2277,7 +2366,11 @@ impl ChoiceInput {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2317,7 +2410,11 @@ impl ChoiceInputGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2392,7 +2489,11 @@ impl LionField {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2432,7 +2533,11 @@ impl LionValidationFeedback {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2501,7 +2606,11 @@ impl LionForm {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2567,7 +2676,11 @@ impl SbActionLogger {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2619,7 +2732,11 @@ impl SbLocaleSwitcher {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2674,7 +2791,11 @@ impl LionIcon {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2827,7 +2948,11 @@ impl LionInputAmountDropdown {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2957,7 +3082,11 @@ impl MyInputAmount {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3075,7 +3204,11 @@ impl LionInputAmount {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3181,7 +3314,11 @@ impl LionInputDate {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3221,7 +3358,11 @@ impl MyCalendarOverlayFrame {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3354,7 +3495,11 @@ impl LionInputDatepicker {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3450,7 +3595,11 @@ impl LionInputEmail {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3612,9 +3761,16 @@ impl LionInputFile {
         file_select_button_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(file_select_button_markup)
-            .to_string();
-        this.0.set_slot_markup("file-select-button", &html);
+        let mut html = "<span slot=\"file-select-button\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(file_select_button_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("file-select-button", Some(html));
         this
     }
     /// \[private] The list of selected files
@@ -3635,9 +3791,16 @@ impl LionInputFile {
         selected_file_list_markup: impl Into<Html>,
     ) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(selected_file_list_markup)
-            .to_string();
-        this.0.set_slot_markup("selected-file-list", &html);
+        let mut html = "<span slot=\"selected-file-list\" style=\"display:contents\">"
+            .to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!(
+                "{}", ::core::convert::Into:: < Html > ::into(selected_file_list_markup)
+            ),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("selected-file-list", Some(html));
         this
     }
 }
@@ -3718,7 +3881,11 @@ impl LionSelectedFileList {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3814,7 +3981,11 @@ impl LionInputIban {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3957,7 +4128,11 @@ impl LionInputStepper {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4158,7 +4333,11 @@ impl LionInputTelDropdown {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4350,7 +4529,11 @@ impl LionInputTel {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4446,7 +4629,11 @@ impl LionInput {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4488,7 +4675,11 @@ impl LionListbox {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4562,7 +4753,11 @@ impl LionOption {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4610,7 +4805,11 @@ impl LionOptions {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4719,7 +4918,11 @@ impl LionMenu {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4837,7 +5040,11 @@ impl LionItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4942,7 +5149,11 @@ impl LionMenuitem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5005,7 +5216,11 @@ impl LionPagination {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5085,7 +5300,11 @@ impl LionProgressIndicator {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5130,7 +5349,11 @@ impl LionRadioGroup {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5240,7 +5463,11 @@ impl LionRadio {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5402,7 +5629,11 @@ impl LionFieldWithSelect {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5492,7 +5723,11 @@ impl LionSelectInvoker {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5591,7 +5826,11 @@ impl LionSelect {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5676,7 +5915,11 @@ impl LionSteps {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5782,7 +6025,11 @@ impl LionStep {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5851,7 +6098,11 @@ impl LionSwitch {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5928,7 +6179,11 @@ impl LionSwitchButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6016,8 +6271,13 @@ impl LionTabs {
     /// Takes free content, written inside `<span slot="tab" style="display:contents">`. A generated element goes through `tab` and carries the slot itself.
     pub fn tab_markup(self, tab_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(tab_markup).to_string();
-        this.0.set_slot_markup("tab", &html);
+        let mut html = "<span slot=\"tab\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(tab_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("tab", Some(html));
         this
     }
     /// The panel elements for the tabs
@@ -6035,8 +6295,13 @@ impl LionTabs {
     /// Takes free content, written inside `<span slot="panel" style="display:contents">`. A generated element goes through `panel` and carries the slot itself.
     pub fn panel_markup(self, panel_markup: impl Into<Html>) -> Self {
         let mut this = self;
-        let html = ::core::convert::Into::<Html>::into(panel_markup).to_string();
-        this.0.set_slot_markup("panel", &html);
+        let mut html = "<span slot=\"panel\" style=\"display:contents\">".to_owned();
+        let _ = core::fmt::Write::write_fmt(
+            &mut html,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(panel_markup)),
+        );
+        let _ = core::fmt::Write::write_str(&mut html, "</span>");
+        this.0.set_slot("panel", Some(html));
         this
     }
 }
@@ -6135,7 +6400,11 @@ impl LionTextarea {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6268,7 +6537,11 @@ impl LionTooltip {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6315,7 +6588,11 @@ impl TestRouter {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -7844,8 +8121,185 @@ impl Tag {
     /// ```
     #[must_use]
     pub fn fouc_css(self) -> String {
-        let selector = self.name().replace('.', "\\.");
-        format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+        self.fouc_rule().to_owned()
+    }
+    const fn fouc_rule(self) -> &'static str {
+        match self {
+            Self::LionAccordion => {
+                "lion-accordion:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionButton => {
+                "lion-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionButtonReset => {
+                "lion-button-reset:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionButtonSubmit => {
+                "lion-button-submit:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionCalendar => {
+                "lion-calendar:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionCheckboxGroup => {
+                "lion-checkbox-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionCheckboxIndeterminate => {
+                "lion-checkbox-indeterminate:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionCheckbox => {
+                "lion-checkbox:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionCollapsible => {
+                "lion-collapsible:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionCombobox => {
+                "lion-combobox:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionDialog => {
+                "lion-dialog:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionDrawer => {
+                "lion-drawer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionFieldset => {
+                "lion-fieldset:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::ChoiceInputFoo => {
+                "choice-input-foo:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::ChoiceInputBar => {
+                "choice-input-bar:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::ChoiceInput => {
+                "choice-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::ChoiceInputGroup => {
+                "choice-input-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionField => {
+                "lion-field:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionValidationFeedback => {
+                "lion-validation-feedback:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionForm => {
+                "lion-form:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SbActionLogger => {
+                "sb-action-logger:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::SbLocaleSwitcher => {
+                "sb-locale-switcher:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionIcon => {
+                "lion-icon:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputAmountDropdown => {
+                "lion-input-amount-dropdown:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MyInputAmount => {
+                "my-input-amount:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputAmount => {
+                "lion-input-amount:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputDate => {
+                "lion-input-date:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MyCalendarOverlayFrame => {
+                "my-calendar-overlay-frame:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputDatepicker => {
+                "lion-input-datepicker:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputEmail => {
+                "lion-input-email:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputFile => {
+                "lion-input-file:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionSelectedFileList => {
+                "lion-selected-file-list:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputIban => {
+                "lion-input-iban:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputStepper => {
+                "lion-input-stepper:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputTelDropdown => {
+                "lion-input-tel-dropdown:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInputTel => {
+                "lion-input-tel:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionInput => {
+                "lion-input:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionListbox => {
+                "lion-listbox:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionOption => {
+                "lion-option:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionOptions => {
+                "lion-options:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionMenu => {
+                "lion-menu:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionItem => {
+                "lion-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionMenuitem => {
+                "lion-menuitem:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionPagination => {
+                "lion-pagination:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionProgressIndicator => {
+                "lion-progress-indicator:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionRadioGroup => {
+                "lion-radio-group:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionRadio => {
+                "lion-radio:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionFieldWithSelect => {
+                "lion-field-with-select:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionSelectInvoker => {
+                "lion-select-invoker:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionSelect => {
+                "lion-select:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionSteps => {
+                "lion-steps:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionStep => {
+                "lion-step:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionSwitch => {
+                "lion-switch:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionSwitchButton => {
+                "lion-switch-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionTabs => {
+                "lion-tabs:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionTextarea => {
+                "lion-textarea:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::LionTooltip => {
+                "lion-tooltip:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::TestRouter => {
+                "test-router:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+        }
     }
     const fn index(self) -> usize {
         match self {
@@ -8308,26 +8762,7 @@ pub fn fouc_css_for(tags: &[Tag]) -> String {
             continue;
         }
         *slot = true;
-        let name = tag.name();
-        let mut last = 0;
-        for (idx, byte) in name.bytes().enumerate() {
-            if byte == b'.' {
-                let _ = core::fmt::Write::write_str(
-                    &mut out,
-                    name.get(last..idx).unwrap_or_default(),
-                );
-                let _ = core::fmt::Write::write_str(&mut out, "\\.");
-                last = idx + 1;
-            }
-        }
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            name.get(last..).unwrap_or_default(),
-        );
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
-        );
+        let _ = core::fmt::Write::write_str(&mut out, tag.fouc_rule());
     }
     out
 }

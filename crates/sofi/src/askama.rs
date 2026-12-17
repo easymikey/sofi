@@ -44,23 +44,19 @@ impl backend::Generator for Askama {
         vec!["SafeHtml"]
     }
 
-    fn element_items(&self, element: &backend::ElementCode<'_>) -> backend::BackendOutput {
-        let name = element.struct_name;
-        backend::BackendOutput {
-            tokens: quote! {
-                impl ::askama::filters::HtmlSafe for #name {}
+    fn element_items(&self, name: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+        quote! {
+            impl ::askama::filters::HtmlSafe for #name {}
 
-                impl ::askama::FastWritable for #name {
-                    fn write_into(
-                        &self,
-                        dest: &mut dyn core::fmt::Write,
-                        _values: &dyn ::askama::Values,
-                    ) -> ::askama::Result<()> {
-                        Ok(self.write_html(dest)?)
-                    }
+            impl ::askama::FastWritable for #name {
+                fn write_into(
+                    &self,
+                    dest: &mut dyn core::fmt::Write,
+                    _values: &dyn ::askama::Values,
+                ) -> ::askama::Result<()> {
+                    Ok(self.write_html(dest)?)
                 }
-            },
-            ..backend::BackendOutput::default()
+            }
         }
     }
 
@@ -72,7 +68,8 @@ impl backend::Generator for Askama {
 fn askama_module_items(module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
     let mut output = backend::BackendOutput::default();
     let html_impls = if let Some(html) = module.html {
-        crate::claim(&mut output.helpers, Helper::WriteEscaped);
+        output.helpers =
+            &output.helpers | &std::collections::BTreeSet::from([Helper::WriteEscaped]);
         html_safe_impl(html)
     } else {
         quote! {}

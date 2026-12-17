@@ -1,17 +1,19 @@
 #[cfg(test)]
 mod tests {
     use sofi::html::Elements;
+    use sofi_testkit::fixture;
 
     /// The generated module of a library of `files` (name and text) whose
     /// manifest is `manifest`.
     fn generate(manifest: &str, files: &[(&str, &str)]) -> String {
         let dir = tempfile::tempdir().unwrap();
+        fixture::create_dir(dir.path().join("dist")).unwrap();
         files
             .iter()
-            .try_for_each(|(name, text)| std::fs::write(dir.path().join(name), text))
+            .try_for_each(|(name, text)| fixture::write(dir.path().join(name), text))
             .unwrap();
         let path = dir.path().join("custom-elements.json");
-        std::fs::write(&path, manifest).unwrap();
+        fixture::write(&path, manifest).unwrap();
         Elements::new(&path)
             .meta(true)
             .generate()
@@ -33,6 +35,41 @@ mod tests {
 
     fn attribute(ty: &str) -> String {
         format!(r#""attributes": [{{"name": "cfg", "type": {{"text": "{ty}"}}}}]"#)
+    }
+
+    #[rstest::rstest]
+    #[case::alias("Node", "export type Node = { next?: Node };")]
+    #[case::interface("Tree", "export interface Tree { children?: Tree[] }")]
+    fn recursive_objects_fall_back_without_overflow(#[case] name: &str, #[case] types: &str) {
+        let manifest = format!(r#"{{"modules":[{}]}}"#, module("a.js", "x-a", &attribute(name)));
+        let text = generate(&manifest, &[("a.d.ts", types)]);
+        assert!(text.contains("pub fn cfg("));
+        assert!(!text.contains(&format!("pub struct {name} {{")));
+    }
+
+    #[rstest::rstest]
+    #[case::union("IconName")]
+    #[case::enumeration("IconKind")]
+    #[case::class_default("T")]
+    fn bundled_declarations_resolve_missing_source_modules(#[case] name: &str) {
+        let manifest = format!(
+            r#"{{"modules":[{}]}}"#,
+            module("src/components/icon.ts", "x-icon", &attribute(name))
+        );
+        let text = generate(
+            &manifest,
+            &[
+                (
+                    "package.json",
+                    r#"{"name":"icons","version":"1.0.0","types":"./dist/index.d.ts"}"#,
+                ),
+                (
+                    "dist/index.d.ts",
+                    "export type IconName = 'sun' | 'moon'; export enum IconKind { Sun = 'sun', Moon = 'moon' } export declare class C<T = IconName> {}",
+                ),
+            ],
+        );
+        assert!(text.contains("Sun,") && text.contains("Moon,"), "unresolved {name}");
     }
 
     const TYPES: &str = "export interface Go { count: number }\n";

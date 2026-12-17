@@ -1,6 +1,6 @@
 //! The children/slot content type and the HTML content enum.
 
-use super::{Content, Element, Equality, Ident, Setters, Slot, TokenStream, TypeNames, quote};
+use super::{Content, Element, Ident, Setters, Slot, TokenStream, TypeNames, quote};
 
 /// The type of children and slots in element structs, as [`Content`] and the
 /// content enum's name resolve it.
@@ -12,8 +12,8 @@ pub(super) struct ElementContent {
     pub(super) write: TokenStream,
     /// Converts the setter argument identifier into `ty`.
     pub(super) convert: fn(&Ident) -> TokenStream,
-    /// Converts the setter argument identifier into an escaped HTML `String` for `ElementBuf`.
-    pub(super) to_html: fn(&Ident, &TokenStream) -> TokenStream,
+    /// Writes escaped HTML into the destination buffer.
+    pub(super) to_html: fn(&Ident, &TokenStream, &TokenStream) -> TokenStream,
     pub(super) comparable: bool,
 }
 
@@ -21,46 +21,52 @@ fn convert_into(arg: &Ident) -> TokenStream {
     quote! { #arg.into() }
 }
 
-fn html_to_string(arg: &Ident, ty: &TokenStream) -> TokenStream {
-    quote! { ::core::convert::Into::<#ty>::into(#arg).to_string() }
+fn html_to_string(arg: &Ident, ty: &TokenStream, buf: &TokenStream) -> TokenStream {
+    quote! { let _ = core::fmt::Write::write_fmt(#buf, format_args!("{}", ::core::convert::Into::<#ty>::into(#arg))); }
 }
 
-fn foreign_to_html(arg: &Ident, _ty: &TokenStream) -> TokenStream {
-    quote! { maud::Render::render(&#arg).0 }
+#[cfg(feature = "maud")]
+fn foreign_to_html(arg: &Ident, _ty: &TokenStream, buf: &TokenStream) -> TokenStream {
+    quote! { maud::Render::render_to(&#arg, #buf); }
 }
 
-/// `content` for the elements of a file whose content enum is named `html`
-/// (`None` when no element has slots, so nothing uses the type).
-pub(super) fn element_content(content: Content, html: Option<&Ident>) -> ElementContent {
-    match content {
-        Content::Html => ElementContent {
-            ty: quote! { #html },
-            param: quote! { impl Into<#html> },
-            write: quote! { core::fmt::Display::fmt(value, f)?; },
-            convert: convert_into,
-            to_html: html_to_string,
-            comparable: true,
-        },
-        Content::Foreign { ty, param, write, convert, equality } => ElementContent {
-            ty,
-            param,
-            write,
-            convert,
-            to_html: foreign_to_html,
-            comparable: equality == Equality::Comparable,
-        },
-    }
-}
-
-/// The content type name; `None` for a content type of the port's framework,
-/// and when no element has slots.
-pub(super) fn html_name(
+/// Resolves slot content and reserves `Html` only when an element needs it.
+pub(super) fn element_content(
+    content: Content,
     elements: &[Element],
-    content: &Content,
     taken: &mut TypeNames,
-) -> Option<Ident> {
-    (matches!(content, Content::Html) && elements.iter().any(|element| !element.slots.is_empty()))
-        .then(|| taken.fresh("Html"))
+) -> (ElementContent, Option<Ident>) {
+    match content {
+        Content::Html => {
+            let html = elements
+                .iter()
+                .any(|element| !element.slots.is_empty())
+                .then(|| taken.fresh("Html"));
+            (
+                ElementContent {
+                    ty: quote! { #html },
+                    param: quote! { impl Into<#html> },
+                    write: quote! { core::fmt::Display::fmt(value, f)?; },
+                    convert: convert_into,
+                    to_html: html_to_string,
+                    comparable: true,
+                },
+                html,
+            )
+        }
+        #[cfg(feature = "maud")]
+        Content::Foreign { ty, param, write, convert, equality } => (
+            ElementContent {
+                ty,
+                param,
+                write,
+                convert,
+                to_html: foreign_to_html,
+                comparable: equality == crate::backend::Equality::Comparable,
+            },
+            None,
+        ),
+    }
 }
 
 /// Element content for the non-maud backends: text escaped by default, raw
@@ -219,7 +225,10 @@ pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTyp
             {
                 self.clear_slot();
                 let mut html = self.to_string();
-                html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+                let mut attribute = String::from(" slot=\"");
+                let _ = write_escaped(&mut attribute, slot);
+                let _ = core::fmt::Write::write_char(&mut attribute, '"');
+                html.insert_str(Self::OPEN, &attribute);
                 html
             }
         }

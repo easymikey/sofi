@@ -1,72 +1,258 @@
 //! Discover template invocations in Rust token trees. Read markup from its
 //! original source range: string values, hyphens and diagnostic lines matter.
-use super::{Cursor, StartTag, maud_block};
-use proc_macro2::{Group, Ident, TokenStream, TokenTree, token_stream::IntoIter};
+use super::{Attribute, Levels, StartTag, enter, is_doc_comment};
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree, token_stream::IntoIter};
 use std::iter::Peekable;
 
+pub(crate) enum Event {
+    Token(TokenTree),
+    Tag(StartTag),
+}
+
 pub(crate) fn maud_tags(source: &str) -> Vec<StartTag> {
-    source.parse().map(|stream| walk(source, stream)).unwrap_or_default()
+    let Ok(stream) = source.parse() else { return Vec::new() };
+    walk(source, stream)
+        .filter_map(|event| match event {
+            Event::Token(_) => None,
+            Event::Tag(tag) => Some(tag),
+        })
+        .collect()
 }
 
-fn walk(source: &str, stream: TokenStream) -> Vec<StartTag> {
-    let mut tokens = stream.into_iter().peekable();
-    std::iter::from_fn(|| {
-        let token = tokens.next()?;
-        Some(item(source, token, &mut tokens))
-    })
-    .flatten()
-    .collect()
+#[derive(Clone, Copy)]
+enum Invocation {
+    Html,
+    Bound,
+    Definition,
+    Quoted,
 }
 
-fn item(source: &str, token: TokenTree, tokens: &mut Peekable<IntoIter>) -> Vec<StartTag> {
-    match token {
-        TokenTree::Group(group) => walk(source, group.stream()),
-        TokenTree::Ident(name)
-            if tokens.next_if(|t| punct(t, '!')).is_some() && is_macro_name(&name) =>
-        {
-            invocation(source, &name, tokens)
+// Track macro syntax without consuming lookahead: --used still needs to see
+// every identifier and literal, including those inside inert macro bodies.
+#[derive(Default)]
+enum Context {
+    #[default]
+    Rust,
+    Name(Invocation),
+    Bang(Invocation),
+    Inert,
+}
+
+fn observe(context: &mut Context, token: &TokenTree) {
+    *context = match (&*context, token) {
+        (Context::Inert, _) => Context::Inert,
+        (Context::Name(kind), t) if punct(t, '!') => Context::Bang(*kind),
+        (Context::Bang(Invocation::Definition), TokenTree::Ident(_)) => {
+            Context::Bang(Invocation::Quoted)
         }
-        TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => Vec::new(),
+        (_, TokenTree::Ident(name)) if name == "html" => Context::Name(Invocation::Html),
+        (_, TokenTree::Ident(name)) if name == "maud_html" => Context::Name(Invocation::Bound),
+        (_, TokenTree::Ident(name)) if name == "macro_rules" => {
+            Context::Name(Invocation::Definition)
+        }
+        (_, TokenTree::Ident(name)) if name == "stringify" => Context::Name(Invocation::Quoted),
+        _ => Context::Rust,
+    };
+}
+
+struct Markup<'a> {
+    source: &'a str,
+    tokens: IntoIter,
+}
+
+impl Iterator for Markup<'_> {
+    type Item = TokenTree;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.tokens.find(|t| !is_doc_comment(self.source, t))
     }
 }
 
-// A keyword followed by `!` can begin a Rust expression (`if !(...)`),
-// not an opaque macro call. Leave the following group for the normal walk.
-fn is_macro_name(name: &Ident) -> bool {
-    syn::parse2::<Ident>(TokenTree::Ident(name.clone()).into()).is_ok()
+type Block<'a> = (Peekable<Markup<'a>>, Option<String>);
+
+fn markup_step<'a>(source: &'a str, blocks: &mut Levels<Option<Block<'a>>>) -> Option<Event> {
+    let (tokens, parent) = blocks.current()?.as_mut()?;
+    let Some(first) = tokens.peek() else {
+        blocks.leave();
+        return None;
+    };
+    let line = first.span().start().line;
+    let (tag, children) = markup_item(tokens, parent.as_deref(), line);
+    if let Some(group) = children {
+        let enclosing = tag.as_ref().map(|t| t.name.clone()).or_else(|| parent.clone());
+        let markup = Markup { source, tokens: group.stream().into_iter() };
+        enter(blocks, Some((markup.peekable(), enclosing)));
+    }
+    tag.map(Event::Tag)
+}
+
+type RustGroup = (IntoIter, Context);
+
+fn rust_step<'a>(
+    source: &'a str,
+    rust: &mut Levels<Option<RustGroup>>,
+    blocks: &mut Levels<Option<Block<'a>>>,
+) -> Option<Event> {
+    let (tokens, context) = rust.current()?.as_mut()?;
+    let Some(token) = tokens.next() else {
+        rust.leave();
+        return None;
+    };
+    if is_doc_comment(source, &token) {
+        observe(context, &token);
+        return None;
+    }
+    let TokenTree::Group(group) = &token else {
+        observe(context, &token);
+        return Some(Event::Token(token));
+    };
+    let (child, markup) = invocation(context, group);
+    enter(rust, Some((group.stream().into_iter(), child)));
+    if let Some(body) = markup {
+        enter(blocks, Some((Markup { source, tokens: body }.peekable(), None)));
+    }
+    Some(Event::Token(token))
+}
+
+/// Stream Rust tokens and template starts together. Drain a matched template
+/// before resuming the Rust walk to find nested templates in its splices.
+pub(crate) fn walk(source: &str, stream: TokenStream) -> impl Iterator<Item = Event> {
+    let mut rust = Levels::new();
+    enter(&mut rust, Some((stream.into_iter(), Context::Rust)));
+    let mut blocks = Levels::new();
+    std::iter::from_fn(move || match (blocks.depth, rust.depth) {
+        (0, 0) => None,
+        (0, _) => Some(rust_step(source, &mut rust, &mut blocks)),
+        _ => Some(markup_step(source, &mut blocks)),
+    })
+    .flatten()
 }
 
 fn punct(token: &TokenTree, ch: char) -> bool {
     matches!(token, TokenTree::Punct(p) if p.as_char() == ch)
 }
 
-fn invocation(source: &str, name: &Ident, tokens: &mut Peekable<IntoIter>) -> Vec<StartTag> {
-    if name == "macro_rules" {
-        drop(tokens.next_if(|t| matches!(t, TokenTree::Ident(_))));
+fn invocation(context: &mut Context, group: &Group) -> (Context, Option<IntoIter>) {
+    if matches!(context, Context::Inert) {
+        return (Context::Inert, None);
     }
-    let Some(TokenTree::Group(group)) = tokens.next_if(|t| matches!(t, TokenTree::Group(_))) else {
-        return Vec::new();
-    };
-    if name == "stringify" || name == "macro_rules" {
-        return Vec::new();
+    match std::mem::take(context) {
+        Context::Bang(Invocation::Definition | Invocation::Quoted) => (Context::Inert, None),
+        Context::Bang(Invocation::Html) => (Context::Rust, Some(group.stream().into_iter())),
+        Context::Bang(Invocation::Bound) => {
+            let mut markup = group.stream().into_iter();
+            drop(markup.find(|t| punct(t, ';')));
+            (Context::Rust, Some(markup))
+        }
+        Context::Inert | Context::Name(_) | Context::Rust => (Context::Rust, None),
     }
-    if name != "html" && name != "maud_html" {
-        return walk(source, group.stream());
-    }
-    let tags = markup(source, &group, name == "maud_html");
-    // Maud's markup walker intentionally skips Rust splices. A splice can
-    // contain a distinct template from another kit; discover that separately.
-    tags.into_iter().chain(walk(source, group.stream())).collect()
 }
 
-fn markup(source: &str, group: &Group, direct: bool) -> Vec<StartTag> {
-    let start = if direct {
-        group.stream().into_iter().find(|t| punct(t, ';')).map(|t| t.span())
-    } else {
-        Some(group.span_open())
+fn braces(token: &TokenTree) -> bool {
+    matches!(token, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)
+}
+
+fn brackets(token: &TokenTree) -> bool {
+    matches!(token, TokenTree::Group(g) if g.delimiter() == Delimiter::Bracket)
+}
+
+fn eat(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>, ch: char) -> bool {
+    tokens.next_if(|t| punct(t, ch)).is_some()
+}
+
+// Maud joins fragments around separators even across whitespace and comments.
+fn name(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) -> Option<String> {
+    let fragment = |token: &TokenTree| matches!(token, TokenTree::Ident(_) | TokenTree::Literal(_));
+    let first = tokens.next_if(fragment)?;
+    let tail = std::iter::from_fn(|| {
+        let separator = tokens.next_if(|t| punct(t, '-') || punct(t, ':'))?;
+        Some(std::iter::once(separator).chain(tokens.next_if(fragment)))
+    });
+    Some(
+        std::iter::once(first)
+            .chain(tail.flatten())
+            .map(|token| string_literal(&token).unwrap_or_else(|| token.to_string()))
+            .collect(),
+    )
+}
+
+fn markup_item(
+    tokens: &mut Peekable<impl Iterator<Item = TokenTree>>,
+    parent: Option<&str>,
+    line: usize,
+) -> (Option<StartTag>, Option<Group>) {
+    if eat(tokens, '@') {
+        statement(tokens);
+        return (None, None);
+    }
+    if let Some(TokenTree::Group(g)) = tokens.next_if(braces) {
+        return (None, Some(g));
+    }
+    // A standalone literal is text, not the start of an element name.
+    if tokens.next_if(|t| matches!(t, TokenTree::Literal(_))).is_some() {
+        return (None, None);
+    }
+    let Some(name) = name(tokens) else {
+        drop(tokens.next());
+        return (None, None);
     };
-    let Some(start) = start else { return Vec::new() };
-    let range = start.byte_range().end..group.span_close().byte_range().start;
-    let Some(rest) = source.get(range) else { return Vec::new() };
-    maud_block(Cursor { rest, line: start.end().line }, None).0
+    let attributes = std::iter::from_fn(|| attribute(tokens)).collect();
+    let tag = StartTag { name, line, parent: parent.map(str::to_owned), attributes };
+    if let Some(TokenTree::Group(g)) = tokens.next_if(braces) {
+        (Some(tag), Some(g))
+    } else if eat(tokens, ';') || tokens.peek().is_none() {
+        (Some(tag), None)
+    } else {
+        (None, None)
+    }
+}
+
+// Stop before a directive body so its children retain the enclosing parent.
+fn statement(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {
+    while tokens.next_if(|t| !braces(t) && !punct(t, ';')).is_some() {}
+    eat(tokens, ';');
+}
+
+fn attribute(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) -> Option<Attribute> {
+    while eat(tokens, '.') || eat(tokens, '#') {
+        skip_shorthand(tokens);
+    }
+    let name = name(tokens)?;
+    let value = if eat(tokens, '=') {
+        value(tokens)
+    } else {
+        eat(tokens, '?');
+        drop(tokens.next_if(brackets));
+        None
+    };
+    Some((name, value))
+}
+
+fn skip_shorthand(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {
+    if name(tokens).is_none() {
+        drop(tokens.next_if(|t| !braces(t) && !punct(t, ';')));
+    }
+    drop(tokens.next_if(brackets));
+}
+
+fn value(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) -> Option<String> {
+    let token = tokens.next_if(|t| !punct(t, ';'))?;
+    if punct(&token, '@') {
+        skip_branches(tokens);
+        return None;
+    }
+    string_literal(&token)
+}
+
+fn string_literal(token: &TokenTree) -> Option<String> {
+    let TokenTree::Literal(literal) = token else { return None };
+    let syn::Lit::Str(value) = syn::Lit::new(literal.clone()) else { return None };
+    Some(value.value())
+}
+
+fn skip_branches(tokens: &mut Peekable<impl Iterator<Item = TokenTree>>) {
+    statement(tokens);
+    while tokens.next_if(braces).is_some() && eat(tokens, '@') {
+        statement(tokens);
+    }
 }

@@ -2,6 +2,7 @@
 mod tests {
     use rstest::rstest;
     use sofi::{CodegenOutput, Errors};
+    use sofi_testkit::fixture;
 
     #[cfg(feature = "dioxus")]
     type Dioxus = fn(&'static str, sofi::dioxus::Elements) -> sofi::dioxus::Codegen;
@@ -62,7 +63,7 @@ mod tests {
     ) {
         let fixture = tempfile::tempdir().unwrap();
         let manifest = fixture.path().join("custom-elements.json");
-        std::fs::write(&manifest, r#"{"modules":[{"path":"kit.js","declarations":[
+        fixture::write(&manifest, r#"{"modules":[{"path":"kit.js","declarations":[
             {"name":"Field","customElement":true,"tagName":"x-field","attributes":[{"name":"bind-value"}],
              "members":[{"kind":"field","name":"value","type":{"text":"boolean"}}],"events":[{"name":"x-change"}]},
             {"name":"ReadOnly","customElement":true,"tagName":"x-readonly",
@@ -99,7 +100,7 @@ mod tests {
     ) {
         let fixture = tempfile::tempdir().unwrap();
         let manifest = fixture.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::write(
             &manifest,
             r#"{"modules":[{"path":"kit.js","declarations":[
             {"name":"Field","customElement":true,"tagName":"x-field","members":[
@@ -111,7 +112,7 @@ mod tests {
             ]}]}]}"#,
         )
         .unwrap();
-        std::fs::write(
+        fixture::write(
             fixture.path().join("kit.d.ts"),
             "export type Callbacks = Array<() => void>; export type Function = boolean;",
         )
@@ -155,7 +156,7 @@ mod tests {
                 "attribute": attribute, "readonly": readonly}],
             "events": [{"name": "change"}]
         }]}]});
-        std::fs::write(&manifest, cem.to_string()).unwrap();
+        fixture::write(&manifest, cem.to_string()).unwrap();
         let source = generate(&manifest);
         assert_eq!(source.contains("bind_value: Option<"), !readonly && field == "value");
         assert!(source.contains("on_change: Option<"));

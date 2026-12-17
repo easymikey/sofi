@@ -38,6 +38,7 @@ For an existing project, follow the [manifest and package walkthrough](docs/gett
 
 Open <http://127.0.0.1:3000> and click **Request a notice**. The server renders a `starter-notice` fragment; htmx swaps it into the page. In the generated app, the binding targets the kit inside the bundle, not the shared bundle module:
 
+<!-- starter-example -->
 ```rust
 mod ui {
     include!(concat!(env!("OUT_DIR"), "/ui.rs"));
@@ -51,7 +52,7 @@ async fn notice() -> maud::Markup {
 }
 ```
 
-The starter enables `maud-macro` on **both** Sofi dependencies, `axum` on the build dependency for `ui::assets_router()`, and `axum` on Maud for returning markup from handlers. It calls `(ui::bundle_head_markup())` once in the page head. Cargo builds and embeds the local kit and htmx; no npm, CDN or `sofi fetch` is needed. Run `cargo test` to check the routes. Use `sofi init` for an existing app. See [typed Maud templates](docs/guides/backends.md#typed-maud-templates) for other kit layouts.
+The starter enables only `maud-macro` on the normal Sofi dependency. Its build dependency uses `maud` to generate the kit schema and `axum` for `ui::assets_router()`. Maud's own `axum` feature lets handlers return markup. It calls `(ui::bundle_head_markup())` once in the page head. Cargo builds and embeds the local kit and htmx; no npm, CDN or `sofi fetch` is needed. Run `cargo test` to check the routes. Use `sofi init` for an existing app. See [typed Maud templates](docs/guides/backends.md#typed-maud-templates) for other kit layouts.
 
 For direct manifest codegen, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs). For CLI-driven vendoring and bundling, see the [`sofi sync` reference](docs/reference/cli.md#sofi-sync).
 
@@ -62,14 +63,14 @@ The `sofi` library crate exposes these feature flags:
 | Feature     | Enables                                                                              |
 | ----------- | ------------------------------------------------------------------------------------ |
 | _(default)_ | HTML element builders (`Display`, `import_map`, `script_tags`), `pretty`, `packages`. |
-| `maud`      | `maud::Render` implementations and markup helpers.                                   |
-| `maud-macro` | Typed custom elements inside Maud templates. |
+| `maud`      | Build-time Maud bindings, markup helpers and typed schema generation. |
+| `maud-macro` | Template expansion only. Disable default features on the normal dependency to keep the generator out of the application. |
 | `askama`    | Askama `FastWritable` and `HtmlSafe` implementations.                                |
 | `leptos`    | Typed `view!` components, reactive signal bindings, and custom event callbacks.      |
 | `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |
 | `pretty`    | Formatted generated code (`syn`, `prettyplease`). Turn it off in `build.rs` for faster builds. |
 | `packages`  | Reading packages and `sofi.toml` (`toml_edit`, `tempfile`).                          |
-| `build`     | Cargo-native used bundling, all backend generators, and embedded assets.             |
+| `build`     | Cargo-native used bundling and embedded assets. HTML is built in; enable other backends by name. |
 | `axum`      | `build`, plus a generated Axum 0.8 router serving those assets from the binary.       |
 | `tooling`   | Lint, diff, editor data, and used-component pruning for the CLI.                     |
 

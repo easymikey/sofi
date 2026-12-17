@@ -1,3 +1,4 @@
+use sofi_testkit::fixture;
 use std::path::{Path, PathBuf};
 
 use sofi::html::Elements;
@@ -5,7 +6,7 @@ use sofi::html::Elements;
 const LIBRARY: &str = "fixtures/ui-kit";
 
 fn library() -> std::io::Result<PathBuf> {
-    std::fs::canonicalize(LIBRARY)
+    fixture::canonicalize(LIBRARY)
 }
 
 fn manifest() -> std::io::Result<PathBuf> {
@@ -52,7 +53,7 @@ mod tests {
         let node_modules_dirs = dir
             .ancestors()
             .map(|ancestor| ancestor.join("node_modules"))
-            .filter(|candidate| candidate.exists())
+            .filter(|candidate| fixture::exists(candidate).unwrap())
             .collect::<Vec<_>>();
 
         // then none holds a node_modules

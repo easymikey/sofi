@@ -1,11 +1,37 @@
 //! Script registration for server pages: per element the module that defines
 //! its tag, and free functions that list the modules a page needs.
 
+use std::{cell::LazyCell, collections::BTreeMap};
+
 use super::{Names, pascal};
 use crate::{model::Element, plan::import_map::LibraryImportMap};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_types::element::TagName;
+
+struct Rule<'a>(&'a str);
+
+impl core::fmt::Display for Rule<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write_selector(f, self.0)?;
+        f.write_str(":is(:not(:defined),[defer-hydration]){visibility:hidden}")
+    }
+}
+
+fn write_selector(f: &mut core::fmt::Formatter<'_>, name: &str) -> core::fmt::Result {
+    let mut parts = name.split('.');
+    f.write_str(parts.next().unwrap_or_default())?;
+    for part in parts {
+        write!(f, "\\.{part}")?;
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "maud", feature = "build"))]
+mod guard;
+
+#[cfg(any(feature = "maud", feature = "build"))]
+pub(crate) use guard::fouc_guard;
 
 /// The `IMPORT_MAP` and `IMPORT_MAP_TAG` constants holding `imports`.
 pub(crate) fn import_map(imports: &str) -> TokenStream {
@@ -22,8 +48,7 @@ pub(crate) fn import_map(imports: &str) -> TokenStream {
 
 /// The variant names for `elements` in [`#tag`](items) order.
 pub(crate) fn element_variants(elements: &[Element]) -> Vec<Ident> {
-    let rows: Vec<&Element> = elements.iter().collect();
-    variants(&rows)
+    variants(elements.iter())
 }
 
 /// `MODULE` and `DEPENDENCIES` per element, the `tag` enum with one variant
@@ -53,7 +78,7 @@ pub(crate) fn items(
     if rows.is_empty() {
         return empty_tag_items(tag);
     }
-    let variants = variants(&rows);
+    let variants = variants(rows.iter().copied());
     let row_count = rows.len();
     let words = row_count.div_ceil(64);
     let indices: Vec<usize> = (0..row_count).collect();
@@ -65,18 +90,16 @@ pub(crate) fn items(
         })
         .collect();
     let (url_indices, url_count) = indexed_ids(urls.iter().map(String::as_str));
-    let url_refs: Vec<&str> = urls.iter().map(String::as_str).collect();
     let names: Vec<&str> = rows.iter().map(|row| row.tag.as_str()).collect();
     let modules: Vec<&str> = rows.iter().map(|row| row.module.as_str()).collect();
-    let dependencies: Vec<TokenStream> =
-        rows.iter().map(|row| dependencies(row, &rows, &variants)).collect();
+    let dependencies = dependencies(&rows, &variants);
     let base_items = tag_enum_impl(
         tag,
         &TagRows {
             variants: &variants,
             names: &names,
             modules: &modules,
-            urls: &url_refs,
+            urls: &urls,
             dependencies: &dependencies,
             indices: &indices,
             module_indices: &module_indices,
@@ -98,7 +121,7 @@ pub(crate) fn items(
 }
 
 fn indexed_ids<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usize) {
-    let mut ids = std::collections::BTreeMap::<&str, usize>::new();
+    let mut ids = BTreeMap::<&str, usize>::new();
     let indices = keys
         .map(|key| {
             let next = ids.len();
@@ -186,7 +209,7 @@ struct TagRows<'a> {
     variants: &'a [Ident],
     names: &'a [&'a str],
     modules: &'a [&'a str],
-    urls: &'a [&'a str],
+    urls: &'a [String],
     dependencies: &'a [TokenStream],
     indices: &'a [usize],
     module_indices: &'a [usize],
@@ -212,6 +235,7 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
         url_count,
         words,
     } = rows;
+    let rules = names.iter().map(|name| Rule(name).to_string());
     let thread_local = tag_thread_local(tag);
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
@@ -251,8 +275,11 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
             /// ```
             #[must_use]
             pub fn fouc_css(self) -> String {
-                let selector = self.name().replace('.', "\\.");
-                format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+                self.fouc_rule().to_owned()
+            }
+
+            const fn fouc_rule(self) -> &'static str {
+                match self { #(Self::#variants => #rules,)* }
             }
 
             const fn index(self) -> usize {
@@ -450,23 +477,7 @@ fn page_helpers(tag: &Ident) -> TokenStream {
                     continue;
                 }
                 *slot = true;
-                let name = tag.name();
-                let mut last = 0;
-                for (idx, byte) in name.bytes().enumerate() {
-                    if byte == b'.' {
-                        let _ = core::fmt::Write::write_str(
-                            &mut out,
-                            name.get(last..idx).unwrap_or_default(),
-                        );
-                        let _ = core::fmt::Write::write_str(&mut out, "\\.");
-                        last = idx + 1;
-                    }
-                }
-                let _ = core::fmt::Write::write_str(&mut out, name.get(last..).unwrap_or_default());
-                let _ = core::fmt::Write::write_str(
-                    &mut out,
-                    ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
-                );
+                let _ = core::fmt::Write::write_str(&mut out, tag.fouc_rule());
             }
             out
         }
@@ -524,21 +535,31 @@ fn page_helpers(tag: &Ident) -> TokenStream {
 
 /// The variant of each row: its manifest name in `UpperCamelCase`, numbered
 /// when two rows share one.
-fn variants(rows: &[&Element]) -> Vec<Ident> {
-    rows.iter()
-        .scan(Names::default(), |taken, row| {
-            Some(format_ident!("{}", taken.fresh(&pascal(row.manifest_tag.as_str()))))
-        })
-        .collect()
+fn variants<'a>(rows: impl Iterator<Item = &'a Element>) -> Vec<Ident> {
+    rows.scan(Names::default(), |taken, row| {
+        Some(format_ident!("{}", taken.fresh(&pascal(row.manifest_tag.as_str()))))
+    })
+    .collect()
 }
 
-/// The variants of the rows `element` depends on, as a slice expression;
-/// a dependency that is no row (undeclared in the manifest) is left out.
-fn dependencies(element: &Element, rows: &[&Element], variants: &[Ident]) -> TokenStream {
-    let dependency_variants = element
-        .dependency_tags
-        .iter()
-        .filter_map(|dependency| rows.iter().position(|row| row.tag == *dependency))
-        .filter_map(|index| variants.get(index));
-    quote! { &[#(Self::#dependency_variants),*] }
+fn first_variants<'a>(
+    rows: &[&'a Element],
+    variants: &'a [Ident],
+) -> BTreeMap<&'a TagName, &'a Ident> {
+    rows.iter().zip(variants).fold(BTreeMap::new(), |mut index, (row, variant)| {
+        index.entry(&row.tag).or_insert(variant);
+        index
+    })
+}
+
+/// Keep the first variant for each tag and skip undeclared dependencies.
+/// Libraries without dependencies never need the index.
+fn dependencies(rows: &[&Element], variants: &[Ident]) -> Vec<TokenStream> {
+    let by_tag = LazyCell::new(|| first_variants(rows, variants));
+    rows.iter()
+        .map(|row| {
+            let deps = row.dependency_tags.iter().filter_map(|tag| by_tag.get(tag));
+            quote! { &[#(Self::#deps),*] }
+        })
+        .collect()
 }

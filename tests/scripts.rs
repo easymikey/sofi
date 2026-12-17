@@ -2,6 +2,7 @@ use generated::{
     scripts_acme, scripts_dialog, scripts_material, scripts_shoelace, scripts_webawesome,
 };
 use sofi::{Diagnostic, html::Elements};
+use sofi_testkit::fixture;
 
 use sofi_compile_tests::for_html as generated;
 
@@ -9,6 +10,22 @@ const SHOELACE: &str = "fixtures/scripts/shoelace/custom-elements.json";
 const DIALOG_JS: &str = "@shoelace-style/shoelace/dist/components/dialog/dialog.js";
 const ICON_BUTTON_JS: &str = "@shoelace-style/shoelace/dist/components/icon-button/icon-button.js";
 const ICON_JS: &str = "@shoelace-style/shoelace/dist/components/icon/icon.js";
+
+type PageSender = std::sync::mpsc::Sender<(String, Vec<scripts_shoelace::Tag>)>;
+
+// This guard runs after the inner page's reset but before the outer page's
+// reset, while both renders are unwinding on the same thread.
+struct OuterPage {
+    output: String,
+    send: PageSender,
+}
+
+impl Drop for OuterPage {
+    fn drop(&mut self) {
+        let tags = scripts_shoelace::current_tags();
+        drop(self.send.send((std::mem::take(&mut self.output), tags)));
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -211,7 +228,7 @@ mod tests {
     fn preload_tags_emit_deduplicated_modulepreload_links() {
         let dir = tempfile::tempdir().unwrap();
         let pkg = dir.path().join("package.json");
-        std::fs::write(
+        fixture::write(
             &pkg,
             r#"{
                 "name": "@ui/kit",
@@ -221,7 +238,7 @@ mod tests {
         )
         .unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::write(
             &manifest,
             r#"{"modules":[
                 {"path":"dist/button.js","declarations":[{"name":"UiButton","customElement":true,"tagName":"ui-button"}]},
@@ -288,26 +305,21 @@ mod tests {
         panic!("simulated template panic");
     }
 
-    fn catch_inner_render() {
+    fn render_outer(send: PageSender) {
+        let _outer = OuterPage { output: scripts_shoelace::SlButton::new().to_string(), send };
         drop(scripts_shoelace::render_page(panic_inner_render));
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "verify render_page Drop guard restores outer bitset on panic"
-    )]
-    fn render_outer_with_panicking_inner() -> (String, bool) {
-        let first = scripts_shoelace::SlButton::new().to_string();
-        let result = std::panic::catch_unwind(catch_inner_render);
-        (first, result.is_err())
     }
 
     #[test]
     fn render_page_restores_outer_tags_if_inner_render_panics() {
         use scripts_shoelace::{Tag, head_tags, render_page};
-        let ((outer_out, inner_panicked), outer_head) =
-            render_page(render_outer_with_panicking_inner);
-        assert!(inner_panicked);
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = fixture::worker(move || render_page(|| render_outer(send))).unwrap();
+        let panic = worker.join().unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"simulated template panic"));
+        let (outer_out, tags) = receive.recv().unwrap();
+        assert_eq!(tags, [Tag::SlButton, Tag::SlDialog]);
+        let outer_head = head_tags(&tags);
         assert_eq!(outer_out, "<sl-button></sl-button>");
         assert_eq!(outer_head, head_tags(&[Tag::SlButton, Tag::SlDialog]));
     }

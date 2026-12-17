@@ -54,6 +54,19 @@ pub(super) enum Global {
     Pairs(&'static str),
 }
 
+/// Pair setters are builder methods, not literal HTML attribute names.
+#[cfg(feature = "tooling")]
+pub(crate) fn has_global_attribute(name: &str) -> bool {
+    SSR_GLOBALS.iter().any(|(key, kind)| *key == name && !matches!(kind, Global::Pairs(_)))
+}
+
+fn setter_names<'a>(
+    picked: &'a [(Ident, Global, &str)],
+    wanted: fn(Global) -> bool,
+) -> impl Iterator<Item = &'a Ident> {
+    picked.iter().filter(move |&&(_, kind, _)| wanted(kind)).map(|(field, _, _)| field)
+}
+
 /// Names an inherent setter would shadow as a trait method or builder helper;
 /// no field takes them, so no setter does.
 pub(super) const RESERVED_METHODS: [&str; 7] =
@@ -71,8 +84,6 @@ pub(super) struct Globals {
     pub(super) renders: TokenStream,
     /// The `__sofi_globals!` invocation that adds the setters.
     pub(super) setters: TokenStream,
-    /// The helpers `renders` call.
-    pub(super) helpers: Vec<Helper>,
     /// The field of the global `slot` attribute, when the element has no own one.
     pub(super) slot: Option<Ident>,
 }
@@ -106,6 +117,7 @@ fn global_field_doc(setters: Setters, kind: Global, name: &str) -> Option<TokenS
 /// attributes `element` does not already have as its own; `owner` is its struct.
 pub(super) fn globals(
     GlobalsInput { element, owner, taken, setters, own_class }: GlobalsInput<'_>,
+    helpers: &mut std::collections::BTreeSet<Helper>,
 ) -> Globals {
     let vis = setters.field_visibility();
     let picked: Vec<(Ident, Global, &str)> = GLOBALS
@@ -117,15 +129,12 @@ pub(super) fn globals(
         .iter()
         .map(|(field, kind, name)| {
             let doc = global_field_doc(setters, *kind, name);
-            let (allow, ty) = match kind {
-                Global::Text | Global::Int => (None, quote! { Option<String> }),
-                Global::Flag => (None, quote! { bool }),
-                Global::Pairs(_) => (
-                    Some(quote! { #[allow(clippy::box_collection)] }),
-                    quote! { Option<Box<Vec<(String, String)>>> },
-                ),
+            let ty = match kind {
+                Global::Text | Global::Int => quote! { Option<String> },
+                Global::Flag => quote! { bool },
+                Global::Pairs(_) => quote! { Option<Box<[(String, String)]>> },
             };
-            quote! { #doc #allow #vis #field: #ty, }
+            quote! { #doc #vis #field: #ty, }
         })
         .collect();
     let texts: Vec<TokenStream> = picked
@@ -156,17 +165,13 @@ pub(super) fn globals(
         })
         .collect();
     let texts = (!texts.is_empty()).then(|| quote! { write_texts(f, &[#(#texts),*])?; });
-    let of = |wanted: fn(Global) -> bool| -> Vec<&Ident> {
-        picked.iter().filter(|&&(_, kind, _)| wanted(kind)).map(|(field, _, _)| field).collect()
-    };
-    let text = of(|kind| matches!(kind, Global::Text));
-    let flag = of(|kind| matches!(kind, Global::Flag));
-    let pair = of(|kind| matches!(kind, Global::Pairs(_)));
-    let helpers = if texts.is_some() || !pairs.is_empty() {
-        vec![Helper::WriteGlobals, Helper::WriteEscaped]
-    } else {
-        Vec::new()
-    };
+    let text = setter_names(&picked, |kind| matches!(kind, Global::Text));
+    let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
+    let pair = setter_names(&picked, |kind| matches!(kind, Global::Pairs(_)));
+    if texts.is_some() || !pairs.is_empty() {
+        *helpers = &*helpers
+            | &std::collections::BTreeSet::from([Helper::WriteGlobals, Helper::WriteEscaped]);
+    }
     // An attribute on a macro call is unused, so the call hands it to the impl.
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
     let slot =
@@ -177,7 +182,6 @@ pub(super) fn globals(
         .map(|(field, _, _)| field.clone())
         .or(own_class);
     Globals {
-        helpers,
         slot,
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },
@@ -187,13 +191,19 @@ pub(super) fn globals(
     }
 }
 
+pub(super) struct SsrGlobals {
+    pub(super) setters: TokenStream,
+    #[cfg(feature = "maud")]
+    pub(super) schema: TokenStream,
+}
+
 /// `__sofi_globals!` invocation for SSR `ElementBuf` elements.
 pub(super) fn ssr_globals_call(
     element: &Element,
     owner: &Ident,
     opt_str: &Ident,
     taken: &Names,
-) -> (TokenStream, TokenStream) {
+) -> SsrGlobals {
     let picked: Vec<(Ident, Global, &str)> = SSR_GLOBALS
         .iter()
         .filter(|(name, _)| {
@@ -201,53 +211,44 @@ pub(super) fn ssr_globals_call(
         })
         .map(|&(name, kind)| (field_ident(name), kind, name))
         .collect();
-    let text: Vec<&Ident> = picked
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, Global::Text))
-        .map(|(field, _, _)| field)
-        .collect();
-    let int: Vec<&Ident> = picked
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, Global::Int))
-        .map(|(field, _, _)| field)
-        .collect();
-    let flag: Vec<&Ident> = picked
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, Global::Flag))
-        .map(|(field, _, _)| field)
-        .collect();
-    let pair: Vec<TokenStream> = picked
-        .iter()
-        .filter_map(|(field, kind, _)| match kind {
-            Global::Pairs(prefix) => Some(quote! { #field => #prefix }),
-            Global::Text | Global::Int | Global::Flag => None,
-        })
-        .collect();
+    let text = setter_names(&picked, |kind| matches!(kind, Global::Text));
+    let int = setter_names(&picked, |kind| matches!(kind, Global::Int));
+    let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
+    let pair = picked.iter().filter_map(|(field, kind, _)| match kind {
+        Global::Pairs(prefix) => Some(quote! { #field => #prefix }),
+        Global::Text | Global::Int | Global::Flag => None,
+    });
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
-    let schema = ssr_schema(&picked);
-    (
-        quote! {
+    #[cfg(feature = "maud")]
+    let schema = SSR_GLOBALS
+        .iter()
+        .filter(|(name, kind)| {
+            !matches!(kind, Global::Pairs(_)) && picked.iter().all(|(_, _, global)| global != name)
+        })
+        .map(|(name, _)| quote! { #name })
+        .collect();
+    SsrGlobals {
+        setters: quote! {
             __sofi_globals!(#allow #owner; opt_str: #opt_str; text: #(#text),*; int: #(#int),*; flag: #(#flag),*; pairs: #(#pair),*);
         },
+        #[cfg(feature = "maud")]
         schema,
-    )
+    }
 }
 
-/// Keep the template lookup table in lockstep with the actual setter allocation.
-fn ssr_schema(picked: &[(Ident, Global, &str)]) -> TokenStream {
-    if !cfg!(feature = "maud-macro") {
-        return TokenStream::new();
-    }
-    picked
-        .iter()
-        .filter(|(_, kind, _)| !matches!(kind, Global::Pairs(_)))
+#[cfg(feature = "maud")]
+pub(crate) fn ssr_schema() -> TokenStream {
+    SSR_GLOBALS
+        .into_iter()
+        .filter(|(_, kind)| !matches!(kind, Global::Pairs(_)))
         .map(ssr_schema_field)
         .collect()
 }
 
-fn ssr_schema_field((field, kind, name): &(Ident, Global, &str)) -> TokenStream {
+#[cfg(feature = "maud")]
+fn ssr_schema_field((name, kind): (&str, Global)) -> TokenStream {
     let flag = matches!(kind, Global::Flag);
-    let setter = if *name == "class" { field_ident("add_class") } else { field.clone() };
+    let setter = field_ident(if name == "class" { "add_class" } else { name });
     quote! { #name #setter #flag }
 }
 
@@ -413,6 +414,8 @@ fn num_impl(opt_num: &Ident, name: &str, cast: bool) -> TokenStream {
             Some(quote! { #[allow(clippy::as_conversions, clippy::cast_precision_loss)] }),
             quote! { Some(self as f64) },
         )
+    } else if name == "f64" {
+        (None, quote! { Some(self) })
     } else {
         (None, quote! { Some(f64::from(self)) })
     };
@@ -438,15 +441,9 @@ pub(super) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream 
         }
     });
     let slots_and_write = element_buf_slots_and_write();
+    let name_guard = sofi_types::attribute_name_guard!(quote);
     quote! {
-        /// Whether `name` can sit in markup as an attribute name: not empty, no
-        /// whitespace or control character, none of `"'<>/=`.
-        fn is_name(name: &str) -> bool {
-            !name.is_empty()
-                && !name.chars().any(|c| {
-                    c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)
-                })
-        }
+        #name_guard
 
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
         struct #buf_name {
@@ -536,10 +533,6 @@ pub(super) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream 
 
 fn element_buf_slots_and_write() -> TokenStream {
     quote! {
-        fn set_children(&mut self, html: String) {
-            self.children = html;
-        }
-
         #[allow(clippy::disallowed_methods)]
         fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
             let Some(val) = html else {
@@ -551,13 +544,6 @@ fn element_buf_slots_and_write() -> TokenStream {
             } else {
                 self.slots.push((slot, val));
             }
-        }
-
-        fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
-            self.set_slot(
-                slot,
-                Some(format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>")),
-            );
         }
 
         fn write_to<W: core::fmt::Write + ?Sized>(
@@ -583,6 +569,7 @@ fn element_buf_slots_and_write() -> TokenStream {
 /// `write_texts` and `write_pairs`, which element `Display` impls call for
 /// global attributes.
 pub(super) fn write_globals() -> TokenStream {
+    let name_guard = sofi_types::attribute_name_guard!(quote);
     quote! {
         /// Writes ` name="value"` for each set value, the value escaped.
         fn write_texts(
@@ -601,14 +588,7 @@ pub(super) fn write_globals() -> TokenStream {
             Ok(())
         }
 
-        /// Whether `name` can sit in markup as an attribute name: not empty, no
-        /// whitespace or control character, none of `"'<>/=`.
-        fn is_name(name: &str) -> bool {
-            !name.is_empty()
-                && !name.chars().any(|c| {
-                    c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)
-                })
-        }
+        #name_guard
 
         /// Writes `{start}name="value"` for each pair with a valid name, both
         /// escaped.

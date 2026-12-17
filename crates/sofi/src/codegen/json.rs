@@ -1,7 +1,11 @@
 //! JSON read and write code for typed properties.
 
+use std::collections::BTreeMap;
+
+use quote::TokenStreamExt as _;
+
 use super::{
-    BackendOutput, Bodies, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
+    BackendOutput, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
     TypeNames, UnionMember, code_text, enums::named_union_enum, field_base, field_ident,
     format_ident, other_variant, pascal, quote, variants,
 };
@@ -10,6 +14,7 @@ use super::{
 /// digits, exponent form outside `1e-6..1e21` with a signed exponent, `-0` as
 /// `0`, `NaN` and `Infinity` like JS `String(n)`.
 pub(super) fn js_number() -> TokenStream {
+    // These tokens run in standalone consumers, without Oxc or dragonbox_ecma.
     quote! {
         fn js_number(value: f64) -> String {
             let mut out = String::new();
@@ -78,41 +83,14 @@ pub(crate) fn json_write_statements(
     (write(json, shape, value), std::mem::take(&mut json.helpers))
 }
 
-/// A type the TS source declares under a name.
-#[derive(PartialEq)]
-pub(super) enum Alias {
-    Members(Vec<UnionMember>),
-    Object(Vec<Field>),
-}
+/// Raw declaration name, then exact definition in source order.
+type Aliases<T> = BTreeMap<String, BTreeMap<Vec<T>, Ident>>;
 
-/// Borrowed view of an [`Alias`] for zero-clone lookup before insertion.
+/// Borrowed definition of a named TypeScript type.
 #[derive(Clone, Copy)]
 pub(super) enum AliasRef<'a> {
     Members(&'a [UnionMember]),
     Object(&'a [Field]),
-}
-
-fn alias_matches(alias: &Alias, other: AliasRef<'_>) -> bool {
-    match (alias, other) {
-        (Alias::Members(a), AliasRef::Members(b)) => a.as_slice() == b,
-        (Alias::Object(a), AliasRef::Object(b)) => a.as_slice() == b,
-        (Alias::Members(_), AliasRef::Object(_)) | (Alias::Object(_), AliasRef::Members(_)) => {
-            false
-        }
-    }
-}
-
-impl Alias {
-    fn matches(&self, other: AliasRef<'_>) -> bool {
-        alias_matches(self, other)
-    }
-
-    fn into_owned(other: AliasRef<'_>) -> Self {
-        match other {
-            AliasRef::Members(members) => Self::Members(members.to_vec()),
-            AliasRef::Object(fields) => Self::Object(fields.to_vec()),
-        }
-    }
 }
 
 /// Methods generated per type, deduplicated by `(type_name, MethodKind)`.
@@ -126,14 +104,14 @@ pub(super) enum MethodKind {
 /// Type names in the file and the types JSON-valued attributes need, each
 /// emitted once.
 pub(super) struct Json {
-    pub(super) items: std::collections::VecDeque<TokenStream>,
+    items: TokenStream,
     pub(super) taken: TypeNames,
-    /// Declared types indexed by declared name, preserving colliding definitions.
-    pub(super) aliases: std::collections::BTreeMap<String, Vec<(Alias, Ident)>>,
+    unions: Aliases<UnionMember>,
+    objects: Aliases<Field>,
     /// Named enums already emitted.
-    pub(super) emitted_enums: std::collections::BTreeSet<String>,
+    pub(super) emitted_enums: crate::Seen<String>,
     /// Generated type methods already emitted, including JSON writers and client readers.
-    pub(super) emitted_methods: std::collections::BTreeSet<(String, MethodKind)>,
+    pub(super) emitted_methods: crate::Seen<(String, MethodKind)>,
     /// The runtime helpers the emitted code calls.
     pub(super) helpers: std::collections::BTreeSet<Helper>,
     /// With client readers, types get `from_js` and event details
@@ -141,11 +119,13 @@ pub(super) struct Json {
     pub(super) interop: Interop,
     /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
     pub(super) serde: bool,
-    /// `view!` and `rsx!` bodies, spliced in after printing.
-    pub(super) bodies: Bodies,
 }
 
 impl Json {
+    pub(super) fn require(&mut self, helper: Helper) {
+        self.helpers = &self.helpers | &std::collections::BTreeSet::from([helper]);
+    }
+
     pub(super) fn new(interop: Interop, serde: bool) -> Self {
         let taken = Names::taking([
             "String",
@@ -165,38 +145,34 @@ impl Json {
             "Eq",
         ]);
         Self {
-            items: std::collections::VecDeque::new(),
+            items: TokenStream::new(),
             taken: TypeNames(taken),
-            aliases: std::collections::BTreeMap::new(),
-            emitted_enums: std::collections::BTreeSet::new(),
-            emitted_methods: std::collections::BTreeSet::new(),
+            unions: BTreeMap::new(),
+            objects: BTreeMap::new(),
+            emitted_enums: crate::Seen::default(),
+            emitted_methods: crate::Seen::default(),
             helpers: std::collections::BTreeSet::new(),
             interop,
             serde,
-            bodies: Bodies::default(),
         }
     }
 
     pub(super) fn claim_method(&mut self, name: String, kind: MethodKind) -> bool {
-        crate::claim(&mut self.emitted_methods, (name, kind))
+        self.emitted_methods.record((name, kind))
     }
 
-    /// Takes in what a port emitted: its helpers join the file's, its items
-    /// the file and its bodies are spliced in after printing. Returns its
-    /// tokens.
-    pub(super) fn absorb(&mut self, emitted: BackendOutput) -> TokenStream {
-        #[expect(clippy::disallowed_methods, reason = "keep the accumulated helpers across ports")]
-        self.helpers.extend(emitted.helpers);
-        #[expect(clippy::disallowed_methods, reason = "append port items to the existing queue")]
-        self.items.extend(emitted.items);
-        self.bodies = std::mem::take(&mut self.bodies).merge(emitted.bodies);
-        emitted.tokens
+    /// Place generated types before the port's own items, sharing runtime helpers.
+    pub(super) fn finish(self, port: BackendOutput) -> BackendOutput {
+        BackendOutput {
+            items: core::iter::once(self.items).chain(port.items).collect(),
+            helpers: &self.helpers | &port.helpers,
+            ..port
+        }
     }
 
-    /// Adds `item` to the file.
+    /// Emit directly into the file's type section in discovery order.
     pub(super) fn add(&mut self, item: TokenStream) {
-        #[expect(clippy::disallowed_methods, reason = "append each item to the existing queue")]
-        self.items.push_back(item);
+        self.items.append_all([item]);
     }
 
     /// The Rust type for `shape`; types it needs are named after `base` and
@@ -224,17 +200,23 @@ pub(super) struct Types<'a> {
 /// whether it is new: identical definitions share one name, different
 /// ones under the same name get `2`, `3`.
 pub(super) fn alias(json: &mut Json, name: &str, definition: AliasRef<'_>) -> (Ident, bool) {
-    if let Some((_, id)) =
-        json.aliases.get(name).and_then(|defs| defs.iter().find(|(def, _)| def.matches(definition)))
-    {
+    match definition {
+        AliasRef::Members(members) => intern(&mut json.unions, &mut json.taken, name, members),
+        AliasRef::Object(fields) => intern(&mut json.objects, &mut json.taken, name, fields),
+    }
+}
+
+fn intern<T: Ord + Clone>(
+    aliases: &mut Aliases<T>,
+    taken: &mut TypeNames,
+    name: &str,
+    definition: &[T],
+) -> (Ident, bool) {
+    if let Some(id) = aliases.get(name).and_then(|defs| defs.get(definition)) {
         return (id.clone(), false);
     }
-    let id = json.taken.fresh(&pascal(name));
-    let bucket = json.aliases.entry(name.to_owned()).or_default();
-    *bucket = std::mem::take(bucket)
-        .into_iter()
-        .chain([(Alias::into_owned(definition), id.clone())])
-        .collect();
+    let id = taken.fresh(&pascal(name));
+    aliases.entry(name.to_owned()).or_default().entry(definition.to_vec()).or_insert(id.clone());
     (id, true)
 }
 
@@ -341,7 +323,7 @@ fn union_items(
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
     let names = std::cell::LazyCell::new(|| variants(members));
-    if crate::claim(&mut types.json.emitted_enums, id.to_string()) {
+    if types.json.emitted_enums.record(id.to_string()) {
         let item = named_union_enum(id, members, &names, types.json);
         types.json.add(item);
     }
@@ -689,11 +671,11 @@ fn other_arm(json: &mut Json, variants: &[Ident], members: &[UnionMember]) -> To
 pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenStream {
     match shape {
         JsonShape::String => {
-            crate::claim(&mut json.helpers, Helper::WriteJsonStr);
+            json.require(Helper::WriteJsonStr);
             quote! { self::write_json_str(out, #value); }
         }
         JsonShape::Number => {
-            crate::claim(&mut json.helpers, Helper::JsNumber);
+            json.require(Helper::JsNumber);
             quote! {
                 let number: f64 = *#value;
                 if number.is_finite() {
@@ -720,7 +702,7 @@ pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenS
         }
         JsonShape::Tuple(items) => write_tuple(json, items, value),
         JsonShape::Map(inner) => {
-            crate::claim(&mut json.helpers, Helper::WriteJsonStr);
+            json.require(Helper::WriteJsonStr);
             let item = format_ident!("{value}_item");
             let inner = write(json, inner, &item);
             quote! {
@@ -866,7 +848,7 @@ fn union_from_js(
     let number_literal =
         members.iter().any(|member| matches!(member, UnionMember::NumberLiteral { .. }));
     if literal || number_literal {
-        crate::claim(&mut json.helpers, Helper::JsNumber);
+        json.require(Helper::JsNumber);
     }
     let (literals, open): (Vec<_>, Vec<_>) =
         members.iter().zip(variants).partition(|(member, _)| {
@@ -918,7 +900,81 @@ pub(super) fn json_string(value: &str) -> String {
 #[cfg(test)]
 #[cfg(feature = "pretty")]
 mod tests {
-    use super::{Interop, Json, JsonWriter, Types, UnionMember, named_union};
+    use rstest::rstest;
+
+    use super::{
+        Field, Interop, Json, JsonShape, JsonWriter, Presence, Types, UnionMember, named_union,
+    };
+
+    #[rstest]
+    #[case::camel("Status", "status", ["Status", "Status2", "Status3", "Status4", "Status5"])]
+    #[case::digit("V1", "v1", ["V1", "V1_2", "V1_3", "V1_4", "V1_5"])]
+    fn colliding_aliases_emit_once_in_discovery_order(
+        #[case] name: &str,
+        #[case] other: &str,
+        #[case] expected: [&str; 5],
+    ) {
+        let union = |declared: &str, label: &str| JsonShape::Union {
+            name: Some(declared.into()),
+            members: vec![
+                UnionMember::StringLiteral { value: "ok".into(), label: Some(label.into()) },
+                UnionMember::StringLiteral { value: "error".into(), label: None },
+            ],
+        };
+        let object = |presence, dropped| JsonShape::Object {
+            name: Some(name.into()),
+            fields: vec![Field { name: "message".into(), shape: JsonShape::String, presence }],
+            dropped,
+        };
+        let mut json = Json::new(Interop::ServerOnly, false);
+        let mut ty = |shape| json.ty(&shape, "Fallback").to_string();
+        assert_eq!(ty(union(name, "Success")), expected[0]);
+        assert_eq!(ty(object(Presence::Optional, vec![])), expected[1]);
+        assert_eq!(ty(union(name, "Accepted")), expected[2]);
+        assert_eq!(ty(union(name, "Success")), expected[0]);
+        assert_eq!(ty(object(Presence::Required, vec![])), expected[3]);
+        assert_eq!(ty(object(Presence::Optional, vec!["reset".into()])), expected[1]);
+        assert_eq!(ty(union(other, "Success")), expected[4]);
+        assert_eq!(ty(union(name, "Accepted")), expected[2]);
+
+        let file: syn::File = syn::parse2(json.items).unwrap();
+        let emitted: Vec<_> = file
+            .items
+            .iter()
+            .filter_map(|item| {
+                if let syn::Item::Enum(syn::ItemEnum { ident, .. })
+                | syn::Item::Struct(syn::ItemStruct { ident, .. }) = item
+                {
+                    Some(ident.to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(emitted, expected);
+    }
+
+    #[test]
+    fn types_precede_port_items_and_shared_helpers_are_emitted_once() {
+        use super::{BackendOutput, Helper, TokenStream, quote};
+
+        let mut json = Json::new(Interop::ServerOnly, false);
+        json.add(quote! { struct First; });
+        json.add(quote! { struct Second; });
+        json.helpers = [Helper::WriteJsonStr, Helper::JsNumber].into();
+        let output = json.finish(BackendOutput {
+            items: vec![quote! { struct Third; }, quote! { struct Fourth; }],
+            helpers: [Helper::JsNumber, Helper::WriteEscaped].into(),
+            ..BackendOutput::default()
+        });
+        let items: TokenStream = output.items.into_iter().collect();
+        let expected = quote! { struct First; struct Second; struct Third; struct Fourth; };
+        assert_eq!(items.to_string(), expected.to_string());
+        assert_eq!(
+            output.helpers,
+            [Helper::WriteJsonStr, Helper::JsNumber, Helper::WriteEscaped].into()
+        );
+    }
 
     #[cfg(feature = "pretty")]
     #[test]
@@ -930,7 +986,7 @@ mod tests {
         let mut json = Json::new(Interop::ClientReaders, false);
         let mut types = Types { json: &mut json, writer: JsonWriter::Included };
         drop(named_union(&mut types, "Choice", &members));
-        let source = prettyplease::unparse(&syn::parse2(json.items.into_iter().collect()).unwrap());
+        let source = prettyplease::unparse(&syn::parse2(json.items).unwrap());
         let (_, reader_after_literal) = source.split_once("return Some(Self::String2);").unwrap();
         assert!(reader_after_literal.contains("return Some(Self::String(text));"));
     }

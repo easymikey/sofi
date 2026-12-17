@@ -5,7 +5,7 @@ pub(crate) mod libraries;
 pub(crate) mod work;
 
 use alloc::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, btree_map::Entry},
     sync::Arc,
 };
 use std::path::{Path, PathBuf};
@@ -16,16 +16,13 @@ use work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, G
 use crate::{
     codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
     command::Command,
+    diagnostics,
     plan::{Plan, Project, answer::Generated},
-    report::{EffectConflict, ExitStatus, FileChanges, Format, Report},
+    report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
 #[derive(Debug, Clone, clap::Args)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "clap CLI flags map directly to Generate booleans"
-)]
 pub struct Generate {
     /// One or more custom-elements.json paths. Requires `--output`
     #[arg(long = "manifest", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., requires = "output", conflicts_with = "config")]
@@ -48,12 +45,9 @@ pub struct Generate {
     /// Directory of the `.d.ts` files the manifest's module paths map onto [default: `types` in the package.json next to the manifest, else the manifest's directory]
     #[arg(long, help_heading = "Output")]
     pub types: Option<PathBuf>,
-    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
-    #[arg(long, help_heading = "Output")]
-    pub meta: bool,
-    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
-    #[arg(long, help_heading = "Output")]
-    pub serde: bool,
+    /// Optional metadata and serialization in generated bindings.
+    #[command(flatten)]
+    pub bindings: BindingOptions,
     /// CSS files whose `--*` custom properties become `pub mod tokens` constants
     #[arg(long = "tokens", value_name = "PATH", action = clap::ArgAction::Set, num_args = 1.., help_heading = "Output")]
     pub tokens: Vec<PathBuf>,
@@ -92,6 +86,17 @@ pub struct Generate {
     pub cache: Option<PathBuf>,
 }
 
+/// Optional metadata and serialization in generated bindings.
+#[derive(Debug, Clone, Copy, Default, clap::Args)]
+pub struct BindingOptions {
+    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`) on server backends
+    #[arg(long, help_heading = "Output")]
+    pub meta: bool,
+    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union attribute enums
+    #[arg(long, help_heading = "Output")]
+    pub serde: bool,
+}
+
 /// What of the flags the report needs.
 ///
 /// # Examples
@@ -106,7 +111,7 @@ pub struct Generate {
 /// };
 /// assert_eq!(run.report(&changes).lines, ["[features]\n\"a\" = []"]);
 /// ```
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunOptions {
     /// `--check`: nothing is written, the changes are drift.
     pub check: bool,
@@ -166,10 +171,16 @@ impl Command for Generate {
 
 /// The report of what the generator answered.
 pub(crate) fn generation_report(generated: Generated<GenerationPlan>) -> Report {
-    let (GenerationPlan { run, .. }, response) = generated.into_parts();
-    match response {
-        Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
-        Ok(response) => run.report_response(response),
+    let (generation, response) = generated.into_parts();
+    generation.report(response)
+}
+
+impl GenerationPlan {
+    pub(super) fn report(self, response: Result<CodegenResponse, Vec<String>>) -> Report {
+        match response {
+            Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
+            Ok(response) => self.run.report_response(response),
+        }
     }
 }
 
@@ -180,27 +191,24 @@ fn error_report(errors: Arc<Errors>) -> Report {
 
 /// Report of `--vscode-data` / `--css-data` outputs, each guarded at its own parent directory.
 fn custom_data_report(files: Vec<(PathBuf, String)>) -> Report {
-    let effects = files.into_iter().fold(FileChanges::new(), |plan, (path, text)| {
+    let changes = files.into_iter().fold(FileChanges::new(), |plan, (path, text)| {
         let guard_root = path.parent().map(Path::to_path_buf);
         plan.with_generated_write(path, text.into_bytes(), guard_root)
     });
-    Report { effects, ..Report::default() }
+    Report { changes, ..Report::default() }
 }
 
-/// Keep the accumulated buffer while moving the next job's entries into it.
-fn joined<T>(mut accumulated: Vec<T>, next: Vec<T>) -> Vec<T> {
-    #[expect(clippy::disallowed_methods, reason = "reuse the growing report buffer across jobs")]
-    accumulated.extend(next);
-    accumulated
-}
-
-fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
+fn conflict_line(conflict: &FileChangeConflict, format: Format) -> String {
+    let code = "SOFI0520";
+    let help = diagnostics::help(code);
     match format {
-        Format::Text => conflict.to_string(),
+        Format::Text => format!("{conflict}  {help} (sofi explain {code})"),
         Format::Json => serde_json::json!({
             "kind": "error",
             "severity": "error",
             "message": conflict.to_string(),
+            "code": code,
+            "help": help,
             "causes": [],
             "labels": [],
             "related": [],
@@ -209,39 +217,58 @@ fn conflict_line(conflict: &EffectConflict, format: Format) -> String {
     }
 }
 
-/// Both reports in one, accumulating path collisions across all steps.
-pub(crate) fn merge_report_pair(
-    (first, prior_conflicts): (Report, BTreeSet<PathBuf>),
-    second: Report,
+fn record_change(
+    paths: &mut BTreeMap<PathBuf, Option<FileOp>>,
+    (path, op): (PathBuf, FileOp),
+) -> Option<FileChangeConflict> {
+    match paths.entry(path) {
+        Entry::Vacant(slot) => {
+            slot.insert(Some(op));
+            None
+        }
+        Entry::Occupied(mut slot) => {
+            slot.get_mut().take_if(|existing| *existing != op)?;
+            Some(FileChangeConflict { path: slot.key().clone() })
+        }
+    }
+}
+
+fn record_job(
+    paths: &mut BTreeMap<PathBuf, Option<FileOp>>,
+    mut report: Report,
     format: Format,
-) -> (Report, BTreeSet<PathBuf>) {
-    let (effects, conflicts) = first.effects.merge(second.effects);
-    let newly_conflicted = conflicts.iter().map(|conflict| conflict.path.clone());
-    let all_conflicts: BTreeSet<PathBuf> =
-        prior_conflicts.into_iter().chain(newly_conflicted).collect();
-    let safe_effects: FileChanges =
-        effects.into_ops().into_iter().filter(|(path, _)| !all_conflicts.contains(path)).collect();
-    let conflict_lines = conflicts.iter().map(|conflict| conflict_line(conflict, format));
-    let conflict_status =
-        if conflicts.is_empty() { ExitStatus::Success } else { ExitStatus::Error };
-    let report = Report {
-        effects: safe_effects,
-        lines: joined(first.lines, second.lines),
-        stderr: joined(first.stderr, second.stderr).into_iter().chain(conflict_lines).collect(),
-        errors: joined(first.errors, second.errors),
-        warnings: joined(first.warnings, second.warnings),
-        status: first.status.max(second.status).max(conflict_status),
-    };
-    (report, all_conflicts)
+) -> Report {
+    let messages = core::mem::take(&mut report.changes)
+        .into_iter()
+        .filter_map(|entry| record_change(paths, entry))
+        .map(|conflict| {
+            report.status = ExitStatus::Error;
+            conflict_line(&conflict, format)
+        });
+    report.stderr = report.stderr.into_iter().chain(messages).collect();
+    report
 }
 
-/// Both reports in one: the second after the first, the status the worse.
-#[cfg(test)]
-fn merge_reports(first: Report, second: Report) -> Report {
-    merge_report_pair((first, BTreeSet::new()), second, Format::Text).0
+/// Merge jobs in order. A conflict permanently excludes its path, even if a
+/// later job agrees with an earlier one. Emit it once at the conflicting job.
+pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format: Format) -> Report {
+    let mut paths = BTreeMap::new();
+    let mut jobs: Vec<_> =
+        reports.into_iter().map(|report| record_job(&mut paths, report, format)).collect();
+    Report {
+        changes: paths.into_iter().filter_map(|(path, op)| Some((path, op?))).collect(),
+        status: jobs.iter().map(|job| job.status).max().unwrap_or_default(),
+        lines: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.lines)).collect(),
+        stderr: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.stderr)).collect(),
+        errors: jobs.iter_mut().flat_map(|job| core::mem::take(&mut job.errors)).collect(),
+        warnings: jobs.into_iter().flat_map(|job| job.warnings).collect(),
+    }
 }
 
-fn changes_effects(changes: &CodegenChanges) -> FileChanges {
+fn file_changes(run: RunOptions, changes: &CodegenChanges) -> FileChanges {
+    if run.check {
+        return FileChanges::new();
+    }
     let after_writes = changes.write.iter().fold(FileChanges::new(), |plan, (path, (_, new))| {
         plan.with_generated_write(path.clone(), new.as_bytes().to_vec(), Some(changes.root.clone()))
     });
@@ -270,11 +297,7 @@ impl RunOptions {
             Format::Json => (table.into_iter().chain(messages).collect(), Vec::new()),
             Format::Text => (table, messages),
         };
-        let effects = match (self.check,) {
-            (true,) => FileChanges::new(),
-            (false,) => changes_effects(changes),
-        };
-        Report { effects, lines, stderr, status, ..Report::default() }
+        Report { changes: file_changes(self, changes), lines, stderr, status, ..Report::default() }
     }
 
     /// Combines every job and custom data result of a [`CodegenResponse`] into
@@ -289,17 +312,12 @@ impl RunOptions {
             Ok(changes) => self.report(&changes),
             Err(errors) => error_report(errors),
         });
-        let format = self.format;
-        let init = (Report::default(), BTreeSet::new());
-        job_reports
-            .chain([custom_data_report])
-            .fold(init, |acc, next| merge_report_pair(acc, next, format))
-            .0
+        combine_reports(job_reports.chain([custom_data_report]), self.format)
     }
 }
 
 /// The lines about `changes`: what was skipped, the diff of each change under
-/// `--check`, the files kept. As JSON every effect is a line, written or due.
+/// `--check`, the files kept. As JSON every file change is a line, written or due.
 /// The caller sends them to stdout as JSON, else to stderr.
 fn change_lines(run: RunOptions, changes: &CodegenChanges) -> Vec<String> {
     let as_json = matches!(run.format, Format::Json);
@@ -328,18 +346,32 @@ fn change_lines(run: RunOptions, changes: &CodegenChanges) -> Vec<String> {
 
 /// The line of what the generator skipped in `manifest`.
 fn diagnostic_lines(format: Format, manifest: &Path, diagnostic: &Diagnostic) -> Vec<String> {
+    let code = diagnostic.diagnostic_code();
+    let help = diagnostics::help(code);
     match format {
-        Format::Json => json(&Line::Warn { manifest, diagnostic }),
-        Format::Text => vec![format!("  ⚠ in {}, {diagnostic}", manifest.display())],
+        Format::Json => json(&Line::Warn { manifest, diagnostic, code, help }),
+        // This diagnostic's public message already tells the user to run sofi fetch.
+        Format::Text if matches!(diagnostic, Diagnostic::MissingDependency { .. }) => {
+            vec![format!("  ⚠ in {}, {diagnostic} (sofi explain {code})", manifest.display())]
+        }
+        Format::Text => vec![format!(
+            "  ⚠ in {}, {diagnostic}  {help} (sofi explain {code})",
+            manifest.display()
+        )],
     }
 }
 
 /// The line of a file in the output directory that sofi did not write.
 fn kept_file_lines(format: Format, path: &Path) -> Vec<String> {
+    let code = "SOFI0614";
+    let help = diagnostics::help(code);
     match format {
-        Format::Json => json(&Line::Keep { path }),
+        Format::Json => json(&Line::Keep { path, code, help }),
         Format::Text => {
-            vec![format!("  ⚠ {} is not generated by sofi so it is kept", path.display())]
+            vec![format!(
+                "  ⚠ {} is not generated by sofi so it is kept  {help} (sofi explain {code})",
+                path.display()
+            )]
         }
     }
 }
@@ -351,17 +383,21 @@ enum Line<'a> {
     /// Cargo feature names and their dependencies.
     Features { features: &'a BTreeMap<String, Vec<String>> },
     /// What the generator skipped in a manifest.
-    Warn { manifest: &'a Path, diagnostic: &'a Diagnostic },
+    Warn { manifest: &'a Path, diagnostic: &'a Diagnostic, code: &'static str, help: &'static str },
     /// A file written, or due under `--check`, as a unified diff.
     Write { path: &'a Path, diff: String },
     /// A file removed, or due to be.
     Remove { path: &'a Path },
     /// A file of the output directory that sofi did not write.
-    Keep { path: &'a Path },
+    Keep { path: &'a Path, code: &'static str, help: &'static str },
 }
 
 fn json(line: &Line<'_>) -> Vec<String> {
-    serde_json::to_string(line).into_iter().collect()
+    // A non-UTF-8 path cannot be serialized. Omit that record rather than panicking in json!.
+    match serde_json::to_string(line) {
+        Ok(text) => vec![text],
+        Err(_) => Vec::new(),
+    }
 }
 
 /// The change of `path` from `old` to `new`: the first 40 diff lines as
@@ -389,6 +425,50 @@ mod tests {
 
     const RUN: RunOptions = RunOptions { check: false, features: false, format: Format::Text };
 
+    #[test]
+    fn warnings_preserve_suggestions_and_nested_diagnostic_without_failing() {
+        let diagnostic = Diagnostic::UnusedGlob {
+            glob: "sl-buton".into(),
+            closest: Some("sl-button".parse().unwrap()),
+        };
+        let changes = CodegenChanges {
+            diagnostics: vec![("ui/elements.json".into(), diagnostic.clone())],
+            ..CodegenChanges::default()
+        };
+        let report = RUN.report(&changes);
+        assert_eq!(report.status, ExitStatus::Success);
+        assert!(report.stderr[0].contains("ui/elements.json"));
+        assert!(report.stderr[0].contains("did you mean \"sl-button\"?"));
+        assert!(report.stderr[0].contains("sofi explain SOFI0613"));
+        let json = RunOptions { format: Format::Json, check: true, ..RUN }.report(&changes);
+        assert_eq!(json.status, ExitStatus::Success);
+        assert_eq!(json.stderr, [""; 0]);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json.lines[0]).unwrap(),
+            serde_json::json!({
+                "kind": "warn",
+                "manifest": "ui/elements.json",
+                "diagnostic": diagnostic,
+                "code": "SOFI0613",
+                "help": diagnostics::lookup("SOFI0613").unwrap().help,
+            })
+        );
+    }
+
+    #[test]
+    fn a_missing_dependency_suggests_fetch_once() {
+        let changes = CodegenChanges {
+            diagnostics: vec![(
+                "ui/cem.json".into(),
+                Diagnostic::MissingDependency { name: "kit".into(), version: "1.0.0".into() },
+            )],
+            ..CodegenChanges::default()
+        };
+        let report = RUN.report(&changes);
+        assert_eq!(report.stderr[0].matches("sofi fetch").count(), 1);
+        assert!(report.stderr[0].contains("sofi explain SOFI0610"));
+    }
+
     fn written() -> CodegenChanges {
         CodegenChanges {
             write: [("a.rs".into(), (None, "new\n".into()))].into(),
@@ -413,19 +493,22 @@ mod tests {
 
     #[test]
     fn a_failed_job_does_not_keep_the_others_from_being_written() {
-        let report = merge_reports(
-            error_report(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
-            RUN.report(&written()),
+        let report = combine_reports(
+            [
+                error_report(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
+                RUN.report(&written()),
+            ],
+            Format::Text,
         );
 
         assert_eq!(report.errors.len(), 1);
-        assert_eq!(report.effects.len(), 1);
+        assert_eq!(report.changes.len(), 1);
         assert_eq!(report.status, ExitStatus::Error);
     }
 
     #[test]
     fn root_empty_output_and_parent_custom_data_keep_independent_guard_roots() {
-        use crate::report::{FileOp, FileRole, WritePolicy};
+        use crate::report::{FileRole, WritePolicy};
 
         let response = CodegenResponse {
             jobs: vec![Ok(CodegenChanges {
@@ -439,14 +522,14 @@ mod tests {
 
         assert_eq!(report.status, ExitStatus::Success);
         assert_eq!(
-            report.effects.get(Path::new("ui.rs")),
+            report.changes.get(Path::new("ui.rs")),
             Some(&FileOp::Write {
                 bytes: b"pub fn ui() {}\n".to_vec(),
                 policy: WritePolicy::generated(Some(PathBuf::new()), None, FileRole::Ordinary),
             })
         );
         assert_eq!(
-            report.effects.get(Path::new("../editor.json")),
+            report.changes.get(Path::new("../editor.json")),
             Some(&FileOp::Write {
                 bytes: b"{}\n".to_vec(),
                 policy: WritePolicy::generated(Some("..".into()), None, FileRole::Ordinary),
@@ -455,8 +538,20 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_outputs_have_an_actionable_json_error() {
+        let reports =
+            ["first", "second"].map(|text| Report::config_edit("sofi.toml".into(), text.into()));
+        let merged = combine_reports(reports, Format::Json);
+        assert_eq!(merged.status, ExitStatus::Error);
+        let json: serde_json::Value = serde_json::from_str(&merged.stderr.join("\n")).unwrap();
+        assert_eq!(json["code"], "SOFI0520");
+        assert_eq!(json["help"], diagnostics::help("SOFI0520"));
+        assert_eq!(json["message"], "conflicting file change at sofi.toml");
+    }
+
+    #[test]
     fn merge_reports_preserves_guarded_project_and_rejects_path_collisions() {
-        use crate::report::{Expected, FileOp, WritePolicy};
+        use crate::report::{Expected, WritePolicy};
 
         let project_report = Report::config_edit("sofi.toml".into(), "[pins]\n".into());
         let first_gen = RUN.report(&CodegenChanges {
@@ -474,21 +569,37 @@ mod tests {
             ..CodegenChanges::default()
         });
 
-        let merged = [project_report, first_gen, colliding_gen]
-            .into_iter()
-            .fold(Report::default(), merge_reports);
+        let merged = combine_reports(
+            [
+                project_report,
+                first_gen,
+                colliding_gen,
+                RUN.report(&CodegenChanges {
+                    root: "out".into(),
+                    write: [("out/a.rs".into(), (None, "first\n".into()))].into(),
+                    ..CodegenChanges::default()
+                }),
+            ],
+            Format::Text,
+        );
 
         assert_eq!(merged.status, ExitStatus::Error);
-        assert_eq!(merged.stderr, ["conflicting file effect at out/a.rs"]);
         assert_eq!(
-            merged.effects.get(Path::new("sofi.toml")),
+            merged.stderr,
+            [format!(
+                "conflicting file change at out/a.rs  {} (sofi explain SOFI0520)",
+                diagnostics::help("SOFI0520")
+            )]
+        );
+        assert_eq!(
+            merged.changes.get(Path::new("sofi.toml")),
             Some(&FileOp::Write {
                 bytes: b"[pins]\n".to_vec(),
                 policy: WritePolicy::guarded_project(Expected::OriginalRead, 0),
             })
         );
-        assert_eq!(merged.effects.written_bytes(Path::new("out/keep.rs")), Some(&b"keep\n"[..]));
-        assert_eq!(merged.effects.get(Path::new("out/a.rs")), None);
+        assert_eq!(merged.changes.written_bytes(Path::new("out/keep.rs")), Some(&b"keep\n"[..]));
+        assert_eq!(merged.changes.get(Path::new("out/a.rs")), None);
     }
 
     #[test]
@@ -530,8 +641,8 @@ mod tests {
     )]
     #[case::json_remove_due(stale(), true, &[r#"{"kind":"remove","path":"out/b.rs"}"#])]
     #[case::json_remove_done(stale(), false, &[r#"{"kind":"remove","path":"out/b.rs"}"#])]
-    #[case::json_keep(foreign(), false, &[r#"{"kind":"keep","path":"out/keep.rs"}"#])]
-    #[case::json_keep_under_check(foreign(), true, &[r#"{"kind":"keep","path":"out/keep.rs"}"#])]
+    #[case::json_keep(foreign(), false, &[r#"{"kind":"keep","path":"out/keep.rs","code":"SOFI0614","help":"Keep handwritten files outside the generated module directory."}"#])]
+    #[case::json_keep_under_check(foreign(), true, &[r#"{"kind":"keep","path":"out/keep.rs","code":"SOFI0614","help":"Keep handwritten files outside the generated module directory."}"#])]
     fn json_lines_are_on_stdout_and_stderr_has_none(
         #[case] changes: CodegenChanges,
         #[case] check: bool,
@@ -545,12 +656,30 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn json_omits_only_the_file_with_a_non_utf8_path() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let changes = CodegenChanges {
+            keep: [PathBuf::from(OsStr::from_bytes(b"\xff")), "ok.rs".into()].into(),
+            ..CodegenChanges::default()
+        };
+        let report = RunOptions { format: Format::Json, ..RUN }.report(&changes);
+        assert_eq!(
+            report.lines,
+            [
+                r#"{"kind":"keep","path":"ok.rs","code":"SOFI0614","help":"Keep handwritten files outside the generated module directory."}"#
+            ]
+        );
+    }
+
     #[rstest]
     #[case::a_kept_file_is_a_warning(
         foreign(),
         false,
         Format::Text,
-        &["  ⚠ out/keep.rs is not generated by sofi so it is kept"]
+        &["  ⚠ out/keep.rs is not generated by sofi so it is kept  Keep handwritten files outside the generated module directory. (sofi explain SOFI0614)"]
     )]
     #[case::a_kept_file_is_not_drift(foreign(), true, Format::Text, &[])]
     #[case::a_write_says_nothing(replaced(), false, Format::Text, &[])]

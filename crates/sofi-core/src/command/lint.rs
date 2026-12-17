@@ -9,29 +9,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::validated::{NonEmptyVec, collect_validated};
+use sofi_types::validated::{self, NonEmptyVec};
 
 use crate::{
     codegen::{RenameRule, TagGlob},
     command::{
         Command,
         generate::libraries::{
-            Entry as LibraryEntryError, Error as LibrariesError, LibraryDirectory, Origin,
-            Problem as LibraryProblem, Release, in_cache, package_json, pin_in_range,
+            Entry as LibraryEntryError, Error as LibrariesError, LibraryConfig, LibraryDirectory,
+            LibraryEntry, LibraryJobs, LibrarySource, Problem as LibraryProblem,
         },
     },
-    config::{Dependency, Source, read_file},
+    config::{Dependency, read_file},
+    diagnostics,
     elements::{FileFinding, LintRequest, LintTarget, MarkupSource, Syntax},
     error,
-    exchange::{CacheKeys, InCache},
     exports::PackagePath,
     file::{self, Cause, File, Paths},
-    integrity::Integrity,
-    package_name::PackageName,
-    pin::Pins,
     plan::{
         Plan, Project,
-        answer::{Cached, Linted, Read},
+        answer::{Linted, Read},
     },
     report::{ExitStatus, Format, IntoReport, Report},
 };
@@ -120,9 +117,7 @@ pub enum Error {
     Config(#[from] LibrariesError),
     /// The config file has no custom element libraries to lint against.
     #[error("{} has no custom element libraries to lint against", path.display())]
-    #[diagnostic(help(
-        "add a library with `customElements` in package.json or pass --manifest <PATH>"
-    ))]
+    #[diagnostic(code(SOFI0705), help("{}", diagnostics::native_help(self)))]
     NoLibraries {
         /// The config file.
         path: PathBuf,
@@ -153,30 +148,22 @@ fn lint_manifest_request(read: Read<Lint>) -> Result<LintRequest, Error> {
     })
 }
 
-enum LintSource {
-    Directory(PathBuf),
-    Registry(Release),
-}
+type LintConfig<P> = LibraryJobs<P, LintProject, LintSettings>;
 
-struct LintEntry<S> {
-    name: String,
+struct LintSettings {
     types: Option<PathBuf>,
     only: Vec<TagGlob>,
     except: Vec<TagGlob>,
     rename: Vec<RenameRule>,
     requires_custom_elements: bool,
-    state: Result<S, LibraryProblem>,
 }
 
-struct LintConfig<S> {
-    config_path: PathBuf,
-    config_dir: PathBuf,
-    pins: Pins,
+struct LintProject {
+    config: LibraryConfig,
     sources: Vec<MarkupSource>,
-    entries: Vec<LintEntry<S>>,
 }
 
-impl LintConfig<LintSource> {
+impl LintConfig<LibrarySource> {
     fn from_read(read: Read<Lint>) -> Result<Self, error::Error> {
         let (Lint { config: asked, rename: cli_rename, .. }, config_file, files, _) =
             read.into_config_parts();
@@ -184,47 +171,23 @@ impl LintConfig<LintSource> {
         let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let (dir, config) = read_file(&path, &text)
             .map_err(|problems| error::Error::from(LibrariesError::Config { problems }))?;
-        let cx = LintConfigContext {
-            cli_rename: &cli_rename,
-            dir: &dir,
-            config_path: &path,
-            pins: &config.pins,
-        };
-        let entries = lint_entries(config.dependencies, &cx);
-        Ok(Self { config_path: path, config_dir: dir, pins: config.pins, sources, entries })
-    }
-
-    fn locate_libraries(cached: Cached<Self>) -> LintConfig<LibraryDirectory> {
-        let (pending, found) = cached.into_parts();
-        let cache_entries: BTreeMap<Integrity, InCache> =
-            pending.cache_keys().into_iter().zip(found).collect();
-        let entries =
-            pending.entries.into_iter().map(|entry| locate_entry(entry, &cache_entries)).collect();
-        LintConfig {
-            config_path: pending.config_path,
-            config_dir: pending.config_dir,
-            pins: pending.pins,
-            sources: pending.sources,
-            entries,
-        }
+        let project =
+            LintProject { config: LibraryConfig { path, dir, pins: config.pins }, sources };
+        let entries = config
+            .dependencies
+            .into_iter()
+            .map(|(name, dep)| lint_entry(name.to_string(), dep, &project, &cli_rename))
+            .collect();
+        Ok(Self { project, entries })
     }
 }
 
-struct LintConfigContext<'a> {
-    cli_rename: &'a [RenameRule],
-    dir: &'a Path,
-    config_path: &'a Path,
-    pins: &'a Pins,
-}
-
-fn lint_entries(
-    dependencies: BTreeMap<PackageName, Dependency>,
-    cx: &LintConfigContext<'_>,
-) -> Vec<LintEntry<LintSource>> {
-    dependencies.into_iter().map(|(name, dep)| lint_entry(name.to_string(), dep, cx)).collect()
-}
-
-fn lint_entry(name: String, dep: Dependency, cx: &LintConfigContext<'_>) -> LintEntry<LintSource> {
+fn lint_entry(
+    name: String,
+    dep: Dependency,
+    project: &LintProject,
+    cli_rename: &[RenameRule],
+) -> LibraryEntry<LibrarySource, LintSettings> {
     let (source, types, only, except, rename, requires_custom_elements) = match dep {
         Dependency::WithOutput(lib) => (
             lib.source,
@@ -239,76 +202,30 @@ fn lint_entry(name: String, dep: Dependency, cx: &LintConfigContext<'_>) -> Lint
             (source, opts.types, opts.only, opts.except, opts.rename, requires_ce)
         }
     };
-    let rename = rename.into_iter().chain(cx.cli_rename.iter().cloned()).collect();
-    let state = match &source {
-        Source::Path(rel) => Ok(LintSource::Directory(cx.dir.join(rel))),
-        Source::Registry(range) => {
-            pin_in_range(&name, range, cx.config_path, cx.pins).map(LintSource::Registry)
-        }
-    };
-    LintEntry { name, types, only, except, rename, requires_custom_elements, state }
-}
-
-fn locate_entry(
-    entry: LintEntry<LintSource>,
-    cache_entries: &BTreeMap<Integrity, InCache>,
-) -> LintEntry<LibraryDirectory> {
-    let state = entry.state.and_then(|source| match source {
-        LintSource::Directory(dir) => Ok(LibraryDirectory { dir, origin: Origin::Path }),
-        LintSource::Registry(key) => in_cache(cache_entries.get(&key.integrity), key),
-    });
-    LintEntry {
-        name: entry.name,
-        types: entry.types,
-        only: entry.only,
-        except: entry.except,
-        rename: entry.rename,
-        requires_custom_elements: entry.requires_custom_elements,
-        state,
-    }
-}
-
-impl CacheKeys for LintConfig<LintSource> {
-    fn cache_keys(&self) -> Vec<Integrity> {
-        self.entries
-            .iter()
-            .filter_map(|entry| match entry.state.as_ref() {
-                Ok(LintSource::Registry(release)) => Some(release.integrity.clone()),
-                Ok(LintSource::Directory(_)) | Err(_) => None,
-            })
-            .collect()
-    }
-}
-
-impl Paths for LintConfig<LibraryDirectory> {
-    fn paths(&self) -> Vec<PathBuf> {
-        self.entries
-            .iter()
-            .filter_map(|entry| entry.state.as_ref().ok())
-            .map(|folder| folder.dir.join("package.json"))
-            .collect()
-    }
+    let rename = rename.into_iter().chain(cli_rename.iter().cloned()).collect();
+    let settings = LintSettings { types, only, except, rename, requires_custom_elements };
+    project.config.entry(name, source, settings)
 }
 
 impl LintConfig<LibraryDirectory> {
     fn into_request(read: Read<Self>) -> Result<LintRequest, Error> {
         let (pending, files) = read.into_parts();
         let found: BTreeMap<PathBuf, File> = pending.paths().into_iter().zip(files).collect();
-        let config_path = &pending.config_path;
-        let config_dir = &pending.config_dir;
-        let targets: Vec<LintTarget> = collect_validated(
+        let LintProject { config, sources } = pending.project;
+        let LibraryConfig { path: config_path, dir: config_dir, pins } = config;
+        let targets: Vec<LintTarget> = validated::collect(
             pending
                 .entries
                 .into_iter()
-                .map(|entry| entry_target(entry, &found, config_dir).map_err(NonEmptyVec::from)),
+                .map(|entry| entry_target(entry, &found, &config_dir).map_err(NonEmptyVec::from)),
         )
-        .map_err(|problems| entry_errors(config_path, problems))?
+        .map_err(|problems| entry_errors(&config_path, problems))?
         .into_iter()
         .flatten()
         .collect();
         (!targets.is_empty())
-            .then_some(LintRequest { targets, pins: Some(pending.pins), sources: pending.sources })
-            .ok_or(Error::NoLibraries { path: pending.config_path })
+            .then_some(LintRequest { targets, pins: Some(pins), sources })
+            .ok_or(Error::NoLibraries { path: config_path })
     }
 }
 
@@ -321,42 +238,30 @@ fn entry_errors(config_path: &Path, problems: NonEmptyVec<(String, LibraryProble
 }
 
 fn entry_target(
-    entry: LintEntry<LibraryDirectory>,
+    entry: LibraryEntry<LibraryDirectory, LintSettings>,
     found: &BTreeMap<PathBuf, File>,
     config_dir: &Path,
 ) -> Result<Option<LintTarget>, (String, LibraryProblem)> {
     let dir = entry.state.map_err(|problem| (entry.name.clone(), problem))?;
-    let pkg_path = dir.dir.join("package.json");
-    let file =
-        found.get(&pkg_path).cloned().unwrap_or_else(|| File::Missing { path: pkg_path.clone() });
-    let json = package_json(&pkg_path, &dir.origin, file).map_err(|p| (entry.name.clone(), p))?;
-    let field = |key: &str| json.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
-    let pkg_name = field("name");
-    if pkg_name.as_deref() != Some(&entry.name) {
-        return Err((
-            entry.name.clone(),
-            LibraryProblem::NameMismatch {
-                name: entry.name,
-                path: pkg_path,
-                found: pkg_name.unwrap_or_default(),
-            },
-        ));
-    }
-    match field("customElements") {
-        None if !entry.requires_custom_elements => Ok(None),
+    let json = dir.package_json(&entry.name, found).map_err(|p| (entry.name.clone(), p))?;
+    let settings = entry.settings;
+    let missing =
+        || (entry.name, LibraryProblem::NoCustomElements { path: dir.dir.join("package.json") });
+    match json.get("customElements").and_then(serde_json::Value::as_str) {
+        None if !settings.requires_custom_elements => Ok(None),
         Some(raw) => raw
             .parse::<PackagePath>()
             .map(|ce_path| {
                 Some(LintTarget {
                     manifest: ce_path.join_under(&dir.dir),
-                    types: entry.types.map(|t| config_dir.join(t)),
-                    only: entry.only,
-                    except: entry.except,
-                    rename: entry.rename,
+                    types: settings.types.map(|t| config_dir.join(t)),
+                    only: settings.only,
+                    except: settings.except,
+                    rename: settings.rename,
                 })
             })
-            .map_err(|_| (entry.name, LibraryProblem::NoCustomElements { path: pkg_path })),
-        None => Err((entry.name, LibraryProblem::NoCustomElements { path: pkg_path })),
+            .map_err(|_| missing()),
+        None => Err(missing()),
     }
 }
 
@@ -386,12 +291,20 @@ struct JsonFinding<'a> {
     line: usize,
     tag: &'a str,
     message: &'a str,
+    code: &'static str,
+    help: &'static str,
 }
 
 /// The finding as one line of `format`.
 fn finding_line(FileFinding { file, finding }: &FileFinding, format: Format) -> String {
+    let code = finding.diagnostic_code();
+    let help = diagnostics::help(code);
     match format {
-        Format::Text => format!("{}:{}: {finding}", file.display(), finding.line()),
+        Format::Text => format!(
+            "{}:{}: {finding}  {help} (sofi explain {code})",
+            file.display(),
+            finding.line()
+        ),
         // A line of text always serializes.
         Format::Json => serde_json::to_string(&JsonFinding {
             kind: "finding",
@@ -399,6 +312,8 @@ fn finding_line(FileFinding { file, finding }: &FileFinding, format: Format) -> 
             line: finding.line(),
             tag: finding.tag().as_str(),
             message: &finding.to_string(),
+            code,
+            help,
         })
         .into_iter()
         .collect(),
@@ -422,11 +337,24 @@ mod tests {
         cli::{pending_requests, round_error, round_report, run},
         elements::MarkupFinding,
         event::Verbosity,
-        exchange::{Request, Requests, Responses},
+        exchange::{InCache, Request, Requests, Responses},
+        integrity::Integrity,
     };
     use rstest::rstest;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
+
+    #[test]
+    fn no_libraries_reports_the_catalog_help_for_the_config_path() {
+        let error = Error::NoLibraries { path: "app/sofi.toml".into() };
+        let code = miette::Diagnostic::code(&error).unwrap().to_string();
+        assert_eq!(code, "SOFI0705");
+        assert!(error.to_string().contains("app/sofi.toml"));
+        assert_eq!(
+            miette::Diagnostic::help(&error).unwrap().to_string(),
+            diagnostics::lookup(&code).unwrap().help
+        );
+    }
 
     fn lint(format: Format) -> Lint {
         Lint {
@@ -499,12 +427,12 @@ mod tests {
     #[rstest]
     #[case::text(
         Format::Text,
-        &["page.html:13: unknown element <sl-buton> (did you mean <sl-button>?)"]
+        &["page.html:13: unknown element <sl-buton> (did you mean <sl-button>?)  Check the tag spelling, selected manifests and rename rules. (sofi explain SOFI0701)"]
     )]
     #[case::json(
         Format::Json,
         &[
-            r#"{"kind":"finding","file":"page.html","line":13,"tag":"sl-buton","message":"unknown element <sl-buton> (did you mean <sl-button>?)"}"#
+            r#"{"kind":"finding","file":"page.html","line":13,"tag":"sl-buton","message":"unknown element <sl-buton> (did you mean <sl-button>?)","code":"SOFI0701","help":"Check the tag spelling, selected manifests and rename rules."}"#
         ]
     )]
     fn a_finding_is_reported_with_failure_status_in_either_format(

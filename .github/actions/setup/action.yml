@@ -1,0 +1,20 @@
+name: set up Rust
+description: install the pinned toolchain and restore the Cargo cache
+inputs:
+  tools:
+    description: tools to install with taiki-e/install-action
+    default: just@1.58.0,cargo-binstall,cargo-run-bin@1.7.5
+runs:
+  using: composite
+  steps:
+    - name: install pinned Rust toolchain
+      shell: bash
+      run: rustup toolchain install
+    - name: cache dependencies and tools
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        cache-directories: .bin
+    - name: install workflow tools
+      uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      with:
+        tool: ${{ inputs.tools }}

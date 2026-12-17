@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use sofi_testkit::fixture;
     use std::path::Path;
 
     use sofi::Codegen;
@@ -18,7 +19,7 @@ mod tests {
         plan.write_to(out.path()).unwrap();
 
         // then
-        std::fs::metadata(out.path().join("pages.rs")).unwrap();
-        std::fs::metadata(out.path().join("app.rs")).unwrap();
+        assert!(fixture::is_file(out.path().join("pages.rs")).unwrap());
+        assert!(fixture::is_file(out.path().join("app.rs")).unwrap());
     }
 }

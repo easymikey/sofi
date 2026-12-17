@@ -30,6 +30,7 @@ Usage: sofi [OPTIONS] <COMMAND>
 - [`sofi audit`](#sofi-audit): Show the advisories of the pinned packages
 - [`sofi completions`](#sofi-completions): Print the completion script of a shell
 - [`sofi man`](#sofi-man): Print the man page of sofi or of one command
+- [`sofi explain`](#sofi-explain): Explain a diagnostic code or list all codes
 - [`sofi registry`](#sofi-registry): Manage npm registry routes in the Sofi config
 
 **Options**
@@ -225,7 +226,7 @@ A library's dependencies are not in a node_modules: `sofi gen` reads their types
 
 With --manifest (no config file) the packages are the `dependencies` and `peerDependencies` of the nearest package.json above the manifest, resolved through the registry like a registry library's; no lockfile of the library is read, so the versions can differ from the ones its author locked.
 
-A package is at \<cache>/npm/\<algorithm>/\<hex>/, named by the integrity of its tarball (sha512 and the digest in lowercase hex). `sofi fetch` unpacks into a sibling directory and renames it into place only after the tarball matched the integrity, so a directory that exists is verified and nothing is stored beside the files. `sofi gen`, `sofi vendor` and a later `sofi fetch` look for the directory of the integrity of the pin; a package that is not there is fetched again or reported as not cached. Directories named \<name>@\<version> from an older sofi are ignored.
+A package is at \<cache>/npm/\<algorithm>/\<hex>/, named by the integrity of its tarball (sha512 and the digest in lowercase hex). `sofi fetch` unpacks into a sibling directory and renames it into place only after the tarball matched the integrity, without storing a separate verification marker. A cache hit requires real algorithm and digest directories and a regular `package.json`. A symlink at any of those three levels counts as a miss, including for type resolution, import maps and Cargo builds. Keep the cache root trusted: these checks do not rehash extracted files or protect against concurrent changes. `sofi gen`, `sofi vendor` and a later `sofi fetch` look for the directory of the integrity of the pin; a package that is not there is fetched again or reported as not cached. Directories named \<name>@\<version> from an older sofi are ignored.
 
 ```text
 Usage: sofi fetch [OPTIONS]
@@ -623,6 +624,36 @@ Examples:
   $ sofi man gen > sofi-gen.1
 
 Exit status: 0 done, 2 no such command.
+```
+
+## `sofi explain`
+
+Explain a diagnostic code or list all codes
+
+Read the built-in catalog without loading project files or using the network. A code is case sensitive. Each explanation includes a fix, incorrect and corrected examples, and related codes. With --format json, print one object per line.
+
+```text
+Usage: sofi explain [OPTIONS] <CODE|--list>
+```
+
+**Arguments**
+
+- `[CODE]`: Diagnostic code, for example SOFI0001
+
+**Options**
+
+- `--list`: List codes and titles
+- `--format <FORMAT>`: Output format Default: `text`.
+  - `text`: Human-readable lines
+  - `json`: One JSON object per line
+
+```text
+Examples:
+  $ sofi explain SOFI0001
+  $ sofi explain --list
+  $ sofi explain SOFI0002 --format json
+
+Exit status: 0 done, 2 unknown code or invalid arguments.
 ```
 
 ## `sofi registry`

@@ -1,8 +1,6 @@
 //! Lowers a manifest to the element model: inheritance, slots, events,
 //! dependencies.
 
-use std::collections::BTreeSet;
-
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{TSType, TSTypeName};
 use sofi_types::element::{InvalidTagName, TagName};
@@ -42,7 +40,7 @@ fn split<T>(
 /// The first item of each key, in order.
 fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T> {
     items
-        .scan(BTreeSet::new(), |seen, item| Some(crate::claim(seen, key(&item)).then_some(item)))
+        .scan(crate::Seen::default(), |seen, item| Some(seen.record(key(&item)).then_some(item)))
         .flatten()
         .collect()
 }
@@ -93,10 +91,10 @@ fn is_public(privacy: Option<cem::Privacy>) -> bool {
 
 pub(crate) fn elements(
     manifest: &Manifest,
-    declarations: Option<&declarations::Declarations>,
+    declarations: Option<&dyn declarations::DeclarationSource>,
 ) -> (Vec<Element>, Vec<crate::Diagnostic>) {
     let allocator = Allocator::default();
-    let arena = declarations.map(|decls| decls.parse_arena(&allocator));
+    let arena = declarations.map(|decls| decls.arena(&allocator));
     let eval_env = EvalEnv {
         declarations: arena.as_ref().map(ArenaDeclarations::declarations),
         allocator: &allocator,
@@ -146,7 +144,7 @@ pub(crate) fn elements(
         });
     let (elements, diagnostics): (Vec<_>, Vec<_>) = tagged
         .chain(registered)
-        .scan(BTreeSet::new(), |seen_tags, candidate| {
+        .scan(crate::Seen::default(), |seen_tags, candidate| {
             Some(candidate_element(&index, seen_tags, &candidate))
         })
         .unzip();
@@ -162,7 +160,7 @@ type ElementCandidate<'m> =
 /// `seen_tags` records already-claimed tags in O(log N).
 fn candidate_element(
     index: &DeclarationIndex<'_, '_, '_>,
-    seen_tags: &mut BTreeSet<TagName>,
+    seen_tags: &mut crate::Seen<TagName>,
     &(path, import, declaration, text, ref parsed): &ElementCandidate<'_>,
 ) -> (Option<Element>, Vec<crate::Diagnostic>) {
     let Ok(tag) = parsed else {
@@ -170,7 +168,7 @@ fn candidate_element(
             crate::Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
         return (None, vec![invalid]);
     };
-    if !crate::claim(seen_tags, tag.clone()) {
+    if !seen_tags.record(tag.clone()) {
         let duplicate =
             crate::Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
         return (None, vec![duplicate]);
@@ -225,6 +223,18 @@ pub(super) struct Members<'m> {
 /// A manifest declaration with the path of the module declaring it.
 type ModuleDeclaration<'m> = (&'m str, &'m cem::Declaration);
 
+// Style builders write these names verbatim, without CSS escaping.
+fn is_custom_property_name(name: &str) -> bool {
+    name.strip_prefix("--")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(css_ident_char))
+}
+
+fn css_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric()
+        || matches!(ch, '-' | '_')
+        || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control())
+}
+
 /// The slots, parts, CSS properties and states along `lineage`, the first of
 /// each name.
 fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
@@ -245,7 +255,7 @@ fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
             lineage
                 .iter()
                 .flat_map(|(_, node)| &node.css_properties)
-                .filter(|item| !item.name.is_empty()),
+                .filter(|item| is_custom_property_name(&item.name)),
             |&item| item.name.as_str(),
         )
         .into_iter()
@@ -304,33 +314,58 @@ impl<'ar, 'a, 'm> DeclarationIndex<'ar, 'a, 'm> {
     }
 }
 
-/// `declaration` and its ancestors depth-first, parents in order, each once,
-/// on an explicit stack without cloning state per step.
+/// Siblings to resume after a superclass or an earlier mixin's entire subtree.
+struct Mixins<'m> {
+    remaining: core::slice::Iter<'m, cem::Reference>,
+    outer: Option<Box<Self>>,
+}
+
+fn next_mixin<'m>(pending: &mut Option<Box<Mixins<'m>>>) -> Option<&'m cem::Reference> {
+    while pending.as_ref()?.remaining.as_slice().is_empty() {
+        *pending = pending.take()?.outer;
+    }
+    pending.as_mut()?.remaining.next()
+}
+
+fn parents<'m, 'a>(
+    current: &'m cem::Declaration,
+    pending: &'a mut Option<Box<Mixins<'m>>>,
+) -> impl Iterator<Item = &'m cem::Reference> + 'a {
+    if !current.mixins.is_empty() {
+        *pending =
+            Some(Box::new(Mixins { remaining: current.mixins.iter(), outer: pending.take() }));
+    }
+    current.superclass.iter().chain(core::iter::from_fn(move || next_mixin(pending)))
+}
+
+fn first_visit<'m>(
+    visited: &mut std::collections::BTreeMap<(&'m str, &'m str), &'m cem::Declaration>,
+    (at, node): ModuleDeclaration<'m>,
+) -> bool {
+    use std::collections::btree_map::Entry;
+
+    let Entry::Vacant(slot) = visited.entry((at, node.name.as_str())) else { return false };
+    slot.insert(node);
+    true
+}
+
+/// Visit ancestors depth-first. Only suspend actual mixin lists: a straight
+/// superclass chain needs no stack frames.
 fn lineage<'m>(
     index: &DeclarationIndex<'_, '_, 'm>,
     path: &'m str,
     declaration: &'m cem::Declaration,
 ) -> Vec<ModuleDeclaration<'m>> {
-    let mut stack = vec![(path, declaration)];
-    let mut visited = BTreeSet::new();
-    core::iter::from_fn(move || pop_fresh(index, &mut stack, &mut visited)).collect()
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "in-place DFS stack/visited state in from_fn avoids cloning per step"
-)]
-fn pop_fresh<'m>(
-    index: &DeclarationIndex<'_, '_, 'm>,
-    stack: &mut Vec<ModuleDeclaration<'m>>,
-    visited: &mut BTreeSet<(&'m str, &'m str)>,
-) -> Option<ModuleDeclaration<'m>> {
-    let (at, current) = core::iter::from_fn(|| stack.pop())
-        .find(|&(at, current)| visited.insert((at, current.name.as_str())))?;
-    stack.extend(
-        current.superclass.iter().chain(&current.mixins).rev().filter_map(|p| index.resolve(p)),
-    );
-    Some((at, current))
+    let mut pending = None;
+    let mut visited =
+        std::collections::BTreeMap::from([((path, declaration.name.as_str()), declaration)]);
+    // Claim on visit, not discovery: a superclass can reach a later mixin first.
+    core::iter::successors(Some((path, declaration)), |&(_, current)| {
+        parents(current, &mut pending)
+            .filter_map(|parent| index.resolve(parent))
+            .find(|&node| first_visit(&mut visited, node))
+    })
+    .collect()
 }
 
 /// The instance fields `node` declares, each with the module path `at` and class name.
@@ -448,13 +483,12 @@ fn members<'m>(
 /// The scope that resolves names in `ty`, declared on `class` in manifest module `path`.
 fn type_scope<'p>(
     declarations: Option<&'p declarations::Declarations>,
-    (path, class): (&str, &str),
+    (path, class): (&str, &'p str),
     ty: &'p cem::TypeText,
 ) -> Option<TypeLookup<'p>> {
     declarations.map(|declarations| {
-        TypeLookup::new(declarations, &declarations.entry(path), &ty.references)
+        TypeLookup::new(declarations, declarations.entry(path), &ty.references)
             .for_declaration(class)
-            .with_class_params(class)
     })
 }
 
@@ -657,7 +691,7 @@ fn custom_event_argument<'a>(member: &'a TSType<'a>) -> Option<&'a TSType<'a>> {
     let TSType::TSTypeReference(reference) = unparen(member) else {
         return None;
     };
-    match (&reference.type_name, type_arguments(reference).as_slice()) {
+    match (&reference.type_name, type_arguments(reference)) {
         (TSTypeName::IdentifierReference(id), [detail]) if id.name == "CustomEvent" => Some(detail),
         _ => None,
     }
@@ -737,6 +771,50 @@ mod tests {
         assert_eq!(first.map(|a| &a.ty.kind), Some(&ValueKind::Boolean));
         let second = element.and_then(|attributes| attributes.get(1));
         assert_eq!(second.and_then(|a| a.description.as_deref()), Some("Label."));
+    }
+
+    #[test]
+    fn superclass_reaches_a_shared_mixin_before_direct_mixins() {
+        let json = r#"{"modules": [{"path": "a.js", "declarations": [
+            {"name": "Child", "customElement": true, "tagName": "x-child",
+             "superclass": {"name": "Base"}, "mixins": [{"name": "Direct"}, {"name": "Shared"}]},
+            {"name": "Base", "mixins": [{"name": "Shared"}], "attributes": [{"name": "base"}]},
+            {"name": "Shared", "superclass": {"name": "Child"},
+             "attributes": [{"name": "common", "type": {"text": "number"}}, {"name": "shared"}]},
+            {"name": "Direct", "attributes": [{"name": "direct"}, {"name": "common", "type": {"text": "boolean"}}]}
+        ]}]}"#;
+        let manifest = serde_json::from_str::<super::Manifest>(json).unwrap();
+        let (elements, _) = super::elements(&manifest, None);
+        let attributes = &elements.first().unwrap().attributes;
+        let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
+        assert_eq!(names, ["base", "common", "shared", "direct"]);
+        assert_eq!(attributes.get(1).map(|a| &a.ty.kind), Some(&ValueKind::Number));
+    }
+
+    fn ancestor(id: usize) -> String {
+        let parent = id + 1;
+        format!(
+            r#"{{"name":"C{id}","superclass":{{"name":"C{parent}"}},
+                    "mixins":[{{"name":"Shared"}}]}}"#
+        )
+    }
+
+    #[test]
+    fn deep_superclass_chain_resumes_pending_mixins_without_recursion() {
+        let ancestors = (1..8192).map(ancestor).collect::<Vec<_>>().join(",");
+        let source = format!(
+            r#"{{"modules":[{{"path":"a.js","declarations":[
+            {{"name":"Child","customElement":true,"tagName":"x-child","superclass":{{"name":"C1"}}}},
+            {ancestors},
+            {{"name":"Shared","attributes":[{{"name":"tail"}}]}},
+            {{"name":"C8192","attributes":[{{"name":"inherited"}}]}}
+        ]}}]}}"#
+        );
+        let manifest = serde_json::from_str::<super::Manifest>(&source).unwrap();
+        let (elements, _) = super::elements(&manifest, None);
+        let attributes = &elements.first().unwrap().attributes;
+        let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
+        assert_eq!(names, ["inherited", "tail"]);
     }
 
     #[test]

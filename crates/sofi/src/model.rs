@@ -2,7 +2,7 @@
 
 use core::{borrow::Borrow, fmt, ops::Deref, str::FromStr};
 
-use sofi_types::element::TagName;
+use sofi_types::element::{TagName, is_attribute_name};
 
 use crate::manifest::Deprecated;
 
@@ -25,10 +25,7 @@ impl FromStr for MarkupName {
     type Err = InvalidMarkupName;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        let valid = !name.is_empty()
-            && !name
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || "\"'<>/={}".contains(c));
+        let valid = is_attribute_name(name) && !name.contains(['{', '}']);
         valid.then(|| Self(name.into())).ok_or(InvalidMarkupName)
     }
 }
@@ -97,7 +94,7 @@ pub(crate) use typescript::TypeAnalysis;
 pub(crate) use typescript::{TypeLookup, parse_in};
 
 /// One custom element, with the names it exposes to markup and CSS.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Element {
     /// The tag, renamed when `rename` says so.
     pub(crate) tag: TagName,
@@ -236,7 +233,7 @@ impl Module {
 }
 
 /// Names an element exposes to markup and CSS, own and inherited.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Style {
     /// Slot names, `""` for the default one.
     pub(crate) slots: Vec<Named>,
@@ -249,7 +246,7 @@ pub(crate) struct Style {
 }
 
 /// A name and the first line of its description, empty when absent.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Named {
     /// The name as the manifest has it.
     pub(crate) name: String,
@@ -260,7 +257,7 @@ pub(crate) struct Named {
 }
 
 /// A CSS custom property of an element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CssCustomProperty {
     /// The property name, with its leading `--`.
     pub(crate) name: String,
@@ -273,7 +270,7 @@ pub(crate) struct CssCustomProperty {
 }
 
 /// An event the element fires, own or inherited.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Event {
     /// The event name.
     pub(crate) name: String,
@@ -286,7 +283,7 @@ pub(crate) struct Event {
 }
 
 /// What an event carries in `detail`.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Detail {
     /// `CustomEvent<T>` with a `T` sofi models.
     Mapped(JsonShape),
@@ -322,7 +319,7 @@ pub(crate) enum JsPropertyType {
 }
 
 /// A public instance field of the JavaScript element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Property {
     /// The field name.
     pub(crate) name: String,
@@ -331,10 +328,6 @@ pub(crate) struct Property {
     /// Orthogonal semantic type of this property.
     pub(crate) ty: JsPropertyType,
     /// Whether the field is JS-only or also reflects an HTML attribute.
-    #[cfg_attr(
-        not(any(test, feature = "tooling")),
-        expect(dead_code, reason = "read by effective_access for diff")
-    )]
     pub(crate) exposure: AttributeReflection,
     /// Whether the field can be written.
     pub(crate) access: Access,
@@ -390,7 +383,7 @@ pub(crate) enum Access {
 }
 
 /// An HTML attribute of an element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Attribute {
     /// The attribute name.
     pub(crate) name: MarkupName,
@@ -407,7 +400,7 @@ pub(crate) struct Attribute {
 }
 
 /// Whether the attribute may be absent (`| undefined` or `| null` in the type).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Presence {
     /// Always present.
     Required,
@@ -568,7 +561,7 @@ impl ValueKind {
 }
 
 /// The type of a JSON-rendered value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum JsonShape {
     /// `string`.
     String,
@@ -610,7 +603,7 @@ pub(crate) enum JsonShape {
 }
 
 /// One member of a [`JsonShape::Object`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Field {
     /// The member name.
     pub(crate) name: String,
@@ -676,7 +669,7 @@ pub(crate) enum SlotKey<'a> {
 }
 
 /// A slot of an element.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Slot {
     /// The unnamed slot.
     Default,
@@ -703,6 +696,13 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::{AttributeFormat, UnionMember, ValueKind};
+
+    #[rstest::rstest]
+    #[case::opening_brace("data-{")]
+    #[case::closing_brace("data-}")]
+    fn manifest_names_reject_macro_delimiters(#[case] name: &str) {
+        assert_eq!(name.parse::<super::MarkupName>(), Err(super::InvalidMarkupName));
+    }
 
     #[test]
     fn flags_and_unknown_types_write_as_flag_and_text() {

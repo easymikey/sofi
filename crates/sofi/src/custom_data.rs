@@ -69,12 +69,14 @@ pub struct CustomDataElements(pub Vec<CustomDataElement>);
 
 impl From<&GeneratedModule> for CustomDataElements {
     fn from(generated: &GeneratedModule) -> Self {
-        Self(custom_data_elements(generated.elements()))
+        Self(custom_data_elements(generated.elements()).collect())
     }
 }
 
 /// The custom data for the selected elements.
-fn custom_data_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
+pub(crate) fn custom_data_elements(
+    elements: &[model::Element],
+) -> impl Iterator<Item = CustomDataElement> {
     let names = |list: &[model::Named]| {
         list.iter()
             .map(|item| CustomDataName {
@@ -83,38 +85,35 @@ fn custom_data_elements(elements: &[model::Element]) -> Vec<CustomDataElement> {
             })
             .collect()
     };
-    elements
-        .iter()
-        .map(|element| CustomDataElement {
-            description: element.description.clone().or_else(|| element.summary.clone()),
-            attributes: element
-                .attributes
-                .iter()
-                .map(|attribute| CustomDataAttribute {
-                    name: attribute.name.to_string(),
-                    description: attribute.description.clone(),
-                    values: attribute
-                        .ty
-                        .kind
-                        .union_members()
-                        .unwrap_or_default()
-                        .iter()
-                        .filter_map(model::UnionMember::literal_text)
-                        .map(str::to_owned)
-                        .collect(),
-                })
-                .collect(),
-            css_properties: element
-                .style
-                .css_custom_properties
-                .iter()
-                .map(|item| CustomDataName {
-                    name: item.name.clone(),
-                    description: item.description.clone(),
-                })
-                .collect(),
-            parts: names(&element.style.parts),
-            tag: element.tag.to_string(),
-        })
-        .collect()
+    elements.iter().map(move |element| CustomDataElement {
+        description: element.description.clone().or_else(|| element.summary.clone()),
+        attributes: element
+            .attributes
+            .iter()
+            .map(|attribute| CustomDataAttribute {
+                name: attribute.name.to_string(),
+                description: attribute.description.clone(),
+                values: attribute
+                    .ty
+                    .kind
+                    .union_members()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(model::UnionMember::literal_text)
+                    .map(str::to_owned)
+                    .collect(),
+            })
+            .collect(),
+        css_properties: element
+            .style
+            .css_custom_properties
+            .iter()
+            .map(|item| CustomDataName {
+                name: item.name.clone(),
+                description: item.description.clone(),
+            })
+            .collect(),
+        parts: names(&element.style.parts),
+        tag: element.tag.to_string(),
+    })
 }

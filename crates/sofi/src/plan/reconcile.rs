@@ -6,10 +6,8 @@ use std::{
 
 use sofi_types::{
     codegen::CodegenOutput,
-    reconcile::{DiskEntry, FeatureTable, ManagedOutput, ModuleGating, ReconcileInput},
+    reconcile::{ManagedOutput, ReconcileInput},
 };
-
-use crate::codegen::GENERATED_HEADER;
 
 /// The files to write, remove or keep when applying a [`CodegenOutput`].
 ///
@@ -62,22 +60,9 @@ pub struct OutputFilePlan {
 /// ```
 #[must_use]
 pub fn reconcile(want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> OutputFilePlan {
-    let scopes = want.files.keys().map(|path| scope_for_path(path)).collect();
-    let files = want
-        .files
-        .iter()
-        .filter(|(path, new)| {
-            !disk.get(*path).is_some_and(|old| !old.starts_with(GENERATED_HEADER) && old == *new)
-        })
-        .map(|(path, new)| (path.clone(), new.clone()))
-        .collect();
-    let disk_entries = disk
-        .iter()
-        .filter(|(path, old)| !want.files.contains_key(*path) || old.starts_with(GENERATED_HEADER))
-        .map(|(path, text)| (path.clone(), DiskEntry::from(text.clone())))
-        .collect();
-    let input = ReconcileInput { scopes, files, features: FeatureTable::new() };
-    let plan = sofi_types::reconcile::reconcile(&input, &disk_entries).unwrap_or_default();
+    let outputs: Vec<_> = want.files.keys().map(|path| output_for_path(path)).collect();
+    let input = ReconcileInput { outputs: &outputs, files: &want.files };
+    let plan = input.compare_text(disk);
     OutputFilePlan {
         write: plan.writes.into_iter().map(|(path, diff)| (path, diff.new)).collect(),
         remove: plan.removes.into_keys().collect(),
@@ -85,12 +70,10 @@ pub fn reconcile(want: &CodegenOutput, disk: &BTreeMap<PathBuf, String>) -> Outp
     }
 }
 
-fn scope_for_path(path: &Path) -> ManagedOutput {
+fn output_for_path(path: &Path) -> ManagedOutput {
     let dir = path.parent().filter(|_| path.file_name().is_some_and(|name| name == "mod.rs"));
     match dir {
-        Some(dir) => {
-            ManagedOutput::ModuleDir { dir: dir.to_path_buf(), gating: ModuleGating::Plain }
-        }
+        Some(dir) => ManagedOutput::ModuleDir(dir.to_path_buf()),
         None => ManagedOutput::SingleFile(path.to_path_buf()),
     }
 }

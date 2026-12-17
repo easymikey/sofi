@@ -1,4 +1,5 @@
 use sofi_compile_tests::for_html::properties;
+use sofi_testkit::fixture;
 
 use properties::{Property, XProps};
 
@@ -48,7 +49,7 @@ mod tests {
         #[case] must_not_contain: &[&str],
     ) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
+        fixture::write(
             dir.path().join("x.d.ts"),
             "export type NonNull<T> = T extends null ? never : T;\n",
         )
@@ -67,7 +68,7 @@ mod tests {
             "name":"X","customElement":true,"tagName":"x-p","members":[member]
         }]}]});
         let manifest_path = dir.path().join("custom-elements.json");
-        std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+        fixture::write(&manifest_path, manifest.to_string()).unwrap();
         let generated =
             sofi::html::Elements::new(&manifest_path).meta(true).generate().unwrap().to_string();
         assert!(

@@ -32,7 +32,7 @@ use crate::{
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dependencies(alloc::collections::BTreeMap<PackageName, Result<Range, ParseError>>);
 
 impl<'de> serde::Deserialize<'de> for Dependencies {
@@ -142,16 +142,26 @@ pub struct PeerDependencyMeta {
     pub optional: bool,
 }
 
-#[expect(
-    clippy::zero_sized_map_values,
-    reason = "deserialize JSON object keys without retaining or allocating values"
-)]
+struct DependencyKeys;
+
+impl<'de> serde::de::Visitor<'de> for DependencyKeys {
+    type Value = BTreeSet<String>;
+
+    fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("a map")
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        core::iter::from_fn(|| map.next_entry::<String, serde::de::IgnoredAny>().transpose())
+            .map(|entry| entry.map(|(key, _)| key))
+            .collect()
+    }
+}
+
 fn deserialize_keys<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeSet<String>, D::Error> {
-    let entries: alloc::collections::BTreeMap<String, serde::de::IgnoredAny> =
-        serde::Deserialize::deserialize(deserializer)?;
-    Ok(entries.into_keys().collect())
+    deserializer.deserialize_map(DependencyKeys)
 }
 
 fn lenient_opt_string<'de, D: serde::Deserializer<'de>>(
@@ -429,6 +439,25 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn optional_dependencies_keep_distinct_keys_and_skip_arbitrary_values() {
+        let package: PackageJson = r#"{
+            "optionalDependencies": {"z": [null, {"inner": true}], "a": false, "z": 1},
+            "main": "index.js"
+        }"#
+        .parse()
+        .unwrap();
+        assert_eq!(package.optional_dependencies, BTreeSet::from(["a".to_owned(), "z".to_owned()]));
+        assert_eq!(package.main.as_deref(), Some("index.js"));
+    }
+
+    #[rstest]
+    #[case::not_a_map(r#"{"optionalDependencies":[]}"#)]
+    #[case::broken_value(r#"{"optionalDependencies":{"a":[1,]}}"#)]
+    fn invalid_optional_dependencies_are_rejected(#[case] input: &str) {
+        input.parse::<PackageJson>().unwrap_err();
+    }
 
     #[rstest]
     #[case("dist/start", true)]

@@ -275,7 +275,7 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
     if has_children {
         taken.reserve("children".to_owned());
     }
-    let (taken, part_entries, helpers) = attribute_props(code.fields, taken);
+    let (taken, part_entries, helpers) = attribute_props(&code.fields, taken);
     let (part_props, part_attributes): (Vec<_>, Vec<_>) = part_entries.into_iter().unzip();
     let (taken, properties) = properties(element, taken);
     let (property_props, property_attributes): (Vec<_>, Vec<_>) = properties.into_iter().unzip();

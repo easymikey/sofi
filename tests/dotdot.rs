@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests {
     use sofi::{Diagnostic, html::Elements};
+    #[cfg(unix)]
+    use sofi_testkit::fixture;
 
     /// The diagnostics of generating from the manifest at `path`.
     fn manifest_diagnostics(path: impl AsRef<std::path::Path>) -> Vec<Diagnostic> {
@@ -32,8 +34,8 @@ mod tests {
     fn a_manifest_path_through_a_symlinked_directory_resolves_its_types() {
         // given a symlink to the package directory
         let links = tempfile::tempdir().unwrap();
-        let package = std::fs::canonicalize("fixtures/dotdot/pkg").unwrap();
-        std::os::unix::fs::symlink(&package, links.path().join("link")).unwrap();
+        let package = fixture::canonicalize("fixtures/dotdot/pkg").unwrap();
+        fixture::symlink(&package, links.path().join("link")).unwrap();
         // when the manifest is reached through the link
         let diagnostics = manifest_diagnostics(links.path().join("link/custom-elements.json"));
         // then nothing is unresolved

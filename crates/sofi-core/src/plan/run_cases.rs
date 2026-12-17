@@ -12,7 +12,7 @@ use crate::{
     command::audit::Audit,
     config::Config,
     event::{Event, Verbosity},
-    exchange::{CacheKeys, Registry, Request, Requests, Responses},
+    exchange::{CacheKeys, PackumentMap, Registry, Request, Requests, Responses},
     file::{File, Paths},
     npmrc::Registries,
     package_name::{PackageId, PackageName},
@@ -24,7 +24,6 @@ use crate::{
 };
 
 type TestResult = Result<(), Box<dyn core::error::Error>>;
-type PackumentMap = BTreeMap<(PackageName, Registry), Result<String, crate::fetch::RegistryError>>;
 
 struct ReplayTrace {
     report: Report,
@@ -38,14 +37,14 @@ const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz"
 
 /// A report that says `lines` and writes `out.txt`.
 fn output_report(lines: Vec<String>) -> Report {
-    let effects = FileChanges::new().with_generated_write("out.txt".into(), vec![1], None);
-    Report { effects, lines, ..Report::default() }
+    let changes = FileChanges::new().with_generated_write("out.txt".into(), vec![1], None);
+    Report { changes, lines, ..Report::default() }
 }
 
 /// The report of a round, as its lines and how many files it writes.
 fn report_output(command: impl Command, responses: &Responses) -> Option<(Vec<String>, usize)> {
     round_report(run(command, responses, Verbosity::Normal))
-        .map(|report| (report.lines, report.effects.len()))
+        .map(|report| (report.lines, report.changes.len()))
 }
 
 /// The answers of a project whose `path` is `text`.
@@ -212,13 +211,31 @@ fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestRes
             registry: registry.clone(),
         }]))
     );
-    let packument: BTreeMap<_, _> = [((lit, registry), Ok(LIT.to_owned()))].into_iter().collect();
+    let packument: BTreeMap<_, _> = [((lit, registry), Ok(LIT.into()))].into_iter().collect();
     let responses = Responses { packument, ..routed };
     assert_eq!(
         report_output(ListResolvedPins, &responses),
         Some((vec!["lit 3.0.0".to_owned()], 1))
     );
     Ok(())
+}
+
+#[rstest]
+#[case::corrupt_then_recovered("{", LIT)]
+#[case::valid_then_corrupt(LIT, "{")]
+fn replay_uses_the_current_packument_text(#[case] first: &str, #[case] second: &str) {
+    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    let project = file("app/sofi.toml", CONFIG);
+    for text in [first, second] {
+        let key = ("lit".parse().unwrap(), registry.clone());
+        let responses = Responses { packument: [(key, Ok(text.into()))].into(), ..project.clone() };
+        let result = run(ListResolvedPins, &responses, Verbosity::Normal);
+        if text == LIT {
+            assert_eq!(round_report(result).unwrap().lines, ["lit 3.0.0"]);
+        } else {
+            assert!(matches!(round_error(result), Some(crate::error::Error::Packument(_))));
+        }
+    }
 }
 
 fn packument_json(deps: &[(&str, &str)]) -> String {
@@ -246,7 +263,9 @@ fn tree_packuments(registry: &Registry) -> Result<PackumentMap, Box<dyn core::er
         ("leaf", packument_json(&[])),
     ]
     .into_iter()
-    .map(|(name, json)| Ok(((name.parse::<PackageName>()?, registry.clone()), Ok(json))))
+    .map(|(name, json)| {
+        Ok(((name.parse::<PackageName>()?, registry.clone()), Ok(json.as_str().into())))
+    })
     .collect()
 }
 
@@ -288,7 +307,7 @@ fn root_with_three_dependencies_resolves_all_three_in_one_wavefront_round() -> T
 }
 
 #[test]
-fn arc_packument_memoization_parses_each_packument_once_across_rounds() -> TestResult {
+fn replay_shares_parsed_packuments_across_rounds() -> TestResult {
     let (registry, full) = tree_responses()?;
     let pack = |name: &str| -> Result<_, Box<dyn core::error::Error>> {
         let pkg = name.parse::<PackageName>()?;
@@ -296,7 +315,16 @@ fn arc_packument_memoization_parses_each_packument_once_across_rounds() -> TestR
         Ok(((pkg, registry.clone()), val))
     };
 
-    // Round 1: only root present -> parses root once, asks for dep-a, dep-b, dep-c.
+    let root = |responses: &Responses| -> Result<_, Box<dyn core::error::Error>> {
+        let response = responses
+            .packument
+            .get(&("root".parse()?, registry.clone()))
+            .ok_or("missing root")?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        response.parsed().map_err(|error| error.to_string().into())
+    };
+    // Round 1: only root present, asks for dep-a, dep-b, dep-c.
     let r1 = Responses {
         packument: [pack("root")?].into_iter().collect(),
         ..file(
@@ -305,25 +333,16 @@ fn arc_packument_memoization_parses_each_packument_once_across_rounds() -> TestR
         )
     };
     assert!(pending_requests(run(ListResolvedPins, &r1, Verbosity::Normal)).is_some());
-    assert_eq!(r1.packument_memo.parse_count(), 1);
-    let root_ptr = r1
-        .packument_memo
-        .cached_packument(&"root".parse()?, &registry.url)
-        .ok_or("missing cached root")?;
+    let root_ptr = root(&r1)?;
 
-    // Round 2: add dep-a, dep-b, dep-c -> parses only those 3 (total 4), asks for leaf.
+    // Round 2: add dep-a, dep-b, dep-c, asks for leaf.
     let wave2: BTreeMap<_, _> =
         ["root", "dep-a", "dep-b", "dep-c"].into_iter().map(pack).collect::<Result<_, _>>()?;
     let r2 = Responses { packument: wave2, ..r1 };
     assert!(pending_requests(run(ListResolvedPins, &r2, Verbosity::Normal)).is_some());
-    assert_eq!(r2.packument_memo.parse_count(), 4);
-    let root_ptr_2 = r2
-        .packument_memo
-        .cached_packument(&"root".parse()?, &registry.url)
-        .ok_or("missing cached root")?;
-    assert!(Arc::ptr_eq(&root_ptr, &root_ptr_2));
+    assert!(Arc::ptr_eq(&root_ptr, &root(&r2)?));
 
-    // Round 3: add leaf -> parses only leaf (total 5) and finishes.
+    // Round 3: add leaf and finish.
     let r3 = Responses { packument: full.packument, ..r2 };
     assert_eq!(
         report_output(ListResolvedPins, &r3),
@@ -338,11 +357,11 @@ fn arc_packument_memoization_parses_each_packument_once_across_rounds() -> TestR
             1
         ))
     );
-    assert_eq!(r3.packument_memo.parse_count(), 5);
+    assert!(Arc::ptr_eq(&root_ptr, &root(&r3)?));
 
     // Round 4: replay does zero additional parses.
     assert!(round_report(run(ListResolvedPins, &r3, Verbosity::Normal)).is_some());
-    assert_eq!(r3.packument_memo.parse_count(), 5);
+    assert!(Arc::ptr_eq(&root_ptr, &root(&r3)?));
     Ok(())
 }
 
@@ -385,7 +404,7 @@ fn fulfil_from_pool(
 fn report_key(
     report: Report,
 ) -> (FileChanges, Vec<String>, Vec<String>, usize, crate::report::ExitStatus) {
-    (report.effects, report.lines, report.stderr, report.errors.len(), report.status)
+    (report.changes, report.lines, report.stderr, report.errors.len(), report.status)
 }
 
 fn check_and_append_events(
@@ -680,8 +699,46 @@ fn read_all_keeps_config_disjoint_from_extra_paths_and_deduplicates_events() {
     else {
         panic!("expected done");
     };
-    let reading_count = events.iter().filter(|e| matches!(e, Event::Reading(_))).count();
-    assert_eq!(reading_count, 4);
+    assert_eq!(
+        events,
+        vec![
+            Event::Reading("app/sofi.toml".into()),
+            Event::Reading("app/Cargo.toml".into()),
+            Event::Reading("extra-a.txt".into()),
+            Event::Reading("extra-b.txt".into()),
+            Event::Npmrc("app".into()),
+        ]
+    );
+}
+
+#[rstest]
+#[case::failure_before_install(0, Verbosity::Normal, false)]
+#[case::failure_after_install(1, Verbosity::Normal, true)]
+#[case::quiet_install(1, Verbosity::Quiet, false)]
+fn only_downloads_before_the_first_failure_emit_events(
+    #[case] failure: usize,
+    #[case] verbosity: Verbosity,
+    #[case] visible: bool,
+) {
+    use crate::fetch::{Error, FetchOutcome, FetchStatus, PackageKind, Packages};
+    let packages = MultiBatch.packages();
+    let expected = visible.then(|| Event::Installed(packages[0].id.clone()));
+    let fetched = FetchOutcome { status: FetchStatus::Downloaded, kind: PackageKind::Library };
+    let fetch = packages
+        .into_iter()
+        .enumerate()
+        .map(|(index, package)| {
+            let result = if index == failure { Err(Error::NoCache) } else { Ok(fetched) };
+            ((package, MultiBatch.tarball_change_policy()), result)
+        })
+        .collect();
+    let responses = Responses { fetch, ..Responses::default() };
+    let crate::Round::Done { events, result: Err(_), .. } =
+        run(BatchStep(BatchKind::Fetch), &responses, verbosity)
+    else {
+        panic!("expected a fetch error")
+    };
+    assert_eq!(events, expected.into_iter().collect::<Vec<_>>());
 }
 
 #[test]

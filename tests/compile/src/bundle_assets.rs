@@ -46,6 +46,9 @@ mod tests {
         let askama::filters::Safe(head) = bundle_head_markup();
         let script = format!(r#"<script type="module" src="/vendor/{BUNDLE_FILENAME}"></script>"#);
         assert!(head.contains(&script));
+        assert!(head.contains("customElements.whenDefined"));
+        assert!(head.contains("setTimeout(d,120)"));
+        assert!(head.contains("data-sofi-ready"));
         assert_eq!(head.contains("/__sofi_reload"), cfg!(debug_assertions));
     }
 

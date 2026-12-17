@@ -26,6 +26,7 @@ pub enum Error {
     ),
     /// The config file, every problem of it.
     #[error("cannot use the config file")]
+    #[diagnostic(code(SOFI0221))]
     Config {
         /// Everything wrong with the text.
         #[related]
@@ -81,6 +82,18 @@ pub enum Error {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Command(command::Error),
+}
+
+impl From<Vec<config::Problem>> for Error {
+    fn from(problems: Vec<config::Problem>) -> Self {
+        Self::Config { problems }
+    }
+}
+
+impl From<config::Error> for Error {
+    fn from(error: config::Error) -> Self {
+        Self::Config { problems: vec![config::Problem::File(error)] }
+    }
 }
 
 impl Error {

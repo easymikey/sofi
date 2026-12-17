@@ -101,10 +101,15 @@ mod tests {
         // The pipe opens when remove reads the path library, after it has read Cargo.toml.
         let editor_path = path.clone();
         let editor_text = edited.clone();
-        std::thread::spawn(move || edit_while_reading_manifest(&pipe, &editor_path, &editor_text));
+        // Only join after checking the edit: a failed remove may never open the FIFO.
+        let editor = std::thread::Builder::new()
+            .name("manifest-editor".to_owned())
+            .spawn(move || edit_while_reading_manifest(&pipe, &editor_path, &editor_text))
+            .unwrap();
         let removed = remove(project.path(), &["gone"]).unwrap();
 
         assert_eq!(std::fs::read_to_string(path).unwrap(), edited);
+        editor.join().unwrap();
         assert_eq!(removed.status.code(), Some(2), "{}", stderr(&removed));
         assert!(stderr(&removed).contains("Cargo.toml changed"), "{}", stderr(&removed));
         assert_eq!(stdout(&removed), "");

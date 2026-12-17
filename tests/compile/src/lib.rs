@@ -22,24 +22,51 @@ macro_rules! generated {
 
 /// The dependency-free HTML port.
 pub mod for_html {
+    /// A page fixture whose tags can also be inspected during unwinding, when
+    /// `render_page` cannot return the head to its caller.
+    #[cfg(feature = "real-kits")]
+    pub mod scripts_shoelace {
+        include!(concat!(env!("OUT_DIR"), "/for_html/scripts_shoelace.rs"));
+
+        /// The tags currently registered on this thread, in page head order.
+        pub fn current_tags() -> Vec<Tag> {
+            Tag::with_rendered(|cell| {
+                let bits = cell.get();
+                Tag::ALL
+                    .iter()
+                    .copied()
+                    .filter(|tag| {
+                        let index = tag.index();
+                        bits.get(index / 64).is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
+                    })
+                    .collect()
+            })
+        }
+    }
+
     generated!("for_html", files: [
-        bare, button, button_serde, css, deprecated, escaping, events, json, lion, material_web, names,
-        properties, reserved, scripts_acme, scripts_dialog, scripts_material,
-        scripts_shoelace, scripts_webawesome, shoelace, stripped_helpers, webawesome
+        bare, button, button_serde, css, deprecated, escaping, events, json, names,
+        properties, reserved, scripts_dialog, slot_entities, stripped_helpers
     ], modules: [
         colliding_features, colliding_modules, details_features, details_split,
         keyword_features, keyword_modules
     ]);
+    #[cfg(feature = "real-kits")]
+    generated!("for_html", files: [
+        lion, material_web, scripts_acme, scripts_material, scripts_webawesome, shoelace, webawesome
+    ], modules: []);
 }
 
 /// The maud port.
 #[cfg(feature = "maud")]
 pub mod for_maud {
-    generated!("for_maud", files: [button, button_acme, deprecated, shoelace],
-        modules: [shoelace_split]);
+    generated!("for_maud", files: [button, button_acme, deprecated], modules: []);
+    #[cfg(feature = "real-kits")]
+    generated!("for_maud", files: [shoelace], modules: [shoelace_split]);
 
     /// Generated files must work with `include!()` even when another item
     /// precedes them, and private generated items must not emit `dead_code`.
+    #[cfg(feature = "real-kits")]
     #[deny(dead_code)]
     pub mod include_after_item {
         /// A preceding item to prove `include!()` needs no inner crate/module attributes.
@@ -52,15 +79,19 @@ pub mod for_maud {
 /// The askama port.
 #[cfg(feature = "askama")]
 pub mod for_askama {
-    generated!("for_askama", files: [button, shoelace], modules: []);
+    generated!("for_askama", files: [button], modules: []);
+    #[cfg(feature = "real-kits")]
+    generated!("for_askama", files: [shoelace], modules: []);
 }
 
 /// The leptos port.
 #[cfg(feature = "leptos")]
 pub mod for_leptos {
     generated!("for_leptos", files: [
-        binary_tag, binding_locals, button, button_acme, clash, details, dotted_tag, emoji_tag, plain, raw, shoelace, unicode_tag
-    ], modules: [details_features, shoelace_split]);
+        binary_tag, binding_locals, button, button_acme, clash, details, dotted_tag, emoji_tag, plain, raw, unicode_tag
+    ], modules: [details_features]);
+    #[cfg(feature = "real-kits")]
+    generated!("for_leptos", files: [shoelace], modules: [shoelace_split]);
 
     #[cfg(test)]
     mod tests {
@@ -137,9 +168,11 @@ pub mod for_leptos {
 #[cfg(feature = "dioxus")]
 pub mod for_dioxus {
     generated!("for_dioxus", files: [
-        binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw, shoelace,
-        slot_and_property, stripped_helpers, unicode_tag
-    ], modules: [details_features, shoelace_split]);
+        binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw,
+        slot_and_property, slot_entities, stripped_helpers, unicode_tag
+    ], modules: [details_features]);
+    #[cfg(feature = "real-kits")]
+    generated!("for_dioxus", files: [shoelace], modules: [shoelace_split]);
 
     #[cfg(test)]
     mod tests {
@@ -307,5 +340,44 @@ pub mod for_dioxus {
         fn passes_raw_values() {
             assert_eq!(raw::XAMode::AB.as_str(), "a&<>\"b");
         }
+    }
+}
+
+#[cfg(test)]
+mod slot_entity_tests {
+    // Decode the fixture's two possible character references exactly once.
+    fn slot_name(rendered: &str) -> Option<String> {
+        let (_, value) = rendered.split_once(r#"slot=""#)?;
+        let (name, _) = value.split_once('"')?;
+        Some(name.replace("&lt;", "<").replace("&amp;", "&"))
+    }
+
+    #[test]
+    fn setters_preserve_the_literal_slot_name() {
+        use super::for_html::slot_entities::XS;
+
+        let element = XS::new().part_lt(XS::new());
+        let markup = XS::new().part_lt_markup("text");
+        assert_eq!(slot_name(&element.to_string()).as_deref(), Some("part&lt;"));
+        assert_eq!(slot_name(&markup.to_string()).as_deref(), Some("part&lt;"));
+        assert_eq!(element.part_lt_markup("text"), markup);
+    }
+
+    #[test]
+    fn slot_and_attribute_setters_named_this_use_their_argument() {
+        use super::for_html::slot_entities::{XA, XS};
+
+        let child = XA::new().this("value");
+        assert_ne!(child, XA::new());
+        assert_eq!(slot_name(&XS::new().this(child).to_string()).as_deref(), Some("this"));
+    }
+
+    #[cfg(feature = "dioxus")]
+    #[test]
+    fn fields_preserve_the_literal_slot_name() {
+        use super::for_dioxus::slot_entities::{Slotted, XS};
+
+        let markup = XS { part_lt: Some(Slotted::Markup("text".into())), ..Default::default() };
+        assert_eq!(slot_name(&markup.to_string()).as_deref(), Some("part&lt;"));
     }
 }

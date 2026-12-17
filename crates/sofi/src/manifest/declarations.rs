@@ -1,22 +1,22 @@
 //! Named types (`type X = …`, `enum X { … }`) from a package's `.d.ts` files,
-//! parsed into an Oxc bump arena on demand with zero `unsafe` and zero string splicing.
+//! parsed into an Oxc bump arena during import discovery with zero `unsafe` and zero string splicing.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BindingPattern, Class, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
-    ModuleExportName, Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
+    BindingPattern, Class, ExportDefaultDeclarationKind, Expression, ImportDeclarationSpecifier,
+    Program, Statement, TSEnumDeclaration, TSEnumMember, TSEnumMemberName, TSImportType,
     TSImportTypeQualifier, TSInterfaceDeclaration, TSInterfaceHeritage, TSSignature, TSType,
-    TSTypeAliasDeclaration, TSTypeParameter, VariableDeclarator,
+    TSTypeAliasDeclaration, TSTypeParameter, TSTypeParameterDeclaration, VariableDeclarator,
 };
+use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
+use oxc_syntax::number::ToJsString as _;
 
 #[cfg(test)]
 use crate::model::{self, TypeAnalysis, ValueType};
@@ -46,7 +46,7 @@ pub(crate) struct Declarations {
 }
 
 /// The namespace a lookup reads; both share the cumulative package history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Namespace {
     /// Local type declarations and imported bindings used by type bodies.
     Lexical,
@@ -62,13 +62,19 @@ pub(crate) enum Namespace {
 /// queries without retaining AST nodes across passes.
 #[derive(Debug, Clone)]
 enum BindingKind {
-    /// Type alias, interface, enum, or constant declared in this file.
-    Local { is_enum: bool },
+    /// Type alias, interface, or constant declared in this file.
+    Local,
+    Enum,
+    /// Classes, global interfaces and enums with unsupported initializers.
+    Opaque,
     /// Imported or re-exported name; `from: None` means same-file alias export.
-    Import { from: Option<String>, name: String },
+    Import {
+        from: Option<String>,
+        name: String,
+    },
 }
 
-/// One step of a lookup chain for existence / test queries.
+/// One lookup step shared by type, value and existence queries.
 #[derive(Debug)]
 pub(crate) struct Chain<'a> {
     pub(crate) file: &'a Path,
@@ -84,65 +90,71 @@ impl Chain<'_> {
         std::iter::successors(chain, |step| step.parent)
     }
 
-    fn contains(
-        chain: Option<&Chain<'_>>,
-        target: (&Path, &str, Namespace),
-        arguments: &[String],
-    ) -> bool {
-        let same = |step: &&Chain<'_>| same_chain_step(step, target);
-        let exact = Chain::steps(chain).filter(same).any(|step| step.arguments == arguments);
-        let capped = Chain::steps(chain).filter(same).nth(MAX_SELF_RECURSION).is_some();
-        exact || capped
+    fn key(&self) -> (&Path, &str, Namespace) {
+        (self.file, self.name, self.namespace)
+    }
+
+    fn repeats(&self) -> bool {
+        let same = Self::steps(self.parent).filter(|step| step.key() == self.key());
+        same.enumerate()
+            .any(|(depth, step)| depth >= MAX_SELF_RECURSION || step.arguments == self.arguments)
     }
 }
 
-fn same_chain_step(step: &Chain<'_>, target: (&Path, &str, Namespace)) -> bool {
-    step.file == target.0 && step.name == target.1 && step.namespace == target.2
-}
-
-/// The names one `.d.ts` file declares or brings in, plus its raw source text.
+/// The names one `.d.ts` file declares or brings in.
 #[derive(Debug, Default)]
 pub(crate) struct DeclarationFile {
-    /// Shared file source for on-demand Oxc arena parsing.
-    source: Option<Arc<str>>,
+    /// Synthetic test inputs built without a caller-owned arena.
+    #[cfg(test)]
+    source: Option<String>,
     /// Lexical type bindings, kept separate from exported spellings.
     names: BTreeMap<String, BindingKind>,
     /// Value bindings (`declare const X: ...` or `const X = ... as const`) used by `typeof X`.
-    values: BTreeMap<String, BindingKind>,
+    values: BTreeSet<String>,
     /// Public re-exports / renamed exports.
     exports: BTreeMap<String, BindingKind>,
-    /// Every type, interface, enum and class name the file declares, modelled or not.
-    declared: BTreeSet<String>,
     /// Specifiers of `export * from`.
     stars: Vec<String>,
     /// Where each specifier of `import`, `export from` and `export *` leads.
-    resolved: BTreeMap<String, PathBuf>,
-    /// The locked packages a specifier led to that the cache lacks.
-    missing: BTreeSet<UncachedPackage>,
-    /// The paths a build script watches to learn that a specifier leads
-    /// somewhere: the cache directory of each missing package, the best
-    /// candidate of each specifier that led nowhere.
-    absent: BTreeSet<PathBuf>,
+    imports: BTreeMap<String, Resolution>,
 }
 
 impl DeclarationFile {
-    /// The paths whose appearing may resolve a specifier of this file.
-    pub(crate) fn absent(&self) -> impl Iterator<Item = &PathBuf> {
-        self.absent.iter()
+    fn resolve(&self, specifier: &str) -> Option<&PathBuf> {
+        self.imports.get(specifier)?.file()
     }
 
-    /// The files this one imports from.
+    fn absent(&self) -> impl Iterator<Item = &PathBuf> {
+        self.imports.values().filter_map(|res| match res {
+            Resolution::NotCached(pkg) => pkg.dir.as_ref(),
+            Resolution::Nowhere(wanted) => wanted.as_ref(),
+            Resolution::Found(_) => None,
+        })
+    }
+
     pub(crate) fn links(&self) -> impl Iterator<Item = &PathBuf> {
-        self.resolved.values()
+        self.imports.values().filter_map(Resolution::file)
     }
 
-    /// The locked packages a specifier led to that the cache lacks.
     pub(crate) fn missing(&self) -> impl Iterator<Item = &UncachedPackage> {
-        self.missing.iter()
+        self.imports.values().filter_map(|res| match res {
+            Resolution::NotCached(pkg) => Some(pkg),
+            Resolution::Found(_) | Resolution::Nowhere(_) => None,
+        })
+    }
+}
+
+impl Resolution {
+    fn file(&self) -> Option<&PathBuf> {
+        match self {
+            Self::Found(path) => Some(path),
+            Self::NotCached(_) | Self::Nowhere(_) => None,
+        }
     }
 }
 
 /// Where a specifier leads.
+#[derive(Debug)]
 pub(crate) enum Resolution {
     /// The declaration file.
     Found(PathBuf),
@@ -176,30 +188,17 @@ pub(crate) enum LookupOutcome {
 }
 
 /// Arena-allocated type or interface definition in its declaring file.
-#[derive(Clone)]
-pub(crate) enum ArenaTypeDef<'a> {
-    Alias {
-        params: &'a [TSTypeParameter<'a>],
-        body: &'a TSType<'a>,
-    },
-    Interface {
-        params: &'a [TSTypeParameter<'a>],
-        extends: &'a [TSInterfaceHeritage<'a>],
-        members: &'a [TSSignature<'a>],
-    },
+enum ArenaTypeDef<'a> {
+    Alias(&'a TSTypeAliasDeclaration<'a>),
+    Interface(&'a TSInterfaceDeclaration<'a>),
     Enum(Vec<UnionMember>),
-    Import {
-        from: Option<&'a str>,
-        name: &'a str,
-    },
+    Import { from: &'a str, name: &'a str },
 }
 
-/// Arena-allocated value binding (`declare const`, `const = ... as const`, enum).
-#[derive(Clone)]
-pub(crate) enum ArenaValueDef<'a> {
+/// Arena-allocated value binding (`declare const`, `const = ... as const`).
+enum ArenaValueDef<'a> {
     Type(&'a TSType<'a>),
     Expr(&'a Expression<'a>),
-    Enum(Vec<UnionMember>),
 }
 
 /// Arena AST target reached after following imports and re-exports.
@@ -241,49 +240,98 @@ pub(crate) enum ArenaTarget<'a> {
     Cutoff,
 }
 
+/// The package graph and the ASTs used to discover its edges.
+pub(crate) struct LoadedDeclarations<'a> {
+    pub(crate) graph: Declarations,
+    pub(crate) modules: BTreeMap<PathBuf, ArenaModule<'a>>,
+}
+
+/// Evaluation borrows the package index; standalone test fixtures can instead
+/// supply source text to parse in the evaluation allocator.
+pub(crate) trait DeclarationSource {
+    fn arena<'a>(&'a self, allocator: &'a Allocator) -> ArenaDeclarations<'a>;
+
+    #[cfg(test)]
+    fn lookup(&self, file: &Path, name: &str) -> Option<ResolvedType> {
+        let allocator = Allocator::default();
+        let arena = self.arena(&allocator);
+        model::lookup_resolved(
+            &allocator,
+            &arena,
+            &Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical },
+            &model::TypeLookup::new(arena.declarations(), file, &[]),
+        )
+    }
+}
+
+impl DeclarationSource for LoadedDeclarations<'_> {
+    fn arena<'a>(&'a self, _allocator: &'a Allocator) -> ArenaDeclarations<'a> {
+        ArenaDeclarations { declarations: &self.graph, modules: ModuleIndex::Loaded(&self.modules) }
+    }
+}
+
+#[cfg(test)]
+impl DeclarationSource for Declarations {
+    fn arena<'a>(&'a self, allocator: &'a Allocator) -> ArenaDeclarations<'a> {
+        let modules = self
+            .modules
+            .iter()
+            .filter_map(|(path, file)| Some((path.as_path(), file.source.as_deref()?)))
+            .filter_map(|(path, source)| Some((path, parse_program(allocator, source)?)))
+            .map(|(path, program)| (path, build_arena_module(program)))
+            .collect();
+        ArenaDeclarations { declarations: self, modules: ModuleIndex::Fixture(modules) }
+    }
+}
+
+enum ModuleIndex<'a> {
+    Loaded(&'a BTreeMap<PathBuf, ArenaModule<'a>>),
+    #[cfg(test)]
+    Fixture(BTreeMap<&'a Path, ArenaModule<'a>>),
+}
+
+impl<'a> ModuleIndex<'a> {
+    fn get_key_value(&self, path: &Path) -> Option<(&'a Path, &ArenaModule<'a>)> {
+        match self {
+            Self::Loaded(m) => m.get_key_value(path).map(|(k, v)| (k.as_path(), v)),
+            #[cfg(test)]
+            Self::Fixture(m) => m.get_key_value(path).map(|(k, v)| (*k, v)),
+        }
+    }
+
+    fn get(&self, path: &Path) -> Option<&ArenaModule<'a>> {
+        self.get_key_value(path).map(|(_, module)| module)
+    }
+}
+
 /// One parsed `.d.ts` module inside an evaluation pass's Oxc arena.
 pub(crate) struct ArenaModule<'a> {
     pub(crate) source: &'a str,
     types: BTreeMap<&'a str, ArenaTypeDef<'a>>,
     values: BTreeMap<&'a str, ArenaValueDef<'a>>,
-    exports: BTreeMap<&'a str, ArenaTypeDef<'a>>,
     class_params: BTreeMap<&'a str, &'a [TSTypeParameter<'a>]>,
-    declared: BTreeSet<&'a str>,
-    stars: Vec<&'a str>,
 }
 
 /// All `.d.ts` files of a [`Declarations`] parsed once into a single stack-scoped
 /// [`oxc_allocator::Allocator`] with zero `unsafe`.
 pub(crate) struct ArenaDeclarations<'a> {
     declarations: &'a Declarations,
-    modules: BTreeMap<&'a Path, ArenaModule<'a>>,
+    modules: ModuleIndex<'a>,
 }
 
-/// One step of an in-arena lookup chain for cycle/package-depth termination.
-pub(crate) struct ArenaChain<'a> {
-    pub(crate) file: &'a Path,
-    pub(crate) name: &'a str,
-    pub(crate) namespace: Namespace,
-    pub(crate) parent: Option<&'a ArenaChain<'a>>,
-}
-
-impl ArenaChain<'_> {
-    fn steps<'b>(chain: Option<&'b ArenaChain<'b>>) -> impl Iterator<Item = &'b ArenaChain<'b>> {
-        std::iter::successors(chain, |step| step.parent)
-    }
-
-    fn contains(chain: Option<&ArenaChain<'_>>, file: &Path, name: &str, ns: Namespace) -> bool {
-        Self::steps(chain)
-            .any(|step| step.file == file && step.name == name && step.namespace == ns)
-    }
+pub(crate) fn is_declaration_path(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"].iter().any(|suffix| path.ends_with(suffix))
 }
 
 /// The preferred declaration file for a manifest module path such as `a/b.js`.
 fn preferred_entry(types_dir: &Path, module: &str) -> PathBuf {
     let path = types_dir.join(module.trim_start_matches("./"));
+    if is_declaration_path(module) {
+        return path;
+    }
     let extension = match path.extension().and_then(|ext| ext.to_str()) {
-        Some("mjs") => "d.mts",
-        Some("cjs") => "d.cts",
+        Some("mjs" | "mts") => "d.mts",
+        Some("cjs" | "cts") => "d.cts",
         _ => "d.ts",
     };
     path.with_extension(extension)
@@ -350,19 +398,9 @@ impl Declarations {
         self.entry_fallbacks.get(&preferred).cloned().unwrap_or(preferred)
     }
 
-    /// Parses every loaded `.d.ts` file once into `allocator` for an evaluation pass.
-    pub(crate) fn parse_arena<'a>(&'a self, allocator: &'a Allocator) -> ArenaDeclarations<'a> {
-        let modules = self
-            .modules
-            .iter()
-            .filter_map(|(path, file)| parse_arena_entry(allocator, path, file))
-            .collect();
-        ArenaDeclarations { declarations: self, modules }
-    }
-
     /// Resolves `specifier` imported inside `file` to its declaration path, if known.
     pub(crate) fn resolve_import(&self, file: &Path, specifier: &str) -> Option<&Path> {
-        self.modules.get(file)?.resolved.get(specifier).map(PathBuf::as_path)
+        self.modules.get(file)?.resolve(specifier).map(PathBuf::as_path)
     }
 
     /// Whether `file` belongs to the target package rather than a dependency in the cache.
@@ -379,29 +417,16 @@ impl Declarations {
 
     /// Whether entering `file` exceeds `MAX_PACKAGE_DEPTH` given already-visited `packages`.
     pub(crate) fn exceeds_package_depth(&self, file: &Path, packages: &[&Path]) -> bool {
-        self.dependency_root(file).is_some_and(|package| package_over_limit(package, packages))
+        self.dependency_root(file)
+            .is_some_and(|package| package_over_limit(package, packages.iter().copied()))
     }
 
     /// The declaration file where `name` is declared when `file` imports or
     /// re-exports it from another module, or `None` when `name` is declared in
     /// `file` itself or not found.
     pub(crate) fn declaration_file(&self, file: &Path, name: &str) -> Option<PathBuf> {
-        let link =
-            Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical };
-        let found = lookup_binding(self, &link, &opaque_path)?;
-        found.filter(|resolved| resolved != file)
-    }
-
-    /// Looks the name of `link` up in its file, following imports and re-exports.
-    #[cfg(test)]
-    pub(crate) fn lookup(
-        &self,
-        link: &Chain<'_>,
-        caller: &model::TypeLookup<'_>,
-    ) -> Option<ResolvedType> {
-        let allocator = Allocator::default();
-        let arena = self.parse_arena(&allocator);
-        model::lookup_resolved(&allocator, &arena, link, caller)
+        let found = opaque_path(self, file, name)?;
+        (found != file).then(|| found.to_path_buf())
     }
 
     /// Looks the name of `link` up in its file, returning full analysis.
@@ -412,7 +437,7 @@ impl Declarations {
         caller: &model::TypeLookup<'_>,
     ) -> LookupOutcome {
         let allocator = Allocator::default();
-        let arena = self.parse_arena(&allocator);
+        let arena = self.arena(&allocator);
         model::lookup_analysis_in(&allocator, &arena, link, caller)
     }
 
@@ -420,8 +445,10 @@ impl Declarations {
     pub(crate) fn declares(&self, file: &Path, name: &str, chain: Option<&Chain<'_>>) -> bool {
         let link =
             Chain { file, name, arguments: &[], parent: chain, namespace: Namespace::Lexical };
-        lookup_binding(self, &link, &|_, target| !matches!(target, BindingTarget::CutOff))
-            .unwrap_or(false)
+        matches!(
+            lookup_binding(self, &link, &[]),
+            Some(BindingTarget::Local { .. } | BindingTarget::Opaque(_))
+        )
     }
 
     /// Whether a public name leads to a declaration, modelled or opaque.
@@ -433,17 +460,10 @@ impl Declarations {
     ) -> bool {
         let link =
             Chain { file, name, arguments: &[], parent: chain, namespace: Namespace::Exported };
-        lookup_binding(self, &link, &|_, target| !matches!(target, BindingTarget::CutOff))
-            .unwrap_or(false)
-    }
-
-    /// Whether looking into `file` would exceed [`MAX_CHAIN_DEPTH`] hops or
-    /// enter a dependency package beyond [`MAX_PACKAGE_DEPTH`] packages.
-    fn too_deep(&self, file: &Path, chain: Option<&Chain<'_>>) -> bool {
-        Chain::steps(chain).take(MAX_CHAIN_DEPTH).count() >= MAX_CHAIN_DEPTH
-            || self
-                .dependency_root(file)
-                .is_some_and(|package| one_package_too_many(self, package, chain))
+        matches!(
+            lookup_binding(self, &link, &[]),
+            Some(BindingTarget::Local { .. } | BindingTarget::Opaque(_))
+        )
     }
 
     /// The `<cache>/<algorithm>/<hex>` directory `file` lies in, if any.
@@ -484,7 +504,7 @@ impl<'a> ArenaDeclarations<'a> {
     }
 
     pub(crate) fn path_key(&self, path: &Path) -> Option<&'a Path> {
-        self.modules.get_key_value(path).map(|(key, _)| *key)
+        self.modules.get_key_value(path).map(|(key, _)| key)
     }
 
     pub(crate) fn class_type_scope(
@@ -492,45 +512,9 @@ impl<'a> ArenaDeclarations<'a> {
         file: &'a Path,
         class: &str,
     ) -> Option<(&'a Path, &'a [TSTypeParameter<'a>], &'a str)> {
-        let link = Chain {
-            file,
-            name: class,
-            arguments: &[],
-            parent: None,
-            namespace: Namespace::Lexical,
-        };
-        let resolved_file = lookup_binding(self.declarations, &link, &opaque_path)?;
-        let (key_path, module) = self.modules.get_key_value(resolved_file?.as_path())?;
-        let params = module.class_params.get(class).copied()?;
-        Some((*key_path, params, module.source))
-    }
-
-    pub(crate) fn resolve_type_target(
-        &self,
-        query: TargetQuery<'a, '_>,
-        packages: &[&'a Path],
-    ) -> Option<ArenaTarget<'a>> {
-        let link = ArenaChain {
-            file: query.file,
-            name: query.name,
-            namespace: query.namespace,
-            parent: None,
-        };
-        resolve_arena_type(ResolveCtx { arena: self, extra: packages, depth: 0 }, &link)
-    }
-
-    pub(crate) fn resolve_value_target(
-        &self,
-        query: TargetQuery<'a, '_>,
-        packages: &[&'a Path],
-    ) -> Option<ArenaTarget<'a>> {
-        let link = ArenaChain {
-            file: query.file,
-            name: query.name,
-            namespace: query.namespace,
-            parent: None,
-        };
-        resolve_arena_value(ResolveCtx { arena: self, extra: packages, depth: 0 }, &link)
+        let path = opaque_path(self.declarations, file, class)?;
+        let module = self.modules.get(path)?;
+        Some((path, module.class_params.get(class)?, module.source))
     }
 
     pub(crate) fn resolve_declared_target(
@@ -539,496 +523,212 @@ impl<'a> ArenaDeclarations<'a> {
         namespace: Namespace,
         packages: &[&'a Path],
     ) -> Option<ArenaTarget<'a>> {
-        let is_value = matches!(namespace, Namespace::ValueLexical | Namespace::ValueExported);
-        let file = find_single_owner(self.declarations, name, is_value)?;
-        let query = TargetQuery { file: self.path_key(file)?, name, namespace };
-        resolve_target_by_ns(self, query, packages)
+        let file = single_owner(self.declarations, name, namespace)?;
+        self.resolve_target(TargetQuery { file, name, namespace }, packages)
     }
-}
 
-fn resolve_target_by_ns<'a>(
-    arena: &ArenaDeclarations<'a>,
-    query: TargetQuery<'a, '_>,
-    packages: &[&'a Path],
-) -> Option<ArenaTarget<'a>> {
-    if matches!(query.namespace, Namespace::ValueLexical | Namespace::ValueExported) {
-        arena.resolve_value_target(query, packages)
-    } else {
-        arena.resolve_type_target(query, packages)
-    }
-}
-
-fn find_single_owner<'d>(
-    declarations: &'d Declarations,
-    name: &str,
-    is_value: bool,
-) -> Option<&'d Path> {
-    let mut owners = declarations
-        .modules
-        .iter()
-        .filter(|(file, module)| {
-            declarations.dependency_root(file).is_none() && owns_binding(module, name, is_value)
-        })
-        .map(|(file, _)| file.as_path());
-    let first = owners.next()?;
-    owners.next().is_none().then_some(first)
-}
-
-fn parse_arena_entry<'a>(
-    allocator: &'a Allocator,
-    path: &'a Path,
-    file: &'a DeclarationFile,
-) -> Option<(&'a Path, ArenaModule<'a>)> {
-    let source = file.source.as_deref()?;
-    Some((path, parse_arena_module(allocator, source)))
-}
-
-fn opaque_path(resolved_file: Option<&Path>, target: BindingTarget) -> Option<PathBuf> {
-    resolved_file.filter(|_| matches!(target, BindingTarget::Opaque)).map(Path::to_path_buf)
-}
-
-fn package_over_limit(package: &Path, packages: &[&Path]) -> bool {
-    let distinct: BTreeSet<&Path> = packages.iter().copied().collect();
-    !distinct.contains(package) && distinct.len() >= MAX_PACKAGE_DEPTH
-}
-
-fn one_package_too_many(
-    declarations: &Declarations,
-    package: &Path,
-    chain: Option<&Chain<'_>>,
-) -> bool {
-    let packages: BTreeSet<&Path> =
-        Chain::steps(chain).filter_map(|step| declarations.dependency_root(step.file)).collect();
-    !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
-}
-
-fn chain_dependency_packages<'a>(
-    declarations: &'a Declarations,
-    chain: Option<&ArenaChain<'_>>,
-    file: &'a Path,
-) -> Vec<&'a Path> {
-    let set: BTreeSet<&'a Path> = ArenaChain::steps(chain)
-        .filter_map(|step| declarations.modules.get_key_value(step.file).map(|(p, _)| p.as_path()))
-        .chain(std::iter::once(file))
-        .filter_map(|path| declarations.dependency_root(path))
-        .collect();
-    set.into_iter().collect()
-}
-
-#[derive(Clone, Copy)]
-struct ResolveCtx<'r, 'a> {
-    arena: &'r ArenaDeclarations<'a>,
-    extra: &'r [&'a Path],
-    depth: usize,
-}
-
-impl ResolveCtx<'_, '_> {
-    const fn deeper(self) -> Self {
-        Self { depth: self.depth + 1, ..self }
-    }
-}
-
-fn arena_too_deep(ctx: ResolveCtx<'_, '_>, link: &ArenaChain<'_>) -> bool {
-    if ctx.depth >= MAX_CHAIN_DEPTH {
-        return true;
-    }
-    let Some(package) = ctx.arena.declarations.dependency_root(link.file) else {
-        return false;
-    };
-    let packages: BTreeSet<&Path> = ArenaChain::steps(link.parent)
-        .filter_map(|step| ctx.arena.declarations.dependency_root(step.file))
-        .chain(ctx.extra.iter().copied())
-        .collect();
-    !packages.contains(package) && packages.len() >= MAX_PACKAGE_DEPTH
-}
-
-fn resolve_arena_type<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    if arena_too_deep(ctx, link)
-        || ArenaChain::contains(link.parent, link.file, link.name, link.namespace)
-    {
-        return Some(ArenaTarget::Cutoff);
-    }
-    let (&file, module) = ctx.arena.modules.get_key_value(link.file)?;
-    let map = match link.namespace {
-        Namespace::Lexical => &module.types,
-        Namespace::Exported => &module.exports,
-        Namespace::ValueLexical | Namespace::ValueExported => return None,
-    };
-    if let Some(def) = map.get(link.name) {
-        return follow_arena_type_def(ctx, file, def, link);
-    }
-    resolve_arena_type_fallback(ctx, file, module, link)
-}
-
-fn resolve_arena_type_fallback<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    file: &'a Path,
-    module: &ArenaModule<'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    match link.namespace {
-        Namespace::Exported
-            if module.types.contains_key(link.name) || module.declared.contains(link.name) =>
-        {
-            let next = ArenaChain {
-                file,
-                name: link.name,
-                namespace: Namespace::Lexical,
-                parent: Some(link),
-            };
-            resolve_arena_type(ctx.deeper(), &next)
-        }
-        Namespace::Lexical if module.declared.contains(link.name) => Some(ArenaTarget::Opaque),
-        Namespace::Lexical if link.parent.is_none() => {
-            let next = ArenaChain {
-                file,
-                name: link.name,
-                namespace: Namespace::Exported,
-                parent: Some(link),
-            };
-            resolve_arena_type(ctx.deeper(), &next)
-        }
-        Namespace::Exported
-        | Namespace::Lexical
-        | Namespace::ValueLexical
-        | Namespace::ValueExported => follow_arena_stars(ctx, file, module, link),
-    }
-}
-
-fn follow_arena_type_def<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    file: &'a Path,
-    def: &ArenaTypeDef<'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    let resolved_name = ctx
-        .arena
-        .modules
-        .get(file)
-        .and_then(|m| m.types.get_key_value(link.name).map(|(k, _)| *k))
-        .unwrap_or("");
-    match def {
-        ArenaTypeDef::Alias { params, body } => Some(ArenaTarget::Alias {
-            file,
-            resolved_name,
-            params,
-            body,
-            source: ctx.arena.modules.get(file)?.source,
-            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
-        }),
-        ArenaTypeDef::Interface { params, extends, members } => Some(ArenaTarget::Interface {
-            file,
-            resolved_name,
-            params,
-            extends,
-            members,
-            source: ctx.arena.modules.get(file)?.source,
-            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
-        }),
-        ArenaTypeDef::Enum(members) => {
-            Some(ArenaTarget::Enum { resolved_name, members: members.clone() })
-        }
-        ArenaTypeDef::Import { from: Some(from), name } => {
-            let target_file = ctx.arena.declarations.resolve_import(file, from)?;
-            let next = ArenaChain {
-                file: target_file,
-                name,
-                namespace: exported_for(link.namespace),
-                parent: Some(link),
-            };
-            resolve_arena_type(ctx.deeper(), &next)
-        }
-        ArenaTypeDef::Import { from: None, name } => {
-            let next = ArenaChain {
-                file,
-                name,
-                namespace: lexical_for(link.namespace),
-                parent: Some(link),
-            };
-            resolve_arena_type(ctx.deeper(), &next)
-        }
-    }
-}
-
-fn resolve_arena_value<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    if arena_too_deep(ctx, link)
-        || ArenaChain::contains(link.parent, link.file, link.name, link.namespace)
-    {
-        return Some(ArenaTarget::Cutoff);
-    }
-    let (&file, module) = ctx.arena.modules.get_key_value(link.file)?;
-    if link.namespace == Namespace::ValueExported {
-        return resolve_arena_value_exported(ctx, file, module, link);
-    }
-    if let Some(def) = module.values.get(link.name) {
-        return follow_arena_value_def(ctx, file, def, link);
-    }
-    match module.types.get(link.name) {
-        Some(def @ (ArenaTypeDef::Import { .. } | ArenaTypeDef::Enum(_))) => {
-            follow_arena_type_for_value(ctx, file, def, link)
-        }
-        _ if link.parent.is_none() => {
-            let next = ArenaChain {
-                file,
-                name: link.name,
-                namespace: Namespace::ValueExported,
-                parent: Some(link),
-            };
-            resolve_arena_value(ctx.deeper(), &next)
-        }
-        _ => follow_arena_stars(ctx, file, module, link),
-    }
-}
-
-fn resolve_arena_value_exported<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    file: &'a Path,
-    module: &ArenaModule<'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    if let Some(def) = module.exports.get(link.name) {
-        return follow_arena_type_for_value(ctx, file, def, link);
-    }
-    if module.values.contains_key(link.name)
-        || matches!(
-            module.types.get(link.name),
-            Some(ArenaTypeDef::Import { .. } | ArenaTypeDef::Enum(_))
-        )
-    {
-        let next = ArenaChain {
-            file,
-            name: link.name,
-            namespace: Namespace::ValueLexical,
-            parent: Some(link),
+    pub(crate) fn resolve_target(
+        &self,
+        query: TargetQuery<'a, '_>,
+        packages: &[&'a Path],
+    ) -> Option<ArenaTarget<'a>> {
+        let link = Chain {
+            file: query.file,
+            name: query.name,
+            namespace: query.namespace,
+            parent: None,
+            arguments: &[],
         };
-        return resolve_arena_value(ctx.deeper(), &next);
+        let binding = lookup_binding(self.declarations, &link, packages)?;
+        arena_target(&self.modules, binding)
     }
-    follow_arena_stars(ctx, file, module, link)
 }
 
-fn follow_arena_value_def<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    file: &'a Path,
+fn single_owner<'a>(
+    declarations: &'a Declarations,
+    name: &str,
+    namespace: Namespace,
+) -> Option<&'a Path> {
+    let mut owners = declarations.modules.iter().filter(|(file, module)| {
+        declarations.is_package_own(file)
+            && matches!(
+                binding(module, name, lexical_for(namespace)),
+                Some((_, BindingKind::Local | BindingKind::Enum))
+            )
+    });
+    let (file, _) = owners.next()?;
+    owners.next().is_none().then_some(file)
+}
+
+fn opaque_path<'a>(declarations: &'a Declarations, file: &Path, name: &str) -> Option<&'a Path> {
+    let link = Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical };
+    match lookup_binding(declarations, &link, &[])? {
+        BindingTarget::Opaque(path) => Some(path),
+        BindingTarget::Local { .. } | BindingTarget::CutOff => None,
+    }
+}
+
+fn arena_target<'a>(
+    modules: &ModuleIndex<'a>,
+    binding: BindingTarget<'a>,
+) -> Option<ArenaTarget<'a>> {
+    let (query, packages) = match binding {
+        BindingTarget::CutOff => return Some(ArenaTarget::Cutoff),
+        BindingTarget::Opaque(_) => return Some(ArenaTarget::Opaque),
+        BindingTarget::Local { target, visited } => (target, visited),
+    };
+    let TargetQuery { file, name: resolved_name, namespace } = query;
+    let module = modules.get(file)?;
+    let source = module.source;
+    let def = module.types.get(resolved_name);
+    if let Some(ArenaTypeDef::Enum(members)) = def {
+        return Some(ArenaTarget::Enum { resolved_name, members: members.clone() });
+    }
+    if lexical_for(namespace) == Namespace::ValueLexical {
+        return Some(value_target(module.values.get(resolved_name)?, file, source, packages));
+    }
+    match def? {
+        ArenaTypeDef::Alias(alias) => Some(ArenaTarget::Alias {
+            file,
+            resolved_name,
+            params: type_parameters(alias.type_parameters.as_deref()),
+            body: &alias.type_annotation,
+            source,
+            packages,
+        }),
+        ArenaTypeDef::Interface(iface) => Some(ArenaTarget::Interface {
+            file,
+            resolved_name,
+            params: type_parameters(iface.type_parameters.as_deref()),
+            extends: &iface.extends,
+            members: &iface.body.body,
+            source,
+            packages,
+        }),
+        ArenaTypeDef::Import { .. } | ArenaTypeDef::Enum(_) => None,
+    }
+}
+
+fn value_target<'a>(
     def: &ArenaValueDef<'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    let module = ctx.arena.modules.get(file)?;
+    file: &'a Path,
+    source: &'a str,
+    packages: Vec<&'a Path>,
+) -> ArenaTarget<'a> {
     match def {
-        ArenaValueDef::Type(body) => Some(ArenaTarget::ValueType {
-            file,
-            body,
-            source: module.source,
-            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
-        }),
-        ArenaValueDef::Expr(expr) => Some(ArenaTarget::ValueExpr {
-            file,
-            expr,
-            source: module.source,
-            packages: chain_dependency_packages(ctx.arena.declarations, Some(link), file),
-        }),
-        ArenaValueDef::Enum(members) => Some(ArenaTarget::Enum {
-            resolved_name: module.values.get_key_value(link.name).map(|(k, _)| *k).unwrap_or(""),
-            members: members.clone(),
-        }),
+        ArenaValueDef::Type(body) => ArenaTarget::ValueType { file, body, source, packages },
+        ArenaValueDef::Expr(expr) => ArenaTarget::ValueExpr { file, expr, source, packages },
     }
 }
 
-fn follow_arena_type_for_value<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    file: &'a Path,
-    def: &ArenaTypeDef<'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    match def {
-        ArenaTypeDef::Enum(members) => Some(ArenaTarget::Enum {
-            resolved_name: enum_value_name(ctx.arena, file, link)?,
-            members: members.clone(),
-        }),
-        ArenaTypeDef::Import { from: Some(from), name } => {
-            let target_file = ctx.arena.declarations.resolve_import(file, from)?;
-            let next = ArenaChain {
-                file: target_file,
-                name,
-                namespace: Namespace::ValueExported,
-                parent: Some(link),
-            };
-            resolve_arena_value(ctx.deeper(), &next)
-        }
-        ArenaTypeDef::Import { from: None, name } => {
-            let next =
-                ArenaChain { file, name, namespace: Namespace::ValueLexical, parent: Some(link) };
-            resolve_arena_value(ctx.deeper(), &next)
-        }
-        ArenaTypeDef::Alias { .. } | ArenaTypeDef::Interface { .. } => None,
+fn binding<'a>(
+    module: &'a DeclarationFile,
+    name: &str,
+    namespace: Namespace,
+) -> Option<(&'a str, &'a BindingKind)> {
+    if namespace == Namespace::ValueLexical
+        && let Some(key) = module.values.get(name)
+    {
+        return Some((key, &BindingKind::Local));
     }
+    let (key, kind) = match namespace {
+        Namespace::Exported | Namespace::ValueExported => module.exports.get_key_value(name)?,
+        Namespace::Lexical => module.names.get_key_value(name)?,
+        Namespace::ValueLexical => module
+            .names
+            .get_key_value(name)
+            .filter(|(_, kind)| matches!(kind, BindingKind::Import { .. } | BindingKind::Enum))?,
+    };
+    Some((key, kind))
 }
 
-fn enum_value_name<'a>(
-    arena: &ArenaDeclarations<'a>,
-    file: &'a Path,
-    link: &ArenaChain<'_>,
-) -> Option<&'a str> {
-    if link.namespace == Namespace::ValueExported {
-        return Some("");
-    }
-    Some(arena.modules.get(file)?.types.get_key_value(link.name).map(|(k, _)| *k).unwrap_or(""))
-}
-
-fn follow_arena_stars<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    file: &'a Path,
-    module: &ArenaModule<'a>,
-    link: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    let ns = exported_for(link.namespace);
-    module
-        .stars
-        .iter()
-        .filter_map(|from| ctx.arena.declarations.resolve_import(file, from))
-        .find_map(|target| {
-            let next =
-                ArenaChain { file: target, name: link.name, namespace: ns, parent: Some(link) };
-            resolve_star_next(ctx.deeper(), &next)
-        })
-}
-
-fn resolve_star_next<'a>(
-    ctx: ResolveCtx<'_, 'a>,
-    next: &ArenaChain<'_>,
-) -> Option<ArenaTarget<'a>> {
-    if matches!(next.namespace, Namespace::ValueLexical | Namespace::ValueExported) {
-        resolve_arena_value(ctx, next)
-    } else {
-        resolve_arena_type(ctx, next)
-    }
-}
-
-fn owns_binding(module: &DeclarationFile, name: &str, is_value: bool) -> bool {
-    if is_value {
-        matches!(module.values.get(name), Some(BindingKind::Local { .. }))
-            || matches!(module.names.get(name), Some(BindingKind::Local { is_enum: true }))
-    } else {
-        matches!(module.names.get(name), Some(BindingKind::Local { .. }))
-    }
-}
-
-#[derive(Clone, Copy)]
-enum BindingTarget {
-    Modelled,
-    Opaque,
+enum BindingTarget<'a> {
+    Local { target: TargetQuery<'a, 'a>, visited: Vec<&'a Path> },
+    Opaque(&'a Path),
     CutOff,
 }
 
-fn lookup_binding<'a, T>(
+fn package_over_limit<'a>(package: &Path, packages: impl IntoIterator<Item = &'a Path>) -> bool {
+    let distinct: BTreeSet<_> = packages.into_iter().collect();
+    !distinct.contains(package) && distinct.len() >= MAX_PACKAGE_DEPTH
+}
+
+// Existence checks and AST lookup must follow exactly the same edges and cutoffs.
+fn lookup_binding<'a>(
     declarations: &'a Declarations,
     link: &Chain<'_>,
-    read: &impl Fn(Option<&'a Path>, BindingTarget) -> T,
-) -> Option<T> {
-    lookup_binding_inner(LookupEnv { declarations, read }, link)
+    extra: &[&Path],
+) -> Option<BindingTarget<'a>> {
+    search_binding(declarations, link, extra, &mut crate::Seen::default())
 }
 
-struct LookupEnv<'a, 'f, F> {
+// A shorter path or a different package history can still reach a binding.
+type StarVisits<'a> = crate::Seen<(&'a Path, String, Namespace, usize, BTreeSet<&'a Path>)>;
+
+fn search_binding<'a>(
     declarations: &'a Declarations,
-    read: &'f F,
-}
-
-impl<F> Copy for LookupEnv<'_, '_, F> {}
-
-impl<F> Clone for LookupEnv<'_, '_, F> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-fn lookup_binding_inner<'a, T, F: Fn(Option<&'a Path>, BindingTarget) -> T>(
-    env: LookupEnv<'a, '_, F>,
     link: &Chain<'_>,
-) -> Option<T> {
-    if env.declarations.too_deep(link.file, link.parent)
-        || Chain::contains(link.parent, (link.file, link.name, link.namespace), link.arguments)
+    extra: &[&Path],
+    visits: &mut StarVisits<'a>,
+) -> Option<BindingTarget<'a>> {
+    let depth = Chain::steps(link.parent).take(MAX_CHAIN_DEPTH).count();
+    if depth >= MAX_CHAIN_DEPTH
+        || link.repeats()
+        || declarations.dependency_root(link.file).is_some_and(|package| {
+            let visited = Chain::steps(link.parent)
+                .filter_map(|step| declarations.dependency_root(step.file));
+            package_over_limit(package, visited.chain(extra.iter().copied()))
+        })
     {
-        return Some((env.read)(None, BindingTarget::CutOff));
+        return Some(BindingTarget::CutOff);
     }
-    let (file, module) = env.declarations.modules.get_key_value(link.file)?;
-    let names = match link.namespace {
-        Namespace::Lexical => &module.names,
-        Namespace::Exported => &module.exports,
-        Namespace::ValueLexical | Namespace::ValueExported => return None,
+    let (file, module) = declarations.modules.get_key_value(link.file)?;
+    let lexical = lexical_for(link.namespace);
+    let exported = exported_for(link.namespace);
+    let packages = || {
+        Chain::steps(Some(link))
+            .filter_map(|step| declarations.dependency_package(step.file))
+            .collect::<BTreeSet<_>>()
     };
-    match names.get(link.name) {
-        Some(BindingKind::Local { .. }) => Some((env.read)(Some(file), BindingTarget::Modelled)),
-        Some(BindingKind::Import { from: Some(from), name }) => {
-            let next = Chain {
-                file: module.resolved.get(from)?,
-                name,
-                arguments: link.arguments,
-                parent: Some(link),
-                namespace: exported_for(link.namespace),
-            };
-            lookup_binding_inner(env, &next)
-        }
-        Some(BindingKind::Import { from: None, name }) => {
-            let next = Chain {
-                file,
-                name,
-                arguments: link.arguments,
-                parent: Some(link),
-                namespace: lexical_for(link.namespace),
-            };
-            lookup_binding_inner(env, &next)
-        }
-        None => lookup_binding_fallback(env, file, module, link),
-    }
-}
-
-fn lookup_binding_fallback<'a, T, F: Fn(Option<&'a Path>, BindingTarget) -> T>(
-    env: LookupEnv<'a, '_, F>,
-    file: &'a Path,
-    module: &'a DeclarationFile,
-    link: &Chain<'_>,
-) -> Option<T> {
-    if link.namespace == Namespace::Exported
-        && (module.names.contains_key(link.name) || module.declared.contains(link.name))
+    if module.stars.len() > 1
+        && !visits.record((file, link.name.to_owned(), link.namespace, depth, packages()))
     {
-        let next = Chain {
-            file,
-            name: link.name,
-            arguments: link.arguments,
-            parent: Some(link),
-            namespace: Namespace::Lexical,
-        };
-        return lookup_binding_inner(env, &next);
+        return None;
     }
-    if link.namespace == Namespace::Lexical && module.declared.contains(link.name) {
-        return Some((env.read)(Some(file), BindingTarget::Opaque));
+    let mut follow = |path, name, namespace| {
+        let next =
+            Chain { file: path, name, namespace, parent: Some(link), arguments: link.arguments };
+        search_binding(declarations, &next, extra, visits)
+    };
+    let name = link.name;
+    match binding(module, name, link.namespace) {
+        Some((name, BindingKind::Local | BindingKind::Enum)) => {
+            let target = TargetQuery { file, name, namespace: link.namespace };
+            Some(BindingTarget::Local { target, visited: packages().into_iter().collect() })
+        }
+        Some((_, BindingKind::Import { from: Some(from), name })) => {
+            follow(module.resolve(from)?, name, exported)
+        }
+        Some((_, BindingKind::Import { from: None, name })) => follow(file, name, lexical),
+        Some((_, BindingKind::Opaque)) => Some(BindingTarget::Opaque(file)),
+        None if link.namespace == exported && binding(module, name, lexical).is_some() => {
+            follow(file, name, lexical)
+        }
+        None if link.namespace == lexical && link.parent.is_none() => follow(file, name, exported),
+        None => {
+            // A cycle in one branch must not hide a sibling's concrete export.
+            let mut candidates = module
+                .stars
+                .iter()
+                .filter_map(|from| follow(module.resolve(from)?, name, exported));
+            match candidates.next()? {
+                BindingTarget::CutOff => candidates
+                    .find(|item| !matches!(item, BindingTarget::CutOff))
+                    .or(Some(BindingTarget::CutOff)),
+                found @ (BindingTarget::Local { .. } | BindingTarget::Opaque(_)) => Some(found),
+            }
+        }
     }
-    if link.namespace == Namespace::Lexical && link.parent.is_none() {
-        let next = Chain {
-            file,
-            name: link.name,
-            arguments: link.arguments,
-            parent: Some(link),
-            namespace: Namespace::Exported,
-        };
-        return lookup_binding_inner(env, &next);
-    }
-    let ns = exported_for(link.namespace);
-    module.stars.iter().filter_map(|from| module.resolved.get(from)).find_map(|target| {
-        let next = Chain {
-            file: target,
-            name: link.name,
-            arguments: link.arguments,
-            parent: Some(link),
-            namespace: ns,
-        };
-        lookup_binding_inner(env, &next)
-    })
 }
 
 const fn exported_for(ns: Namespace) -> Namespace {
@@ -1059,432 +759,297 @@ const MAX_CHAIN_DEPTH: usize = 64;
 /// How many distinct instantiations of the same `(file, name, namespace)` may nest before cutting off growth cycles.
 const MAX_SELF_RECURSION: usize = 8;
 
-/// The names `source` declares; `resolve` says where each specifier it
-/// imports leads.
-pub(crate) fn parse(source: &str, mut resolve: impl FnMut(&str) -> Resolution) -> DeclarationFile {
+/// Parse and index in the caller's arena before the loader drops its read buffer.
+pub(crate) fn parse_in<'a>(
+    allocator: &'a Allocator,
+    source: &str,
+    resolve: impl FnMut(&str) -> Resolution,
+) -> (DeclarationFile, Option<ArenaModule<'a>>) {
+    let Some(program) = parse_program(allocator, allocator.alloc_str(source)) else {
+        return (DeclarationFile::default(), None);
+    };
+    let module = build_arena_module(program);
+    let file = bindings(&module, program, resolve);
+    (file, Some(module))
+}
+
+#[cfg(test)]
+pub(crate) fn parse(source: &str, resolve: impl FnMut(&str) -> Resolution) -> DeclarationFile {
     let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, source, SourceType::d_ts()).parse();
-    if ret.fatal_error {
-        return DeclarationFile::default();
-    }
-    let program = allocator.alloc(ret.program);
-    let _semantic = SemanticBuilder::new().build(program);
-    let arena_mod = build_arena_module(program, source);
-    let names: BTreeMap<String, BindingKind> =
-        arena_mod.types.iter().map(|(k, v)| ((*k).to_owned(), type_def_kind(v))).collect();
-    let values: BTreeMap<String, BindingKind> =
-        arena_mod.values.iter().map(|(k, v)| ((*k).to_owned(), value_def_kind(v))).collect();
-    let exports: BTreeMap<String, BindingKind> =
-        arena_mod.exports.iter().map(|(k, v)| ((*k).to_owned(), type_def_kind(v))).collect();
-    let stars: Vec<String> = arena_mod.stars.iter().map(|s| (*s).to_owned()).collect();
-    let declared: BTreeSet<String> = arena_mod.declared.iter().map(|s| (*s).to_owned()).collect();
-    let (resolved, missing, absent) =
-        resolve_specifiers((&names, &values, &exports, &stars), &mut resolve);
+    let (file, module) = parse_in(&allocator, source, resolve);
+    DeclarationFile { source: module.map(|_| source.to_owned()), ..file }
+}
+
+fn bindings<'a>(
+    arena_mod: &ArenaModule<'a>,
+    program: &'a Program<'a>,
+    resolve: impl FnMut(&str) -> Resolution,
+) -> DeclarationFile {
+    let statements = program.body.iter().map(module_statement);
+    let types = arena_mod.types.iter().map(|(&name, def)| (name.to_owned(), type_def_kind(def)));
+    let values = arena_mod.values.keys().map(|name| (*name).to_owned()).collect();
+    let exports: BTreeMap<_, _> = statements.clone().flat_map(export_bindings).collect();
+    let stars: Vec<_> = statements.clone().filter_map(star_export).map(str::to_owned).collect();
+    let globals = statements
+        .clone()
+        .flat_map(global_statements)
+        .filter_map(interface_declaration)
+        .map(|iface| iface.id.name.as_str());
+    let names: BTreeMap<_, _> = statements
+        .filter_map(opaque_name)
+        .chain(globals)
+        .filter(|name| !arena_mod.types.contains_key(name))
+        .map(|name| (name.to_owned(), BindingKind::Opaque))
+        .chain(types)
+        .collect();
+    let sources = names.values().chain(exports.values()).filter_map(|binding| match binding {
+        BindingKind::Import { from, .. } => from.as_ref(),
+        BindingKind::Local | BindingKind::Enum | BindingKind::Opaque => None,
+    });
+    let mut imports = ImportResolver { resolve, resolutions: BTreeMap::new() };
+    sources.chain(&stars).for_each(|specifier| imports.resolve_once(specifier));
+    imports.visit_program(program);
     DeclarationFile {
-        source: Some(Arc::from(source)),
+        #[cfg(test)]
+        source: None,
         names,
         values,
         exports,
-        declared,
         stars,
-        resolved,
-        missing,
-        absent,
+        imports: imports.resolutions,
     }
 }
 
 fn type_def_kind(def: &ArenaTypeDef<'_>) -> BindingKind {
     match def {
-        ArenaTypeDef::Alias { .. } | ArenaTypeDef::Interface { .. } => {
-            BindingKind::Local { is_enum: false }
-        }
-        ArenaTypeDef::Enum(_) => BindingKind::Local { is_enum: true },
+        ArenaTypeDef::Alias(_) | ArenaTypeDef::Interface(_) => BindingKind::Local,
+        ArenaTypeDef::Enum(_) => BindingKind::Enum,
         ArenaTypeDef::Import { from, name } => {
-            BindingKind::Import { from: from.map(str::to_owned), name: (*name).to_owned() }
+            BindingKind::Import { from: Some((*from).to_owned()), name: (*name).to_owned() }
         }
     }
 }
 
-fn value_def_kind(def: &ArenaValueDef<'_>) -> BindingKind {
-    match def {
-        ArenaValueDef::Type(_) | ArenaValueDef::Expr(_) => BindingKind::Local { is_enum: false },
-        ArenaValueDef::Enum(_) => BindingKind::Local { is_enum: true },
+struct ImportResolver<F> {
+    resolve: F,
+    resolutions: BTreeMap<String, Resolution>,
+}
+
+impl<F: FnMut(&str) -> Resolution> ImportResolver<F> {
+    fn resolve_once(&mut self, specifier: &str) {
+        self.resolutions.entry(specifier.to_owned()).or_insert_with(|| (self.resolve)(specifier));
     }
 }
 
-type ResolvedSpecifiers = (BTreeMap<String, PathBuf>, BTreeSet<UncachedPackage>, BTreeSet<PathBuf>);
-
-type BindingMaps<'a> = (
-    &'a BTreeMap<String, BindingKind>,
-    &'a BTreeMap<String, BindingKind>,
-    &'a BTreeMap<String, BindingKind>,
-    &'a [String],
-);
-
-fn resolve_specifiers(
-    (names, values, exports, stars): BindingMaps<'_>,
-    resolve: &mut impl FnMut(&str) -> Resolution,
-) -> ResolvedSpecifiers {
-    let specifiers: BTreeSet<&String> = names
-        .values()
-        .chain(values.values())
-        .chain(exports.values())
-        .filter_map(|def| match def {
-            BindingKind::Import { from, .. } => from.as_ref(),
-            BindingKind::Local { .. } => None,
-        })
-        .chain(stars)
-        .collect();
-    let resolutions: Vec<(&String, Resolution)> =
-        specifiers.into_iter().map(|spec| (spec, resolve(spec))).collect();
-    let resolved = resolutions
-        .iter()
-        .filter_map(|(spec, res)| match res {
-            Resolution::Found(target) => Some(((*spec).clone(), target.clone())),
-            Resolution::NotCached(_) | Resolution::Nowhere(_) => None,
-        })
-        .collect();
-    let absent = resolutions
-        .iter()
-        .filter_map(|(_, res)| match res {
-            Resolution::NotCached(pkg) => pkg.dir.clone(),
-            Resolution::Nowhere(wanted) => wanted.clone(),
-            Resolution::Found(_) => None,
-        })
-        .collect();
-    let missing = resolutions
-        .into_iter()
-        .filter_map(|(_, res)| match res {
-            Resolution::NotCached(pkg) => Some(pkg),
-            Resolution::Found(_) | Resolution::Nowhere(_) => None,
-        })
-        .collect();
-    (resolved, missing, absent)
+impl<'a, F: FnMut(&str) -> Resolution> Visit<'a> for ImportResolver<F> {
+    fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
+        self.resolve_once(it.source.value.as_str());
+        walk::walk_ts_import_type(self, it);
+    }
 }
 
-fn parse_arena_module<'a>(allocator: &'a Allocator, source: &'a str) -> ArenaModule<'a> {
+fn parse_program<'a>(allocator: &'a Allocator, source: &'a str) -> Option<&'a Program<'a>> {
     let ret = Parser::new(allocator, source, SourceType::d_ts()).parse();
     if ret.fatal_error {
-        return ArenaModule {
-            source,
-            types: BTreeMap::new(),
-            values: BTreeMap::new(),
-            exports: BTreeMap::new(),
-            class_params: BTreeMap::new(),
-            declared: BTreeSet::new(),
-            stars: Vec::new(),
+        return None;
+    }
+    Some(allocator.alloc(ret.program))
+}
+
+// Unlike import edges, bindings belong only to the outer module, not nested scopes.
+fn build_arena_module<'a>(program: &'a Program<'a>) -> ArenaModule<'a> {
+    let statements = program.body.iter().map(module_statement);
+    let types: BTreeMap<_, _> = statements.clone().flat_map(type_bindings).collect();
+    let values = statements.clone().flat_map(variables).filter_map(value_binding).collect();
+    let class_params = statements
+        .filter_map(class_declaration)
+        .filter_map(|(name, class)| {
+            let params = class.type_parameters.as_deref()?.params.as_slice();
+            (!params.is_empty()).then_some((name, params))
+        })
+        .collect();
+    ArenaModule { source: program.source_text, types, values, class_params }
+}
+
+fn module_statement<'a>(stmt: &'a Statement<'a>) -> &'a Statement<'a> {
+    if let Statement::ExportDeclaration(export) = stmt {
+        export.declaration.as_statement()
+    } else {
+        stmt
+    }
+}
+
+fn variables<'a>(stmt: &'a Statement<'a>) -> &'a [VariableDeclarator<'a>] {
+    let Statement::VariableDeclaration(var) = stmt else { return &[] };
+    &var.declarations
+}
+
+fn global_statements<'a>(stmt: &'a Statement<'a>) -> &'a [Statement<'a>] {
+    let Statement::TSGlobalDeclaration(global) = stmt else { return &[] };
+    &global.body.body
+}
+
+fn opaque_name<'a>(stmt: &'a Statement<'a>) -> Option<&'a str> {
+    if let Statement::TSEnumDeclaration(en) = stmt {
+        return Some(en.id.name.as_str());
+    }
+    class_declaration(stmt).map(|(name, _)| name)
+}
+
+fn star_export<'a>(stmt: &Statement<'a>) -> Option<&'a str> {
+    let Statement::ExportAllDeclaration(export) = stmt else { return None };
+    export.exported.is_none().then(|| export.source.value.as_str())
+}
+
+fn export_bindings(stmt: &Statement<'_>) -> impl Iterator<Item = (String, BindingKind)> {
+    let (from, specs): (_, &[oxc_ast::ast::ExportSpecifier<'_>]) =
+        if let Statement::ExportNamedDeclaration(export) = stmt {
+            (None, export.specifiers.as_slice())
+        } else if let Statement::ExportFromDeclaration(export) = stmt {
+            (Some(export.source.value.as_str()), export.specifiers.as_slice())
+        } else {
+            (None, &[])
         };
-    }
-    let program = allocator.alloc(ret.program);
-    build_arena_module(program, source)
+    specs
+        .iter()
+        .filter(move |spec| from.is_some() || spec.local.name() != spec.exported.name())
+        .map(move |spec| {
+            let name = spec.local.name().as_str().to_owned();
+            let exported = spec.exported.name().as_str().to_owned();
+            (exported, BindingKind::Import { from: from.map(str::to_owned), name })
+        })
 }
 
-fn build_arena_module<'a>(
-    program: &'a oxc_ast::ast::Program<'a>,
-    source: &'a str,
-) -> ArenaModule<'a> {
-    let mut module = ArenaModule {
-        source,
-        types: BTreeMap::new(),
-        values: BTreeMap::new(),
-        exports: BTreeMap::new(),
-        class_params: BTreeMap::new(),
-        declared: BTreeSet::new(),
-        stars: Vec::new(),
-    };
-    for stmt in &program.body {
-        index_statement(stmt, &mut module);
+fn class_declaration<'a>(stmt: &'a Statement<'a>) -> Option<(&'a str, &'a Class<'a>)> {
+    if let Statement::ClassDeclaration(class) = stmt {
+        return Some((class.name()?.as_str(), class));
     }
-    module
-}
-
-fn index_statement<'a>(stmt: &'a Statement<'a>, module: &mut ArenaModule<'a>) {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-declaration statements do not introduce module bindings"
-    )]
-    match stmt {
-        Statement::ImportDeclaration(import) => index_import(import, module),
-        Statement::ExportDeclaration(export) => index_declaration(&export.declaration, module),
-        Statement::ExportNamedDeclaration(export) => index_named_exports(export, module),
-        Statement::ExportFromDeclaration(export) => index_from_exports(export, module),
-        Statement::ExportAllDeclaration(export) => index_export_all(export, module),
-        Statement::ExportDefaultDeclaration(export) => index_export_default(export, module),
-        Statement::TSTypeAliasDeclaration(alias) => index_alias(alias, module),
-        Statement::TSInterfaceDeclaration(iface) => index_interface(iface, module),
-        Statement::TSEnumDeclaration(en) => index_enum(en, module),
-        Statement::ClassDeclaration(class) => index_class(class, module),
-        Statement::VariableDeclaration(var) => index_var_decls(var, module),
-        Statement::TSGlobalDeclaration(global) => index_global_decl(global, module),
-        _ => {}
-    }
-}
-
-fn index_named_exports<'a>(
-    export: &'a oxc_ast::ast::ExportNamedDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    for spec in &export.specifiers {
-        index_one_named_export(spec, module);
-    }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed export alias binding into module BTreeMap"
-)]
-fn index_one_named_export<'a>(
-    spec: &'a oxc_ast::ast::ExportSpecifier<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    let local = module_export_name_str(&spec.local);
-    let exported = module_export_name_str(&spec.exported);
-    if local != exported {
-        module.exports.insert(exported, ArenaTypeDef::Import { from: None, name: local });
-    }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed re-export bindings into module BTreeMap"
-)]
-fn index_from_exports<'a>(
-    export: &'a oxc_ast::ast::ExportFromDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    let from = export.source.value.as_str();
-    for spec in &export.specifiers {
-        let local = module_export_name_str(&spec.local);
-        let exported = module_export_name_str(&spec.exported);
-        module.exports.insert(exported, ArenaTypeDef::Import { from: Some(from), name: local });
-    }
-}
-
-#[expect(clippy::disallowed_methods, reason = "collect wildcard re-export specifiers")]
-fn index_export_all<'a>(
-    export: &'a oxc_ast::ast::ExportAllDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    if export.exported.is_none() {
-        module.stars.push(export.source.value.as_str());
-    }
-}
-
-fn index_export_default<'a>(
-    export: &'a oxc_ast::ast::ExportDefaultDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "other default export expressions do not name types or classes"
-    )]
-    match &export.declaration {
-        oxc_ast::ast::ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) => {
-            index_interface(iface, module);
-        }
-        oxc_ast::ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-            index_class(class, module);
-        }
-        _ => {}
-    }
-}
-
-fn index_var_decls<'a>(
-    var: &'a oxc_ast::ast::VariableDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    for declarator in &var.declarations {
-        index_declarator(declarator, module);
-    }
-}
-
-fn index_global_decl<'a>(
-    global: &'a oxc_ast::ast::TSGlobalDeclaration<'a>,
-    module: &mut ArenaModule<'a>,
-) {
-    for inner in &global.body.body {
-        index_global_stmt(inner, module);
-    }
-}
-
-#[expect(clippy::disallowed_methods, reason = "collect global interface name in module set")]
-fn index_global_stmt<'a>(inner: &'a Statement<'a>, module: &mut ArenaModule<'a>) {
-    if let Statement::TSInterfaceDeclaration(iface) = inner {
-        module.declared.insert(iface.id.name.as_str());
-    }
-}
-
-fn index_declaration<'a>(decl: &'a Declaration<'a>, module: &mut ArenaModule<'a>) {
-    match decl {
-        Declaration::TSTypeAliasDeclaration(alias) => index_alias(alias, module),
-        Declaration::TSInterfaceDeclaration(iface) => index_interface(iface, module),
-        Declaration::TSEnumDeclaration(en) => index_enum(en, module),
-        Declaration::ClassDeclaration(class) => index_class(class, module),
-        Declaration::VariableDeclaration(var) => index_var_decls(var, module),
-        Declaration::FunctionDeclaration(_)
-        | Declaration::TSExternalModuleDeclaration(_)
-        | Declaration::TSNamespaceDeclaration(_)
-        | Declaration::TSGlobalDeclaration(_)
-        | Declaration::TSImportEqualsDeclaration(_) => {}
-    }
-}
-
-fn index_import<'a>(import: &'a ImportDeclaration<'a>, module: &mut ArenaModule<'a>) {
-    let Some(specifiers) = &import.specifiers else {
-        return;
-    };
-    let from = import.source.value.as_str();
-    for spec in specifiers {
-        index_import_specifier(spec, from, module);
-    }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed import bindings into module BTreeMaps"
-)]
-fn index_import_specifier<'a>(
-    spec: &'a ImportDeclarationSpecifier<'a>,
-    from: &'a str,
-    module: &mut ArenaModule<'a>,
-) {
-    match spec {
-        ImportDeclarationSpecifier::ImportSpecifier(named) => {
-            let local = named.local.name.as_str();
-            let imported = module_export_name_str(&named.imported);
-            module.types.insert(local, ArenaTypeDef::Import { from: Some(from), name: imported });
-        }
-        ImportDeclarationSpecifier::ImportDefaultSpecifier(def) => {
-            let local = def.local.name.as_str();
-            module.types.insert(local, ArenaTypeDef::Import { from: Some(from), name: "default" });
-        }
-        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {}
-    }
-}
-
-#[expect(clippy::disallowed_methods, reason = "insert parsed type alias into module BTreeMaps")]
-fn index_alias<'a>(alias: &'a TSTypeAliasDeclaration<'a>, module: &mut ArenaModule<'a>) {
-    let name = alias.id.name.as_str();
-    module.declared.insert(name);
-    let params = alias.type_parameters.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
-    if let TSType::TSImportType(imp) = &alias.type_annotation
-        && let Some(def) = import_alias_def(imp, params)
-    {
-        module.types.insert(name, def);
-        return;
-    }
-    module.types.insert(name, ArenaTypeDef::Alias { params, body: &alias.type_annotation });
-}
-
-fn import_alias_def<'a>(
-    imp: &TSImportType<'a>,
-    params: &[TSTypeParameter<'a>],
-) -> Option<ArenaTypeDef<'a>> {
-    let Some(TSImportTypeQualifier::Identifier(id)) = &imp.qualifier else {
+    let Statement::ExportDefaultDeclaration(export) = stmt else { return None };
+    let ExportDefaultDeclarationKind::ClassDeclaration(class) = &export.declaration else {
         return None;
     };
-    (imp.type_arguments.is_none() && params.is_empty()).then(|| ArenaTypeDef::Import {
-        from: Some(imp.source.value.as_str()),
-        name: id.name.as_str(),
-    })
+    Some((class.name()?.as_str(), class))
 }
 
-#[expect(clippy::disallowed_methods, reason = "insert parsed interface into module BTreeMaps")]
-fn index_interface<'a>(iface: &'a TSInterfaceDeclaration<'a>, module: &mut ArenaModule<'a>) {
-    let name = iface.id.name.as_str();
-    module.declared.insert(name);
-    let params = iface.type_parameters.as_deref().map(|tp| tp.params.as_slice()).unwrap_or(&[]);
-    module.types.insert(
-        name,
-        ArenaTypeDef::Interface {
-            params,
-            extends: iface.extends.as_slice(),
-            members: iface.body.body.as_slice(),
-        },
-    );
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed class parameters and declared name into module maps"
-)]
-fn index_class<'a>(class: &'a Class<'a>, module: &mut ArenaModule<'a>) {
-    let Some(id) = &class.id else {
-        return;
+fn interface_declaration<'a>(stmt: &'a Statement<'a>) -> Option<&'a TSInterfaceDeclaration<'a>> {
+    if let Statement::TSInterfaceDeclaration(iface) = stmt {
+        return Some(iface);
+    }
+    let Statement::ExportDefaultDeclaration(export) = stmt else { return None };
+    let ExportDefaultDeclarationKind::TSInterfaceDeclaration(iface) = &export.declaration else {
+        return None;
     };
-    let name = id.name.as_str();
-    module.declared.insert(name);
-    if let Some(tp) = class.type_parameters.as_deref()
-        && !tp.params.is_empty()
+    Some(iface)
+}
+
+fn type_bindings<'a>(stmt: &'a Statement<'a>) -> impl Iterator<Item = (&'a str, ArenaTypeDef<'a>)> {
+    let import = if let Statement::ImportDeclaration(import) = stmt { Some(import) } else { None };
+    import
+        .into_iter()
+        .flat_map(|import| {
+            let from = import.source.value.as_str();
+            import
+                .specifiers
+                .iter()
+                .flatten()
+                .filter_map(import_names)
+                .map(move |(local, name)| (local, ArenaTypeDef::Import { from, name }))
+        })
+        .chain(local_type(stmt))
+}
+
+fn import_names<'a>(spec: &ImportDeclarationSpecifier<'a>) -> Option<(&'a str, &'a str)> {
+    let name = match spec {
+        ImportDeclarationSpecifier::ImportSpecifier(named) => named.imported.name().as_str(),
+        ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => "default",
+        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => return None,
+    };
+    Some((spec.name().as_str(), name))
+}
+
+fn local_type<'a>(stmt: &'a Statement<'a>) -> Option<(&'a str, ArenaTypeDef<'a>)> {
+    if let Statement::TSTypeAliasDeclaration(alias) = stmt {
+        return Some((alias.id.name.as_str(), alias_def(alias)));
+    }
+    if let Statement::TSEnumDeclaration(en) = stmt {
+        return Some((en.id.name.as_str(), ArenaTypeDef::Enum(enum_members(en)?)));
+    }
+    let iface = interface_declaration(stmt)?;
+    Some((iface.id.name.as_str(), ArenaTypeDef::Interface(iface)))
+}
+
+fn type_parameters<'a>(
+    declaration: Option<&'a TSTypeParameterDeclaration<'a>>,
+) -> &'a [TSTypeParameter<'a>] {
+    declaration.map(|tp| tp.params.as_slice()).unwrap_or_default()
+}
+
+fn alias_def<'a>(alias: &'a TSTypeAliasDeclaration<'a>) -> ArenaTypeDef<'a> {
+    if let TSType::TSImportType(imp) = &alias.type_annotation
+        && let Some(TSImportTypeQualifier::Identifier(id)) = &imp.qualifier
+        && imp.type_arguments.is_none()
+        && type_parameters(alias.type_parameters.as_deref()).is_empty()
     {
-        module.class_params.insert(name, tp.params.as_slice());
+        return ArenaTypeDef::Import { from: imp.source.value.as_str(), name: id.name.as_str() };
     }
+    ArenaTypeDef::Alias(alias)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "insert parsed value declaration into module BTreeMap"
-)]
-fn index_declarator<'a>(decl: &'a VariableDeclarator<'a>, module: &mut ArenaModule<'a>) {
-    let BindingPattern::BindingIdentifier(id) = &decl.id else {
-        return;
+fn value_binding<'a>(decl: &'a VariableDeclarator<'a>) -> Option<(&'a str, ArenaValueDef<'a>)> {
+    let BindingPattern::BindingIdentifier(id) = &decl.id else { return None };
+    let value = if let Some(ann) = decl.type_annotation.as_deref() {
+        ArenaValueDef::Type(&ann.type_annotation)
+    } else {
+        ArenaValueDef::Expr(decl.init.as_ref()?)
     };
-    let name = id.name.as_str();
-    if let Some(ann) = decl.type_annotation.as_deref() {
-        module.values.insert(name, ArenaValueDef::Type(&ann.type_annotation));
-    } else if let Some(init) = &decl.init {
-        module.values.insert(name, ArenaValueDef::Expr(init));
-    }
+    Some((id.name.as_str(), value))
 }
 
-#[expect(clippy::disallowed_methods, reason = "insert parsed enum into module BTreeMaps")]
-fn index_enum<'a>(en: &'a TSEnumDeclaration<'a>, module: &mut ArenaModule<'a>) {
+fn enum_members(en: &TSEnumDeclaration<'_>) -> Option<Vec<UnionMember>> {
     let name = en.id.name.as_str();
-    module.declared.insert(name);
-    let members: Option<Vec<UnionMember>> = en
-        .body
+    en.body
         .members
         .iter()
-        .scan(0.0_f64, |next, member| Some(enum_member(member, next)))
-        .collect();
-    if let Some(members) = members {
-        module.types.insert(name, ArenaTypeDef::Enum(members.clone()));
-        module.values.insert(name, ArenaValueDef::Enum(members));
-    }
+        .scan((Some(0.0), BTreeMap::new()), |(next, prior), member| {
+            Some(enum_member(member, name, next, prior))
+        })
+        .collect()
 }
 
-fn enum_member(member: &TSEnumMember<'_>, next: &mut f64) -> Option<UnionMember> {
-    let label = match &member.id {
-        TSEnumMemberName::Identifier(id) => id.name.as_str().to_owned(),
-        TSEnumMemberName::String(s) | TSEnumMemberName::ComputedString(s) => {
-            s.value.as_str().to_owned()
+fn enum_reference<'a>(expr: &Expression<'a>, name: &str) -> Option<&'a str> {
+    if let Expression::Identifier(id) = expr {
+        return Some(id.name.as_str());
+    }
+    let Expression::StaticMemberExpression(access) = expr else { return None };
+    (!access.optional && access.object.is_specific_id(name)).then(|| access.property.name.as_str())
+}
+
+fn enum_member<'a>(
+    member: &TSEnumMember<'a>,
+    name: &str,
+    next: &mut Option<f64>,
+    prior: &mut BTreeMap<&'a str, f64>,
+) -> Option<UnionMember> {
+    if matches!(member.id, TSEnumMemberName::ComputedTemplateString(_)) {
+        return None;
+    }
+    let label = member.id.static_name().as_str();
+    let value = match member.initializer.as_ref().map(Expression::without_parentheses) {
+        Some(Expression::StringLiteral(s)) => {
+            *next = None;
+            return Some(UnionMember::StringLiteral {
+                value: s.value.as_str().to_owned(),
+                label: Some(label.to_owned()),
+            });
         }
-        TSEnumMemberName::ComputedTemplateString(_) => return None,
+        Some(expr) => crate::numbers::constant(expr, |reference| {
+            prior.get(enum_reference(reference, name)?).copied()
+        })?,
+        None => (*next)?,
     };
-    match member.initializer.as_ref() {
-        Some(Expression::StringLiteral(s)) => Some(UnionMember::StringLiteral {
-            value: s.value.as_str().to_owned(),
-            label: Some(label),
-        }),
-        Some(Expression::NumericLiteral(n)) => {
-            *next = n.value + 1.0;
-            Some(UnionMember::NumberLiteral { text: format!("{}", n.value), label: Some(label) })
-        }
-        None => {
-            let text = format!("{next}");
-            *next += 1.0;
-            Some(UnionMember::NumberLiteral { text, label: Some(label) })
-        }
-        Some(_) => None,
-    }
-}
-
-fn module_export_name_str<'a>(name: &ModuleExportName<'a>) -> &'a str {
-    match name {
-        ModuleExportName::IdentifierName(id) => id.name.as_str(),
-        ModuleExportName::IdentifierReference(id) => id.name.as_str(),
-        ModuleExportName::StringLiteral(s) => s.value.as_str(),
-    }
+    prior.entry(label).or_insert(value);
+    *next = Some(value + 1.0);
+    Some(UnionMember::NumberLiteral { text: value.to_js_string(), label: Some(label.to_owned()) })
 }
 
 #[cfg(test)]
@@ -1499,16 +1064,25 @@ mod tests {
         pin::{Pin, Pins},
     };
 
+    #[rstest::rstest]
+    #[case("dist/icon.d.ts")]
+    #[case("dist/icon.d.mts")]
+    #[case("dist/icon.d.cts")]
+    fn declaration_entry_is_idempotent(#[case] module: &str) {
+        assert_eq!(preferred_entry(Path::new("kit"), module), Path::new("kit").join(module));
+    }
+
     #[cfg(feature = "packages")]
-    fn load(root: &str, modules: &[&str]) -> Declarations {
+    fn load<'a>(allocator: &'a Allocator, root: &str, modules: &[&str]) -> LoadedDeclarations<'a> {
         let root = Path::new(root);
         let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
         crate::packages::exports::declarations(
-            root,
-            root,
+            allocator,
+            crate::packages::exports::PackageRoots { types: root, manifest: root },
             modules.iter().map(|module| preferred_entry(root, module)),
             &fixture_scope(&pins, &cache),
         )
+        .unwrap()
         .0
     }
 
@@ -1536,20 +1110,14 @@ mod tests {
         DeclarationSources { library: None, pins: Some(pins), cache: Some(cache) }
     }
 
-    fn lookup(declarations: &Declarations, file: &Path, name: &str) -> Option<ResolvedType> {
-        declarations.lookup(
-            &Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical },
-            &model::TypeLookup::new(declarations, file, &[]),
-        )
-    }
-
     #[cfg(feature = "packages")]
     #[test]
     fn follows_dependency_packages_recursively() {
         let root = "../../tests/fixtures/lion/dist-types";
-        let declarations = load(root, &["components/input-tel/src/LionInputTel.js"]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, root, &["components/input-tel/src/LionInputTel.js"]);
         let tel = preferred_entry(Path::new(root), "components/input-tel/src/LionInputTel.js");
-        assert!(lookup(&declarations, &tel, "RegionCode").is_some());
+        assert!(declarations.lookup(&tel, "RegionCode").is_some());
         assert!(reaches(
             &declarations,
             "npm/sha512/01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts"
@@ -1557,10 +1125,10 @@ mod tests {
     }
 
     #[cfg(feature = "packages")]
-    fn reaches(declarations: &Declarations, suffix: &str) -> bool {
-        let files = declarations.read_files();
+    fn reaches(declarations: &LoadedDeclarations<'_>, suffix: &str) -> bool {
+        let files = declarations.graph.read_files();
         let file = files.iter().find(|file| file.ends_with(suffix));
-        let resolves = |name| file.and_then(|file| lookup(declarations, file, name));
+        let resolves = |name| file.and_then(|file| declarations.lookup(file, name));
         resolves("Deeper").or_else(|| resolves("RegionCode")).is_some()
     }
 
@@ -1571,28 +1139,32 @@ mod tests {
             "../../tests/fixtures/cache/npm/sha512/02000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/index.d.ts",
         );
         let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
+        let allocator = Allocator::default();
+        let root = Path::new("../../tests/fixtures/lion/dist-types");
         let declarations = crate::packages::exports::declarations(
-            Path::new("../../tests/fixtures/lion/dist-types"),
-            Path::new("../../tests/fixtures/lion/dist-types"),
+            &allocator,
+            crate::packages::exports::PackageRoots { types: root, manifest: root },
             [cycle.to_path_buf()],
             &fixture_scope(&pins, &cache),
         )
+        .unwrap()
         .0;
-        assert!(lookup(&declarations, cycle, "Missing").is_none());
-        assert!(lookup(&declarations, cycle, "Found").is_some());
+        assert!(declarations.lookup(cycle, "Missing").is_none());
+        assert!(declarations.lookup(cycle, "Found").is_some());
     }
 
     #[cfg(feature = "packages")]
     #[test]
     fn generic_defaults_fill_missing_arguments() {
-        let declarations = load("../../tests/fixtures/named", &["components/a.js"]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, "../../tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
-        let found = lookup(&declarations, file, "Defaulted");
+        let found = declarations.lookup(file, "Defaulted");
         assert_eq!(
             found.map(|(name, ty)| (name, ty.kind)),
             Some(("Defaulted".to_owned(), union_of(&["on", "auto"])))
         );
-        assert!(lookup(&declarations, file, "Choice").is_none());
+        assert!(declarations.lookup(file, "Choice").is_none());
     }
 
     #[test]
@@ -1684,12 +1256,91 @@ mod tests {
     }
 
     #[cfg(feature = "packages")]
+    fn load_virtual<'a>(allocator: &'a Allocator, source: &str) -> LoadedDeclarations<'a> {
+        use crate::packages::exports::{PackageRoots, VirtualPackageFs, declarations_with_fs};
+        let pins = lion_pins();
+        let cache = Cache::new("/cache");
+        let package = cache.package(&pins.get("awesome-phonenumber").unwrap().integrity);
+        let root = Path::new("/lib");
+        let fs = VirtualPackageFs::from_files([
+            ("/lib/index.d.ts", source),
+            (
+                "/lib/defs.d.ts",
+                "export type Mode = 'remote'; export type Pair<T> = Mode | T; export declare const mode: Mode;",
+            ),
+            ("/lib/extra.d.ts", "export type Local = 'auto';"),
+            ("/lib/cycle.d.ts", "export * from './index.js';"),
+            ("/private.d.ts", "export type Secret = string;"),
+            (package.path().join("package.json").to_str().unwrap(), r#"{"types":"index.d.ts"}"#),
+            (
+                package.path().join("index.d.ts").to_str().unwrap(),
+                "export type RegionCode = 'DE' | 'FR';",
+            ),
+        ]);
+        declarations_with_fs(
+            allocator,
+            PackageRoots { types: root, manifest: root },
+            [root.join("index.d.ts")],
+            (&fixture_scope(&pins, &cache), &fs),
+        )
+        .0
+    }
+
+    #[cfg(feature = "packages")]
+    #[rstest::rstest]
+    #[case::cycle_first("export * from './cycle.js'; export * from './defs.js';")]
+    #[case::cycle_last("export * from './defs.js'; export * from './cycle.js';")]
+    fn star_export_skips_cycles(#[case] source: &str) {
+        let allocator = Allocator::default();
+        let declarations = load_virtual(&allocator, source);
+        assert!(declarations.lookup(Path::new("/lib/index.d.ts"), "Mode").is_some());
+    }
+
+    #[cfg(feature = "packages")]
+    #[rstest::rstest]
+    #[case::value_query("type Choice = typeof import('./defs.js').mode | 'auto';")]
+    #[case::union("type Choice = import('./defs.js').Mode | 'auto';")]
+    #[case::interface(
+        "interface Options { mode: import('./defs.js').Mode } type Choice = Options['mode'] | 'auto';"
+    )]
+    #[case::generic_argument(
+        "type Mode = 'auto'; declare namespace N { type Mode = 'inner' } type Choice = import('./defs.js').Pair<Mode>;"
+    )]
+    #[case::nested_import("type Choice = import('./defs.js').Pair<import('./extra.js').Local>;")]
+    fn resolves_nested_imports(#[case] source: &str) {
+        let allocator = Allocator::default();
+        let declarations = load_virtual(&allocator, source);
+        let file = Path::new("/lib/index.d.ts");
+        assert_eq!(
+            declarations.lookup(file, "Choice").map(|(_, ty)| ty.kind),
+            Some(union_of(&["remote", "auto"]))
+        );
+    }
+
+    #[cfg(feature = "packages")]
+    #[test]
+    fn class_imports_follow_pins_without_crossing_package_boundaries() {
+        let allocator = Allocator::default();
+        let declarations = load_virtual(
+            &allocator,
+            "declare class Widget<T = import('awesome-phonenumber').RegionCode> {
+            constructor(value: import('../private.js').Secret);
+        }",
+        );
+        let file = Path::new("/lib/index.d.ts");
+        let pinned = declarations.graph.resolve_import(file, "awesome-phonenumber").unwrap();
+        assert!(declarations.lookup(pinned, "RegionCode").is_some());
+        assert!(declarations.graph.resolve_import(file, "../private.js").is_none());
+    }
+
+    #[cfg(feature = "packages")]
     #[test]
     fn nested_unions_flatten() {
-        let declarations = load("../../tests/fixtures/named", &["components/a.js"]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, "../../tests/fixtures/named", &["components/a.js"]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
         let kinds = ["Nested", "UnionDefault"]
-            .map(|name| lookup(&declarations, file, name).map(|(_, ty)| ty.kind));
+            .map(|name| declarations.lookup(file, name).map(|(_, ty)| ty.kind));
         assert_eq!(
             kinds,
             [Some(union_of(&["a", "b", "auto"])), Some(union_of(&["a", "b", "auto"]))]
@@ -1699,11 +1350,12 @@ mod tests {
     #[cfg(feature = "packages")]
     #[test]
     fn unloaded_files_declare_nothing() {
-        let declarations = load("../../tests/fixtures/named", &[]);
+        let allocator = Allocator::default();
+        let declarations = load(&allocator, "../../tests/fixtures/named", &[]);
         let file = Path::new("../../tests/fixtures/named/components/a.d.ts");
-        assert!(lookup(&declarations, file, "Defaulted").is_none());
-        assert!(!declarations.declares(file, "Defaulted", None));
-        assert_eq!(declarations.read_files(), Vec::<PathBuf>::new());
+        assert!(declarations.lookup(file, "Defaulted").is_none());
+        assert!(!declarations.graph.declares(file, "Defaulted", None));
+        assert_eq!(declarations.graph.read_files(), Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -1714,6 +1366,20 @@ mod tests {
             |path: &str| declarations.dependency_root(Path::new(path)).map(Path::to_path_buf);
         assert_eq!(root("/c/npm/sha512/0a/c/d.d.ts"), Some("/c/npm/sha512/0a".into()));
         assert_eq!(root("/a/b.d.ts"), None);
+    }
+
+    fn star_cycle_file(i: usize) -> (PathBuf, DeclarationFile) {
+        let next = PathBuf::from(format!("f{}.d.ts", (i + 1) % 32));
+        let module =
+            parse("export * from './a'; export * from './b';", |_| Resolution::Found(next.clone()));
+        (PathBuf::from(format!("f{i}.d.ts")), module)
+    }
+
+    #[test]
+    fn converging_star_exports_do_not_retrace_a_cycle_for_every_path() {
+        let modules = (0..32).map(star_cycle_file).collect();
+        let declarations = Declarations::new(PathBuf::new(), modules, None, None);
+        assert!(!declarations.declares_exported(Path::new("f0.d.ts"), "Missing", None));
     }
 
     fn chain_file(i: usize) -> (PathBuf, DeclarationFile) {
@@ -1737,10 +1403,10 @@ mod tests {
             .collect();
         let declarations = Declarations::new(PathBuf::new(), modules, None, None);
         let entry = Path::new("f0.d.ts");
-        assert!(lookup(&declarations, entry, "Deep").is_none());
+        assert!(declarations.lookup(entry, "Deep").is_none());
         assert!(!declarations.declares(entry, "Deep", None));
         let local = Path::new("local.d.ts");
-        assert!(lookup(&declarations, local, "LocalOpaque").is_none());
+        assert!(declarations.lookup(local, "LocalOpaque").is_none());
         assert!(declarations.declares(local, "LocalOpaque", None));
         assert!(matches!(
             declarations.lookup_analysis(

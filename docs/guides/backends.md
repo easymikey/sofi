@@ -27,7 +27,18 @@ sl-button:not(:defined) { visibility: hidden; }
 
 ## Typed Maud templates
 
-Enable `maud-macro` on both the `sofi` build dependency (to generate the schema) and the normal `sofi` dependency (to expand templates). Keep `maud = "0.27"` as a normal dependency named `maud`. For a single manifest, call `sofi::maud::build` in `build.rs`, then bind the module that includes the generated file:
+Enable `maud` on the build dependency to generate the kit's schema. Enable `maud-macro` only on the normal dependency to expand `sofi::bind_maud!`, the resulting `html!` wrapper and `sofi::maud_html!`. With default features disabled, this Sofi dependency adds no target dependencies. Keep `maud` under its own name.
+
+```toml
+[dependencies]
+maud = "0.27"
+sofi = { version = "0.5", default-features = false, features = ["maud-macro"] }
+
+[build-dependencies]
+sofi = { version = "0.5", default-features = false, features = ["maud"] }
+```
+
+For a single manifest, call `sofi::maud::build` in `build.rs`, then bind the module that includes the generated file:
 
 ```rust
 mod kit {
@@ -84,7 +95,7 @@ For Cargo-managed packages and assets, see [Bundle used components with Cargo](c
 
 ```toml
 [build-dependencies]
-sofi = { version = "0.1", features = ["maud"] }
+sofi = { version = "0.5", default-features = false, features = ["maud"] }
 ```
 
 ```rust

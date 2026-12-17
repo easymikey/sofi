@@ -14,7 +14,9 @@
       ],
       "events": [{ "name": "a\n```rust\nstd::process::abort();\n```\nb", "description": "Go." }],
       "cssProperties": [{
-        "name": "--a\n```rust\nstd::process::abort();\n```\nb",
+        "name": "--a\n```rust\nstd::process::abort();\n```\nb"
+      }, {
+        "name": "--valid",
         "syntax": "a\n```rust\nstd::process::abort();\n```\nb",
         "default": "a\n```rust\nstd::process::abort();\n```\nb"
       }],

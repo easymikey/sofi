@@ -5,14 +5,11 @@ use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
-    command::{Command, PathLibraries, ProjectRoots, add},
-    config::{Config, ConfigDocument},
-    error, file,
+    command::{Command, ProjectRoots},
     plan::{
         Plan, Project,
-        answer::{Audited, Read, Resolved},
+        answer::{Audited, Resolved},
     },
-    range::Version,
     report::{ExitStatus, Format, IntoReport, Report},
 };
 
@@ -29,13 +26,7 @@ pub struct Audit {
 
 impl Command for Audit {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project
-            .ready(self) //                                      pure:   the flags
-            .read() //                                           effect: sofi.toml
-            .try_map(Audit::project_roots) //                    pure:   text -> Config and its path libraries
-            .read() //                                           effect: the package.json of every path library
-            .try_map(ProjectRoots::with_library_requirements) // pure:   every requirement the search starts from
-            .resolve() //                                        effect: packuments of the pinned trees
+        super::resolve_project(project, self, |read| ProjectRoots::load(read, drop))
             .audit() //                                          effect: advisories of every pin
             .report() //                                         pure:   Audited<Resolved<ProjectRoots>> -> Report
     }
@@ -45,43 +36,22 @@ impl Command for Audit {
     }
 }
 
-impl Audit {
-    /// The config file read: its entries and its path libraries.
-    fn project_roots(read: Read<Self>) -> Result<ProjectRoots<(), PathLibraries>, error::Error> {
-        let (Self { config: asked, .. }, config_file, _, registries) = read.into_config_parts();
-        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
-        let config = Config::read(&path, &text, registries)
-            .map_err(|problems| error::Error::Config { problems })?;
-        Ok(ProjectRoots::new(config, PathLibraries::from_config(&doc)?, ()))
-    }
-}
-
-/// An advisory as `--format json` prints it.
-#[derive(serde::Serialize)]
-struct Line<'a> {
-    kind: &'static str,
-    name: &'a str,
-    version: &'a Version,
-    id: &'a str,
-    title: &'a str,
-}
-
 /// A line per advisory, and drift when there is one: nothing is written.
 impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
     fn report(self, format: Format) -> Report {
-        let line = |Advisory { package, id, title }: &Advisory| match format {
-            Format::Text => format!("{} {}: {id} {title}", package.name, package.version),
-            // A line of strings always serializes.
-            Format::Json => serde_json::to_string(&Line {
-                kind: "advisory",
-                name: package.name.as_str(),
-                version: &package.version,
-                id,
-                title,
+        let code = "SOFI0411";
+        let line = |advisory @ Advisory { package, id, title }: &Advisory| match format {
+            Format::Text => format!("{advisory} (sofi explain {code})"),
+            Format::Json => serde_json::json!({
+                "kind": "advisory",
+                "name": package.name.as_str(),
+                "version": package.version,
+                "id": id,
+                "title": title,
+                "code": code,
+                "help": crate::diagnostics::help(code),
             })
-            .into_iter()
-            .collect(),
+            .to_string(),
         };
         let advisories = self.advisories();
         let status = match advisories {
@@ -101,8 +71,9 @@ mod tests {
         cli::{pending_requests, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Requests, Responses},
-        file::File,
+        file::{self, File},
         package_name::{PackageId, PackageName},
+        range::Version,
         registry_url::RegistryUrl,
         secret::Text,
     };
@@ -144,7 +115,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", LIBRARY), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((lit, registry), Ok(packument))].into_iter().collect(),
+            packument: [((lit, registry), Ok(packument.as_str().into()))].into_iter().collect(),
             advisories: [(asked, Ok(records))].into_iter().collect(),
             ..Responses::default()
         })
@@ -171,7 +142,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         Ok(Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(found))]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [(key, Ok(packument))].into_iter().collect(),
+            packument: [(key, Ok(packument.as_str().into()))].into_iter().collect(),
             advisories: [(asked, Ok(records))].into_iter().collect(),
             ..Responses::default()
         })
@@ -210,15 +181,18 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let text = report(&[("GHSA-1", "prototype pollution")], Format::Text)?;
         let json = report(&[("GHSA-1", "prototype pollution")], Format::Json)?;
 
-        assert_eq!(text.lines, ["kit 1.0.0: GHSA-1 prototype pollution"]);
+        assert_eq!(text.lines, ["kit 1.0.0: GHSA-1 prototype pollution (sofi explain SOFI0411)"]);
         assert_eq!(text.status, ExitStatus::Failure);
+        assert_eq!(json.status, ExitStatus::Failure);
+        let record: serde_json::Value = serde_json::from_str(&json.lines.join("\n"))?;
         assert_eq!(
-            json.lines,
-            [
-                r#"{"kind":"advisory","name":"kit","version":"1.0.0","id":"GHSA-1","title":"prototype pollution"}"#
-            ]
+            record,
+            serde_json::json!({
+                "kind":"advisory", "name":"kit", "version":"1.0.0", "id":"GHSA-1",
+                "title":"prototype pollution", "code":"SOFI0411", "help":crate::diagnostics::help("SOFI0411"),
+            })
         );
-        assert!(json.effects.is_empty());
+        assert!(json.changes.is_empty());
         Ok(())
     }
 
@@ -228,7 +202,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
         let report = round_report(round).ok_or("not done")?;
 
-        assert_eq!(report.lines, ["lit 3.0.0: GHSA-2 xss"]);
+        assert_eq!(report.lines, ["lit 3.0.0: GHSA-2 xss (sofi explain SOFI0411)"]);
         Ok(())
     }
 

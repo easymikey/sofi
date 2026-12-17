@@ -3,10 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    command::{Command, add},
-    config::ConfigDocument,
+    command::Command,
     error,
-    file::{self, Paths},
+    file::Paths,
     package_name::PackageName,
     plan::{Plan, Project, answer::Read},
     range::Version,
@@ -55,10 +54,8 @@ struct PinListing {
 impl PinListing {
     /// The config file read: its pins, and nothing else of it.
     fn of(read: Read<Pins>) -> Result<Self, error::Error> {
-        let (Pins { config: asked, .. }, config, _, _) = read.into_config_parts();
-        let (path, text) = config.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
-        let versions = doc.pins().versions();
+        let (_, _, doc, _) = super::document(read)?;
+        let versions = doc.stored_pins().versions();
         Ok(Self { versions })
     }
 }
@@ -151,7 +148,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let report = round_report(run(pins(format), &found(config), Verbosity::Normal));
         let report = report.ok_or("not done")?;
         assert_eq!(
-            (report.lines, report.effects.is_empty(), report.status),
+            (report.lines, report.changes.is_empty(), report.status),
             (lines.iter().map(ToString::to_string).collect(), true, ExitStatus::Success)
         );
         Ok(())

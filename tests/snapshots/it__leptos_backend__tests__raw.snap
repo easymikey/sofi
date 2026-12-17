@@ -111,7 +111,10 @@ pub trait Slottable: core::fmt::Display {
     {
         self.clear_slot();
         let mut html = self.to_string();
-        html.insert_str(Self::OPEN, &format!(" slot=\"{slot}\""));
+        let mut attribute = String::from(" slot=\"");
+        let _ = write_escaped(&mut attribute, slot);
+        let _ = core::fmt::Write::write_char(&mut attribute, '"');
+        html.insert_str(Self::OPEN, &attribute);
         html
     }
 }
@@ -228,14 +231,11 @@ pub struct XA {
     /// The global `inert` attribute.
     pub inert: bool,
     /// `aria-*` attributes: names without the prefix.
-    #[allow(clippy::box_collection)]
-    pub aria: Option<Box<Vec<(String, String)>>>,
+    pub aria: Option<Box<[(String, String)]>>,
     /// `data-*` attributes: names without the prefix.
-    #[allow(clippy::box_collection)]
-    pub data: Option<Box<Vec<(String, String)>>>,
+    pub data: Option<Box<[(String, String)]>>,
     /// Other attributes, written as given after all the rest.
-    #[allow(clippy::box_collection)]
-    pub extra: Option<Box<Vec<(String, String)>>>,
+    pub extra: Option<Box<[(String, String)]>>,
 }
 #[allow(dead_code)]
 impl Slottable for XA {

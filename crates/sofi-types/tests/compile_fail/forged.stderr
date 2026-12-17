@@ -8,8 +8,8 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 note: constructor is not visible here due to private fields
   --> src/package_name.rs
    |
-   | pub struct PackageName(Box<str>);
-   |                        ^^^^^^^^ private field
+   | pub struct PackageName(Name);
+   |                        ^^^^ private field
 
 error[E0423]: cannot initialize a tuple struct which contains private fields
   --> tests/compile_fail/forged.rs:18:5
@@ -86,8 +86,8 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 note: constructor is not visible here due to private fields
   --> src/registry_url.rs
    |
-   | pub struct RegistryUrl(Box<Url>);
-   |                        ^^^^^^^^ private field
+   | pub struct RegistryUrl(Inner);
+   |                        ^^^^^ private field
 help: you might have meant to use the `npmjs` associated function
    |
 38 -     RegistryUrl(url)

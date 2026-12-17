@@ -14,7 +14,7 @@ publish = false
 ignored = ["axum"]
 
 [features]
-used-bundle = ["kitgen/axum"]
+used-bundle = ["kitgen/axum", "kitgen/maud"]
 
 [dependencies]
 kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro"] }
@@ -24,7 +24,9 @@ maud = "=0.27.0"
 axum = { version = "0.8", default-features = false }
 
 [build-dependencies]
-kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro", "pretty"] }
+kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud", "pretty"] }
+proc-macro2.workspace = true
+quote.workspace = true
 serde_json.workspace = true
 
 # Generated code is consumer code, not implementation of the generator.

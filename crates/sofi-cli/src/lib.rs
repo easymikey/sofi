@@ -3,10 +3,6 @@
 //! Add `sofi = { package = "sofi-cli", version = "0.1" }` under
 //! `[build-dependencies]`, then call `sofi::build()` in `build.rs`.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
-#![expect(
-    clippy::disallowed_methods,
-    reason = "CLI shell executes IO effects, env reads, and stdio reporting"
-)]
 
 use std::{
     collections::BTreeMap,
@@ -19,21 +15,23 @@ use std::{
 
 use sofi::build::bundle;
 mod error;
+mod explain;
 mod generate;
 mod render;
 mod shell;
 mod starter;
 mod vendor_exec;
 
-use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
+use clap::{FromArgMatches as _, Parser as _, error::ErrorKind};
 use clap_complete::Shell;
 use sofi::Cache;
 use sofi_core::{
     Cli, Request, Requests, Responses, Round, Subcommand,
     advisory::AdvisoryRecord,
+    cli::binary_command,
     error::Error,
     event::{Event, Verbosity},
-    exchange::Registry,
+    exchange::{PackumentMap, PackumentResponse, Registry},
     execute,
     fetch::{self, RegistryError, TarballChangePolicy},
     file::{self, Cause, Dir},
@@ -49,7 +47,17 @@ use sofi_core::{
 /// fn main() -> std::process::ExitCode { sofi_cli::command() }
 /// ```
 pub fn command() -> ExitCode {
-    let cli = Cli::parse();
+    let mut matches = match binary_command().try_get_matches() {
+        Ok(matches) => matches,
+        Err(error) => return print_clap(error),
+    };
+    if let Some(args) = matches.subcommand_matches("explain") {
+        return explain::run(args);
+    }
+    let cli = match Cli::from_arg_matches_mut(&mut matches) {
+        Ok(cli) => cli,
+        Err(error) => return print_clap(error.format(&mut binary_command())),
+    };
     match &cli.command {
         Subcommand::New { name } => write_out(starter::run(name, cli.quiet)),
         Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args)),
@@ -96,15 +104,14 @@ pub fn command() -> ExitCode {
 /// # }
 /// ```
 pub fn build() -> miette::Result<()> {
-    use miette::IntoDiagnostic as _;
-    let cli = Cli::try_parse_from(["sofi", "gen"]).into_diagnostic()?;
+    let cli = Cli::try_parse_from(["sofi", "gen"]).map_err(error::BuildArguments)?;
     let cache = cache_of(&cli);
     let http = shell::HttpPool::new();
     let env = ShellEnv { cli: &cli, cache: cache.as_ref(), http: &http };
     std::iter::repeat(())
         .try_fold(Responses::default(), |responses, ()| build_round(env, responses))
         .break_value()
-        .unwrap_or_else(|| Err(miette::miette!("generation stopped")))
+        .unwrap_or_else(|| Err(miette::miette!(code = "SOFI0003", "generation stopped")))
 }
 
 fn generate_only(requests: &Requests) -> Option<&sofi_core::exchange::CodegenRequest> {
@@ -137,9 +144,10 @@ fn build_round(
             None => ControlFlow::Continue(fulfil(requests, env, responses)),
         },
         Some(Round::Done { result: Err(error), .. }) => {
-            ControlFlow::Break(Err(miette::Report::new(*error)))
+            ControlFlow::Break(Err(render::build_report(*error)))
         }
         Some(Round::Done { result: Ok(_), .. }) | None => ControlFlow::Break(Err(miette::miette!(
+            code = "SOFI0003",
             "the configuration produced no generation request"
         ))),
     }
@@ -170,23 +178,23 @@ fn build_jobs(
     cache: Option<&Cache>,
     responses: &Responses,
 ) -> miette::Result<()> {
-    use miette::IntoDiagnostic as _;
     let mut stdout = std::io::stdout().lock(); // mut: Write takes a mutable receiver.
     ["XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"]
         .into_iter()
         .try_for_each(|name| writeln!(stdout, "cargo::rerun-if-env-changed={name}"))
-        .into_diagnostic()?;
-    let out = std::env::var_os("OUT_DIR").ok_or_else(|| miette::miette!("OUT_DIR is not set"))?;
+        .map_err(error::BuildOutput)?;
+    let out = std::env::var_os("OUT_DIR")
+        .ok_or_else(|| miette::miette!(code = "SOFI0507", "OUT_DIR is not set"))?;
     responses
         .read
         .values()
         .try_for_each(|input| watch_config_input(input, Path::new(&out), &mut stdout))
-        .into_diagnostic()?;
+        .map_err(error::BuildOutput)?;
     drop(stdout);
     let jobs = generate::configured::jobs(request, cache).map_err(error::JobErrors)?;
     let plan: sofi::Codegen =
         jobs.iter().map(|(_, job)| job.plan_at(job.output().root())).collect();
-    plan.run().into_diagnostic()
+    plan.run().map_err(|errors| render::generation_report(&errors))
 }
 
 fn run_generate(cli: &Cli, args: &sofi_core::cli::Generate) -> ExitStatus {
@@ -207,17 +215,102 @@ fn write_out(page: Result<Vec<u8>, clap::Error>) -> ExitCode {
             drop(std::io::stdout().write_all(&bytes));
             ExitCode::SUCCESS
         }
-        Err(error) => {
-            drop(error.print());
-            ExitCode::from(2)
-        }
+        Err(error) => print_clap(error),
     }
+}
+
+fn safe_argument(value: &str) -> &str {
+    // Credentials may be in the authority, query or fragment.
+    let userinfo = value.rsplit_once('@').is_some_and(|(user, _)| user.contains(':'));
+    if userinfo || (value.contains("//") && value.contains(['@', '?', '#'])) {
+        "<redacted URL>"
+    } else {
+        value
+    }
+}
+
+fn redact_url(error: &mut clap::Error, key: clap::error::ContextKind) {
+    use clap::error::ContextValue;
+
+    let Some(ContextValue::String(value)) = error.get(key) else { return };
+    let safe = safe_argument(value);
+    if safe == value {
+        return;
+    }
+    let safe = safe.to_owned();
+    // Clap also prints the source, which can independently echo the value
+    // (for example RuleError::NotARule). Keep the context but not that source.
+    if std::error::Error::source(error).is_some() && key == clap::error::ContextKind::InvalidValue {
+        let mut sanitized = clap::Error::new(error.kind()).with_cmd(&binary_command());
+        error.context().for_each(|(kind, context)| drop(sanitized.insert(kind, context.clone())));
+        *error = sanitized;
+    }
+    drop(error.insert(key, ContextValue::String(safe)));
+    // Clap can also repeat the rejected option in a preformatted tip.
+    drop(error.remove(clap::error::ContextKind::Suggested));
+}
+
+// Clap preserves FromStr failures as sources. Custom parsers that must hide the
+// original input instead attach the code to their preformatted error.
+fn clap_code(error: &clap::Error) -> String {
+    use clap::error::{ContextKind, ContextValue};
+    if let Some(ContextValue::String(code)) = error.get(ContextKind::Custom)
+        && let Some(entry) = sofi_core::diagnostics::lookup(code)
+    {
+        return entry.code.to_owned();
+    }
+    if let Some(code) = std::error::Error::source(error).and_then(argument_code) {
+        return code;
+    }
+    if matches!(error.kind(), ErrorKind::Io | ErrorKind::Format) {
+        "SOFI0003".to_owned()
+    } else {
+        "SOFI0001".to_owned()
+    }
+}
+
+fn argument_code(source: &(dyn std::error::Error + 'static)) -> Option<String> {
+    use sofi_core::{
+        codegen::{GlobProblem, RuleError},
+        config::AssetPathError,
+        range::ParseError,
+    };
+
+    if let Some(problem) = source.downcast_ref::<GlobProblem>() {
+        return Some(problem.diagnostic_code().to_owned());
+    }
+    if let Some(problem) = source.downcast_ref::<RuleError>() {
+        return Some(problem.diagnostic_code().to_owned());
+    }
+    source
+        .downcast_ref::<ParseError>()
+        .and_then(miette::Diagnostic::code)
+        .or_else(|| source.downcast_ref::<AssetPathError>().and_then(miette::Diagnostic::code))
+        .map(|code| code.to_string())
+}
+
+fn print_clap(mut error: clap::Error) -> ExitCode {
+    use clap::error::ContextKind;
+
+    let code = clap_code(&error);
+    // Misplaced registry URLs can reach clap before the registry validator.
+    let rejected =
+        [ContextKind::InvalidArg, ContextKind::InvalidValue, ContextKind::InvalidSubcommand];
+    for key in rejected {
+        redact_url(&mut error, key);
+    }
+    drop(error.print());
+    if !error.use_stderr() {
+        return ExitCode::SUCCESS;
+    }
+    drop(writeln!(std::io::stderr(), "Run `sofi explain {code}` for more information."));
+    ExitCode::from(2)
 }
 
 /// The completion script of `shell`, built from the clap definitions.
 fn completion_script(shell: Shell) -> Vec<u8> {
     let mut script = Vec::new(); // mut: clap_complete writes through `&mut`
-    clap_complete::generate(shell, &mut Cli::command(), "sofi", &mut script);
+    clap_complete::generate(shell, &mut binary_command(), "sofi", &mut script);
     if shell == Shell::Bash {
         [script.as_slice(), include_bytes!("manifest-completion.bash")].concat()
     } else {
@@ -228,7 +321,7 @@ fn completion_script(shell: Shell) -> Vec<u8> {
 /// The roff page of the command `name` (a name or an alias), or of `sofi` when
 /// there is none.
 fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
-    let mut top = Cli::command(); // mut: `build` takes `&mut self`
+    let mut top = binary_command(); // mut: `build` takes `&mut self`
     // `build` names the subcommands `sofi-gen`, as the page title wants.
     top.build();
     let command = match name {
@@ -236,14 +329,17 @@ fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
         Some(name) => match top.find_subcommand(name).cloned() {
             Some(command) => command,
             None => {
-                return Err(top.error(ErrorKind::InvalidSubcommand, format!("no command `{name}`")));
+                return Err(top.error(
+                    ErrorKind::InvalidSubcommand,
+                    format!("no command `{}`", safe_argument(name)),
+                ));
             }
         },
     };
     let mut page = Vec::new(); // mut: clap_mangen writes through `&mut`
     clap_mangen::Man::new(command)
         .render(&mut page)
-        .map_err(|error| clap::Error::raw(ErrorKind::Io, error))?;
+        .map_err(|error| clap::Error::raw(ErrorKind::Io, format!("{error}\n")))?;
     Ok(page)
 }
 
@@ -251,9 +347,9 @@ fn man_page(name: Option<&str>) -> Result<Vec<u8>, clap::Error> {
 /// to print.
 fn man_pages(dir: &Path) -> Result<Vec<u8>, clap::Error> {
     std::fs::create_dir_all(dir)
-        .and_then(|()| clap_mangen::generate_to(Cli::command(), dir))
+        .and_then(|()| clap_mangen::generate_to(binary_command(), dir))
         .map(|()| Vec::new())
-        .map_err(|error| clap::Error::raw(ErrorKind::Io, error))
+        .map_err(|error| clap::Error::raw(ErrorKind::Io, format!("{error}\n")))
 }
 
 /// Runs `cli` to its end, for a command that has a plan in `sofi_core`: plan
@@ -350,9 +446,8 @@ fn finish_command(
 }
 
 /// `map` with `key` and `value` added.
-#[expect(clippy::disallowed_methods, reason = "reuse the response map across requests")]
 fn with<K: Ord, V>(mut map: BTreeMap<K, V>, key: K, value: V) -> BTreeMap<K, V> {
-    drop(map.insert(key, value));
+    map.entry(key).insert_entry(value);
     map
 }
 
@@ -370,7 +465,7 @@ enum NetRequest {
 }
 
 enum NetResponse {
-    Packument((PackageName, Registry), Result<String, RegistryError>),
+    Packument((PackageName, Registry), Result<PackumentResponse, RegistryError>),
     Advisories((PackageId, Registry), Result<Vec<AdvisoryRecord>, RegistryError>),
     Fetch((fetch::Package, TarballChangePolicy), Result<fetch::FetchOutcome, fetch::Error>),
 }
@@ -379,7 +474,7 @@ struct NetBatch<'a> {
     requests: &'a [NetRequest],
     next: AtomicUsize,
     env: ShellEnv<'a>,
-    packuments: &'a shell::PackumentCache,
+    packuments: &'a PackumentMap,
 }
 
 fn run_net_worker(batch: &NetBatch<'_>) -> Vec<(usize, NetResponse)> {
@@ -407,51 +502,75 @@ fn join_net_worker(
 
 /// Performs all requests in a wavefront (bounding network work across at most 4
 /// threads) and merges their responses deterministically for the next round.
-fn fulfil(requests: Requests, env: ShellEnv<'_>, responses: Responses) -> Responses {
-    let (net, local) = partition_requests(requests);
-    let responses =
-        local.into_iter().fold(responses, |acc, request| fulfil_local(request, env, acc));
+fn fulfil(requests: Requests, env: ShellEnv<'_>, mut responses: Responses) -> Responses {
+    let net: Vec<_> = requests
+        .into_iter()
+        .filter_map(|request| fulfil_or_defer(request, env, &mut responses))
+        .collect();
     fulfil_net(&net, env, responses)
 }
 
-fn into_net_request(request: Request) -> Result<NetRequest, Request> {
-    match request {
-        Request::Packument { name, registry } => Ok(NetRequest::Packument { name, registry }),
-        Request::Advisories { id, registry } => Ok(NetRequest::Advisories { id, registry }),
-        Request::Fetch { package, tarball_change_policy } => {
-            Ok(NetRequest::Fetch { package, tarball_change_policy })
-        }
-        other @ (Request::Read(_)
-        | Request::CopyCheck(_)
-        | Request::List(_)
-        | Request::Npmrc(_)
-        | Request::Cached(_)
-        | Request::CompareManifests(_)
-        | Request::Lint(_)
-        | Request::Generate(_)
-        | Request::Vendor(_)) => Err(other),
-    }
-}
-
-fn partition_requests(requests: Requests) -> (Vec<NetRequest>, Vec<Request>) {
-    requests.into_iter().fold((Vec::new(), Vec::new()), |(mut net, mut local), request| {
-        match into_net_request(request) {
-            Ok(item) => net.push(item),
-            Err(item) => local.push(item),
-        }
-        (net, local)
-    })
-}
-
-fn run_net_one(
-    request: &NetRequest,
+/// Record local replies immediately and defer network requests to the parallel batch.
+fn fulfil_or_defer(
+    request: Request,
     env: ShellEnv<'_>,
-    packuments: &shell::PackumentCache,
-) -> NetResponse {
+    responses: &mut Responses,
+) -> Option<NetRequest> {
+    match request {
+        Request::Packument { name, registry } => {
+            return Some(NetRequest::Packument { name, registry });
+        }
+        Request::Advisories { id, registry } => {
+            return Some(NetRequest::Advisories { id, registry });
+        }
+        Request::Fetch { package, tarball_change_policy } => {
+            return Some(NetRequest::Fetch { package, tarball_change_policy });
+        }
+        Request::Read(path) => {
+            let file = shell::read_file(&path);
+            responses.read.entry(path).insert_entry(file);
+        }
+        Request::CopyCheck(pair) => {
+            let status = shell::check_copy(&pair);
+            responses.copy_check.entry(pair).insert_entry(status);
+        }
+        Request::Npmrc(dir) => {
+            let text = shell::npmrc_beside(&dir);
+            responses.npmrc.entry(dir).insert_entry(text);
+        }
+        Request::List(dir) => {
+            let files = list_directory(&dir, env.cli);
+            responses.list.entry(dir).insert_entry(files);
+        }
+        Request::Cached(key) => {
+            let location = shell::in_cache(env.cache, &key);
+            responses.cached.entry(key).insert_entry(location);
+        }
+        Request::CompareManifests(comparison) => {
+            let diff = shell::compare_manifests(env.cache, &comparison);
+            responses.manifest_diffs.entry(comparison).insert_entry(diff);
+        }
+        Request::Lint(request) => {
+            let findings = shell::lint_markup(env.cache, &request);
+            responses.lint.entry(request).insert_entry(findings);
+        }
+        Request::Generate(request) => {
+            let response = generate::configured::plan(&request, env.cache);
+            responses.generate.entry(*request).insert_entry(response);
+        }
+        Request::Vendor(request) => {
+            let response = vendor_exec::plan(&request, env.cache);
+            responses.vendor.entry(*request).insert_entry(response);
+        }
+    }
+    None
+}
+
+fn run_net_one(request: &NetRequest, env: ShellEnv<'_>, packuments: &PackumentMap) -> NetResponse {
     match request {
         NetRequest::Packument { name, registry } => {
-            let text = shell::packument_text(env.http, name, registry);
-            NetResponse::Packument((name.clone(), registry.clone()), text)
+            let response = shell::fetch_packument(env.http, name, registry);
+            NetResponse::Packument((name.clone(), registry.clone()), response)
         }
         NetRequest::Advisories { id, registry } => {
             let advisories = shell::advisories(env.http, id, registry);
@@ -466,8 +585,8 @@ fn run_net_one(
 
 fn record_net(responses: Responses, reply: NetResponse) -> Responses {
     match reply {
-        NetResponse::Packument(key, text) => {
-            Responses { packument: with(responses.packument, key, text), ..responses }
+        NetResponse::Packument(key, response) => {
+            Responses { packument: with(responses.packument, key, response), ..responses }
         }
         NetResponse::Advisories(key, advisories) => {
             Responses { advisories: with(responses.advisories, key, advisories), ..responses }
@@ -501,52 +620,6 @@ fn fulfil_net(net: &[NetRequest], env: ShellEnv<'_>, responses: Responses) -> Re
     results.into_iter().fold(responses, |acc, (_, reply)| record_net(acc, reply))
 }
 
-/// Performs one local shell request and records its response for the next round.
-fn fulfil_local(request: Request, env: ShellEnv<'_>, responses: Responses) -> Responses {
-    match request {
-        Request::Read(path) => {
-            let file = shell::read_file(&path);
-            Responses { read: with(responses.read, path, file), ..responses }
-        }
-        Request::CopyCheck(pair) => {
-            let status = shell::check_copy(&pair);
-            Responses { copy_check: with(responses.copy_check, pair, status), ..responses }
-        }
-        Request::Npmrc(dir) => {
-            let text = shell::npmrc_beside(&dir);
-            Responses { npmrc: with(responses.npmrc, dir, text), ..responses }
-        }
-        Request::List(dir) => {
-            let files = list_directory(&dir, env.cli);
-            Responses { list: with(responses.list, dir, files), ..responses }
-        }
-        Request::Cached(key) => {
-            let location = shell::in_cache(env.cache, &key);
-            Responses { cached: with(responses.cached, key, location), ..responses }
-        }
-        Request::CompareManifests(comparison) => {
-            let diff = shell::compare_manifests(env.cache, &comparison);
-            Responses {
-                manifest_diffs: with(responses.manifest_diffs, comparison, diff),
-                ..responses
-            }
-        }
-        Request::Lint(request) => {
-            let findings = shell::lint_markup(env.cache, &request);
-            Responses { lint: with(responses.lint, request, findings), ..responses }
-        }
-        Request::Generate(request) => {
-            let response = generate::configured::plan(&request, env.cache);
-            Responses { generate: with(responses.generate, *request, response), ..responses }
-        }
-        Request::Vendor(request) => {
-            let response = vendor_exec::plan(&request, env.cache);
-            Responses { vendor: with(responses.vendor, *request, response), ..responses }
-        }
-        Request::Packument { .. } | Request::Advisories { .. } | Request::Fetch { .. } => responses,
-    }
-}
-
 /// The directory `cli` writes the files of a listed folder into.
 fn vendor_output(cli: &Cli) -> Option<&Path> {
     let Subcommand::Vendor(vendor) = &cli.command else {
@@ -577,7 +650,7 @@ fn print_event(event: &Event) {
     drop(writeln!(std::io::stderr(), "{event}"));
 }
 
-/// Applies `report.effects` in a staged transaction and prints the report.
+/// Applies `report.changes` in a staged transaction and prints the report.
 fn carry_out(
     report: Report,
     cli: &Cli,
@@ -593,7 +666,7 @@ fn carry_out(
     let quiet_pins = cli.quiet
         && format == Format::Json
         && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
-    commit_effects(report.effects, responses, verbosity)?;
+    commit_changes(report.changes, responses, verbosity)?;
     // A closed stream only loses the lines, not the run.
     report.lines.iter().for_each(|line| drop(writeln!(std::io::stdout(), "{line}")));
     report
@@ -619,14 +692,14 @@ struct ProjectEdit<'r> {
     order: u8,
 }
 
-enum GeneratedSource {
+enum StagedSource {
     Bytes(Vec<u8>),
     Copy(PathBuf),
 }
 
 struct GeneratedWrite {
     path: PathBuf,
-    source: GeneratedSource,
+    source: StagedSource,
     guard_root: Option<PathBuf>,
     mode: Option<u32>,
     role: FileRole,
@@ -637,11 +710,35 @@ struct GeneratedRemove {
     guard_root: PathBuf,
 }
 
-#[derive(Default)]
-struct PartitionedEffects<'r> {
-    project_edits: Vec<ProjectEdit<'r>>,
-    writes: Vec<GeneratedWrite>,
-    removes: Vec<GeneratedRemove>,
+struct PartitionedChanges<'r>(Vec<ClassifiedOp<'r>>);
+
+impl<'r> PartitionedChanges<'r> {
+    fn project_edits(&self) -> Vec<&ProjectEdit<'r>> {
+        let mut edits: Vec<_> = self
+            .0
+            .iter()
+            .filter_map(|op| match op {
+                ClassifiedOp::Project(edit) => Some(edit),
+                ClassifiedOp::Write(_) | ClassifiedOp::Remove(_) => None,
+            })
+            .collect();
+        edits.sort_by_key(|edit| edit.order);
+        edits
+    }
+
+    fn writes(&self) -> impl Iterator<Item = &GeneratedWrite> {
+        self.0.iter().filter_map(|op| match op {
+            ClassifiedOp::Write(write) => Some(write),
+            ClassifiedOp::Project(_) | ClassifiedOp::Remove(_) => None,
+        })
+    }
+
+    fn into_removes(self) -> impl Iterator<Item = GeneratedRemove> {
+        self.0.into_iter().filter_map(|op| match op {
+            ClassifiedOp::Remove(remove) => Some(remove),
+            ClassifiedOp::Project(_) | ClassifiedOp::Write(_) => None,
+        })
+    }
 }
 
 enum ClassifiedOp<'r> {
@@ -656,39 +753,41 @@ struct StagedWrite {
     role: FileRole,
 }
 
-/// Executes `effects` in one staged order:
+/// Executes `changes` in one staged order:
 /// validate all preconditions -> stage generated temp files -> commit CAS edits
 /// -> rename ordinary outputs then `mod.rs` -> execute guarded removals.
-fn commit_effects(
-    effects: FileChanges,
+fn commit_changes(
+    changes: FileChanges,
     responses: &Responses,
     verbosity: Verbosity,
 ) -> Result<(), file::Error> {
-    let grouped = partition_effects(effects, responses)?;
+    let grouped = partition_changes(changes, responses)?;
     let staged: Vec<StagedWrite> =
-        grouped.writes.into_iter().map(stage_generated).collect::<Result<_, _>>()?;
-    grouped.project_edits.into_iter().try_for_each(|edit| commit_project_edit(edit, verbosity))?;
+        grouped.writes().map(stage_generated).collect::<Result<_, _>>()?;
+    grouped
+        .project_edits()
+        .into_iter()
+        .try_for_each(|edit| commit_project_edit(edit, verbosity))?;
     let (module_roots, ordinary): (Vec<_>, Vec<_>) =
         staged.into_iter().partition(|item| item.role == FileRole::ModuleRoot);
     ordinary
         .into_iter()
         .chain(module_roots)
         .try_for_each(|item| persist_staged(item, verbosity))?;
-    grouped.removes.into_iter().try_for_each(execute_remove)
+    grouped.into_removes().try_for_each(execute_remove)
 }
 
-fn partition_effects(
-    effects: FileChanges,
+fn partition_changes(
+    changes: FileChanges,
     responses: &Responses,
-) -> Result<PartitionedEffects<'_>, file::Error> {
-    let mut grouped = effects
+) -> Result<PartitionedChanges<'_>, file::Error> {
+    changes
         .into_ops()
         .into_iter()
         .map(|entry| classify_op(entry, responses))
         .filter_map(Result::transpose)
-        .try_fold(PartitionedEffects::default(), |acc, item| Ok(push_classified(acc, item?)))?;
-    grouped.project_edits.sort_by_key(|edit| edit.order);
-    Ok(grouped)
+        .collect::<Result<_, _>>()
+        .map(PartitionedChanges)
 }
 
 fn classify_op(
@@ -703,7 +802,7 @@ fn classify_op(
         FileOp::Write { bytes, policy: WritePolicy::Generated { guard_root, mode, role } } => {
             validate_generated_write(GeneratedWrite {
                 path,
-                source: GeneratedSource::Bytes(bytes),
+                source: StagedSource::Bytes(bytes),
                 guard_root,
                 mode,
                 role,
@@ -712,7 +811,7 @@ fn classify_op(
         }
         FileOp::Copy { from, guard_root, mode } => validate_generated_write(GeneratedWrite {
             path,
-            source: GeneratedSource::Copy(from),
+            source: StagedSource::Copy(from),
             guard_root,
             mode,
             role: FileRole::Ordinary,
@@ -723,22 +822,6 @@ fn classify_op(
             Ok(Some(ClassifiedOp::Remove(GeneratedRemove { path, guard_root })))
         }
     }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "partition FileChanges ops into typed stage vectors in one pass"
-)]
-fn push_classified<'r>(
-    mut acc: PartitionedEffects<'r>,
-    item: ClassifiedOp<'r>,
-) -> PartitionedEffects<'r> {
-    match item {
-        ClassifiedOp::Project(edit) => acc.project_edits.push(edit),
-        ClassifiedOp::Write(write) => acc.writes.push(write),
-        ClassifiedOp::Remove(remove) => acc.removes.push(remove),
-    }
-    acc
 }
 
 fn prepare_project_edit(
@@ -757,14 +840,16 @@ fn validate_generated_write(write: GeneratedWrite) -> Result<Option<GeneratedWri
     if let Some(root) = &write.guard_root {
         check_link(root, &write.path)?;
     }
-    if std::fs::metadata(&write.path).is_ok_and(|meta| meta.is_dir()) {
+    let existing = std::fs::metadata(&write.path);
+    if existing.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
         return Err(write_error(write.path, Cause::from(std::io::ErrorKind::IsADirectory)));
     }
     let unchanged = match &write.source {
-        GeneratedSource::Bytes(bytes) => {
-            write.mode.is_none() && std::fs::read(&write.path).is_ok_and(|held| held == *bytes)
+        StagedSource::Bytes(bytes) => {
+            // Staging checks metadata again after creating missing parents.
+            write.mode.is_none() && existing.is_ok() && shell::output_matches(&write.path, bytes)?
         }
-        GeneratedSource::Copy(from) => check_copy_source(from)?,
+        StagedSource::Copy(from) => check_copy_source(from)?,
     };
     Ok((!unchanged).then_some(write))
 }
@@ -776,7 +861,7 @@ fn check_copy_source(from: &Path) -> Result<bool, file::Error> {
     Ok(false)
 }
 
-fn stage_generated(write: GeneratedWrite) -> Result<StagedWrite, file::Error> {
+fn stage_generated(write: &GeneratedWrite) -> Result<StagedWrite, file::Error> {
     let failed = |error: std::io::Error| write_error(write.path.clone(), Cause::from(&error));
     let parent = write
         .path
@@ -784,21 +869,19 @@ fn stage_generated(write: GeneratedWrite) -> Result<StagedWrite, file::Error> {
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(failed)?;
-    let existing_permissions = write
-        .mode
-        .is_none()
-        .then(|| std::fs::metadata(&write.path).ok())
-        .flatten()
-        .map(|meta| meta.permissions());
-    let temp = match write.source {
-        GeneratedSource::Bytes(bytes) => {
-            stage_bytes(parent, &bytes, write.mode, existing_permissions).map_err(failed)?
+    let existing_permissions = match std::fs::metadata(&write.path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        result => write.mode.is_none().then_some(result.map_err(failed)?.permissions()),
+    };
+    let temp = match &write.source {
+        StagedSource::Bytes(bytes) => {
+            stage_bytes(parent, bytes, write.mode, existing_permissions).map_err(failed)?
         }
-        GeneratedSource::Copy(from) => {
-            stage_copy(parent, &from, write.mode, existing_permissions).map_err(failed)?
+        StagedSource::Copy(from) => {
+            stage_copy(parent, from, write.mode, existing_permissions).map_err(failed)?
         }
     };
-    Ok(StagedWrite { temp, path: write.path, role: write.role })
+    Ok(StagedWrite { temp, path: write.path.clone(), role: write.role })
 }
 
 fn stage_bytes(
@@ -890,9 +973,9 @@ fn apply_staged_permissions(
     Ok(())
 }
 
-fn commit_project_edit(edit: ProjectEdit<'_>, verbosity: Verbosity) -> Result<(), file::Error> {
+fn commit_project_edit(edit: &ProjectEdit<'_>, verbosity: Verbosity) -> Result<(), file::Error> {
     if shell::replace_project_file(edit.original, &edit.bytes)? {
-        report_write(edit.path, verbosity);
+        report_write(edit.path.clone(), verbosity);
     }
     Ok(())
 }
@@ -937,6 +1020,16 @@ fn report_write(path: PathBuf, verbosity: Verbosity) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clap_preserves_the_typed_asset_path_failure() {
+        let parser = clap::value_parser!(sofi_core::config::AssetPath);
+        let error = clap::Command::new("sofi")
+            .arg(clap::Arg::new("asset").value_parser(parser))
+            .try_get_matches_from(["sofi", "../outside"])
+            .unwrap_err();
+        assert_eq!(clap_code(&error), "SOFI0232");
+    }
 
     #[test]
     fn build_preserves_the_config_diagnostic() {
@@ -991,7 +1084,7 @@ mod tests {
         std::fs::write(&outside, "mine").unwrap();
         std::os::unix::fs::symlink(&outside, &path).unwrap();
         let report = Report {
-            effects: FileChanges::new().with_write(
+            changes: FileChanges::new().with_write(
                 path.clone(),
                 b"evil".to_vec(),
                 WritePolicy::generated(Some(vendor), Some(0o755), FileRole::Ordinary),
@@ -1004,6 +1097,24 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn generated_writes_preserve_an_unreadable_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("editor.json");
+        std::fs::write(&path, "original").unwrap();
+        shell::chmod(&path, 0).unwrap();
+        let changes = FileChanges::new().with_generated_write(
+            path.clone(),
+            b"new".to_vec(),
+            Some(dir.path().to_owned()),
+        );
+        let result = commit_changes(changes, &Responses::default(), Verbosity::Quiet);
+        shell::chmod(&path, 0o600).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert!(matches!(result, Err(file::Error::Read { path: failed, .. }) if failed == path));
+    }
+
     #[test]
     fn staging_failure_rolls_back_earlier_generated_writes_without_leaving_temp_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -1011,11 +1122,11 @@ mod tests {
         let blocker = dir.path().join("z_blocker");
         std::fs::write(&blocker, "not a dir").unwrap();
         let bad_target = blocker.join("nested/editor.json");
-        let effects = FileChanges::new()
+        let changes = FileChanges::new()
             .with_generated_write(first.clone(), b"new".to_vec(), Some(dir.path().to_owned()))
             // Omit guard_root on the second target so pre-validation passes and staging hits ENOTDIR.
             .with_generated_write(bad_target.clone(), b"{}".to_vec(), None);
-        let report = Report { effects, ..Report::default() };
+        let report = Report { changes, ..Report::default() };
         let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
         let err = carry_out(report, &cli, Format::Text, &Responses::default()).unwrap_err();
         assert!(matches!(err, file::Error::Write { path, .. } if path == bad_target));
@@ -1031,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn partition_effects_orders_guarded_project_ascending_and_marks_module_root() {
+    fn partition_changes_orders_guarded_project_ascending_and_marks_module_root() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("sofi.toml");
         let npmrc = dir.path().join(".npmrc");
@@ -1042,7 +1153,7 @@ mod tests {
                 .collect(),
             ..Responses::default()
         };
-        let effects = FileChanges::new()
+        let changes = FileChanges::new()
             .with_write(
                 npmrc.clone(),
                 b"rc".to_vec(),
@@ -1059,14 +1170,12 @@ mod tests {
                 b"struct Btn;".to_vec(),
                 Some(dir.path().to_owned()),
             );
-        let grouped = partition_effects(effects, &responses).unwrap();
-        let cas_paths: Vec<_> = grouped.project_edits.iter().map(|e| e.path.clone()).collect();
+        let grouped = partition_changes(changes, &responses).unwrap();
+        let cas_paths: Vec<_> =
+            grouped.project_edits().into_iter().map(|e| e.path.clone()).collect();
         assert_eq!(cas_paths, [config, npmrc]);
-        let roles: Vec<_> = grouped
-            .writes
-            .iter()
-            .map(|w| (w.path.file_name().unwrap().to_owned(), w.role))
-            .collect();
+        let roles: Vec<_> =
+            grouped.writes().map(|w| (w.path.file_name().unwrap().to_owned(), w.role)).collect();
         assert_eq!(
             roles,
             [
@@ -1083,7 +1192,7 @@ mod tests {
         let link = dir.path().join("old.rs");
         std::os::unix::fs::symlink(dir.path().join("absent"), &link).unwrap();
         let report = Report {
-            effects: FileChanges::new().with_generated_remove(link.clone(), dir.path().to_owned()),
+            changes: FileChanges::new().with_generated_remove(link.clone(), dir.path().to_owned()),
             ..Report::default()
         };
         let cli = Cli::try_parse_from(["sofi", "gen"]).unwrap();
@@ -1104,14 +1213,14 @@ mod tests {
             read: paths.iter().map(|path| (path.clone(), shell::read_file(path))).collect(),
             ..Responses::default()
         };
-        let effects = FileChanges::new()
+        let changes = FileChanges::new()
             .with_project_edit(config.clone(), b"planned".to_vec(), Expected::OriginalRead)
             .with_write(
                 registry.clone(),
                 b"planned".to_vec(),
                 WritePolicy::guarded_project(Expected::OriginalRead, 1),
             );
-        let report = Report { effects, ..Report::default() };
+        let report = Report { changes, ..Report::default() };
         std::fs::write(&registry, "# concurrent edit").unwrap();
         let cli = Cli::try_parse_from(["sofi", "add", "lit"]).unwrap();
         assert_eq!(
@@ -1153,7 +1262,7 @@ mod tests {
         shell::chmod(&src, 0o777).unwrap();
 
         let report = Report {
-            effects: FileChanges::new().with_copy(
+            changes: FileChanges::new().with_copy(
                 file::CopyPair { from: src.clone(), to: dst.clone() },
                 Some(vendor.clone()),
                 Some(0o755),
@@ -1176,7 +1285,7 @@ mod tests {
         let link = dir.path().join("link.js");
         std::os::unix::fs::symlink(&src, &link).unwrap();
         let symlink_src_report = Report {
-            effects: FileChanges::new().with_copy(
+            changes: FileChanges::new().with_copy(
                 file::CopyPair { from: link.clone(), to: dst.clone() },
                 Some(vendor.clone()),
                 Some(0o644),
@@ -1191,7 +1300,7 @@ mod tests {
         std::fs::remove_file(&dst).unwrap();
         std::os::unix::fs::symlink(dir.path().join("outside.js"), &dst).unwrap();
         let symlink_dst_report = Report {
-            effects: FileChanges::new().with_copy(
+            changes: FileChanges::new().with_copy(
                 file::CopyPair { from: src, to: dst.clone() },
                 Some(vendor),
                 Some(0o644),

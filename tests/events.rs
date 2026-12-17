@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use sofi_compile_tests::for_html::events;
+    use sofi_testkit::fixture;
 
     use events::{
         ChangeDetail, Event, XEvents, XEventsEvent, XEventsSlInputDetail, XEventsSlPickDetail,
@@ -46,7 +47,7 @@ mod tests {
     fn shortens_detail_names_in_event_order() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("custom-elements.json");
-        std::fs::write(
+        fixture::write(
             &manifest,
             r#"{"modules": [{"path": "ui-list.js", "declarations": [{
                 "name": "List", "customElement": true, "tagName": "ui-list", "events": [
@@ -86,7 +87,7 @@ mod tests {
         #[case] expected: &str,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
+        fixture::write(
             dir.path().join("x.d.ts"),
             "export type NonNull<T> = T extends null ? never : T;\n",
         )
@@ -96,7 +97,7 @@ mod tests {
             "events":[{"name":"events-detail","type":{"text":event_ty}}]
         }]}]});
         let path = dir.path().join("custom-elements.json");
-        std::fs::write(&path, manifest.to_string()).unwrap();
+        fixture::write(&path, manifest.to_string()).unwrap();
         let generated = sofi::html::Elements::new(&path).meta(true).generate().unwrap().to_string();
         assert!(generated.contains(expected), "missing `{expected}` in:\n{generated}");
     }

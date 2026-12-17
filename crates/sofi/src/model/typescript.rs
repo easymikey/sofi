@@ -1,16 +1,15 @@
 //! Parses CEM `type.text` into an Oxc arena and provides lexical lookup scopes.
 
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Statement, TSType, TSTypeOperatorOperator};
 use oxc_parser::Parser;
-use oxc_span::{SourceType, Span};
+use oxc_span::SourceType;
 
 use super::{Nullish, TypeCertainty, ValueKind, ValueType, eval};
+#[cfg(test)]
+use crate::manifest::declarations::DeclarationSource;
 use crate::manifest::{
     cem,
     declarations::{self, ArenaDeclarations},
@@ -38,11 +37,11 @@ pub(super) struct TypedAnalysis<'a> {
 #[derive(Debug)]
 pub(crate) struct TypeLookup<'p> {
     declarations: &'p declarations::Declarations,
-    file: Cow<'p, Path>,
+    file: PathBuf,
     declaration_file: Option<PathBuf>,
     references: &'p [cem::Reference],
     range: LookupRange,
-    class_name: Option<String>,
+    class_name: Option<&'p str>,
 }
 
 /// How far a name the file does not import is looked up.
@@ -57,12 +56,12 @@ enum LookupRange {
 impl<'p> TypeLookup<'p> {
     pub(crate) fn new(
         declarations: &'p declarations::Declarations,
-        file: &Path,
+        file: impl Into<PathBuf>,
         references: &'p [cem::Reference],
     ) -> Self {
         Self {
             declarations,
-            file: Cow::Owned(file.to_path_buf()),
+            file: file.into(),
             declaration_file: None,
             references,
             range: LookupRange::File,
@@ -72,15 +71,10 @@ impl<'p> TypeLookup<'p> {
 
     /// Also resolves type names in the declaration file defining `name`, when
     /// `self.file` re-exports `name` from a chunk that keeps field types private.
-    pub(super) fn for_declaration(self, name: &str) -> Self {
+    /// Bind generic defaults from the same class used to find the declaration.
+    pub(super) fn for_declaration(self, name: &'p str) -> Self {
         let declaration_file = self.declarations.declaration_file(&self.file, name);
-        Self { declaration_file, ..self }
-    }
-
-    /// Records the enclosing class name so class generic parameter defaults
-    /// (`<Value = unknown>`) are bound during arena evaluation.
-    pub(super) fn with_class_params(self, class: &str) -> Self {
-        Self { class_name: Some(class.to_owned()), ..self }
+        Self { declaration_file, class_name: Some(name), ..self }
     }
 
     /// This scope, also finding names declared anywhere in the package.
@@ -105,16 +99,12 @@ impl<'p> TypeLookup<'p> {
     }
 
     pub(super) fn class_name(&self) -> Option<&str> {
-        self.class_name.as_deref()
+        self.class_name
     }
 
     /// The file whose public exports a local manifest reference names.
     pub(super) fn referenced_file(&self, name: &str) -> Option<PathBuf> {
-        self.references
-            .iter()
-            .find(|reference| reference.name == name && reference.package.is_none())
-            .and_then(|reference| reference.module.as_deref())
-            .map(|module| self.declarations.entry(module))
+        local_reference_module(self.references, name).map(|module| self.declarations.entry(module))
     }
 
     pub(super) fn declares(&self, name: &str) -> bool {
@@ -134,58 +124,37 @@ impl<'p> TypeLookup<'p> {
                 .is_package_own(&self.file)
                 .then(|| self.declarations.package_entry())
                 .flatten()
-                .filter(|entry| *entry != &*self.file)
+                .filter(|entry| *entry != self.file)
                 .is_some_and(|entry| self.declarations.declares_exported(entry, name, None))
     }
 }
 
+// A local reference without a module shadows later entries of the same name.
+pub(super) fn local_reference_module<'a>(
+    refs: &'a [cem::Reference],
+    name: &str,
+) -> Option<&'a str> {
+    refs.iter().find(|r| r.name == name && r.package.is_none())?.module.as_deref()
+}
+
 /// Unwraps parentheses and `readonly` type operators.
-pub(super) fn unparen<'a>(mut ty: &'a TSType<'a>) -> &'a TSType<'a> {
-    while let Some(next) = step_unparen(ty) {
-        ty = next;
+pub(super) fn unparen<'a>(ty: &'a TSType<'a>) -> &'a TSType<'a> {
+    let mut inner = ty.without_parenthesized();
+    while let TSType::TSTypeOperatorType(op) = inner
+        && op.operator == TSTypeOperatorOperator::Readonly
+    {
+        inner = op.type_annotation.without_parenthesized();
     }
-    ty
-}
-
-fn step_unparen<'a>(ty: &'a TSType<'a>) -> Option<&'a TSType<'a>> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-paren and non-readonly AST variants stop unwrapping"
-    )]
-    match ty {
-        TSType::TSParenthesizedType(inner) => Some(&inner.type_annotation),
-        TSType::TSTypeOperatorType(op) if op.operator == TSTypeOperatorOperator::Readonly => {
-            Some(&op.type_annotation)
-        }
-        _ => None,
-    }
-}
-
-/// Unwraps only parentheses (preserving `readonly`).
-pub(super) fn unparen_only<'a>(mut ty: &'a TSType<'a>) -> &'a TSType<'a> {
-    while let TSType::TSParenthesizedType(inner) = ty {
-        ty = &inner.type_annotation;
-    }
-    ty
-}
-
-/// The source text covered by `span` in `source`.
-pub(crate) fn text_of(span: Span, source: &str) -> &str {
-    span.source_text(source)
+    inner
 }
 
 /// Parses inline CEM `type.text` into `allocator` via `type __Sofi = (\n{text}\n);`.
-/// Falls back once to renaming unquoted `function` keywords to `__func__` for `@type {function}`.
 pub(crate) fn parse_type_in_arena<'a>(
     allocator: &'a Allocator,
     text: &str,
 ) -> Option<(&'a TSType<'a>, &'a str)> {
     let wrapped = allocator.alloc_str(&format!("type __Sofi = (\n{text}\n);"));
-    if let Some(ty) = parse_alias_in_arena(allocator, wrapped) {
-        return Some((ty, wrapped));
-    }
-    let renamed = allocator.alloc_str(&function_as_name(wrapped));
-    let ty = parse_alias_in_arena(allocator, renamed)?;
+    let ty = parse_alias_in_arena(allocator, wrapped)?;
     Some((ty, wrapped))
 }
 
@@ -228,7 +197,7 @@ pub(crate) fn parse_type(text: &str) -> ValueType {
 #[cfg(test)]
 pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> ValueType {
     let allocator = Allocator::default();
-    let arena = scope.map(|s| s.declarations.parse_arena(&allocator));
+    let arena = scope.map(|s| s.declarations.arena(&allocator));
     eval::analyze_type_in_arena(&allocator, arena.as_ref(), text, scope).ty
 }
 
@@ -291,58 +260,6 @@ fn is_required_value(
             && fallback.is_some_and(TypeCertainty::is_strictly_concrete))
 }
 
-/// `source` with every word `function` outside `'`, `"`, or `` ` `` string
-/// literals replaced by `__func__` of equal byte length so spans stay exact.
-pub(super) fn function_as_name(source: &str) -> String {
-    let mut pos = 0usize;
-    core::iter::from_fn(move || next_function_segment(source, &mut pos)).collect()
-}
-
-fn next_function_segment<'s>(source: &'s str, pos: &mut usize) -> Option<Cow<'s, str>> {
-    let rest = source.get(*pos..).filter(|s| !s.is_empty())?;
-    let Some(delim) = rest.chars().next().filter(|c| matches!(c, '\'' | '"' | '`')) else {
-        let end = rest.find(['\'', '"', '`']).unwrap_or(rest.len());
-        *pos += end;
-        return Some(Cow::Owned(function_words_renamed(rest.get(..end).unwrap_or_default())));
-    };
-    let head = delim.len_utf8();
-    let end = head + closing_quote(rest.get(head..).unwrap_or_default(), delim);
-    *pos += end;
-    Some(Cow::Borrowed(rest.get(..end).unwrap_or_default()))
-}
-
-fn closing_quote(rest: &str, delim: char) -> usize {
-    rest.char_indices()
-        .try_fold(false, |escaped, (i, c)| match (escaped, c) {
-            (false, '\\') => core::ops::ControlFlow::Continue(true),
-            (false, c) if c == delim => core::ops::ControlFlow::Break(i + c.len_utf8()),
-            _ => core::ops::ControlFlow::Continue(false),
-        })
-        .break_value()
-        .unwrap_or(rest.len())
-}
-
-/// `text` with each whole word `function` replaced by `__func__`.
-pub(super) fn function_words_renamed(text: &str) -> String {
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let end = |at: usize| at + "function".len();
-    let mut last = 0usize;
-    let prefix: String = text
-        .match_indices("function")
-        .map(|(at, _)| at)
-        .filter(|&at| {
-            !text.get(..at).unwrap_or_default().ends_with(word)
-                && !text.get(end(at)..).unwrap_or_default().starts_with(word)
-        })
-        .flat_map(|at| {
-            let slice = text.get(last..at).unwrap_or_default();
-            last = end(at);
-            [slice, "__func__"]
-        })
-        .collect();
-    format!("{prefix}{}", text.get(last..).unwrap_or_default())
-}
-
 /// The members of union `ty`, or `ty` itself when it is not a union.
 pub(super) fn union_members<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
     let ty = unparen(ty);
@@ -351,8 +268,8 @@ pub(super) fn union_members<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
 
 pub(super) fn type_arguments<'a>(
     reference: &'a oxc_ast::ast::TSTypeReference<'a>,
-) -> Vec<&'a TSType<'a>> {
-    reference.type_arguments.iter().flat_map(|arguments| &arguments.params).collect()
+) -> &'a [TSType<'a>] {
+    reference.type_arguments.as_deref().map(|args| args.params.as_slice()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -364,27 +281,37 @@ mod tests {
     use crate::{
         manifest::{
             cem,
-            declarations::{self, Declarations},
+            declarations::{self, DeclarationSource, Declarations},
         },
-        model::{Nullish, TypeLookup},
+        model::{Nullish, TypeLookup, ValueKind},
     };
 
-    use super::{function_as_name, parse_typed_analysis_in};
+    use super::parse_typed_analysis_in;
 
     #[rstest::rstest]
-    #[case::double_containing_single(r#""a'b" | function"#, r#""a'b" | __func__"#)]
-    #[case::single_containing_double(r#"'a"b' | function"#, r#"'a"b' | __func__"#)]
-    #[case::escaped_single_quote(r"'a\'b' | function", r"'a\'b' | __func__")]
-    #[case::template_containing_single("`a'b` | function", "`a'b` | __func__")]
-    #[case::word_boundaries(
-        r#""function" | function | myfunction"#,
-        r#""function" | __func__ | myfunction"#
-    )]
-    fn function_as_name_tracks_quote_delimiters_and_escapes(
-        #[case] input: &str,
-        #[case] expected: &str,
-    ) {
-        assert_eq!(function_as_name(input), expected);
+    #[case::first_local_wins(Some("first.js"), ValueKind::Number)]
+    #[case::moduleless_local_blocks_later_reference(None, ValueKind::String)]
+    fn manifest_reference_order(#[case] module: Option<&str>, #[case] expected: ValueKind) {
+        let files = [
+            ("root.d.ts", "type Choice = string;"),
+            ("first.d.ts", "export type Choice = number;"),
+            ("other.d.ts", "export type Choice = boolean;"),
+        ];
+        let modules = files
+            .into_iter()
+            .map(|(path, src)| {
+                (path.into(), declarations::parse(src, |_| declarations::Resolution::Nowhere(None)))
+            })
+            .collect();
+        let package = Declarations::new(Path::new("").into(), modules, None, None);
+        let refs = [(Some("external"), Some("other.js")), (None, module), (None, Some("other.js"))]
+            .map(|(external, module)| cem::Reference {
+                name: "Choice".to_owned(),
+                module: module.map(str::to_owned),
+                package: external.map(str::to_owned),
+            });
+        let scope = TypeLookup::new(&package, Path::new("root.d.ts"), &refs);
+        assert_eq!(super::parse_in("Choice", Some(&scope)).kind, expected);
     }
 
     #[rstest::rstest]
@@ -415,12 +342,12 @@ mod tests {
         let package =
             Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
         let allocator = Allocator::default();
-        let arena = package.parse_arena(&allocator);
+        let arena = package.arena(&allocator);
         let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
         let ty = cem::TypeText {
             text: text.to_owned(),
             fallback: fallback.map(str::to_owned),
-            references: Vec::new(),
+            references: Box::default(),
         };
         let analyzed = parse_typed_analysis_in(&allocator, Some(&arena), &ty, Some(&scope));
         assert_eq!(analyzed.only_nullish, expected_only_nullish);

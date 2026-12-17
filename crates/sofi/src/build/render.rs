@@ -32,17 +32,30 @@ pub(super) struct Head<'a> {
     pub backend: Backend,
     pub prefix: &'a str,
     pub styles: &'a [String],
+    pub tags: &'a [&'a str],
+}
+
+pub(super) fn write_source(out: &mut String, tokens: &TokenStream) -> std::io::Result<()> {
+    use std::fmt::Write as _;
+
+    #[cfg(feature = "pretty")]
+    let tokens = prettyplease::unparse(&syn::parse2(tokens.clone()).map_err(super::invalid)?);
+    write!(out, "{tokens}").map_err(std::io::Error::other)
 }
 
 pub(super) fn helpers(config: Head<'_>, assets: &[(&str, String)], filename: &str) -> TokenStream {
-    let Head { mode, backend, prefix, styles } = config;
+    let Head { mode, backend, prefix, styles, tags } = config;
+    let guard = crate::codegen::scripts::fouc_guard(tags);
     let head: String = styles
         .iter()
         .map(|name| format!("<link rel=\"stylesheet\" href=\"{prefix}/{name}\">"))
+        .chain(guard)
         .chain([format!("<script type=\"module\" src=\"{prefix}/{filename}\"></script>")])
         .collect();
     let (ty, expr) = match backend {
-        Backend::Maud => (quote!(::maud::Markup), quote!(::maud::PreEscaped(HEAD.to_owned()))),
+        Backend::Maud => {
+            (quote!(::maud::PreEscaped<&'static str>), quote!(::maud::PreEscaped(HEAD)))
+        }
         Backend::Askama => {
             (quote!(::askama::filters::Safe<&'static str>), quote!(::askama::filters::Safe(HEAD)))
         }
@@ -165,13 +178,17 @@ mod tests {
         backend: Backend,
         #[values(OutputMode::Plain, OutputMode::Axum)] mode: OutputMode,
     ) {
-        let file = syn::parse2::<syn::File>(helpers(
-            Head { mode, backend, prefix: "/vendor", styles: &[] },
-            &[("theme.css", "\"hash\"".into())],
-            "bundle.js",
-        ))
+        let mut source = String::new();
+        super::write_source(
+            &mut source,
+            &helpers(
+                Head { mode, backend, prefix: "/vendor", styles: &[], tags: &[] },
+                &[("theme.css", "\"hash\"".into())],
+                "bundle.js",
+            ),
+        )
         .unwrap();
-        let source = prettyplease::unparse(&file);
+        syn::parse_file(&source).unwrap();
         let axum = matches!(mode, OutputMode::Axum);
         assert_eq!(source.contains("fn assets_router"), axum);
         assert_eq!(source.contains("/__sofi_reload"), axum);

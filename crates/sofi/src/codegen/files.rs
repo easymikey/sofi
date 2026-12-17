@@ -3,24 +3,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident};
+use sofi_types::element::TagName;
 use syn::parse_quote;
 
 use super::{
-    Bodies, HeaderFormat, ModuleHeader, ModuleSource, Names, field_base, field_ident, render_module,
+    FileContext, ModuleSource, Names, RustFile, VerifiedBodies, banner, field_base, field_ident,
 };
-use crate::{
-    Error,
-    backend::{ComponentMemberRole, ComponentModulePlan},
-    error::GenerationError,
-    model::Element,
-};
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+use crate::backend::{ComponentMemberRole, ComponentModulePlan};
+use crate::{Error, error::GenerationError, model::Element};
 
 /// The files of a split module.
 pub(crate) struct ModuleFiles {
     /// `mod.rs`: shared items and the element modules.
-    pub(crate) shared: String,
+    pub(crate) shared: RustFile,
     /// File name and text of each element module.
-    pub(crate) files: Vec<(String, String)>,
+    pub(crate) files: Vec<(String, RustFile)>,
     /// The Cargo feature dependencies when the modules are individually gated.
     pub(crate) features: Option<BTreeMap<String, Vec<String>>>,
 }
@@ -108,9 +106,11 @@ fn home_key(
 struct FeatureGates<'a> {
     roots: &'a BTreeMap<String, usize>,
     elements: &'a [Element],
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
     components: Option<&'a ComponentModulePlan>,
 }
 
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn is_component_module(item: &syn::Item, components: Option<&ComponentModulePlan>) -> bool {
     components.is_some() && matches!(item, syn::Item::Mod(module) if module.ident == "components")
 }
@@ -123,9 +123,11 @@ fn gated(
     helper_users: &BTreeMap<String, Vec<usize>>,
 ) -> Result<syn::Item, GenerationError> {
     let Some(gates) = gates else { return Ok(item) };
-    if is_component_module(&item, gates.components)
-        || names.iter().any(|name| gates.roots.contains_key(name))
-    {
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+    if is_component_module(&item, gates.components) {
+        return gate(item, gates);
+    }
+    if names.iter().any(|name| gates.roots.contains_key(name)) {
         return gate(item, gates);
     }
     if let Some(users) = key.as_ref().and_then(|key| helper_users.get(key)) {
@@ -144,14 +146,14 @@ type FilePart = (Vec<syn::Item>, Vec<Ident>, BTreeSet<String>);
 
 type NamedItem = (Option<String>, BTreeSet<String>, syn::Item);
 
-fn part_of(mine: Vec<NamedItem>) -> FilePart {
+fn part_of(mut mine: Vec<NamedItem>) -> FilePart {
     let exported = mine
         .iter()
         .filter(|(_, _, item)| !attached(item) && public(item))
         .filter_map(|(key, ..)| key.as_ref())
         .map(|key| format_ident!("{key}"))
         .collect();
-    let needed = mine.iter().flat_map(|(_, names, _)| names.iter().cloned()).collect();
+    let needed = mine.iter_mut().flat_map(|(_, names, _)| std::mem::take(names)).collect();
     let mine = mine.into_iter().map(|(_, _, item)| item).collect();
     (mine, exported, needed)
 }
@@ -192,12 +194,16 @@ pub(crate) fn split_with(
     structs: &[String],
     ModuleLayout { link, gating }: ModuleLayout<'_>,
 ) -> Result<ModuleFiles, Error> {
-    let ModuleSource { file, source, header_note, bodies, ref_names, components } = module_source;
-    let format = match link {
-        Link::Mod => HeaderFormat::Standalone,
-        Link::Include(_) => HeaderFormat::Included,
-    };
-    let render = RenderMeta { source: &source, header_note, bodies: &bodies, format };
+    let file = module_source.parse_file()?;
+    let ModuleSource {
+        source,
+        header_note,
+        bodies,
+        ref_names,
+        #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+        components,
+        ..
+    } = module_source;
     let roots: BTreeMap<String, usize> = structs
         .iter()
         .zip(&ref_names)
@@ -237,11 +243,19 @@ pub(crate) fn split_with(
     let (rest, per_elem) = partition_items(items, homes, structs.len());
     let parts: Vec<FilePart> = per_elem.into_iter().map(part_of).collect();
     let helper_users = gate_by
-        .map(|_| helper_users(&rest, &parts, &bodies, components.as_ref()))
+        .map(|_| {
+            helper_users(
+                &rest,
+                &parts,
+                #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+                (&bodies, components.as_ref()),
+            )
+        })
         .unwrap_or_default();
     let gates = gate_by.map(|feature_roots| FeatureGates {
         roots: feature_roots,
         elements,
+        #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
         components: components.as_ref(),
     });
     let shared = rest
@@ -252,7 +266,13 @@ pub(crate) fn split_with(
     // Own scope, in the order of the structs: the file names stay unique too.
     let (_, modules) =
         Names::default().thread(structs, |names, name| names.fresh(&module_base(name)));
-    let (files, decls): (Vec<(String, String)>, Vec<[syn::Item; 2]>) = modules
+    let context = std::rc::Rc::new(FileContext { banner: banner(&source, header_note), bodies });
+    let render = |attrs, members| RustFile {
+        context: std::rc::Rc::clone(&context),
+        tokens: syn::File { shebang: None, frontmatter: None, attrs, items: members }
+            .into_token_stream(),
+    };
+    let (files, decls): (Vec<_>, Vec<_>) = modules
         .iter()
         .zip(elements)
         .zip(parts)
@@ -272,7 +292,7 @@ pub(crate) fn split_with(
                 .map(|need| format_ident!("{need}"));
             let body: Vec<syn::Item> =
                 std::iter::once(parse_quote!(use super::{#(#imports),*};)).chain(part).collect();
-            ((format!("{module}.rs"), text(render, Vec::new(), body)), [decl, export])
+            ((format!("{module}.rs"), render(Vec::new(), body)), [decl, export])
         })
         .unzip();
     let decls = decls.into_iter().flatten();
@@ -281,7 +301,7 @@ pub(crate) fn split_with(
     let (macros, shared): (Vec<syn::Item>, Vec<syn::Item>) =
         shared.into_iter().partition(defines_macro);
     let decls: Vec<syn::Item> = macros.into_iter().chain(decls).chain(shared).collect();
-    Ok(ModuleFiles { shared: text(render, link.inner(file.attrs), decls), files, features })
+    Ok(ModuleFiles { shared: render(link.inner(file.attrs), decls), files, features })
 }
 
 /// The cargo features of `elements` behind `--features`: each tag with the
@@ -292,36 +312,89 @@ fn feature_table(
     elements: &[Element],
     structs: &[String],
 ) -> BTreeMap<String, Vec<String>> {
-    let names: Vec<BTreeSet<String>> = structs
+    let tags: BTreeMap<&str, &str> = structs
         .iter()
-        .map(|name| {
-            items
-                .iter()
-                .filter(|(key, ..)| key.as_ref() == Some(name))
-                .flat_map(|(_, refs, _)| refs.iter().cloned())
-                .collect()
-        })
+        .zip(elements)
+        .map(|(name, element)| (name.as_str(), element.tag.as_str()))
         .collect();
+    let selected: BTreeSet<&str> = tags.values().copied().collect();
+    let deps = dependencies(items, |name| tags.contains_key(name));
     elements
         .iter()
-        .zip(&names)
         .zip(structs)
-        .map(|((element, names), own)| {
-            let needs: BTreeSet<String> = elements
+        .map(|(element, own)| {
+            let tag = element.tag.as_str();
+            let manifest = element
+                .dependency_tags
                 .iter()
-                .zip(structs)
-                .filter(|(other, name)| *name != own && needs_element(element, names, other, name))
-                .map(|(other, _)| other.tag.to_string())
-                .collect();
-            (element.tag.to_string(), needs.into_iter().collect())
+                .map(TagName::as_str)
+                .filter(|&dep| dep != tag && selected.contains(dep));
+            let referenced = deps
+                .get(own.as_str())
+                .into_iter()
+                .flatten()
+                .filter_map(|&name| tags.get(name).copied());
+            let needs: BTreeSet<_> = manifest.chain(referenced).collect();
+            (tag.to_owned(), needs.into_iter().map(str::to_owned).collect())
         })
         .collect()
 }
 
-/// Whether `element`, whose items name `names`, needs `other` with the
-/// struct `name`: a manifest dependency or a named struct.
-fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, name: &str) -> bool {
-    element.dependency_tags.iter().any(|d| d.as_str() == other.tag.as_str()) || names.contains(name)
+/// Merge references from a definition and all its attached items in one pass.
+fn dependencies(
+    items: &[NamedItem],
+    included: impl Fn(&str) -> bool,
+) -> BTreeMap<&str, BTreeSet<&str>> {
+    items
+        .iter()
+        .filter_map(|(key, names, _)| Some((key.as_deref()?, names)))
+        .filter(|(key, _)| included(key))
+        .fold(BTreeMap::<_, crate::Seen<_>>::new(), |mut deps, (key, names)| {
+            let refs = deps.entry(key).or_default();
+            let local =
+                names.iter().map(String::as_str).filter(|&name| name != key && included(name));
+            add_references(refs, local);
+            deps
+        })
+        .into_iter()
+        .map(|(key, refs)| (key, refs.into_keys().collect()))
+        .collect()
+}
+
+fn add_references<'a>(refs: &mut crate::Seen<&'a str>, names: impl Iterator<Item = &'a str>) {
+    names.for_each(|name| {
+        refs.record(name);
+    });
+}
+
+/// A second distinct element reaching a helper makes it shared. Several roots
+/// (the element and its handle) can belong to the same element.
+fn reached_by<'a>(
+    deps: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+    roots: &BTreeMap<String, usize>,
+) -> BTreeMap<&'a str, Option<usize>> {
+    roots
+        .iter()
+        .filter_map(|(name, &index)| {
+            let (&start, direct) = deps.get_key_value(name.as_str())?;
+            let seen = closure(
+                deps,
+                |dep| !roots.contains_key(dep),
+                BTreeSet::from([start]),
+                direct.iter().copied(),
+            );
+            Some((index, seen))
+        })
+        .flat_map(|(index, seen)| seen.into_iter().map(move |name| (index, name)))
+        .fold(BTreeMap::new(), |mut owners, (index, name)| {
+            let owner = owners.entry(name).or_insert(Some(index));
+            *owner = owner.filter(|&current| current == index);
+            owners
+        })
+}
+
+fn prefix_owner(key: &str, roots: &BTreeMap<String, usize>) -> Option<usize> {
+    key.char_indices().rev().find_map(|(end, _)| roots.get(key.get(..end)?).copied())
 }
 
 /// Where each item goes: `Some(index)` for the file of element `index`,
@@ -330,58 +403,17 @@ fn needs_element(element: &Element, names: &BTreeSet<String>, other: &Element, n
 /// unless a shared item names it too.
 fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usize>> {
     let keys: BTreeSet<&str> = items.iter().filter_map(|(key, ..)| key.as_deref()).collect();
-    let deps: BTreeMap<&str, BTreeSet<&str>> = keys
-        .iter()
-        .map(|&key| {
-            let names = items
-                .iter()
-                .filter(|(own, ..)| own.as_deref() == Some(key))
-                .flat_map(|(_, names, _)| names.iter().map(String::as_str))
-                .filter(|name| *name != key && keys.contains(name))
-                .collect();
-            (key, names)
-        })
-        .collect();
-    let reachable_items: Vec<(usize, BTreeSet<&str>)> = roots
-        .iter()
-        .filter_map(|(name, &index)| {
-            let &start = keys.get(name.as_str())?;
-            let seen = closure(
-                &deps,
-                |dep| !roots.contains_key(dep),
-                BTreeSet::from([start]),
-                deps.get(start).into_iter().flatten().copied(),
-            );
-            Some((index, seen))
-        })
-        .collect();
-    let owner: BTreeMap<&str, Option<usize>> = keys
-        .iter()
-        .map(|&key| {
-            let reached: BTreeSet<usize> = reachable_items
-                .iter()
-                .filter(|(_, reach)| reach.contains(key))
-                .map(|&(index, _)| index)
-                .collect();
-            let only = match reached.len() {
-                1 => reached.first().copied(),
-                0 => roots
-                    .iter()
-                    .filter(|(root, _)| key.starts_with(root.as_str()))
-                    .max_by_key(|(root, _)| root.len())
-                    .map(|(_, &index)| index),
-                _ => None,
-            };
-            (key, roots.get(key).copied().or(only))
-        })
-        .collect();
-    let shared: Vec<&str> = items
+    let deps = dependencies(items, |name| keys.contains(name));
+    let owner = keys.into_iter().fold(reached_by(&deps, roots), |mut owner, key| {
+        owner.entry(key).or_insert_with(|| prefix_owner(key, roots));
+        owner
+    });
+    let shared = items
         .iter()
         .filter(|(key, ..)| {
             key.as_deref().is_none_or(|key| owner.get(key).copied().flatten().is_none())
         })
-        .flat_map(|(_, names, _)| names.iter().map(String::as_str))
-        .collect();
+        .flat_map(|(_, names, _)| names.iter().map(String::as_str));
     let dropped = closure(
         &deps,
         |name| !roots.contains_key(name) && owner.get(name).copied().flatten().is_some(),
@@ -398,12 +430,14 @@ fn homes(items: &[NamedItem], roots: &BTreeMap<String, usize>) -> Vec<Option<usi
         .collect()
 }
 
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn role_used_by(
     role: ComponentMemberRole,
     index: usize,
     components: Option<&ComponentModulePlan>,
 ) -> bool {
     match role {
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
         ComponentMemberRole::Prelude => true,
         ComponentMemberRole::Component(owner) => owner == index,
         ComponentMemberRole::Support(support) => components
@@ -416,8 +450,10 @@ fn role_used_by(
 fn helper_users(
     shared: &[NamedItem],
     parts: &[FilePart],
-    bodies: &Bodies,
-    components: Option<&ComponentModulePlan>,
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))] (bodies, components): (
+        &VerifiedBodies,
+        Option<&ComponentModulePlan>,
+    ),
 ) -> BTreeMap<String, Vec<usize>> {
     let helpers: BTreeMap<&str, BTreeSet<&str>> = shared
         .iter()
@@ -431,8 +467,10 @@ fn helper_users(
     let shared_callers = shared
         .iter()
         .filter(|(key, _, _)| !key.as_deref().is_some_and(|key| helpers.contains_key(key)));
-    let (modules, always): (Vec<_>, Vec<_>) =
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+    let (modules, shared_callers): (Vec<_>, Vec<_>) =
         shared_callers.partition(|(_, _, item)| is_component_module(item, components));
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
     let members: Vec<(ComponentMemberRole, BTreeSet<String>)> = modules
         .into_iter()
         .flat_map(|(_, _, item)| module_members(item))
@@ -443,23 +481,19 @@ fn helper_users(
         &helpers,
         |name| helpers.contains_key(name),
         BTreeSet::new(),
-        always.into_iter().flat_map(|(_, names, _)| names.iter().map(String::as_str)),
+        shared_callers.into_iter().flat_map(|(_, names, _)| names.iter().map(String::as_str)),
     );
-    let enabled: Vec<_> = parts
-        .iter()
-        .enumerate()
-        .map(|(index, (_, _, names))| {
-            let member_refs = members
-                .iter()
-                .filter(|(role, _)| role_used_by(*role, index, components))
-                .flat_map(|(_, refs)| refs.iter().map(String::as_str));
-            closure(
-                &helpers,
-                |name| helpers.contains_key(name),
-                BTreeSet::new(),
-                names.iter().map(String::as_str).chain(member_refs),
-            )
-        })
+    let callers = parts.iter().map(|(_, _, names)| names.iter().map(String::as_str));
+    #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
+    let callers = callers.enumerate().map(|(index, names)| {
+        let member_refs = members
+            .iter()
+            .filter(move |(role, _)| role_used_by(*role, index, components))
+            .flat_map(|(_, refs)| refs.iter().map(String::as_str));
+        names.chain(member_refs)
+    });
+    let enabled: Vec<_> = callers
+        .map(|names| closure(&helpers, |name| helpers.contains_key(name), BTreeSet::new(), names))
         .collect();
     helpers
         .keys()
@@ -484,23 +518,21 @@ fn closure<'a>(
     seen: BTreeSet<&'a str>,
     frontier: impl IntoIterator<Item = &'a str>,
 ) -> BTreeSet<&'a str> {
-    let mut visited = seen;
-    let first: BTreeSet<&'a str> = frontier
-        .into_iter()
-        .filter(|name| allowed(name) && crate::claim(&mut visited, *name))
-        .collect();
+    let mut visited: crate::Seen<_> = seen.into_iter().collect();
+    let first: BTreeSet<&'a str> =
+        frontier.into_iter().filter(|name| allowed(name) && visited.record(*name)).collect();
     drop(
         core::iter::successors(Some(first).filter(|f| !f.is_empty()), |current| {
             let next: BTreeSet<&'a str> = current
                 .iter()
                 .flat_map(|name| deps.get(name).into_iter().flatten().copied())
-                .filter(|name| allowed(name) && crate::claim(&mut visited, *name))
+                .filter(|name| allowed(name) && visited.record(*name))
                 .collect();
             (!next.is_empty()).then_some(next)
         })
         .last(),
     );
-    visited
+    visited.into_keys().collect()
 }
 
 /// Puts each entry of a shared array that names an element struct behind
@@ -510,7 +542,10 @@ fn closure<'a>(
 fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, GenerationError> {
     let shown = key(&item).unwrap_or_else(|| "an item".to_owned());
     if let syn::Item::Mod(module) = item {
+        #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
         return gate_module(module, gates);
+        #[cfg(not(any(test, feature = "leptos", feature = "dioxus")))]
+        return Err(GenerationError::SharedNamesElement(module.ident.to_string()));
     }
     if let syn::Item::Const(mut constant) = item
         && let syn::Expr::Reference(reference) = &mut *constant.expr
@@ -526,6 +561,7 @@ fn gate(item: syn::Item, gates: &FeatureGates<'_>) -> Result<syn::Item, Generati
 }
 
 /// `module` with each member put behind a feature by [`gate_member`].
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn gate_module(
     module: syn::ItemMod,
     gates: &FeatureGates<'_>,
@@ -548,6 +584,7 @@ fn gate_module(
 }
 
 /// A member of `components` gated directly from its provenance role.
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn gate_member(
     member: &syn::Item,
     role: ComponentMemberRole,
@@ -559,7 +596,12 @@ fn gate_member(
             let tag = elements.get(owner).map(|element| element.tag.as_str()).unwrap_or_default();
             parse_quote!(#[cfg(feature = #tag)] #member)
         }
-        ComponentMemberRole::Prelude | ComponentMemberRole::Support(_) => {
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
+        ComponentMemberRole::Prelude => {
+            let tags = elements.iter().map(|element| element.tag.as_str());
+            parse_quote!(#[cfg(any(#(feature = #tags),*))] #member)
+        }
+        ComponentMemberRole::Support(_) => {
             let tags = elements
                 .iter()
                 .enumerate()
@@ -570,6 +612,7 @@ fn gate_member(
     }
 }
 
+#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 fn module_members(item: &syn::Item) -> &[syn::Item] {
     let syn::Item::Mod(module) = item else { return &[] };
     module.content.as_ref().map(|(_, members)| members.as_slice()).unwrap_or_default()
@@ -616,21 +659,15 @@ fn defines_macro(item: &syn::Item) -> bool {
 
 /// The name and visibility of an item that has both.
 fn named(item: &syn::Item) -> Option<(&Ident, &syn::Visibility)> {
-    // `syn::Item` is non-exhaustive, so the kinds with a name are tried one by one.
-    if let syn::Item::Struct(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Enum(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Fn(item) = item {
-        Some((&item.sig.ident, &item.vis))
-    } else if let syn::Item::Const(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Static(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Type(item) = item {
-        Some((&item.ident, &item.vis))
-    } else if let syn::Item::Trait(item) = item {
-        Some((&item.ident, &item.vis))
+    if let syn::Item::Struct(syn::ItemStruct { ident, vis, .. })
+    | syn::Item::Enum(syn::ItemEnum { ident, vis, .. })
+    | syn::Item::Fn(syn::ItemFn { sig: syn::Signature { ident, .. }, vis, .. })
+    | syn::Item::Const(syn::ItemConst { ident, vis, .. })
+    | syn::Item::Static(syn::ItemStatic { ident, vis, .. })
+    | syn::Item::Type(syn::ItemType { ident, vis, .. })
+    | syn::Item::Trait(syn::ItemTrait { ident, vis, .. }) = item
+    {
+        Some((ident, vis))
     } else {
         None
     }
@@ -668,62 +705,58 @@ fn key(item: &syn::Item) -> Option<String> {
 /// only those of its variants' fields, so a variant named like an element
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
-fn refs(item: &syn::Item, bodies: &Bodies) -> BTreeSet<String> {
-    let names: BTreeSet<String> = if let syn::Item::Enum(item) = item {
-        item.variants.iter().flat_map(|variant| idents(variant.fields.to_token_stream())).collect()
+fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
+    let mut names = crate::Seen::default();
+    if let syn::Item::Enum(item) = item {
+        item.variants
+            .iter()
+            .for_each(|variant| collect_idents(variant.fields.to_token_stream(), &mut names));
     } else {
-        idents(item.to_token_stream())
-    };
-    let in_bodies: BTreeSet<String> =
-        names.iter().flat_map(|name| idents(bodies.tokens(name))).collect();
-    names.union(&in_bodies).cloned().collect()
+        collect_idents(item.to_token_stream(), &mut names);
+    }
+    let in_bodies = names.iter().fold(crate::Seen::default(), |mut refs, name| {
+        collect_idents(bodies.tokens(name), &mut refs);
+        refs
+    });
+    names.into_keys().chain(in_bodies.into_keys()).collect()
 }
 
 /// Identifiers that are unqualified or follow `self::`.
 pub(crate) fn idents(tokens: TokenStream) -> BTreeSet<String> {
-    tokens
-        .into_iter()
-        .scan((0_u8, false), |prefix, tree| Some(tree_idents(prefix, tree)))
-        .flatten()
-        .collect()
+    let mut names = crate::Seen::default();
+    collect_idents(tokens, &mut names);
+    names.into_keys().collect()
+}
+
+fn collect_idents(tokens: TokenStream, names: &mut crate::Seen<String>) {
+    tokens.into_iter().fold((0, false), |prefix, tree| tree_idents(prefix, tree, names));
 }
 
 /// Tracks path separators so only local names contribute dependencies.
-fn tree_idents(prefix: &mut (u8, bool), tree: TokenTree) -> BTreeSet<String> {
-    let (colons, after_self) = std::mem::take(prefix);
+fn tree_idents(
+    (colons, after_self): (usize, bool),
+    tree: TokenTree,
+    names: &mut crate::Seen<String>,
+) -> (usize, bool) {
     match tree {
         TokenTree::Ident(ident) if colons < 2 || after_self => {
-            *prefix = (0, ident == "self");
-            BTreeSet::from([ident.to_string()])
+            names.record(ident.to_string());
+            (0, ident == "self")
         }
-        TokenTree::Group(group) => idents(group.stream()),
-        TokenTree::Punct(punct) if punct.as_char() == ':' => {
-            *prefix = (colons + 1, after_self);
-            BTreeSet::new()
+        TokenTree::Group(group) => {
+            collect_idents(group.stream(), names);
+            (0, false)
         }
-        TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => BTreeSet::new(),
+        TokenTree::Punct(punct) if punct.as_char() == ':' => (colons + 1, after_self),
+        TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => (0, false),
     }
-}
-
-#[derive(Clone, Copy)]
-struct RenderMeta<'a> {
-    source: &'a str,
-    header_note: &'static str,
-    bodies: &'a Bodies,
-    format: HeaderFormat,
-}
-
-/// Renders the split items with the original module header and macro bodies.
-fn text(meta: RenderMeta<'_>, attrs: Vec<syn::Attribute>, items: Vec<syn::Item>) -> String {
-    let file = syn::File { shebang: None, attrs, items };
-    let header = ModuleHeader { source: meta.source, note: meta.header_note, format: meta.format };
-    render_module(header, meta.bodies, prettyplease::unparse(&file))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use quote::ToTokens as _;
     use syn::parse_quote;
 
     use super::{Gating, Link, ModuleLayout, closure, partition_items, split_with};
@@ -808,6 +841,35 @@ mod tests {
         assert_eq!((shared, per_elem), expected);
     }
 
+    #[test]
+    fn features_merge_local_impl_references_with_selected_manifest_dependencies() {
+        let file: syn::File = parse_quote! {
+            pub struct XOne;
+            impl XOne {
+                fn convert(_: external::XFour, _: self::XThree) {}
+            }
+            pub struct XTwo;
+            pub struct XThree;
+            pub struct XFour;
+        };
+        let tokens = file.to_token_stream();
+        let source = ModuleSource {
+            bodies: Bodies::default().verify(&tokens).unwrap(),
+            tokens,
+            source: "custom-elements.json".into(),
+            header_note: "",
+            ref_names: vec![None; 4],
+            components: None,
+        };
+        let mut elements = ["x-one", "x-two", "x-three", "x-four"].map(synthetic_element);
+        elements[0].dependency_tags =
+            ["x-two", "x-one", "x-missing", "x-two"].map(|tag| tag.parse().unwrap()).into();
+        let structs = ["XOne", "XTwo", "XThree", "XFour"].map(str::to_owned);
+        let layout = ModuleLayout { link: Link::Mod, gating: Gating::PerFeature };
+        let output = split_with(source, &elements, &structs, layout).unwrap();
+        assert_eq!(output.features.unwrap()["x-one"], ["x-three", "x-two"]);
+    }
+
     #[rstest::rstest]
     #[case::only_first_uses_ref(
         true,
@@ -818,7 +880,7 @@ mod tests {
         #[case] first_has_ref: bool,
         #[case] expected_gate: Option<&'static str>,
     ) {
-        let (file, element_support, member_roles) = if first_has_ref {
+        let (file, element_support, member_roles): (syn::File, _, _) = if first_has_ref {
             (
                 parse_quote! {
                     pub struct XOne;
@@ -863,11 +925,12 @@ mod tests {
                 ],
             )
         };
+        let tokens = file.to_token_stream();
         let module_source = ModuleSource {
-            file,
+            bodies: Bodies::default().verify(&tokens).unwrap(),
+            tokens,
             source: "custom-elements.json".into(),
             header_note: "",
-            bodies: Bodies::default(),
             ref_names: vec![None, None],
             components: Some(ComponentModulePlan { element_support, member_roles }),
         };
@@ -876,8 +939,8 @@ mod tests {
         let layout = ModuleLayout { link: Link::Mod, gating: Gating::PerFeature };
         let output = split_with(module_source, &elements, &structs, layout).unwrap();
         match expected_gate {
-            Some(gate) => assert!(output.shared.contains(gate)),
-            None => assert!(!output.shared.contains("mounted_ref")),
+            Some(gate) => assert!(output.shared.included().contains(gate)),
+            None => assert!(!output.shared.included().contains("mounted_ref")),
         }
     }
 }

@@ -46,7 +46,7 @@ impl Command for Outdated {
 pub enum Error {
     /// The config file has no entry that a registry serves.
     #[error("{} has no registry entries under {}", path.display(), Section::Dependencies.in_file(path))]
-    #[diagnostic(help("run sofi add <package> to add a library"))]
+    #[diagnostic(code(SOFI0908), help("{}", crate::diagnostics::native_help(self)))]
     NoEntries {
         /// The config file.
         path: PathBuf,
@@ -222,7 +222,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let packument =
             [("kit", &["1.0.0", "2.0.0"][..]), ("lit", &["3.3.1"]), ("new", &["4.0.0"])]
                 .into_iter()
-                .map(|(name, versions)| Ok((key(name)?, Ok(packument(versions)))))
+                .map(|(name, versions)| Ok((key(name)?, Ok(packument(versions).as_str().into()))))
                 .collect::<Result<_, ParseError>>()?;
         Ok(Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(found))]),
@@ -275,7 +275,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         let round = run(outdated(format), &responses(config)?, Verbosity::Normal);
         let report = round_report(round).ok_or("not done")?;
         assert_eq!(
-            (report.lines, report.effects.is_empty(), report.status),
+            (report.lines, report.changes.is_empty(), report.status),
             (
                 expected.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(),
                 true,

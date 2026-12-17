@@ -1,14 +1,13 @@
 //! `sofi add`: a registry package and the pins of its tree, or a library
 //! folder, into `sofi.toml`, without touching the rest of the file.
 
+use super::init::build_script_hints;
 use std::path::{Path, PathBuf};
 
 use crate::{
     codegen::Backend,
-    command::{Command, LibraryRequirements, PathLibraries, prune::pin_change_json},
-    config::{
-        self, Config, ConfigDocument, DependencyEdit, DependencyKind, Problem, Source, SourceEdit,
-    },
+    command::{Command, PathLibraries, ProjectRoots, prune::pin_change_json},
+    config::{self, Config, ConfigDocument, DependencyEdit, DependencyKind, Source, SourceEdit},
     error,
     fetch::{FetchOutcome, FetchStatus, Package, PackageKind, Packages, TarballChangePolicy},
     file::{self, File, Paths},
@@ -17,7 +16,7 @@ use crate::{
     package_name::{PackageId, PackageName},
     pin::{PinDiff, Pins},
     plan::{
-        Plan, Project, Resolvable,
+        Plan, Project,
         answer::{Fetched, Read, Resolved},
     },
     range::{ParseError, Range},
@@ -52,7 +51,7 @@ impl Spec {
 /// is not a scope's; the range is optional. A text without a range that is no
 /// package name, such as `libs/kit`, is a path too.
 pub(crate) fn parse_spec(text: &str) -> Result<Spec, ParseError> {
-    if text.starts_with(['.', '/', '~']) {
+    if text.starts_with(['.', '/', '~']) || (!text.starts_with('@') && text.contains(['/', '\\'])) {
         return Ok(Spec::Path(text.into()));
     }
     let (name, range) = text
@@ -124,7 +123,7 @@ pub(crate) struct InitInstructions {
 }
 
 /// Where the code of an added library is generated.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum GenerationMode {
     /// By `sofi gen`, into the `output` of the entry.
     #[default]
@@ -133,26 +132,27 @@ pub(crate) enum GenerationMode {
     BuildScript,
 }
 
-impl InitInstructions {
-    /// The lines and the file for what `kind` says was added.
-    fn for_kind(self, kind: &DependencyKind) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
-        use DependencyKind::{BuildScript, Library, Script};
-        match kind {
-            Library { .. } | BuildScript => (self.library, self.build_script),
-            Script => (self.script, None),
-        }
+fn instructions_for_kind(
+    instructions: InitInstructions,
+    edit: &DependencyEdit,
+    backend: Backend,
+    missing_manifest: bool,
+) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
+    if matches!(edit.kind, DependencyKind::Script) {
+        return (instructions.script, None);
     }
+    let hints = match instructions.generation {
+        GenerationMode::CommittedModule => instructions.library,
+        GenerationMode::BuildScript => {
+            build_script_hints(instructions.library, &edit.name, backend, missing_manifest)
+        }
+    };
+    (hints, instructions.build_script)
 }
 
 impl Command for Add {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project
-            .ready(self) //                                      pure:   the flags
-            .read() //                                           effect: sofi.toml, and the folder's package.json when the spec may be one
-            .try_map(AddInputs::from_config) //                  pure:   what is added, and the config without it
-            .read() //                                           effect: the package.json of every other path library
-            .try_map(AddInputs::with_library_requirements) //    pure:   every requirement the search starts from
-            .resolve() //                                        effect: packuments of the tree
+        super::resolve_project(project, self, AddInputs::from_config)
             .try_map(ResolvedAddition::from_resolution) //       pure:   the search -> the pins and the entry
             .fetch() //                                          effect: tarballs into the cache
             .try_map(PendingRegistryEdit::from_packages) //      pure:   what the cache says -> the config text
@@ -171,20 +171,21 @@ impl Command for Add {
 pub enum Error {
     /// `--registry` with a folder.
     #[error("--registry routes a registry package, not the path {dir}")]
-    #[diagnostic(help("drop --registry to add a library folder"))]
+    #[diagnostic(code(SOFI0900), help("{}", crate::diagnostics::native_help(self)))]
     RegistryWithPath {
         /// The folder.
         dir: String,
     },
     /// `--registry` with a package that has no scope to registry.
     #[error("--registry routes a scope, and {name} has none")]
-    #[diagnostic(help("give a scoped name such as @scope/name"))]
+    #[diagnostic(code(SOFI0901), help("{}", crate::diagnostics::native_help(self)))]
     NoScope {
         /// The package.
         name: PackageName,
     },
     /// The library's package.json is not JSON.
     #[error("{} is not JSON at line {line} column {column}", path.display())]
+    #[diagnostic(code(SOFI0526))]
     NotJson {
         /// The package.json.
         path: PathBuf,
@@ -195,43 +196,39 @@ pub enum Error {
     },
     /// The package.json has no `name`.
     #[error("{} has no name field", path.display())]
+    #[diagnostic(code(SOFI0902))]
     NoName {
         /// The package.json.
         path: PathBuf,
     },
     /// The package.json has no `customElements` field.
     #[error("{} has no customElements field inside the package", path.display())]
+    #[diagnostic(code(SOFI0528))]
     NoCustomElements {
         /// The package.json.
         path: PathBuf,
     },
     /// A script given `--backend` or `--output`.
     #[error("{name} has no customElements so there is no Rust to generate")]
-    #[diagnostic(help("drop --backend and --output to vendor it"))]
+    #[diagnostic(code(SOFI0903), help("{}", crate::diagnostics::native_help(self)))]
     ScriptWithCode {
         /// The package.
         name: PackageName,
     },
     /// A script whose entry keeps the `output` of the library it was.
     #[error("{name} has no customElements so there is no Rust to generate")]
-    #[diagnostic(help(
-        "remove `output` from its entry in the config file to vendor it, or add the old version that has customElements"
-    ))]
+    #[diagnostic(code(SOFI0904), help("{}", crate::diagnostics::native_help(self)))]
     ScriptWithOutput {
         /// The package.
         name: PackageName,
     },
     /// The search picked no version of the package asked for.
     #[error("the search picked no version of {name}")]
+    #[diagnostic(code(SOFI0905))]
     Unpicked {
         /// The package.
         name: PackageName,
     },
-}
-
-/// The config file as one problem, for an error that is not of an entry.
-pub(super) fn config_file_error(error: config::Error) -> error::Error {
-    error::Error::Config { problems: vec![Problem::File(error)] }
 }
 
 /// The files `add` wants first: the config file, and any folder `package.json`
@@ -293,9 +290,9 @@ enum NewDependency {
 
 impl NewDependency {
     /// The key of the `[dependencies]` entry.
-    fn key(&self) -> PackageName {
+    fn key(&self) -> &PackageName {
         match self {
-            Self::Registry { name, .. } | Self::Path { name, .. } => name.clone(),
+            Self::Registry { name, .. } | Self::Path { name, .. } => name,
         }
     }
 }
@@ -315,7 +312,7 @@ struct AddTarget {
 fn target(
     spec: Spec,
     registry: Option<RegistryUrl>,
-    library: Option<&File>,
+    library: Option<File>,
     doc: &ConfigDocument,
 ) -> Result<AddTarget, error::Error> {
     match (spec, registry, library) {
@@ -332,9 +329,9 @@ fn target(
 }
 
 /// The library folder `dir`, named by its package.json.
-fn path_target(dir: String, file: Option<&File>) -> Result<AddTarget, error::Error> {
+fn path_target(dir: String, file: Option<File>) -> Result<AddTarget, error::Error> {
     let missing = || File::Missing { path: Path::new(&dir).join("package.json") };
-    let (path, text) = file.cloned().unwrap_or_else(missing).into_text()?;
+    let (path, text) = file.unwrap_or_else(missing).into_text()?;
     let package = package_json(&path, &text)?;
     let name = manifest_library_name(&path, &package)?.clone();
     let roots = roots_of(&dir, &package)?;
@@ -354,23 +351,15 @@ fn registry_target(
     doc: &ConfigDocument,
 ) -> Result<AddTarget, error::Error> {
     let route = RegistryRoute::new(&name, registry)?;
-    // An entry that has no valid source is the one being repaired.
-    let configured_range = doc.dependencies().ok().and_then(|entries| {
-        entries.into_iter().find_map(|(entry, source)| match source {
-            Source::Registry(existing_range) if entry == name.as_str() => Some(existing_range),
-            Source::Registry(_) | Source::Path(_) => None,
-        })
-    });
-    let requested_range = match range.clone().or_else(|| configured_range.clone()) {
-        Some(requested_range) => requested_range,
-        None => any_range(&name)?,
+    let (requested_range, source, package_to_update) = match range {
+        Some(given) => {
+            (given.clone(), Some(SourceEdit::Set(Source::Registry(given))), Some(name.clone()))
+        }
+        None => match doc.range_of(&name) {
+            Some(configured) => (configured, Some(SourceEdit::Keep), None),
+            None => (any_range(&name)?, None, None),
+        },
     };
-    let source = match (&range, &configured_range) {
-        (Some(given), _) => Some(SourceEdit::Set(Source::Registry(given.clone()))),
-        (None, Some(_)) => Some(SourceEdit::Keep),
-        (None, None) => None,
-    };
-    let package_to_update = range.map(|_| name.clone());
     let roots =
         vec![(name.clone(), Requirement { range: requested_range, by: Requester::Project })];
     Ok(AddTarget {
@@ -435,36 +424,14 @@ pub(super) fn library_roots(dir: &str, file: File) -> Result<Requirements, error
     Ok(roots_of(dir, &package)?)
 }
 
-/// The config of `doc`; one with no `[dependencies]` table has no entries.
-pub(super) fn config_of(
-    path: &Path,
-    doc: &ConfigDocument,
-    registries: Registries,
-) -> Result<Config, error::Error> {
-    Config::read(path, &doc.text(), registries.clone()).or_else(|problems| {
-        match problems.as_slice() {
-            [Problem::File(config::Error::NoDependencies { .. })] => Ok(Config::empty(
-                path.parent().map(Path::to_path_buf).unwrap_or_default(),
-                registries,
-            )),
-            _ => Err(error::Error::Config { problems }),
-        }
-    })
-}
-
 /// What is added to which config file, and what the search starts from.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct AddInputs<L = LibraryRequirements> {
-    path: PathBuf,
+struct AddInputs {
     doc: ConfigDocument,
-    /// The entries that stay: the config file without the one added.
-    config: Config,
     entry: NewDependency,
     route: RegistryRoute,
     roots: Requirements,
-    /// The other path libraries, whose dependencies the search needs too.
-    libraries: L,
     package_to_update: Option<PackageName>,
     backend: Option<Backend>,
     output: Option<PathBuf>,
@@ -473,9 +440,9 @@ struct AddInputs<L = LibraryRequirements> {
     instructions: InitInstructions,
 }
 
-impl AddInputs<PathLibraries> {
+impl AddInputs {
     /// The config file and the folder read: what the spec is.
-    fn from_config(read: Read<Add>) -> Result<Self, error::Error> {
+    fn from_config(read: Read<Add>) -> Result<ProjectRoots<Self, PathLibraries>, error::Error> {
         let (add, config_file, files, registries) = read.into_config_parts();
         let Add {
             spec,
@@ -488,94 +455,52 @@ impl AddInputs<PathLibraries> {
             instructions,
             ..
         } = add;
-        let file = config_file.ok_or_else(|| file::Error::Missing { path: config.clone() })?;
-        let (path, bytes) = file.into_bytes_or_empty();
-        let text =
-            String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(config_file_error)?;
+        let (path, text) =
+            config_file.ok_or(file::Error::Missing { path: config })?.into_text_or_empty()?;
+        let doc = ConfigDocument::parse(&path, &text)?;
         let AddTarget { entry, route, roots, package_to_update } =
-            target(spec, registry, files.first(), &doc)?;
+            target(spec, registry, files.into_iter().next(), &doc)?;
         // The entry that is added is replaced whatever is wrong with it.
         let key = entry.key();
-        let removed = doc
-            .names()
-            .iter()
-            .any(|name| name == key.as_str())
-            .then(|| doc.clone().without_dependency(key.as_str()))
-            .transpose()
-            .map_err(config_file_error)?;
-        let remaining_doc = removed.as_ref().unwrap_or(&doc);
-        let libraries = PathLibraries::from_config(remaining_doc)?;
-        let remaining = config_of(&path, remaining_doc, registries)?;
+        let (libraries, remaining) =
+            PathLibraries::with_config(&doc, registries, Some(key.as_str()))?;
         let retained = match &entry {
-            NewDependency::Registry { .. } => doc.registry_of(&key).map_err(config_file_error)?,
+            NewDependency::Registry { .. } => doc.registry_of(key)?,
             NewDependency::Path { .. } => None,
         };
         let routed_config = match retained {
-            Some(url) => remaining.with_toml_route(&key, url),
+            Some(url) => remaining.with_toml_route(key, url),
             None => Ok(remaining),
         }
-        .and_then(|routed| route.apply_to(routed))
-        .map_err(config_file_error)?;
-        Ok(Self {
-            config: routed_config,
-            path,
+        .and_then(|routed| route.apply_to(routed))?;
+        let inputs = Self {
             doc,
             entry,
             route,
             roots,
-            libraries,
             package_to_update,
             backend,
             output,
             tarball_change_policy: TarballChangePolicy::from(accept_tarball_change),
             vendor,
             instructions,
-        })
-    }
-
-    /// The other libraries' package.json read: their dependencies join the requirements.
-    fn with_library_requirements(read: Read<Self>) -> Result<AddInputs, error::Error> {
-        let (inputs, files) = read.into_parts();
-        Ok(AddInputs {
-            libraries: inputs.libraries.with_package_files(files)?,
-            path: inputs.path,
-            doc: inputs.doc,
-            config: inputs.config,
-            entry: inputs.entry,
-            route: inputs.route,
-            roots: inputs.roots,
-            package_to_update: inputs.package_to_update,
-            backend: inputs.backend,
-            output: inputs.output,
-            tarball_change_policy: inputs.tarball_change_policy,
-            vendor: inputs.vendor,
-            instructions: inputs.instructions,
-        })
+        };
+        Ok(ProjectRoots::new(routed_config, libraries, inputs))
     }
 }
 
-impl Paths for AddInputs<PathLibraries> {
-    fn paths(&self) -> Vec<PathBuf> {
-        self.libraries.paths(self.config.dir())
-    }
-}
-
-impl Resolvable for AddInputs<LibraryRequirements> {
-    fn requirements(&self) -> Requirements {
-        self.libraries.requirements(&self.config, &self.roots)
+impl super::RootPolicy for AddInputs {
+    fn additional_requirements(&self) -> &[(PackageName, Requirement)] {
+        &self.roots
     }
 
-    fn preferred_versions(&self) -> PreferredVersions {
-        let preferred_versions = self.config.preferred_versions().iter();
-        preferred_versions
+    fn preferred_versions(&self, config: &Config) -> PreferredVersions {
+        config
+            .preferred_versions()
+            .iter()
             .filter(|(name, _)| Some(*name) != self.package_to_update.as_ref())
             .map(|(name, version)| (name.clone(), version.clone()))
             .collect()
-    }
-
-    fn registries(&self) -> &Registries {
-        self.config.registries()
     }
 }
 
@@ -584,6 +509,7 @@ impl Resolvable for AddInputs<LibraryRequirements> {
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct ResolvedAddition {
     inputs: AddInputs,
+    npmrc: PathBuf,
     pins: Pins,
     source: SourceEdit,
     packages: Vec<Package>,
@@ -593,17 +519,25 @@ struct ResolvedAddition {
 
 impl ResolvedAddition {
     /// The search done: every pin of the tree, and the entry that holds the package.
-    fn from_resolution(resolved: Resolved<AddInputs>) -> Result<Self, error::Error> {
-        let (inputs, resolution) = resolved.into_parts();
+    fn from_resolution(resolved: Resolved<ProjectRoots<AddInputs>>) -> Result<Self, error::Error> {
+        let (ProjectRoots { config, command_data: inputs, .. }, resolution) = resolved.into_parts();
         let pins = Pins::from(&resolution);
-        let stored = inputs.doc.pins();
+        let stored = inputs.doc.stored_pins();
         let changes: Vec<PinDiff> = stored
             .diff(&pins)
             .map(|change| inputs.tarball_change_policy.allow(change))
             .collect::<Result<_, _>>()?;
         let (source, path_dependency_line) = entry_source(&inputs.entry, &resolution)?;
-        let packages = packages(&pins, inputs.config.registries());
-        Ok(Self { inputs, pins, source, packages, changes, path_dependency_line })
+        let packages = packages(&pins, config.registries());
+        Ok(Self {
+            inputs,
+            npmrc: config.dir().join(".npmrc"),
+            pins,
+            source,
+            packages,
+            changes,
+            path_dependency_line,
+        })
     }
 }
 
@@ -660,55 +594,57 @@ fn requested_generation(
     }
 }
 
+fn scaffold_backend(
+    mode: GenerationMode,
+    flag: Option<Backend>,
+    doc: &ConfigDocument,
+) -> Result<Backend, error::Error> {
+    // Without a flag, the build script inherits the project's configured backend.
+    let backend = match (mode, flag) {
+        (GenerationMode::BuildScript, None) => doc.entries_for_resolution(None)?.1.build.backend,
+        (GenerationMode::CommittedModule, _) | (GenerationMode::BuildScript, Some(_)) => flag,
+    };
+    Ok(backend.unwrap_or_default())
+}
+
 impl PendingRegistryEdit {
     /// The packages are in the cache: what the added one is decides how its entry is written.
     fn from_packages(fetched: Fetched<ResolvedAddition>) -> Result<Self, error::Error> {
         let progress = fetch_progress(&fetched, &fetched.value().pins);
         let (kind, package) = package_kind(&fetched.value().inputs.entry, fetched.outcomes());
-        let ResolvedAddition { inputs, pins, source, changes, path_dependency_line, .. } =
+        let ResolvedAddition { inputs, npmrc, pins, source, changes, path_dependency_line, .. } =
             fetched.into_value();
-        let AddInputs {
-            path,
-            doc,
-            config,
-            entry,
-            route,
-            backend,
-            output,
-            vendor,
-            instructions,
-            ..
-        } = inputs;
-        let name = entry.key();
+        let AddInputs { doc, entry, route, backend, output, vendor, instructions, .. } = inputs;
+        let name = entry.key().clone();
+        let has_output = doc.output_of(name.as_str()).is_some();
         let requested = requested_generation(
             instructions.generation,
-            doc.output_of(name.as_str()).is_some(),
+            has_output,
             DependencyKind::Library { backend, output },
         );
-        let kind =
-            entry_kind(kind, package.as_ref(), doc.output_of(name.as_str()).is_some(), requested)?;
+        let kind = entry_kind(kind, package.as_ref(), has_output, requested)?;
         let script = matches!(kind, DependencyKind::Script).then(|| format!("{name} has no customElements: pinned for vendoring, no Rust generated; run `sofi vendor <dir>` to copy it"));
         let mut instructions = instructions;
         let cargo = instructions.cargo.take();
         let build_backend =
             matches!(kind, DependencyKind::BuildScript).then_some(backend).flatten();
-        let (hints, build_script) = instructions.for_kind(&kind);
-        let doc = doc
-            .with_dependency(&DependencyEdit { name, source, kind })
-            .map_err(config_file_error)?
-            .with_pins(&pins);
+        let edit = DependencyEdit { name, source, kind };
+        let doc = doc.with_dependency(&edit)?.with_pins(&pins);
         let doc = match vendor {
-            Some(dir) => doc.with_vendor_dir(&dir).map_err(config_file_error)?,
+            Some(dir) => doc.with_vendor_dir(&dir)?,
             None => doc,
         };
         let doc = match build_backend {
-            Some(b) => doc.with_build_backend(b).map_err(config_file_error)?,
+            Some(b) => doc.with_build_backend(b)?,
             None => doc,
         };
-        let (config_edit, cargo) = super::scaffold::edits((path, doc.text()), cargo)?;
+        let backend = scaffold_backend(instructions.generation, backend, &doc)?;
+        let (hints, build_script) =
+            instructions_for_kind(instructions, &edit, backend, cargo.is_none());
+        let (config_edit, cargo) = super::scaffold::edits(doc.into_edit(), cargo, backend)?;
         Ok(Self {
             route,
-            npmrc: config.dir().join(".npmrc"),
+            npmrc,
             report: AddReport {
                 config: config_edit,
                 cargo,
@@ -752,26 +688,33 @@ fn add_manifest_edit(edits: FileChanges, (path, text): (PathBuf, String)) -> Fil
 }
 
 fn with_optional_guarded_write(
-    effects: FileChanges,
+    changes: FileChanges,
     file: Option<FileWrite>,
     expected: Expected,
 ) -> FileChanges {
     let Some((path, (bytes, _))) = file else {
-        return effects;
+        return changes;
     };
-    effects.with_write(path, bytes, WritePolicy::guarded_project(expected, 1))
+    changes.with_write(path, bytes, WritePolicy::guarded_project(expected, 1))
 }
 
 impl IntoReport for AddReport {
     fn report(self, format: Format) -> Report {
-        let Self { config: (path, text), cargo, npmrc, build_script, progress, changes, notes } =
-            self;
+        let Self {
+            config: (path, text),
+            cargo,
+            npmrc,
+            build_script,
+            progress,
+            changes: pin_changes,
+            notes,
+        } = self;
         let (lines, stderr) = match format {
             Format::Text => (
                 progress
                     .into_iter()
                     .chain(
-                        changes
+                        pin_changes
                             .iter()
                             .filter(|change| !change.is_removed())
                             .map(ToString::to_string),
@@ -781,16 +724,16 @@ impl IntoReport for AddReport {
                 Vec::new(),
             ),
             Format::Json => (
-                changes.iter().map(pin_change_json).collect(),
+                pin_changes.iter().map(pin_change_json).collect(),
                 progress.into_iter().chain(notes).collect(),
             ),
         };
-        let effects =
+        let changes =
             FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
-        let effects = cargo.into_iter().fold(effects, add_manifest_edit);
-        let effects = with_optional_guarded_write(effects, npmrc, Expected::OriginalRead);
-        let effects = with_optional_guarded_write(effects, build_script, Expected::Missing);
-        Report { effects, lines, stderr, ..Report::default() }
+        let changes = cargo.into_iter().fold(changes, add_manifest_edit);
+        let changes = with_optional_guarded_write(changes, npmrc, Expected::OriginalRead);
+        let changes = with_optional_guarded_write(changes, build_script, Expected::Missing);
+        Report { changes, lines, stderr, ..Report::default() }
     }
 }
 
@@ -893,8 +836,7 @@ type FileWrite = (PathBuf, (Vec<u8>, Option<u32>));
 
 /// `file` with `line` at its end, unless it has the line already.
 fn append_route_if_missing(file: File, line: &str) -> Result<Option<FileWrite>, file::Error> {
-    let (path, bytes) = file.into_bytes_or_empty();
-    let text = String::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
+    let (path, text) = file.into_text_or_empty()?;
     let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
     let present = text.lines().any(|existing| existing.trim() == line);
     Ok((!present).then(|| (path, (format!("{text}{separator}{line}\n").into_bytes(), None))))
@@ -920,7 +862,7 @@ mod tests {
     fn report_snapshot(report: &Report) -> String {
         use crate::report::FileOp;
         let files = report
-            .effects
+            .changes
             .ops()
             .iter()
             .filter_map(|(path, op)| match op {
@@ -970,10 +912,28 @@ mod tests {
                 Ok(File::Missing { path: "sofi.toml".into() }),
             )]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, registry), Ok(LIT.to_owned()))].into_iter().collect(),
+            packument: [((name, registry), Ok(LIT.into()))].into_iter().collect(),
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()
         })
+    }
+
+    #[rstest]
+    #[case::home("~/ui-kit")]
+    #[case::workspace("packages/@acme/ui-kit")]
+    #[case::at_in_folder("packages/ui@next")]
+    fn local_spec_keeps_the_whole_path(#[case] path: &str) -> Fallible {
+        assert_eq!(parse_spec(path)?, Spec::Path(path.to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_scoped_package_can_still_request_a_range() -> Fallible {
+        assert_eq!(
+            parse_spec("@acme/ui@^3")?,
+            Spec::Registry("@acme/ui".parse()?, Some("^3".parse()?))
+        );
+        Ok(())
     }
 
     #[test]
@@ -1041,6 +1001,12 @@ mod tests {
 
         let error = round_error(round).ok_or("did not fail")?;
 
+        let diagnostic = miette::Diagnostic::diagnostic_source(&error).ok_or("missing cause")?;
+        assert_eq!(diagnostic.code().ok_or("missing code")?.to_string(), "SOFI0903");
+        assert_eq!(
+            diagnostic.help().ok_or("missing help")?.to_string(),
+            "drop --backend and --output to vendor it"
+        );
         let head: &dyn core::error::Error = &error;
         let chain = core::iter::successors(Some(head), |e| e.source());
         assert_eq!(

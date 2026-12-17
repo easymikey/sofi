@@ -109,9 +109,6 @@ impl ElementBuf {
         };
         self.set_entry(std::borrow::Cow::Owned(key), Some(value.to_string()));
     }
-    fn set_children(&mut self, html: String) {
-        self.children = html;
-    }
     #[allow(clippy::disallowed_methods)]
     fn set_slot(&mut self, slot: &'static str, html: Option<String>) {
         let Some(val) = html else {
@@ -123,14 +120,6 @@ impl ElementBuf {
         } else {
             self.slots.push((slot, val));
         }
-    }
-    fn set_slot_markup(&mut self, slot: &'static str, html: &str) {
-        self.set_slot(
-            slot,
-            Some(
-                format!("<span slot=\"{slot}\" style=\"display:contents\">{html}</span>"),
-            ),
-        );
     }
     fn write_to<W: core::fmt::Write + ?Sized>(
         &self,
@@ -214,7 +203,7 @@ pub trait OptNum: Copy {
 #[allow(dead_code)]
 impl OptNum for f64 {
     fn into_opt_f64(self) -> Option<f64> {
-        Some(f64::from(self))
+        Some(self)
     }
 }
 #[allow(dead_code)]
@@ -563,7 +552,11 @@ impl MdElevatedButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -657,7 +650,11 @@ impl MdFilledButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -752,7 +749,11 @@ impl MdFilledTonalButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -848,7 +849,11 @@ impl MdOutlinedButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -942,7 +947,11 @@ impl MdTextButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1042,7 +1051,11 @@ impl MdCheckbox {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1165,7 +1178,11 @@ impl MdAssistChip {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1199,7 +1216,11 @@ impl MdChipSet {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1323,7 +1344,11 @@ impl MdFilterChip {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1454,7 +1479,11 @@ impl MdInputChip {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1577,7 +1606,11 @@ impl MdSuggestionChip {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1699,7 +1732,11 @@ impl MdDialog {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1758,7 +1795,11 @@ impl MdDivider {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1798,7 +1839,11 @@ impl MdElevation {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1885,7 +1930,11 @@ impl MdBrandedFab {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -1967,7 +2016,11 @@ impl MdFab {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2104,7 +2157,11 @@ impl MdFilledField {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2241,7 +2298,11 @@ impl MdOutlinedField {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2318,7 +2379,11 @@ impl MdFocusRing {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2354,7 +2419,11 @@ impl MdIcon {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2486,7 +2555,11 @@ impl MdFilledIconButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2623,7 +2696,11 @@ impl MdFilledTonalIconButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2751,7 +2828,11 @@ impl MdIconButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2883,7 +2964,11 @@ impl MdOutlinedIconButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2923,7 +3008,11 @@ impl MdBadge {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2956,7 +3045,11 @@ impl MdElevatedCard {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -2989,7 +3082,11 @@ impl MdFilledCard {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3022,7 +3119,11 @@ impl MdOutlinedCard {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3084,7 +3185,11 @@ impl MdItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3160,7 +3265,11 @@ impl MdNavigationBar {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3233,7 +3342,11 @@ impl MdNavigationDrawerModal {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3305,7 +3418,11 @@ impl MdNavigationDrawer {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3412,7 +3529,11 @@ impl MdNavigationTab {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3513,7 +3634,11 @@ impl MdOutlinedSegmentedButton {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3593,7 +3718,11 @@ impl MdOutlinedSegmentedButtonSet {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3707,7 +3836,11 @@ impl MdListItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3758,7 +3891,11 @@ impl MdList {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -3868,7 +4005,11 @@ impl MdMenuItem {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4084,7 +4225,11 @@ impl MdMenu {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4197,7 +4342,11 @@ impl MdSubMenu {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4265,7 +4414,11 @@ impl MdCircularProgress {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4339,7 +4492,11 @@ impl MdLinearProgress {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4435,7 +4592,11 @@ impl MdRadio {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4489,7 +4650,11 @@ impl MdRipple {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4676,7 +4841,11 @@ impl MdFilledSelect {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4863,7 +5032,11 @@ impl MdOutlinedSelect {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -4962,7 +5135,11 @@ impl MdSelectOption {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5148,7 +5325,11 @@ impl MdSlider {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5255,7 +5436,11 @@ impl MdSwitch {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5335,7 +5520,11 @@ impl MdPrimaryTab {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5408,7 +5597,11 @@ impl MdSecondaryTab {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5482,7 +5675,11 @@ impl MdTabs {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -5751,7 +5948,11 @@ impl MdFilledTextField {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -6020,7 +6221,11 @@ impl MdOutlinedTextField {
     /// Sets the default slot.
     pub fn children(self, children: impl Into<Html>) -> Self {
         let mut this = self;
-        this.0.set_children(::core::convert::Into::<Html>::into(children).to_string());
+        this.0.children.clear();
+        let _ = core::fmt::Write::write_fmt(
+            &mut this.0.children,
+            format_args!("{}", ::core::convert::Into:: < Html > ::into(children)),
+        );
         this
     }
 }
@@ -7423,8 +7628,173 @@ impl Tag {
     /// ```
     #[must_use]
     pub fn fouc_css(self) -> String {
-        let selector = self.name().replace('.', "\\.");
-        format!("{selector}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}")
+        self.fouc_rule().to_owned()
+    }
+    const fn fouc_rule(self) -> &'static str {
+        match self {
+            Self::MdElevatedButton => {
+                "md-elevated-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledButton => {
+                "md-filled-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledTonalButton => {
+                "md-filled-tonal-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedButton => {
+                "md-outlined-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdTextButton => {
+                "md-text-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdCheckbox => {
+                "md-checkbox:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdAssistChip => {
+                "md-assist-chip:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdChipSet => {
+                "md-chip-set:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilterChip => {
+                "md-filter-chip:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdInputChip => {
+                "md-input-chip:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdSuggestionChip => {
+                "md-suggestion-chip:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdDialog => {
+                "md-dialog:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdDivider => {
+                "md-divider:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdElevation => {
+                "md-elevation:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdBrandedFab => {
+                "md-branded-fab:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFab => {
+                "md-fab:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledField => {
+                "md-filled-field:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedField => {
+                "md-outlined-field:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFocusRing => {
+                "md-focus-ring:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdIcon => {
+                "md-icon:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledIconButton => {
+                "md-filled-icon-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledTonalIconButton => {
+                "md-filled-tonal-icon-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdIconButton => {
+                "md-icon-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedIconButton => {
+                "md-outlined-icon-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdBadge => {
+                "md-badge:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdElevatedCard => {
+                "md-elevated-card:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledCard => {
+                "md-filled-card:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedCard => {
+                "md-outlined-card:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdItem => {
+                "md-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdNavigationBar => {
+                "md-navigation-bar:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdNavigationDrawerModal => {
+                "md-navigation-drawer-modal:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdNavigationDrawer => {
+                "md-navigation-drawer:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdNavigationTab => {
+                "md-navigation-tab:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedSegmentedButton => {
+                "md-outlined-segmented-button:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedSegmentedButtonSet => {
+                "md-outlined-segmented-button-set:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdListItem => {
+                "md-list-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdList => {
+                "md-list:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdMenuItem => {
+                "md-menu-item:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdMenu => {
+                "md-menu:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdSubMenu => {
+                "md-sub-menu:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdCircularProgress => {
+                "md-circular-progress:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdLinearProgress => {
+                "md-linear-progress:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdRadio => {
+                "md-radio:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdRipple => {
+                "md-ripple:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledSelect => {
+                "md-filled-select:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedSelect => {
+                "md-outlined-select:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdSelectOption => {
+                "md-select-option:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdSlider => {
+                "md-slider:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdSwitch => {
+                "md-switch:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdPrimaryTab => {
+                "md-primary-tab:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdSecondaryTab => {
+                "md-secondary-tab:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdTabs => {
+                "md-tabs:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdFilledTextField => {
+                "md-filled-text-field:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+            Self::MdOutlinedTextField => {
+                "md-outlined-text-field:is(:not(:defined),[defer-hydration]){visibility:hidden}"
+            }
+        }
     }
     const fn index(self) -> usize {
         match self {
@@ -7797,26 +8167,7 @@ pub fn fouc_css_for(tags: &[Tag]) -> String {
             continue;
         }
         *slot = true;
-        let name = tag.name();
-        let mut last = 0;
-        for (idx, byte) in name.bytes().enumerate() {
-            if byte == b'.' {
-                let _ = core::fmt::Write::write_str(
-                    &mut out,
-                    name.get(last..idx).unwrap_or_default(),
-                );
-                let _ = core::fmt::Write::write_str(&mut out, "\\.");
-                last = idx + 1;
-            }
-        }
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            name.get(last..).unwrap_or_default(),
-        );
-        let _ = core::fmt::Write::write_str(
-            &mut out,
-            ":is(:not(:defined),[defer-hydration]){visibility:hidden}",
-        );
+        let _ = core::fmt::Write::write_str(&mut out, tag.fouc_rule());
     }
     out
 }

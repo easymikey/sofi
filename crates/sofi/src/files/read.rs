@@ -1,11 +1,12 @@
 //! Reading the inputs of a run: the manifest, the package.json next to it,
 //! the pins and the declaration files its types come from.
-#![expect(clippy::disallowed_methods, reason = "the files module reads the disk and env")]
 use std::{
     collections::BTreeSet,
+    io,
     path::{Path, PathBuf},
 };
 
+use oxc_allocator::Allocator;
 use sofi_types::pin::Pins;
 #[cfg(feature = "packages")]
 use sofi_types::{
@@ -20,18 +21,34 @@ use crate::plan::import_map::CachedPackage;
 use crate::{
     Diagnostic, Error, ImportBase, Input,
     manifest::cem::Manifest,
-    manifest::declarations::{self, Declarations},
+    manifest::declarations::{self, LoadedDeclarations},
     packages::exports::{self, DeclarationSources, Library, Packages, dir_or_here},
     plan::import_map::Imports,
 };
 
+pub(crate) use sofi_io::{read_text_bytes as text_bytes, text_file_too_large};
+
+pub(crate) fn text(path: &Path) -> io::Result<String> {
+    oxc_resolver::FileSystemOs::validate_string(text_bytes(path)?)
+}
+
+// Best-effort probes still tolerate unreadable files, but size violations are fatal.
+fn optional_text(path: &Path) -> Result<Option<String>, Error> {
+    match text(path) {
+        Err(source) if source.kind() == io::ErrorKind::FileTooLarge => {
+            Err(Error::Read { path: path.to_owned(), source })
+        }
+        result => Ok(result.ok()),
+    }
+}
+
 /// What [`Elements::generate`](crate::Elements::generate) reads.
-pub(crate) struct Inputs {
+pub(crate) struct Inputs<'a> {
     /// Portable label for the manifest in generated file headers.
     pub(crate) source: String,
     /// The manifest parsed once, or why it is malformed, which generation
     /// reports.
-    pub(crate) manifest: Result<ManifestInputs, Error>,
+    pub(crate) manifest: Result<ManifestInputs<'a>, Error>,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PackageJson>,
     /// CSS source files read for `pub mod tokens`.
@@ -41,10 +58,10 @@ pub(crate) struct Inputs {
 }
 
 /// A manifest that parsed, with what depends on it.
-pub(crate) struct ManifestInputs {
+pub(crate) struct ManifestInputs<'a> {
     pub(crate) manifest: Manifest,
     /// The `.d.ts` files the manifest's types come from.
-    pub(crate) declarations: Declarations,
+    pub(crate) declarations: LoadedDeclarations<'a>,
     /// Locked packages the cache lacks, reported once generation ran.
     pub(crate) cache_diagnostics: Vec<Diagnostic>,
 }
@@ -60,28 +77,52 @@ pub(crate) struct PackageJson {
     pub(crate) imports: Imports,
 }
 
+#[cfg(test)]
+pub(crate) fn fixture(json: &str) -> Result<Inputs<'static>, Error> {
+    let graph = declarations::Declarations::new(
+        PathBuf::new(),
+        std::collections::BTreeMap::new(),
+        None,
+        None,
+    );
+    let source = String::from("custom-elements.json");
+    let manifest = serde_json::from_str(json)
+        .map_err(|error| Error::Json { path: PathBuf::from(&source), source: error })?;
+    Ok(Inputs {
+        source,
+        manifest: Ok(ManifestInputs {
+            manifest,
+            declarations: LoadedDeclarations { graph, modules: std::collections::BTreeMap::new() },
+            cache_diagnostics: Vec::new(),
+        }),
+        package_json: None,
+        tokens_css: Vec::new(),
+        tracked: Vec::new(),
+    })
+}
+
 /// The manifest, the package.json next to it (when readable) and the
 /// directory of `.d.ts` files.
-pub(crate) fn read(
-    manifest: &Path,
+pub(crate) fn read<'a>(
+    (allocator, manifest): (&'a Allocator, &Path),
     (types, tokens): (Option<&Path>, &[PathBuf]),
     import_base: Option<&ImportBase>,
     packages: Packages<'_>,
-) -> Result<Inputs, Error> {
+) -> Result<Inputs<'a>, Error> {
     #[cfg(feature = "packages")]
     let cache = packages.cache.cloned().or_else(Cache::user);
-    let text = std::fs::read_to_string(manifest)
-        .map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
+    let manifest_text =
+        text(manifest).map_err(|source| Error::Read { path: manifest.to_path_buf(), source })?;
     let manifest_dir = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
     // A leading `..` of a relative path is not a place on its own, so the paths
     // that reach it are absolute.
     let absolute = |path: &Path| {
-        std::path::absolute(dir_or_here(path))
+        sofi_io::absolute(dir_or_here(path))
             .map_err(|source| Error::Read { path: path.to_path_buf(), source })
     };
     let absolute_manifest_dir = absolute(&manifest_dir)?;
     // One package.json and one set of pins serve both the import map and the types.
-    let library_package_json = owning_package_json(manifest);
+    let library_package_json = owning_package_json(manifest)?;
     let source_label = portable_source(
         manifest,
         #[cfg(feature = "packages")]
@@ -124,17 +165,18 @@ pub(crate) fn read(
         #[cfg(feature = "packages")]
         cache: cache.as_ref(),
     };
-    let manifest_inputs = serde_json::from_str(&text)
-        .map(|cem: Manifest| {
+    let manifest_inputs = match serde_json::from_str::<Manifest>(&manifest_text) {
+        Ok(cem) => {
             let (declarations, cache_diagnostics) = exports::declarations(
-                &types_dir,
-                &absolute_manifest_dir,
+                allocator,
+                exports::PackageRoots { types: &types_dir, manifest: &absolute_manifest_dir },
                 declarations::entries(&types_dir, &cem),
                 &scope,
-            );
-            ManifestInputs { manifest: cem, declarations, cache_diagnostics }
-        })
-        .map_err(|source| Error::Json { path: manifest.to_path_buf(), source });
+            )?;
+            Ok(ManifestInputs { manifest: cem, declarations, cache_diagnostics })
+        }
+        Err(source) => Err(Error::Json { path: manifest.to_path_buf(), source }),
+    };
     let package_json = library_package_json
         .map(|(path, value)| {
             #[cfg(feature = "packages")]
@@ -147,14 +189,11 @@ pub(crate) fn read(
     let absent = absent_inputs(manifest, manifest_inputs.as_ref().ok(), config.as_ref());
     let tokens_css = tokens
         .iter()
-        .map(|path| {
-            std::fs::read_to_string(path)
-                .map_err(|source| Error::Read { path: path.clone(), source })
-        })
+        .map(|path| text(path).map_err(|source| Error::Read { path: path.clone(), source }))
         .collect::<Result<Vec<_>, _>>()?;
     let tracked = manifest_inputs
         .iter()
-        .flat_map(|inputs| inputs.declarations.read_files())
+        .flat_map(|inputs| inputs.declarations.graph.read_files())
         .chain(config.iter().map(|(path, _)| path.clone()))
         .chain(package_json.iter().flat_map(|package| package.imports.read_files.iter().cloned()))
         .map(|file| paths.input(&file))
@@ -174,14 +213,14 @@ pub(crate) fn read(
 
 fn absent_inputs<'a>(
     manifest: &Path,
-    manifest_inputs: Option<&'a ManifestInputs>,
+    manifest_inputs: Option<&'a ManifestInputs<'_>>,
     config: Option<&'a (PathBuf, Pins)>,
 ) -> impl Iterator<Item = Input> + 'a {
     let adjacent_path = manifest.with_file_name("package.json");
     manifest_inputs
         .into_iter()
-        .flat_map(|inputs| inputs.declarations.absent_files().cloned())
-        .chain(std::fs::metadata(&adjacent_path).is_err().then_some(adjacent_path))
+        .flat_map(|inputs| inputs.declarations.graph.absent_files().cloned())
+        .chain(sofi_io::metadata(&adjacent_path).is_err().then_some(adjacent_path))
         .chain(
             config
                 .into_iter()
@@ -195,7 +234,7 @@ fn absent_inputs<'a>(
 fn portable_source(
     manifest: &Path,
     #[cfg(feature = "packages")] cache: Option<&Cache>,
-    package_json: Option<&(PathBuf, serde_json::Result<serde_json::Value>)>,
+    package_json: Option<&PackageDocument>,
 ) -> String {
     let Some(rel) = cached_manifest_rel(
         manifest,
@@ -246,8 +285,8 @@ fn cached_manifest_rel(
 #[cfg(feature = "packages")]
 fn npm_cache_rel(manifest: &Path, npm_dir: &Path) -> Option<String> {
     let under = manifest.strip_prefix(npm_dir).ok().map(Path::to_path_buf).or_else(|| {
-        let real_manifest = std::fs::canonicalize(manifest).ok()?;
-        let real_npm = std::fs::canonicalize(npm_dir).ok()?;
+        let real_manifest = sofi_io::canonicalize(manifest).ok()?;
+        let real_npm = sofi_io::canonicalize(npm_dir).ok()?;
         real_manifest.strip_prefix(real_npm).ok().map(Path::to_path_buf)
     })?;
     let mut parts = under.components();
@@ -311,7 +350,7 @@ impl InputPaths {
             .collect();
         Self {
             manifest_dir: manifest_dir.to_path_buf(),
-            canonical_manifest_dir: std::fs::canonicalize(dir_or_here(manifest_dir)).ok(),
+            canonical_manifest_dir: sofi_io::canonicalize(dir_or_here(manifest_dir)).ok(),
             packages,
         }
     }
@@ -320,14 +359,14 @@ impl InputPaths {
     fn new(manifest_dir: &Path) -> Self {
         Self {
             manifest_dir: manifest_dir.to_path_buf(),
-            canonical_manifest_dir: std::fs::canonicalize(dir_or_here(manifest_dir)).ok(),
+            canonical_manifest_dir: sofi_io::canonicalize(dir_or_here(manifest_dir)).ok(),
             packages: Vec::new(),
         }
     }
 
     /// `file` as a run reports it.
     fn input(&self, file: &Path) -> Input {
-        std::fs::canonicalize(file)
+        sofi_io::canonicalize(file)
             .ok()
             .and_then(|real| self.packages.iter().find(|(dir, _)| real.starts_with(dir)))
             .map(|(_, input)| input.clone())
@@ -340,7 +379,7 @@ impl InputPaths {
         self.canonical_manifest_dir
             .as_deref()
             .filter(|_| self.manifest_dir.is_relative())
-            .zip(std::fs::canonicalize(file).ok())
+            .zip(sofi_io::canonicalize(file).ok())
             .and_then(|(dir, real)| relative(dir, &real))
             .map(|path| self.manifest_dir.join(path))
             .unwrap_or_else(|| file.to_path_buf())
@@ -351,7 +390,11 @@ impl InputPaths {
 /// it is there.
 #[cfg(feature = "packages")]
 fn cached_input(cache: &Cache, (name, pin): (&PackageName, &Pin)) -> Option<(PathBuf, Input)> {
-    let dir = std::fs::canonicalize(cache.package(&pin.integrity).path()).ok()?;
+    let package = cache.package(&pin.integrity);
+    if !package.exists() {
+        return None;
+    }
+    let dir = sofi_io::canonicalize(package.path()).ok()?;
     Some((dir, Input::Cached { id: PackageId::from((name, pin)) }))
 }
 
@@ -364,29 +407,30 @@ fn relative(dir: &Path, file: &Path) -> Option<PathBuf> {
     })
 }
 
+type PackageDocument = (PathBuf, serde_json::Result<serde_json::Value>);
+
 /// The package.json of the library `manifest` belongs to: the one next to it,
 /// or the nearest above whose `customElements` names the manifest.
-fn owning_package_json(
-    manifest: &Path,
-) -> Option<(PathBuf, serde_json::Result<serde_json::Value>)> {
+fn owning_package_json(manifest: &Path) -> Result<Option<PackageDocument>, Error> {
     let next_to = manifest.with_file_name("package.json");
-    std::fs::read_to_string(&next_to)
-        .ok()
-        .map(|text| (next_to, serde_json::from_str(&text)))
-        .or_else(|| declaring_package_json(manifest).map(|(path, value)| (path, Ok(value))))
-}
-
-/// The nearest package.json above the directory of `manifest` whose
-/// `customElements` names it.
-fn declaring_package_json(manifest: &Path) -> Option<(PathBuf, serde_json::Value)> {
-    let absolute = std::path::absolute(manifest).ok()?;
-    absolute.ancestors().skip(2).find_map(|dir| {
-        let path = dir.join("package.json");
-        let text = std::fs::read_to_string(&path).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-        let declared = value.get("customElements")?.as_str()?;
-        (dir.join(declared.trim_start_matches("./")) == absolute).then_some((path, value))
-    })
+    if let Some(text) = optional_text(&next_to)? {
+        return Ok(Some((next_to, serde_json::from_str(&text))));
+    }
+    let Ok(absolute) = sofi_io::absolute(manifest) else { return Ok(None) };
+    absolute
+        .ancestors()
+        .skip(2)
+        .find_map(|dir| {
+            let path = dir.join("package.json");
+            let value = match read_json(&path).transpose()? {
+                Ok(value) => value,
+                Err(error) => return Some(Err(error)),
+            };
+            let declared = value.get("customElements")?.as_str()?;
+            (dir.join(declared.trim_start_matches("./")) == absolute)
+                .then_some(Ok((path, Ok(value))))
+        })
+        .transpose()
 }
 
 /// The import map entries of the packages `pins` names, with the package.json
@@ -427,8 +471,8 @@ fn pins_imports(pins: Option<&Pins>, base: &ImportBase) -> Result<Imports, Error
 }
 
 /// The JSON document at `path`, when it reads and parses.
-pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+fn read_json(path: &Path) -> Result<Option<serde_json::Value>, Error> {
+    Ok(optional_text(path)?.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
 /// The package.json of `pin` in the `cache` and the files beside it, when the
@@ -437,8 +481,11 @@ pub(crate) fn read_json(path: &Path) -> Option<serde_json::Value> {
 #[cfg(feature = "packages")]
 fn cached(cache: &Cache, pin: &Pin) -> Result<Option<CachedPackage>, Error> {
     let dir = cache.package(&pin.integrity);
+    if !dir.exists() {
+        return Ok(None);
+    }
     let package_json = dir.path().join("package.json");
-    read_json(&package_json)
+    read_json(&package_json)?
         .map(|json| {
             let files = exports::files_in(dir.path())?;
             Ok(CachedPackage { package_json, json, files })
@@ -453,8 +500,8 @@ fn types_dir(package_json: Option<&serde_json::Value>, dir: &Path) -> PathBuf {
     package_json
         .and_then(|value| {
             let types = ["types", "typings"].iter().find_map(|key| value.get(key)?.as_str())?;
-            let types_dir = std::fs::canonicalize(dir.join(types).parent()?).ok()?;
-            let manifest_dir = std::fs::canonicalize(dir_or_here(dir)).ok()?;
+            let types_dir = sofi_io::canonicalize(dir.join(types).parent()?).ok()?;
+            let manifest_dir = sofi_io::canonicalize(dir_or_here(dir)).ok()?;
             types_dir.starts_with(manifest_dir).then_some(types_dir)
         })
         .unwrap_or_else(|| dir.to_path_buf())
@@ -463,7 +510,7 @@ fn types_dir(package_json: Option<&serde_json::Value>, dir: &Path) -> PathBuf {
 /// The directory cargo gives a build script: the `OUT_DIR` environment
 /// variable.
 pub(crate) fn out_dir() -> Result<PathBuf, Error> {
-    std::env::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
+    sofi_io::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
 }
 
 /// Collects project source files under `root` using custom `scan` paths/globs when non-empty,
@@ -475,26 +522,64 @@ pub(crate) fn project_sources_with_scan(
     root: &Path,
     skip_vendor_dir: Option<&Path>,
     scan: &[String],
-) -> Vec<crate::used::SourceFile> {
-    use crate::used::{SourceFile, SourceKind};
-    let canonical_skip = skip_vendor_dir.and_then(|dir| std::fs::canonicalize(dir).ok());
-    let raw_skip = skip_vendor_dir
-        .map(|dir| if dir.is_absolute() { dir.to_path_buf() } else { root.join(dir) });
-    let skip = (raw_skip.as_deref(), canonical_skip.as_deref());
-    let collected: std::collections::BTreeMap<PathBuf, SourceKind> = if scan.is_empty() {
-        let mut map = std::collections::BTreeMap::new();
-        collect_source_dir(root, root, skip, &mut map);
-        map
+) -> io::Result<Vec<crate::used::SourceFile>> {
+    use crate::used::SourceFile;
+    let vendor = skip_vendor_dir.map(|dir| vendor_dir(root, dir));
+    let collected: ScanFiles = if scan.is_empty() {
+        default_sources(root, vendor.as_ref())
     } else {
-        scan.iter().flat_map(|pattern| scan_entry(root, pattern, skip)).collect()
+        scan.iter().flat_map(|pattern| scan_entry(root, pattern, vendor.as_ref())).collect()
     };
     collected
         .into_iter()
-        .filter_map(|(path, kind)| {
-            let text = std::fs::read_to_string(&path).ok()?;
-            Some(SourceFile { kind, text })
+        .filter_map(|(path, kind)| match text(&path) {
+            Ok(text) => Some(Ok(SourceFile { kind, text })),
+            Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
+                Some(Err(io::Error::new(err.kind(), format!("{}: {err}", path.display()))))
+            }
+            Err(_) => None,
         })
         .collect()
+}
+
+#[cfg(feature = "tooling")]
+type ScanFiles = std::collections::BTreeMap<PathBuf, crate::used::SourceKind>;
+
+#[cfg(feature = "tooling")]
+struct VendorDir {
+    path: PathBuf,
+    canonical: Option<PathBuf>,
+}
+
+#[cfg(feature = "tooling")]
+fn vendor_dir(root: &Path, dir: &Path) -> VendorDir {
+    // The CLI may already have joined a relative config directory.
+    let path = if dir.starts_with(root) { dir.to_owned() } else { root.join(dir) };
+    let canonical = sofi_io::canonicalize(&path).ok();
+    VendorDir { path, canonical }
+}
+
+// Only the explicit traversal root can cross symlinks: DirEntry::file_type
+// does not follow them. Project the exclusion back into the walk's spelling.
+#[cfg(feature = "tooling")]
+fn vendor_under(base: &Path, vendor: Option<&VendorDir>) -> Option<PathBuf> {
+    let vendor = vendor?;
+    let real = vendor.canonical.as_ref().and_then(|_| sofi_io::canonicalize(base).ok());
+    let (skip, root) =
+        vendor.canonical.as_deref().zip(real.as_deref()).unwrap_or((&vendor.path, base));
+    if root.starts_with(skip) {
+        return Some(base.to_owned());
+    }
+    skip.strip_prefix(root).ok().map(|relative| base.join(relative))
+}
+
+#[cfg(feature = "tooling")]
+fn default_sources(root: &Path, vendor: Option<&VendorDir>) -> ScanFiles {
+    let skip = vendor_under(root, vendor);
+    if skip.as_deref() == Some(root) {
+        return ScanFiles::new();
+    }
+    collect_source_dir(root, root, skip.as_deref(), ScanFiles::new())
 }
 
 #[cfg(feature = "tooling")]
@@ -506,7 +591,7 @@ fn scan_target_path(root: &Path, trimmed: &str) -> PathBuf {
 fn scan_entry(
     root: &Path,
     pattern: &str,
-    skip: (Option<&Path>, Option<&Path>),
+    vendor: Option<&VendorDir>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let normalized = pattern.replace('\\', "/");
     let trimmed = normalized.trim_end_matches('/');
@@ -515,132 +600,160 @@ fn scan_entry(
         return Vec::new();
     }
     if !trimmed.contains(['*', '?']) {
-        return scan_target(&scan_target_path(root, trimmed), skip);
+        let target = scan_target_path(root, trimmed);
+        let skip = vendor_under(&target, vendor);
+        return scan_target(&target, ScanScope { root, skip: skip.as_deref() });
     }
-    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
-    let prefix_len = segments.iter().take_while(|seg| !seg.contains(['*', '?'])).count();
-    let (prefix_segs, _) = segments.split_at_checked(prefix_len).unwrap_or((&[], &[]));
-    let base_dir = prefix_segs.iter().fold(root.to_path_buf(), |path, seg| path.join(seg));
-    let prefix_rel = prefix_segs.join("/");
-    scan_glob_dir(&base_dir, &prefix_rel, &segments, skip)
+    // The literal prefix is already matched by construction of the traversal root.
+    let mut segments = trimmed.split('/').filter(|s| !s.is_empty()).peekable();
+    let prefix = std::iter::from_fn(|| segments.next_if(|seg| !seg.contains(['*', '?'])));
+    let base_dir: PathBuf = std::iter::once(root).chain(prefix.map(Path::new)).collect();
+    let skip = vendor_under(&base_dir, vendor);
+    if skip.as_deref() == Some(&base_dir) {
+        return Vec::new();
+    }
+    let compiled: Vec<_> = segments
+        .map(|segment| match segment {
+            "**" => GlobSegment::Recursive,
+            name => GlobSegment::Name(wildmatch::WildMatch::new(name)),
+        })
+        .collect();
+    scan_glob_dir(&base_dir, &[], &compiled, ScanScope { root, skip: skip.as_deref() })
 }
 
 #[cfg(feature = "tooling")]
-fn scan_target(
-    target: &Path,
-    skip: (Option<&Path>, Option<&Path>),
-) -> Vec<(PathBuf, crate::used::SourceKind)> {
-    match std::fs::metadata(target) {
-        Ok(meta) if meta.is_file() => {
-            scan_file_kind(target).map(|kind| (target.to_path_buf(), kind)).into_iter().collect()
-        }
-        Ok(meta) if meta.is_dir() && !should_skip_source_dir(target, skip) => {
-            scan_dir(target, skip)
+#[derive(Clone, Copy)]
+struct ScanScope<'a> {
+    root: &'a Path,
+    skip: Option<&'a Path>,
+}
+
+#[cfg(feature = "tooling")]
+impl ScanScope<'_> {
+    fn source(self, path: PathBuf) -> Vec<(PathBuf, crate::used::SourceKind)> {
+        // Absolute targets outside the project can still have explicit source extensions.
+        let relative =
+            path.strip_prefix(self.root).ok().or_else(|| path.file_name().map(Path::new));
+        relative.and_then(scan_file_kind).map(|kind| (path, kind)).into_iter().collect()
+    }
+}
+
+#[cfg(feature = "tooling")]
+fn scan_target(target: &Path, scope: ScanScope<'_>) -> Vec<(PathBuf, crate::used::SourceKind)> {
+    if scope.skip == Some(target) {
+        return Vec::new();
+    }
+    match sofi_io::metadata(target) {
+        Ok(meta) if meta.is_file() => scope.source(target.to_path_buf()),
+        Ok(meta) if meta.is_dir() && !should_skip_source_dir(target, scope.skip) => {
+            scan_dir(target, scope)
         }
         Ok(_) | Err(_) => Vec::new(),
     }
 }
 
 #[cfg(feature = "tooling")]
-fn scan_dir(
-    dir: &Path,
-    skip: (Option<&Path>, Option<&Path>),
-) -> Vec<(PathBuf, crate::used::SourceKind)> {
-    std::fs::read_dir(dir)
+fn scan_dir(dir: &Path, scope: ScanScope<'_>) -> Vec<(PathBuf, crate::used::SourceKind)> {
+    sofi_io::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .flat_map(|entry| scan_dir_entry(&entry, skip))
+        .flat_map(|entry| scan_dir_entry(&entry, scope))
         .collect()
 }
 
 #[cfg(feature = "tooling")]
 fn scan_dir_entry(
-    entry: &std::fs::DirEntry,
-    skip: (Option<&Path>, Option<&Path>),
+    entry: &sofi_io::DirEntry,
+    scope: ScanScope<'_>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let path = entry.path();
-    let Ok(file_type) = entry.file_type() else {
+    let Ok(file_type) = sofi_io::file_type(entry) else {
         return Vec::new();
     };
-    if file_type.is_dir() && !should_skip_source_dir(&path, skip) {
-        scan_dir(&path, skip)
+    if file_type.is_dir() && !should_skip_source_dir(&path, scope.skip) {
+        scan_dir(&path, scope)
     } else if file_type.is_file() {
-        scan_file_kind(&path).map(|kind| (path, kind)).into_iter().collect()
+        scope.source(path)
     } else {
         Vec::new()
     }
 }
 
 #[cfg(feature = "tooling")]
+enum GlobSegment {
+    Recursive,
+    Name(wildmatch::WildMatch),
+}
+
+#[cfg(feature = "tooling")]
 fn scan_glob_dir(
     dir: &Path,
-    rel: &str,
-    pat: &[&str],
-    skip: (Option<&Path>, Option<&Path>),
+    rel: &[&str],
+    pat: &[GlobSegment],
+    scope: ScanScope<'_>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
-    std::fs::read_dir(dir)
+    sofi_io::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .flat_map(|entry| scan_glob_entry(&entry, rel, pat, skip))
+        .flat_map(|entry| scan_glob_entry(&entry, rel, pat, scope))
         .collect()
 }
 
 #[cfg(feature = "tooling")]
 fn scan_glob_entry(
-    entry: &std::fs::DirEntry,
-    rel: &str,
-    pat: &[&str],
-    skip: (Option<&Path>, Option<&Path>),
+    entry: &sofi_io::DirEntry,
+    rel: &[&str],
+    pat: &[GlobSegment],
+    scope: ScanScope<'_>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let path = entry.path();
-    let Ok(file_type) = entry.file_type() else {
+    let Ok(file_type) = sofi_io::file_type(entry) else {
         return Vec::new();
     };
-    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+    if file_type.is_dir() && should_skip_source_dir(&path, scope.skip) {
         return Vec::new();
-    };
-    let entry_rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-    let entry_segs: Vec<&str> = entry_rel.split('/').collect();
+    }
+    let file_name = entry.file_name();
+    let Some(name) = file_name.to_str() else { return Vec::new() };
+    let entry_segs: Vec<_> = rel.iter().copied().chain([name]).collect();
     let matched = match_glob_segments(pat, &entry_segs);
     match (file_type.is_dir(), file_type.is_file()) {
-        (true, _) if should_skip_source_dir(&path, skip) => Vec::new(),
-        (true, _) if matched => scan_dir(&path, skip),
-        (true, _) => scan_glob_dir(&path, &entry_rel, pat, skip),
-        (_, true) if matched => {
-            scan_file_kind(&path).map(|kind| (path, kind)).into_iter().collect()
-        }
+        (true, _) if matched => scan_dir(&path, scope),
+        (true, _) => scan_glob_dir(&path, &entry_segs, pat, scope),
+        (_, true) if matched => scope.source(path),
         _ => Vec::new(),
     }
 }
 
 #[cfg(feature = "tooling")]
-fn match_glob_segments(pat: &[&str], path: &[&str]) -> bool {
-    match (pat.split_first(), path.split_first()) {
-        (None, None) => true,
-        (Some((&"**", rest_pat)), _) => {
-            match_glob_segments(rest_pat, path)
-                || path
-                    .split_first()
-                    .is_some_and(|(_, rest_path)| match_glob_segments(pat, rest_path))
-        }
-        (Some((&p, rest_pat)), Some((&s, rest_path))) => {
-            wildmatch::WildMatch::new(p).matches(s) && match_glob_segments(rest_pat, rest_path)
-        }
-        (Some(_), None) | (None, Some(_)) => false,
+fn match_glob_segments(mut pat: &[GlobSegment], mut path: &[&str]) -> bool {
+    let mut retry = None;
+    while let [name, tail @ ..] = path {
+        (pat, path, retry) = match (pat, retry) {
+            // Only the latest ** needs to grow: it can absorb any earlier shift.
+            ([GlobSegment::Recursive, rest @ ..], _) => (rest, path, Some((pat, tail))),
+            ([GlobSegment::Name(p), rest @ ..], _) if p.matches(name) => (rest, tail, retry),
+            (_, Some((star, next))) => (star, next, None),
+            (_, None) => return false,
+        };
     }
+    pat.iter().all(|segment| matches!(segment, GlobSegment::Recursive))
 }
 
 #[cfg(feature = "tooling")]
-fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
+pub(crate) fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
     use crate::used::SourceKind;
     match path.extension().and_then(std::ffi::OsStr::to_str) {
         Some("rs") => Some(SourceKind::Rust),
-        Some("html" | "htm" | "askama" | "jinja" | "jinja2" | "j2" | "tera") => {
-            Some(SourceKind::Html)
-        }
-        _ if path.components().any(|part| part.as_os_str() == "templates") => {
+        Some(
+            "html" | "htm" | "askama" | "jinja" | "jinja2" | "j2" | "tera" | "tmpl" | "tpl" | "hbs"
+            | "handlebars" | "mustache" | "liquid" | "twig",
+        ) => Some(SourceKind::Html),
+        Some("txt" | "md" | "xml")
+            if path.components().any(|part| part.as_os_str() == "templates") =>
+        {
             Some(SourceKind::Html)
         }
         _ => None,
@@ -648,70 +761,57 @@ fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
 }
 
 #[cfg(feature = "tooling")]
-fn collect_source_dir(
-    root: &Path,
-    dir: &Path,
-    skip: (Option<&Path>, Option<&Path>),
-    out: &mut std::collections::BTreeMap<PathBuf, crate::used::SourceKind>,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        visit_source_entry(root, &entry, skip, out);
-    }
+fn collect_source_dir(root: &Path, dir: &Path, skip: Option<&Path>, out: ScanFiles) -> ScanFiles {
+    sofi_io::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .fold(out, |files, entry| visit_source_entry(root, &entry, skip, files))
 }
 
 #[cfg(feature = "tooling")]
 fn visit_source_entry(
     root: &Path,
-    entry: &std::fs::DirEntry,
-    skip: (Option<&Path>, Option<&Path>),
-    out: &mut std::collections::BTreeMap<PathBuf, crate::used::SourceKind>,
-) {
+    entry: &sofi_io::DirEntry,
+    skip: Option<&Path>,
+    mut files: ScanFiles,
+) -> ScanFiles {
     let path = entry.path();
-    let Ok(file_type) = entry.file_type() else {
-        return;
+    let Ok(file_type) = sofi_io::file_type(entry) else {
+        return files;
     };
     if file_type.is_dir() && !should_skip_source_dir(&path, skip) {
-        collect_source_dir(root, &path, skip, out);
-        return;
+        return collect_source_dir(root, &path, skip, files);
     }
-    if file_type.is_dir() || !file_type.is_file() {
-        return;
+    if file_type.is_file()
+        && let Some(kind) = source_kind(root, &path)
+    {
+        files.entry(path).or_insert(kind);
     }
-    if let Some(kind) = source_kind(root, &path) {
-        out.insert(path, kind);
-    }
+    files
 }
 
 #[cfg(feature = "tooling")]
 fn source_kind(root: &Path, path: &Path) -> Option<crate::used::SourceKind> {
     use crate::used::SourceKind;
     let rel = path.strip_prefix(root).ok()?;
-    let ext = path.extension().and_then(|e| e.to_str());
-    if rel.starts_with("templates") || ext == Some("html") {
-        Some(SourceKind::Html)
-    } else if rel.starts_with("src") && ext == Some("rs") {
-        Some(SourceKind::Rust)
-    } else {
-        None
+    if rel.starts_with("templates") {
+        return scan_file_kind(rel);
+    }
+    match rel.extension()?.to_str()? {
+        "html" => Some(SourceKind::Html),
+        "rs" if rel.starts_with("src") => Some(SourceKind::Rust),
+        _ => None,
     }
 }
 
 #[cfg(feature = "tooling")]
-fn should_skip_source_dir(
-    dir: &Path,
-    (raw_skip, canonical_skip): (Option<&Path>, Option<&Path>),
-) -> bool {
-    let skipped_name = dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| matches!(name, "target" | ".git" | "node_modules" | ".unlazy"));
-    if skipped_name || raw_skip.is_some_and(|skip| dir == skip) {
-        return true;
-    }
-    canonical_skip.is_some_and(|skip| std::fs::canonicalize(dir).is_ok_and(|real| real == skip))
+fn should_skip_source_dir(dir: &Path, skip: Option<&Path>) -> bool {
+    skip == Some(dir)
+        || dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| matches!(name, "target" | ".git" | "node_modules" | ".unlazy"))
 }
 
 #[cfg(test)]
@@ -719,15 +819,16 @@ fn should_skip_source_dir(
 mod tests {
     use super::*;
     use crate::test_support::integrity;
+    use sofi_testkit::fixture;
     use sofi_types::integrity::Integrity;
 
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
     /// integrity of its tarball `lit 3.3.1`, and a cache that holds a package
     /// under the integrity `cached_integrity`.
-    fn library(cached_integrity: &Integrity) -> std::io::Result<tempfile::TempDir> {
+    fn library(cached_integrity: &Integrity) -> io::Result<tempfile::TempDir> {
         let tmp = tempfile::tempdir()?;
         let pinned_integrity = integrity(b"lit 3.3.1");
-        std::fs::write(
+        fixture::write(
             tmp.path().join("sofi.toml"),
             format!(
                 "[pins]\nlit = {{ version = \"3.3.1\", integrity = \"{pinned_integrity}\" }}\n"
@@ -735,8 +836,33 @@ mod tests {
         )?;
         let package_json = r#"{ "main": "index.js" }"#;
         let dir = Cache::new(tmp.path().join("cache")).package(cached_integrity);
-        dir.store(|into| std::fs::write(into.join("package.json"), package_json))?;
+        dir.store(|into| fixture::write(into.join("package.json"), package_json))?;
         Ok(tmp)
+    }
+
+    #[rstest::rstest]
+    #[case::manifest("custom-elements.json")]
+    #[case::adjacent("package.json")]
+    #[case::declaration("x.d.ts")]
+    #[case::css("tokens.css")]
+    fn oversized_text_reports_path_before_parsing(#[case] input: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = sofi_io::canonicalize(tmp.path()).unwrap();
+        let manifest = root.join("custom-elements.json");
+        let css = root.join("tokens.css");
+        fixture::write(
+            &manifest,
+            r#"{"schemaVersion":"1.0.0","modules":[{"kind":"javascript-module","path":"x.js"}]}"#,
+        )
+        .unwrap();
+        fixture::write(&css, "").unwrap();
+        let oversized = root.join(input);
+        fixture::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
+        let allocator = Allocator::default();
+        let packages = Packages { cache: None, pins: None };
+        let result = read((&allocator, &manifest), (None, &[css]), None, packages);
+        assert!(matches!(result, Err(Error::Read { path, source })
+            if path == oversized && source.kind() == io::ErrorKind::FileTooLarge));
     }
 
     fn imports(dir: &Path) -> Imports {
@@ -748,10 +874,10 @@ mod tests {
     #[test]
     fn a_file_is_shown_relative_to_the_manifest_directory_as_given() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join("lib/dist")).unwrap();
-        std::fs::write(tmp.path().join("lib/dist/x.d.ts"), "").unwrap();
-        std::fs::write(tmp.path().join("sofi.toml"), "").unwrap();
-        let real = |path: &str| std::fs::canonicalize(tmp.path().join(path)).unwrap();
+        sofi_io::create_dir_all(tmp.path().join("lib/dist")).unwrap();
+        fixture::write(tmp.path().join("lib/dist/x.d.ts"), "").unwrap();
+        fixture::write(tmp.path().join("sofi.toml"), "").unwrap();
+        let real = |path: &str| sofi_io::canonicalize(tmp.path().join(path)).unwrap();
         let paths = InputPaths {
             manifest_dir: PathBuf::from("lib"),
             canonical_manifest_dir: Some(real("lib")),
@@ -786,17 +912,20 @@ mod tests {
     /// for in vain, with lit 3.3.1 pinned and missing from the cache.
     fn absent(declarations: &str) -> (tempfile::TempDir, Vec<Input>) {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("package.json"), "{}").unwrap();
-        std::fs::write(tmp.path().join("x.d.ts"), declarations).unwrap();
+        fixture::write(tmp.path().join("package.json"), "{}").unwrap();
+        fixture::write(tmp.path().join("x.d.ts"), declarations).unwrap();
         let manifest = tmp.path().join("custom-elements.json");
         let modules =
             r#"{"schemaVersion":"1.0.0","modules":[{"kind":"javascript-module","path":"x.js"}]}"#;
-        std::fs::write(&manifest, modules).unwrap();
+        fixture::write(&manifest, modules).unwrap();
         let pin = Pin { version: "3.3.1".parse().unwrap(), integrity: integrity(b"lit 3.3.1") };
         let pins = Pins::from_iter([("lit".parse().unwrap(), pin)]);
         let cache = Cache::new(tmp.path().join("cache"));
         let packages = Packages { cache: Some(&cache), pins: Some(&pins) };
-        let inputs = read(&manifest, (None, &[]), Some(&ImportBase::default()), packages).unwrap();
+        let allocator = Allocator::default();
+        let inputs =
+            read((&allocator, &manifest), (None, &[]), Some(&ImportBase::default()), packages)
+                .unwrap();
         let absent = inputs
             .tracked
             .into_iter()
@@ -818,6 +947,27 @@ mod tests {
         assert_eq!(absent, [Input::Absent { path: tmp.path().join("y.d.ts") }]);
     }
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::algorithm(2)]
+    #[case::digest(1)]
+    #[case::manifest(0)]
+    fn import_map_rejects_cache_links(#[case] level: usize) {
+        let digest = integrity(b"lit 3.3.1");
+        let tmp = library(&digest).unwrap();
+        let package = Cache::new(tmp.path().join("cache")).package(&digest);
+        assert_eq!(imports(tmp.path()).read_files, [package.path().join("package.json")]);
+        let manifest = package.path().join("package.json");
+        let link = manifest.ancestors().nth(level).unwrap();
+        let target = tmp.path().join("other");
+        sofi_io::rename(link, &target).unwrap();
+        fixture::symlink(target, link).unwrap();
+        let imports = imports(tmp.path());
+        assert_eq!(imports.read_files, Vec::<PathBuf>::new());
+        let map = imports.with_library(&serde_json::json!({}), [].into_iter()).json();
+        assert_eq!(map, r#"{"imports":{"lit/":"/vendor/lit@3.3.1/"}}"#);
+    }
+
     #[test]
     fn a_cached_package_with_another_integrity_has_no_entry_file() {
         let tmp = library(&integrity(b"evil")).unwrap();
@@ -830,9 +980,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path().join("cache"));
         let dir = cache.package(&integrity(b"shoelace")).path().to_path_buf();
-        std::fs::create_dir_all(dir.join("dist")).unwrap();
+        sofi_io::create_dir_all(dir.join("dist")).unwrap();
         let manifest = dir.join("dist/custom-elements.json");
-        std::fs::write(&manifest, r#"{"schemaVersion":"1.0.0","modules":[]}"#).unwrap();
+        fixture::write(&manifest, r#"{"schemaVersion":"1.0.0","modules":[]}"#).unwrap();
         let pkg = serde_json::json!({"name": "@shoelace-style/shoelace", "version": "2.20.1"});
         let label =
             portable_source(&manifest, Some(&cache), Some(&(dir.join("package.json"), Ok(pkg))));
@@ -843,29 +993,179 @@ mod tests {
 #[cfg(test)]
 #[cfg(feature = "tooling")]
 mod scan_tests {
+    use sofi_testkit::fixture;
     use std::path::Path;
 
     use crate::used::UsedMentions;
+
+    #[rstest::rstest]
+    #[case::zero_segments("src/**/lib.rs", "src/lib.rs", true)]
+    #[case::adjacent_globstars("**/**/lib.rs", "a/b/lib.rs", true)]
+    #[case::trailing_globstars("*.rs/**/**", "lib.rs", true)]
+    #[case::retry_partial_match("**/a/b.rs", "a/a/b.rs", true)]
+    #[case::multiple_globstars("**/a/**/b.rs", "x/a/y/z/b.rs", true)]
+    #[case::single_segment("*/lib.rs", "a/b/lib.rs", false)]
+    #[case::embedded_stars("a**/lib.rs", "a/b/lib.rs", false)]
+    #[case::single_unicode_character("**/x?.rs", "a/x界.rs", true)]
+    #[case::not_two_characters("**/x?.rs", "a/x12.rs", false)]
+    #[case::long_near_miss(
+        &format!("{}missing.rs", "**/a/".repeat(32)),
+        &format!("{}lib.rs", "a/".repeat(64)),
+        false
+    )]
+    fn scan_glob(#[case] pattern: &str, #[case] file: &str, #[case] matched: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(file);
+        sofi_io::create_dir_all(path.parent().unwrap()).unwrap();
+        fixture::write(path, "").unwrap();
+        let files =
+            super::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()]).unwrap();
+        assert_eq!(!files.is_empty(), matched);
+    }
+
+    #[test]
+    fn scan_explicit_template_glob_outside_templates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let views = tmp.path().join("views/partials");
+        sofi_io::create_dir_all(&views).unwrap();
+        fixture::write(views.join("card.hbs"), "<sl-card>").unwrap();
+        let files =
+            super::project_sources_with_scan(tmp.path(), None, &["views/**/*.hbs".into()]).unwrap();
+        assert_eq!(
+            files,
+            [crate::used::SourceFile {
+                kind: crate::used::SourceKind::Html,
+                text: "<sl-card>".into()
+            }]
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::file("README.md")]
+    #[case::directory(".")]
+    #[case::glob("**/*.md")]
+    fn scan_ignores_templates_above_project_root(#[case] pattern: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("templates/app");
+        sofi_io::create_dir_all(&root).unwrap();
+        fixture::write(root.join("README.md"), "<sl-example>").unwrap();
+        let files = super::project_sources_with_scan(&root, None, &[pattern.into()]).unwrap();
+        assert_eq!(files, []);
+    }
+
+    #[rstest::rstest]
+    #[case::default_layout(&[])]
+    #[case::directory(&["templates"])]
+    #[case::glob(&["templates/**/*"])]
+    fn scan_templates_excludes_assets(#[case] patterns: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("templates/partials");
+        sofi_io::create_dir_all(&dir).unwrap();
+        fixture::write(dir.join("logo.png"), [0xff, 0xfe]).unwrap();
+        fixture::write(dir.join("font.woff2"), "<sl-asset></sl-asset>").unwrap();
+        fixture::write(dir.join("card.j2"), "<sl-card></sl-card>").unwrap();
+        fixture::write(dir.join("notice.txt"), "<sl-notice></sl-notice>").unwrap();
+        let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
+        let mentions = UsedMentions::scan_project_paths(tmp.path(), None, &scan);
+        assert_eq!(
+            mentions.tags(),
+            &std::collections::BTreeSet::from(["sl-card".to_owned(), "sl-notice".to_owned()])
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::default_layout(&[])]
+    #[case::directory(&["alias/pages"])]
+    #[case::glob(&["alias/pages/**/*.html"])]
+    #[case::vendor_glob(&["pages/vendor/**/*.html", "pages/keep.html"])]
+    #[case::nested_directory(&["alias/pages/vendor/sub", "pages/keep.html"])]
+    #[case::explicit_file(&["pages/vendor/sub/ignore.html", "pages/keep.html"])]
+    fn scan_excludes_vendor_aliases_under_symlinked_roots(#[case] patterns: &[&str]) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("project");
+        sofi_io::create_dir_all(root.join("pages/vendor/sub")).unwrap();
+        fixture::symlink(&root, root.join("alias")).unwrap();
+        fixture::symlink(root.join("pages/vendor"), root.join("vendor-alias")).unwrap();
+        fixture::write(root.join("pages/vendor/sub/ignore.html"), "ignore").unwrap();
+        fixture::write(root.join("pages/keep.html"), "keep").unwrap();
+        let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
+        let files = super::project_sources_with_scan(&root, Some(Path::new("vendor-alias")), &scan)
+            .unwrap();
+        assert_eq!(
+            files,
+            [crate::used::SourceFile {
+                kind: crate::used::SourceKind::Html,
+                text: "keep".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn default_layout_keeps_template_rust_and_sorts_overlapping_scans() {
+        use crate::used::SourceKind::{Html, Rust};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        sofi_io::create_dir_all(root.join("templates")).unwrap();
+        sofi_io::create_dir_all(root.join("src")).unwrap();
+        fixture::write(root.join("templates/z.rs"), "last").unwrap();
+        fixture::write(root.join("templates/a.txt"), "middle").unwrap();
+        fixture::write(root.join("src/b.rs"), "first").unwrap();
+        fixture::write(root.join("src/a.txt"), "ignored").unwrap();
+        fixture::write(root.join("outside.rs"), "ignored").unwrap();
+        let defaults = super::project_sources_with_scan(root, None, &[]).unwrap();
+        assert_eq!(
+            defaults.iter().map(|f| (f.kind, f.text.as_str())).collect::<Vec<_>>(),
+            [(Rust, "first"), (Html, "middle"), (Rust, "last")]
+        );
+        let patterns = ["templates/**", "src/*.rs", "templates/z.rs"].map(String::from);
+        assert_eq!(super::project_sources_with_scan(root, None, &patterns).unwrap(), defaults);
+    }
+
+    #[test]
+    fn scan_templates_excludes_explicit_binary_before_reading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("templates");
+        fixture::create_dir(&dir).unwrap();
+        let logo = dir.join("logo.png");
+        fixture::write(&logo, [0xff, 0xfe]).unwrap();
+        assert_eq!(
+            super::scan_target(&logo, super::ScanScope { root: tmp.path(), skip: None }),
+            []
+        );
+    }
+
+    #[test]
+    fn oversized_text_scan_reports_path_and_disables_pruning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("page.html");
+        fixture::sparse(&path, 64 * 1024 * 1024 + 1).unwrap();
+        let err =
+            super::project_sources_with_scan(tmp.path(), None, &["*.html".into()]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
+        assert!(err.to_string().contains(&path.display().to_string()));
+        assert!(UsedMentions::scan_project(tmp.path(), None).matches("x-tag", "XTag", "Tag"));
+    }
 
     #[test]
     fn scan_project_paths_reads_custom_directories_and_globs_and_keeps_default_when_empty() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::create_dir_all(root.join("crates/pages/src")).unwrap();
-        std::fs::create_dir_all(root.join("crates/pages/views")).unwrap();
-        std::fs::create_dir_all(root.join("crates/other/src")).unwrap();
-        std::fs::create_dir_all(root.join("public/vendor")).unwrap();
+        sofi_io::create_dir_all(root.join("src")).unwrap();
+        sofi_io::create_dir_all(root.join("crates/pages/src")).unwrap();
+        sofi_io::create_dir_all(root.join("crates/pages/views")).unwrap();
+        sofi_io::create_dir_all(root.join("crates/other/src")).unwrap();
+        sofi_io::create_dir_all(root.join("public/vendor")).unwrap();
 
-        std::fs::write(root.join("src/main.rs"), "let _ = \"sl-default\";\n").unwrap();
-        std::fs::write(root.join("crates/pages/src/lib.rs"), "use ui::SlPage;\n").unwrap();
-        std::fs::write(
+        fixture::write(root.join("src/main.rs"), "let _ = \"sl-default\";\n").unwrap();
+        fixture::write(root.join("crates/pages/src/lib.rs"), "use ui::SlPage;\n").unwrap();
+        fixture::write(
             root.join("crates/pages/views/card.askama"),
             "<sl-template></sl-template>\n",
         )
         .unwrap();
-        std::fs::write(root.join("crates/other/src/lib.rs"), "use ui::SlIgnoredCrate;\n").unwrap();
-        std::fs::write(root.join("public/vendor/skip.html"), "<sl-vendored></sl-vendored>\n")
+        fixture::write(root.join("crates/other/src/lib.rs"), "use ui::SlIgnoredCrate;\n").unwrap();
+        fixture::write(root.join("public/vendor/skip.html"), "<sl-vendored></sl-vendored>\n")
             .unwrap();
 
         let default = UsedMentions::scan_project(root, Some(Path::new("public/vendor")));

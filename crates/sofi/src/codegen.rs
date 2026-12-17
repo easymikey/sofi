@@ -19,25 +19,25 @@ mod enums;
 #[cfg(feature = "pretty")]
 mod files;
 mod global_attributes;
+#[cfg(feature = "tooling")]
+pub(crate) use global_attributes::has_global_attribute;
+#[cfg(feature = "maud")]
+pub(crate) use global_attributes::ssr_schema;
 mod idents;
 mod json;
 mod pretty;
 pub(crate) mod scripts;
 
 use content::{
-    ElementContent, SlotTypes, element_content, html_enum, html_name, slot_items, slot_types,
-    write_escaped,
+    ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types, write_escaped,
 };
 use css::{StyleTypes, style, style_types, tokens_module};
-#[cfg(not(feature = "pretty"))]
-use docs::allow_items;
-#[cfg(feature = "pretty")]
-use docs::{allow_dead_code, allow_deprecated};
+use docs::{allow_generated, write_raw_items};
 pub(crate) use docs::{code_text, docs};
 use docs::{deprecation, element_docs, prose_text, touches_deprecated};
 use element::{
-    ElementFields, NamedElement, element, element_codes, event_struct, events, properties,
-    property_struct, struct_names,
+    ElementFields, NamedElement, element, event_struct, events, properties, property_struct,
+    struct_names,
 };
 use enums::{other_variant, union_enum, variants};
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -57,6 +57,7 @@ use json::{
     AliasRef, Json, JsonWriter, Types, alias, js_number, some, typed, write, write_json_str,
 };
 pub(crate) use pretty::Bodies;
+use pretty::VerifiedBodies;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
 
@@ -71,25 +72,22 @@ impl RenderedSource {
     }
 }
 
-/// A parsed module syntax tree with its `view!` and `rsx!` bodies still placeholders:
+/// A generated module token stream with its `view!` and `rsx!` bodies still placeholders:
 /// printing flattens a macro body onto one line, so each file of the module
 /// gets its bodies after any split.
 pub(crate) struct ModuleSource {
-    /// The syntax tree before printing or splitting.
-    #[cfg(feature = "pretty")]
-    pub(crate) file: syn::File,
-    #[cfg(not(feature = "pretty"))]
-    pub(crate) tokens: TokenStream,
-    pub(crate) source: String,
-    pub(crate) header_note: &'static str,
-    /// The checked bodies behind the placeholders of `file`.
-    pub(crate) bodies: Bodies,
+    /// The token stream before printing or splitting.
+    tokens: TokenStream,
+    source: String,
+    header_note: &'static str,
+    /// The checked bodies behind the placeholders of `tokens`.
+    bodies: VerifiedBodies,
     /// Allocated DOM handle names in element order.
     #[cfg(feature = "pretty")]
-    pub(crate) ref_names: Vec<Option<String>>,
+    ref_names: Vec<Option<String>>,
     /// Provenance plan for `pub mod components` when emitted.
-    #[cfg(feature = "pretty")]
-    pub(crate) components: Option<ComponentModulePlan>,
+    #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
+    components: Option<ComponentModulePlan>,
 }
 
 impl std::fmt::Debug for ModuleSource {
@@ -99,7 +97,9 @@ impl std::fmt::Debug for ModuleSource {
             .field("header_note", &self.header_note)
             .field("bodies", &self.bodies);
         #[cfg(feature = "pretty")]
-        s.field("ref_names", &self.ref_names).field("components", &self.components);
+        s.field("ref_names", &self.ref_names);
+        #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
+        s.field("components", &self.components);
         s.finish_non_exhaustive()
     }
 }
@@ -108,48 +108,90 @@ impl std::fmt::Debug for ModuleSource {
 /// or an `OUT_DIR` fragment loaded via `include!()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeaderFormat {
-    /// Emits `#![cfg_attr(rustfmt, rustfmt::skip)]` so `cargo fmt` skips the generated module file.
+    /// Formats checked-in modules with rustfmt when available.
     Standalone,
     /// Omits inner attributes so `include!()` accepts the file even after other items.
     Included,
 }
 
-/// Metadata for the banner and formatting attributes of a generated Rust file.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ModuleHeader<'a> {
-    pub(crate) source: &'a str,
-    pub(crate) note: &'static str,
-    pub(crate) format: HeaderFormat,
+/// The split files of one manifest share the same verified substitutions.
+struct FileContext {
+    banner: String,
+    bodies: VerifiedBodies,
+}
+
+fn banner(source: &str, note: &str) -> String {
+    format!("{GENERATED_HEADER} from {}. Do not edit.{note}\n\n", source.escape_debug())
+}
+
+pub(crate) struct RustFile {
+    context: std::rc::Rc<FileContext>,
+    tokens: TokenStream,
+}
+
+// Avoid making rustfmt track every span on one enormous line. Only split at
+// item boundaries, never inside a literal or a macro body.
+fn raw_items(tokens: &TokenStream) -> impl std::fmt::Display + '_ {
+    std::fmt::from_fn(|f| write_raw_items(tokens, f))
+}
+
+fn render_tokens(tokens: &TokenStream) -> String {
+    #[cfg(feature = "pretty")]
+    {
+        syn::parse2::<syn::File>(tokens.clone())
+            .map(|file| prettyplease::unparse(&file))
+            .unwrap_or_else(|_| tokens.to_string())
+    }
+    #[cfg(not(feature = "pretty"))]
+    {
+        tokens.to_string()
+    }
+}
+
+impl RustFile {
+    pub(crate) fn raw(&self) -> String {
+        format!("{}{}", self.context.banner, raw_items(&self.tokens))
+    }
+
+    pub(crate) fn formatted(&self, code: &str) -> String {
+        // The manifest name in the first line is not part of the verified tokens.
+        let (header, items) = code.split_once('\n').unwrap_or((code, ""));
+        format!("{header}\n{}", self.context.bodies.apply(items))
+    }
+
+    pub(crate) fn included(&self) -> String {
+        format!(
+            "{}{}",
+            self.context.banner,
+            self.context.bodies.apply(&render_tokens(&self.tokens))
+        )
+    }
 }
 
 impl ModuleSource {
+    #[cfg(feature = "pretty")]
+    pub(super) fn parse_file(&self) -> Result<syn::File, Error> {
+        syn::parse2(self.tokens.clone()).map_err(crate::error::emit)
+    }
+
     /// The one-file module formatted for `include!()`.
     pub(crate) fn code(&self) -> String {
-        self.code_for(HeaderFormat::Included)
+        format!(
+            "{}{}",
+            banner(&self.source, self.header_note),
+            self.bodies.apply(&render_tokens(&self.tokens))
+        )
     }
 
-    /// The one-file module formatted for `format`.
-    pub(crate) fn code_for(&self, format: HeaderFormat) -> String {
-        #[cfg(feature = "pretty")]
-        let text = prettyplease::unparse(&self.file);
-        #[cfg(not(feature = "pretty"))]
-        let text = self.tokens.to_string();
-        let header = ModuleHeader { source: &self.source, note: self.header_note, format };
-        render_module(header, &self.bodies, text)
+    pub(crate) fn into_file(self) -> RustFile {
+        RustFile {
+            context: std::rc::Rc::new(FileContext {
+                banner: banner(&self.source, self.header_note),
+                bodies: self.bodies,
+            }),
+            tokens: self.tokens,
+        }
     }
-}
-
-pub(crate) fn render_module(header: ModuleHeader<'_>, bodies: &Bodies, text: String) -> String {
-    let code = bodies.apply(text);
-    let skip = match header.format {
-        HeaderFormat::Standalone => "\n#![cfg_attr(rustfmt, rustfmt::skip)]",
-        HeaderFormat::Included => "",
-    };
-    format!(
-        "{GENERATED_HEADER} from {}. Do not edit.{}{skip}\n\n{code}",
-        header.source.escape_debug(),
-        header.note,
-    )
 }
 
 /// How a client stores and converts the projected Rust property type.
@@ -205,15 +247,14 @@ pub(crate) fn property_type_of(ty: &JsPropertyType) -> (TokenStream, PropertySto
 /// only removes stale files that do.
 pub(crate) const GENERATED_HEADER: &str = "// Generated by sofi";
 
-#[cfg(feature = "pretty")]
+#[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 use crate::backend::ComponentModulePlan;
 #[cfg(any(feature = "leptos", feature = "dioxus", feature = "tooling"))]
 use crate::model::JsPropertyType;
 use crate::{
     Error,
     backend::{
-        BackendOutput, Children, Content, ElementCode, Equality, Erased, FieldCode, Helper,
-        Interop, ModuleCode, Setters,
+        BackendOutput, Children, Content, ElementCode, Erased, Helper, Interop, ModuleCode, Setters,
     },
     model::{
         Attribute, Detail, Element, Event, Field, HostKind, HostValue, JsonShape, Named, Presence,
@@ -230,6 +271,7 @@ pub(crate) struct ModuleOptions<'a> {
     /// The import map JSON text the scripts load.
     pub(crate) imports: Option<&'a str>,
     /// The public entry of a self-contained bundle produced by sync.
+    #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     /// The resolved import map entries used for `modulepreload` hints.
     pub(crate) import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
@@ -273,29 +315,30 @@ pub(crate) fn generate_module(
     options: ModuleOptions<'_>,
 ) -> Result<(ModuleSource, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
     let ModuleOptions {
-        source, imports, import_map, strip_prefix, meta, serde, tokens_css, ..
+        source,
+        imports,
+        import_map,
+        strip_prefix,
+        meta,
+        serde,
+        tokens_css,
+        #[cfg(feature = "maud")]
+        bundle_url,
     } = options;
-    let effective_meta = meta || backend.setters() == Setters::Omitted;
-    let json = &mut Json::new(backend.interop(), serde);
-    let property = (effective_meta && elements.iter().any(|el| !el.properties.is_empty()))
-        .then(|| json.taken.fresh("Property"));
-    let event = (effective_meta && elements.iter().any(|el| !el.events.is_empty()))
-        .then(|| json.taken.fresh("Event"));
-    let tag = (imports.is_some() && backend.scripts() == Scripts::Included)
-        .then(|| json.taken.fresh("Tag"));
-    let style_types = style_types(elements, &mut json.taken, effective_meta);
+    let mut json = Json::new(backend.interop(), serde);
+    let (property, event, tag, style_types) =
+        reserve_metadata(elements, backend, (imports.is_some(), meta), &mut json.taken);
     let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
-    let refs = alloc_refs(&structs, backend, json);
-    let content = backend.content();
-    let html_ident = html_name(elements, &content, &mut json.taken);
-    let content = element_content(content, html_ident.as_ref());
+    let refs = alloc_refs(&structs, backend, &mut json);
+    let (content, html_ident) = element_content(backend.content(), elements, &mut json.taken);
     let slotted = slot_types(elements, &mut json.taken, backend.setters());
     let (buf_name, opt_str, opt_num) = opt_idents(elements, backend.setters(), &mut json.taken);
     let event_enums = event_enum_idents(elements, &structs, &mut json.taken);
-    let (enums, alias_items) = attribute_enums(elements, &structs, json);
-    let alias_items: Vec<TokenStream> = alias_items.into_iter().flatten().flatten().collect();
+    let (enums, alias_items) = attribute_enums(elements, &structs, &mut json);
+    let alias_items = alias_items.into_iter().flatten().flatten();
     let tag_variants = tag.as_ref().map(|_| scripts::element_variants(elements));
     let element_ctx = ElementGenContext {
+        elements,
         structs: &structs,
         enums: &enums,
         property: property.as_ref(),
@@ -309,17 +352,24 @@ pub(crate) fn generate_module(
         event_enums: &event_enums,
         backend,
         content: &content,
+        #[cfg(feature = "maud")]
+        bundle_url,
+        #[cfg(feature = "askama")]
+        html: html_ident.as_ref(),
     };
-    let (items, element_fields) = generate_elements(elements, &element_ctx, json);
-    let events = all_events(elements, &structs, (event.as_ref(), &event_enums), json);
-    let fields = element::field_codes(elements, &element_fields);
-    let codes = element_codes(elements, structs.iter().zip(&refs), &fields, &element_fields);
-    let handles = client_ref::handles(&codes, json);
-    let module_settings = (tag.as_ref(), html_ident.as_ref(), options.bundle_url);
-    #[cfg(feature = "pretty")]
-    let (renders, module, components) = backend_items(&codes, module_settings, backend, json);
-    #[cfg(not(feature = "pretty"))]
-    let (renders, module) = backend_items(&codes, module_settings, backend, json);
+    let (items, element_fields) = generate_elements(&element_ctx, &mut json);
+    let events = all_events(elements, &structs, (event.as_ref(), &event_enums), &mut json);
+    let codes: Vec<_> =
+        element_fields.iter().zip(&refs).map(|(fields, name)| fields.code(name.as_ref())).collect();
+    let handles = client_ref::handles(&codes, &mut json);
+    let (renders, module) = backend_items(
+        &element_ctx,
+        &codes,
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
+        &json,
+    );
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    let (module, components) = with_components(module);
     let html = html_ident
         .as_ref()
         .map(|name| html_enum(name, &json.taken.fresh("Renders"), &structs, backend.setters()));
@@ -327,45 +377,38 @@ pub(crate) fn generate_module(
         || buf_name.is_some()
         || (tag.is_some() && !(elements.is_empty() && dependencies.is_empty()))
     {
-        crate::claim(&mut json.helpers, Helper::WriteEscaped);
+        json.require(Helper::WriteEscaped);
     }
-    let shared = SharedModuleItems {
-        elements,
-        dependencies,
-        structs: &structs,
-        property: property.as_ref(),
-        html,
-        slotted: slotted.as_ref(),
-        event: event.as_ref(),
-        style_types: &style_types,
-        tag: tag.as_ref(),
-        buf_name: buf_name.as_ref(),
-        opt_str: opt_str.as_ref(),
-        opt_num: opt_num.as_ref(),
-        imports,
-        import_map,
-        strip_prefix,
-        tokens_css,
-        backend,
+    let output = json.finish(module);
+    let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), &output.helpers);
+    let import_map_code = imports.map(scripts::import_map);
+    let scripts =
+        tag.as_ref().map(|tag| scripts::items((elements, &structs), dependencies, tag, import_map));
+    let tokens_mod = tokens_module(tokens_css, strip_prefix);
+    let types = output.items;
+    let module_tokens = output.tokens;
+    let helpers = output.helpers.iter().map(|helper| helper.item());
+    let tokens = quote! {
+        #prelude
+        #tokens_mod
+        #(#alias_items)*
+        #(#types)*
+        #(#items)*
+        #(#events)*
+        #(#renders)*
+        #handles
+        #import_map_code
+        #scripts
+        #module_tokens
+        #(#helpers)*
     };
-    let tokens = assemble_module_tokens(
-        shared,
-        &alias_items,
-        &items,
-        &events,
-        &renders,
-        &handles,
-        &module,
-        json,
-    );
-    #[cfg(not(feature = "pretty"))]
-    let _ = refs;
     build_module_source(
-        tokens,
-        json,
+        (tokens, output.bodies),
         (source, backend.header_note()),
         #[cfg(feature = "pretty")]
-        (refs, components),
+        refs,
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
+        components,
     )
     .map(|module_source| (module_source, structs, diagnostics))
 }
@@ -377,20 +420,26 @@ pub(crate) fn element_struct_names(
     backend: &dyn Erased,
     (imports, strip_prefix, meta): (bool, Option<&str>, bool),
 ) -> Vec<String> {
-    let effective_meta = meta || backend.setters() == Setters::Omitted;
     let json = &mut Json::new(backend.interop(), false);
-    if effective_meta && elements.iter().any(|el| !el.properties.is_empty()) {
-        json.taken.fresh("Property");
-    }
-    if effective_meta && elements.iter().any(|el| !el.events.is_empty()) {
-        json.taken.fresh("Event");
-    }
-    if imports && backend.scripts() == Scripts::Included {
-        json.taken.fresh("Tag");
-    }
-    drop(style_types(elements, &mut json.taken, effective_meta));
+    drop(reserve_metadata(elements, backend, (imports, meta), &mut json.taken));
     let (structs, _) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     structs.into_iter().map(|id| id.to_string()).collect()
+}
+
+// `--used` must reserve exactly the same names, in the same order, as generation.
+fn reserve_metadata(
+    elements: &[Element],
+    backend: &dyn Erased,
+    (imports, meta): (bool, bool),
+    taken: &mut TypeNames,
+) -> (Option<Ident>, Option<Ident>, Option<Ident>, StyleTypes) {
+    let meta = meta || backend.setters() == Setters::Omitted;
+    let property = (meta && elements.iter().any(|el| !el.properties.is_empty()))
+        .then(|| taken.fresh("Property"));
+    let event =
+        (meta && elements.iter().any(|el| !el.events.is_empty())).then(|| taken.fresh("Event"));
+    let tag = (imports && backend.scripts() == Scripts::Included).then(|| taken.fresh("Tag"));
+    (property, event, tag, style_types(elements, taken, meta))
 }
 
 fn opt_idents(
@@ -428,59 +477,19 @@ fn event_enum_idents(
         .collect()
 }
 
-struct SharedModuleItems<'a> {
-    elements: &'a [Element],
-    dependencies: &'a [&'a Element],
-    structs: &'a [Ident],
-    property: Option<&'a Ident>,
-    html: Option<TokenStream>,
-    slotted: Option<&'a SlotTypes>,
-    event: Option<&'a Ident>,
-    style_types: &'a StyleTypes,
-    tag: Option<&'a Ident>,
-    buf_name: Option<&'a Ident>,
-    opt_str: Option<&'a Ident>,
-    opt_num: Option<&'a Ident>,
-    imports: Option<&'a str>,
-    import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
-    strip_prefix: Option<&'a str>,
-    tokens_css: &'a [String],
-    backend: &'a dyn Erased,
-}
-
-#[expect(clippy::too_many_arguments, reason = "internal assembly of module sections")]
-fn assemble_module_tokens(
-    shared: SharedModuleItems<'_>,
-    alias_items: &[TokenStream],
-    items: &[TokenStream],
-    events: &[TokenStream],
-    renders: &[TokenStream],
-    handles: &TokenStream,
-    module: &TokenStream,
-    json: &Json,
+fn module_prelude(
+    ctx: &ElementGenContext<'_>,
+    html: Option<&TokenStream>,
+    event: Option<&Ident>,
+    helpers: &std::collections::BTreeSet<Helper>,
 ) -> TokenStream {
-    let property = shared.property.map(property_struct);
-    let slot_code = shared.slotted.map(slot_items);
-    let event = shared.event.map(event_struct);
-    let style_structs = shared.style_types.structs();
-    let import_map = shared.imports.map(scripts::import_map);
-    let scripts = shared.tag.map(|tag| {
-        scripts::items(
-            (shared.elements, shared.structs),
-            shared.dependencies,
-            tag,
-            shared.import_map,
-        )
-    });
-    let tokens_mod = tokens_module(shared.tokens_css, shared.strip_prefix);
-    let buf_code =
-        shared.buf_name.map(|b| element_buf(b, json.helpers.contains(&Helper::JsNumber)));
-    let opt_traits_code = shared.opt_str.map(|s| opt_traits(s, shared.opt_num));
-    let types: Vec<_> = json.items.iter().collect();
-    let helpers = json.helpers.iter().map(|helper| helper.item());
-    let globals = (!shared.elements.is_empty() && shared.backend.setters() == Setters::Included)
-        .then(|| globals_macro(shared.elements.iter().any(touches_deprecated)));
-    let html = shared.html;
+    let property = ctx.property.map(property_struct);
+    let slot_code = ctx.slotted.map(slot_items);
+    let event = event.map(event_struct);
+    let style_structs = ctx.style_types.structs();
+    let buf_code = ctx.buf.map(|b| element_buf(b, helpers.contains(&Helper::JsNumber)));
+    let opt_traits_code = ctx.opt_str.map(|s| opt_traits(s, ctx.opt_num));
+    let globals = ctx.buf.map(|_| globals_macro(ctx.elements.iter().any(touches_deprecated)));
     quote! {
         #globals
         #buf_code
@@ -490,17 +499,6 @@ fn assemble_module_tokens(
         #slot_code
         #event
         #style_structs
-        #tokens_mod
-        #(#alias_items)*
-        #(#types)*
-        #(#items)*
-        #(#events)*
-        #(#renders)*
-        #handles
-        #import_map
-        #scripts
-        #module
-        #(#helpers)*
     }
 }
 
@@ -515,35 +513,29 @@ fn alloc_refs(structs: &[Ident], backend: &dyn Erased, json: &mut Json) -> Vec<O
 }
 
 fn build_module_source(
-    tokens: TokenStream,
-    json: &mut Json,
+    (tokens, bodies): (TokenStream, Bodies),
     (source, header_note): (&str, &'static str),
-    #[cfg(feature = "pretty")] (refs, components): (
-        Vec<Option<Ident>>,
-        Option<ComponentModulePlan>,
-    ),
+    #[cfg(feature = "pretty")] refs: Vec<Option<Ident>>,
+    #[cfg(any(feature = "leptos", feature = "dioxus"))] components: Option<ComponentModulePlan>,
 ) -> Result<ModuleSource, Error> {
-    json.bodies.verify(&tokens)?;
-    #[cfg(feature = "pretty")]
-    let file = allow_dead_code(allow_deprecated(syn::parse2(tokens).map_err(crate::error::emit)?));
-    #[cfg(not(feature = "pretty"))]
-    let tokens = allow_items(tokens);
+    let bodies = bodies.verify(&tokens)?;
+    let tokens = allow_generated(tokens);
     Ok(ModuleSource {
-        #[cfg(feature = "pretty")]
-        file,
-        #[cfg(not(feature = "pretty"))]
         tokens,
         source: source.to_owned(),
         header_note,
-        bodies: std::mem::take(&mut json.bodies),
+        bodies,
         #[cfg(feature = "pretty")]
         ref_names: refs.into_iter().map(|name| name.map(|name| name.to_string())).collect(),
-        #[cfg(feature = "pretty")]
+        #[cfg(any(feature = "leptos", feature = "dioxus"))]
         components,
+        #[cfg(all(test, feature = "pretty", not(any(feature = "leptos", feature = "dioxus"))))]
+        components: None,
     })
 }
 
 struct ElementGenContext<'a> {
+    elements: &'a [Element],
     structs: &'a [Ident],
     enums: &'a [Vec<Option<Ident>>],
     property: Option<&'a Ident>,
@@ -557,14 +549,17 @@ struct ElementGenContext<'a> {
     event_enums: &'a [Option<Ident>],
     backend: &'a dyn Erased,
     content: &'a ElementContent,
+    #[cfg(feature = "maud")]
+    bundle_url: Option<&'a str>,
+    #[cfg(feature = "askama")]
+    html: Option<&'a Ident>,
 }
 
-fn generate_elements(
-    elements: &[Element],
-    ctx: &ElementGenContext<'_>,
+fn generate_elements<'a>(
+    ctx: &ElementGenContext<'a>,
     json: &mut Json,
-) -> (Vec<TokenStream>, Vec<ElementFields>) {
-    elements
+) -> (Vec<TokenStream>, Vec<ElementFields<'a>>) {
+    ctx.elements
         .iter()
         .zip(ctx.structs)
         .zip(ctx.enums)
@@ -592,49 +587,46 @@ fn generate_elements(
         .unzip()
 }
 
-/// Emits backend items and keeps the component module provenance for a feature-gated split.
-#[cfg(feature = "pretty")]
 fn backend_items(
+    ctx: &ElementGenContext<'_>,
     codes: &[ElementCode<'_>],
-    (tag, html, bundle_url): (Option<&Ident>, Option<&Ident>, Option<&str>),
-    backend: &dyn Erased,
-    json: &mut Json,
-) -> (Vec<TokenStream>, TokenStream, Option<ComponentModulePlan>) {
+    #[cfg(any(feature = "leptos", feature = "dioxus"))] json: &Json,
+) -> (Vec<TokenStream>, BackendOutput) {
+    let backend = ctx.backend;
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     let reserved_types = Json::new(backend.interop(), false).taken.0.taken;
-    let renders: Vec<TokenStream> =
-        codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
-    let mut module = backend.module_items(&ModuleCode {
+    let view = ModuleCode {
         elements: codes,
-        bundle_url,
-        tag,
-        html,
+        #[cfg(feature = "maud")]
+        bundle_url: ctx.bundle_url,
+        #[cfg(any(feature = "maud", feature = "askama"))]
+        tag: ctx.tag,
+        #[cfg(feature = "askama")]
+        html: ctx.html,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        parent_types: json.taken.0.taken.difference(&reserved_types).map(String::as_str).collect(),
-    });
+        parent_types: json
+            .taken
+            .0
+            .taken
+            .iter()
+            .filter(|name| !reserved_types.contains(*name))
+            .map(String::as_str)
+            .collect(),
+    };
+    let renders =
+        view.elements.iter().map(|code| backend.element_items(code.struct_name)).collect();
+    (renders, backend.module_items(&view))
+}
+
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn with_components(mut module: BackendOutput) -> (BackendOutput, Option<ComponentModulePlan>) {
     let components = module.component_module.take().map(|ir| {
         let (tokens, plan) = ir.into_tokens_and_plan();
         let existing = core::mem::take(&mut module.tokens);
         module.tokens = quote! { #existing #tokens };
         plan
     });
-    let module = json.absorb(module);
-    (renders, module, components)
-}
-
-#[cfg(not(feature = "pretty"))]
-fn backend_items(
-    codes: &[ElementCode<'_>],
-    (tag, html, bundle_url): (Option<&Ident>, Option<&Ident>, Option<&str>),
-    backend: &dyn Erased,
-    json: &mut Json,
-) -> (Vec<TokenStream>, TokenStream) {
-    let renders: Vec<TokenStream> =
-        codes.iter().map(|code| json.absorb(backend.element_items(code))).collect();
-    let mut module = backend.module_items(&ModuleCode { elements: codes, tag, html, bundle_url });
-    drop(module.component_module.take());
-    let module = json.absorb(module);
-    (renders, module)
+    (module, components)
 }
 
 /// The enum name of each attribute of each element, and the enums that
@@ -680,7 +672,7 @@ fn alias_enum(
 ) -> (Option<Ident>, Option<TokenStream>) {
     let (id, new) = alias(json, declared, AliasRef::Members(members));
     let item = new.then(|| {
-        crate::claim(&mut json.emitted_enums, id.to_string());
+        json.emitted_enums.record(id.to_string());
         union_enum(&id, None, members, json)
     });
     (Some(id), item)
@@ -768,6 +760,7 @@ mod tests {
             source: "café\r\nlabels\t2026.json",
             imports: None,
             import_map: None,
+            #[cfg(feature = "maud")]
             bundle_url: None,
             strip_prefix: None,
             meta: false,
@@ -781,17 +774,18 @@ mod tests {
         assert!(super::GENERATED_HEADER.starts_with("//"));
         assert_eq!(banner, r"// Generated by sofi from café\r\nlabels\t2026.json. Do not edit.");
         #[cfg(feature = "pretty")]
-        assert_eq!(code, prettyplease::unparse(&module_source.file));
+        assert_eq!(code, prettyplease::unparse(&module_source.parse_file().unwrap()));
         #[cfg(not(feature = "pretty"))]
         assert_eq!(code, module_source.tokens.to_string());
     }
 
     #[test]
-    fn standalone_module_emits_rustfmt_skip_after_header() {
+    fn standalone_module_has_no_inner_attributes() {
         let module_options = ModuleOptions {
             source: "fixtures/button.json",
             imports: None,
             import_map: None,
+            #[cfg(feature = "maud")]
             bundle_url: None,
             strip_prefix: None,
             meta: false,
@@ -800,12 +794,11 @@ mod tests {
         };
         let (module_source, _, _) =
             generate_module(&[], &[], &crate::Html, module_options).unwrap();
-        let standalone = module_source.code_for(super::HeaderFormat::Standalone);
-        let (banner, _) = standalone.split_once("\n\n").unwrap();
-        assert_eq!(
-            banner,
-            "// Generated by sofi from fixtures/button.json. Do not edit.\n#![cfg_attr(rustfmt, rustfmt::skip)]"
+        let standalone = module_source.into_file().raw();
+        assert!(
+            standalone.starts_with("// Generated by sofi from fixtures/button.json. Do not edit.")
         );
+        assert!(!standalone.contains("#!["));
     }
 
     #[test]

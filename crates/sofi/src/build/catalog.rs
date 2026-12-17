@@ -18,6 +18,12 @@ pub(super) struct Component {
     dependencies: Vec<TagName>,
 }
 
+impl Component {
+    pub(super) fn tag(&self) -> &str {
+        self.tag.as_str()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 struct EntrySpecifier(String);
 
@@ -46,13 +52,36 @@ pub(super) struct Generated {
 }
 
 pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
-    let mut tags: BTreeSet<_> =
+    let mut tags: crate::Seen<_> =
         rows.iter().filter(|row| mentioned(row, mentions)).map(|row| &row.tag).collect();
-    while add_dependencies(rows, &mut tags) {}
+    if tags.is_empty() {
+        return BTreeSet::new();
+    }
+    // Keep every module sharing a tag contiguous without allocating a Vec per tag.
+    let mut by_tag: Vec<_> = rows.iter().collect();
+    by_tag.sort_unstable_by_key(|row| &row.tag);
+    let mut frontier: Vec<_> = tags.iter().copied().collect();
+    while !frontier.is_empty() {
+        frontier = frontier
+            .into_iter()
+            .flat_map(|tag| dependencies(&by_tag, tag))
+            .filter(|dep| tags.record(*dep))
+            .collect();
+    }
     rows.iter()
         .filter(|r| tags.contains(&r.tag))
         .map(|r| Selected { tag: r.tag.clone(), module: r.module.clone() })
         .collect()
+}
+
+fn dependencies<'a>(
+    by_tag: &'a [&'a Component],
+    tag: &'a TagName,
+) -> impl Iterator<Item = &'a TagName> {
+    let start = by_tag.partition_point(|row| &row.tag < tag);
+    let tail = by_tag.get(start..).unwrap_or_default();
+    let matching = tail.iter().take_while(move |row| &row.tag == tag);
+    matching.flat_map(|row| &row.dependencies)
 }
 
 pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Option<String> {
@@ -69,50 +98,81 @@ pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Op
 
 fn mentioned(row: &Component, mentions: &UsedMentions) -> bool {
     row.builder.as_ref().is_some_and(|builder| {
-        mentions.tags().contains(row.tag.as_str())
+        mentions.matches(row.tag.as_str(), builder, &row.variant)
             || mentions.tags().contains(row.original.as_str())
-            || mentions.idents().contains(builder)
-            || mentions.idents().contains(&row.variant)
     })
 }
 
-fn add_dependencies<'a>(rows: &'a [Component], tags: &mut BTreeSet<&'a TagName>) -> bool {
-    let next: Vec<_> = rows
-        .iter()
-        .filter(|row| tags.contains(&row.tag))
-        .flat_map(|row| &row.dependencies)
-        .collect();
-    let before = tags.len();
-    tags.extend(next);
-    tags.len() != before
+type Generator =
+    fn(&Library, &Project, Option<&Cache>) -> Result<(Vec<Component>, String), BuildError>;
+
+fn generator(backend: Backend) -> Result<Generator, BuildError> {
+    let generate: Option<Generator> = match backend {
+        Backend::Html => Some(library::<crate::Html>),
+        #[cfg(feature = "maud")]
+        Backend::Maud => Some(library::<crate::maud::TypedMaud>),
+        #[cfg(not(feature = "maud"))]
+        Backend::Maud => None,
+        #[cfg(feature = "askama")]
+        Backend::Askama => Some(library::<crate::askama::Askama>),
+        #[cfg(not(feature = "askama"))]
+        Backend::Askama => None,
+        #[cfg(feature = "leptos")]
+        Backend::Leptos => Some(library::<crate::leptos::Leptos>),
+        #[cfg(not(feature = "leptos"))]
+        Backend::Leptos => None,
+        #[cfg(feature = "dioxus")]
+        Backend::Dioxus => Some(library::<crate::dioxus::Dioxus>),
+        #[cfg(not(feature = "dioxus"))]
+        Backend::Dioxus => None,
+    };
+    generate.ok_or_else(|| missing_backend_feature(backend.name()))
+}
+
+fn missing_backend_feature(name: &str) -> BuildError {
+    BuildError::InvalidInput(format!(
+        "backend '{name}' requires the '{name}' Cargo feature; enable it on sofi in [build-dependencies]"
+    ))
+}
+
+// A previous build may have had generators that are unavailable in this one.
+pub(super) fn validate_backends(project: &Project) -> Result<(), BuildError> {
+    std::iter::once(project.backend)
+        .chain(project.libs.iter().map(|lib| lib.settings.backend))
+        .try_for_each(|backend| generator(backend).map(|_| ()))
 }
 
 pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Generated, BuildError> {
-    let mut generated = Generated { components: Vec::new(), modules: BTreeMap::new() };
-    for lib in &project.libs {
-        let (rows, code) = match lib.settings.backend {
-            Backend::Html => library::<crate::Html>(lib, project, cache),
-            #[cfg(feature = "maud-macro")]
-            Backend::Maud => library::<crate::maud::TypedMaud>(lib, project, cache),
-            #[cfg(not(feature = "maud-macro"))]
-            Backend::Maud => library::<crate::maud::Maud>(lib, project, cache),
-            Backend::Askama => library::<crate::askama::Askama>(lib, project, cache),
-            Backend::Leptos => library::<crate::leptos::Leptos>(lib, project, cache),
-            Backend::Dioxus => library::<crate::dioxus::Dioxus>(lib, project, cache),
-        }?;
-        let name = sofi_core::config::rust_name(lib.name.as_str().trim_start_matches('@'));
-        let name = format!("lib_{name}");
-        let conflict =
-            || BuildError::InvalidInput(format!("conflicting library module name {name}"));
-        generated
-            .modules
-            .insert(name.clone(), code)
-            .is_none()
-            .then_some(())
-            .ok_or_else(conflict)?;
-        generated.components.extend(rows);
+    let mut modules = BTreeMap::new();
+    let rows = project
+        .libs
+        .iter()
+        .map(|lib| {
+            let generate = generator(lib.settings.backend)?;
+            let (rows, code) = generate(lib, project, cache)?;
+            let package = lib.name.as_str().trim_start_matches('@');
+            let name = sofi_core::config::rust_name(&format!("lib_{package}"));
+            add_module(&mut modules, name, code)?;
+            Ok::<_, BuildError>(rows)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Generated { modules, components: rows.into_iter().flatten().collect() })
+}
+
+fn add_module(
+    modules: &mut BTreeMap<String, String>,
+    name: String,
+    code: String,
+) -> Result<(), BuildError> {
+    match modules.entry(name) {
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(code);
+            Ok(())
+        }
+        std::collections::btree_map::Entry::Occupied(slot) => {
+            Err(BuildError::InvalidInput(format!("conflicting library module name {}", slot.key())))
+        }
     }
-    Ok(generated)
 }
 
 fn library<B: crate::Backend + Default>(
@@ -151,3 +211,37 @@ fn library<B: crate::Backend + Default>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use crate::used::{SourceFile, SourceKind};
+
+    #[test]
+    fn duplicate_tags_contribute_all_modules_and_dependencies() {
+        let row = |tag: &str, module: &str, dependency: &str| Component {
+            tag: tag.parse().unwrap(),
+            original: tag.parse().unwrap(),
+            builder: (module == "one").then(|| "Panel".to_owned()),
+            variant: String::new(),
+            module: EntrySpecifier(module.to_owned()),
+            dependencies: vec![dependency.parse().unwrap()],
+        };
+        let rows = [
+            row("x-panel", "one", "x-left"),
+            row("x-left", "left", "x-panel"),
+            row("x-panel", "two", "x-right"),
+            row("x-right", "right", "x-missing"),
+            row("x-other", "other", "x-panel"),
+        ];
+        let mentions = UsedMentions::scan(&[SourceFile {
+            kind: SourceKind::Rust,
+            text: "Panel::new()".to_owned(),
+        }]);
+        let selected = select(&rows, &mentions);
+        assert_eq!(
+            selected.iter().map(Selected::module).collect::<BTreeSet<_>>(),
+            BTreeSet::from(["one", "two", "left", "right"])
+        );
+    }
+}

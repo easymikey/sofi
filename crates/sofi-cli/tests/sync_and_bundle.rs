@@ -85,6 +85,67 @@ fn is_bundle_path(path: &Path) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::config_alias("alias/sofi.toml", "project/vendor")]
+    #[case::vendor_alias("project/sofi.toml", "alias/vendor")]
+    fn vendor_used_excludes_cli_output_across_aliases(#[case] config: &str, #[case] out: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let project = dir.join("project");
+        copy_dir_all(&fixture("sync-kit"), &project.join("kit")).unwrap();
+        std::os::unix::fs::symlink(&project, dir.join("alias")).unwrap();
+        std::fs::write(
+            project.join("sofi.toml"),
+            r#"[dependencies]
+"@acme/kit" = { path = "kit", output = "src/ui.rs" }
+[pins]
+"#,
+        )
+        .unwrap();
+        std::fs::create_dir(project.join("vendor")).unwrap();
+        std::fs::write(project.join("vendor/old.html"), "<x-unused>").unwrap();
+        std::fs::write(project.join("index.html"), "<x-button>").unwrap();
+        let result =
+            sofi_in(dir, &["vendor", out, "--config", config, "--used", "--cache", "cache"])
+                .unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let dist = project.join("vendor/@acme/kit@1.0.0/dist");
+        assert!(dist.join("button.js").is_file());
+        assert!(!dist.join("unused.js").exists());
+    }
+
+    #[test]
+    fn vendor_used_keeps_both_import_routes_into_a_nested_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let kit = dir.join("kit");
+        let nested = kit.join("dist/nested");
+        copy_dir_all(&fixture("sync-kit"), &kit).unwrap();
+        copy_dir_all(&fixture("sync-helper"), &nested).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[dependencies]\n'@acme/kit' = { path = 'kit', output = 'src/ui.rs' }\n'@acme/helper' = { path = 'kit/dist/nested' }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("index.html"), "<x-button>").unwrap();
+        std::fs::write(
+            kit.join("dist/button.js"),
+            "import './nested/dist/h.js'; import '@acme/helper/dist/h.js';",
+        )
+        .unwrap();
+        std::fs::write(nested.join("dist/h.js"), "import './leaf.js';").unwrap();
+        std::fs::write(nested.join("dist/leaf.js"), "export {};").unwrap();
+        let run = sofi_in(dir, &["vendor", "vendor", "--used", "--cache", "cache"]).unwrap();
+        assert!(run.status.success(), "{}", stderr(&run));
+        let via_kit = dir.join("vendor/@acme/kit@1.0.0/dist/nested/dist");
+        let via_helper = dir.join("vendor/@acme/helper@1.0.0/dist");
+        assert!(via_kit.join("h.js").is_file());
+        assert!(via_kit.join("leaf.js").is_file());
+        assert!(via_helper.join("h.js").is_file());
+        assert!(via_helper.join("leaf.js").is_file());
+    }
+
     #[test]
     fn init_vendor_writes_vendor_config_and_vendor_reads_default_dir() {
         let tmp = tempfile::tempdir().unwrap();
@@ -217,6 +278,35 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::directory(|path: &Path, _: &Path| std::fs::create_dir(path).unwrap())]
+    #[cfg(unix)]
+    #[case::symlink(|path: &Path, original: &Path| std::os::unix::fs::symlink(original, path).unwrap())]
+    fn bundle_check_distinguishes_an_unreadable_destination_from_drift(
+        #[case] block: fn(&Path, &Path),
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-helper"), &dir.join("helper")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[vendor]\ndir = 'vendor'\n[dependencies]\n'@acme/helper' = { path = 'helper' }\n",
+        )
+        .unwrap();
+        let run = sofi_in(dir, &["sync", "--bundle", "--cache", "cache"]).unwrap();
+        assert!(run.status.success(), "{}", stderr(&run));
+        let bundle = find_bundle_file(&dir.join("vendor")).unwrap();
+        let original = dir.join("original");
+        let _bytes = std::fs::copy(&bundle, &original).unwrap();
+        std::fs::remove_file(&bundle).unwrap();
+        block(&bundle, &original);
+        let kind = std::fs::symlink_metadata(&bundle).unwrap().file_type();
+        let check = sofi_in(dir, &["sync", "--bundle", "--check", "--cache", "cache"]).unwrap();
+        assert_eq!(check.status.code(), Some(2), "{}", stderr(&check));
+        assert!(stderr(&check).contains(bundle.file_name().unwrap().to_str().unwrap()));
+        assert_eq!(std::fs::symlink_metadata(&bundle).unwrap().file_type(), kind);
+    }
+
+    #[rstest::rstest]
     #[case::relative_extensionless_esm("esm", "js mjs index")]
     #[case::commonjs_default_and_named_imports("cjs", "commonjs js")]
     fn sync_bundle_runs_module_graph(#[case] graph: &str, #[case] expected: &str) {
@@ -244,6 +334,16 @@ mod tests {
         assert_eq!(stdout(&run).trim_end(), expected);
     }
 
+    macro_rules! fragment {
+        ($builder:ident) => {
+            stringify!(
+                pub fn response() -> maud::Markup {
+                    maud::html! { (crate::ui::$builder::new()) }
+                }
+            )
+        };
+    }
+
     #[test]
     fn maud_bundle_head_tracks_components_used_only_in_fragments() {
         let tmp = tempfile::tempdir().unwrap();
@@ -257,7 +357,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join("Cargo.toml"),
-            "[package]\nname = 'page'\nversion = '0.0.0'\nedition = '2024'\n\
+            "[workspace]\n[package]\nname = 'page'\nversion = '0.0.0'\nedition = '2024'\n\
              [dependencies]\nmaud = '=0.27.0'\n",
         )
         .unwrap();
@@ -273,8 +373,8 @@ fn main() {
         )
         .unwrap();
 
-        let old = render_synced_fragment(dir, "XButton", &["x-button", "x-spinner"]);
-        let new = render_synced_fragment(dir, "XCard", &["x-card"]);
+        let old = render_synced_fragment(dir, fragment!(XButton), &["x-button", "x-spinner"]);
+        let new = render_synced_fragment(dir, fragment!(XCard), &["x-card"]);
         assert_ne!(old, new);
         assert!(!old.exists(), "stale entry after fragment change");
 
@@ -285,12 +385,8 @@ fn main() {
         assert!(!bindings.contains("pub fn bundle_head_markup("));
     }
 
-    fn render_synced_fragment(dir: &Path, builder: &str, tags: &[&str]) -> PathBuf {
-        std::fs::write(
-            dir.join("src/fragment.rs"),
-            format!("pub fn response() -> maud::Markup {{ maud::html! {{ (crate::ui::{builder}::new()) }} }}"),
-        )
-        .unwrap();
+    fn render_synced_fragment(dir: &Path, source: &str, tags: &[&str]) -> PathBuf {
+        std::fs::write(dir.join("src/fragment.rs"), source).unwrap();
         let sync = sofi_in(dir, &["sync", "--used", "--bundle", "--cache", "cache"]).unwrap();
         assert!(sync.status.success(), "{}", stderr(&sync));
         let bundle = find_bundle_file(&dir.join("static")).unwrap();
@@ -304,19 +400,19 @@ fn main() {
         assert!(page.status.success(), "{}", stderr(&page));
         let expected_css = tags
             .iter()
-            .map(|tag| format!("{tag}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}"))
+            .map(|tag| format!("html:not([data-sofi-ready]) {tag}:is(:not(:defined),[defer-hydration]){{visibility:hidden}}"))
             .collect::<Vec<_>>()
             .concat();
+        let quoted_tags = tags.iter().map(|tag| format!("\"{tag}\"")).collect::<Vec<_>>().join(",");
+        let expected_js = format!(
+            "(()=>{{const r=document.documentElement,d=()=>r.setAttribute(\"data-sofi-ready\",\"\"),t=setTimeout(d,120);if(!window.customElements){{d();return}}Promise.all([{quoted_tags}].map(n=>customElements.whenDefined(n))).then(()=>{{clearTimeout(t);d()}})}})()"
+        );
+        let url = maud::Render::render(&url).into_string();
         assert_eq!(
             stdout(&page),
-            maud::html! {
-                head {
-                    link rel="modulepreload" href=(url);
-                    style { (maud::PreEscaped(expected_css)) }
-                    script type="module" src=(url) {}
-                }
-            }
-            .into_string()
+            format!(
+                r#"<head><link rel="modulepreload" href="{url}"><style>{expected_css}</style><script>{expected_js}</script><script type="module" src="{url}"></script></head>"#
+            )
         );
         bundle
     }

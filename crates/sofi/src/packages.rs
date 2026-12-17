@@ -1,7 +1,5 @@
 //! Packages: resolving specifiers through package.json `exports` and the
-//! pins of `sofi.toml`, and where sofi's cache keeps each package. With
-//! `files`, the only modules that touch the disk or the environment.
-#![expect(clippy::disallowed_methods, reason = "the packages module is where the disk is read")]
+//! pins of `sofi.toml`, and where sofi's cache keeps each package.
 
 #[cfg(feature = "packages")]
 use std::{
@@ -9,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "packages")]
+use oxc_resolver::{FileSystem, FileSystemOs};
 #[cfg(feature = "packages")]
 use serde::{Deserialize, de::IgnoredAny};
 #[cfg(all(test, feature = "packages"))]
@@ -104,7 +104,7 @@ impl Cache {
 /// The non-empty environment variable `name`, as a path.
 #[cfg(feature = "packages")]
 pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+    sofi_io::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 /// The root of the user's cache with the environment given as a function.
@@ -149,8 +149,8 @@ impl PackageDir {
         &self.0
     }
 
-    /// Whether the package is there: a directory that exists was placed
-    /// whole, after the tarball matched the digest that names it.
+    /// Whether the algorithm and digest are real directories and `package.json`
+    /// is a regular file. A symlink at any of these levels is a cache miss.
     ///
     /// # Examples
     ///
@@ -163,7 +163,33 @@ impl PackageDir {
     /// ```
     #[must_use]
     pub fn exists(&self) -> bool {
-        self.0.is_dir()
+        self.check(&FileSystemOs).is_ok()
+    }
+
+    // Preserve NotFound for Cargo watches, but never watch through a link.
+    fn check(&self, fs: &impl FileSystem) -> io::Result<()> {
+        Self::check_at(fs, self.path())
+    }
+
+    fn check_at(fs: &impl FileSystem, dir: &Path) -> io::Result<()> {
+        let parent = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        Self::require_dir(fs, parent)?;
+        Self::require_dir(fs, dir)?;
+        let manifest = fs.symlink_metadata(&dir.join("package.json"))?;
+        (!manifest.is_symlink() && manifest.is_file())
+            .then_some(())
+            .ok_or_else(Self::invalid_manifest)
+    }
+
+    fn invalid_manifest() -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidData, "package must contain a regular package.json")
+    }
+
+    fn require_dir(fs: &impl FileSystem, path: &Path) -> io::Result<()> {
+        let metadata = fs.symlink_metadata(path)?;
+        (!metadata.is_symlink() && metadata.is_dir())
+            .then_some(())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "unsafe cache entry"))
     }
 
     /// Puts the files `unpack` writes into the directory it is given in place of
@@ -174,8 +200,9 @@ impl PackageDir {
     ///
     /// # Errors
     ///
-    /// When `unpack` fails or the files cannot be put in place, unless another run
-    /// placed the package meanwhile.
+    /// Returns [`io::ErrorKind::InvalidData`] if `unpack` succeeds without a regular
+    /// `package.json`, or propagates errors from unpacking and publishing. If another
+    /// run placed the package meanwhile, the existing package wins instead.
     ///
     /// # Examples
     ///
@@ -184,8 +211,11 @@ impl PackageDir {
     ///
     /// let tmp = tempfile::tempdir()?;
     /// let tiny = sofi::Cache::new(tmp.path()).package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
-    /// tiny.store(|dir| std::fs::write(dir.join("package.json"), "{}"))?;
-    /// assert!(tiny.path().join("package.json").is_file());
+    /// # fn unpack(dir:&std::path::Path) -> std::io::Result<()> {
+    /// #     sofi_io::replace(&dir.join("package.json"), b"{}")
+    /// # }
+    /// tiny.store(unpack)?;
+    /// assert!(tiny.exists());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn store(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
@@ -195,10 +225,15 @@ impl PackageDir {
 
     fn place(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let parent = self.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
-        std::fs::create_dir_all(parent)?;
-        let staging = tempfile::tempdir_in(parent)?;
+        sofi_io::create_dir_all(parent)?;
+        Self::require_dir(&FileSystemOs, parent)?;
+        let staging = sofi_io::staging_dir(parent)?;
         unpack(staging.path())?;
-        std::fs::rename(staging.path(), self.path())?;
+        match Self::check_at(&FileSystemOs, staging.path()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Self::invalid_manifest()),
+            result => result,
+        }?;
+        sofi_io::rename(staging.path(), self.path())?;
         drop(staging.keep());
         Ok(())
     }
@@ -216,7 +251,7 @@ struct PinsOnly {
 /// The bytes of the file `path`; none when there is no such file.
 #[cfg(feature = "packages")]
 fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
-    match std::fs::read(path) {
+    match crate::files::read::text_bytes(path) {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
         Ok(bytes) => Ok(Some(bytes)),
@@ -281,6 +316,7 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
 mod tests {
     use super::*;
     use crate::test_support::integrity;
+    use sofi_testkit::fixture;
 
     /// The cache root when the environment holds `vars`.
     fn root(vars: &[(&str, &str)]) -> Option<PathBuf> {
@@ -301,14 +337,14 @@ mod tests {
     fn the_pins_come_from_the_cargo_toml_metadata_unless_a_sofi_toml_is_there_too() {
         let tmp = tempfile::tempdir().unwrap();
         let table = "[package.metadata.sofi.pins]\nlit = { version = \"3.3.1\", integrity = \"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
-        std::fs::write(tmp.path().join("Cargo.toml"), table).unwrap();
+        fixture::write(tmp.path().join("Cargo.toml"), table).unwrap();
         let read = sofi_toml_pins(tmp.path()).unwrap();
         assert_eq!(
             read.map(|(path, pins)| (path, pins.iter().count())),
             Some((tmp.path().join("Cargo.toml"), 1))
         );
 
-        std::fs::write(tmp.path().join("sofi.toml"), "").unwrap();
+        fixture::write(tmp.path().join("sofi.toml"), "").unwrap();
         assert!(matches!(sofi_toml_pins(tmp.path()), Err(Error::BothConfigs { .. })));
     }
 
@@ -334,11 +370,11 @@ mod tests {
     ) {
         let tmp = tempfile::tempdir().unwrap();
         if let Some(text) = cargo_toml {
-            std::fs::write(tmp.path().join("Cargo.toml"), text).unwrap();
+            fixture::write(tmp.path().join("Cargo.toml"), text).unwrap();
         }
         if let Some(text) = sofi_toml {
             let bytes = if text == "\u{fffd}" { b"\xff".as_slice() } else { text.as_bytes() };
-            std::fs::write(tmp.path().join("sofi.toml"), bytes).unwrap();
+            fixture::write(tmp.path().join("sofi.toml"), bytes).unwrap();
         }
         let result = sofi_toml_pins(tmp.path());
         match expected_err {
@@ -356,8 +392,9 @@ mod tests {
     fn invalid_config_encoding_preserves_the_file_read_error(#[case] file: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(file);
-        std::fs::write(&path, b"pins = \xff").unwrap();
-        let expected = std::fs::read_to_string(&path).unwrap_err();
+        let bytes = b"pins = \xff";
+        fixture::write(&path, bytes).unwrap();
+        let expected = io::read_to_string(bytes.as_slice()).unwrap_err();
 
         let error = sofi_toml_pins(tmp.path()).unwrap_err();
         let source =
@@ -369,8 +406,62 @@ mod tests {
     }
 
     fn writes_then_fails(dir: &Path) -> io::Result<()> {
-        std::fs::write(dir.join("package.json"), "{}")?;
+        fixture::write(dir.join("package.json"), "{}")?;
         Err(io::ErrorKind::Other.into())
+    }
+
+    #[test]
+    fn cache_links_require_a_regular_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let package = Cache::new(tmp.path()).package(&integrity(b"tiny"));
+        sofi_io::create_dir_all(package.path()).unwrap();
+        assert!(!package.exists());
+        fixture::create_dir(package.path().join("package.json")).unwrap();
+        assert!(!package.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_links_cannot_redirect_a_fresh_download() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path());
+        let package = cache.package(&integrity(b"tiny"));
+        let outside = tempfile::tempdir().unwrap();
+        fixture::create_dir(cache.npm()).unwrap();
+        fixture::symlink(outside.path(), package.path().parent().unwrap()).unwrap();
+        assert!(package.store(|dir| fixture::write(dir.join("package.json"), "{}")).is_err());
+        assert_eq!(sofi_io::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[rstest::rstest]
+    #[case::missing(|_: &Path| Ok(()))]
+    #[case::directory(|path: &Path| fixture::create_dir(path))]
+    #[cfg(unix)]
+    #[case::symlink(|path: &Path| fixture::symlink("index.js", path))]
+    fn invalid_manifest_leaves_the_cache_clean_for_retry(
+        #[case] manifest: fn(&Path) -> io::Result<()>,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
+        let failed = tiny.store(|dir| {
+            fixture::write(dir.join("index.js"), "{}")?;
+            manifest(&dir.join("package.json"))
+        });
+        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(!sofi_io::exists(tiny.path()));
+        assert_eq!(sofi_io::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 0);
+
+        tiny.store(|dir| fixture::write(dir.join("package.json"), "{}")).unwrap();
+        assert!(tiny.exists());
+    }
+
+    #[test]
+    fn invalid_staging_does_not_displace_a_concurrent_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
+        tiny.store(|_| tiny.store(|dir| fixture::write(dir.join("package.json"), "{}"))).unwrap();
+        assert_eq!(fixture::read_text(tiny.path().join("package.json")).unwrap(), "{}");
+        assert_eq!(sofi_io::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]
@@ -379,14 +470,14 @@ mod tests {
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
         let failed = tiny.store(writes_then_fails);
         assert!(failed.is_err());
-        assert!(!tiny.path().exists());
+        assert!(!sofi_io::exists(tiny.path()));
         let beside = tiny.path().parent().unwrap();
-        assert_eq!(std::fs::read_dir(beside).unwrap().count(), 0);
+        assert_eq!(sofi_io::read_dir(beside).unwrap().count(), 0);
     }
 
     fn write_both(outer: &Path, second: &PackageDir) -> io::Result<()> {
-        std::fs::write(outer.join("package.json"), "first")?;
-        second.store(|dir| std::fs::write(dir.join("package.json"), "second"))
+        fixture::write(outer.join("package.json"), "first")?;
+        second.store(|dir| fixture::write(dir.join("package.json"), "second"))
     }
 
     #[test]
@@ -396,17 +487,17 @@ mod tests {
         let first = cache.package(&integrity(b"first"));
         let second = cache.package(&integrity(b"second"));
         first.store(|dir| write_both(dir, &second)).unwrap();
-        assert_eq!(std::fs::read_to_string(first.path().join("package.json")).unwrap(), "first");
-        assert_eq!(std::fs::read_to_string(second.path().join("package.json")).unwrap(), "second");
+        assert_eq!(fixture::read_text(first.path().join("package.json")).unwrap(), "first");
+        assert_eq!(fixture::read_text(second.path().join("package.json")).unwrap(), "second");
     }
 
     #[test]
     fn a_package_placed_by_another_run_is_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
-        tiny.store(|dir| std::fs::write(dir.join("package.json"), "{}")).unwrap();
-        tiny.store(|dir| std::fs::write(dir.join("package.json"), "{ }")).unwrap();
-        assert_eq!(std::fs::read_to_string(tiny.path().join("package.json")).unwrap(), "{}");
+        tiny.store(|dir| fixture::write(dir.join("package.json"), "{}")).unwrap();
+        tiny.store(|dir| fixture::write(dir.join("package.json"), "{ }")).unwrap();
+        assert_eq!(fixture::read_text(tiny.path().join("package.json")).unwrap(), "{}");
     }
 
     #[test]
@@ -432,7 +523,7 @@ mod tests {
     fn the_pins_are_the_pins_table_of_sofi_toml() {
         let tmp = tempfile::tempdir().unwrap();
         let real = integrity(b"lit 3.3.1");
-        std::fs::write(tmp.path().join("sofi.toml"), lit_toml(&real.to_string())).unwrap();
+        fixture::write(tmp.path().join("sofi.toml"), lit_toml(&real.to_string())).unwrap();
         let (path, pins) = sofi_toml_pins(tmp.path()).unwrap().unwrap();
         assert_eq!(path, tmp.path().join("sofi.toml"));
         let lit = "lit".parse::<PackageName>().unwrap();

@@ -3,6 +3,59 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Breaking
+
+- **build:** Enable each non-HTML backend alongside `build` or `axum`. For typed Maud templates use `maud` on the build dependency and `maud-macro` on the normal dependency. See the [migration example](docs/guides/backends.md#typed-maud-templates).
+- **build:** Bundle and registry operations now return `BundleError` instead of `String`. Match the error variants or use `Display` for messages.
+- **sofi-core:** Use `Report.changes` and `FileChangeConflict` for planned file operations. Reconciliation borrows its inputs and reports `ForeignFileConflict` separately from feature conflicts.
+- **codegen:** Generated `aria`, `data` and `extra` pair fields now hold boxed slices. Use `Some(pairs.into_boxed_slice())` instead of `Some(Box::new(pairs))` for a `Vec` of pairs
+- **sofi-core:** Use `Arc<Release>` instead of `Rc<Release>` with `Packument` and `ResolvedRelease`. Remove `Responses::packument_memo` initializers and supply `Ok(PackumentResponse::from(json.as_str()))` instead of raw JSON in `Responses::packument`
+- **sofi-core:** Move `Generate` fields `meta` and `serde` into `bindings: BindingOptions`, and `Sync` fields `used` and `bundle` into `assets: SyncAssets`. CLI flags are unchanged
+
+### Features
+
+- **codegen:** Use `Codegen::quiet()` to suppress manifest diagnostics and feature hints without losing Cargo watches or safety warnings. With `packages` enabled, `run()` skips feature hints already satisfied by `Cargo.toml`.
+- **cli:** Look up stable `SOFIxxxx` codes offline with `sofi explain CODE` or list available diagnostics with `sofi explain --list`. Both support `--format json`. The [diagnostic index](docs/diagnostics/index.md) includes examples and suggested fixes.
+- **maud:** Qualify `bind_maud!` against any crate root and emit a `customElements.whenDefined` FOUC guard from `bundle_head_markup()`.
+
+### Performance
+
+- **codegen:** Format standalone module layouts in a single `rustfmt` batch without `rustfmt::skip` and skip `syn::File` parsing on standalone single-file outputs.
+- **maud:** Gate generator dependencies out of runtime `maud-macro` consumers and parse kit schemas lazily per referenced custom element.
+- **sofi:** Index element dependencies, avoid rebuilding template prefixes and move generated files into the output without duplicating their contents.
+- **sofi-core:** Accumulate validation errors in one pass and remove duplicate registry routes without repeatedly shifting the array.
+
+### Fixes
+
+- **sofi:** Do not cache truncated alias defaults. Enforce the template expansion limit for mixed boolean unions and traverse deeply nested union hints iteratively.
+- **cli:** Report invalid vendor-only configuration instead of treating it as empty. Keep TOML locations without printing rejected credentials.
+
+- **cache:** Reject archives without a regular `package.json` before publishing them so a failed download cannot block retries
+- **cache:** Treat symlinks at the algorithm directory, digest directory or `package.json` as cache misses across type resolution, import maps, builds and CLI commands
+- **build:** Limit individual text inputs to 64 MiB and skip binary assets when scanning templates. Oversized scan inputs disable CLI `--used` pruning and fail Cargo builds with the file path
+- **build:** Validate JSON modules before bundling, preserve `__proto__` as a data property and let JavaScript parse numbers without rounding them first
+- **build:** Refuse unreadable outputs and linked fingerprints instead of overwriting them
+- **codegen:** Compare generated Rust files larger than 64 MiB without applying the input limit and protect concurrent staged writes to the same file
+- **codegen:** Keep planned modules when directory entries differ only in case on a case-insensitive filesystem
+- **codegen:** Ignore invalid CSS custom property names and drop style values ending in a backslash
+- **codegen:** Escape slot names for both elements and free content and generate valid setters for slots and attributes named `this`
+- **cli:** Keep both relative and package imports into nested libraries when vendoring with `--used`
+- **cli:** Report unreadable generated files and invalid bundle destinations as errors rather than overwriting them or reporting drift
+- **types:** Limit backtracking when matching TypeScript template literal types
+- **cli:** Show available source labels and locations in text diagnostics
+- **build:** Keep Maud components with spaced, commented or quoted name fragments during `--used` scans
+- **build:** Avoid exponential backtracking in scan patterns with repeated `**` segments
+- **types:** Stop cyclic `typeof` queries and resolve sibling exports across cyclic `export *` declarations
+- **build:** Recognize escaped tags in Rust strings and keep components when `--used` cannot tokenize a Rust file
+- **types:** Resolve nested TypeScript imports and preserve leading union and intersection separators when substituting type arguments
+- **cli:** Resolve wildcard prereleases consistently, show shortest dependency chains and fetch missing packages during `sync --check` unless offline
+- **cli:** Expand `.npmrc` variables once, preserve local package paths and report malformed `package.json` files
+- **cli:** Avoid invalid Rust output names and remove generation options when switching to `build.rs`
+- **types:** Use JavaScript number semantics for template types, property keys and numeric constants in enums and `as const`
+- **build:** Preserve dynamic import options and phases at runtime
+- **types:** Respect generic shadowing and precedence in TypeScript type text
+- **types:** Resolve JSX and TSX declaration imports and watch missing mapped declarations inside package boundaries
+
 ## [0.5.0] - 2026-12-10
 
 ### Features

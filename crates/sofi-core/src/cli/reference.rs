@@ -2,13 +2,11 @@
 
 use alloc::collections::BTreeMap;
 
-use clap::{Arg, Command, CommandFactory as _};
-
-use super::Cli;
+use clap::{Arg, Command};
 
 /// The markdown of `docs/reference/cli.md`: one section per command, with its
 /// description, usage, arguments, options and examples, all read from the clap
-/// definitions of [`Cli`]. It prints nothing and reads nothing.
+/// definitions of [`super::binary_command`]. It prints nothing and reads nothing.
 ///
 /// # Examples
 ///
@@ -19,7 +17,7 @@ use super::Cli;
 /// ```
 #[must_use]
 pub fn reference() -> String {
-    let mut top = Cli::command(); // mut: `build` takes `&mut self`
+    let mut top = super::binary_command(); // mut: `build` takes `&mut self`
     top.build();
     format!(
         "{}\n",

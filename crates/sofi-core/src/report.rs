@@ -86,9 +86,9 @@ impl FileRole {
     /// Classifies `path` as [`Self::ModuleRoot`] when its file name is `mod.rs`.
     #[must_use]
     pub fn for_path(path: &Path) -> Self {
-        match (path.file_name().is_some_and(|name| name == "mod.rs"),) {
-            (true,) => Self::ModuleRoot,
-            (false,) => Self::Ordinary,
+        match path.file_name() {
+            Some(name) if name == "mod.rs" => Self::ModuleRoot,
+            Some(_) | None => Self::Ordinary,
         }
     }
 }
@@ -174,8 +174,9 @@ fn conflicting_path(
 
 /// Two [`FileChanges`] plans scheduled differing operations for the same path.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
-#[error("conflicting file effect at {}", path.display())]
-pub struct EffectConflict {
+#[error("conflicting file change at {}", path.display())]
+#[diagnostic(code(SOFI0520))]
+pub struct FileChangeConflict {
     /// The path with colliding operations.
     pub path: PathBuf,
 }
@@ -185,7 +186,7 @@ pub struct EffectConflict {
 pub struct FileChanges(BTreeMap<PathBuf, FileOp>);
 
 impl FileChanges {
-    /// An empty file changes plan.
+    /// An empty set of file changes.
     #[must_use]
     pub const fn new() -> Self {
         Self(BTreeMap::new())
@@ -276,12 +277,8 @@ impl FileChanges {
         })
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "update one path entry in the plan without rebuilding the map"
-    )]
     fn with_entry(mut self, path: PathBuf, op: FileOp) -> Self {
-        drop(self.0.insert(path, op));
+        self.0.entry(path).insert_entry(op);
         self
     }
 
@@ -335,7 +332,7 @@ impl FileChanges {
     /// Combines `self` and `other`, unifying identical entries, removing any
     /// colliding path from the merged plan, and returning each collision.
     #[must_use]
-    pub fn merge(self, other: Self) -> (Self, Vec<EffectConflict>) {
+    pub fn merge(self, other: Self) -> (Self, Vec<FileChangeConflict>) {
         let other_map = other.0;
         let conflicts: BTreeSet<PathBuf> = self
             .0
@@ -348,7 +345,7 @@ impl FileChanges {
             .chain(other_map)
             .filter(|(path, _)| !conflicts.contains(path))
             .collect();
-        (Self(merged), conflicts.into_iter().map(|path| EffectConflict { path }).collect())
+        (Self(merged), conflicts.into_iter().map(|path| FileChangeConflict { path }).collect())
     }
 
     /// Combines `self` and `other` if no path has conflicting operations.
@@ -357,7 +354,7 @@ impl FileChanges {
     ///
     /// Returns every colliding path when `self` and `other` schedule differing
     /// operations at the same path.
-    pub fn try_merge(self, other: Self) -> Result<Self, Vec<EffectConflict>> {
+    pub fn try_merge(self, other: Self) -> Result<Self, Vec<FileChangeConflict>> {
         let (merged, conflicts) = self.merge(other);
         conflicts.is_empty().then_some(merged).ok_or(conflicts)
     }
@@ -391,7 +388,7 @@ impl IntoIterator for FileChanges {
 #[must_use = "a report is only data: the shell applies it"]
 pub struct Report {
     /// Filesystem writes and removals to commit, each carrying its own policy and guard root.
-    pub effects: FileChanges,
+    pub changes: FileChanges,
     /// Lines for stdout.
     pub lines: Vec<String>,
     /// Lines for stderr.
@@ -408,7 +405,7 @@ impl Report {
     /// One config write for the shell to apply against the document it read.
     pub(crate) fn config_edit(path: PathBuf, text: String) -> Self {
         Self {
-            effects: FileChanges::new().with_project_edit(
+            changes: FileChanges::new().with_project_edit(
                 path,
                 text.into_bytes(),
                 Expected::OriginalRead,
@@ -417,25 +414,25 @@ impl Report {
         }
     }
 
-    /// The same report with nothing written or removed: each effect becomes a
+    /// The same report with nothing written or removed: each change becomes a
     /// line, in path order, saying what would have been written or removed in `format`.
     ///
     /// # Examples
     ///
     /// ```
     /// # use sofi_core::report::{FileChanges, Format, Report};
-    /// let effects = FileChanges::new().with_generated_write("a.rs".into(), vec![1], None);
-    /// let report = Report { effects, lines: vec!["done".to_owned()], ..Report::default() };
+    /// let changes = FileChanges::new().with_generated_write("a.rs".into(), vec![1], None);
+    /// let report = Report { changes, lines: vec!["done".to_owned()], ..Report::default() };
     /// let preview = report.preview(Format::Text);
     /// assert_eq!(preview.lines, ["would write a.rs", "done"]);
-    /// assert!(preview.effects.is_empty());
+    /// assert!(preview.changes.is_empty());
     /// ```
     pub fn preview(self, format: Format) -> Self {
         let previews: Vec<String> =
-            self.effects.ops().iter().map(|(path, op)| preview_line(path, op, format)).collect();
+            self.changes.ops().iter().map(|(path, op)| preview_line(path, op, format)).collect();
         Self {
             lines: previews.into_iter().chain(self.lines).collect(),
-            effects: FileChanges::new(),
+            changes: FileChanges::new(),
             ..self
         }
     }
@@ -494,12 +491,12 @@ pub enum Write {
 /// The flag `--dry-run`, as clap sets it.
 impl From<bool> for Write {
     fn from(dry: bool) -> Self {
-        // A one-field tuple: `match dry { true => .. }` is `match_bool`, `if` is a nested block.
-        match (dry,) {
-            (true,) => Self::Preview,
-            (false,) => Self::Apply,
-        }
+        write_mode(dry)
     }
+}
+
+const fn write_mode(dry: bool) -> Write {
+    if dry { Write::Preview } else { Write::Apply }
 }
 
 /// How lines for a program or a person are laid out.
@@ -528,11 +525,11 @@ mod tests {
             "done",
         ]
     )]
-    fn preview_emits_writes_and_removals_in_path_order_and_clears_effects(
+    fn preview_emits_writes_and_removals_in_path_order_and_clears_changes(
         #[case] format: Format,
         #[case] expected: &[&str],
     ) {
-        let effects = FileChanges::new()
+        let changes = FileChanges::new()
             .with_generated_write("out/a.rs".into(), b"new".to_vec(), Some("out".into()))
             .with_copy(
                 CopyPair { from: "cache/c.js".into(), to: "out/c.js".into() },
@@ -540,12 +537,12 @@ mod tests {
                 Some(0o644),
             )
             .with_generated_remove("out/b.rs".into(), "out".into());
-        let report = Report { effects, lines: vec!["done".to_owned()], ..Report::default() };
+        let report = Report { changes, lines: vec!["done".to_owned()], ..Report::default() };
 
         let preview = report.preview(format);
 
         assert_eq!(preview.lines, expected);
-        assert!(preview.effects.is_empty());
+        assert!(preview.changes.is_empty());
     }
 
     #[rstest]
@@ -564,12 +561,12 @@ mod tests {
     #[case::differing_writes_conflict(
         FileChanges::new().with_generated_write("ui.rs".into(), b"a".to_vec(), Some(PathBuf::new())),
         FileChanges::new().with_generated_write("ui.rs".into(), b"b".to_vec(), Some(PathBuf::new())),
-        Err(vec![EffectConflict { path: "ui.rs".into() }])
+        Err(vec![FileChangeConflict { path: "ui.rs".into() }])
     )]
     #[case::write_versus_remove_conflicts(
         FileChanges::new().with_generated_write("out/a.rs".into(), b"a".to_vec(), Some("out".into())),
         FileChanges::new().with_generated_remove("out/a.rs".into(), "out".into()),
-        Err(vec![EffectConflict { path: "out/a.rs".into() }])
+        Err(vec![FileChangeConflict { path: "out/a.rs".into() }])
     )]
     #[case::copy_versus_write_conflicts(
         FileChanges::new().with_copy(
@@ -578,12 +575,12 @@ mod tests {
             Some(0o644),
         ),
         FileChanges::new().with_generated_write("out/a.js".into(), b"a".to_vec(), Some("out".into())),
-        Err(vec![EffectConflict { path: "out/a.js".into() }])
+        Err(vec![FileChangeConflict { path: "out/a.js".into() }])
     )]
     fn try_merge_checks_conflicts_and_preserves_policies(
         #[case] left: FileChanges,
         #[case] right: FileChanges,
-        #[case] expected: Result<FileChanges, Vec<EffectConflict>>,
+        #[case] expected: Result<FileChanges, Vec<FileChangeConflict>>,
     ) {
         assert_eq!(left.try_merge(right), expected);
     }

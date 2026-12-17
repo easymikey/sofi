@@ -4,7 +4,7 @@
 use alloc::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
+    sync::Arc,
 };
 use core::str::FromStr;
 
@@ -24,6 +24,7 @@ use crate::{
 pub enum Error {
     /// The text is not the JSON of a packument.
     #[error("the answer of {} about {name} is not a packument", registry.as_str())]
+    #[diagnostic(code(SOFI0316), help("{}", crate::diagnostics::registry::PACKUMENT))]
     Packument {
         /// The package asked for.
         name: PackageName,
@@ -44,10 +45,10 @@ pub enum Error {
 /// let packument = Packument::default();
 /// assert!(packument.releases().is_empty());
 /// ```
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Packument {
     /// Every usable release, by version.
-    pub(crate) releases: BTreeMap<Version, Rc<Release>>,
+    pub(crate) releases: BTreeMap<Version, Arc<Release>>,
     /// Published versions with a legacy shasum and no usable release under any version alias.
     pub(crate) shasum_only: BTreeSet<Version>,
     /// The `latest` dist-tag, when it names a release.
@@ -59,7 +60,7 @@ impl Packument {
     /// `releases ∩ shasum_only == ∅` and `latest ∈ releases ∪ shasum_only`.
     #[must_use]
     pub fn new(
-        releases: BTreeMap<Version, Rc<Release>>,
+        releases: BTreeMap<Version, Arc<Release>>,
         mut shasum_only: BTreeSet<Version>,
         latest: Option<Version>,
     ) -> Self {
@@ -71,7 +72,7 @@ impl Packument {
 
     /// Every usable release, by version.
     #[must_use]
-    pub fn releases(&self) -> &BTreeMap<Version, Rc<Release>> {
+    pub fn releases(&self) -> &BTreeMap<Version, Arc<Release>> {
         &self.releases
     }
 
@@ -91,9 +92,7 @@ impl Packument {
 /// A release is published, but has no supported digest for its pin.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 #[error("{0} is published with only a legacy shasum")]
-#[diagnostic(help(
-    "use a version or registry that provides SHA-256, SHA-384 or SHA-512 in dist.integrity"
-))]
+#[diagnostic(code(SOFI0318), help("{}", crate::diagnostics::registry::SHASUM))]
 pub struct LegacyShasum(pub PackageId);
 
 /// One version of a package.
@@ -112,7 +111,7 @@ pub struct LegacyShasum(pub PackageId);
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     /// `dependencies` and `peerDependencies` without the optional ones. A range
     /// that cannot be read is an Err entry: it fails only when the resolver
@@ -144,7 +143,7 @@ struct RawDistTags<'a> {
 
 /// Classification of one valid-version entry in `versions`.
 enum ClassifiedRelease {
-    Verified(Rc<Release>),
+    Verified(Arc<Release>),
     ShasumOnly,
     Unusable,
 }
@@ -235,7 +234,7 @@ fn classify_release(raw: &RawValue) -> Result<ClassifiedRelease, serde_json::Err
         .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
         .collect::<Option<Dependencies>>();
     Ok(parsed
-        .map(|deps| Rc::new(Release { dependencies: deps, tarball, integrity }))
+        .map(|deps| Arc::new(Release { dependencies: deps, tarball, integrity }))
         .map(ClassifiedRelease::Verified)
         .unwrap_or(ClassifiedRelease::Unusable))
 }
@@ -289,19 +288,22 @@ impl FromStr for Packument {
             .filter_map(|(key, value)| Version::parse(&key).ok().map(|v| (v, value)))
             .map(|(version, value)| Ok((version, classify_release(value)?)))
             .collect::<Result<Vec<_>, serde_json::Error>>()?;
-        let releases = classified
-            .iter()
-            .filter_map(|(version, entry)| match entry {
-                ClassifiedRelease::Verified(release) => Some((version.clone(), Rc::clone(release))),
-                ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => None,
-            })
-            .collect();
+        let releases = classified.iter().filter_map(verified_release).collect();
         let shasum_only = classified
             .into_iter()
             .filter_map(|(version, entry)| shasum_only_version(version, &entry))
             .collect();
         let latest = raw.dist_tags.latest.and_then(|tag| Version::parse(&tag).ok());
         Ok(Self::new(releases, shasum_only, latest))
+    }
+}
+
+fn verified_release(
+    (version, entry): &(Version, ClassifiedRelease),
+) -> Option<(Version, Arc<Release>)> {
+    match entry {
+        ClassifiedRelease::Verified(release) => Some((version.clone(), Arc::clone(release))),
+        ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => None,
     }
 }
 
@@ -503,24 +505,24 @@ mod tests {
         let v1 = Version::parse("1.0.0")?;
         let v2 = Version::parse("2.0.0")?;
         let v3 = Version::parse("3.0.0")?;
-        let release = Rc::new(Release {
+        let release = Arc::new(Release {
             dependencies: Dependencies::default(),
             tarball: TarballUrl::try_from("https://r/x.tgz")?,
             integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
         });
 
         let with_release_latest = Packument::new(
-            BTreeMap::from([(v1.clone(), Rc::clone(&release))]),
+            BTreeMap::from([(v1.clone(), Arc::clone(&release))]),
             BTreeSet::from([v1.clone(), v2.clone()]),
             Some(v1.clone()),
         );
-        assert!(with_release_latest.releases().contains_key(&v1));
+        assert!(Arc::ptr_eq(with_release_latest.releases().get(&v1).unwrap(), &release));
         assert!(!with_release_latest.shasum_only().contains(&v1));
         assert!(with_release_latest.shasum_only().contains(&v2));
         assert_eq!(with_release_latest.latest(), Some(&v1));
 
         let with_shasum_latest = Packument::new(
-            BTreeMap::from([(v1.clone(), Rc::clone(&release))]),
+            BTreeMap::from([(v1.clone(), Arc::clone(&release))]),
             BTreeSet::from([v2.clone()]),
             Some(v2.clone()),
         );

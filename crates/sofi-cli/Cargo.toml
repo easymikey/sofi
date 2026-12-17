@@ -23,32 +23,40 @@ include = [
 [[bin]]
 name = "sofi"
 path = "src/main.rs"
+# The entry point delegates to sofi_cli::command. Its docs would overwrite the sofi library.
+doc = false
 
 [[test]]
 name = "it"
 path = "tests/main.rs"
+
+[[test]]
+name = "consumer"
+path = "tests/consumer.rs"
 
 [dependencies]
 clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
 flate2.workspace = true
-miette.workspace = true
+miette = { workspace = true, features = ["fancy-no-syscall"] }
 rustls.workspace = true
-serde_json = { workspace = true, features = ["preserve_order"] }
+serde_json.workspace = true
 sha2.workspace = true
-sofi = { workspace = true, features = ["build"] }
-sofi-core.workspace = true
+sofi = { workspace = true, features = ["askama", "build", "dioxus", "leptos", "maud", "pretty"] }
+sofi-core = { workspace = true, features = ["cli"] }
+sofi-io.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+toml_edit = { workspace = true, features = ["display"] }
 ureq.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
+data-encoding.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
-toml_edit.workspace = true
+sofi-testkit = { path = "../sofi-testkit" }
 
 [lints]
 workspace = true

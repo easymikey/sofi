@@ -2,28 +2,41 @@
 //! which token that registry gets. The text and the variables come in as
 //! values; reading them is the world's job.
 
+mod registry;
+
+use registry::CertificateVerification;
+pub use registry::Registry;
+
 use crate::{
-    exchange::{CertificateVerification, Registry},
     package_name::PackageName,
     range::ParseError,
     registry_url::RegistryUrl,
     secret::{Bearer, Text},
 };
 use alloc::{collections::BTreeMap, sync::Arc};
-use sofi_types::validated::{NonEmptyVec, Validated, collect_validated, zip_validated};
+use sofi_types::validated::{self, NonEmptyVec, Validated};
 
 /// Why an `.npmrc` text cannot be used.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// A `${NAME}` names a variable the environment does not have.
     #[error("the variable {name} that .npmrc uses is not set")]
-    #[diagnostic(help("set {name}, or remove the .npmrc line that uses it"))]
+    #[diagnostic(code(SOFI0300), help("set {name}, or remove the .npmrc line that uses it"))]
     MissingVariable {
         /// The variable's name.
         name: String,
     },
+    /// A variable reference is not closed on its line.
+    #[error("unclosed variable reference in .npmrc")]
+    #[diagnostic(code(SOFI0301))]
+    UnclosedVariable,
+    /// An invalid registry setting contained an environment variable.
+    #[error("the expanded registry setting in .npmrc is not a registry URL")]
+    #[diagnostic(code(SOFI0302))]
+    InterpolatedUrl,
     /// `key` is the `.npmrc` key whose value is not a registry URL.
     #[error("the value of {key} in .npmrc is not a registry URL")]
+    #[diagnostic(code(SOFI0303))]
     Url {
         /// The `.npmrc` key.
         key: String,
@@ -33,7 +46,8 @@ pub enum Error {
         source: ParseError,
     },
     /// Multiple `.npmrc` lines or variables failed validation.
-    #[error("{}", .errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    #[error("{}", crate::separated(.errors, "; "))]
+    #[diagnostic(code(SOFI0304))]
     Multiple {
         /// Every problem found in `.npmrc`.
         #[related]
@@ -81,14 +95,8 @@ impl Routes {
 /// # use sofi_core::npmrc::Tokens;
 /// assert!(Tokens::default().for_key("//npm.acme.dev/lit.tgz").is_none());
 /// ```
-#[derive(Debug, Default, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialOrd, Ord)]
 pub struct Tokens(Arc<BTreeMap<TokenScope, (usize, Bearer)>>);
-
-impl Clone for Tokens {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
 
 impl PartialEq for Tokens {
     fn eq(&self, other: &Self) -> bool {
@@ -172,6 +180,7 @@ pub struct Registries {
 }
 
 impl Registries {
+    #[cfg(feature = "cli")]
     pub(crate) fn with_routes(self, routes: &Routes) -> Self {
         Self {
             routes: Routes {
@@ -189,14 +198,14 @@ impl Registries {
     }
 
     /// The registries of `text`, the `.npmrc` the shell brought with its
-    /// variables filled.
+    /// referenced environment values.
     ///
     /// # Errors
     ///
-    /// A `${NAME}` left in the text is a missing variable, and a registry line
-    /// without a registry URL is [`Error::Url`].
+    /// An unresolved or unclosed variable is an error, and a registry line
+    /// without a registry URL is [`Error::Url`] or [`Error::InterpolatedUrl`].
     pub fn read(text: &Text) -> Result<Self, Error> {
-        parse(text.as_str()).map(|(routes, tokens)| Self { routes, tokens })
+        parse_all(text).map(|(routes, tokens)| Self { routes, tokens }).map_err(collapse_errors)
     }
 
     /// The same registries with `scope` going to `registry` as well: it adds or
@@ -241,29 +250,52 @@ fn nested_tls_policies(routes: &Routes, parent: &RegistryUrl) -> BTreeMap<String
         .collect()
 }
 
+struct Setting<'a> {
+    key: String,
+    value: &'a str,
+    interpolated: bool,
+}
+
 /// `key=value` lines, without blanks, comments (`;`, `#`) and sections.
-fn entries(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
-    text.lines()
+fn entries(text: &Text) -> Validated<Vec<Setting<'_>>, Error> {
+    let lines = text
+        .as_str()
+        .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with([';', '#']))
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| (key.trim().to_owned(), value.trim().trim_matches('"').to_owned()))
+        .filter_map(|line| line.split_once('='));
+    validated::collect(lines.map(|(key, value)| {
+        let interpolated = key.contains("${") || value.contains("${");
+        interpolate_all(key.trim(), &|name| text.variable(name)).map(|key| Setting {
+            key,
+            value: value.trim().trim_matches('"'),
+            interpolated,
+        })
+    }))
 }
 
 fn collapse_errors(errors: NonEmptyVec<Error>) -> Error {
     errors.try_into_single().unwrap_or_else(|errors| Error::Multiple { errors })
 }
 
-fn interpolate_all(value: &str, env: &impl Fn(&str) -> Option<String>) -> Validated<String, Error> {
-    match value.split_once("${").and_then(|(before, rest)| Some((before, rest.split_once('}')?))) {
-        None => Ok(value.to_owned()),
-        Some((before, (name, after))) => {
-            let var = env(name)
-                .ok_or_else(|| NonEmptyVec::from(Error::MissingVariable { name: name.to_owned() }));
-            let rest = interpolate_all(after, env);
-            zip_validated(var, rest).map(|(var, rest)| format!("{before}{var}{rest}"))
-        }
-    }
+fn interpolate_all<S: AsRef<str>>(
+    value: &str,
+    env: &impl Fn(&str) -> Option<S>,
+) -> Validated<String, Error> {
+    let mut parts = value.split("${");
+    let prefix = parts.next().unwrap_or_default();
+    let resolved = validated::collect(parts.map(|part| {
+        let (name, tail) = part
+            .split_once('}')
+            .filter(|(name, _)| !name.contains(['\n', '\r']))
+            .ok_or(Error::UnclosedVariable)?;
+        let replacement =
+            env(name).ok_or_else(|| Error::MissingVariable { name: name.to_owned() })?;
+        Ok((replacement, tail))
+    }))?;
+    Ok(core::iter::once(prefix)
+        .chain(resolved.iter().flat_map(|(replacement, tail)| [replacement.as_ref(), *tail]))
+        .collect())
 }
 
 /// `value` with each `${VAR}` replaced by the variable `env` knows.
@@ -280,14 +312,20 @@ fn interpolate_all(value: &str, env: &impl Fn(&str) -> Option<String>) -> Valida
 ///
 /// # Errors
 ///
-/// [`Error::MissingVariable`] when `env` does not know a variable.
+/// [`Error::MissingVariable`] when `env` does not know a variable, or
+/// [`Error::UnclosedVariable`] when a reference has no closing brace on its line.
 pub fn interpolate(value: &str, env: &impl Fn(&str) -> Option<String>) -> Result<String, Error> {
     interpolate_all(value, env).map_err(collapse_errors)
 }
 
-/// The registry URL of the `.npmrc` line `key=url`.
-fn registry_url(key: &str, url: &str) -> Result<RegistryUrl, Error> {
-    RegistryUrl::try_from(url).map_err(|source| Error::Url { key: key.to_owned(), source })
+fn registry_url(text: &Text, setting: &Setting<'_>) -> Validated<RegistryUrl, Error> {
+    let url = interpolate_all(setting.value, &|name| text.variable(name))?;
+    // Both the key and the URL parser's diagnostic can contain expanded secrets.
+    match RegistryUrl::try_from(url.as_str()) {
+        Ok(url) => Ok(url),
+        Err(_) if setting.interpolated => Err(Error::InterpolatedUrl.into()),
+        Err(source) => Err(Error::Url { key: setting.key.clone(), source }.into()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -322,15 +360,16 @@ impl TokenScope {
     }
 }
 
-fn read_tokens_all(text: &str) -> Validated<Tokens, Error> {
-    let scopes: BTreeMap<_, _> = entries(text)
+fn read_tokens_all(text: &Text, entries: Vec<Setting<'_>>) -> Validated<Tokens, Error> {
+    let scopes: BTreeMap<_, _> = entries
+        .into_iter()
         .enumerate()
-        .filter_map(|(line, (key, value))| {
+        .filter_map(|(line, Setting { key, value, .. })| {
             Some((token_scope(key.strip_suffix(":_authToken")?)?, (line, value)))
         })
         .collect();
-    let resolved = collect_validated(scopes.into_iter().map(|(scope, (line, value))| {
-        interpolate_all(&value, &|_| None)
+    let resolved = validated::collect(scopes.into_iter().map(|(scope, (line, value))| {
+        interpolate_all(value, &|name| text.variable(name))
             .map(|token| (scope, (line, Bearer::new(format!("Bearer {token}")))))
     }))?;
     Ok(Tokens(Arc::new(resolved.into_iter().collect())))
@@ -338,51 +377,38 @@ fn read_tokens_all(text: &str) -> Validated<Tokens, Error> {
 
 /// The routes and tokens of `text`; a later line wins over an earlier one,
 /// accumulating all variable and URL errors across lines.
-fn parse_all(text: &str) -> Validated<(Routes, Tokens), Error> {
-    let settings: BTreeMap<String, String> = entries(text).collect();
-    let default = settings
-        .get("registry")
-        .map(|url| {
-            interpolate_all(url, &|_| None)
-                .and_then(|resolved| registry_url("registry", &resolved).map_err(NonEmptyVec::from))
-        })
-        .transpose();
-    let scopes = collect_validated(
-        settings
-            .iter()
-            .filter_map(|(key, value)| {
-                let scope = key.strip_suffix(":registry").filter(|scope| scope.starts_with('@'))?;
-                Some((key, scope, value))
-            })
-            .map(|(key, scope, value)| {
-                interpolate_all(value, &|_| None)
-                    .and_then(|resolved| registry_url(key, &resolved).map_err(NonEmptyVec::from))
-                    .map(|url| (scope.to_owned(), url))
-            }),
-    )
+fn parse_all(text: &Text) -> Validated<(Routes, Tokens), Error> {
+    let lines = entries(text)?;
+    let settings: BTreeMap<_, _> = lines.iter().map(|line| (line.key.as_str(), line)).collect();
+    let default = settings.get("registry").map(|line| registry_url(text, line)).transpose();
+    let scopes = validated::collect(settings.iter().filter_map(|(key, value)| {
+        let scope = key.strip_suffix(":registry").filter(|scope| scope.starts_with('@'))?;
+        Some(registry_url(text, value).map(|url| (scope.to_owned(), url)))
+    }))
     .map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
-    let tokens = read_tokens_all(text);
-    let ((default, scopes), tokens) = zip_validated(zip_validated(default, scopes), tokens)?;
+    let tokens = read_tokens_all(text, lines);
+    let ((default, scopes), tokens) = validated::zip(validated::zip(default, scopes), tokens)?;
+    // Only named Sofi registries may relax TLS, never npmrc strict-ssl=false.
     // Keep endpoint policies even when a Sofi scope or default supersedes the npmrc route.
     let strict_ssl =
         default.iter().chain(scopes.values()).cloned().map(|url| (url, true)).collect();
     Ok((Routes { default, scopes, strict_ssl }, tokens))
 }
 
-/// The routes and tokens of `text`; a later line wins over an earlier one.
-fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
-    parse_all(text).map_err(collapse_errors)
-}
-
 #[cfg(test)]
 mod tests {
 
+    use miette::Diagnostic as _;
     use rstest::rstest;
 
     use super::*;
     use crate::registry_url::TarballUrl;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
+
+    fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
+        parse_all(&Text::new(text.to_owned())).map_err(collapse_errors)
+    }
 
     /// The `Authorization` value `tokens` give a registry at `url`.
     fn bearer(tokens: &Tokens, url: &str) -> Result<Option<String>, ParseError> {
@@ -400,6 +426,47 @@ mod tests {
 
     fn registry_of(routes: &Routes, name: &str) -> Result<RegistryUrl, ParseError> {
         name.parse::<PackageName>().map(|name| routes.registry_for(&name))
+    }
+
+    #[rstest::fixture]
+    fn npmrc_template() -> String {
+        "registry=https://${HOST}\n//${HOST}/:_authToken=${TOKEN}".to_owned()
+    }
+
+    #[rstest]
+    #[case::literal_reference("secret${123}")]
+    #[case::literal_opening("secret${")]
+    fn expanded_tokens_are_not_interpolated_again(
+        npmrc_template: String,
+        #[case] token: &str,
+    ) -> TestResult {
+        let env = |name: &str| match name {
+            "HOST" => Some("h".to_owned()),
+            "TOKEN" => Some(token.to_owned()),
+            _ => None,
+        };
+        let text = Text::with_env(npmrc_template, env);
+        let registry = Registries::read(&text)?.of(&"lit".parse()?);
+        assert_eq!(registry.token().ok_or("missing token")?.expose(), format!("Bearer {token}"));
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::end("${")]
+    #[case::next_line("${OPEN\nregistry=${HOST}")]
+    fn an_unclosed_variable_is_an_error(#[case] input: &str) {
+        assert!(matches!(
+            interpolate(input, &|_| Some("value".to_owned())),
+            Err(Error::UnclosedVariable)
+        ));
+    }
+
+    #[test]
+    fn npmrc_cannot_disable_certificate_verification() -> TestResult {
+        let registries = Registries::read(&Text::new(format!("{SCOPED}strict-ssl=false")))?;
+        assert!(registries.of(&"lit".parse()?).strict_ssl());
+        assert!(registries.of(&"@acme/ui".parse()?).strict_ssl());
+        Ok(())
     }
 
     #[test]
@@ -589,6 +656,34 @@ mod tests {
         Ok(())
     }
 
+    #[rstest]
+    #[case::invalid_url("registry=secret", "the value of registry in .npmrc is not a registry URL")]
+    #[case::expanded(
+        "registry=${URL}",
+        "the expanded registry setting in .npmrc is not a registry URL"
+    )]
+    #[case::unclosed("registry=secret${", "unclosed variable reference in .npmrc")]
+    fn combined_errors_preserve_order_and_hide_values(#[case] route: &str, #[case] first: &str) {
+        let text = Text::with_env(format!("{route}\n//h/:_authToken=secret${{TOKEN}}"), |name| {
+            (name == "URL").then(|| "secret".to_owned())
+        });
+        let error = Registries::read(&text).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("{first}; the variable TOKEN that .npmrc uses is not set")
+        );
+    }
+
+    #[test]
+    fn invalid_expanded_registry_exposes_no_parser_diagnostic() {
+        let text = Text::with_env("registry=${URL}".to_owned(), |_| Some("private".to_owned()));
+        let error = Registries::read(&text).unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "SOFI0302");
+        assert!(error.diagnostic_source().is_none());
+        assert!(core::error::Error::source(&error).is_none());
+        assert!(!error.to_string().contains("private"));
+    }
+
     #[test]
     fn parse_all_accumulates_errors_across_routes_and_tokens() {
         let text = Text::new(
@@ -597,7 +692,7 @@ mod tests {
              //h/:_authToken=${TOKEN}\n"
                 .to_owned(),
         );
-        let errors = parse_all(text.as_str()).unwrap_err().into_vec();
+        let errors = parse_all(&text).unwrap_err().into_vec();
         assert_eq!(errors.len(), 4, "expected 4 accumulated errors, got {errors:?}");
         assert!(matches!(errors[0], Error::Url { ref key, .. } if key == "registry"));
         assert!(matches!(errors[1], Error::MissingVariable { ref name } if name == "HOST"));
@@ -605,6 +700,9 @@ mod tests {
         assert!(matches!(errors[3], Error::MissingVariable { ref name } if name == "TOKEN"));
 
         let combined = Registries::read(&text).unwrap_err();
+        assert_eq!(combined.code().unwrap().to_string(), "SOFI0304");
+        let codes = combined.related().unwrap().map(|error| error.code().unwrap().to_string());
+        assert_eq!(codes.collect::<Vec<_>>(), ["SOFI0303", "SOFI0300", "SOFI0300", "SOFI0300"]);
         assert!(
             matches!(combined, Error::Multiple { errors: ref nested } if nested.len() == 4),
             "expected Error::Multiple with 4 errors, got {combined:?}"

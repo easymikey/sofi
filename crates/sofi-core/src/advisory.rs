@@ -8,6 +8,7 @@ use crate::{fetch::RegistryError, package_name::PackageId};
 pub enum Error {
     /// The registry did not answer.
     #[error("the advisories of {id} could not be read")]
+    #[diagnostic(forward(source))]
     Lookup {
         /// The package release.
         id: PackageId,
@@ -18,6 +19,7 @@ pub enum Error {
     },
     /// A line of the answer is not an advisory.
     #[error("`{line}` is not an advisory of {id}: an id, a space, a title")]
+    #[diagnostic(code(SOFI0410))]
     Line {
         /// The package release.
         id: PackageId,
@@ -44,7 +46,9 @@ pub struct AdvisoryRecord {
 }
 
 /// One warning of a registry about one release.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
+#[error("{} {}: {id} {title}", package.name, package.version)]
+#[diagnostic(code(SOFI0411), severity(Warning))]
 pub struct Advisory {
     /// The package release.
     pub package: PackageId,
@@ -91,5 +95,44 @@ impl Advisory {
                 title: title.trim().to_owned(),
             })
             .ok_or_else(|| Error::Line { id: package.clone(), line: line.to_owned() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use miette::{Diagnostic as _, Severity};
+
+    #[test]
+    fn malformed_advisory_is_distinct_from_a_registry_warning() {
+        let id = PackageId {
+            name: "lit".parse().unwrap(),
+            version: crate::range::Version::parse("3.0.0").unwrap(),
+        };
+        let error = Advisory::parse(&id, "GHSA-1").unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "SOFI0410");
+        let warnings = Advisory::parse(&id, "GHSA-1 Input validation").unwrap();
+        let warning = warnings.first().unwrap();
+        assert_eq!(warning.code().unwrap().to_string(), "SOFI0411");
+        assert_eq!(warning.severity(), Some(Severity::Warning));
+    }
+
+    #[test]
+    fn lookup_keeps_request_specific_authorization_help() {
+        let id = PackageId {
+            name: "lit".parse().unwrap(),
+            version: crate::range::Version::parse("3.0.0").unwrap(),
+        };
+        let help = "check read permission for the audit endpoint";
+        let source = RegistryError::Unauthorized {
+            name: id.name.clone(),
+            authority: "packages.example".into(),
+            status: 403,
+            help: help.into(),
+        };
+        let error = Error::Lookup { id, source };
+        assert_eq!(error.code().unwrap().to_string(), "SOFI0315");
+        assert_eq!(error.help().unwrap().to_string(), help);
+        assert_eq!(error.diagnostic_source().unwrap().code().unwrap().to_string(), "SOFI0315");
     }
 }

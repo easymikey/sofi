@@ -1,16 +1,22 @@
+fn tag_enum(item: &syn::Item) -> Option<&syn::ItemEnum> {
+    let syn::Item::Enum(item) = item else { return None };
+    (item.ident == "Tag").then_some(item)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
+    use sofi_testkit::fixture;
+    use std::path::Path;
 
-    use quote::ToTokens;
+    use quote::{ToTokens, quote};
     use sofi::{Backend, Cache, Diagnostic, Elements, GeneratedModule, Html, Member, Pin, Pins};
 
     fn fixture(manifest: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("custom-elements.json"), manifest).unwrap();
+        fixture::write(dir.path().join("custom-elements.json"), manifest).unwrap();
         files
             .iter()
-            .try_for_each(|(name, text)| std::fs::write(dir.path().join(name), text))
+            .try_for_each(|(name, text)| fixture::write(dir.path().join(name), text))
             .unwrap();
         dir
     }
@@ -20,26 +26,21 @@ mod tests {
     }
 
     /// Compile and run a caller of the generated public API, without rendering markup.
-    fn run(generated: &GeneratedModule, caller: &str) {
+    fn run(generated: &GeneratedModule, caller: impl ToTokens) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("generated.rs"), generated.to_string()).unwrap();
+        fixture::write(dir.path().join("generated.rs"), generated.to_string()).unwrap();
         let main = dir.path().join("main.rs");
-        std::fs::write(
-            &main,
-            format!("mod generated; use generated::*;\nfn main() {{ {caller} }}\n"),
-        )
-        .unwrap();
+        let program = quote! {
+            mod generated;
+            use generated::*;
+            fn main() { #caller }
+        };
+        fixture::write(&main, program.to_string()).unwrap();
         let executable = dir.path().join("caller");
-        let compiled = Command::new("rustc")
-            .arg("--edition=2024")
-            .arg(&main)
-            .arg("-o")
-            .arg(&executable)
-            .output()
-            .unwrap();
-        assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
-        let output = Command::new(&executable).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let compiled = fixture::rustc().arg(&main).arg("-o").arg(&executable).output().unwrap();
+        assert!(compiled.status.success(), "{}", String::from_utf8(compiled.stderr).unwrap());
+        let output = fixture::run_binary(&executable).unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8(output.stderr).unwrap());
     }
 
     fn public_tags(generated: &GeneratedModule) -> Vec<String> {
@@ -47,9 +48,8 @@ mod tests {
             .unwrap()
             .items
             .iter()
-            .filter_map(|item| syn::parse2::<syn::ItemEnum>(item.to_token_stream()).ok())
-            .find(|item| item.ident == "Tag")
-            .unwrap()
+            .find_map(super::tag_enum)
+            .expect("generated Tag enum")
             .variants
             .iter()
             .map(|variant| variant.ident.to_string())
@@ -65,7 +65,7 @@ mod tests {
         assert_eq!(public_tags(&generated), ["XWidget"]);
         run(
             &generated,
-            r#"
+            quote! {
                 let _widget = XWidget::new().mode(Mode::Class).base_mode(BaseMode::Base);
                 assert_eq!(Mode::Shared.as_str(), "shared");
                 assert_eq!(Detail { count: 3.0 }.count, 3.0);
@@ -73,7 +73,7 @@ mod tests {
                 assert_eq!(Tag::XWidget.name(), "x-widget");
                 assert_eq!(XWidget::MODULE, "register.js");
                 assert_eq!(module_imports(&[Tag::XWidget]), ["register.js"]);
-            "#,
+            },
         );
     }
 
@@ -112,12 +112,12 @@ mod tests {
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
-            r#"
+            quote! {
                 let _red = XPalette::new().color(Color::Red);
                 let _blue = XPalette::new().color(Color::Blue);
                 assert_eq!(Color::Red.as_str(), "red");
                 assert_eq!(Color::Blue.as_str(), "blue");
-            "#,
+            },
         );
     }
 
@@ -148,13 +148,13 @@ mod tests {
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
-            r#"
+            quote! {
                 let _palette = XPalette::new()
                     .public_color(Public::Red)
                     .local_color(Inner::Blue);
                 assert_eq!(Public::Red.as_str(), "red");
                 assert_eq!(Inner::Blue.as_str(), "blue");
-            "#,
+            },
         );
     }
 
@@ -176,10 +176,10 @@ mod tests {
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
-            r#"
+            quote! {
                 let _palette = XPalette::new().color(Color::Public);
                 assert_eq!(Color::Public.as_str(), "public");
-            "#,
+            },
         );
     }
 
@@ -193,13 +193,13 @@ mod tests {
         let name = format!("p{number}");
         let pin = Pin { version: "1.0.0".parse().unwrap(), integrity: integrity.parse().unwrap() };
         let package = cache.package(&pin.integrity);
-        std::fs::create_dir_all(package.path()).unwrap();
-        std::fs::write(
+        fixture::create_dir(package.path()).unwrap();
+        fixture::write(
             package.path().join("package.json"),
             format!(r#"{{"name":"{name}","version":"1.0.0","types":"index.d.ts"}}"#),
         )
         .unwrap();
-        std::fs::write(package.path().join("index.d.ts"), source).unwrap();
+        fixture::write(package.path().join("index.d.ts"), source).unwrap();
         (name.parse().unwrap(), pin)
     }
 
@@ -249,10 +249,10 @@ mod tests {
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
-            r#"
+            quote! {
                 let _widget = XWidget::new().value(U::Deep);
                 assert_eq!(U::Deep.as_str(), "deep");
-            "#,
+            },
         );
     }
 
@@ -278,11 +278,11 @@ mod tests {
         assert_eq!(public_tags(&generated), ["XLocal"]);
         run(
             &generated,
-            r#"
+            quote! {
                 let _local = XLocal::new().local(true);
                 assert_eq!(Tag::XLocal.name(), "x-local");
                 assert_eq!(module_imports(&[Tag::XLocal]), ["local.js"]);
-            "#,
+            },
         );
     }
 
@@ -307,12 +307,12 @@ mod tests {
         assert_eq!(public_tags(&generated), ["XExplicit"]);
         run(
             &generated,
-            r#"
+            quote! {
                 let _explicit = XExplicit::new();
                 assert_eq!(Tag::XExplicit.name(), "x-explicit");
                 assert_eq!(XExplicit::MODULE, "register.js");
                 assert_eq!(module_imports(&[Tag::XExplicit]), ["register.js"]);
-            "#,
+            },
         );
     }
 
@@ -340,11 +340,11 @@ mod tests {
         assert_eq!(public_tags(&generated), ["XShared"]);
         run(
             &generated,
-            r#"
+            quote! {
                 let _shared = XShared::new().first(true);
                 assert_eq!(XShared::MODULE, "first.js");
                 assert_eq!(module_imports(&[Tag::XShared]), ["first.js"]);
-            "#,
+            },
         );
     }
 
@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(generated.diagnostics, []);
         run(
             &generated,
-            r#"
+            quote! {
                 let _button = AcmeButton::new()
                     .color(ButtonColor::Brand)
                     .appearance(ButtonAppearance::Outlined)
@@ -371,7 +371,7 @@ mod tests {
                     module_imports(&[Tag::AcmeButton]),
                     ["@acme/wc/components/button/define"]
                 );
-            "#,
+            },
         );
     }
 }

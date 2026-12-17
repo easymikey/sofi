@@ -13,6 +13,20 @@ mod tests {
         );
     }
 
+    #[rstest::rstest]
+    #[case::quotes_and_ampersand(
+        r#"a" onclick="alert(1)&b"#,
+        "a&quot; onclick=&quot;alert(1)&amp;b"
+    )]
+    #[case::angle_brackets_and_entity("é<>&lt;", "é&lt;&gt;&amp;lt;")]
+    fn slot_html_escapes_attribute_value(#[case] slot: &str, #[case] escaped: &str) {
+        use generated::button::{SlButton, Slottable};
+
+        let plain = SlButton::new().to_string();
+        let (start, rest) = plain.split_at_checked(SlButton::OPEN).unwrap();
+        assert_eq!(SlButton::new().slot_html(slot), format!(r#"{start} slot="{escaped}"{rest}"#));
+    }
+
     #[test]
     fn literal_enums_keep_raw_values() {
         assert_eq!(XAMode::AB.as_str(), "a&<>\"b");

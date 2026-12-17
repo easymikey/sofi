@@ -1,11 +1,13 @@
 //! Host-type partitioning and union-arm helpers over Oxc TypeScript AST nodes.
 
+use core::fmt::Write as _;
+
 use oxc_ast::ast::{TSType, TSTypeName, TSTypeReference};
 use oxc_span::GetSpan;
 
 use super::{
     HostKind,
-    typescript::{TypeLookup, text_of, type_arguments, union_members, unparen},
+    typescript::{TypeLookup, type_arguments, union_members, unparen},
 };
 
 /// Partitions a type's top-level union members into `(host_arms, rest_arms)`.
@@ -23,7 +25,26 @@ pub(super) fn has_host_member<'a>(ty: &'a TSType<'a>, scope: Option<&TypeLookup<
 
 /// The source texts of `types` joined as a TS union.
 pub(super) fn union_text<'a>(types: &[&'a TSType<'a>], source: &str) -> String {
-    types.iter().map(|member| text_of(member.span(), source)).collect::<Vec<_>>().join(" | ")
+    let mut output = String::new();
+    let () = write_separated(&mut output, types, " | ", |out, member| {
+        out.write_str(member.span().source_text(source))
+    })
+    .unwrap_or(());
+    output
+}
+
+pub(super) fn write_separated<T>(
+    out: &mut String,
+    items: &[T],
+    separator: &str,
+    mut write_item: impl FnMut(&mut String, &T) -> core::fmt::Result,
+) -> core::fmt::Result {
+    let Some((first, rest)) = items.split_first() else { return Ok(()) };
+    write_item(out, first)?;
+    rest.iter().try_for_each(|item| {
+        out.write_str(separator)?;
+        write_item(out, item)
+    })
 }
 
 /// Whether `ty` only exists in JS: DOM and built-in objects, promises,
@@ -37,17 +58,15 @@ pub(super) fn host_kind<'a>(
     ty: &'a TSType<'a>,
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<HostKind> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "non-host TS AST variants cleanly yield None"
-    )]
-    match unparen(ty) {
-        TSType::TSFunctionType(_) | TSType::TSConstructorType(_) => Some(HostKind::Function),
-        TSType::TSArrayType(array) => {
-            is_host(&array.element_type, scope).then_some(HostKind::Opaque)
-        }
-        TSType::TSTypeReference(reference) => host_reference(reference, scope),
-        _ => None,
+    let ty = unparen(ty);
+    if matches!(ty, TSType::TSFunctionType(_) | TSType::TSConstructorType(_)) {
+        Some(HostKind::Function)
+    } else if let TSType::TSArrayType(array) = ty {
+        is_host(&array.element_type, scope).then_some(HostKind::Opaque)
+    } else if let TSType::TSTypeReference(reference) = ty {
+        host_reference(reference, scope)
+    } else {
+        None
     }
 }
 
@@ -62,20 +81,19 @@ pub(super) fn host_reference<'a>(
     if scope.is_some_and(|scope| scope.declares(name)) {
         return None;
     }
-    let params = type_arguments(reference);
-    host_name_kind(name, &params, scope)
+    host_name_kind(name, type_arguments(reference), scope)
 }
 
 pub(super) fn host_name_kind<'a>(
     name: &str,
-    params: &[&'a TSType<'a>],
+    params: &'a [TSType<'a>],
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<HostKind> {
     match (name, params) {
         ("Array" | "ReadonlyArray", [element]) => {
             is_host(element, scope).then_some(HostKind::Opaque)
         }
-        ("Function", []) => Some(HostKind::Function),
+        ("Function" | "function", []) => Some(HostKind::Function),
         ("Element", []) => Some(HostKind::Element),
         ("Date", []) => Some(HostKind::Date),
         (
@@ -433,6 +451,17 @@ mod tests {
         assert_eq!(parse_in(expr, Some(&scope)), expected);
     }
 
+    #[rstest::rstest]
+    #[case::direct("declare const first: typeof first;")]
+    #[case::mutual("declare const first: typeof second; declare const second: typeof first;")]
+    fn cyclic_typeof_is_unknown(#[case] values: &str) {
+        let dts = format!("{values} export type Selection = typeof first;");
+        assert_eq!(
+            parse_dts("a.d.ts", &dts, "Selection").kind,
+            ValueKind::Unknown("Selection".into())
+        );
+    }
+
     fn parse_dts(file: &str, dts: &str, expr: &str) -> ValueType {
         use std::path::Path;
 
@@ -444,6 +473,200 @@ mod tests {
             Declarations::new(Path::new("").into(), [(file.into(), defs)].into(), None, None);
         let scope = TypeLookup::new(&package, Path::new(file), &[]);
         parse_in(expr, Some(&scope))
+    }
+
+    #[test]
+    fn preserves_host_spelling_without_free_type_references() {
+        let text = "Promise<  { T: 'T'; fn<T>(x: T): T; q: ns.T } /* T */ >";
+        let dts = format!("type Wrapped<T> = {text};");
+        assert_eq!(
+            parse_dts("a.d.ts", &dts, "Wrapped<string>").kind,
+            ValueKind::JsOnly(HostValue { kind: HostKind::Opaque, text: text.to_owned() })
+        );
+    }
+
+    #[test]
+    fn cached_alias_preserves_argument_spelling() {
+        let dts = "type Callback<T> = (x: T) => T;";
+        let actual =
+            parse_dts("a.d.ts", dts, "[Callback<string | number>, Callback<| string | number>][1]");
+        assert_eq!(
+            actual.kind,
+            ValueKind::JsOnly(HostValue {
+                kind: HostKind::Function,
+                text: "(x: | string | number) => | string | number".into(),
+            })
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::references_only(
+        "(T: { T: T; 'T': 'T'; fn<T>(x: T): T; after: T }) => `T-${T}`",
+        "number",
+        "(T: { T: number; 'T': 'T'; fn<T>(x: T): T; after: number }) => `T-${number}`"
+    )]
+    #[case::shadowing(
+        "(f: <T>(x: T) => T, m: { [T in keyof T]: T }) => T extends Promise<infer T> ? T : T",
+        "string",
+        "(f: <T>(x: T) => T, m: { [T in keyof string]: T }) => string extends Promise<infer T> ? T : string"
+    )]
+    #[case::nested_scopes(
+        "(f: <T>(x: <T>() => T) => T) => T extends [infer T, infer T] ? (T extends infer T ? T : T) : T",
+        "string",
+        "(f: <T>(x: <T>() => T) => T) => string extends [infer T, infer T] ? (T extends infer T ? T : T) : string"
+    )]
+    #[case::precedence(
+        "(xs: T[], key: keyof T) => [T['x'], T & U, (T)[], T?, ...T[]]",
+        "A | B",
+        "(xs: (A | B)[], key: keyof (A | B)) => [(A | B)['x'], (A | B) & U, (A | B)[], (A | B)?, ...(A | B)[]]"
+    )]
+    #[case::leading_union(
+        "(x: null | T) => [T[], T]",
+        "| A /* keep */ | B",
+        "(x: null | (| A /* keep */ | B)) => [(| A /* keep */ | B)[], | A /* keep */ | B]"
+    )]
+    #[case::leading_intersection("(x: U & T) => T", "& A & B", "(x: U & (& A & B)) => & A & B")]
+    #[case::callback_argument(
+        "(x: T | null) => Promise<T>",
+        "() => number",
+        "(x: (() => number) | null) => Promise<() => number>"
+    )]
+    fn substitutes_free_type_references_in_callbacks(
+        #[case] body: &str,
+        #[case] argument: &str,
+        #[case] expected: &str,
+    ) {
+        let dts = format!("type Callback<T> = {body};");
+        let actual = parse_dts("a.d.ts", &dts, &format!("Callback<{argument}>"));
+        assert_eq!(
+            actual.kind,
+            ValueKind::JsOnly(HostValue { kind: HostKind::Function, text: expected.to_owned() })
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::scalar("true", ValueKind::Boolean)]
+    #[case::union("false | number", ValueKind::Union(vec![UnionMember::Boolean, UnionMember::Number]))]
+    #[case::field("{ ok: true }", ValueKind::Json(JsonShape::Object {
+        name: None,
+        fields: vec![Field { name: "ok".into(), shape: JsonShape::Boolean, presence: Presence::Required }],
+        dropped: vec![],
+    }))]
+    #[case::nullable_callbacks(
+        "{ z: (() => void) | null; b: number; a: undefined | (() => string); c: string | null }",
+        ValueKind::Json(JsonShape::Object {
+            name: None,
+            fields: vec![
+                Field { name: "b".into(), shape: JsonShape::Number, presence: Presence::Required },
+                Field { name: "c".into(), shape: JsonShape::String, presence: Presence::Optional },
+            ],
+            dropped: vec!["z".into(), "a".into()],
+        })
+    )]
+    #[case::map(
+        "Record<`data-${string}`, string>",
+        ValueKind::Json(JsonShape::Map(Box::new(JsonShape::String)))
+    )]
+    #[case::callback("function", ValueKind::JsOnly(HostValue { kind: HostKind::Function, text: "function".into() }))]
+    fn lowers_literals_pattern_keys_and_callbacks(
+        #[case] input: &str,
+        #[case] expected: ValueKind,
+    ) {
+        assert_eq!(parse_type(input).kind, expected);
+    }
+
+    #[test]
+    fn function_names_are_not_rewritten() {
+        assert_eq!(parse_type("__func__").kind, ValueKind::Unknown("__func__".into()));
+        assert_eq!(parse_type("'function' | 'myfunction'").kind, lit(&["function", "myfunction"]));
+        assert_eq!(
+            parse_type("function | undefined"),
+            ValueType {
+                kind: ValueKind::JsOnly(HostValue {
+                    kind: HostKind::Function,
+                    text: "function".into()
+                }),
+                nullish: Nullish::Undefined,
+            }
+        );
+    }
+
+    #[test]
+    fn child_field_overrides_inherited_type_and_presence() {
+        let dts = "interface Base { value?: string } interface Child extends Base { value: 'yes' }";
+        let expected = parse_dts("a.d.ts", "interface Child { value: 'yes' }", "Child");
+        assert_eq!(parse_dts("a.d.ts", dts, "Child"), expected);
+    }
+
+    #[rstest::rstest]
+    #[case::negative("Prev = -1, Current, Next", ["-1", "0", "1"])]
+    #[case::flags("Prev = 1 << 0, Current = Prev | 2, Next", ["1", "3", "4"])]
+    #[case::masked_shifts("Prev = -9 >> 33, Current = -1 >>> -1, Next = 3 << 34", ["-5", "1", "12"])]
+    #[case::js_integers("Prev = 4294967299.9 & 7, Current = Prev ^ 6, Next = -7 % 3", ["3", "5", "-1"])]
+    #[case::powers("Prev = 2 ** -1, Current = 2 ** 16, Next", ["0.5", "65536", "65537"])]
+    #[case::qualified("Prev, Current, Next = ~(Step.Current << 1)", ["0", "1", "-3"])]
+    fn enum_counts_from_initializer(#[case] members: &str, #[case] values: [&str; 3]) {
+        let dts = &format!("enum Step {{ {members} }}");
+        let actual = parse_dts("a.d.ts", dts, "Step");
+        assert_eq!(
+            actual,
+            alias_ty(
+                "Step",
+                ["Prev", "Current", "Next"]
+                    .into_iter()
+                    .zip(values)
+                    .map(|(label, text)| UnionMember::NumberLiteral {
+                        text: text.into(),
+                        label: Some(label.into())
+                    })
+                    .collect()
+            )
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::implicit_after_string("A = 'a', B")]
+    #[case::forward_reference("A = B | 1, B = 2")]
+    #[case::infinite("A = 1 / 0")]
+    #[case::nonfinite_operand("A = (1 / 0) | 2")]
+    #[case::boolean_operand("A = (1 < 2) + 1")]
+    #[case::side_effect("A = (f(), 1) + 2")]
+    fn enum_rejects_unknown_values(#[case] members: &str) {
+        let ty = parse_dts("a.d.ts", &format!("enum Invalid {{ {members} }}"), "Invalid");
+        assert_eq!(ty.kind, ValueKind::Unknown("Invalid".into()));
+    }
+
+    #[rstest::rstest]
+    #[case::radix("'0x10' extends `${number}` ? boolean : string")]
+    #[case::whitespace("'\u{feff}0b10 ' extends `${infer N extends number}` ? boolean : string")]
+    #[case::radix_sign("'0x+1' extends `${number}` ? string : boolean")]
+    #[case::empty("'' extends `${number}` ? string : boolean")]
+    #[case::exponent("`${1e21}` extends '1e+21' ? boolean : string")]
+    #[case::pattern("'inf' extends `${number}` ? string : boolean")]
+    #[case::inferred("'NaN' extends `${infer N extends number}` ? string : boolean")]
+    fn template_number_semantics(#[case] expr: &str) {
+        assert_eq!(parse_type(expr).kind, ValueKind::Boolean);
+    }
+
+    #[test]
+    fn noncanonical_number_capture_widens() {
+        let ty = parse_type("'0o10' extends `${infer N extends number}` ? N : never");
+        assert_eq!(ty.kind, ValueKind::Number);
+    }
+
+    #[test]
+    fn const_numbers_use_js_arithmetic_and_keys() {
+        let dts = "const obj = { 1e21: 1 << 31, ['x']: -1 >>> 0 } as const; type Values = (typeof obj)[1e21 | 'x'];";
+        assert_eq!(
+            parse_dts("a.d.ts", dts, "Values"),
+            alias_ty("Values", vec![num_lit("-2147483648"), num_lit("4294967295")])
+        );
+    }
+
+    #[test]
+    fn computed_identifier_is_not_a_literal_key() {
+        let dts = "const obj = { [key]: 1 } as const; type Keys = keyof typeof obj;";
+        assert_eq!(parse_dts("a.d.ts", dts, "Keys").kind, ValueKind::Unknown("Keys".into()));
     }
 
     fn str_lit(value: &str) -> UnionMember {
@@ -598,15 +821,20 @@ mod tests {
 
     #[test]
     fn lowers_intrinsic_and_shadowed_referrer_policy() {
-        #[expect(
-            clippy::wildcard_enum_match_arm,
-            reason = "test only expects Union for ReferrerPolicy"
-        )]
-        let ref_members = match super::super::eval::referrer_policy_analysis().ty.kind {
-            ValueKind::Union(members) => Some(members),
-            _ => None,
-        }
-        .unwrap();
+        let ref_members = [
+            "",
+            "no-referrer",
+            "no-referrer-when-downgrade",
+            "origin",
+            "origin-when-cross-origin",
+            "same-origin",
+            "strict-origin",
+            "strict-origin-when-cross-origin",
+            "unsafe-url",
+        ]
+        .into_iter()
+        .map(str_lit)
+        .collect();
         assert_eq!(
             parse_dts("a.d.ts", "", "ReferrerPolicy"),
             alias_ty("ReferrerPolicy", ref_members)

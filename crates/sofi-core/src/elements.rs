@@ -34,6 +34,7 @@ pub enum Error {
     },
     /// The manifest declares no element.
     #[error("{manifest} has no custom elements")]
+    #[diagnostic(code(SOFI0510))]
     NoElements {
         /// The manifest.
         manifest: Manifest,
@@ -43,6 +44,7 @@ pub enum Error {
         "cannot generate from {manifest}: {}",
         reasons.join("; ")
     )]
+    #[diagnostic(code(SOFI0521))]
     Generator {
         /// The manifest.
         manifest: Manifest,

@@ -10,8 +10,12 @@ The workspace layers flow in one direction:
 
 - `sofi-types`: internal shared types.
 - `sofi`: the `build.rs` codegen library.
-- `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates (verified by [tests/architecture.rs](tests/architecture.rs)).
+- `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
+- `sofi-io`: filesystem, environment and process adapters for `sofi` and `sofi-cli`. Publish it before those crates.
+- `sofi-testkit`: unpublished test fixtures, including the local HTTP server. Use `sofi_testkit::fixture` for on-disk fixtures in unit and integration tests.
 - `sofi-cli`: thin I/O shell around `sofi-core`.
+
+[Architecture tests](tests/architecture.rs) check the core's workspace dependencies, reject lint suppressions in handwritten sources and compare shell Clippy settings against the root policy.
 
 Follow these design rules across all crates:
 
@@ -42,6 +46,8 @@ just check
 
 `just check` runs formatting, spelling, lints, tests, and documentation checks. While iterating locally, run the targeted suite for your change:
 
+- `just test-consumer` fetches locked dependencies, generates a fresh app with `sofi new`, then runs the app's tests and the README example offline.
+- `just check-features` checks dependency isolation for Maud templates, Axum builds and Maud-only tests with `cargo tree`, without compiling them.
 - `just test <filter>` (for example `just test registry` or `just test -p sofi-core`) runs fast unit and integration tests without `trybuild` or doctests.
 - `cargo test -p sofi-tests --all-features --locked` verifies the generator API, output, and diagnostics.
 - `cargo test -p sofi-compile-tests --features maud --locked` compiles generated bindings in a consumer crate (replace `maud` with `leptos` or `dioxus` to check another backend).

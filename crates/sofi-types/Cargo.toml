@@ -14,16 +14,26 @@ include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:miette", "dep:url"]
+model = [
+    "dep:data-encoding",
+    "dep:nodejs-semver",
+    "dep:percent-encoding",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:thiserror",
+]
+config = ["model", "dep:miette", "dep:url"]
+cli = ["config", "dep:clap"]
 
 [dependencies]
-base64.workspace = true
 clap = { workspace = true, optional = true }
+data-encoding = { workspace = true, optional = true }
 miette = { workspace = true, optional = true }
-nodejs-semver.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
+nodejs-semver = { workspace = true, optional = true }
+percent-encoding = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 
 [dev-dependencies]

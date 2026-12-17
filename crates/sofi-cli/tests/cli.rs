@@ -158,8 +158,8 @@ mod tests {
         );
     }
 
-    /// `sofi gen` of `input` into `out` fails with the two lines `head input` and a cause.
-    fn assert_fails_with(out: &Path, input: &Path, head: &str) {
+    /// `sofi gen` of `input` fails with `head input`, a cause and the code's help.
+    fn assert_fails_with(out: &Path, input: &Path, head: &str, code: &str) {
         let output = generate(&[
             OsStr::new("--manifest"),
             input.as_os_str(),
@@ -167,12 +167,16 @@ mod tests {
             out.as_os_str(),
         ])
         .unwrap();
-        assert!(!output.status.success());
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
         let text = stderr(&output);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "{text}");
+        assert_eq!(lines.len(), 4, "{text}");
         assert_eq!(lines.first(), Some(&format!("  × {head} {}", input.display()).as_str()));
         assert!(lines.get(1).is_some_and(|line| line.starts_with("  ╰─▶ ")), "{text}");
+        let help = sofi_core::diagnostics::lookup(code).unwrap().help;
+        assert_eq!(lines[2], format!("  help: {help}"));
+        assert_eq!(lines[3], format!("        Run `sofi explain {code}` for details."));
     }
 
     /// The JSON diagnostics `sofi gen` of `manifest` prints for `backend`, writing into `dir`.
@@ -266,6 +270,8 @@ mod tests {
                     "  ╰─▶   × the output {} is one file but 2 manifests are given",
                     target.display()
                 ),
+                "        help: Use a directory output or pass only one manifest.".to_owned(),
+                "              Run `sofi explain SOFI0952` for details.".to_owned(),
                 String::new(),
             ]
         );
@@ -277,8 +283,8 @@ mod tests {
         let out = tmp.path();
         let bad = out.join("bad.json");
         std::fs::write(&bad, "{ not json").unwrap();
-        assert_fails_with(out, &bad, "cannot parse the manifest");
-        assert_fails_with(out, &out.join("missing.json"), "cannot read");
+        assert_fails_with(out, &bad, "cannot parse the manifest", "SOFI0506");
+        assert_fails_with(out, &out.join("missing.json"), "cannot read", "SOFI0500");
     }
 
     #[test]
@@ -310,7 +316,7 @@ mod tests {
         assert_eq!(
             stderr(&foreign),
             format!(
-                "  × cannot place {:?}\n  ╰─▶ {} exists and was not written by sofi; move it or pick another path\n",
+                "  × cannot place {:?}\n  ╰─▶ {} exists and was not written by sofi; move it or pick another path\n  help: Keep the existing file and choose a different output path.\n        Run `sofi explain SOFI0518` for details.\n",
                 "button.rs",
                 file.display()
             )
@@ -491,9 +497,13 @@ mod tests {
             "json".as_ref(),
         ])
         .unwrap();
+        assert_eq!(json.status.code(), Some(0));
+        assert_eq!(stderr(&json), "");
         let objects = stdout_records(&json).unwrap();
         assert_eq!(objects.len(), 2, "{objects:?}");
         assert!(objects.iter().any(|object| has(object, "/kind", "warn")
+            && has(object, "/code", "SOFI0602")
+            && has(object, "/help", "Keep one declaration per tag in the manifest.")
             && has(object, "/diagnostic/kind", "duplicate_tag")
             && has(object, "/diagnostic/tag", "x-a")));
         let manifest_path = manifest.to_str().ok_or("manifest path is not UTF-8").unwrap();
@@ -501,7 +511,9 @@ mod tests {
             object,
             "/diagnostic/kind",
             "invalid_package_json"
-        ) && has(object, "/manifest", manifest_path)));
+        ) && has(object, "/manifest", manifest_path)
+            && has(object, "/code", "SOFI0601")
+            && has(object, "/help", "Fix the reported package.json and rerun generation.")));
         let quiet = generate(&[
             "--manifest".as_ref(),
             manifest.as_os_str(),
@@ -539,6 +551,48 @@ mod tests {
         assert!(dioxus.iter().all(|object| !has(object, "/kind", "warn")), "{dioxus:?}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn standalone_jobs_share_one_formatter_and_only_fall_back_when_missing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        library(dir, "a", &fixture("button.json")).unwrap();
+        library(dir, "b", &fixture("named.json")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            concat!(
+                "[dependencies]\n",
+                "a = { path = 'a', output = 'out/a', layout = 'modules', backend = 'leptos' }\n",
+                "b = { path = 'b', output = 'out/b.rs', backend = 'dioxus' }\n",
+            ),
+        )
+        .unwrap();
+        let formatter = dir.join("rustfmt");
+        std::fs::write(&formatter, "#!/bin/sh\necho called >> calls\nexit 1\n").unwrap();
+        std::fs::set_permissions(&formatter, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let run =
+            || bin().current_dir(dir).env("PATH", dir).args(["gen", "--cache", "cache"]).output();
+        let failed = run().unwrap();
+        assert_eq!(failed.status.code(), Some(2), "{}", stderr(&failed));
+        assert!(stderr(&failed).contains("cannot format generated Rust"));
+        assert!(!dir.join("out").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap(), "called\n");
+
+        std::fs::remove_file(formatter).unwrap();
+        let fallback = run().unwrap();
+        assert!(fallback.status.success(), "{}", stderr(&fallback));
+        let leptos = std::fs::read_to_string(dir.join("out/a/mod.rs")).unwrap();
+        let dioxus = std::fs::read_to_string(dir.join("out/b.rs")).unwrap();
+        assert!(leptos.contains("view!") && dioxus.contains("rsx!"));
+        assert!(
+            [leptos, dioxus]
+                .iter()
+                .all(|code| !code.contains("__sofi_body_") && !code.contains("rustfmt::skip"))
+        );
+    }
+
     #[test]
     fn gen_without_manifests_runs_every_config_entry() {
         let tmp = tempfile::tempdir().unwrap();
@@ -556,9 +610,12 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::single_file("out/mod.rs")]
-    #[case::file_per_manifest("out")]
-    fn file_layout_leaves_adjacent_generated_files_alone(#[case] target: &str) {
+    #[case::single_file("out/mod.rs", "out/mod.rs")]
+    #[case::file_per_manifest("out", "out/_mod.rs")]
+    fn file_layout_leaves_adjacent_generated_files_alone(
+        #[case] target: &str,
+        #[case] generated: &str,
+    ) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         library(dir, "mod", &fixture("button.json")).unwrap();
@@ -582,7 +639,7 @@ mod tests {
             let output = run(manifest, target, extra).unwrap();
             assert!(output.status.success(), "{}", stderr(&output));
             assert_eq!(std::fs::read(&neighbor).unwrap(), expected);
-            assert!(dir.join("out/mod.rs").is_file());
+            assert!(dir.join(generated).is_file());
         }
     }
 
@@ -658,6 +715,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("  help: give each entry its own output"), "{text}");
+        assert_eq!(text.matches("SOFI0517").count(), 1, "{text}");
         assert!(!dir.join("src/out.rs").exists());
         let inside = gen_config(
             dir,
@@ -737,6 +795,7 @@ mod tests {
         ).unwrap();
         assert_eq!(config.status.code(), Some(2), "{}", stderr(&config));
         assert!(stderr(&config).contains("overlaps a"), "{}", stderr(&config));
+        assert!(stderr(&explicit).contains("SOFI0956") && stderr(&config).contains("SOFI0956"));
         assert_eq!(std::fs::read_to_string(module).unwrap(), saved);
         let untouched = ["other.rs", "ui.rs", "modules", "src/ui.rs", "src/gen/button.rs"];
         assert!(untouched.iter().all(|name| !dir.join(name).exists()));
@@ -805,6 +864,7 @@ mod tests {
         assert_eq!(flags.status.code(), Some(2));
         let text = stderr(&flags);
         assert!(text.contains("--backend") && text.contains("--only"), "{text}");
+        assert_eq!(text.matches("SOFI0957").count(), 2, "{text}");
         let output =
             gen_config(dir, entries, &["-o".as_ref(), dir.join("x.rs").as_os_str()]).unwrap();
         assert_eq!(output.status.code(), Some(2));
@@ -951,7 +1011,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             stderr(&output),
-            "  × cannot read missing.html\n  ╰─▶ No such file or directory (os error 2)\n"
+            "  × cannot read missing.html\n  ╰─▶ No such file or directory (os error 2)\n  help: Check that the path names a readable file and that you can enter its parent directories.\n        Run `sofi explain SOFI0100` for details.\n"
         );
     }
 
@@ -966,6 +1026,8 @@ mod tests {
             .arg(&page)
             .output()
             .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(stderr(&output), "");
         let lines: Vec<serde_json::Value> =
             stdout(&output).lines().map(serde_json::from_str).collect::<Result<_, _>>().unwrap();
         let typo = lines
@@ -981,6 +1043,8 @@ mod tests {
                 "line": 13,
                 "tag": "sl-buton",
                 "message": "unknown element <sl-buton> (did you mean <sl-button>?)",
+                "code": "SOFI0701",
+                "help": "Check the tag spelling, selected manifests and rename rules.",
             })
         );
     }
@@ -1174,7 +1238,7 @@ mod tests {
         let text = stderr(&output);
         let heads = text.lines().filter(|line| *line == "  × cannot generate from the flags given");
         let causes = text.lines().filter(|line| line.starts_with("  ╰─▶ "));
-        assert_eq!((heads.count(), causes.count(), text.lines().count()), (2, 2, 6), "{text}");
+        assert_eq!((heads.count(), causes.count(), text.lines().count()), (2, 2, 10), "{text}");
     }
 
     #[test]
@@ -1328,13 +1392,170 @@ mod tests {
                     "  ╰─▶   × the layout modules writes a directory, not the file {}",
                     dir.join("x.rs").display()
                 ),
+                "        help: Use a directory output for the modules and features layouts."
+                    .to_owned(),
+                "              Run `sofi explain SOFI0530` for details.".to_owned(),
                 String::new(),
                 format!("  × cannot use the entry c of {}", config.display()),
                 format!("  ╰─▶   × {} names a, not c", dir.join("a/package.json").display()),
+                "        help: Match the dependency key to the name in the intended package.json."
+                    .to_owned(),
+                "              Run `sofi explain SOFI0527` for details.".to_owned(),
                 String::new(),
             ],
             "{text}"
         );
+    }
+
+    #[test]
+    fn explain_works_without_a_valid_project() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sofi.toml"), "[broken").unwrap();
+        let output =
+            bin().current_dir(dir.path()).args(["-q", "explain", "SOFI0001"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let text = stdout(&output);
+        let entry = sofi_core::diagnostics::lookup("SOFI0001").unwrap();
+        let parts = [
+            entry.code,
+            entry.title,
+            entry.explanation,
+            entry.help,
+            entry.incorrect,
+            entry.correct,
+        ];
+        assert!(parts.iter().chain(entry.related).all(|part| text.contains(part)), "{text}");
+    }
+
+    #[rstest::rstest]
+    #[case::unknown("SOFI9999")]
+    #[case::case_sensitive("sofi0001")]
+    #[case::sensitive("https://user:secret@example.com")]
+    fn explain_rejects_unknown_codes_without_echoing_input(#[case] code: &str) {
+        let output = bin().args(["explain", code]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0002") && text.contains("sofi explain --list"), "{text}");
+        assert!(!text.contains(code));
+    }
+
+    #[rstest::rstest]
+    #[case::missing(&["explain"])]
+    #[case::conflict(&["explain", "--list", "SOFI0001"])]
+    #[case::global(&["-v", "explain", "--list", "-q"])]
+    fn explain_syntax_errors_keep_clap_usage(#[case] args: &[&str]) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0001") && text.contains("Usage: sofi explain"), "{text}");
+    }
+
+    #[test]
+    fn explain_lists_the_catalog_in_order() {
+        let output = bin().args(["explain", "--list", "--verbose"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        let expected =
+            sofi_core::diagnostics::entries().map(|e| format!("{}  {}", e.code, e.title));
+        assert!(stdout(&output).lines().eq(expected));
+
+        let json = bin().args(["explain", "--list", "--format", "json"]).output().unwrap();
+        assert_eq!(json.status.code(), Some(0));
+        assert!(
+            stdout_records(&json).unwrap().into_iter().eq(sofi_core::diagnostics::entries()
+                .map(|entry| serde_json::json!({"code": entry.code, "title": entry.title})))
+        );
+    }
+
+    #[test]
+    fn explain_prints_a_single_json_article() {
+        let entry = sofi_core::diagnostics::lookup("SOFI0001").unwrap();
+        let output = bin().args(["explain", "--format", "json", entry.code]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(stderr(&output), "");
+        assert_eq!(
+            stdout_records(&output).unwrap(),
+            [serde_json::json!({
+                "code": entry.code, "title": entry.title, "help": entry.help,
+                "explanation": entry.explanation, "incorrect": entry.incorrect,
+                "correct": entry.correct, "related": entry.related,
+            })]
+        );
+    }
+
+    #[test]
+    fn explain_reports_unknown_codes_as_json_on_stderr() {
+        let output = bin().args(["explain", "--format", "json", "bad"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert!(has(&error, "/code", "SOFI0002") && has(&error, "/kind", "error"));
+        assert!(error["help"].as_str().unwrap().contains("sofi explain --list"));
+    }
+
+    #[rstest::rstest]
+    #[case::root(&["--help"], "explain")]
+    #[case::help(&["help", "explain"], "--list")]
+    #[case::version(&["--version"], env!("CARGO_PKG_VERSION"))]
+    #[case::completions(&["completions", "bash"], "explain")]
+    #[case::manual(&["man", "explain"], ".TH sofi-explain 1")]
+    fn explain_keeps_help_and_tooling_in_sync(#[case] args: &[&str], #[case] marker: &str) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
+        assert!(stdout(&output).contains(marker));
+    }
+
+    #[test]
+    fn explain_hint_preserves_registry_redaction() {
+        let output = bin()
+            .args(["add", "@acme/kit", "--registry", "https://user:secret@registry.example"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(text.contains("--registry <URL>") && text.contains("SOFI0259"));
+        assert!(
+            text.contains("Usage: sofi add") && text.contains("put a token in .npmrc"),
+            "{text}"
+        );
+        assert!(!text.contains("secret"));
+    }
+
+    #[rstest::rstest]
+    #[case::extra(&["explain", "SOFI0001", "https://user:secret@example.com"])]
+    #[case::invalid_format(&["explain", "--list", "--format", "https://user:secret@example.com"])]
+    #[case::query(&["explain", "--list", "--format", "https://example.com/?token=secret"])]
+    #[case::relative(&["explain", "--list", "--format", "//user:secret@example.com"])]
+    #[case::opaque(&["explain", "--list", "--format", "ci:secret@example.com"])]
+    #[case::suggestion(&["explain", "--https://user:secret@example.com"])]
+    #[case::manual(&["man", "https://user:secret@example.com"])]
+    fn explain_syntax_errors_hide_url_credentials(#[case] args: &[&str]) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0001") && !text.contains("secret"), "{text}");
+    }
+
+    #[test]
+    fn explain_execution_hint_starts_on_a_new_line() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let output = bin().args(["man", "--dir"]).arg(file.path()).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(text.contains("\nRun `sofi explain SOFI0003`"), "{text}");
+    }
+
+    #[test]
+    fn explain_execution_errors_hide_url_credentials() {
+        let output = bin().args(["new", "https://user:secret@example.com"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let text = stderr(&output);
+        assert!(text.contains("SOFI0958") && !text.contains("secret"), "{text}");
     }
 
     #[test]
@@ -1347,6 +1568,8 @@ mod tests {
         assert!(generate.contains("`version`"), "{generate}");
         assert!(generate.contains("`?` one character"), "{generate}");
     }
+
+    const SYNTAX_HINT: &str = "Run `sofi explain SOFI0001` for more information.\n";
 
     #[rstest::rstest]
     #[case::quiet(&["-q", "gen", "--quiet"], "--quiet")]
@@ -1364,7 +1587,7 @@ mod tests {
         let output = bin().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
         let text = stderr(&output);
-        assert_eq!(text, error.to_string());
+        assert_eq!(text, format!("{error}{SYNTAX_HINT}"));
         assert!(text.contains(&format!("'{flag}' cannot be used multiple times")), "{text}");
     }
 
@@ -1383,7 +1606,7 @@ mod tests {
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
         let output = bin().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert_eq!(stderr(&output), error.to_string());
+        assert_eq!(stderr(&output), format!("{error}{SYNTAX_HINT}"));
         assert!(error.to_string().contains(text));
     }
 
@@ -1422,7 +1645,7 @@ mod tests {
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidUtf8);
         let output = bin().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert_eq!(stderr(&output), error.to_string());
+        assert_eq!(stderr(&output), format!("{error}{SYNTAX_HINT}"));
     }
 
     #[test]
@@ -1458,41 +1681,137 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::rename(&["gen", "--rename", "https://user:private-marker@example.com"], "SOFI0618")]
+    #[case::glob(&["gen", "--only", "https://host/?private-marker"], "SOFI0616")]
+    #[case::range(&["add", "kit@not-a-range"], "SOFI0251")]
+    #[case::registry(&["add", "kit", "--registry", "https://example.com/?token=private-marker"], "SOFI0258")]
+    #[case::name(&["init", "@invalid"], "SOFI0250")]
+    fn typed_argument_errors_keep_safe_explain_codes(#[case] args: &[&str], #[case] code: &str) {
+        let output = bin().args(args).output().unwrap();
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        assert!(!text.contains("private-marker"), "{text}");
+        assert_eq!(text.matches(code).count(), 1, "{text}");
+        assert!(!text.contains("SOFI0001"), "{text}");
+    }
+
+    #[test]
+    fn typed_build_reports_keep_the_code_and_redact_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("sofi.toml"),
+            "[dependencies]\nui = { backend = 'private-marker' }",
+        )
+        .unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--nocapture", "build_report_in_project"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let text = stderr(&output);
+        assert!(output.status.success(), "{text}");
+        assert!(!text.contains("private-marker"), "{text}");
+        assert!(text.contains("SOFI0200"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "invoked in a temporary project by typed_build_reports_keep_the_code_and_redact_toml"]
+    fn build_report_in_project() {
+        let report = sofi_cli::build().unwrap_err();
+        io::Write::write_all(&mut io::stderr(), format!("{report:?}").as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn typed_generation_errors_keep_each_leaf_and_its_context() {
+        let output = bin()
+            .args([
+                "gen",
+                "--manifest",
+                "a.json",
+                "b.json",
+                "-o",
+                "x.rs",
+                "--layout",
+                "modules",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let records: Vec<serde_json::Value> =
+            stderr(&output).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(
+            records.iter().map(|record| &record["code"]).collect::<Vec<_>>(),
+            ["SOFI0952", "SOFI0530"]
+        );
+        assert!(
+            records
+                .iter()
+                .all(|record| record["message"] == "cannot generate from the flags given"
+                    && record["causes"].as_array().unwrap().len() == 1
+                    && record["help"].is_string())
+        );
+    }
+
+    #[rstest::rstest]
     #[case::diff_glob(
         &["diff", "a.json", "b.json", "--only", "X-Button"],
-        "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has an upper-case letter, did you mean \"x-button\"?\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'X-Button' for '--only <GLOBS>': the glob has an upper-case letter, did you mean \"x-button\"?\n\nFor more information, try '--help'.\n",
+        "SOFI0617"
     )]
     #[case::gen_glob(
         &["gen", "--manifest", "missing.json", "--except", "x-*,X Y"],
-        "error: invalid value 'X Y' for '--except <GLOBS>...': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'X Y' for '--except <GLOBS>...': the glob has 'X', which a custom element name cannot have\n\nFor more information, try '--help'.\n",
+        "SOFI0616"
     )]
     #[case::rename_pattern(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--rename", "sl-*=a-*-*"],
-        "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>...': a pattern has more than one `*`\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'sl-*=a-*-*' for '--rename <FROM=TO>...': a pattern has more than one `*`\n\nFor more information, try '--help'.\n",
+        "SOFI0619"
     )]
     #[case::lint_rename_without_to(
         &["lint", "--manifest", "button.json", "--rename", "foo", "page.html"],
-        "error: invalid value 'foo' for '--rename <FROM=TO>': foo is not FROM=TO\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'foo' for '--rename <FROM=TO>': foo is not FROM=TO\n\nFor more information, try '--help'.\n",
+        "SOFI0618"
     )]
     #[case::removed_watch_flag(
         &["gen", "--watch"],
-        "error: unexpected argument '--watch' found\n\n  tip: a similar argument exists: '--cache'\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n"
+        "error: unexpected argument '--watch' found\n\n  tip: a similar argument exists: '--cache'\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
     #[case::positional_manifest(
         &["gen", "a.json", "-o", "x.rs"],
-        "error: unexpected argument 'a.json' found\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n"
+        "error: unexpected argument 'a.json' found\n\nUsage: sofi gen [OPTIONS]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
     #[case::backend_core(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "core"],
-        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'core' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
     #[case::backend_react(
         &["gen", "--manifest", "button.json", "-o", "x.rs", "--backend", "react"],
-        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n"
+        "error: invalid value 'react' for '--backend <BACKEND>'\n  [possible values: html, maud, askama, dioxus, leptos]\n\nFor more information, try '--help'.\n",
+        "SOFI0001"
     )]
+    fn invalid_arguments_preserve_clap_messages(
+        #[case] args: &[&str],
+        #[case] expected: &str,
+        #[case] code: &str,
+    ) {
+        let output = bin().args(args).output().unwrap();
+        assert_eq!(
+            (output.status.code(), stderr(&output)),
+            (Some(2), format!("{expected}Run `sofi explain {code}` for more information.\n"))
+        );
+    }
+
+    #[rstest::rstest]
     #[case::print_features_without_the_layout(
         &["gen", "--manifest", "missing.json", "-o", "x.rs", "--print-features"],
-        "  × cannot generate from the flags given\n  ╰─▶   × print-features needs the features layout, not file\n\n"
+        "  × cannot generate from the flags given\n  ╰─▶   × print-features needs the features layout, not file\n        help: Use the features layout for every job or omit --print-features.\n              Run `sofi explain SOFI0529` for details.\n\n"
     )]
     fn a_bad_command_line_is_rejected_before_any_file_is_read(
         #[case] args: &[&str],
@@ -1505,19 +1824,19 @@ mod tests {
     #[rstest::rstest]
     #[case::no_dependencies(
         "[pins]\n",
-        "  × {config} has no [dependencies] table\n  help: run sofi add <package> to add a library\n"
+        "  × {config} has no [dependencies] table\n  help: Run sofi add <package> to add a library.\n        Run `sofi explain SOFI0202` for details.\n"
     )]
     #[case::no_source(
         "[dependencies]\n\"@acme/ui\" = { output = \"ui.rs\" }\n",
-        "  × {config}: the entry @acme/ui cannot be used\n  ╰─▶   × it has neither path nor version\n        help: set path to a library folder or version to an npm range\n\n"
+        "  × {config}: the entry @acme/ui cannot be used\n  ╰─▶   × it has neither path nor version\n        help: Set path to a library directory or version to an npm range.\n              Run `sofi explain SOFI0211` for details.\n\n"
     )]
     #[case::unknown_key(
         "[dependencies]\nx = { path = \"x\", output = \"x\", colour = 1 }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n        |\n      2 | x = { path = \"x\", output = \"x\", colour = 1 }\n        |                                 ^^^^^^\n      unknown field `colour`, expected one of `path`, `version`, `registry`, `assets`, `bundle`, `output`, `types`, `backend`, `layout`, `loader`, `only`, `except`, `rename`, `strip-prefix`, `meta`, `serde`, `tokens`, `used`, `import-base`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 33\n  help: Check the reported location for invalid TOML, unknown keys or a value of the wrong type.\n        Run `sofi explain SOFI0200` for details.\n"
     )]
     #[case::backend_core(
         "[dependencies]\nx = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n",
-        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 46\n        |\n      2 | x = { path = \"x\", output = \"x.rs\", backend = \"core\" }\n        |                                              ^^^^^^\n      unknown variant `core`, expected one of `html`, `maud`, `askama`, `dioxus`, `leptos`\n\n"
+        "  × cannot read {config}\n  ╰─▶ TOML parse error at line 2, column 46\n  help: Check the reported location for invalid TOML, unknown keys or a value of the wrong type.\n        Run `sofi explain SOFI0200` for details.\n"
     )]
     fn a_bad_config_says_what_is_wrong(#[case] text: &str, #[case] expected: &str) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1528,6 +1847,34 @@ mod tests {
             (output.status.code(), stderr(&output)),
             (Some(2), expected.replace("{config}", &config.display().to_string()))
         );
+    }
+
+    #[rstest::rstest]
+    #[case::standalone("sofi.toml", "[dependencies]")]
+    #[case::metadata("Cargo.toml", "[package.metadata.sofi.dependencies]")]
+    fn config_errors_show_coordinates_without_the_offending_line(
+        #[case] file: &str,
+        #[case] table: &str,
+        #[values("text", "json")] format: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let text = format!("{table}\n# private\nkit = {{ bogus = 'private-marker' }}\n");
+        std::fs::write(tmp.path().join(file), text).unwrap();
+        let output = bin()
+            .args(["gen", "--config", file, "--format", format])
+            .env("NO_COLOR", "")
+            .current_dir(tmp.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let error = stderr(&output);
+        assert!(error.contains(file), "{error}");
+        assert!(!error.contains("private") && !error.contains("bogus"));
+        assert!(error.contains("TOML parse error at line 3, column 9"), "{error}");
+        assert!(error.contains("SOFI0200"));
+        assert!(error.contains(sofi_core::diagnostics::lookup("SOFI0200").unwrap().help));
+        assert!(!error.contains('\x1b'));
     }
 
     /// Reads one compact error record from stderr and checks the output streams.
@@ -1543,19 +1890,155 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::generate(&["gen", "--manifest", "missing.json", "-o", "out", "--format", "json"], "cannot read missing.json")]
+    #[case::generate(&["gen", "--manifest", "button.json", "-o", "out.rs"], "SOFI0501")]
+    #[case::compare(&["diff", "button.json", "button.json"], "SOFI0521")]
+    #[case::lint(&["lint", "--manifest", "button.json", "page.html"], "SOFI0521")]
+    fn generator_pin_errors_do_not_echo_toml_through_nested_causes(
+        #[case] args: &[&str],
+        #[case] code: &str,
+        #[values("text", "json")] format: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::copy(fixture("button.json"), dir.join("button.json")).unwrap();
+        std::fs::write(dir.join("page.html"), "<sl-button></sl-button>").unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[pins]\nkit = {version='private-marker', integrity='x'}\n",
+        )
+        .unwrap();
+        let output = bin()
+            .current_dir(dir)
+            .env("CARGO_MANIFEST_DIR", dir)
+            .args(args)
+            .args(["--format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let error = stderr(&output);
+        assert!(!error.contains("private-marker"));
+        assert!(error.contains("sofi.toml") && error.contains("line 2, column 16"), "{error}");
+        let help = sofi_core::diagnostics::lookup(code).unwrap().help;
+        if format == "json" {
+            let object = json_error(&output);
+            assert_eq!(object["code"], code);
+            assert_eq!(object["help"], help);
+        } else {
+            assert!(error.contains(&format!("sofi explain {code}")) && error.contains(help));
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::asset("[dependencies]\nkit = { assets = ['//user:private-marker@site'] }", "SOFI0200")]
+    #[case::rename("[dependencies]\nkit = { rename = ['//user:private-marker@site'] }", "SOFI0200")]
+    #[case::scheme_relative("registry = '//user:private-marker@site'", "SOFI0255")]
+    #[case::range("[dependencies]\nkit = 'https://user:private-marker@site'", "SOFI0251")]
+    #[case::name("[dependencies]\n'https://user:private-marker@site' = '^1'", "SOFI0250")]
+    #[case::base(
+        "[dependencies]\n[vendor]\ndir = 'public'\nurl-prefix = 'https://user:private-marker@site:bad'",
+        "SOFI0241"
+    )]
+    #[case::scope(
+        "[registries.corp]\nurl = 'https://site'\nscopes = ['https://user:private-marker@site']",
+        "SOFI0216"
+    )]
+    #[case::registry_name(
+        "[registries.'https://user:private-marker@site']\nurl = 'https://site'\nscopes = ['bad']",
+        "SOFI0216"
+    )]
+    #[case::scan(
+        "[dependencies]\n[vendor]\ndir = 'public'\nscan = ['//user:private-marker@site']",
+        "SOFI0210"
+    )]
+    #[case::bundle(
+        "[dependencies]\nkit = {version='^1', loader='bundle', bundle='https://user:private-marker@site'}",
+        "SOFI0205"
+    )]
+    fn invalid_config_urls_do_not_expose_credentials(#[case] text: &str, #[case] code: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sofi.toml"), text).unwrap();
+        for format in ["text", "json"] {
+            let output =
+                bin().current_dir(dir.path()).args(["gen", "--format", format]).output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(stdout(&output), "");
+            let error = stderr(&output);
+            assert!(!error.contains("private-marker"));
+            assert!(error.contains(code), "{error}");
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::generate(&["gen", "--manifest", "missing.json", "-o", "out", "--format", "json"], "cannot read missing.json", "SOFI0500")]
     #[case::diff(
         &["diff", "missing.json", "new.json", "--format", "json"],
-        "cannot generate from missing.json: cannot read missing.json: No such file or directory (os error 2)"
+        "cannot generate from missing.json: cannot read missing.json: No such file or directory (os error 2)",
+        "SOFI0521"
     )]
     #[case::lint(
         &["lint", "--manifest", "button.json", "--format", "json", "missing.html"],
-        "cannot read missing.html"
+        "cannot read missing.html",
+        "SOFI0100"
     )]
-    fn json_errors_are_one_object_each(#[case] args: &[&str], #[case] message: &str) {
+    fn json_errors_are_one_object_each(
+        #[case] args: &[&str],
+        #[case] message: &str,
+        #[case] code: &str,
+    ) {
         let output = bin().args(args).output().unwrap();
         let object = json_error(&output);
         assert!(has(&object, "/message", message), "{object}");
+        assert_eq!(object["code"], code);
+        assert_eq!(object["help"], sofi_core::diagnostics::lookup(code).unwrap().help);
+    }
+
+    #[rstest::rstest]
+    #[case::why("why", "SOFI0907")]
+    #[case::remove("remove", "SOFI0907")]
+    #[case::update("update", "SOFI0911")]
+    fn package_errors_redact_misplaced_registry_urls(
+        #[case] command: &str,
+        #[case] code: &str,
+        #[values("text", "json")] format: &str,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("sofi.toml"), "[dependencies]\n").unwrap();
+        let url = "https://user:private-marker@example.com/?token=private-marker";
+        let output = bin()
+            .current_dir(tmp.path())
+            .args([command, url, "--format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let text = stderr(&output);
+        assert!(!text.contains("private-marker"));
+        assert!(text.contains("https://example.com"));
+        if format == "json" {
+            assert_eq!(json_error(&output)["code"], code);
+        } else {
+            assert!(text.contains(&format!("Run `sofi explain {code}` for details.")));
+        }
+    }
+
+    #[test]
+    fn remove_redacts_invalid_dependency_keys_in_dynamic_help() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("sofi.toml"),
+            "[dependencies]\n'https://u:private-marker@example.com/' = '1'\nkit = '1'",
+        )
+        .unwrap();
+        let output = bin()
+            .current_dir(tmp.path())
+            .args(["remove", "missing", "--format", "json"])
+            .output()
+            .unwrap();
+        let record = json_error(&output);
+        assert_eq!(record["code"], "SOFI0909");
+        assert_eq!(record["help"], "the entries are https://example.com/, kit");
+        assert!(!stderr(&output).contains("private-marker"));
     }
 
     #[test]
@@ -1574,6 +2057,7 @@ mod tests {
             json_error(&output),
             serde_json::json!({
                 "message": "cannot say why the package is there",
+                "code": "SOFI0910",
                 "severity": "error",
                 "causes": ["nothing in [dependencies] of sofi.toml needs missing"],
                 "labels": [],
@@ -1602,7 +2086,7 @@ mod tests {
                 Some(2),
                 String::new(),
                 format!(
-                    "  × cannot use the files of the project\n  ├─▶   × cannot read {}\n\n  ╰─▶ Is a directory (os error 21)\n",
+                    "  × cannot use the files of the project\n  ├─▶   × cannot read {}\n  │     help: Check that the path names a readable file and that you can enter its parent directories.\n  │           Run `sofi explain SOFI0100` for details.\n\n  ╰─▶ Is a directory (os error 21)\n",
                     tmp.path().display()
                 )
             )
@@ -1745,7 +2229,7 @@ mod tests {
         assert_eq!(
             stdout(&output),
             format!(
-                "warning: cannot prune the pins: {path}: the entry kit cannot be used\nhelp: fix the entry, then run sofi update\ni.rs is no longer generated; delete it if unused\n",
+                "warning: cannot prune the pins: {path}: the entry kit cannot be used\nhelp: fix the entry, then run sofi update (sofi explain SOFI0213)\ni.rs is no longer generated; delete it if unused\n",
                 path = config.display()
             )
         );

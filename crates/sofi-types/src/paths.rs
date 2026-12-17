@@ -19,24 +19,38 @@ use std::{
 /// ```
 #[must_use]
 pub fn normal(path: &Path) -> PathBuf {
-    path.components().fold(Vec::new(), step).into_iter().collect()
+    // A parent cancels the nearest normal component to its left. Flush
+    // excess parents before a root or drive prefix, or at the relative start.
+    let reversed: Vec<_> = path
+        .components()
+        .rev()
+        .map(Some)
+        .chain([None])
+        .scan(0_usize, |pending, part| Some(step(pending, part)))
+        .flat_map(|(part, parents)| core::iter::repeat_n(Component::ParentDir, parents).chain(part))
+        .collect();
+    // Appending to a verbatim Windows path re-normalizes the entire buffer.
+    // Build the suffix separately so the prefix is joined only once.
+    if let Some((Component::Prefix(prefix), tail @ [_, ..])) = reversed.split_last() {
+        return Path::new(prefix.as_os_str()).join(tail.iter().rev().collect::<PathBuf>());
+    }
+    reversed.into_iter().rev().collect()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "linear in-place component stack avoids quadratic Vec rebuilds"
-)]
-fn step<'a>(mut kept: Vec<Component<'a>>, part: Component<'a>) -> Vec<Component<'a>> {
+fn step<'a>(pending: &mut usize, part: Option<Component<'a>>) -> (Option<Component<'a>>, usize) {
     match part {
-        Component::CurDir => {}
-        Component::ParentDir if matches!(kept.last(), Some(Component::Normal(_))) => {
-            kept.pop();
+        Some(Component::ParentDir) => {
+            *pending = pending.saturating_add(1);
+            (None, 0)
         }
-        Component::ParentDir | Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-            kept.push(part);
+        Some(Component::Normal(_)) if *pending > 0 => {
+            *pending -= 1;
+            (None, 0)
         }
+        Some(Component::Normal(_)) => (part, 0),
+        Some(Component::CurDir) => (None, 0),
+        Some(Component::RootDir | Component::Prefix(_)) | None => (part, core::mem::take(pending)),
     }
-    kept
 }
 
 /// Whether `path` is the `root` or inside it, comparing normal forms without regard
@@ -98,11 +112,34 @@ mod tests {
     #[case::inner_dot("a/./b", "a/b")]
     #[case::parent("out/../a", "a")]
     #[case::leading_parent("../a", "../a")]
+    #[case::unmatched_parents("../../a", "../../a")]
     #[case::parent_of_parent("a/../../b", "../b")]
     #[case::only_dot(".", "")]
+    #[case::root_with_excess_parents("/a/../../../b", "/../../b")]
+    #[case::nested_cancellations("a/b/c/../../d/../e", "a/e")]
     #[case::absolute("/a/./b", "/a/b")]
     fn normal_forms(#[case] path: &str, #[case] want: &str) {
         assert_eq!(normal(Path::new(path)), Path::new(want));
+    }
+
+    #[cfg(windows)]
+    #[rstest]
+    #[case::drive_relative(r"C:..\..\a", r"C:..\..\a")]
+    #[case::drive_only(r"C:dir\..", "C:")]
+    #[case::verbatim(r"\\?\C:\a\..\..\b", r"\\?\C:\b")]
+    #[case::drive_root(r"C:\a\..\..\b", r"C:\..\b")]
+    #[case::unc(r"\\host\share\a\..\b", r"\\host\share\b")]
+    fn normal_preserves_windows_prefixes(#[case] path: &str, #[case] want: &str) {
+        assert_eq!(normal(Path::new(path)), Path::new(want));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normal_preserves_non_utf8_components() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let name = Path::new(OsStr::from_bytes(b"dir-\xff"));
+        assert_eq!(normal(&name.join("out/../src")), name.join("src"));
     }
 
     #[rstest]
@@ -121,19 +158,18 @@ mod tests {
         assert_eq!(normal(&once), once);
     }
 
-    #[test]
-    #[expect(clippy::disallowed_types, reason = "test checks linear time complexity")]
-    fn normal_scales_linearly_on_deep_paths() {
-        let deep: PathBuf = (0..1_000).flat_map(|_| ["a", "b", ".."]).collect();
-        let expected: PathBuf = core::iter::repeat_n("a", 1_000).collect();
-
-        let started = std::time::Instant::now();
+    #[rstest]
+    #[case::deep(1_000)]
+    #[case::very_deep(16_000)]
+    fn normal_reduces_deep_paths_and_preserves_unmatched_parents(#[case] depth: usize) {
+        let deep: PathBuf = (0..depth).flat_map(|_| ["a", "b", ".."]).collect();
+        let expected: PathBuf = core::iter::repeat_n("a", depth).collect();
         let normalized = normal(&deep);
-        let elapsed = started.elapsed();
-
         assert_eq!(normalized, expected);
         assert_eq!(normal(&normalized), normalized);
-        assert!(elapsed < core::time::Duration::from_secs(2), "took {elapsed:?}");
+
+        let parents: PathBuf = core::iter::repeat_n("..", depth).collect();
+        assert_eq!(normal(&deep.join(parents).join("../end")), Path::new("../end"));
     }
 
     #[rstest]

@@ -505,12 +505,18 @@ fn rsx_literal(text: &str) -> String {
 /// `tag {` with one `key: value,` per line, the children, `}`: an `rsx!`
 /// body.
 fn rsx_body(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
-    let attrs = attributes
-        .iter()
-        .map(|(key, value)| format!("\n    {key}: {},", indent_lines(&markup_expr(value))))
-        .collect::<Vec<_>>()
-        .concat();
+    let attrs = core::fmt::from_fn(|f| write_attributes(f, attributes));
     format!("{tag} {{{attrs}{}\n}}", markup_children(children))
+}
+
+fn write_attributes(
+    f: &mut core::fmt::Formatter<'_>,
+    attributes: &[(String, TokenStream)],
+) -> core::fmt::Result {
+    for (key, value) in attributes {
+        write!(f, "\n    {key}: {},", indent_lines(&markup_expr(value)))?;
+    }
+    Ok(())
 }
 
 /// The statements that create the sent-property store and set the values (in
@@ -613,7 +619,24 @@ fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeS
 
 #[cfg(test)]
 mod tests {
-    use super::rsx_literal;
+    use super::{TokenStream, rsx_body, rsx_literal};
+    use quote::quote;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::empty(vec![], vec![], "div {\n}")]
+    #[case::attributes_and_children(
+        vec![("a".into(), quote!(1)), ("b".into(), quote!(2))],
+        vec!["x".into(), "y\nz".into()],
+        "div {\n    a: 1,\n    b: 2,\n    x\n    y\n    z\n}"
+    )]
+    fn renders_rsx_body(
+        #[case] attrs: Vec<(String, TokenStream)>,
+        #[case] children: Vec<String>,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(rsx_body("div", &attrs, &children), expected);
+    }
 
     #[test]
     fn braces_of_a_slot_name_are_doubled_in_the_rsx_literal() {

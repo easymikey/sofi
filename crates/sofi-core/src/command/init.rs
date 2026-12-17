@@ -59,18 +59,30 @@ pub struct Init {
 /// Why `sofi init` cannot go on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
-    /// The project manifest cannot safely be scaffolded.
-    #[error("cannot scaffold build.rs: {0}")]
-    Scaffold(String),
-}
-
-/// How the project uses the generated code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Use {
-    /// `build.rs` regenerates it.
-    BuildRs,
-    /// The generated file is committed.
-    Commit,
+    /// The existing Cargo manifest is not TOML.
+    #[error("cannot scaffold build.rs: invalid TOML in Cargo.toml")]
+    #[diagnostic(code(SOFI0913))]
+    Manifest(#[source] Box<toml_edit::TomlError>),
+    /// A scalar or array blocks the build dependencies table.
+    #[error("cannot scaffold build.rs: build-dependencies is not a table")]
+    #[diagnostic(code(SOFI0914))]
+    BuildDependencies,
+    /// The build dependency is neither a string nor a table.
+    #[error("cannot scaffold build.rs: build-dependencies.sofi is not a dependency")]
+    #[diagnostic(code(SOFI0915))]
+    Dependency,
+    /// Another package uses the name required by the generated build script.
+    #[error("cannot scaffold build.rs: build-dependencies.sofi names another package")]
+    #[diagnostic(code(SOFI0916))]
+    Alias,
+    /// The build feature cannot be appended to the existing settings.
+    #[error("cannot scaffold build.rs: dependency features is not an array")]
+    #[diagnostic(code(SOFI0917))]
+    Features,
+    /// The generated build script would not discover this configuration.
+    #[error("cannot scaffold build.rs: use Cargo.toml or sofi.toml beside build.rs")]
+    #[diagnostic(code(SOFI0918))]
+    ConfigName,
 }
 
 /// What `sofi init` says last: the command that follows.
@@ -80,15 +92,6 @@ const SYNC_HINT: &str =
     "Run `sofi sync` to generate code and copy the scripts where the server serves them.";
 
 impl Init {
-    /// The use the flags ask for: the committed file unless `--build-rs`.
-    const fn usage(&self) -> Use {
-        // A one-field tuple: `match_bool` refuses a `bool` match, and `if` is a nested block.
-        match (self.build_rs,) {
-            (true,) => Use::BuildRs,
-            (false,) => Use::Commit,
-        }
-    }
-
     /// The directory of the config file.
     fn dir(&self) -> &Path {
         self.config.parent().unwrap_or_else(|| Path::new(""))
@@ -135,10 +138,18 @@ where
     plan.read() //                               effect: the folder's package.json
         .try_map(LibraryOrigin::from_package) // pure:   its name
         .map(GenerationSetup::with_backend) //   pure:   the backend of the flag, or html
-        .and_then(|setup, plan| match setup.origin.request.init.usage() {
-            Use::Commit => plan_committed_module(plan.map(|()| setup)),
-            Use::BuildRs => plan_build_script(plan.map(|()| setup)),
-        })
+        .and_then(plan_generation)
+}
+
+fn plan_generation<S>(setup: GenerationSetup, plan: Plan<'_, (), S>) -> Plan<'_, Report>
+where
+    S: Settled + Stage<Settled = S>,
+{
+    if setup.origin.request.init.build_rs {
+        plan_build_script(plan.map(|()| setup))
+    } else {
+        plan_committed_module(plan.map(|()| setup))
+    }
 }
 
 /// The name of the library to add.
@@ -238,29 +249,18 @@ impl GenerationSetup {
             Some("sofi.toml" | "Cargo.toml")
         )
         .then_some(())
-        .ok_or_else(|| Error::Scaffold("use Cargo.toml or sofi.toml beside build.rs".to_owned()))?;
+        .ok_or(Error::ConfigName)?;
         let cargo = match files.next() {
             Some(file @ File::Found { .. }) => Some(file.into_text()?),
             Some(File::Missing { .. }) | None => None,
         };
-        let snippet = "fn main() -> Result<(), sofi::build::BuildError> {\n    sofi::build::sync_used_bundle()\n}\n";
+        let snippet = include_str!("init/build.rs");
         let (steps, build_script) = match build_rs {
             File::Found { path, .. } => (build_script_instructions(&path, snippet), None),
             File::Missing { path } => new_build_script(path, snippet.to_owned()),
         };
-        let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
-        let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
-        let binding =
-            (setup.backend == Backend::Maud).then(|| typed_binding_hint(&setup.origin.name));
-        let library = steps
-            .into_iter()
-            .chain(cargo.is_none().then(missing_manifest_hint))
-            .chain([include.to_owned()])
-            .chain(binding)
-            .chain([serve.to_owned()])
-            .collect();
         Ok(setup.add(InitInstructions {
-            library,
+            library: steps,
             script: Vec::new(),
             build_script,
             cargo,
@@ -273,19 +273,39 @@ impl GenerationSetup {
     }
 }
 
+pub(super) fn build_script_hints(
+    steps: Vec<String>,
+    name: &str,
+    backend: Backend,
+    missing_manifest: bool,
+) -> Vec<String> {
+    let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
+    let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
+    let binding = (backend == Backend::Maud).then(|| typed_binding_hint(name));
+    steps
+        .into_iter()
+        .chain(missing_manifest.then(|| missing_manifest_hint(backend)))
+        .chain([include.to_owned()])
+        .chain(binding)
+        .chain([serve.to_owned()])
+        .collect()
+}
+
 fn typed_binding_hint(name: &str) -> String {
     let name = name.trim_start_matches('@');
-    let module = crate::config::rust_name(name);
+    let module = crate::config::rust_name(&format!("lib_{name}"));
     format!(
-        "For typed Maud templates, enable `maud-macro` on both the normal and build sofi dependencies \
-         and add `maud = \"0.27\"` to [dependencies]. Inside mod ui add \
-         `sofi::bind_maud!(crate::ui::lib_{module});`, then render with `ui::html!`."
+        "For typed Maud templates, enable `maud` on `sofi` in [build-dependencies]. \
+         In [dependencies], use `sofi` from the same source with `default-features = false, features = [\"maud-macro\"]` \
+         and add `maud = \"0.27\"`. Inside mod ui add \
+         `sofi::bind_maud!(crate::ui::{module});`, then render with `ui::html!`."
     )
 }
 
-fn missing_manifest_hint() -> String {
+fn missing_manifest_hint(backend: Backend) -> String {
+    let features = super::scaffold::build_features(backend).collect::<toml_edit::Array>();
     format!(
-        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{}\", features = [\"build\"] }}",
+        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{}\", features = {features} }}",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -382,6 +402,11 @@ mod tests {
 
     const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
+    #[test]
+    fn build_script_hint_keeps_an_already_prefixed_module_valid() {
+        assert!(typed_binding_hint("type").contains("crate::ui::lib_type"));
+    }
+
     fn init(spec: &str) -> Result<Init, ParseError> {
         Ok(Init {
             spec: parse_spec(spec)?,
@@ -419,7 +444,7 @@ mod tests {
         Ok(Responses {
             read: sofi_toml_only([missing].into_iter().chain(found)),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, registry), Ok(LIT.to_owned()))].into_iter().collect(),
+            packument: [((name, registry), Ok(LIT.into()))].into_iter().collect(),
             fetch: [((package, TarballChangePolicy::Refuse), Ok(outcome))].into_iter().collect(),
             ..Responses::default()
         })
@@ -478,7 +503,7 @@ mod tests {
 
         let report = round_report(round).ok_or("asked or failed")?;
         let new_build_script =
-            report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no config written")?;
+            report.changes.written_bytes(Path::new("sofi.toml")).ok_or("no config written")?;
         assert!(
             String::from_utf8(new_build_script.to_vec())?
                 .contains(r#"lit = { version = "^3", backend = "maud", output = "src/ui.rs" }"#)
@@ -495,6 +520,15 @@ mod tests {
 
         let report = round_report(round).ok_or("asked or failed")?;
         assert!(report.lines.contains(&"Run `sofi gen` to write src/acme_ui.rs.".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn build_script_rejects_an_undiscoverable_config_before_adding() -> Fallible {
+        let flags = Init { build_rs: true, config: "ui.toml".into(), ..init("lit@^3")? };
+        let answers = responses(PackageKind::Library, &[("build.rs", "")])?;
+        let error = round_error(run(flags, &answers, Verbosity::Normal)).ok_or("did not fail")?;
+        assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), "SOFI0918");
         Ok(())
     }
 

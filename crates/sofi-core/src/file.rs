@@ -1,7 +1,9 @@
 //! Files as values: what a value wants read or listed, and what came back.
 
 use core::fmt;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "cli")]
+use std::path::Path;
+use std::path::PathBuf;
 
 use crate::package_name::PackageId;
 
@@ -45,6 +47,7 @@ impl From<std::io::ErrorKind> for Cause {
 pub enum Error {
     /// The world could not read the file.
     #[error("cannot read {}", path.display())]
+    #[diagnostic(code(SOFI0100))]
     Read {
         /// The file.
         path: PathBuf,
@@ -54,6 +57,7 @@ pub enum Error {
     },
     /// The world could not write the file.
     #[error("cannot write {}", path.display())]
+    #[diagnostic(code(SOFI0101))]
     Write {
         /// The file.
         path: PathBuf,
@@ -63,34 +67,35 @@ pub enum Error {
     },
     /// The project file changed since the command read it.
     #[error("{} changed while sofi was preparing the edit", path.display())]
-    #[diagnostic(help("rerun the command to apply the edit to the current file"))]
+    #[diagnostic(code(SOFI0102), help("{}", crate::diagnostics::native_help(self)))]
     ConfigChanged {
         /// The project file that was going to be edited.
         path: PathBuf,
     },
     /// Another project edit owns the staging file beside the target.
     #[error("cannot edit the file while {} exists", lock.display())]
-    #[diagnostic(help(
-        "retry after the other sofi command finishes. If it was interrupted, remove the stale lock first"
-    ))]
+    #[diagnostic(code(SOFI0103), help("{}", crate::diagnostics::native_help(self)))]
     ConfigLocked {
         /// The staging file.
         lock: PathBuf,
     },
     /// A generated file is, or sits under, a symbolic link.
     #[error("{} is a symbolic link; sofi does not write through it", link.display())]
+    #[diagnostic(code(SOFI0104))]
     Symlink {
         /// The link.
         link: PathBuf,
     },
     /// A file that has to be there is not.
     #[error("{} does not exist", path.display())]
+    #[diagnostic(code(SOFI0105))]
     Missing {
         /// The file.
         path: PathBuf,
     },
     /// A file that has to be text is not UTF-8.
     #[error("{} is not UTF-8 text", path.display())]
+    #[diagnostic(code(SOFI0106))]
     NotText {
         /// The file.
         path: PathBuf,
@@ -98,6 +103,7 @@ pub enum Error {
     /// The `Cargo.toml` beside the config file is not TOML, so it cannot be
     /// told whether the config is in it.
     #[error("{} is not valid TOML", path.display())]
+    #[diagnostic(code(SOFI0107))]
     NotToml {
         /// The `Cargo.toml`.
         path: PathBuf,
@@ -107,7 +113,7 @@ pub enum Error {
     },
     /// The config is in a `sofi.toml` and in a `Cargo.toml`.
     #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]
-    #[diagnostic(help("keep it in one of them: remove [package.metadata.sofi] or sofi.toml"))]
+    #[diagnostic(code(SOFI0108), help("{}", crate::diagnostics::native_help(self)))]
     BothConfigs {
         /// The `sofi.toml`.
         sofi_toml: PathBuf,
@@ -116,7 +122,7 @@ pub enum Error {
     },
     /// A package is not unpacked in the cache.
     #[error("{0} is not in the cache")]
-    #[diagnostic(help("run sofi fetch"))]
+    #[diagnostic(code(SOFI0109), help("run sofi fetch"))]
     Uncached(PackageId),
 }
 
@@ -160,9 +166,15 @@ impl File {
     pub fn into_text(self) -> Result<(PathBuf, String), Error> {
         match self {
             Self::Missing { path } => Err(Error::Missing { path }),
-            Self::Found { path, bytes, .. } => String::from_utf8(bytes)
-                .map(|text| (path.clone(), text))
-                .map_err(|_| Error::NotText { path }),
+            Self::Found { .. } => self.into_text_or_empty(),
+        }
+    }
+
+    pub(crate) fn into_text_or_empty(self) -> Result<(PathBuf, String), Error> {
+        let (path, bytes) = self.into_bytes_or_empty();
+        match String::from_utf8(bytes) {
+            Ok(text) => Ok((path, text)),
+            Err(_) => Err(Error::NotText { path }),
         }
     }
 
@@ -225,6 +237,7 @@ impl fmt::Display for Dir {
     label = "this value has no files to read",
     note = "`.read()` goes on a value with `impl file::Paths`, at a value that holds one"
 )]
+#[cfg(feature = "cli")]
 pub trait Paths {
     /// The non-config files to read, disjoint from [`Paths::config`].
     fn paths(&self) -> Vec<PathBuf> {
@@ -255,6 +268,7 @@ pub trait Paths {
     label = "this value has no directories to list",
     note = "`.list()` goes on a value with `impl file::Dirs`, at a value that holds one"
 )]
+#[cfg(feature = "cli")]
 pub trait Dirs {
     /// The directories to list.
     fn dirs(&self) -> Vec<Dir>;
@@ -303,6 +317,7 @@ pub enum CopyStatus {
     label = "this value has no file copy pairs to compare",
     note = "`.check_copies()` goes on a value with `impl file::CopyPairs`, at a value that holds one"
 )]
+#[cfg(feature = "cli")]
 pub trait CopyPairs {
     /// The `(source, destination)` file pairs to check.
     fn pairs(&self) -> Vec<CopyPair>;
@@ -323,6 +338,7 @@ mod tests {
     fn read_error_preserves_the_typed_cause_and_its_message(#[case] io: io::Error) {
         let cause = Cause::from(&io);
         let error = Error::Read { path: "input".into(), cause };
+        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), "SOFI0100");
         let source = error.source().unwrap();
         assert_eq!(source.downcast_ref::<Cause>(), Some(&cause));
         assert_eq!(source.to_string(), io.to_string());

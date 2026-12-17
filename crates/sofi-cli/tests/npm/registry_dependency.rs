@@ -123,7 +123,7 @@ mod tests {
         assert!(header.contains(&format!("{KIT}@1.1.0")), "{header}");
         assert!(!header.contains("sha512"), "{header}");
         assert!(!header.contains(&project.path().display().to_string()), "{header}");
-        assert_eq!(second, "#![cfg_attr(rustfmt, rustfmt::skip)]");
+        assert!(!second.starts_with("#!["));
 
         let (registry_body, disk_body) = (body(project.path()), body(by_flag.path()));
         let first = registry_body.iter().zip(&disk_body).find(|(a, b)| a != b);

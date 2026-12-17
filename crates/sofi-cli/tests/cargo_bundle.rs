@@ -65,6 +65,44 @@ mod tests {
         assert_eq!(fs::read(find_bundle_file(&assets).unwrap()).unwrap(), b"");
     }
 
+    #[rstest::rstest]
+    #[case::directory(|path: &Path| fs::create_dir(path).unwrap())]
+    #[cfg(unix)]
+    #[case::dangling_link(|path: &Path| std::os::unix::fs::symlink("absent", path).unwrap())]
+    fn an_unreadable_fingerprint_is_not_a_missing_output(#[case] block: fn(&Path)) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let out = root.join("out");
+        fs::create_dir(&out).unwrap();
+        let fingerprint = out.join("sofi-fingerprint.txt");
+        block(&fingerprint);
+        let kind = fs::symlink_metadata(&fingerprint).unwrap().file_type();
+        let error = sync(root, &out, None).unwrap_err();
+        assert!(error.to_string().contains("sofi-fingerprint.txt"), "{error}");
+        assert_eq!(fs::symlink_metadata(&fingerprint).unwrap().file_type(), kind);
+        assert!(!out.join("bindings.rs").exists());
+    }
+
+    #[test]
+    fn default_build_scan_skips_template_assets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let templates = root.join("templates");
+        fs::create_dir(&templates).unwrap();
+        fs::write(templates.join("logo.png"), [0xff]).unwrap();
+        fs::write(templates.join("font.woff2"), "<x-card>").unwrap();
+        let out = root.join("out");
+        drop(sync(root, &out, None).unwrap());
+        let bundle = find_bundle_file(&out.join("sofi-assets")).unwrap();
+        assert!(!fs::read_to_string(bundle).unwrap().contains("x-card"));
+        fs::write(templates.join("page.j2"), "<x-card>").unwrap();
+        drop(sync(root, &out, None).unwrap());
+        let updated = find_bundle_file(&out.join("sofi-assets")).unwrap();
+        assert!(fs::read_to_string(updated).unwrap().contains("x-card"));
+    }
+
     fn input_key(root: &Path, out: &Path) -> String {
         drop(sync(root, out, None).unwrap());
         let state: serde_json::Value =
@@ -105,12 +143,14 @@ mod tests {
         assert!(std::error::Error::source(&err).is_some());
     }
 
-    #[test]
-    fn a_warm_fingerprint_does_not_hide_a_missing_pinned_package() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
+    fn warm_project(root: &Path) -> (Cache, sofi::PackageDir) {
         write_project(root).unwrap();
         let integrity = setup_cached_lit(root).unwrap();
+        fs::write(
+            root.join("kit/dist/shared.js"),
+            "import { html } from 'lit'; console.log(html('cached'));",
+        )
+        .unwrap();
         let path = root.join("Cargo.toml");
         let config = fs::read_to_string(&path).unwrap();
         fs::write(
@@ -121,12 +161,45 @@ mod tests {
         ).unwrap();
         let cache = Cache::new(root.join("cache"));
         let _watches = sync(root, &root.join("out"), Some(&cache)).unwrap();
-        fs::remove_dir_all(cache.package(&integrity.parse().unwrap()).path()).unwrap();
+        let package = cache.package(&integrity.parse().unwrap());
+        (cache, package)
+    }
+
+    #[cfg(unix)]
+    #[rstest::rstest]
+    #[case::algorithm(2)]
+    #[case::digest(1)]
+    #[case::manifest(0)]
+    fn warm_build_rejects_cache_links(#[case] level: usize) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (cache, package) = warm_project(root);
+        let manifest = package.path().join("package.json");
+        let link = manifest.ancestors().nth(level).unwrap();
+        let target = tmp.path().join("other");
+        if link.is_dir() {
+            copy_dir_all(link, &target).unwrap();
+            fs::remove_dir_all(link).unwrap();
+        } else {
+            fs::copy(link, &target).unwrap();
+            fs::remove_file(link).unwrap();
+        }
+        std::os::unix::fs::symlink(target, link).unwrap();
+        assert!(matches!(sync(root, &root.join("out"), Some(&cache)),
+            Err(sofi::build::BuildError::MissingPackage(id)) if id.to_string() == "lit@3.3.1"));
+    }
+
+    #[test]
+    fn a_warm_fingerprint_does_not_hide_a_missing_pinned_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (cache, package) = warm_project(root);
+        fs::remove_dir_all(package.path()).unwrap();
         let error = sync(root, &root.join("out"), Some(&cache)).unwrap_err();
         assert!(
             matches!(&error, sofi::build::BuildError::MissingPackage(id) if id.to_string() == "lit@3.3.1")
         );
-        assert_eq!(format!("{error:?}"), error.to_string());
+        assert_eq!(format!("{error:?}"), format!("[SOFI0109] {error}"));
         assert_eq!(error.to_string(), "Package lit@3.3.1 not in cache; run 'sofi fetch'");
     }
 }

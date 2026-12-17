@@ -1,9 +1,4 @@
-#![expect(
-    missing_docs,
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    reason = "integration tests: no public items to document, and tests inspect disk/clocks"
-)]
+//! Integration test suite.
 
 mod architecture;
 #[cfg(feature = "askama")]

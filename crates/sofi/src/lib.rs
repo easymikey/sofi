@@ -7,42 +7,51 @@
 //!
 //! ```no_run
 //! // build.rs
+//! # #[cfg(feature = "maud")]
 //! fn main() -> Result<(), sofi::Errors> {
 //!     sofi::maud::build("../ui-kit/custom-elements.json")
 //! }
+//! # #[cfg(not(feature = "maud"))]
+//! # fn main() {}
 //! ```
-//!
-//! A build script describes the elements to generate with [`Elements`] and
-//! places the module with [`Codegen`]; [`Codegen::run`] writes it under `OUT_DIR`.
-//! [`html::Elements`] selects the elements with or without a backend feature:
-//!
-//! ```no_run
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use sofi::{Codegen, html};
-//!
-//! Codegen::file(
-//!     "elements.rs",
-//!     html::Elements::new(
-//!         "node_modules/@shoelace-style/shoelace/dist/custom-elements.json",
-//!     )
-//!     .only(["sl-*".parse()?]),
-//! )
-//! .run()?;
-//! # Ok(())
-//! # }
-//! ```
-//!
-//! [`Codegen::write_to`] writes under another directory and [`Codegen::output`]
-//! returns the files without writing, for [`reconcile`] to compare with a
-//! disk; [`Elements::generate`] returns the
-//! module of one manifest, whose `Display` is the code. The generated module
-//! is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
+#![cfg_attr(
+    feature = "codegen",
+    doc = r#"
+A build script describes the elements to generate with [`Elements`] and
+places the module with [`Codegen`]; [`Codegen::run`] writes it under `OUT_DIR`.
+[`html::Elements`] selects the elements with or without a backend feature:
+
+```no_run
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use sofi::{Codegen, html};
+
+Codegen::file(
+    "elements.rs",
+    html::Elements::new(
+        "node_modules/@shoelace-style/shoelace/dist/custom-elements.json",
+    )
+    .only(["sl-*".parse()?]),
+)
+.run()?;
+# Ok(())
+# }
+```
+
+[`Codegen::write_to`] writes under another directory and [`Codegen::output`]
+returns the files without writing, for [`reconcile`] to compare with a
+disk; [`Elements::generate`] returns the
+module of one manifest, whose `Display` is the code. The generated module
+is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
+"#
+)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
+#[cfg(feature = "codegen")]
 mod backend;
 #[cfg(feature = "build")]
 pub mod build;
+#[cfg(feature = "codegen")]
 mod codegen;
 #[cfg(feature = "tooling")]
 pub mod custom_data;
@@ -56,17 +65,25 @@ pub mod diff {
 pub mod askama;
 #[cfg(feature = "dioxus")]
 pub mod dioxus;
+#[cfg(feature = "codegen")]
 mod error;
+#[cfg(feature = "codegen")]
 mod files;
 #[cfg(feature = "leptos")]
 pub mod leptos;
 #[cfg(feature = "tooling")]
 pub mod lint;
+#[cfg(feature = "codegen")]
 mod manifest;
 #[cfg(feature = "maud")]
 pub mod maud;
+#[cfg(feature = "codegen")]
 mod model;
+#[cfg(feature = "codegen")]
+mod numbers;
+#[cfg(feature = "codegen")]
 mod packages;
+#[cfg(feature = "codegen")]
 mod plan;
 #[cfg(test)]
 #[cfg(feature = "packages")]
@@ -74,16 +91,25 @@ mod test_support;
 #[cfg(feature = "tooling")]
 pub mod used;
 
+#[cfg(feature = "codegen")]
 pub use backend::{Backend, Html};
+#[cfg(feature = "codegen")]
 use backend::{Interop, Scripts};
+#[cfg(feature = "codegen")]
 pub use error::{Error, Errors, PlacementProblem};
+#[cfg(feature = "codegen")]
 pub use files::write::{absent_watch_path, link_under};
 #[cfg(feature = "packages")]
 pub use packages::{Cache, PackageDir};
+#[cfg(feature = "codegen")]
 pub use plan::elements::{Elements, html};
+#[cfg(feature = "codegen")]
 pub use plan::placement::Codegen;
+#[cfg(feature = "codegen")]
 pub use plan::reconcile::{OutputFilePlan, reconcile};
+#[cfg(feature = "codegen")]
 pub use sofi_types::import_base::{ImportBase, ImportBaseProblem};
+#[cfg(feature = "codegen")]
 pub use sofi_types::{
     codegen::{
         CodegenOutput, Diagnostic, GlobProblem, Input, Loader, Member, RenameProblem, RenameRule,
@@ -97,13 +123,57 @@ pub use sofi_types::{
     range::{ParseError, Version},
 };
 
-/// Adds `key` to `set`; whether it was new.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the generator's bookkeeping sets change in place; rebuilding one per item is quadratic"
-)]
-pub(crate) fn claim<T: Ord>(set: &mut std::collections::BTreeSet<T>, key: T) -> bool {
-    set.insert(key)
+/// Assign distinct keys consecutive ordinals on first sight, but enumerate
+/// them in key order. No removals: every existing ordinal is below `len`.
+#[cfg(feature = "codegen")]
+#[derive(Debug, Clone)]
+struct Seen<T>(std::collections::BTreeMap<T, usize>);
+
+#[cfg(feature = "codegen")]
+impl<T> Default for Seen<T> {
+    fn default() -> Self {
+        Self(std::collections::BTreeMap::new())
+    }
+}
+
+#[cfg(feature = "codegen")]
+impl<T: Ord> FromIterator<T> for Seen<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        iter.into_iter().fold(Self::default(), Self::with)
+    }
+}
+
+#[cfg(feature = "codegen")]
+impl<T: Ord> Seen<T> {
+    fn with(mut self, key: T) -> Self {
+        self.record(key);
+        self
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether this is the first occurrence of `key`.
+    fn record(&mut self, key: T) -> bool {
+        let next = self.0.len();
+        *self.0.entry(key).or_insert(next) == next
+    }
+
+    fn contains<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    where
+        T: std::borrow::Borrow<Q>,
+    {
+        self.0.contains_key(key)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.0.keys()
+    }
+
+    fn into_keys(self) -> impl Iterator<Item = T> {
+        self.0.into_keys()
+    }
 }
 
 /// The Rust module generated from one manifest, with its inputs and diagnostics.
@@ -118,6 +188,7 @@ pub(crate) fn claim<T: Ord>(set: &mut std::collections::BTreeSet<T>, key: T) -> 
 /// # Ok(())
 /// # }
 /// ```
+#[cfg(feature = "codegen")]
 #[derive(Debug)]
 pub struct GeneratedModule {
     /// What went wrong without stopping generation.
@@ -129,6 +200,7 @@ pub struct GeneratedModule {
     parts: plan::placement::ModuleParts,
 }
 
+#[cfg(feature = "codegen")]
 impl std::fmt::Display for GeneratedModule {
     /// The one-file Rust module.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -154,16 +226,16 @@ macro_rules! maud_html {
 /// `self` and `super` paths are rejected because a caller may invoke `html!` in another module.
 #[cfg(feature = "maud-macro")]
 #[macro_export]
-#[expect(clippy::crate_in_macro_def, reason = "a bare kit name belongs to the caller, not Sofi")]
 macro_rules! bind_maud {
     (self $(:: $tail:ident)*) => { ::core::compile_error!("bind_maud! cannot bind a self-relative path; use the kit's crate-qualified path, e.g. crate::ui"); };
     (super $(:: $tail:ident)*) => { ::core::compile_error!("bind_maud! cannot bind a super-relative path; use the kit's crate-qualified path, e.g. crate::ui"); };
-    (crate) => { $crate::bind_maud!(@wrapper [crate], $); };
-    ($kit:ident) => { $crate::bind_maud!(@wrapper [crate::$kit], $); };
-    ($($kit:ident)::+) => { $crate::bind_maud!(@wrapper [$($kit)::+], $); };
-    (@wrapper [$($kit:ident)::+], $d:tt) => {
+    // Resolve the root here, before `html!` can be used from a different module.
+    (crate) => { $crate::bind_maud!(@wrapper crate, [], $); };
+    ($kit:ident) => { $crate::bind_maud!(@wrapper crate, [$kit], $); };
+    ($root:ident $(:: $tail:ident)+) => { $crate::bind_maud!(@wrapper $root, [$($tail)::+], $); };
+    (@wrapper $root:ident, [$($tail:ident)::*], $d:tt) => {
         macro_rules! html {
-            ($d($d markup:tt)*) => { $crate::maud_html!($($kit)::+; $d($d markup)*) };
+            ($d($d markup:tt)*) => { $crate::maud_html!($root $(::$tail)*; $d($d markup)*) };
         }
         pub(crate) use html;
     };

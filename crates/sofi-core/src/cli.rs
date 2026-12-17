@@ -1,9 +1,8 @@
 //! Where a plan is run: `execute` opens the one project, plans a command over
 //! the answers the shell has brought, and says what the shell does next.
 //!
-//! The entry of a run is the clap [`Cli`]: its [`Subcommand`] names every
-//! command, and [`execute`] plans the ones that have a plan. The others are
-//! their flags only, until the binary stops running them itself.
+//! [`Cli`] describes commands accepted by the library. [`binary_command`]
+//! also includes the offline diagnostic reader handled by the binary.
 
 // The flags of the commands the binary still runs itself: it names them here.
 pub use crate::command::{
@@ -11,7 +10,7 @@ pub use crate::command::{
     audit::Audit,
     diff::Diff,
     fetch::Fetch,
-    generate::Generate,
+    generate::{BindingOptions, Generate},
     init::Init,
     lint::Lint,
     outdated::Outdated,
@@ -19,7 +18,7 @@ pub use crate::command::{
     prune::Prune,
     registry::{RegistryAdd, RegistryCommand, RegistryDefault, RegistrySet},
     remove::Remove,
-    sync::Sync,
+    sync::{Sync, SyncAssets},
     update::Update,
     vendor::Vendor,
     why::Why,
@@ -32,7 +31,7 @@ use clap::builder::{
 mod parse;
 mod reference;
 
-pub use self::reference::reference;
+pub use self::{parse::binary_command, reference::reference};
 
 use crate::{
     command::Command,
@@ -62,15 +61,32 @@ impl TypedValueParser for RegistryValueParser {
             Ok(url) => return Ok(url),
             Err(error) => error,
         };
-        let help = miette::Diagnostic::help(&error)
-            .map(|help| help.to_string())
-            .unwrap_or_else(|| "provide an absolute registry URL".to_owned());
-        let label = arg.map(ToString::to_string).unwrap_or_else(|| "--registry <URL>".to_owned());
-        Err(cmd.clone().error(
-            clap::error::ErrorKind::ValueValidation,
-            format!("invalid value for '{label}': {help}"),
-        ))
+        Err(registry_error(cmd, arg, &error))
     }
+}
+
+fn registry_error(
+    cmd: &clap::Command,
+    arg: Option<&clap::Arg>,
+    error: &dyn miette::Diagnostic,
+) -> clap::Error {
+    let help = error
+        .help()
+        .map(|help| help.to_string())
+        .unwrap_or_else(|| "provide an absolute registry URL".to_owned());
+    let label = arg.map(ToString::to_string).unwrap_or_else(|| "--registry <URL>".to_owned());
+    // A preformatted clap error carries no source. Keep just the typed code,
+    // never the rejected URL, alongside the redacted usage message.
+    let mut failure = cmd.clone().error(
+        clap::error::ErrorKind::ValueValidation,
+        format!("invalid value for '{label}': {help}"),
+    );
+    let Some(code) = error.code() else { return failure };
+    failure.insert(
+        clap::error::ContextKind::Custom,
+        clap::error::ContextValue::String(code.to_string()),
+    );
+    failure
 }
 
 /// Colours of the help, as cargo's.
@@ -123,7 +139,7 @@ pub struct Cli {
     pub command: Subcommand,
 }
 
-/// Every command of sofi.
+/// Every command represented by [`Cli`].
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum Subcommand {
     /// Create an Axum, Maud and htmx app in a new directory.
@@ -201,7 +217,7 @@ Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/error
         long_about = "Download the pinned packages into the cache\n\n\
             A library's dependencies are not in a node_modules: `sofi gen` reads their types from this cache, at the versions [pins] holds, for registry and path dependencies alike, and never uses the network. `sofi fetch` fills the cache from the registry the Sofi config or .npmrc routes each package to, checks each tarball against the pin's integrity hash, and skips packages that are already there. `sofi add`, `update` and `init` fetch the same way. A path library's dependency that is not pinned or not cached is a problem naming it: run `sofi add` or `sofi fetch`.\n\n\
             With --manifest (no config file) the packages are the `dependencies` and `peerDependencies` of the nearest package.json above the manifest, resolved through the registry like a registry library's; no lockfile of the library is read, so the versions can differ from the ones its author locked.\n\n\
-            A package is at <cache>/npm/<algorithm>/<hex>/, named by the integrity of its tarball (sha512 and the digest in lowercase hex). `sofi fetch` unpacks into a sibling directory and renames it into place only after the tarball matched the integrity, so a directory that exists is verified and nothing is stored beside the files. `sofi gen`, `sofi vendor` and a later `sofi fetch` look for the directory of the integrity of the pin; a package that is not there is fetched again or reported as not cached. Directories named <name>@<version> from an older sofi are ignored.",
+            A package is at <cache>/npm/<algorithm>/<hex>/, named by the integrity of its tarball (sha512 and the digest in lowercase hex). `sofi fetch` unpacks into a sibling directory and renames it into place only after the tarball matched the integrity, without storing a separate verification marker. A cache hit requires real algorithm and digest directories and a regular `package.json`. A symlink at any of those three levels counts as a miss, including for type resolution, import maps and Cargo builds. Keep the cache root trusted: these checks do not rehash extracted files or protect against concurrent changes. `sofi gen`, `sofi vendor` and a later `sofi fetch` look for the directory of the integrity of the pin; a package that is not there is fetched again or reported as not cached. Directories named <name>@<version> from an older sofi are ignored.",
         after_help = "Examples:
   $ sofi fetch
   $ sofi fetch --manifest ui/custom-elements.json

@@ -1,10 +1,5 @@
 //! Cargo-driven bindings and self-contained browser assets. No CLI, Node, or network.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the build-script adapter owns project and OUT_DIR I/O"
-)]
-
 pub mod bundle;
 mod catalog;
 mod digests;
@@ -18,9 +13,9 @@ use crate::{Cache, used::UsedMentions};
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use sofi_io as fs;
 use std::{
     collections::BTreeSet,
-    fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
@@ -75,22 +70,20 @@ pub fn sync_used_bundle() -> Result<(), BuildError> {
     let root = crate::packages::env_path("CARGO_MANIFEST_DIR")
         .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
     let out = crate::packages::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
-    let mut cargo = io::stdout().lock();
+    let mut cargo = sofi_io::stdout().lock();
     let (cache, inputs) = cache_inputs(crate::packages::env_path);
-    for key in inputs {
-        writeln!(cargo, "cargo:rerun-if-env-changed={key}")?;
-    }
+    inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;
     if let Some(warning) = result.warning {
-        writeln!(cargo, "cargo:warning={warning}")?;
+        writeln!(cargo, "cargo:warning=[SOFI0701] {warning}")?;
     }
-    for path in result.watches {
+    result.watches.into_iter().try_for_each(|path| {
         let value = path
             .to_str()
             .filter(|s| !s.contains(['\n', '\r']))
             .ok_or_else(|| invalid("Cargo watch paths must be single-line UTF-8"))?;
-        writeln!(cargo, "cargo:rerun-if-changed={value}")?;
-    }
+        writeln!(cargo, "cargo:rerun-if-changed={value}")
+    })?;
     Ok(())
 }
 
@@ -127,14 +120,16 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     let (mut project, fingerprint) =
         project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
     let mentions = project::mentions(&project)?;
-    let state_path = out.join("sofi-fingerprint.txt");
-    let mut previous: Option<State> =
-        fs::read(&state_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let state_path = safe_destination(&out, Path::new("sofi-fingerprint.txt"))?;
+    let mut previous: Option<State> = match crate::files::read::text_bytes(&state_path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        result => serde_json::from_slice(&result.map_err(|e| at(&state_path, e))?).ok(),
+    };
     let inputs = PlanInputs {
         key: &fingerprint.key,
         module: Path::new(&project.module),
         mentions: &mentions,
-        outputs: output_status(previous.as_ref(), &out),
+        outputs: artifact_state(previous.as_ref(), &out),
     };
     if plan(previous.as_ref(), inputs) == Plan::Reuse {
         let warning = previous.as_ref().and_then(|s| s.warning(&mentions));
@@ -142,11 +137,18 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
-    let registry = bundle::preloaded(&project.cached, std::mem::take(&mut project.packages))?
-        .locked(project.entry_files.clone());
-    let entries: BTreeSet<_> = selected.iter().map(|entry| entry.module().to_owned()).collect();
-    let js = bundle::bundle_esm(&registry, &entries.into_iter().collect::<Vec<_>>())
-        .map_err(BuildError::Bundle)?;
+    let js = {
+        let registry = bundle::preloaded(
+            std::mem::take(&mut project.cached),
+            std::mem::take(&mut project.packages),
+            std::mem::take(&mut project.entry_files),
+        )
+        .map_err(preload_error)?;
+        let mut entries: Vec<_> = selected.iter().map(catalog::Selected::module).collect();
+        entries.sort_unstable();
+        entries.dedup();
+        bundle::bundle_entries(&registry, entries.into_iter())?
+    };
     // A failed publish must not leave the old fingerprint certifying partly replaced files.
     if let Some(old) = &mut previous {
         old.inputs.clear();
@@ -156,13 +158,11 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     let warning = selection_warning(selected.is_empty(), &generated.components, &mentions);
     let state =
         State { inputs: fingerprint.key, components: generated.components, selected, outputs };
-    for path in previous
+    previous
         .iter()
         .flat_map(|old| old.outputs.difference(&state.outputs))
         .filter(|p| p.starts_with("sofi-assets"))
-    {
-        remove_stale(&out, path)?;
-    }
+        .try_for_each(|path| remove_stale(&out, path))?;
     write_changed(&state_path, &serde_json::to_vec(&state)?)?;
     Ok(SyncResult { watches: fingerprint.watches, warning })
 }
@@ -182,16 +182,16 @@ impl State {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum OutputStatus {
+enum ArtifactState {
     Complete,
     Incomplete,
 }
 
-fn output_status(previous: Option<&State>, out: &Path) -> OutputStatus {
+fn artifact_state(previous: Option<&State>, out: &Path) -> ArtifactState {
     let complete = previous.is_some_and(|s| {
-        s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| f.is_file()))
+        s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| fs::is_file(&f)))
     });
-    if complete { OutputStatus::Complete } else { OutputStatus::Incomplete }
+    if complete { ArtifactState::Complete } else { ArtifactState::Incomplete }
 }
 
 #[derive(Clone, Copy)]
@@ -199,7 +199,7 @@ struct PlanInputs<'a> {
     key: &'a str,
     module: &'a Path,
     mentions: &'a UsedMentions,
-    outputs: OutputStatus,
+    outputs: ArtifactState,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -212,7 +212,7 @@ fn plan(previous: Option<&State>, inputs: PlanInputs<'_>) -> Plan {
     if previous.is_some_and(|state| {
         state.inputs == inputs.key
             && state.outputs.contains(inputs.module)
-            && inputs.outputs == OutputStatus::Complete
+            && inputs.outputs == ArtifactState::Complete
             && state.selected == catalog::select(&state.components, inputs.mentions)
     }) {
         Plan::Reuse
@@ -231,7 +231,7 @@ fn selection_warning(
 
 fn remove_stale(out: &Path, path: &Path) -> io::Result<()> {
     let dest = safe_destination(out, path)?;
-    if dest.is_file() {
+    if fs::is_file(&dest) {
         fs::remove_file(dest)?;
     }
     Ok(())
@@ -245,16 +245,30 @@ fn safe_destination(out: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(destination)
 }
 
+// Cargo has a separate I/O diagnostic for reading pinned inputs before bundling.
+fn preload_error(error: bundle::BundleError) -> io::Error {
+    let kind = if let bundle::BundleError::Io { source, .. } = &error {
+        source.kind()
+    } else {
+        io::ErrorKind::InvalidData
+    };
+    io::Error::new(kind, error)
+}
+
+fn at_path(path: &Path, err: &io::Error) -> io::Error {
+    io::Error::new(err.kind(), format!("{}: {err}", path.display()))
+}
+
+fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    crate::files::read::text_bytes(path).map_err(|err| at_path(path, &err))
+}
+
 fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if fs::read(path).is_ok_and(|old| old == bytes) {
-        return Ok(());
+    match fs::unchanged(path, bytes) {
+        Ok(true) => Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        Ok(false) | Err(_) => fs::replace(path, bytes),
     }
-    let parent = path.parent().ok_or_else(|| invalid("output has no directory"))?;
-    fs::create_dir_all(parent)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(bytes)?;
-    tmp.persist(path)?;
-    Ok(())
 }
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
@@ -262,7 +276,7 @@ fn invalid(message: impl std::fmt::Display) -> io::Error {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 fn cache_inputs(
@@ -270,7 +284,7 @@ fn cache_inputs(
 ) -> (Option<Cache>, BTreeSet<&'static str>) {
     let mut inputs = BTreeSet::new();
     let cache = Cache::from_env(|key| {
-        inputs.insert(key);
+        inputs = &inputs | &BTreeSet::from([key]);
         var(key)
     });
     (cache, inputs)
@@ -299,6 +313,7 @@ mod cache_inputs_tests {
 #[cfg(test)]
 mod warning_tests {
     use super::*;
+    use sofi_testkit::fixture;
 
     #[test]
     fn no_selection_only_warns_about_markup_tags_on_cold_and_warm_builds() {
@@ -308,18 +323,18 @@ mod warning_tests {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
         let config =
             format!("[dependencies]\n'@acme/kit'={{path={:?}}}\n", project.to_str().unwrap());
-        fs::write(root.join("sofi.toml"), config).unwrap();
-        fs::create_dir(root.join("src")).unwrap();
+        fixture::write(root.join("sofi.toml"), config).unwrap();
+        fixture::create_dir(root.join("src")).unwrap();
         let source = root.join("src/lib.rs");
-        fs::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
+        fixture::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
         let cold = sync_project(root, &out, None).unwrap().warning.unwrap();
         assert!(cold.contains("<other-notice>") && cold.contains("Check the tag spelling"));
         assert_eq!(sync_project(root, &out, None).unwrap().warning, Some(cold));
-        fs::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
+        fixture::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
-        fs::write(&source, "fn page() { html! { x-button {} other-notice {} } }").unwrap();
+        fixture::write(&source, "fn page() { html! { x-button {} other-notice {} } }").unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
-        fs::write(source, "").unwrap();
+        fixture::write(source, "").unwrap();
         assert!(sync_project(root, &out, None).unwrap().warning.is_none());
     }
 }
@@ -327,6 +342,106 @@ mod warning_tests {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+    use sofi_testkit::fixture;
+
+    fn unpack_ui(dir: &Path) -> io::Result<()> {
+        fixture::write(
+            dir.join("package.json"),
+            r#"{"name":"ui","version":"1.0.0","customElements":"cem.json"}"#,
+        )?;
+        fixture::write(
+            dir.join("cem.json"),
+            r#"{"modules":[{"path":"button.js","declarations":[
+                    {"name":"Button","customElement":true,"tagName":"x-button"}
+                ]}]}"#,
+        )?;
+        fixture::write(dir.join("ui.min.js"), "import 'base';")
+    }
+
+    fn unpack_base(dir: &Path) -> io::Result<()> {
+        fixture::write(dir.join("package.json"), r#"{"name":"base","version":"1.0.0"}"#)
+    }
+
+    #[test]
+    fn selected_explicit_bundle_uses_transitive_pins_and_retries_failed_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        let cache = Cache::new(root.join("cache"));
+        let ui = crate::test_support::integrity(b"ui");
+        let base = crate::test_support::integrity(b"base");
+        cache.package(&ui).store(unpack_ui).unwrap();
+        let package = cache.package(&base);
+        package.store(unpack_base).unwrap();
+        fixture::write(
+            root.join("sofi.toml"),
+            format!(
+                r#"
+[dependencies]
+ui = {{ version = "^1", bundle = "ui.min.js", loader = "bundle" }}
+[pins]
+ui = {{ version = "1.0.0", integrity = "{ui}" }}
+base = {{ version = "1.0.0", integrity = "{base}" }}
+"#
+            ),
+        )
+        .unwrap();
+        let sync = || sync_used_bundle_to_out_dir(root, &out, Some(&cache));
+        drop(sync().unwrap());
+        fixture::create_dir(root.join("src")).unwrap();
+        fixture::write(root.join("src/lib.rs"), "fn page() { html! { x-button {} } }").unwrap();
+        let error = sync().unwrap_err();
+        assert!(format!("{error:?}").contains("SOFI0822"));
+        assert!(
+            matches!(&error, BuildError::Bundle(message) if message.to_string().contains("index.js")),
+            "{error}"
+        );
+        fixture::write(package.path().join("index.js"), "globalThis.loaded();").unwrap();
+        drop(sync().unwrap());
+    }
+
+    #[test]
+    fn retrying_original_inputs_repairs_a_partially_published_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let out = root.join("out");
+        let kit = root.join("kit");
+        fixture::create_dir(&kit).unwrap();
+        fixture::write(kit.join("package.json"), r#"{"name":"kit"}"#).unwrap();
+        let config = root.join("sofi.toml");
+        let original = "[dependencies]\nkit={path='kit', assets=['icon.svg']}\n";
+        let source = kit.join("icon.svg");
+        let published = out.join("sofi-assets/kit/icon.svg");
+        let sync = || sync_used_bundle_to_out_dir(root, &out, None);
+        fixture::write(&config, original).unwrap();
+        fixture::write(&source, "original").unwrap();
+        let watches = sync().unwrap();
+        assert_eq!(fs::read(&published).unwrap(), b"original");
+
+        // Fail after replacing the asset, leaving every original output present.
+        fixture::create_dir(out.join("blocked.rs")).unwrap();
+        fixture::write(&config, format!("{original}[build]\nmodule='blocked.rs'\n")).unwrap();
+        fixture::write(&source, "replacement").unwrap();
+        assert!(matches!(sync(), Err(BuildError::Io(_))));
+        assert_eq!(fs::read(&published).unwrap(), b"replacement");
+
+        fixture::write(config, original).unwrap();
+        fixture::write(source, "original").unwrap();
+        assert_eq!(sync().unwrap(), watches);
+        assert_eq!(fs::read(published).unwrap(), b"original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_comparison_does_not_replace_the_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output = tmp.path().join("ui.rs");
+        fixture::symlink("ui.rs", &output).unwrap();
+        let error = fs::open(&output).unwrap_err();
+        let failed = write_changed(&output, b"new").unwrap_err();
+        assert_eq!(failed.raw_os_error(), error.raw_os_error());
+        assert!(fs::is_symlink(&output));
+    }
 
     #[test]
     fn reuse_requires_matching_inputs_selection_module_and_complete_outputs() {
@@ -335,7 +450,7 @@ mod plan_tests {
             key: "key",
             module: Path::new("ui.rs"),
             mentions: &mentions,
-            outputs: OutputStatus::Complete,
+            outputs: ArtifactState::Complete,
         };
         let state = State {
             inputs: "key".into(),
@@ -351,7 +466,7 @@ mod plan_tests {
             Plan::Rebuild
         );
         assert_eq!(
-            plan(Some(&state), PlanInputs { outputs: OutputStatus::Incomplete, ..inputs() }),
+            plan(Some(&state), PlanInputs { outputs: ArtifactState::Incomplete, ..inputs() }),
             Plan::Rebuild
         );
         let changed = State {

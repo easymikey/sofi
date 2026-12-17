@@ -14,8 +14,10 @@ categories = ["template-engine"]
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true
+sofi-types.workspace = true
 strsim.workspace = true
-syn.workspace = true
+# Maud directives parse Rust statements, match patterns and control-flow headers.
+syn = { workspace = true, features = ["full"] }
 
 [lints]
 workspace = true

@@ -14,8 +14,8 @@ use std::{
 use crate::error::{Error as JobError, Nested};
 use job::{Job, JobInputs, Layout};
 use sofi::{
-    Cache, Errors,
-    custom_data::{CustomDataAttribute, CustomDataElement, CustomDataElements},
+    Cache,
+    custom_data::{CustomDataAttribute, CustomDataElement},
 };
 use sofi_core::{
     codegen,
@@ -27,7 +27,7 @@ use sofi_core::{
 
 use sofi_core::{
     cli::Generate,
-    validated::{NonEmptyVec, Validated, collect_validated, zip_validated},
+    validated::{self, NonEmptyVec, Validated},
 };
 
 /// Checked generation inputs. Config entries get their layouts when the plan reads them.
@@ -163,19 +163,19 @@ pub(crate) fn check_custom_data_outputs<'a>(
     if html.is_none() && css.is_none() {
         return Ok(VerifiedOutputs { custom_data: outputs });
     }
-    let custom_res = collect_validated(
+    let custom_res = validated::collect(
         [("--vscode-data", html), ("--css-data", css)].into_iter().filter_map(|(flag, path)| {
             path.map(|path| OutputPath::new(flag, path.to_owned()).map_err(NonEmptyVec::from))
         }),
     );
-    let rust_res = collect_validated(jobs.flat_map(|(name, job)| {
+    let rust_res = validated::collect(jobs.flat_map(|(name, job)| {
         job.output_paths().map(move |path| OutputPath::new(name, path).map_err(NonEmptyVec::from))
     }));
-    let (custom_data, rust) = zip_validated(custom_res, rust_res)?;
+    let (custom_data, rust) = validated::zip(custom_res, rust_res)?;
     let collisions = custom_data.iter().enumerate().flat_map(|(i, output)| {
         rust.iter().chain(custom_data.iter().take(i)).filter_map(|other| output.collision(other))
     });
-    match NonEmptyVec::from_iter_non_empty(collisions) {
+    match NonEmptyVec::try_from_iter(collisions) {
         None => Ok(VerifiedOutputs { custom_data: outputs }),
         Some(problems) => Err(problems),
     }
@@ -230,8 +230,8 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
         ("--layout", args.layout.is_some()),
         ("--backend", args.backend.is_some()),
         ("--loader", args.loader.is_some()),
-        ("--meta", args.meta),
-        ("--serde", args.serde),
+        ("--meta", args.bindings.meta),
+        ("--serde", args.bindings.serde),
         ("--tokens", !args.tokens.is_empty()),
     ]
     .into_iter()
@@ -259,8 +259,8 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
                 except: args.except.clone(),
                 rename: args.rename.clone(),
                 strip_prefix: args.strip_prefix.clone(),
-                meta: args.meta,
-                serde: args.serde,
+                meta: args.bindings.meta,
+                serde: args.bindings.serde,
                 tokens: args.tokens.clone(),
                 used: args.used,
                 import_base: None,
@@ -279,33 +279,23 @@ fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobEr
 }
 
 /// The text of the `--vscode-data` and `--css-data` files that were asked for,
-/// from the elements of every manifest of `jobs` under their renamed tags.
-pub(crate) fn custom_data_files<'a>(
-    html: Option<&PathBuf>,
-    css: Option<&PathBuf>,
-    jobs: impl IntoIterator<Item = &'a Job>,
-) -> Result<Vec<(PathBuf, String)>, Errors> {
-    if html.is_none() && css.is_none() {
-        return Ok(Vec::new());
-    }
-    let elements: Vec<CustomDataElement> = jobs
-        .into_iter()
-        .flat_map(Job::custom_data_elements)
-        .map(|elements| elements.generate())
-        .collect::<Result<Vec<_>, Errors>>()?
+/// from the selected elements of all successful jobs under their renamed tags.
+fn custom_data_files(
+    paths: &CustomDataOutputs,
+    batches: &[Vec<CustomDataElement>],
+) -> Vec<(PathBuf, String)> {
+    paths
+        .html
         .iter()
-        .flat_map(|generated| CustomDataElements::from(generated).0)
-        .collect();
-    Ok([(html, html_data(&elements)), (css, css_data(&elements))]
-        .into_iter()
-        .filter_map(|(path, value)| path.map(|path| (path.clone(), format!("{value:#}\n"))))
-        .collect())
+        .map(|path| (path, html_data(batches.iter().flatten())))
+        .chain(paths.css.iter().map(|path| (path, css_data(batches.iter().flatten()))))
+        .map(|(path, value)| (path.clone(), format!("{value:#}\n")))
+        .collect()
 }
 
 /// VS Code `html.customData`: tags with their attributes and literal values.
-fn html_data(elements: &[CustomDataElement]) -> serde_json::Value {
+fn html_data<'a>(elements: impl Iterator<Item = &'a CustomDataElement>) -> serde_json::Value {
     let tags: Vec<serde_json::Value> = elements
-        .iter()
         .map(|element| {
             let attributes: Vec<serde_json::Value> =
                 element.attributes.iter().map(attribute_data).collect();
@@ -341,13 +331,15 @@ fn part_data(element: &CustomDataElement) -> impl Iterator<Item = serde_json::Va
 }
 
 /// VS Code `css.customData`: custom properties and `::part()` pseudo-elements.
-fn css_data(elements: &[CustomDataElement]) -> serde_json::Value {
+fn css_data<'a>(
+    elements: impl Iterator<Item = &'a CustomDataElement> + Clone,
+) -> serde_json::Value {
     let properties: Vec<serde_json::Value> = elements
-        .iter()
+        .clone()
         .flat_map(|element| &element.css_properties)
         .map(|item| serde_json::json!({ "name": item.name, "description": item.description }))
         .collect();
-    let parts: Vec<serde_json::Value> = elements.iter().flat_map(part_data).collect();
+    let parts: Vec<serde_json::Value> = elements.flat_map(part_data).collect();
     serde_json::json!({ "version": 1.1, "properties": properties, "pseudoElements": parts })
 }
 
@@ -355,7 +347,7 @@ fn css_data(elements: &[CustomDataElement]) -> serde_json::Value {
 pub(crate) fn read_module_name(manifest: &Path) -> String {
     module_name(
         manifest,
-        std::fs::read_to_string(manifest.with_file_name("package.json")).ok().as_deref(),
+        crate::shell::read_text(manifest.with_file_name("package.json")).ok().as_deref(),
     )
 }
 

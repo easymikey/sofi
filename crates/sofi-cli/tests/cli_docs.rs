@@ -1,26 +1,119 @@
+#![cfg(test)]
+use std::{collections::BTreeSet, fmt::Write as _, path::Path};
+
+use sofi_core::diagnostics::{Entry, entries, lookup};
+
+fn matches_file(path: &Path, expected: &str) {
+    if std::env::var_os("SOFI_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, expected).unwrap();
+    }
+    let found = std::fs::read_to_string(path).unwrap_or_else(|error| {
+        panic!("{}: {error}; run `just cli-docs` to regenerate it", path.display())
+    });
+    assert!(found == expected, "{} is stale: run `just cli-docs` to regenerate it", path.display());
+}
+
+fn prose(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn diagnostic_index() -> String {
+    let mut rows = String::new();
+    for entry in entries() {
+        let code = entry.code;
+        let title = prose(entry.title).replace('|', r"\|");
+        writeln!(rows, "| [{code}]({code}.md) | {title} |").unwrap();
+    }
+    format!("# Diagnostic codes
+
+Select a code to see why sofi reported it and how to fix it. For an offline explanation, run `sofi explain CODE` (for example, `sofi explain SOFI0001`). Run `sofi explain --list` to see all codes in your installed version.
+
+For process exit codes and JSON records, see [Exit codes and JSON output](../reference/errors.md).
+
+| Code | Diagnostic |
+| --- | --- |
+{rows}")
+}
+
+fn diagnostic_page(entry: &Entry) -> String {
+    let mut links = String::new();
+    for code in entry.related {
+        let title = prose(lookup(code).unwrap().title);
+        writeln!(links, "- [{code}]({code}.md): {title}").unwrap();
+    }
+    format!(
+        "# {code}: {title}
+
+## Why this happens
+
+{explanation}
+
+## How to fix it
+
+{help}
+
+### Incorrect
+
+```text
+{incorrect}
+```
+
+### Correct
+
+```text
+{correct}
+```
+
+## Related diagnostics
+
+{links}- [All diagnostic codes](index.md)
+
+To read this explanation offline, run `sofi explain {code}`.
+",
+        code = entry.code,
+        title = prose(entry.title),
+        explanation = prose(entry.explanation),
+        help = prose(entry.help),
+        incorrect = entry.incorrect,
+        correct = entry.correct
+    )
+}
+
+fn matches_diagnostic_pages(dir: &Path) {
+    matches_file(&dir.join("index.md"), &diagnostic_index());
+    for entry in entries() {
+        matches_file(&dir.join(format!("{}.md", entry.code)), &diagnostic_page(entry));
+    }
+    let expected: BTreeSet<_> = entries()
+        .map(|entry| format!("{}.md", entry.code))
+        .chain([String::from("index.md")])
+        .collect();
+    assert_eq!(file_names(dir), expected, "remove obsolete pages from {}", dir.display());
+}
+
+fn file_names(dir: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
+    use std::{collections::BTreeSet, path::Path, process::Command};
 
+    use super::{file_names, matches_diagnostic_pages, matches_file};
     use crate::support::{stderr, stdout};
 
     fn sofi(args: &[&str]) -> std::process::Output {
         Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).output().unwrap()
     }
 
-    fn write(path: &Path, text: &str) -> String {
-        std::fs::write(path, text).unwrap();
-        text.to_owned()
-    }
-
-    fn matches_file(path: &Path, expected: &str) {
-        let found = std::env::var_os("SOFI_BLESS")
-            .map_or_else(|| std::fs::read_to_string(path).unwrap(), |_| write(path, expected));
-        assert!(
-            found == expected,
-            "{} is stale: run `just cli-docs` to generate it from the clap definitions",
-            path.display()
-        );
+    #[test]
+    fn the_cli_reference_covers_exactly_the_registered_diagnostics() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/diagnostics");
+        matches_diagnostic_pages(&dir);
     }
 
     #[test]
@@ -60,9 +153,8 @@ mod tests {
 
     #[test]
     fn man_dir_writes_a_page_per_visible_command() {
-        use clap::CommandFactory as _;
-        let top = sofi_core::Cli::command();
-        let expected: std::collections::BTreeSet<String> =
+        let top = sofi_core::cli::binary_command();
+        let expected: BTreeSet<String> =
             ["sofi.1", "sofi-registry-add.1", "sofi-registry-default.1", "sofi-registry-set.1"]
                 .into_iter()
                 .map(str::to_owned)
@@ -75,11 +167,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let output = sofi(&["man", "--dir", dir.path().to_str().unwrap()]);
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-        let written: std::collections::BTreeSet<String> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        assert_eq!(written, expected);
+        assert_eq!(file_names(dir.path()), expected);
     }
 
     #[test]

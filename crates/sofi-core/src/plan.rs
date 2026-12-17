@@ -58,14 +58,14 @@ use crate::{
     error,
     event::{Event, Verbosity},
     exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses, VendorPlans},
-    fetch::{FetchOutcome, FetchStatus, Package, Packages, RegistryError},
+    fetch::{FetchStatus, Packages, RegistryError},
     file::{self, CopyPairs, Dirs, File, Paths},
     npmrc::Registries,
     package_name::{PackageId, PackageName},
     pin::Pins,
-    registry::Packument,
     report::{Format, IntoReport, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Resolution},
+    stack::Stack,
 };
 use answer::{
     Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed, Read,
@@ -164,13 +164,15 @@ impl<E: Into<error::Error>> From<E> for Stop {
 }
 
 /// Why a search that a command survives found nothing.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum ResolutionFailure {
     /// The search itself failed.
     #[error(transparent)]
+    #[diagnostic(transparent)]
     Search(#[from] resolve::Error),
     /// A registry did not hand a packument over.
     #[error(transparent)]
+    #[diagnostic(transparent)]
     Registry(#[from] RegistryError),
 }
 
@@ -188,19 +190,10 @@ impl From<ResolutionFailure> for error::Error {
 struct Shell<'w> {
     responses: &'w Responses,
     verbosity: Verbosity,
-    events: Vec<Event>,
+    events: Stack<Vec<Event>>,
 }
 
-impl Shell<'_> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the plan's events grow in place; rebuilding the list per event is quadratic"
-    )]
-    fn emit(&mut self, event: Event) {
-        let shown = (event.level() <= self.verbosity).then_some(event);
-        self.events.extend(shown);
-    }
-
+impl<'w> Shell<'w> {
     /// Looks up one typed query, emitting its progress event and stopping if absent.
     fn query<Q: Query>(&mut self, query: Q) -> Result<Q::Output, Stop> {
         shell_query(self, query)
@@ -208,11 +201,11 @@ impl Shell<'_> {
 
     /// Looks up every query in `queries` in one wavefront, emitting each unique
     /// query's event in canonical order and returning outputs in input order.
-    fn wave<Q: Query>(
+    fn wave<Q: Query + 'w>(
         &mut self,
         queries: impl IntoIterator<Item = Q>,
     ) -> Result<Vec<Q::Output>, Stop> {
-        shell_wave(self, queries)
+        Ok(shell_wave(self, queries)?.map(|(_, output)| output.clone()).collect())
     }
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
@@ -226,26 +219,31 @@ impl Shell<'_> {
     }
 }
 
-fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
-    if let Some(event) = query.event() {
-        shell.emit(event);
+/// Suspend each visible wave as a chunk, never rebuilding the preceding log.
+fn emit(shell: &mut Shell<'_>, events: impl IntoIterator<Item = Event>) {
+    let shown: Vec<_> =
+        events.into_iter().filter(|event| event.level() <= shell.verbosity).collect();
+    if !shown.is_empty() {
+        shell.events.prepend(shown);
     }
+}
+
+fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
+    emit(shell, query.event());
     Q::table(shell.responses)
         .get(query.key())
         .cloned()
         .ok_or_else(|| Stop::Requests(BTreeSet::from([query.into_request()])))
 }
 
-fn shell_wave<Q: Query>(
-    shell: &mut Shell<'_>,
+fn shell_wave<'w, Q: Query + 'w>(
+    shell: &mut Shell<'w>,
     queries: impl IntoIterator<Item = Q>,
-) -> Result<Vec<Q::Output>, Stop> {
+) -> Result<impl Iterator<Item = (Q, &'w Q::Output)>, Stop> {
     let requested: Vec<Q> = queries.into_iter().collect();
     let unique: BTreeSet<Q> = requested.iter().cloned().collect();
     let table = Q::table(shell.responses);
-    for event in unique.iter().filter_map(Query::event) {
-        shell.emit(event);
-    }
+    emit(shell, unique.iter().filter_map(Query::event));
     let missing: Requests = unique
         .into_iter()
         .filter(|query| !table.contains_key(query.key()))
@@ -254,7 +252,9 @@ fn shell_wave<Q: Query>(
     if !missing.is_empty() {
         return Err(Stop::Requests(missing));
     }
-    Ok(requested.iter().filter_map(|query| table.get(query.key()).cloned()).collect())
+    Ok(requested
+        .into_iter()
+        .filter_map(move |query| table.get(query.key()).map(|answer| (query, answer))))
 }
 
 /// Where every plan starts: a project nothing is known about yet.
@@ -292,7 +292,7 @@ impl<'w> Plan<'w, (), stage::Start> {
         verbosity: Verbosity,
         _: &cli::Opening,
     ) -> Self {
-        let shell = Shell { responses, verbosity, events: Vec::new() };
+        let shell = Shell { responses, verbosity, events: Stack::new() };
         Self { shell, format: Format::Text, outcome: Ok(()), stage: PhantomData }
     }
 
@@ -300,9 +300,10 @@ impl<'w> Plan<'w, (), stage::Start> {
     /// shell has to bring before the plan can go on.
     pub(crate) fn plan<C: Command>(self, command: C) -> Round {
         let (format, write) = (command.format(), command.write());
-        let Plan { shell: Shell { events, .. }, outcome, .. } =
+        let Plan { shell: Shell { mut events, .. }, outcome, .. } =
             command.plan(Self { format, ..self });
-        round(outcome, events, format, write)
+        let waves: Vec<_> = core::iter::from_fn(|| events.pop()).collect();
+        round(outcome, waves.into_iter().rev().flatten().collect(), format, write)
     }
 }
 
@@ -580,8 +581,7 @@ fn load_config(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let (file, registries) = zip_stop(read_config(shell, path), shell.registries(dir))?;
     match file.into_text() {
-        Ok((found, text)) => Config::read(&found, &text, registries)
-            .map_err(|problems| error::Error::Config { problems }.into()),
+        Ok((found, text)) => Config::read(&found, &text, registries).map_err(Stop::from),
         Err(file::Error::Missing { path: missing }) => {
             Err(Stop::Unconfigured { path: missing, registries })
         }
@@ -688,25 +688,22 @@ fn fetch_all<T: Packages>(shell: &mut Shell<'_>, value: T) -> Result<Fetched<T>,
     let policy = value.tarball_change_policy();
     let packages = value.packages();
     let results = shell.wave(packages.iter().cloned().map(|package| (package, policy)))?;
+    // A failed download ends the plan, but earlier installs remain visible.
+    emit(
+        shell,
+        packages
+            .iter()
+            .zip(&results)
+            .map_while(|(package, result)| Some((package, result.as_ref().ok()?)))
+            .filter(|(_, outcome)| outcome.status == FetchStatus::Downloaded)
+            .map(|(package, _)| Event::Installed(package.id.clone())),
+    );
     let outcomes = packages
         .into_iter()
         .zip(results)
-        .map(|(package, outcome)| record_fetch(shell, package, outcome))
-        .collect::<Result<_, Stop>>()?;
+        .map(|(package, result)| result.map(|outcome| (package.id.name, outcome)))
+        .collect::<Result<_, _>>()?;
     Ok(Fetched { value, outcomes })
-}
-
-fn record_fetch(
-    shell: &mut Shell<'_>,
-    package: Package,
-    outcome: Result<FetchOutcome, crate::fetch::Error>,
-) -> Result<(PackageName, FetchOutcome), Stop> {
-    let outcome = outcome?;
-    let name = package.id.name.clone();
-    if outcome.status == FetchStatus::Downloaded {
-        shell.emit(Event::Installed(package.id));
-    }
-    Ok((name, outcome))
 }
 
 /// Compares the manifest pairs supplied by `value` in one wavefront.
@@ -740,72 +737,58 @@ fn check_markup(shell: &mut Shell<'_>, check: &LintRequest) -> Result<Linted, St
 fn resolve_packages(
     shell: &mut Shell<'_>,
     value: &impl Resolvable,
-    packuments: Packuments,
+    mut packuments: Packuments,
 ) -> Result<Result<Resolution, ResolutionFailure>, Stop> {
-    let step = match value.preferred_versions_for_tree(&packuments) {
-        ControlFlow::Break(Err(error)) => ControlFlow::Break(Err(error)),
-        ControlFlow::Break(Ok(preferred_versions)) => {
-            resolve::resolve_wave(&value.requirements(), &preferred_versions, &packuments)
-        }
-        ControlFlow::Continue(missing) => ControlFlow::Continue(missing),
-    };
-    match step {
-        ControlFlow::Break(found) => Ok(found.map_err(ResolutionFailure::from)),
-        ControlFlow::Continue(missing) => {
-            match lookup_packuments(shell, value.registries(), missing)? {
-                Ok(fetched) => resolve_packages(
-                    shell,
-                    value,
-                    fetched.into_iter().fold(packuments, |acc, (n, p)| acc.with(n, p)),
-                ),
-                Err(error) => Ok(Err(error.into())),
-            }
-        }
+    loop {
+        let step = resolution_step(value, &packuments);
+        let missing = match step {
+            ControlFlow::Break(found) => return Ok(found.map_err(ResolutionFailure::from)),
+            ControlFlow::Continue(missing) => missing,
+        };
+        packuments = match lookup_packuments(shell, value.registries(), missing, packuments)? {
+            Ok(fetched) => fetched,
+            Err(error) => return Ok(Err(error.into())),
+        };
     }
 }
 
-/// Fetches and parses a wavefront of packuments using [`PackumentMemo`] across rounds.
+fn resolution_step(
+    value: &impl Resolvable,
+    packuments: &Packuments,
+) -> ControlFlow<Result<Resolution, resolve::Error>, BTreeSet<PackageName>> {
+    match value.preferred_versions_for_tree(packuments) {
+        ControlFlow::Break(Err(error)) => ControlFlow::Break(Err(error)),
+        ControlFlow::Break(Ok(pins)) => {
+            resolve::resolve_wave(&value.requirements(), &pins, packuments)
+        }
+        ControlFlow::Continue(missing) => ControlFlow::Continue(missing),
+    }
+}
+
+/// Share the parsed packuments across replay rounds.
 fn lookup_packuments(
     shell: &mut Shell<'_>,
     registries: &Registries,
     names: BTreeSet<PackageName>,
-) -> Result<Result<Vec<(PackageName, Packument)>, RegistryError>, Stop> {
-    let queries: Vec<(PackageName, Registry)> = names
-        .into_iter()
-        .map(|name| {
-            let reg = registries.of(&name);
-            (name, reg)
-        })
-        .collect();
-    let responses = shell.wave(queries.iter().cloned())?;
-    let mut parsed = Vec::with_capacity(queries.len());
-    for ((name, registry), answer) in queries.into_iter().zip(responses) {
-        let packument = match parse_packument_answer(shell, &name, &registry, answer) {
-            Ok(Ok(packument)) => packument,
-            Ok(Err(error)) => return Ok(Err(with_route_hint(error, registries))),
-            Err(stop) => return Err(stop),
+    mut packuments: Packuments,
+) -> Result<Result<Packuments, RegistryError>, Stop> {
+    let queries = names.into_iter().map(|name| {
+        let registry = registries.of(&name);
+        (name, registry)
+    });
+    for ((name, registry), answer) in shell_wave(shell, queries)? {
+        let response = match answer {
+            Ok(response) => response,
+            Err(error) => return Ok(Err(with_route_hint(error.clone(), registries))),
         };
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "collect parsed wave entries with preallocated capacity"
-        )]
-        parsed.push((name, packument));
+        let parsed = response.parsed().map_err(|source| crate::registry::Error::Packument {
+            name: name.clone(),
+            registry: registry.url,
+            source: serde::de::Error::custom(source),
+        })?;
+        packuments = packuments.with_missing(name, parsed);
     }
-    Ok(Ok(parsed))
-}
-
-fn parse_packument_answer(
-    shell: &Shell<'_>,
-    name: &PackageName,
-    registry: &Registry,
-    answer: Result<String, RegistryError>,
-) -> Result<Result<Packument, RegistryError>, Stop> {
-    let text = match answer {
-        Ok(text) => text,
-        Err(error) => return Ok(Err(error)),
-    };
-    let cached = shell.responses.packument_memo.get_or_parse(name, &registry.url, &text)?;
-    Ok(Ok(Packument::clone(&cached)))
+    Ok(Ok(packuments))
 }
 
 /// `error`, with the hint at a private scope when it is the miss of a scoped

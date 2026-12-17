@@ -41,12 +41,12 @@ test-all: test-consumer
     CARGO_ALIAS_NEXTEST="bin cargo-nextest" cargo bin cargo-insta test --workspace --exclude sofi-compile-tests --all-features --test-runner nextest --dnd --unreferenced=reject --check
     cargo test --doc --workspace --exclude sofi-compile-tests --all-features --locked
     cargo bin cargo-nextest run -p sofi-compile-tests --lib --all-features --locked
-    cargo bin cargo-nextest run -p sofi-compile-tests --features maud --test compile_fail --locked
+    cargo bin cargo-nextest run -p sofi-compile-tests --no-default-features --features maud --test compile_fail --locked
 
 # run the standalone starter against this checkout and the locked dependency cache
 test-consumer:
     cargo fetch --locked
-    cargo bin cargo-nextest run -p sofi-cli --test it --all-features --locked --run-ignored only --no-tests=fail -E 'test(=new::tests::generated_consumer_serves_page_fragment_and_assets)'
+    cargo bin cargo-nextest run -p sofi-cli --test consumer --locked --run-ignored only
 
 # build the docs, rustdoc warnings are errors
 doc:
@@ -55,6 +55,25 @@ doc:
 # regenerate docs/reference/cli.md from the clap definitions
 cli-docs:
     SOFI_BLESS=1 cargo test -q -p sofi-cli --test it cli_docs::tests::the_cli_reference
+
+# check minimal Maud consumers without compiling them
+check-features: _maud-runtime _maud-build _maud-tests
+
+# Host proc macros may use syn/full even when the target does not.
+tree := "cargo tree --locked --no-default-features --prefix none --format '{lib} {f}'"
+target := tree + ' --edges normal,no-proc-macro -p sofi --features'
+
+_maud-runtime graph=(shell(target + ' maud-macro')):
+    {{ assert(graph == 'sofi maud-macro', 'unexpected Maud runtime dependencies: ' + graph) }}
+
+_maud-build graph=(shell(target + ' axum,maud')):
+    {{ assert(graph !~ '(?m)^(clap|clap_builder|clap_complete|clap_derive|similar|prettyplease) ', 'unexpected CLI or formatting dependency') }}
+    {{ assert(graph !~ '(?m)^sofi .*\b(askama|dioxus|leptos|maud-macro|pretty)\b', 'unexpected Sofi backend, macro or formatter') }}
+    {{ assert(graph !~ '(?m)^sofi_(core|types) .*\bcli\b', 'unexpected CLI feature') }}
+    {{ assert(graph !~ '(?m)^syn .*\bfull\b', 'unexpected syn/full on the target') }}
+
+_maud-tests graph=(shell(tree + ' -p sofi-tests --features maud --edges normal,dev,build')):
+    {{ assert(graph !~ '(?m)^(askama |sofi(_compile_tests)? .*\baskama\b)', 'Maud tests pulled in Askama') }}
 
 # check unused dependencies, licenses, bans, and sources
 deps:

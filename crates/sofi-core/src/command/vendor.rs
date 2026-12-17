@@ -9,7 +9,7 @@ use crate::{
         Command,
         fetch::{self, Fetch},
     },
-    config::{Assets, Bundles},
+    config::{Assets, Bundles, displayed_value},
     exchange::{CacheKeys, InCache},
     file::{self, CopyPair, CopyPairs, CopyStatus, Dir, Dirs, File, Paths},
     integrity::Integrity,
@@ -137,7 +137,7 @@ pub struct Vendor {
 pub enum Error {
     /// Neither `<DIR>` nor `[vendor] dir` was provided.
     #[error("no vendor directory given")]
-    #[diagnostic(help("pass <DIR> or set [vendor] dir = \"...\" in sofi.toml"))]
+    #[diagnostic(code(SOFI0800), help("{}", crate::diagnostics::native_help(self)))]
     MissingDir,
     /// A file to copy is gone, or cannot be used.
     #[error(transparent)]
@@ -145,20 +145,23 @@ pub enum Error {
     File(#[from] file::Error),
     /// A package is pinned and there is no cache directory to find it in.
     #[error("there is no cache directory")]
-    #[diagnostic(help("set XDG_CACHE_HOME or HOME"))]
+    #[diagnostic(code(SOFI0322), help("{}", crate::diagnostics::native_help(self)))]
     NoCache,
     /// The name of the library's package.json, which names its vendor
     /// directory, is not a package name.
     #[error("cannot vendor the library at {}", path.display())]
+    #[diagnostic(forward(source))]
     Library {
         /// The library folder.
         path: PathBuf,
         /// Why the name is not one.
         #[source]
+        #[diagnostic_source]
         source: ParseError,
     },
     /// The `version` of a package.json is not a version.
-    #[error("{text} in {} is not a version", path.display())]
+    #[error("{} in {} is not a version", displayed_value(.text), path.display())]
+    #[diagnostic(code(SOFI0801))]
     NotAVersion {
         /// The package.json.
         path: PathBuf,
@@ -167,6 +170,7 @@ pub enum Error {
     },
     /// An entry lists an asset the package does not have.
     #[error("{name} lists the asset {} and the package has no such file", path.display())]
+    #[diagnostic(code(SOFI0802))]
     NoAsset {
         /// The entry.
         name: PackageName,
@@ -175,9 +179,11 @@ pub enum Error {
     },
     /// Strict vendoring cannot identify the requested library and version.
     #[error("cannot locate the package or version for bundle {0}")]
+    #[diagnostic(code(SOFI0803))]
     BundlePackage(PackageName),
     /// The package does not contain its configured bundle as a regular file.
     #[error("{name} does not contain the configured bundle {}", path.display())]
+    #[diagnostic(code(SOFI0804))]
     MissingBundle {
         /// The configured dependency.
         name: PackageName,
@@ -186,15 +192,14 @@ pub enum Error {
     },
     /// An earlier publication or a user file would remain beside a strict bundle.
     #[error("unexpected existing vendor file {}", path.display())]
-    #[diagnostic(help(
-        "choose a fresh vendor directory or move the existing file before retrying"
-    ))]
+    #[diagnostic(code(SOFI0805), help("{}", crate::diagnostics::native_help(self)))]
     Stale {
         /// The existing file.
         path: PathBuf,
     },
     /// Another package needs the original modules from a bundle-only dependency.
     #[error("{from} needs modules from {bundle}, which is configured to publish only its bundle")]
+    #[diagnostic(code(SOFI0806))]
     BundleRequired {
         /// The ordinary module package.
         from: PackageName,
@@ -203,6 +208,7 @@ pub enum Error {
     },
     /// An ordinary package lacks readable metadata for selecting its dependencies.
     #[error("cannot read dependencies from {}", path.display())]
+    #[diagnostic(code(SOFI0807))]
     DependencyMetadata {
         /// The package manifest.
         path: PathBuf,
@@ -216,7 +222,7 @@ pub enum Error {
         first.display(),
         second.display()
     )]
-    #[diagnostic(help("remove or rename one of the colliding files before vendoring"))]
+    #[diagnostic(code(SOFI0808), help("{}", crate::diagnostics::native_help(self)))]
     CaseCollision {
         /// The first destination path.
         first: PathBuf,
@@ -298,7 +304,7 @@ fn dispatch_vendor_inner<S: Stage<Settled = S> + Settled>(
     paths: (Option<PathBuf>, Option<PathBuf>, PathBuf),
     ((used, bundle), mode): ((bool, bool), VendorMode),
 ) -> Plan<'_, Report> {
-    let use_oxc = used || bundle || packages.vendor().is_some_and(|v| v.used || v.bundle);
+    let use_oxc = used || bundle || packages.vendor.as_ref().is_some_and(|v| v.used || v.bundle);
     let ready = rest.map(move |()| packages);
     if use_oxc {
         plan_vendor_oxc(ready, paths, (used, bundle))
@@ -318,15 +324,15 @@ struct PendingOxcVendor {
 
 impl CacheKeys for PendingOxcVendor {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.project_packages.pins().iter().map(|pin| pin.1.integrity.clone()).collect()
+        self.project_packages.pins.iter().map(|pin| pin.1.integrity.clone()).collect()
     }
 }
 
-struct ReadyOxcVendor(Option<VendorRequest>);
+struct ReadyOxcVendor(VendorRequest);
 
 impl VendorPlans for ReadyOxcVendor {
     fn vendor_request(&self) -> Option<VendorRequest> {
-        self.0.clone()
+        Some(self.0.clone())
     }
 }
 
@@ -349,20 +355,17 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
         .cached()
         .try_map(|cached| -> Result<ReadyOxcVendor, Error> {
             let (pending, found) = cached.into_parts();
-            let packages = collect_cached_packages(pending.project_packages.pins(), found)?;
-            let url_prefix = pending
-                .project_packages
-                .vendor()
+            let project = pending.project_packages;
+            let packages = collect_cached_packages(&project.pins, found)?;
+            let vendor = project.vendor.as_ref();
+            let url_prefix = vendor
                 .and_then(|v| v.url_prefix.as_ref())
                 .map(|b| b.as_str().to_owned())
                 .unwrap_or_else(|| "/vendor".to_owned());
-            let effective_used =
-                pending.used || pending.project_packages.vendor().is_some_and(|v| v.used);
-            let effective_bundle =
-                pending.bundle || pending.project_packages.vendor().is_some_and(|v| v.bundle);
-            let scan =
-                pending.project_packages.vendor().map(|v| v.scan.clone()).unwrap_or_default();
-            Ok(ReadyOxcVendor(Some(VendorRequest {
+            let effective_used = pending.used || vendor.is_some_and(|v| v.used);
+            let effective_bundle = pending.bundle || vendor.is_some_and(|v| v.bundle);
+            let scan = project.vendor.map(|v| v.scan).unwrap_or_default();
+            Ok(ReadyOxcVendor(VendorRequest {
                 config: pending.config,
                 manifest: pending.manifest,
                 dir: pending.out,
@@ -371,18 +374,17 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
                 bundle: effective_bundle,
                 check: false,
                 jobs: Vec::new(),
-                libraries: pending.project_packages.libraries().to_vec(),
+                libraries: project.libraries,
                 packages,
-                assets: pending.project_packages.assets().clone(),
+                assets: project.assets,
                 scan,
-                bundles: pending.project_packages.bundles().clone(),
-            })))
+                bundles: project.bundles,
+            }))
         })
         .vendor()
         .map(|vendored| {
-            let (req, response) = vendored.into_parts();
-            let dir = req.0.map(|r| r.dir);
-            outcome_report(dir.as_deref(), response)
+            let (ReadyOxcVendor(req), response) = vendored.into_parts();
+            outcome_report(Some(&req.dir), response)
         })
         .report()
 }
@@ -432,25 +434,25 @@ pub(crate) fn outcome_report(
         };
     }
     let guard_root = vendor_dir.map(Path::to_path_buf);
-    let effects =
-        outcome.writes.into_iter().fold(FileChanges::new(), |effects, write| match write.source {
-            VendorWriteSource::Copy(from) => effects.with_copy(
+    let changes =
+        outcome.writes.into_iter().fold(FileChanges::new(), |changes, write| match write.source {
+            VendorWriteSource::Copy(from) => changes.with_copy(
                 CopyPair { from, to: write.destination },
                 guard_root.clone(),
                 Some(VENDORED_FILE_MODE),
             ),
             VendorWriteSource::Bytes(bytes) => {
-                effects.with_generated_write(write.destination, bytes, guard_root.clone())
+                changes.with_generated_write(write.destination, bytes, guard_root.clone())
             }
         });
-    let effects = match guard_root {
+    let changes = match guard_root {
         Some(root) => outcome
             .removals
             .into_iter()
-            .fold(effects, |effects, remove| effects.with_generated_remove(remove, root.clone())),
-        None => effects,
+            .fold(changes, |changes, remove| changes.with_generated_remove(remove, root.clone())),
+        None => changes,
     };
-    Report { effects, lines: outcome.lines, ..Report::default() }
+    Report { changes, lines: outcome.lines, ..Report::default() }
 }
 
 /// Plans file copies under `out` from the config entries or manifest dependencies.
@@ -482,13 +484,10 @@ fn resolve_vendor_dir(
     out: Option<PathBuf>,
     project_packages: &fetch::ProjectPackages,
 ) -> Result<PathBuf, Error> {
-    match out {
-        Some(dir) => Ok(dir),
-        None => project_packages
-            .vendor()
-            .map(|vendor| project_packages.dir().join(&vendor.dir))
-            .ok_or(Error::MissingDir),
-    }
+    out.or_else(|| {
+        project_packages.vendor.as_ref().map(|vendor| project_packages.dir.join(&vendor.dir))
+    })
+    .ok_or(Error::MissingDir)
 }
 
 /// The packages and libraries to vendor, and where to.
@@ -502,7 +501,7 @@ struct VendorSources {
 
 impl CacheKeys for VendorSources {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.releases().into_iter().map(|(_, integrity)| integrity).collect()
+        self.releases().map(|(_, pin)| pin.integrity.clone()).collect()
     }
 }
 
@@ -545,30 +544,28 @@ struct PackageDirectories {
 }
 
 impl VendorSources {
-    fn releases(&self) -> Vec<(PackageId, Integrity)> {
-        let bundles = self.project_packages.bundles();
+    fn releases(&self) -> impl Iterator<Item = (&PackageName, &crate::pin::Pin)> {
+        let bundles = &self.project_packages.bundles;
         let only_bundles = !bundles.files.is_empty() && bundles.files.len() == bundles.roots.len();
         self.project_packages
-            .pins()
+            .pins
             .iter()
-            .filter(|(name, _)| !only_bundles || bundles.files.contains_key(*name))
-            .map(|pin| (PackageId::from(pin), pin.1.integrity.clone()))
-            .collect()
+            .filter(move |(name, _)| !only_bundles || bundles.files.contains_key(*name))
     }
 
     fn package_directories(cached: Cached<Self>) -> PackageDirectories {
         let (sources, found) = cached.into_parts();
-        let ids = sources.releases().into_iter().map(|(id, _)| id);
-        let Self { project_packages, out, mode } = sources;
+        let ids = sources.releases().map(PackageId::from);
         let (available, unavailable): (Vec<_>, Vec<_>) =
             ids.zip(found).map(in_cache).partition(Result::is_ok);
-        let libraries = project_packages.libraries().iter().cloned().map(FolderOrigin::Library);
+        let Self { project_packages, out, mode } = sources;
+        let libraries = project_packages.libraries.into_iter().map(FolderOrigin::Library);
         PackageDirectories {
             folders: libraries.chain(available.into_iter().filter_map(Result::ok)).collect(),
             unavailable: unavailable.into_iter().filter_map(Result::err).collect(),
-            pinned_packages: project_packages.pins().iter().map(PackageId::from).collect(),
-            assets: project_packages.assets().clone(),
-            bundles: project_packages.bundles().clone(),
+            pinned_packages: project_packages.pins.iter().map(PackageId::from).collect(),
+            assets: project_packages.assets,
+            bundles: project_packages.bundles,
             out,
             mode,
         }
@@ -1081,8 +1078,8 @@ fn group_summary(
     format!("{label}: {count} files written to {}", out.display())
 }
 
-fn add_copy_effect(effects: FileChanges, out: &Path, copy: PlannedCopy) -> FileChanges {
-    effects.with_copy(CopyPair { from: copy.from, to: copy.to }, Some(out.to_path_buf()), copy.mode)
+fn add_copy_change(changes: FileChanges, out: &Path, copy: PlannedCopy) -> FileChanges {
+    changes.with_copy(CopyPair { from: copy.from, to: copy.to }, Some(out.to_path_buf()), copy.mode)
 }
 
 impl CopyPlan {
@@ -1103,10 +1100,10 @@ impl CopyPlan {
         let skipped_summary =
             (skipped > 0).then(|| format!("skipped {skipped} type-only package{plural}"));
         let lines = group_summaries.chain(skipped_summary).collect();
-        let effects = file_copies
+        let changes = file_copies
             .into_iter()
-            .fold(FileChanges::new(), |effects, copy| add_copy_effect(effects, &out, copy));
-        Report { effects, lines, ..Report::default() }
+            .fold(FileChanges::new(), |changes, copy| add_copy_change(changes, &out, copy));
+        Report { changes, lines, ..Report::default() }
     }
 }
 
@@ -1218,7 +1215,7 @@ mod tests {
         };
         let result = || run(vendor(), &answers, Verbosity::Normal);
         assert_eq!(round_error(result()).map(|err| err.to_string()).as_deref(), error);
-        assert_eq!(round_report(result()).map(|report| report.effects.len()), expected);
+        assert_eq!(round_report(result()).map(|report| report.changes.len()), expected);
     }
 
     #[test]
@@ -1234,6 +1231,7 @@ mod tests {
         .unwrap();
         let bundles = Bundles { roots: BTreeSet::from([name]), ..Bundles::default() };
         let error = required_packages(&mut [package], &bundles).unwrap_err();
+        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), "SOFI0807");
         let source = core::error::Error::source(&error).unwrap();
         assert!(source.downcast_ref::<serde_json::Error>().unwrap().is_eof());
     }
@@ -1289,7 +1287,7 @@ mod tests {
         let answers = if use_assets { with_assets(base) } else { base };
         let report = round_report(run(vendor(), &answers, Verbosity::Normal)).unwrap();
         let copied: Vec<_> =
-            report.effects.copied_files().map(|(path, _)| path.display().to_string()).collect();
+            report.changes.copied_files().map(|(path, _)| path.display().to_string()).collect();
         assert_eq!(copied, expected_copied);
         assert_eq!(report.lines, expected_lines);
     }
@@ -1353,7 +1351,7 @@ mod tests {
                 mode: Some(0o755),
             },
         );
-        assert_eq!(report.effects.ops(), &BTreeMap::from([copied]));
+        assert_eq!(report.changes.ops(), &BTreeMap::from([copied]));
         assert_eq!(report.lines, ["kit@1.0.0: 1 files written to static"]);
     }
 
@@ -1385,7 +1383,7 @@ mod tests {
                 mode: Some(copied),
             },
         );
-        assert_eq!(report.effects.ops(), &BTreeMap::from([expected]));
+        assert_eq!(report.changes.ops(), &BTreeMap::from([expected]));
     }
 
     fn kit_copy_request(name: &str) -> Request {
@@ -1408,19 +1406,31 @@ mod tests {
     #[rstest]
     #[case::version_not_one(
         r#"{"name": "ui", "version": "one"}"#,
-        "one in ui/package.json is not a version"
+        "one in ui/package.json is not a version",
+        "SOFI0801"
+    )]
+    #[case::version_with_credentials(
+        r#"{"name":"ui","version":"https://user:private@example.com/kit?token=private"}"#,
+        "https://example.com/kit in ui/package.json is not a version",
+        "SOFI0801"
     )]
     #[case::name_not_one(
         r#"{"name": "a/b/c", "version": "1.0.0"}"#,
-        "cannot vendor the library at ui"
+        "cannot vendor the library at ui",
+        "SOFI0250"
     )]
-    fn a_library_that_is_not_one_is_not_vendored(#[case] text: &str, #[case] expected: &str) {
+    fn a_library_that_is_not_one_is_not_vendored(
+        #[case] text: &str,
+        #[case] expected: &str,
+        #[case] code: &str,
+    ) {
         let json = found("ui/package.json", text, None).1.unwrap();
 
         let error =
             library_label(parse_package_json(&json).ok().as_ref(), Path::new("ui")).unwrap_err();
 
         assert_eq!(error.to_string(), expected);
+        assert_eq!(miette::Diagnostic::code(&error).unwrap().to_string(), code);
     }
 
     #[test]
@@ -1486,16 +1496,16 @@ mod tests {
             .iter()
             .chain(plan.subpath_exports.iter().map(|(_, target)| target))
             .map(|target| target.join_under(Path::new("static/kit@1.0.0")))
-            .filter(|dest| report.effects.copied_from(dest).is_none())
+            .filter(|dest| report.changes.copied_from(dest).is_none())
             .map(|dest| dest.display().to_string())
             .collect();
         assert!(missing.is_empty(), "missing vendored targets: {missing:?}");
         assert_eq!(plan.entry.as_deref(), Some("dist/index.mjs"));
-        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/docs/guide.js")), None);
-        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/test/helper.js")), None);
-        assert_eq!(report.effects.copied_from(Path::new("static/kit@1.0.0/.secret.json")), None);
+        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/docs/guide.js")), None);
+        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/test/helper.js")), None);
+        assert_eq!(report.changes.copied_from(Path::new("static/kit@1.0.0/.secret.json")), None);
         assert_eq!(
-            report.effects.copied_from(Path::new("static/kit@1.0.0/dist/button.d.ts")),
+            report.changes.copied_from(Path::new("static/kit@1.0.0/dist/button.d.ts")),
             None
         );
     }
@@ -1547,7 +1557,9 @@ mod tests {
             npmrc: [("ui".into(), Ok(crate::secret::Text::new(String::new())))]
                 .into_iter()
                 .collect(),
-            packument: [((kit_name, registry), Ok(packument))].into_iter().collect(),
+            packument: [((kit_name, registry), Ok(packument.as_str().into()))]
+                .into_iter()
+                .collect(),
             cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
             list: [
                 (Dir::Folder("ui".into()), Ok(("ui".into(), vec!["index.js".into()]))),
@@ -1561,7 +1573,7 @@ mod tests {
 
         let report = round_report(run(command, &answers, Verbosity::Normal)).unwrap();
 
-        assert_eq!(report.effects.len(), 2);
+        assert_eq!(report.changes.len(), 2);
         assert_eq!(report.lines, vec!["ui/custom-elements.json: 2 files written to static"]);
     }
 }

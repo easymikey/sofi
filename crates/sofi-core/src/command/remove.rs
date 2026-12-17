@@ -1,17 +1,19 @@
 //! `sofi remove`: a dependency out of `sofi.toml`, and the pins nothing needs
 //! any more, without touching the rest of the file.
 
-use std::path::{Path, PathBuf};
+use core::iter::once;
+use std::path::PathBuf;
 
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots, add, prune::pruned_line},
-    config::{Config, ConfigDocument, Problem, Section},
-    error, file,
+    command::{Command, PathLibraries, ProjectRoots, prune::pruned_line},
+    config::{Config, ConfigDocument, Problem, Section, displayed_value},
+    error,
     package_name::PackageName,
     pin::Pins,
     plan::{Plan, Project, answer::Read, stage},
     range::Version,
     report::{Format, Report},
+    validated::NonEmptyVec,
 };
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
@@ -34,7 +36,7 @@ impl Command for Remove {
             .ready(self) //                                      pure:   the flags
             .read() //                                           effect: sofi.toml
             .try_map(Removal::of) //                             pure:   text -> Removal, with the config left
-            .and_then(move |(removal, roots), plan| removal.read_remaining(roots, plan, format))
+            .and_then(move |(removal, remaining), plan| apply(removal, remaining, plan, format))
     }
 
     fn format(&self) -> Format {
@@ -46,8 +48,8 @@ impl Command for Remove {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The config file has entries, and not this one.
-    #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(help("the entries are {}", .entry_names.join(", ")))]
+    #[error("{} is not in {} of {}", displayed_value(.name), Section::Dependencies.in_file(path), path.display())]
+    #[diagnostic(code(SOFI0909), help("the entries are {}", displayed_names(.entry_names)))]
     NotAnEntry {
         /// The name asked for.
         name: String,
@@ -57,8 +59,8 @@ pub enum Error {
         entry_names: Vec<String>,
     },
     /// The config file has no entry at all.
-    #[error("{name} is not in {} of {}", Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(help("run sofi add <package> to add a library"))]
+    #[error("{} is not in {} of {}", displayed_value(.name), Section::Dependencies.in_file(path), path.display())]
+    #[diagnostic(code(SOFI0907), help("{}", crate::diagnostics::native_help(self)))]
     NoEntries {
         /// The name asked for.
         name: String,
@@ -67,87 +69,107 @@ pub enum Error {
     },
 }
 
-fn require_entry(name: &str, path: &Path, entry_names: Vec<String>) -> Result<(), Error> {
-    match (entry_names.is_empty(), entry_names.iter().any(|entry| entry == name)) {
-        (_, true) => Ok(()),
-        (true, false) => Err(Error::NoEntries { name: name.into(), path: path.into() }),
-        (false, false) => {
-            Err(Error::NotAnEntry { name: name.into(), path: path.into(), entry_names })
-        }
+// Removal can repair an invalid config, so these keys are not validated package names.
+fn displayed_names(names: &[String]) -> String {
+    names.iter().map(|name| displayed_value(name)).collect::<Vec<_>>().join(", ")
+}
+
+fn require_entry(name: &str, doc: &ConfigDocument) -> Result<(), Error> {
+    if doc.contains_dependency(name) {
+        return Ok(());
     }
+    let path = doc.path().to_owned();
+    let entry_names = doc.names();
+    if entry_names.is_empty() {
+        Err(Error::NoEntries { name: name.into(), path })
+    } else {
+        Err(Error::NotAnEntry { name: name.into(), path, entry_names })
+    }
+}
+
+#[derive(Debug)]
+enum Remaining {
+    Resolve(Box<ProjectRoots<(), PathLibraries>>),
+    KeepPins(NonEmptyVec<Problem>),
 }
 
 /// The config without the entry, its pins as they were.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct Removal {
-    path: PathBuf,
     doc: ConfigDocument,
-    stored_pins: Pins,
     /// The output file of the removed entry.
     output: Option<String>,
-    /// What is wrong with the entries that are left: the pins stay.
-    config_problems: Vec<Problem>,
 }
 
 impl Removal {
-    /// The file read: the entry must be in it. The entries that are left are
-    /// the search's; none when `config_problems` is not empty.
-    fn of(read: Read<Remove>) -> Result<(Self, ProjectRoots<(), PathLibraries>), error::Error> {
-        let (Remove { config: asked, name, .. }, config_file, _, registries) =
-            read.into_config_parts();
-        let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
-        require_entry(&name, &path, doc.names())?;
+    fn of(read: Read<Remove>) -> Result<(Self, Remaining), error::Error> {
+        let (Remove { name, .. }, _, doc, registries) = super::document(read)?;
+        require_entry(&name, &doc)?;
         let output = doc.output_of(&name);
-        let stored_pins = doc.pins();
-        let doc = doc.without_dependency(&name).map_err(add::config_file_error)?;
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let remaining_config = Config::read(&path, &doc.text(), registries.clone());
-        let (config, libraries, config_problems) = match remaining_config {
-            Ok(rest) => (rest, PathLibraries::from_config(&doc)?, Vec::new()),
-            Err(problems) => (Config::empty(dir, registries), PathLibraries::default(), problems),
+        let doc = doc.without_dependency(&name)?;
+        // Removing the last dotted key can also remove its implicit table on disk.
+        let remaining = match crate::config::read_validated(doc.path(), &doc.text()) {
+            Ok((dir, file)) => Remaining::Resolve(Box::new(ProjectRoots::new(
+                Config::from_entries(dir, file, registries),
+                PathLibraries::from_config(&doc)?,
+                (),
+            ))),
+            Err(problems) => Remaining::KeepPins(problems),
         };
-        Ok((
-            Self { path, doc, stored_pins, output, config_problems },
-            ProjectRoots::new(config, libraries, ()),
-        ))
+        Ok((Self { doc, output }, remaining))
     }
 
-    fn read_remaining(
+    fn prune(self, resolved_pins: Result<Pins, PruneWarning>, format: Format) -> Report {
+        let pruned = resolved_pins
+            .and_then(|found| prune_unused_pins(self.doc.stored_pins(), found, format));
+        self.report(pruned.map_err(once), format)
+    }
+
+    fn report(
         self,
-        roots: ProjectRoots<(), PathLibraries>,
-        plan: Plan<'_, (), stage::Loaded>,
+        pruned: Result<(Pins, Vec<String>), impl IntoIterator<Item = PruneWarning>>,
         format: Format,
-    ) -> Plan<'_, Report> {
-        plan.map(|()| roots)
-            .read()
-            .try_map(ProjectRoots::with_library_requirements)
-            .attempt()
-            .and_then(move |roots, plan| finish(self, roots, plan, format))
-    }
-
-    /// The config edit and report lines after resolving the remaining dependencies.
-    fn report(self, resolved_pins: Result<Pins, PruneWarning>, format: Format) -> Report {
-        let Self { path, doc, stored_pins, output, config_problems } = self;
-        let entry_warnings =
-            config_problems.into_iter().map(PruneWarning::Entry).collect::<Vec<_>>();
-        let pruned = resolved_pins.and_then(|found| prune_unused_pins(&stored_pins, found, format));
-        let (doc, lines, warnings) = match (entry_warnings.is_empty(), pruned) {
-            (true, Ok((retained, lines))) => (doc.with_pins(&retained), lines, Vec::new()),
-            (true, Err(warning)) => (doc, Vec::new(), vec![warning]),
-            (false, _) => (doc, Vec::new(), entry_warnings),
+    ) -> Report {
+        let Self { doc, output } = self;
+        let (doc, lines, warnings) = match pruned {
+            Ok((retained, lines)) => (doc.with_pins(&retained), lines, Vec::new()),
+            Err(warnings) => (
+                doc,
+                Vec::new(),
+                warnings.into_iter().flat_map(|warning| warning.lines(format)).collect(),
+            ),
         };
-        let warnings = warnings.iter().flat_map(|warning| warning.lines(format)).collect();
         let (stdout, stderr) = match format {
             Format::Text => (warnings, Vec::new()),
             Format::Json => (Vec::new(), warnings),
         };
         let unused = output.as_deref().and_then(|file| UnusedOutput { path: file }.line(format));
+        let (path, text) = doc.into_edit();
         Report {
             lines: lines.into_iter().chain(stdout).chain(unused).collect(),
             stderr,
-            ..Report::config_edit(path, doc.text())
+            ..Report::config_edit(path, text)
+        }
+    }
+}
+
+fn apply(
+    removal: Removal,
+    remaining: Remaining,
+    plan: Plan<'_, (), stage::Loaded>,
+    format: Format,
+) -> Plan<'_, Report> {
+    match remaining {
+        Remaining::Resolve(roots) => plan
+            .map(|()| *roots)
+            .read()
+            .try_map(ProjectRoots::with_library_requirements)
+            .attempt()
+            .and_then(move |roots, plan| finish(removal, roots, plan, format)),
+        Remaining::KeepPins(problems) => {
+            let warnings = problems.into_iter().map(PruneWarning::Entry);
+            plan.map(|()| removal.report(Err(warnings), format)).report()
         }
     }
 }
@@ -165,12 +187,12 @@ fn finish(
             .map(|search| {
                 search
                     .map(|resolved| Pins::from(&resolved.into_parts().1))
-                    .map_err(|(_, error)| PruneWarning::Cause(error.to_string()))
+                    .map_err(|(_, error)| PruneWarning::Cause(Box::new(error.into())))
             })
-            .map(|pins| removal.report(pins, format))
+            .map(|pins| removal.prune(pins, format))
             .report(),
         Err(error) => plan
-            .map(|()| removal.report(Err(PruneWarning::from_read_error(&error)), format))
+            .map(|()| removal.report(Err(once(PruneWarning::Cause(Box::new(error)))), format))
             .report(),
     }
 }
@@ -199,7 +221,7 @@ fn prune_unused_pins(
 #[derive(Debug)]
 enum PruneWarning {
     /// A remaining library could not be read or its dependencies resolved.
-    Cause(String),
+    Cause(Box<error::Error>),
     /// The remaining tree needs a release that is absent from the stored pins.
     UnpinnedVersion(PackageName, Version),
     /// An entry of the config file is broken; `sofi update` fails on it too.
@@ -207,28 +229,38 @@ enum PruneWarning {
 }
 
 impl PruneWarning {
-    fn from_read_error(error: &error::Error) -> Self {
-        use core::error::Error as _;
-        Self::Cause(error.source().map(ToString::to_string).unwrap_or_else(|| error.to_string()))
-    }
-
     fn lines(&self, format: Format) -> Vec<String> {
+        use core::error::Error as _;
         let message = "cannot prune the pins";
-        let (cause, help) = match self {
-            Self::Cause(cause) => (cause.clone(), "run sofi update"),
-            Self::UnpinnedVersion(name, version) => (
-                format!("the remaining dependencies need {name}@{version}, which is not pinned"),
+        let fix_entry = "fix the entry, then run sofi update";
+        let unpinned = "SOFI0912";
+        let (cause, code, help) = match self {
+            Self::Cause(error) => (
+                error.source().map(ToString::to_string).unwrap_or_else(|| error.to_string()),
+                warning_code(error.as_ref()),
                 "run sofi update",
             ),
-            Self::Entry(problem) => (problem.to_string(), "fix the entry, then run sofi update"),
+            Self::UnpinnedVersion(name, version) => (
+                format!("the remaining dependencies need {name}@{version}, which is not pinned"),
+                Some(unpinned.to_owned()),
+                crate::diagnostics::help(unpinned),
+            ),
+            Self::Entry(problem) => (problem.to_string(), warning_code(problem), fix_entry),
         };
         match format {
-            Format::Text => vec![format!("warning: {message}: {cause}"), format!("help: {help}")],
+            Format::Text => vec![
+                format!("warning: {message}: {cause}"),
+                match code {
+                    Some(code) => format!("help: {help} (sofi explain {code})"),
+                    None => format!("help: {help}"),
+                },
+            ],
             Format::Json => vec![
                 serde_json::json!({
                     "kind": "warning",
                     "message": message,
                     "severity": "warning",
+                    "code": code,
                     "causes": [cause],
                     "labels": [],
                     "related": [],
@@ -238,6 +270,12 @@ impl PruneWarning {
             ],
         }
     }
+}
+
+// A context-only wrapper may carry the message while its typed cause has the code.
+fn warning_code(error: &dyn miette::Diagnostic) -> Option<String> {
+    core::iter::successors(Some(error), |cause| cause.diagnostic_source())
+        .find_map(|cause| cause.code().map(|code| code.to_string()))
 }
 
 #[derive(serde::Serialize)]
@@ -259,13 +297,14 @@ impl UnusedOutput<'_> {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use std::path::Path;
 
     use super::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Request, Requests, Responses},
-        file::File,
+        file::{self, File},
         registry_url::RegistryUrl,
         secret::Text,
     };
@@ -318,8 +357,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     ) -> Result<Responses, Box<dyn core::error::Error>> {
         let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
         let name = "lit".parse::<PackageName>()?;
-        let packument =
-            lit.map(|text| ((name, registry), Ok(text.to_owned()))).into_iter().collect();
+        let packument = lit.map(|text| ((name, registry), Ok(text.into()))).into_iter().collect();
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
@@ -333,7 +371,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn report_snapshot(report: &Report) -> String {
         use crate::report::FileOp;
         let files = report
-            .effects
+            .changes
             .ops()
             .iter()
             .filter_map(|(path, op)| match op {
@@ -401,6 +439,74 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
+    fn invalid_remainder_skips_library_and_registry_requests_and_keeps_every_pin() -> Fallible {
+        let config = BROKEN.replace(
+            "[dependencies]",
+            r#"[dependencies]
+zulu = { version = "^1", path = "z" }
+local = { path = "unanswered" }
+remote = "^2""#,
+        );
+        let command = Remove { format: Format::Json, ..remove("lit") };
+        let report = removal_report(command, &responses(&config, None)?).ok_or("not done")?;
+        let written = report.changes.written_bytes(Path::new("sofi.toml")).ok_or("no edit")?;
+        assert_eq!(
+            from_utf8(written)?,
+            config.replace("lit = { version = \"^3\", output = \"lit.rs\" }\n", "")
+        );
+        assert_eq!(report.lines, [r#"{"kind":"unused_output","path":"lit.rs"}"#]);
+        let expected = ["kit", "zulu"].map(entry_warning);
+        assert_eq!(report.stderr, expected);
+        Ok(())
+    }
+
+    fn entry_warning(name: &str) -> String {
+        serde_json::json!({
+            "kind": "warning", "message": "cannot prune the pins", "severity": "warning", "code": "SOFI0213",
+            "causes": [format!("sofi.toml: the entry {name} cannot be used")],
+            "labels": [], "related": [], "help": "fix the entry, then run sofi update",
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn removing_the_last_dotted_entry_leaves_no_dependencies_table() -> Fallible {
+        let config = "dependencies.kit = \"^1\"\n";
+        let report = removal_report(remove("kit"), &responses(config, None)?).ok_or("not done")?;
+        assert_eq!(
+            report.lines,
+            [
+                "warning: cannot prune the pins: sofi.toml has no [dependencies] table",
+                "help: fix the entry, then run sofi update (sofi explain SOFI0202)",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn library_errors_follow_document_order_not_package_name_order() -> Fallible {
+        let config = LIBRARY.replace("ui =", "zulu = { path = \"z\" }\nui =");
+        let answers = Responses {
+            read: sofi_toml_only([
+                found("sofi.toml", &config),
+                found("z/package.json", "!"),
+                found("ui/package.json", "!"),
+            ]),
+            ..responses(&config, None)?
+        };
+        let report = removal_report(remove("kit"), &answers).ok_or("not done")?;
+        assert_eq!(
+            report.lines,
+            [
+                "warning: cannot prune the pins: z/package.json is not JSON at line 1 column 1",
+                "help: run sofi update (sofi explain SOFI0526)",
+                "kit.rs is no longer generated; delete it if unused",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_pin_only_a_path_library_needs_stays() -> Fallible {
         let report =
             removal_report(remove("kit"), &responses(LIBRARY, Some(LIT))?).ok_or("not done")?;
@@ -424,12 +530,13 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
             removal_report(command, &responses(&config, Some(registry))?).ok_or("not done")?;
 
         let written =
-            report.effects.written_bytes(Path::new("sofi.toml")).ok_or("no config edit")?;
+            report.changes.written_bytes(Path::new("sofi.toml")).ok_or("no config edit")?;
         let expected = config.replace("kit = { version = \"^1\", output = \"kit.rs\" }\n", "");
         assert_eq!(from_utf8(written)?, expected);
         assert_eq!(report.lines, [r#"{"kind":"unused_output","path":"kit.rs"}"#]);
         let warning: serde_json::Value = serde_json::from_str(&report.stderr.join("\n"))?;
         assert_eq!(warning["kind"], "warning");
+        assert_eq!(warning["code"], "SOFI0912");
         assert_eq!(warning["help"], "run sofi update");
         Ok(())
     }

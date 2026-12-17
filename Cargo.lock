@@ -311,16 +311,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
-name = "base64-simd"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "339abbe78e73178762e23bea9dfd08e697eb3f3301cd4be981c0f78ba5859195"
-dependencies = [
- "outref",
- "vsimd",
-]
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1447,12 +1437,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "escape-simd"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
-
-[[package]]
 name = "euclid"
 version = "0.22.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2260,15 +2244,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "json-escape-simd"
-version = "3.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d302fe9761f19c4123edfe82b66be55a08e54012403cd7e27f8a176538737954"
-dependencies = [
- "escape-simd",
-]
-
-[[package]]
 name = "json-strip-comments"
 version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2429,7 +2404,7 @@ dependencies = [
  "html-escape",
  "itertools 0.14.0",
  "leptos_hot_reload",
- "prettyplease 0.3.0",
+ "prettyplease",
  "proc-macro2",
  "quote",
  "rstml",
@@ -2603,6 +2578,8 @@ checksum = "5f98efec8807c63c752b5bd61f862c165c115b0a35685bdcfd9238c7aeb592b7"
 dependencies = [
  "cfg-if",
  "miette-derive",
+ "owo-colors",
+ "textwrap",
  "unicode-width 0.1.14",
 ]
 
@@ -2826,10 +2803,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c04f5d74368e4d0dfe06c45c8627c81bd7c317d52762d118fb9b3076f6420fd"
 
 [[package]]
-name = "outref"
-version = "0.5.2"
+name = "owo-colors"
+version = "4.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
+checksum = "13c45bb4a6ae1280ec0803b1ef9d3455eb50f01efbbe1447ab020f1d54fba9d8"
 
 [[package]]
 name = "oxc-browserslist"
@@ -2914,7 +2891,6 @@ dependencies = [
  "oxc_ecmascript",
  "oxc_index",
  "oxc_semantic",
- "oxc_sourcemap",
  "oxc_span",
  "oxc_str",
  "oxc_syntax",
@@ -3129,19 +3105,6 @@ dependencies = [
  "rustc-hash 2.1.3",
  "self_cell",
  "smallvec",
-]
-
-[[package]]
-name = "oxc_sourcemap"
-version = "9.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1133371a5fadc14b9f66a8fec14be3564a77647c7ab21b1ef0ec973bd82613ce"
-dependencies = [
- "base64-simd",
- "json-escape-simd",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -3360,16 +3323,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
-]
-
-[[package]]
-name = "prettyplease"
-version = "0.2.37"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
-dependencies = [
- "proc-macro2",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -4294,8 +4247,8 @@ dependencies = [
 name = "sofi"
 version = "0.5.0"
 dependencies = [
- "base64 0.22.1",
  "css-tokenize",
+ "data-encoding",
  "deunicode",
  "heck",
  "maud",
@@ -4304,12 +4257,14 @@ dependencies = [
  "oxc_ast",
  "oxc_ast_visit",
  "oxc_codegen",
+ "oxc_ecmascript",
  "oxc_minifier",
  "oxc_parser",
  "oxc_resolver",
  "oxc_semantic",
  "oxc_span",
- "prettyplease 0.2.37",
+ "oxc_syntax",
+ "prettyplease",
  "proc-macro2",
  "quote",
  "rstest",
@@ -4318,10 +4273,12 @@ dependencies = [
  "sha2",
  "sofi-compile-tests",
  "sofi-core",
+ "sofi-io",
  "sofi-macros",
+ "sofi-testkit",
  "sofi-types",
  "strsim",
- "syn 2.0.119",
+ "syn 3.0.9",
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit",
@@ -4332,10 +4289,10 @@ dependencies = [
 name = "sofi-cli"
 version = "0.5.0"
 dependencies = [
- "base64 0.22.1",
  "clap",
  "clap_complete",
  "clap_mangen",
+ "data-encoding",
  "flate2",
  "maud",
  "miette",
@@ -4345,6 +4302,8 @@ dependencies = [
  "sha2",
  "sofi",
  "sofi-core",
+ "sofi-io",
+ "sofi-testkit",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -4377,9 +4336,9 @@ dependencies = [
 name = "sofi-core"
 version = "0.5.0"
 dependencies = [
- "base64 0.22.1",
  "clap",
  "clap_complete",
+ "data-encoding",
  "insta",
  "miette",
  "rstest",
@@ -4393,14 +4352,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofi-io"
+version = "0.5.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "sofi-macros"
 version = "0.5.0"
 dependencies = [
  "proc-macro2",
  "quote",
+ "sofi-types",
  "strsim",
- "syn 2.0.119",
+ "syn 3.0.9",
 ]
+
+[[package]]
+name = "sofi-testkit"
+version = "0.0.0"
 
 [[package]]
 name = "sofi-tests"
@@ -4414,9 +4385,10 @@ dependencies = [
  "serde_json",
  "sofi",
  "sofi-compile-tests",
- "sofi-types",
- "syn 2.0.119",
+ "sofi-testkit",
+ "syn 3.0.9",
  "tempfile",
+ "toml_edit",
 ]
 
 [[package]]
@@ -4425,6 +4397,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "maud",
+ "proc-macro2",
+ "quote",
  "serde_json",
  "sofi",
 ]
@@ -4433,11 +4407,12 @@ dependencies = [
 name = "sofi-types"
 version = "0.5.0"
 dependencies = [
- "base64 0.22.1",
  "clap",
+ "data-encoding",
  "insta",
  "miette",
  "nodejs-semver",
+ "percent-encoding",
  "rstest",
  "serde",
  "serde_json",
@@ -5136,12 +5111,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vsimd"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64"
 
 [[package]]
 name = "walkdir"

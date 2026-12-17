@@ -6,7 +6,20 @@
 sofi init @acme/ui --backend maud --build-rs
 ```
 
-This adds `sofi` with the `build` feature to `[build-dependencies]` in the app's Cargo.toml. Enable the **`axum` feature on that build-dependency** instead if you want the embedded router. It emits code against the application's own Axum 0.8 dependency; it does not link a web framework or an HTTP client into your build script. Add Maud (with its Axum integration if returning markup from handlers) to normal dependencies.
+This adds `build` and the selected `maud` backend to the app's Sofi build dependency. HTML needs only `build`. For multiple backends, enable each one used by the configured libraries.
+
+For the embedded router below, use `axum` (which includes `build`) and keep `maud`. Disabling default features avoids compiling the optional Rust pretty-printer. The generated router uses the application's own Axum 0.8 dependency. The build script does not link a web framework or HTTP client.
+
+```toml
+[dependencies]
+axum = "0.8"
+maud = { version = "0.27", features = ["axum"] }
+
+[build-dependencies]
+sofi = { version = "0.5", default-features = false, features = ["axum", "maud"] }
+```
+
+For [typed Maud templates](backends.md#typed-maud-templates), also add Sofi with only `maud-macro` to `[dependencies]`.
 
 ```rust
 // build.rs (if it already exists, merge the call rather than replacing it)
@@ -72,6 +85,7 @@ url-prefix = "/vendor" # default mount path, also used in head URLs
 - The head contains configured CSS links followed by one module script. Maud gets `Markup`, Askama gets a safe display value, and plain HTML (the `ElementBuf` backend) gets ready-to-insert HTML text. Put it in the document once; don't add import maps, `script_tags` or a second load in fragments.
 - Package `assets` are copied under their package-relative URLs, including directory contents. List CSS and its relative resources together. Project `tokens` CSS is embedded too. Explicit extra JS assets such as htmx are served but not automatically executed: include your htmx script as usual. Use static URL-safe filenames and a site-relative mount path.
 - `BUNDLE_FILENAME`, `BUNDLE_BYTES`, and `ASSETS` (URL, MIME type and bytes) work without Axum. For disk serving, mount `ServeDir::new(ui::ASSETS_DIR)` at the configured prefix: debug builds use the build output; release builds use the relative directory `sofi-assets`, **not** a build-machine path. Copy the generated directory into your working directory or explicitly pass a deployment-specific path to `ServeDir`. `assets_router()` needs only the binary: it marks the content-hashed JS immutable. Stable URLs (stylesheets, fonts, htmx, and other assets) use `no-cache` with a quoted SHA-256 ETag generated from the bytes at build time. GET and HEAD revalidation return 304 without a body on a match. Source maps use JSON MIME; unknown extensions fall back to `application/octet-stream`.
+- Each text input (including manifests, `package.json`, declarations, JavaScript, JSON, CSS and [scanned sources](../reference/sofi-toml.md#vendor-keys)) is limited to 64 MiB. Binary assets copied to the output are not subject to this text limit. This is not a total memory limit.
 - A warm build still scans sources and checks inputs. The fingerprint skips code generation and Oxc when selection, configuration, local package contents and assets are unchanged and the expected files exist. A changed input rebundles to `OUT_DIR/sofi-assets`. A missing output is regenerated on the next build-script run. If you manually delete files from `OUT_DIR`, use `cargo clean -p <app>` before rebuilding; generated files are deliberately not Cargo watches. Put local library inputs outside the output tree; symlinks inside input trees are rejected.
 
 Local input paths are deduplicated and the fingerprint uses SHA-256 of their contents. An optional index under `OUT_DIR` reuses digests on Unix when device, inode, size, high-resolution modification and change times all agree. Ambiguous timestamps, unsupported platforms, and missing or unreadable indexes fall back to reading the files. New and removed files still change the path set. This index is disposable; it is not part of the deployed bundle.

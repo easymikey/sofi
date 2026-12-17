@@ -3,24 +3,22 @@
 
 use alloc::collections::BTreeSet;
 use core::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::{
-    command::{Command, LibraryRequirements, PathLibraries, add, diff, prune::pin_change_json},
-    config::{Config, ConfigDocument, Section},
+    command::{Command, PathLibraries, ProjectRoots, add, diff, prune::pin_change_json},
+    config::{Config, ConfigDocument, Section, displayed_value},
     elements::{Manifest, ManifestComparison, ManifestComparisons},
     error,
     fetch::{self, Package, Packages, TarballChangePolicy},
-    file::{self, Paths},
-    npmrc::Registries,
     package_name::{PackageId, PackageName},
     pin::{Pin, PinDiff, Pins},
     plan::{
-        Plan, Project, Resolvable,
+        Plan, Project,
         answer::{ComparedManifests, Fetched, Read, Resolved},
     },
     report::{Format, IntoReport, Report, Warning},
-    resolve::{self, Packuments, PreferredVersions, Requirements, tree_of_wave},
+    resolve::{self, Packuments, PreferredVersions, tree_of_wave},
 };
 
 /// Moves the pinned versions to the newest the ranges allow.
@@ -44,13 +42,7 @@ pub struct Update {
 
 impl Command for Update {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project
-            .ready(self) //                                         pure:   the flags
-            .read() //                                              effect: sofi.toml
-            .try_map(UpdateSelection::from_config) //               pure:   validate the selected names and retain the stored pins
-            .read() //                                              effect: the package.json of every path library
-            .try_map(UpdateSelection::with_library_requirements) // pure:   every requirement the search starts from
-            .resolve() //                                           effect: packuments of the trees
+        super::resolve_project(project, self, UpdateSelection::from_config)
             .try_map(PinUpdate::from_resolution) //                 pure:   the search -> the new pins, and what moved
             .fetch() //                                             effect: tarballs into the cache
             .map(PinUpdate::with_fetch_progress) //                 pure:   Fetched<PinUpdate> -> PinUpdate
@@ -68,11 +60,13 @@ impl Command for Update {
 pub enum Error {
     /// A name that is no entry and no pin; it may be no package name either.
     #[error(
-        "{name} is not in {} or {} of {}",
+        "{} is not in {} or {} of {}",
+        displayed_value(.name),
         Section::Dependencies.in_file(path),
         Section::Pins.in_file(path),
         path.display()
     )]
+    #[diagnostic(code(SOFI0911))]
     UnknownPackage {
         /// The name, as written.
         name: String,
@@ -84,16 +78,10 @@ pub enum Error {
 /// The config, and the packages whose pins the search may move.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct UpdateSelection<L = LibraryRequirements> {
-    path: PathBuf,
+struct UpdateSelection {
     doc: ConfigDocument,
-    config: Config,
-    /// The pins as the file has them.
-    stored_pins: Pins,
     /// The packages whose trees move; none moves every pin.
     names: BTreeSet<PackageName>,
-    /// The path libraries, whose dependencies the search needs too.
-    libraries: L,
     tarball_change_policy: TarballChangePolicy,
 }
 
@@ -101,87 +89,40 @@ struct UpdateSelection<L = LibraryRequirements> {
 fn selected_packages(
     names: Vec<String>,
     doc: &ConfigDocument,
-    path: &Path,
 ) -> Result<BTreeSet<PackageName>, Error> {
-    let (pins, entries) = (doc.pins(), doc.names());
+    let pins = doc.stored_pins();
     names
         .into_iter()
         .map(|name| {
             name.as_str()
                 .parse::<PackageName>()
                 .ok()
-                .filter(|parsed| pins.get(parsed).is_some() || entries.contains(&name))
-                .ok_or_else(|| Error::UnknownPackage {
-                    name: name.clone(),
-                    path: path.to_path_buf(),
-                })
+                .filter(|parsed| pins.get(parsed).is_some() || doc.contains_dependency(&name))
+                .ok_or_else(|| Error::UnknownPackage { name, path: doc.path().to_owned() })
         })
         .collect()
 }
 
-impl UpdateSelection<PathLibraries> {
-    /// The config file read: the names must be in it.
-    fn from_config(read: Read<Update>) -> Result<Self, error::Error> {
-        let (Update { names, config, accept_tarball_change, .. }, config_file, _, registries) =
-            read.into_config_parts();
-        let (path, text) = config_file
-            .ok_or_else(|| file::Error::Missing { path: config.clone() })?
-            .into_text()?;
-        let doc = ConfigDocument::parse(&path, &text).map_err(add::config_file_error)?;
-        let names = selected_packages(names, &doc, &path)?;
-        let libraries = PathLibraries::from_config(&doc)?;
-        Ok(Self {
-            config: add::config_of(&path, &doc, registries)?,
-            stored_pins: doc.pins(),
-            path,
-            doc,
-            names,
-            libraries,
-            tarball_change_policy: TarballChangePolicy::from(accept_tarball_change),
-        })
-    }
-
-    /// The package.json of the path libraries read: their dependencies join the requirements.
-    fn with_library_requirements(read: Read<Self>) -> Result<UpdateSelection, error::Error> {
-        let (selected, files) = read.into_parts();
-        Ok(UpdateSelection {
-            libraries: selected.libraries.with_package_files(files)?,
-            path: selected.path,
-            doc: selected.doc,
-            config: selected.config,
-            stored_pins: selected.stored_pins,
-            names: selected.names,
-            tarball_change_policy: selected.tarball_change_policy,
-        })
+impl UpdateSelection {
+    fn from_config(read: Read<Update>) -> Result<ProjectRoots<Self, PathLibraries>, error::Error> {
+        let (Update { names, accept_tarball_change, .. }, _, doc, registries) =
+            super::document(read)?;
+        let names = selected_packages(names, &doc)?;
+        let (libraries, config) = PathLibraries::with_config(&doc, registries, None)?;
+        let selection = Self { doc, names, tarball_change_policy: accept_tarball_change.into() };
+        Ok(ProjectRoots::new(config, libraries, selection))
     }
 }
 
-impl Paths for UpdateSelection<PathLibraries> {
-    fn paths(&self) -> Vec<PathBuf> {
-        self.libraries.paths(self.config.dir())
-    }
-}
-
-impl Resolvable for UpdateSelection<LibraryRequirements> {
-    fn preferred_versions(&self) -> PreferredVersions {
-        self.config.preferred_versions().clone()
-    }
-
-    fn requirements(&self) -> Requirements {
-        self.libraries.requirements(&self.config, &[])
-    }
-
-    fn registries(&self) -> &Registries {
-        self.config.registries()
-    }
-
+impl super::RootPolicy for UpdateSelection {
     /// The pins outside the trees of the named packages, which are walked
     /// through the old pins; none when no package is named.
     fn preferred_versions_for_tree(
         &self,
+        _config: &Config,
         packuments: &Packuments,
     ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
-        let pinned_versions = self.stored_pins.versions();
+        let pinned_versions = self.doc.stored_pins().versions();
         let update_tree = tree_of_wave(&self.names, &pinned_versions, packuments);
         let keep_others = |tree| versions_outside_update(&self.names, pinned_versions, &tree);
         update_tree.map_break(|result| result.map(keep_others))
@@ -217,24 +158,27 @@ struct PinUpdate {
 
 impl PinUpdate {
     /// The search done: a pin whose tarball changed stops it unless accepted.
-    fn from_resolution(resolved: Resolved<UpdateSelection>) -> Result<Self, fetch::Error> {
-        let (selected, resolution) = resolved.into_parts();
+    fn from_resolution(
+        resolved: Resolved<ProjectRoots<UpdateSelection>>,
+    ) -> Result<Self, fetch::Error> {
+        let (ProjectRoots { command_data: selected, config, .. }, resolution) =
+            resolved.into_parts();
         let pins = Pins::from(&resolution);
-        let UpdateSelection { path, doc, stored_pins, tarball_change_policy, .. } = selected;
-        let changes: Vec<PinDiff> = stored_pins
+        let UpdateSelection { doc, tarball_change_policy, .. } = selected;
+        let changes: Vec<PinDiff> = doc
+            .stored_pins()
             .diff(&pins)
             .map(|change| tarball_change_policy.allow(change))
             .collect::<Result<_, _>>()?;
-        let packages = add::packages(&pins, selected.config.registries());
+        let packages = add::packages(&pins, config.registries());
         // No pin changed: no version moved either, and nothing is written.
-        let entries = doc.names();
         let updated_entries = changes
             .iter()
             .filter_map(PinDiff::updated)
-            .filter(|(name, ..)| entries.iter().any(|entry| entry == name.as_str()))
+            .filter(|(name, ..)| doc.contains_dependency(name.as_str()))
             .map(|(name, from, to)| (name.clone(), from.clone(), to.clone()))
             .collect();
-        let config_edit = (!changes.is_empty()).then(|| (path, doc.with_pins(&pins).text()));
+        let config_edit = (!changes.is_empty()).then(|| doc.with_pins(&pins).into_edit());
         Ok(Self {
             config_edit,
             pins,
@@ -339,6 +283,7 @@ mod tests {
         secret::Text,
     };
     use rstest::rstest;
+    use std::path::Path;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 
@@ -425,7 +370,7 @@ mod tests {
                 }),
             )]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
-            packument: [((name, registry()), Ok(LIT.to_owned()))].into_iter().collect(),
+            packument: [((name, registry()), Ok(LIT.into()))].into_iter().collect(),
             fetch,
             ..Responses::default()
         })
@@ -448,16 +393,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unknown_name(&["nope"], &[], "nope is not in [dependencies] or [pins] of sofi.toml")]
+    #[case::unknown_name(&["nope"], &[], "nope is not in [dependencies] or [pins] of sofi.toml", "SOFI0911")]
     #[case::changed_tarball(
         &[],
         &[("sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="), ("^3", "~3.0.0")],
-        "the registry changed the tarball of lit@3.0.0"
+        "the registry changed the tarball of lit@3.0.0", "SOFI0323"
     )]
     fn an_update_that_cannot_go_on_is_refused(
         #[case] names: &[&str],
         #[case] replacements: &[(&str, &str)],
         #[case] expected: &str,
+        #[case] code: &str,
     ) -> Fallible {
         let config =
             replacements.iter().fold(CONFIG.to_owned(), |text, (from, to)| text.replace(from, to));
@@ -466,6 +412,7 @@ mod tests {
         let error = round_error(round).ok_or("did not fail")?;
 
         assert_eq!(error.to_string(), expected);
+        assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), code);
         Ok(())
     }
 
@@ -498,7 +445,7 @@ mod tests {
         let report = round_report(round).ok_or("not done")?;
 
         assert_eq!(report.lines, ["[pins]: 0 fetched, 1 already cached", "everything is current"]);
-        assert!(report.effects.is_empty());
+        assert!(report.changes.is_empty());
         Ok(())
     }
 
@@ -523,7 +470,7 @@ mod tests {
                 "minor <x-b> element added"
             ]
         );
-        let bytes = report.effects.written_bytes(Path::new("sofi.toml")).ok_or("not written")?;
+        let bytes = report.changes.written_bytes(Path::new("sofi.toml")).ok_or("not written")?;
         let text = String::from_utf8(bytes.to_vec())?;
         assert!(
             text.contains("lit = { version = \"3.1.0\", integrity = \"sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }"),
@@ -550,7 +497,7 @@ mod tests {
                 why: elements::Error::NoElements { manifest: Manifest::File("m.json".into()) },
             }]
         );
-        assert_eq!(report.effects.len(), 1);
+        assert_eq!(report.changes.len(), 1);
         Ok(())
     }
 }

@@ -3,7 +3,7 @@
 use core::{fmt, str::FromStr};
 use std::{collections::BTreeSet, path::PathBuf};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use data_encoding::BASE64;
 
 use crate::range::ParseError;
 
@@ -113,7 +113,7 @@ type Hash = (Algorithm, Box<[u8]>);
 
 impl fmt::Display for Integrity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{}", self.algorithm, STANDARD.encode(&self.digest))
+        write!(f, "{}-{}", self.algorithm, BASE64.encode(&self.digest))
     }
 }
 
@@ -140,8 +140,13 @@ impl Integrity {
 
     /// The algorithm and the decoded digest of one SRI token, of whatever length.
     fn decode_token(token: &str) -> Option<(Algorithm, Vec<u8>)> {
-        let (name, base64) = token.split('?').next()?.split_once('-')?;
-        let digest = STANDARD.decode(base64).ok().filter(|bytes| !bytes.is_empty())?;
+        // BASE64 accepts concatenated padded inputs, but SRI permits only one digest.
+        let (name, base64) = token
+            .split('?')
+            .next()?
+            .split_once('-')
+            .filter(|(_, digest)| !digest.trim_end_matches('=').contains('='))?;
+        let digest = BASE64.decode(base64.as_bytes()).ok().filter(|bytes| !bytes.is_empty())?;
         Some((Algorithm::named(name)?, digest))
     }
 
@@ -209,10 +214,7 @@ impl Integrity {
     /// ```
     #[must_use]
     pub fn cache_path(&self) -> PathBuf {
-        let hex = (self.digest.iter())
-            .flat_map(|byte| [byte >> 4, byte & 15])
-            .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
-            .collect::<String>();
+        let hex = data_encoding::HEXLOWER.encode(&self.digest);
         PathBuf::from(self.algorithm.to_string()).join(hex)
     }
 }
@@ -272,6 +274,20 @@ mod tests {
     }
 
     #[rstest]
+    #[case::empty("")]
+    #[case::invalid_symbol("!Q==")]
+    #[case::missing_padding("YQ")]
+    #[case::extra_padding("YQ===")]
+    #[case::nonzero_trailing_bits("YR==")]
+    #[case::interior_padding("YQ==YQ==")]
+    fn malformed_digests_are_ignored_before_checking_length(#[case] digest: &str) {
+        let token = format!("sha512-{digest}");
+        let valid = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+        assert_eq!(format!("{token} {valid}").parse::<Integrity>().unwrap().to_string(), valid);
+        assert_eq!(token.parse::<Integrity>(), Err(ParseError::Integrity { text: token }));
+    }
+
+    #[rstest]
     #[case::sha512("sha512-AQID", "sha512 digest of 3 bytes, not 64")]
     #[case::sha384(
         "sha384-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
@@ -286,14 +302,19 @@ mod tests {
         assert!(error.ends_with(&format!("has a {digest_length}")), "{error}");
     }
 
-    #[test]
-    fn a_cache_path_is_the_algorithm_and_the_hex_of_the_digest() {
-        let sri = "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==";
-        assert_eq!(
-            sri.parse::<Integrity>().unwrap().cache_path(),
-            std::path::Path::new(
-                "sha512/ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
-            )
-        );
+    #[rstest]
+    #[case::sha256_leading_zeros(
+        "sha256-AAoJ/wAKCf8ACgn/AAoJ/wAKCf8ACgn/AAoJ/wAKCf8=",
+        "sha256/000a09ff000a09ff000a09ff000a09ff000a09ff000a09ff000a09ff000a09ff"
+    )]
+    #[case::sha512(
+        "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==",
+        "sha512/ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+    )]
+    fn a_cache_path_is_the_algorithm_and_the_hex_of_the_digest(
+        #[case] sri: &str,
+        #[case] path: &str,
+    ) {
+        assert_eq!(sri.parse::<Integrity>().unwrap().cache_path(), std::path::Path::new(path));
     }
 }

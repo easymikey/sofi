@@ -1,7 +1,8 @@
 //! Doc comments and deprecation attributes.
 
-#[cfg(feature = "pretty")]
 use std::collections::BTreeSet;
+
+use proc_macro2::{Delimiter, Ident, TokenTree};
 
 use super::{Deprecated, Element, Named, TokenStream, quote};
 
@@ -9,9 +10,19 @@ use super::{Deprecated, Element, Named, TokenStream, quote};
 /// text is manifest input: see `inert_markdown`.
 #[must_use]
 pub(crate) fn docs(description: Option<&str>) -> Option<TokenStream> {
-    let text = inert_markdown(&description?.replace("\r\n", "\n").replace('\r', "\n"));
-    let lines =
-        text.lines().map(|line| if line.is_empty() { String::new() } else { format!(" {line}") });
+    let description = description?;
+    let normalized =
+        description.contains('\r').then(|| description.replace("\r\n", "\n").replace('\r', "\n"));
+    let mut prose = inert_markdown(normalized.as_deref().unwrap_or(description)).peekable();
+    let lines = std::iter::from_fn(|| {
+        let line = prose.next()?;
+        // Joining lines with `\n` and reading them with `lines()` omitted a final blank.
+        match line.as_str() {
+            "" if prose.peek().is_none() => None,
+            "" => Some(line),
+            _ => Some(format!(" {line}")),
+        }
+    });
     Some(quote! { #(#[doc = #lines])* })
 }
 
@@ -58,60 +69,60 @@ fn without_nested_fence(line: &str) -> String {
 /// `line` with `<`, `&` and `[` turned into text outside of code spans, so no
 /// inline HTML, entity or link (intra-doc ones too) survives.
 fn escaped_line(line: &str) -> String {
-    std::iter::successors(Some((String::new(), line)), |(_, rest)| escape_step(rest))
+    std::iter::successors(Some(("", line)), |(_, rest)| escape_step(rest))
         .map(|(piece, _)| piece)
         .collect()
 }
 
 /// The escaped text of the first token of `rest` (a char, a backslash pair or
 /// a code span) and what follows it; none at the end.
-fn escape_step(rest: &str) -> Option<(String, &str)> {
+fn escape_step(rest: &str) -> Option<(&str, &str)> {
     let c = rest.chars().next()?;
-    let after = rest.get(c.len_utf8()..)?;
-    let next = after.chars().next();
-    let beyond = next.and_then(|next| after.get(next.len_utf8()..)).unwrap_or(after);
-    Some(match (c, next) {
+    let (first, after) = rest.split_at_checked(c.len_utf8())?;
+    Some(match (c, after.chars().next()) {
         ('`', _) => code_span(rest),
         // `[text](https://…)` names its target: no intra-doc link, no script URL.
-        ('[', _) if is_web_link(after) => ("[".to_owned(), after),
-        ('\\', Some(next @ ('<' | '&' | '['))) => (escaped_char(next), beyond),
-        ('\\', Some(next)) if next.is_ascii_punctuation() => (format!("\\{next}"), beyond),
-        _ => (escaped_char(c), after),
+        ('[', _) if is_web_link(after) => (first, after),
+        ('\\', Some(next)) if next.is_ascii_punctuation() => {
+            let (pair, beyond) = rest.split_at_checked(2)?;
+            (escaped_char(next, pair), beyond)
+        }
+        _ => (escaped_char(c, first), after),
     })
 }
 
 /// Whether `after`, the text after a `[`, is `text](http://…` or `text](https://…`.
 fn is_web_link(after: &str) -> bool {
-    after.split_once(']').is_some_and(|(text, target)| {
-        !text.contains('[') && (target.starts_with("(https://") || target.starts_with("(http://"))
-    })
+    let Some(tail) = after.find(['[', ']']).and_then(|at| after.get(at..)) else {
+        return false;
+    };
+    tail.starts_with("](https://") || tail.starts_with("](http://")
 }
 
-/// The text of `c` for markdown: `&lt;`, `&amp;`, `\[`, or itself.
-fn escaped_char(c: char) -> String {
+fn escaped_char(c: char, original: &str) -> &str {
     match c {
-        '<' => "&lt;".to_owned(),
-        '&' => "&amp;".to_owned(),
-        '[' => "\\[".to_owned(),
-        c => c.to_string(),
+        '<' => "&lt;",
+        '&' => "&amp;",
+        '[' => "\\[",
+        _ => original,
     }
 }
 
 /// The code span at the start of `rest` (which starts with a backtick) kept
 /// as it is, and what follows it; the run of backticks alone when it is not
 /// closed.
-fn code_span(rest: &str) -> (String, &str) {
+fn code_span(rest: &str) -> (&str, &str) {
     let body = rest.trim_start_matches('`');
     let run = rest.len() - body.len();
-    let ticks = "`".repeat(run);
-    let after = body.match_indices(&ticks).find_map(|(at, _)| {
-        let (before, tail) = (body.get(..at)?, body.get(at + run..)?);
-        (!before.ends_with('`') && !tail.starts_with('`')).then_some(tail)
-    });
-    match after {
-        Some(tail) => (rest.strip_suffix(tail).unwrap_or(rest).to_owned(), tail),
-        None => (ticks, body),
-    }
+    let ticks = rest.get(..run).unwrap_or_default();
+    body.match_indices(ticks)
+        .find_map(|(at, _)| {
+            let (before, tail) = (body.get(..at)?, body.get(at + run..)?);
+            let end = (!before.ends_with('`') && !tail.starts_with('`'))
+                .then_some(rest.len() - tail.len())?;
+            rest.split_at_checked(end)
+        })
+        .unwrap_or((ticks, body))
 }
 
 /// A line outside a fence: indented by at most three columns (a tab is four),
@@ -129,15 +140,12 @@ fn prose(line: &str) -> String {
 /// outside fences indentation is capped at three columns (no indented code block), a fence
 /// inside a quote or a list item is escaped, and `<`, `&` and `[` become text
 /// (no HTML, entity or link) outside of code spans.
-fn inert_markdown(text: &str) -> String {
-    text.lines()
-        .scan(None, |open, line| {
-            let (kept, next) = fence_step(*open, line);
-            *open = next;
-            Some(kept)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn inert_markdown(text: &str) -> impl Iterator<Item = String> {
+    text.lines().scan(None, |open, line| {
+        let (kept, next) = fence_step(*open, line);
+        *open = next;
+        Some(kept)
+    })
 }
 
 /// The open fence (character and length): the text `line` becomes, and the
@@ -159,56 +167,53 @@ fn fence_step(open: Option<(char, usize)>, line: &str) -> (String, Option<(char,
 }
 
 /// A `# title` doc section listing `items`, none when there are none.
-fn section(title: &str, items: &[(&str, &str)]) -> Option<String> {
-    (!items.is_empty()).then(|| {
-        let lines: Vec<String> = items
-            .iter()
-            .map(|(name, description)| match (*name, *description) {
-                ("", "") => "- default".to_owned(),
-                ("", text) => format!("- default: {text}"),
-                (name, "") => format!("- `{name}`"),
-                (name, text) => format!("- `{name}`: {text}"),
-            })
-            .collect();
-        format!("# {title}\n\n{}", lines.join("\n"))
-    })
+fn section<'a>(
+    title: &'a str,
+    items: impl ExactSizeIterator<Item = (&'a str, &'a str)>,
+) -> Option<String> {
+    if items.len() == 0 {
+        return None;
+    }
+    Some(["# ", title, "\n"].into_iter().chain(items.flat_map(section_line)).collect())
+}
+
+fn section_line<'a>((name, text): (&'a str, &'a str)) -> [&'a str; 6] {
+    let (tick, name) = if name.is_empty() { ("", "default") } else { ("`", name) };
+    let separator = if text.is_empty() { "" } else { ": " };
+    ["\n- ", tick, name, tick, separator, text]
 }
 
 /// The element rustdoc: summary, description, then lists of its slots,
 /// events, CSS custom properties, CSS parts and methods.
 pub(super) fn element_docs(element: &Element) -> Option<TokenStream> {
     let style = &element.style;
-    let events: Vec<(&str, &str)> = element
-        .events
-        .iter()
-        .map(|event| {
-            let description = event.description.as_deref().unwrap_or_default();
-            (event.name.as_str(), description.lines().next().unwrap_or_default().trim())
-        })
-        .collect();
-    let css_custom_properties: Vec<(&str, &str)> = style
+    let events = element.events.iter().map(|event| {
+        let description = event.description.as_deref().unwrap_or_default();
+        (event.name.as_str(), description.lines().next().unwrap_or_default().trim())
+    });
+    let properties = style
         .css_custom_properties
         .iter()
-        .map(|item| (item.name.as_str(), item.description.as_str()))
-        .collect();
-    let blocks: Vec<String> = [
-        element.summary.clone(),
-        element.description.clone(),
-        section("Slots", &pairs(&style.slots)),
-        section("Events", &events),
-        section("CSS custom properties", &css_custom_properties),
-        section("CSS parts", &pairs(&style.parts)),
-        section("Methods", &pairs(&element.methods)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!blocks.is_empty()).then(|| docs(Some(&blocks.join("\n\n")))).flatten()
+        .map(|item| (item.name.as_str(), item.description.as_str()));
+    let sections = [
+        section("Slots", pairs(&style.slots)),
+        section("Events", events),
+        section("CSS custom properties", properties),
+        section("CSS parts", pairs(&style.parts)),
+        section("Methods", pairs(&element.methods)),
+    ];
+    let mut blocks = [element.summary.as_deref(), element.description.as_deref()]
+        .into_iter()
+        .chain(sections.iter().map(Option::as_deref))
+        .flatten();
+    let first = blocks.next()?;
+    let text: String =
+        std::iter::once(first).chain(blocks.flat_map(|block| ["\n\n", block])).collect();
+    docs(Some(&text))
 }
 
-/// Name and description pairs of `list`.
-pub(super) fn pairs(list: &[Named]) -> Vec<(&str, &str)> {
-    list.iter().map(|item| (item.name.as_str(), item.description.as_str())).collect()
+fn pairs(list: &[Named]) -> impl ExactSizeIterator<Item = (&str, &str)> {
+    list.iter().map(|item| (item.name.as_str(), item.description.as_str()))
 }
 
 /// `note` as the one inert line of a `#[deprecated]` note: rustdoc renders it
@@ -221,145 +226,58 @@ fn note_line(note: &str) -> String {
     prose(&words.join(" "))
 }
 
-/// `#[deprecated]` for a manifest `deprecated`, with its note when it has one,
-/// as one line of inert markdown.
-pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream> {
-    match deprecated? {
-        Deprecated::Flag(false) => None,
-        Deprecated::Note(note) if note == "false" => None,
-        Deprecated::Flag(true) => Some(quote! { #[deprecated] }),
-        Deprecated::Note(note) if note == "true" || note.trim().is_empty() => {
-            Some(quote! { #[deprecated] })
-        }
-        Deprecated::Note(note) => {
-            let note = note_line(note);
-            Some(quote! { #[deprecated(note = #note)] })
-        }
+fn marked(value: &Deprecated) -> bool {
+    match value {
+        Deprecated::Flag(flag) => *flag,
+        Deprecated::Note(note) => note != "false",
     }
 }
 
-/// Whether `attrs` hold a `#[deprecated]`.
-#[cfg(feature = "pretty")]
-fn is_deprecated(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("deprecated"))
+/// `#[deprecated]` with an optional note as one line of inert markdown.
+pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream> {
+    match deprecated.filter(|value| marked(value))? {
+        Deprecated::Note(note) if note != "true" && !note.trim().is_empty() => {
+            let note = note_line(note);
+            Some(quote! { #[deprecated(note = #note)] })
+        }
+        Deprecated::Flag(_) | Deprecated::Note(_) => Some(quote! { #[deprecated] }),
+    }
 }
 
 /// Whether `element` is deprecated or has a deprecated attribute: its impls
 /// use the marked items and carry `#[allow(deprecated)]`.
 pub(super) fn touches_deprecated(element: &Element) -> bool {
-    deprecation(element.deprecated.as_ref()).is_some()
-        || element
-            .attributes
-            .iter()
-            .any(|attribute| deprecation(attribute.deprecated.as_ref()).is_some())
+    element.deprecated.as_ref().is_some_and(marked)
+        || element.attributes.iter().any(|attr| attr.deprecated.as_ref().is_some_and(marked))
 }
 
-/// The name of `item` when it is a struct or enum that is deprecated or has a
-/// deprecated field or variant.
-#[cfg(feature = "pretty")]
-fn marked_name(item: &syn::Item) -> Option<String> {
-    if let syn::Item::Struct(item) = item {
-        let fields = item.fields.iter().any(|field| is_deprecated(&field.attrs));
-        return (is_deprecated(&item.attrs) || fields).then(|| item.ident.to_string());
-    }
-    if let syn::Item::Enum(item) = item {
-        let variants = item.variants.iter().any(|variant| is_deprecated(&variant.attrs));
-        return (is_deprecated(&item.attrs) || variants).then(|| item.ident.to_string());
-    }
-    None
+fn ends_item(tree: &TokenTree) -> bool {
+    matches!(tree, TokenTree::Punct(p) if p.as_char() == ';')
+        || matches!(tree, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)
 }
 
-/// `item` with `#[allow(deprecated)]` when it is an `impl` of a `marked` type.
-#[cfg(feature = "pretty")]
-fn allowed(item: syn::Item, marked: &BTreeSet<String>) -> syn::Item {
-    let syn::Item::Impl(item) = item else {
-        return item;
-    };
-    let touches = matches!(
-        &*item.self_ty,
-        syn::Type::Path(ty) if ty
-            .path
-            .segments
-            .last()
-            .is_some_and(|segment| marked.contains(&segment.ident.to_string()))
-    );
-    let allow: syn::Attribute = syn::parse_quote!(#[allow(deprecated)]);
-    syn::Item::Impl(if touches {
-        syn::ItemImpl { attrs: item.attrs.into_iter().chain([allow]).collect(), ..item }
-    } else {
-        item
-    })
+/// Writes `tokens` one top-level item per line without parsing with `syn`.
+pub(super) fn write_raw_items(
+    tokens: &TokenStream,
+    f: &mut core::fmt::Formatter<'_>,
+) -> core::fmt::Result {
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    trees
+        .split_inclusive(ends_item)
+        .map(|slice| slice.iter().cloned().collect::<TokenStream>())
+        .try_for_each(|item| writeln!(f, "{item}"))
 }
 
-/// `file` with `#[allow(deprecated)]` on each `impl` of a struct or enum that
-/// is deprecated or has a deprecated field or variant: those impls use the
-/// marked items themselves, so only the user's own uses warn.
-#[cfg(feature = "pretty")]
-pub(super) fn allow_deprecated(file: syn::File) -> syn::File {
-    let marked: BTreeSet<String> = file.items.iter().filter_map(marked_name).collect();
-    let items = file.items.into_iter().map(|item| allowed(item, &marked)).collect();
-    syn::File { items, ..file }
+/// Suppress warnings on generated items only. An impl of a marked type
+/// also needs `allow(deprecated)` before its `allow(dead_code)`.
+pub(super) fn allow_generated(tokens: TokenStream) -> TokenStream {
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    let marked: BTreeSet<String> =
+        trees.split_inclusive(ends_item).filter_map(marked_type_name).collect();
+    trees.split_inclusive(ends_item).flat_map(|slice| annotate_item(slice, &marked)).collect()
 }
 
-/// `file` with `#[allow(dead_code)]` on every generated item so crates using
-/// only a subset of elements do not receive unused-code warnings.
-#[cfg(feature = "pretty")]
-pub(super) fn allow_dead_code(file: syn::File) -> syn::File {
-    let items = file.items.into_iter().map(with_allow_dead_code).collect();
-    syn::File { items, ..file }
-}
-
-/// Attaches `#[allow(dead_code)]` to an item that `dead_code` inspects, leaving
-/// macro items untouched so `unused_attributes` does not fire.
-#[cfg(feature = "pretty")]
-fn with_allow_dead_code(item: syn::Item) -> syn::Item {
-    let allow: syn::Attribute = syn::parse_quote!(#[allow(dead_code)]);
-    let with_attr = |attrs: Vec<syn::Attribute>| attrs.into_iter().chain([allow]).collect();
-    // `syn::Item` is non-exhaustive, so supported item kinds are matched individually.
-    if let syn::Item::Struct(item) = item {
-        syn::Item::Struct(syn::ItemStruct { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Enum(item) = item {
-        syn::Item::Enum(syn::ItemEnum { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Impl(item) = item {
-        syn::Item::Impl(syn::ItemImpl { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Fn(item) = item {
-        syn::Item::Fn(syn::ItemFn { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Const(item) = item {
-        syn::Item::Const(syn::ItemConst { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Static(item) = item {
-        syn::Item::Static(syn::ItemStatic { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Type(item) = item {
-        syn::Item::Type(syn::ItemType { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Trait(item) = item {
-        syn::Item::Trait(syn::ItemTrait { attrs: with_attr(item.attrs), ..item })
-    } else if let syn::Item::Mod(item) = item {
-        syn::Item::Mod(syn::ItemMod { attrs: with_attr(item.attrs), ..item })
-    } else {
-        item
-    }
-}
-
-/// Attaches `#[allow(dead_code, deprecated)]` to every non-macro top-level item
-/// without parsing with `syn`.
-#[cfg(not(feature = "pretty"))]
-pub(super) fn allow_items(tokens: TokenStream) -> TokenStream {
-    let trees: Vec<proc_macro2::TokenTree> = tokens.into_iter().collect();
-    trees.split_inclusive(ends_item).flat_map(annotate_item).collect()
-}
-
-#[cfg(not(feature = "pretty"))]
-fn ends_item(tree: &proc_macro2::TokenTree) -> bool {
-    matches!(tree, proc_macro2::TokenTree::Punct(p) if p.as_char() == ';')
-        || matches!(
-            tree,
-            proc_macro2::TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace
-        )
-}
-
-#[cfg(not(feature = "pretty"))]
-fn annotate_item(slice: &[proc_macro2::TokenTree]) -> TokenStream {
-    use proc_macro2::{Delimiter, TokenTree};
-
+fn split_attrs(slice: &[TokenTree]) -> (&[TokenTree], &[TokenTree]) {
     let mut rest = slice;
     while let [TokenTree::Punct(hash), TokenTree::Group(group), tail @ ..] = rest
         && hash.as_char() == '#'
@@ -367,6 +285,130 @@ fn annotate_item(slice: &[proc_macro2::TokenTree]) -> TokenStream {
     {
         rest = tail;
     }
+    let attr_len = slice.len() - rest.len();
+    let attrs = slice.get(..attr_len).unwrap_or_default();
+    (attrs, rest)
+}
+
+fn skip_visibility(rest: &[TokenTree]) -> &[TokenTree] {
+    match rest {
+        [TokenTree::Ident(id), TokenTree::Group(group), tail @ ..]
+            if id == "pub" && group.delimiter() == Delimiter::Parenthesis =>
+        {
+            tail
+        }
+        [TokenTree::Ident(id), tail @ ..] if id == "pub" => tail,
+        _ => rest,
+    }
+}
+
+fn is_deprecated_group(group: &proc_macro2::Group) -> bool {
+    group.delimiter() == Delimiter::Bracket
+        && matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(id)) if id == "deprecated")
+}
+
+fn has_deprecated_attr(trees: &[TokenTree]) -> bool {
+    trees.windows(2).any(|pair| {
+        matches!(
+            pair,
+            [TokenTree::Punct(hash), TokenTree::Group(group)]
+                if hash.as_char() == '#' && is_deprecated_group(group)
+        )
+    })
+}
+
+fn as_body_group(tree: &TokenTree) -> Option<&proc_macro2::Group> {
+    match tree {
+        TokenTree::Group(group)
+            if matches!(group.delimiter(), Delimiter::Brace | Delimiter::Parenthesis) =>
+        {
+            Some(group)
+        }
+        TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {
+            None
+        }
+    }
+}
+
+fn has_deprecated_in_body(tail: &[TokenTree]) -> bool {
+    tail.iter().filter_map(as_body_group).any(|group| {
+        let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+        has_deprecated_attr(&inner)
+    })
+}
+
+fn marked_type_name(slice: &[TokenTree]) -> Option<String> {
+    let (attrs, rest) = split_attrs(slice);
+    let [TokenTree::Ident(kw), TokenTree::Ident(name), tail @ ..] = skip_visibility(rest) else {
+        return None;
+    };
+    if kw != "struct" && kw != "enum" {
+        return None;
+    }
+    (has_deprecated_attr(attrs) || has_deprecated_in_body(tail)).then(|| name.to_string())
+}
+
+fn impl_target_ident(rest: &[TokenTree]) -> Option<&Ident> {
+    let impl_rest = match rest {
+        [TokenTree::Ident(id), tail @ ..] if id == "unsafe" => tail,
+        _ => rest,
+    };
+    let [TokenTree::Ident(kw), header_and_body @ ..] = impl_rest else {
+        return None;
+    };
+    if kw != "impl" {
+        return None;
+    }
+    let [header @ .., TokenTree::Group(body)] = header_and_body else {
+        return None;
+    };
+    if body.delimiter() != Delimiter::Brace {
+        return None;
+    }
+    let scanned = header.iter().try_fold((0usize, None), |(depth, target), tree| match tree {
+        TokenTree::Punct(p) if p.as_char() == '<' => {
+            core::ops::ControlFlow::Continue((depth + 1, target))
+        }
+        TokenTree::Punct(p) if p.as_char() == '>' => {
+            core::ops::ControlFlow::Continue((depth.saturating_sub(1), target))
+        }
+        TokenTree::Ident(id) if depth == 0 && id == "where" => {
+            core::ops::ControlFlow::Break(target)
+        }
+        TokenTree::Ident(id) if depth == 0 => core::ops::ControlFlow::Continue((depth, Some(id))),
+        TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {
+            core::ops::ControlFlow::Continue((depth, target))
+        }
+    });
+    match scanned {
+        core::ops::ControlFlow::Continue((_, id)) | core::ops::ControlFlow::Break(id) => id,
+    }
+}
+
+fn needs_allow_dead_code(rest: &[TokenTree]) -> bool {
+    let mut kw_rest = skip_visibility(rest);
+    while let [TokenTree::Ident(id), tail @ ..] = kw_rest
+        && (id == "unsafe" || id == "async")
+    {
+        kw_rest = tail;
+    }
+    matches!(
+        kw_rest,
+        [TokenTree::Ident(kw), ..]
+            if kw == "struct"
+                || kw == "enum"
+                || kw == "impl"
+                || kw == "fn"
+                || kw == "const"
+                || kw == "static"
+                || kw == "type"
+                || kw == "trait"
+                || kw == "mod"
+    )
+}
+
+fn annotate_item(slice: &[TokenTree], marked: &BTreeSet<String>) -> TokenStream {
+    let (attrs, rest) = split_attrs(slice);
     let is_empty_or_semi =
         rest.is_empty() || matches!(rest, [TokenTree::Punct(p)] if p.as_char() == ';');
     let is_macro = matches!(rest, [TokenTree::Ident(id), ..] if id == "macro_rules")
@@ -375,15 +417,37 @@ fn annotate_item(slice: &[proc_macro2::TokenTree]) -> TokenStream {
             .take_while(|tree| !matches!(tree, TokenTree::Group(_)))
             .any(|tree| matches!(tree, TokenTree::Punct(p) if p.as_char() == '!'));
     if is_empty_or_semi || is_macro {
-        slice.iter().cloned().collect()
-    } else {
-        quote! { #[allow(dead_code, deprecated)] #(#slice)* }
+        return slice.iter().cloned().collect();
     }
+    let allow_deprecated = (!marked.is_empty())
+        .then(|| impl_target_ident(rest))
+        .flatten()
+        .is_some_and(|target| marked.contains(&target.to_string()))
+        .then(|| quote!(#[allow(deprecated)]));
+    let allow_dead_code = needs_allow_dead_code(rest).then(|| quote!(#[allow(dead_code)]));
+    quote! { #(#attrs)* #allow_deprecated #allow_dead_code #(#rest)* }
 }
 
 #[cfg(test)]
 mod tests {
     use super::docs;
+
+    #[test]
+    fn only_the_innermost_label_can_form_a_web_link() {
+        let prefix = "[".repeat(4096);
+        let text = format!(r"{prefix}[é](https://a) \! \< \[ ``<&`[``");
+        assert_eq!(
+            super::prose_text(&text),
+            format!(r"{}[é](https://a) \! &lt; \[ ``<&`[``", r"\[".repeat(4096))
+        );
+    }
+
+    #[test]
+    fn doc_lines_normalize_cr_and_keep_only_internal_blanks() {
+        let actual = docs(Some("a\r\n\rb\n\n  ")).unwrap();
+        let expected = quote::quote!(#[doc = " a"] #[doc = ""] #[doc = " b"] #[doc = ""]);
+        assert_eq!(actual.to_string(), expected.to_string());
+    }
 
     #[test]
     fn rust_fences_in_descriptions_become_text() {

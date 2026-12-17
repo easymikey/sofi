@@ -1,5 +1,5 @@
 //! Lower custom elements to the exact types and setters allocated by codegen.
-use crate::parse::{self, Element, Kit};
+use crate::parse::{self, Attributes, Element, Kit};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
@@ -13,8 +13,7 @@ pub(super) fn name(input: ParseStream<'_>) -> Result<(String, TokenStream)> {
     }
     let first = input.parse::<TokenTree>()?;
     let tail = std::iter::from_fn(|| {
-        (input.peek(Token![-]) || input.peek(Token![:]) || input.peek(Token![::]))
-            .then(|| name_tail(input))
+        (input.peek(Token![-]) || input.peek(Token![:])).then(|| name_tail(input))
     })
     .collect::<Result<TokenStream>>()?;
     let tokens = quote! { #first #tail };
@@ -68,47 +67,67 @@ fn raw(key: &str) -> bool {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))
 }
 fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> String {
+    const LIMIT: usize = 2;
+    let length = name.chars().count();
     candidates
+        .filter(|candidate| length.abs_diff(candidate.chars().count()) <= LIMIT)
         .map(|candidate| (strsim::osa_distance(name, candidate), candidate))
-        .filter(|(distance, _)| *distance <= 2)
+        .filter(|(distance, _)| *distance <= LIMIT)
         .min()
         .map(|(_, closest)| format!("; did you mean `{closest}`?"))
         .unwrap_or_default()
 }
 pub(super) fn element(
-    kit: &Kit,
+    kit: &mut Kit,
     input: ParseStream<'_>,
     tag: &str,
     name_tokens: &TokenStream,
 ) -> Result<TokenStream> {
-    let schema = kit.tags.get(tag).ok_or_else(|| {
-        let hint = suggestion(tag, kit.tags.keys());
-        Error::new_spanned(name_tokens, format!("unknown custom element `{tag}`{hint}"))
-    })?;
-    let mut shorthand_id = false;
-    let attrs = std::iter::from_fn(|| {
-        (!input.peek(token::Brace) && !input.peek(Token![;]))
-            .then(|| attribute(input, schema, tag, &mut shorthand_id))
-    })
-    .collect::<Result<TokenStream>>()?;
+    let (ty, allows_children, attrs) = element_header(kit, input, tag, name_tokens)?;
     let children = if input.peek(token::Brace) {
-        children(kit, input, schema, tag)?
+        children(kit, input, allows_children, tag)?
     } else {
         input.parse::<Token![;]>()?;
         TokenStream::new()
     };
     let span = name_tokens.span();
     let path = &kit.path;
-    let ty = &schema.ty;
-    Ok(quote_spanned! {span=> (#path::#ty::new() #attrs #children) })
+    let methods = quote! { use #path::__SofiElement as _; };
+    Ok(quote_spanned! {span=> ({ #methods #path::#ty::new() #attrs #children }) })
 }
-fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> Result<TokenStream> {
+fn element_header(
+    kit: &mut Kit,
+    input: ParseStream<'_>,
+    tag: &str,
+    name_tokens: &TokenStream,
+) -> Result<(Ident, bool, TokenStream)> {
+    let Some((globals, schema)) = kit.resolve_element(tag)? else {
+        let hint = suggestion(tag, kit.tag_names());
+        return Err(Error::new_spanned(
+            name_tokens,
+            format!("unknown custom element `{tag}`{hint}"),
+        ));
+    };
+    let mut shorthand_id = false;
+    let attrs = std::iter::from_fn(|| {
+        (!input.peek(token::Brace) && !input.peek(Token![;]))
+            .then(|| attribute(input, (globals, schema), tag, &mut shorthand_id))
+    })
+    .collect::<Result<TokenStream>>()?;
+    Ok((schema.ty.clone(), schema.children, attrs))
+}
+fn children(
+    kit: &mut Kit,
+    input: ParseStream<'_>,
+    allows_children: bool,
+    tag: &str,
+) -> Result<TokenStream> {
     let inner;
     braced!(inner in input);
     if inner.is_empty() {
         return Ok(TokenStream::new());
     }
-    if !schema.children {
+    if !allows_children {
         return Err(inner.error(format!("`{tag}` has no slots for children")));
     }
     let body = parse::body(kit, &inner)?;
@@ -116,17 +135,18 @@ fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> R
 }
 fn attribute(
     input: ParseStream<'_>,
-    schema: &Element,
+    (globals, schema): (&Attributes, &Element),
     tag: &str,
     shorthand_id: &mut bool,
 ) -> Result<TokenStream> {
     if input.peek(Token![.]) {
         return class(input);
     }
-    if input.peek(Token![#]) && core::mem::replace(shorthand_id, true) {
+    let is_id = input.peek(Token![#]);
+    if is_id && core::mem::replace(shorthand_id, true) {
         return Err(input.error("duplicate shorthand id on custom element"));
     }
-    if input.peek(Token![#]) {
+    if is_id {
         input.parse::<Token![#]>()?;
         let (id, tokens) = name(input)?;
         let span = tokens.span();
@@ -135,20 +155,22 @@ fn attribute(
     let (key, tokens) = name(input)?;
     let span = tokens.span();
     let has_value = input.parse::<Option<Token![=]>>()?.is_some();
-    let bracketed = input.peek(token::Bracket);
-    let setter = schema.attrs.get(&key);
+    if !has_value && input.peek(Token![?]) && input.peek2(token::Bracket) {
+        input.parse::<Token![?]>()?;
+    }
+    let setter = schema.setter(globals, &key);
     if setter.is_none() && raw(&key) {
         return raw_attribute(input, &tokens, &key, has_value);
     }
-    let (mut method, flag) = setter.cloned().ok_or_else(|| {
-        let hint = suggestion(&key, schema.attrs.keys());
+    let parse::Attr { mut method, flag } = setter.cloned().ok_or_else(|| {
+        let hint = suggestion(&key, schema.names(globals));
         Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`{hint}"))
     })?;
     method.set_span(span);
     if !has_value && !flag {
         return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
     }
-    let arg = if bracketed {
+    let arg = if input.peek(token::Bracket) {
         typed_bracket(input, has_value, flag)?
     } else if has_value {
         value(input)?
@@ -164,7 +186,7 @@ fn raw_attribute(
     has_value: bool,
 ) -> Result<TokenStream> {
     // Match the generated builder's `is_name` guard, but report a static typo here.
-    if key.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'<>/=".contains(c)) {
+    if !sofi_types::element::is_attribute_name(key) {
         return Err(Error::new_spanned(tokens, format!("invalid raw attribute name `{key}`")));
     }
     if !has_value && raw_global(key) {

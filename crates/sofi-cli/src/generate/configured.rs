@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use sofi::Cache;
 use sofi_core::{
     exchange::{CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
-    validated::{NonEmptyVec, collect_validated},
+    validated::{self, NonEmptyVec},
 };
 
 use super::{
@@ -44,19 +44,24 @@ pub(crate) fn plan(
 /// Plans custom data files once all Rust outputs have been planned.
 pub(crate) fn plan_outputs(named: &[(String, Job)], verified: &VerifiedOutputs) -> CodegenResponse {
     let custom_data: &CustomDataOutputs = &verified.custom_data;
-    let planned: Vec<_> =
-        named.iter().map(|(_, job)| changes::plan(job).map_err(Arc::new)).collect();
-    let custom_data_files = if planned.iter().any(Result::is_err) {
-        Ok(Vec::new())
+    let outputs = sofi::Codegen::outputs(
+        named.iter().map(|(_, job)| job.plan()),
+        custom_data.html.is_some() || custom_data.css.is_some(),
+    );
+    let (jobs, batches): (Vec<_>, Vec<_>) = named
+        .iter()
+        .zip(outputs)
+        .map(|((_, job), output)| match output {
+            Ok((files, data)) => (changes::plan(job, files).map_err(Arc::new), data.0),
+            Err(errors) => (Err(Arc::new(errors)), Vec::new()),
+        })
+        .unzip();
+    let files = if jobs.iter().any(Result::is_err) {
+        Vec::new()
     } else {
-        custom_data_files(
-            custom_data.html.as_ref(),
-            custom_data.css.as_ref(),
-            named.iter().map(|(_, job)| job),
-        )
-        .map_err(Arc::new)
+        custom_data_files(custom_data, &batches)
     };
-    CodegenResponse { jobs: planned, custom_data_files }
+    CodegenResponse { jobs, custom_data_files: Ok(files) }
 }
 
 /// Builds one job per configured library and collects dependency errors.
@@ -77,7 +82,7 @@ pub(crate) fn jobs(
             &request.scan,
         ))
     });
-    collect_validated(
+    validated::collect(
         request.jobs.iter().map(|entry| build_job(request, entry, cache, mentions.as_ref())),
     )
     .map_err(NonEmptyVec::into_vec)
@@ -116,7 +121,7 @@ fn prepare_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<JobError>> {
         read_module_name,
     )
     .map_err(|problems| {
-        NonEmptyVec::from_iter_non_empty(problems)
+        NonEmptyVec::try_from_iter(problems)
             .unwrap_or_else(|| NonEmptyVec::from(JobError::MissingOutput))
     })
 }
@@ -184,6 +189,73 @@ mod tests {
         }
     }
 
+    #[rstest::rstest]
+    #[case::single_file(Layout::File, "kit.rs")]
+    #[case::split_modules(Layout::Modules, "kit")]
+    fn editor_data_uses_emitted_tags_without_script_only_dependencies(
+        #[case] layout: Layout,
+        #[case] output: &str,
+    ) {
+        let mut job = library("kit", "../../tests/fixtures/sync-kit", "dist/custom-elements.json");
+        job.settings.layout = layout;
+        job.settings.output = output.into();
+        job.settings.only = vec!["x-button".parse().unwrap()];
+        job.settings.rename = vec!["x-*=app-*".parse().unwrap()];
+        let mut request = request(vec![job]);
+        request.custom_data.html = Some("editor.json".into());
+        let response = plan(&request, None).unwrap();
+        assert!(response.jobs[0].is_ok(), "{:?}", response.jobs);
+        let files = response.custom_data_files.unwrap();
+        let data: serde_json::Value = serde_json::from_str(&files[0].1).unwrap();
+        assert_eq!(
+            data["tags"],
+            serde_json::json!([{"name":"app-button", "description":"", "attributes":[]}])
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::html_short_name(Backend::Html, &["ui-listeners"])]
+    #[case::dioxus_reserves_listeners(Backend::Dioxus, &[])]
+    fn editor_data_follows_backend_specific_used_selection(
+        #[case] backend: Backend,
+        #[case] expected: &[&str],
+    ) {
+        use sofi::used::{SourceFile, SourceKind, UsedMentions};
+
+        let mut entry = library("kit", "../../tests/fixtures", "stripped-helpers.json");
+        entry.settings.backend = backend;
+        entry.settings.strip_prefix = Some("ui-".into());
+        let mentions =
+            UsedMentions::scan(&[SourceFile { kind: SourceKind::Rust, text: "Listeners".into() }]);
+        let job = prepare_job(&entry).unwrap().used_in(Some(Arc::new(mentions)));
+        let outputs = VerifiedOutputs {
+            custom_data: CustomDataOutputs { html: Some("tags.json".into()), css: None },
+        };
+        let response = plan_outputs(&[(entry.name, job)], &outputs);
+        assert!(response.jobs[0].is_ok(), "{:?}", response.jobs);
+        let files = response.custom_data_files.unwrap();
+        let data: serde_json::Value = serde_json::from_str(&files[0].1).unwrap();
+        let tags: Vec<_> = data["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tag| tag["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(tags, expected);
+    }
+
+    #[test]
+    fn a_failed_job_suppresses_editor_data_for_the_entire_batch() {
+        let mut missing = library("missing", "../../tests/fixtures", "missing.json");
+        missing.settings.output = "missing.rs".into();
+        let mut request =
+            request(vec![library("button", "../../tests/fixtures", "button.json"), missing]);
+        request.custom_data.css = Some("editor.json".into());
+        let response = plan(&request, None).unwrap();
+        assert!(matches!(response.jobs.as_slice(), [Ok(_), Err(_)]));
+        assert_eq!(response.custom_data_files.unwrap(), []);
+    }
+
     #[test]
     fn a_manifest_field_that_leaves_the_package_is_a_problem_of_the_entry() {
         let response = plan(&request(vec![library("a", "lib/a", "../b/cem.json")]), None);
@@ -194,6 +266,9 @@ mod tests {
                 "  × cannot use the entry a of sofi.toml".into(),
                 "  ╰─▶   × lib/a/package.json has no customElements field inside the package"
                     .into(),
+                "        help: Set customElements in package.json to a manifest inside the package."
+                    .into(),
+                "              Run `sofi explain SOFI0528` for details.".into(),
                 String::new(),
             ])
         );
@@ -209,6 +284,7 @@ mod tests {
             Some(vec![
                 "  × the entries a and b both write out.rs".into(),
                 "  help: give each entry its own output".into(),
+                "        Run `sofi explain SOFI0517` for details.".into(),
             ])
         );
     }
