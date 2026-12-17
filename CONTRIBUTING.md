@@ -46,6 +46,7 @@ just check
 
 `just check` runs formatting, spelling, lints, tests, and documentation checks. While iterating locally, run the targeted suite for your change:
 
+- `just check-features` checks dependency isolation for Maud templates, Axum builds and Maud-only tests without compiling them (Python 3.9+ standard library).
 - `just test <filter>` (for example `just test registry` or `just test -p sofi-core`) runs fast unit and integration tests without `trybuild` or doctests.
 - `cargo test -p sofi-tests --all-features --locked` verifies the generator API, output, and diagnostics.
 - `cargo test -p sofi-compile-tests --features maud --locked` compiles generated bindings in a consumer crate (replace `maud` with `leptos` or `dioxus` to check another backend).

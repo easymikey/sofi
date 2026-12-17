@@ -1,8 +1,8 @@
-name: weekly
+name: weekly compatibility
 
 on:
   schedule:
-    # mondays at 05:00 UTC
+    # Mondays at 05:00 UTC
     - cron: "0 5 * * 1"
   workflow_dispatch:
 
@@ -15,19 +15,26 @@ env:
 
 jobs:
   weekly:
+    name: advisories, Rust versions & features
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # toolchain from rust-toolchain.toml
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: ./.github/actions/setup
         with:
-          tool: cargo-deny@0.20.2,cargo-hack@0.6.46,cargo-nextest@0.9.151
-      - run: cargo deny --config .config/deny.toml check advisories
-      - run: cargo hack check --rust-version --workspace --all-features --locked
-      - run: cargo hack check --each-feature --locked
-      - name: check edition 2024 consumer
+          tools: cargo-deny@0.20.2,cargo-hack@0.6.46,cargo-nextest@0.9.151
+      - name: check RustSec advisories
+        run: cargo deny --config .config/deny.toml check advisories
+      - name: check minimum supported Rust versions
+        run: cargo hack check --rust-version --workspace --all-features --locked
+      - name: check each feature in isolation
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo hack check --each-feature --locked
+      - name: check pairs of library features
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo hack check -p sofi -p sofi-types -p sofi-core --feature-powerset --depth 2 --locked
+      - name: lint and test generated Rust 2024 code
         run: |
           sed -i 's/^edition = "2021"$/edition = "2024"/' tests/compile/Cargo.toml
           grep -Fx 'edition = "2024"' tests/compile/Cargo.toml

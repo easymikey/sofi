@@ -56,6 +56,10 @@ doc:
 cli-docs:
     SOFI_BLESS=1 cargo test -q -p sofi-cli --test it cli_docs::tests::the_cli_reference
 
+# check minimal Maud consumers without compiling them
+check-features:
+    python3 scripts/check-features.py
+
 # check unused dependencies, licenses, bans, and sources
 deps:
     cargo bin cargo-machete

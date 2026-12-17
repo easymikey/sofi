@@ -23,29 +23,70 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
 
 jobs:
-  ci:
+  quality:
+    name: style & dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # toolchain from rust-toolchain.toml
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-directories: .bin
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: just@1.58.0,cargo-binstall,cargo-run-bin@1.7.5
-      - run: cargo bin --install
-      - run: cargo bin prek run --all-files --stage pre-commit
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - &tools
+        name: install workspace tools
+        run: cargo bin --install
       - name: check pull request title
         if: github.event_name == 'pull_request'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" | cargo bin committed --config .config/committed.toml --commit-file -
+      - name: check formatting and spelling
+        run: cargo bin prek run --all-files --stage pre-commit
+      - name: check dependency policies
+        run: just deps
+      - name: check feature isolation
+        run: just check-features
+
+  rust:
+    name: clippy & documentation
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
       - run: just lint
-      - run: just test-all
       - run: just doc
-      - run: just deps
-      - name: prune disposable artifacts before caching
-        run: rm -rf target/doc target/tests/trybuild
+      - name: check configuration docs without the CLI
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps -p sofi-core --no-default-features --features config
+      - name: exclude generated docs from cache
+        run: rm -rf target/doc
+
+  tests:
+    name: tests & generated apps
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - *tools
+      - run: just test-all
+      - name: exclude temporary builds from cache
+        run: rm -rf target/tests/trybuild
+
+  # Preserve the required check when a prerequisite fails or is skipped.
+  ci:
+    needs: [quality, rust, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: summarize checks
+        env:
+          REPORT: |
+            | check | result |
+            | :--- | :--- |
+            | style & dependencies | ${{ needs.quality.result == 'success' && '✅ passed' || needs.quality.result }} |
+            | clippy & documentation | ${{ needs.rust.result == 'success' && '✅ passed' || needs.rust.result }} |
+            | tests & generated apps | ${{ needs.tests.result == 'success' && '✅ passed' || needs.tests.result }} |
+        run: echo "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+      - name: require all checks to pass
+        if: needs.quality.result != 'success' || needs.rust.result != 'success' || needs.tests.result != 'success'
+        run: exit 1
