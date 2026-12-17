@@ -3,7 +3,7 @@
 use core::{fmt, str::FromStr};
 use std::{collections::BTreeSet, path::PathBuf};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use data_encoding::BASE64;
 
 use crate::range::ParseError;
 
@@ -113,7 +113,7 @@ type Hash = (Algorithm, Box<[u8]>);
 
 impl fmt::Display for Integrity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{}", self.algorithm, STANDARD.encode(&self.digest))
+        write!(f, "{}-{}", self.algorithm, BASE64.encode(&self.digest))
     }
 }
 
@@ -140,8 +140,13 @@ impl Integrity {
 
     /// The algorithm and the decoded digest of one SRI token, of whatever length.
     fn decode_token(token: &str) -> Option<(Algorithm, Vec<u8>)> {
-        let (name, base64) = token.split('?').next()?.split_once('-')?;
-        let digest = STANDARD.decode(base64).ok().filter(|bytes| !bytes.is_empty())?;
+        // BASE64 accepts concatenated padded inputs, but SRI permits only one digest.
+        let (name, base64) = token
+            .split('?')
+            .next()?
+            .split_once('-')
+            .filter(|(_, digest)| !digest.trim_end_matches('=').contains('='))?;
+        let digest = BASE64.decode(base64.as_bytes()).ok().filter(|bytes| !bytes.is_empty())?;
         Some((Algorithm::named(name)?, digest))
     }
 
@@ -266,6 +271,20 @@ mod tests {
             text.parse::<Integrity>().unwrap_err().to_string(),
             format!("{text} has no sha256, sha384 or sha512 digest")
         );
+    }
+
+    #[rstest]
+    #[case::empty("")]
+    #[case::invalid_symbol("!Q==")]
+    #[case::missing_padding("YQ")]
+    #[case::extra_padding("YQ===")]
+    #[case::nonzero_trailing_bits("YR==")]
+    #[case::interior_padding("YQ==YQ==")]
+    fn malformed_digests_are_ignored_before_checking_length(#[case] digest: &str) {
+        let token = format!("sha512-{digest}");
+        let valid = "sha256-YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
+        assert_eq!(format!("{token} {valid}").parse::<Integrity>().unwrap().to_string(), valid);
+        assert_eq!(token.parse::<Integrity>(), Err(ParseError::Integrity { text: token }));
     }
 
     #[rstest]

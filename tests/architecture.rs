@@ -52,7 +52,6 @@ fn has_suppression(path: &Path) -> bool {
 
 // Any new external dependency of the bottom layer needs review for IO.
 const TYPES_DEPENDENCIES: &[&str] = &[
-    "base64",
     "clap",
     "data-encoding",
     "miette",
@@ -238,12 +237,15 @@ fn non_command_imports_command(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn rust_source(path: &Path) -> bool {
+        path.extension().is_some_and(|ext| ext == "rs")
+    }
+
     #[test]
     fn zero_allow_or_expect_in_workspace_sources() {
         let repo = root();
         let excluded =
             ["tests/snapshots", "tests/typed-maud", "tests/compile"].map(|dir| repo.join(dir));
-        let rust_source = |p: &Path| p.extension().is_some_and(|ext| ext == "rs");
         let violations: BTreeSet<_> = ["crates", "tests"]
             .into_iter()
             .flat_map(|dir| files(repo.join(dir), &excluded, rust_source))
@@ -295,10 +297,8 @@ mod tests {
         assert!(leaks.is_empty(), "GLOSSARY.md leaks Rust tokens: {leaks:?}");
     }
 
-    #[test]
-    fn core_dependency_modules_do_not_import_commands() {
-        let dir = root().join("crates/sofi-core/src");
-        let exempt = [
+    fn core_dependency_violations(dir: &Path) -> Vec<String> {
+        let excluded = [
             "cli.rs",
             "command.rs",
             "command",
@@ -307,14 +307,27 @@ mod tests {
             "lib.rs",
             "plan.rs",
             "plan",
-        ];
-        let violations: Vec<_> = fixture::entries(&dir)
-            .unwrap()
+        ]
+        .map(|name| dir.join(name));
+        files(dir.to_owned(), &excluded, rust_source)
             .into_iter()
-            .filter(|path| path.extension().is_some_and(|e| e == "rs"))
-            .filter(|path| !path.file_name().is_some_and(|n| exempt.iter().any(|e| n == *e)))
             .filter_map(|path| non_command_imports_command(&path))
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn core_dependency_check_detects_nested_imports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nested = tmp.path().join("config/nested");
+        fixture::new_dir(&nested).unwrap();
+        let path = nested.join("plan.rs");
+        fixture::put(&path, "use crate::command;").unwrap();
+        assert_eq!(core_dependency_violations(tmp.path()), [path.display().to_string()]);
+    }
+
+    #[test]
+    fn core_dependency_modules_do_not_import_commands() {
+        let violations = core_dependency_violations(&root().join("crates/sofi-core/src"));
         assert!(violations.is_empty(), "core modules import crate::command: {violations:?}");
     }
 }

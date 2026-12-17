@@ -4,9 +4,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi::{CodegenOutput, Error, Errors, PlacementProblem, custom_data::CustomDataElement};
+use sofi::{CodegenOutput, Error, Errors, PlacementProblem};
 use sofi_core::{
-    exchange::{CodegenChanges, CustomDataOutputs},
+    exchange::CodegenChanges,
     report::reconcile::{
         DiskEntry, FeatureTable, GENERATED_HEADER, ManagedOutput, ModuleGating, ReconcileConflict,
         ReconcileInput, reconcile,
@@ -17,19 +17,9 @@ use sofi_core::{
 use super::job::{DirectoryLayout, Job, JobOutput};
 
 /// What `job` would change, or every problem with it.
-pub(crate) fn plan(
-    job: &Job,
-    custom_data: &CustomDataOutputs,
-) -> Result<(CodegenChanges, Vec<CustomDataElement>), Errors> {
-    let plan = job.plan();
-    let (mut generated, elements) = if custom_data.html.is_none() && custom_data.css.is_none() {
-        (plan.output()?, Vec::new())
-    } else {
-        let (output, data) = plan.output_with_custom_data()?;
-        (output, data.0)
-    };
+pub(crate) fn plan(job: &Job, mut generated: CodegenOutput) -> Result<CodegenChanges, Errors> {
     let disk = target_disk_entries(job.output(), &mut generated).map_err(Errors::from)?;
-    Ok((reconcile_job(job, generated, &disk)?, elements))
+    reconcile_job(job, generated, &disk)
 }
 
 fn reconcile_job(

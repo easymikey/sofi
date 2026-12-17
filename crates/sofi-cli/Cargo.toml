@@ -49,7 +49,7 @@ toml_edit = { workspace = true, features = ["display"] }
 ureq.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
+data-encoding.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
 sofi-testkit = { path = "../sofi-testkit" }

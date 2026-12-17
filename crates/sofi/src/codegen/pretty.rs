@@ -346,15 +346,31 @@ fn write_spliced_body(
 ) -> fmt::Result {
     let before = code.get(..open).unwrap_or_default();
     let line = before.rsplit('\n').next().unwrap_or_default();
-    let indent = line.strip_suffix(line.trim_start_matches(' ')).unwrap_or_default();
-    f.write_str("{\n")?;
+    let indent = line.strip_suffix(line.trim_start_matches([' ', '\t'])).unwrap_or_default();
+    let newline = if code.ends_with("\r\n") { "\r\n" } else { "\n" };
+    write!(f, "{{{newline}")?;
     for body_line in body.lines() {
-        match body_line {
-            "" => f.write_str("\n")?,
-            _ => writeln!(f, "{indent}    {body_line}")?,
-        }
+        write_body_line(f, indent, body_line)?;
+        f.write_str(newline)?;
     }
     write!(f, "{indent}}}")
+}
+
+// The markup printers use four spaces per level. Match rustfmt's hard tabs
+// only in leading indentation, never within a value.
+fn write_body_line(f: &mut fmt::Formatter<'_>, indent: &str, mut line: &str) -> fmt::Result {
+    if line.is_empty() {
+        return Ok(());
+    }
+    if !indent.starts_with('\t') {
+        return write!(f, "{indent}    {line}");
+    }
+    write!(f, "{indent}\t")?;
+    while let Some(rest) = line.strip_prefix("    ") {
+        f.write_str("\t")?;
+        line = rest;
+    }
+    f.write_str(line)
 }
 
 /// `text` with every line after the first indented one level, for a
@@ -377,6 +393,116 @@ pub(crate) fn markup_children(children: &[String]) -> String {
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 #[must_use]
 pub(crate) fn markup_expr(tokens: &TokenStream) -> String {
+    inline_expr(tokens).unwrap_or_else(|| formatted_expr(tokens))
+}
+
+// Only print shapes whose spacing is fixed. Wider expressions may break at a
+// dot, operator or argument list (prettyplease's 89 columns minus one indent).
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn inline_expr(tokens: &TokenStream) -> Option<String> {
+    use TokenTree::{Group, Ident, Literal, Punct};
+
+    let trees = tokens.clone().into_iter().collect::<Vec<_>>();
+    let text = match trees.as_slice() {
+        [] => String::new(),
+        [Literal(value)] => value.to_string(),
+        // Control flow may gain a semicolon in the synthetic function.
+        [Ident(name), ..]
+            if name == "return" || name == "break" || name == "continue" || name == "yield" =>
+        {
+            return None;
+        }
+        [Ident(name)] => name.to_string(),
+        [Ident(name), Punct(op), Ident(rhs)] if op.as_char() == '+' => format!("{name} + {rhs}"),
+        [Ident(name), Punct(op), Ident(rhs)] if op.as_char() == '.' => format!("{name}.{rhs}"),
+        [Ident(name), Group(args)] => format!("{name}({})", inline_argument(args)?),
+        [Ident(_), ..] => inline_chain(&trees, inline_argument)?,
+        [Group(tuple)] if tuple.delimiter() == Delimiter::Parenthesis => inline_tuple(tuple)?,
+        _ => return None,
+    };
+    (text.len() <= 85 && !text.contains(['\n', '\r'])).then_some(text)
+}
+
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn inline_tuple(tuple: &proc_macro2::Group) -> Option<String> {
+    use TokenTree::{Group, Punct};
+
+    // Leptos groups even a lone mounted_ref in a one-element tuple.
+    let inner = tuple.stream().into_iter().collect::<Vec<_>>();
+    let [path @ .., Group(args), Punct(comma)] = inner.as_slice() else { return None };
+    if comma.as_char() != ',' {
+        return None;
+    }
+    Some(format!("({}({}),)", inline_path(path)?, inline_argument(args)?))
+}
+
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn inline_path(trees: &[TokenTree]) -> Option<String> {
+    use TokenTree::{Ident, Punct};
+
+    match trees {
+        [Ident(base), Punct(first), Punct(second), Ident(name)]
+            if first.as_char() == ':'
+                && first.spacing() == proc_macro2::Spacing::Joint
+                && second.as_char() == ':' =>
+        {
+            Some(format!("{base}::{name}"))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn inline_chain(
+    trees: &[TokenTree],
+    argument: impl Fn(&proc_macro2::Group) -> Option<String>,
+) -> Option<String> {
+    use TokenTree::{Group, Ident, Punct};
+
+    let [Ident(name), tail @ ..] = trees else { return None };
+    let mut calls = tail;
+    let mut text = name.to_string();
+    while let [Punct(dot), Ident(method), Group(args), rest @ ..] = calls
+        && dot.as_char() == '.'
+    {
+        write!(text, ".{method}({})", argument(args)?).ok()?;
+        calls = rest;
+    }
+    calls.is_empty().then_some(text)
+}
+
+// Dioxus passes function paths and single-parameter closures to filter/map.
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn inline_argument(group: &proc_macro2::Group) -> Option<String> {
+    use TokenTree::{Ident, Literal, Punct};
+
+    if group.delimiter() != Delimiter::Parenthesis {
+        return None;
+    }
+    let trees = group.stream().into_iter().collect::<Vec<_>>();
+    let [Punct(open), Ident(param), Punct(close), body @ ..] = trees.as_slice() else {
+        return match trees.as_slice() {
+            [] => Some(String::new()),
+            [Ident(name)] => Some(name.to_string()),
+            _ => inline_path(&trees),
+        };
+    };
+    if open.as_char() != '|' || close.as_char() != '|' {
+        return None;
+    }
+    let value = match body {
+        [Literal(value)] => value.to_string(),
+        [Punct(star), Ident(name)] if star.as_char() == '*' => format!("*{name}"),
+        _ => inline_chain(body, |args| {
+            (args.delimiter() == Delimiter::Parenthesis && args.stream().is_empty())
+                .then(String::new)
+        })?,
+    };
+    Some(format!("|{param}| {value}"))
+}
+
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn formatted_expr(tokens: &TokenStream) -> String {
     let file = syn::parse2::<syn::File>(quote! { fn f() { #tokens } });
     let Ok(file) = file else {
         return tokens.to_string();
@@ -423,6 +549,31 @@ mod tests {
     #[case::empty(quote!(), "")]
     fn formats_attribute_expressions(#[case] tokens: TokenStream, #[case] expected: &str) {
         assert_eq!(markup_expr(&tokens), expected);
+    }
+
+    #[cfg(any(feature = "dioxus", feature = "leptos"))]
+    #[rstest]
+    #[case::literal(quote!("lit"))]
+    #[case::field(quote!(self.disabled))]
+    #[case::call(quote!(Some(value)))]
+    #[case::flag(quote!(disabled.filter(|on| *on).map(|_| "")))]
+    #[case::number(quote!(size.map(self::js_number)))]
+    #[case::open(quote!(target.as_ref().map(ToString::to_string)))]
+    #[case::literals(quote!(r#type.as_ref().map(|value| value.as_str().to_owned())))]
+    #[case::mounted(quote!((self::mounted_ref(on_ref),)))]
+    #[case::control_flow(quote!(return))]
+    #[case::nested_block(quote!(value.map(|v| { let n = v + 1; n })))]
+    #[case::statements(quote!(first(); second()))]
+    fn matches_expression_printer(#[case] tokens: TokenStream) {
+        assert_eq!(markup_expr(&tokens), formatted_expr(&tokens));
+    }
+
+    #[cfg(any(feature = "dioxus", feature = "leptos"))]
+    #[rstest]
+    fn preserves_attribute_line_breaks_at_the_margin(#[values(84, 85, 86)] width: usize) {
+        let field = name(&"x".repeat(width - ".map(self::js_number)".len()));
+        let tokens = quote!(#field.map(self::js_number));
+        assert_eq!(markup_expr(&tokens), formatted_expr(&tokens));
     }
 
     fn name(text: &str) -> Ident {
@@ -575,6 +726,18 @@ mod tests {
         quote! {},
         format!("fn f() {{\n    {}\n}}\n", view(&name("One"))),
         "fn f() {\n    view! {\n        first\n\n            last\n    }\n}\n"
+    )]
+    #[case::crlf_including_blank_lines(
+        Bodies::default().with(&name("One"), "view", "first\n\nlast".to_owned()),
+        quote! {},
+        format!("fn f() {{\r\n    {}\r\n}}\r\n", view(&name("One"))),
+        "fn f() {\r\n    view! {\r\n        first\r\n\r\n        last\r\n    }\r\n}\r\n"
+    )]
+    #[case::hard_tabs_only_in_indentation(
+        Bodies::default().with(&name("One"), "view", "first\n    a    b".to_owned()),
+        quote! {},
+        format!("fn f() {{\n\t{}\n}}\n", view(&name("One"))),
+        "fn f() {\n\tview! {\n\t\tfirst\n\t\t\ta    b\n\t}\n}\n"
     )]
     #[case::an_empty_body_leaves_no_blank_line(
         Bodies::default().with(&name("One"), "view", String::new()),

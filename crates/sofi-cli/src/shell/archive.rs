@@ -334,12 +334,12 @@ mod tests {
 
     #[test]
     fn fetch_rejects_a_verified_tarball_without_a_manifest() {
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use data_encoding::BASE64;
 
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
         let bytes = tarball(&[("package/index.js", None, b"export {}")]).unwrap();
-        let sri = format!("sha512-{}", STANDARD.encode(Sha512::digest(&bytes)));
+        let sri = format!("sha512-{}", BASE64.encode(&Sha512::digest(&bytes)));
         let integrity = sri.parse().unwrap();
         let registry = sofi_testkit::serve_registry(move |base, path, _| match path {
             "/tiny" => (

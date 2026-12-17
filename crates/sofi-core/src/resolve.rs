@@ -619,7 +619,7 @@ fn deeper(first: Conflict, second: Conflict) -> Conflict {
 mod tests {
     use super::*;
     use crate::{integrity::Integrity, registry_url::TarballUrl};
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use data_encoding::BASE64;
     use rstest::rstest;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;
@@ -649,8 +649,11 @@ mod tests {
                     .map(|&(package, range)| Ok((name(package)?, range.parse::<Range>())))
                     .collect::<Fallible<_>>()?,
                 tarball: TarballUrl::try_from(format!("https://r/{version}.tgz").as_str())?,
-                integrity: format!("sha512-{}", STANDARD.encode(format!("{version:\0<64}")))
-                    .parse::<Integrity>()?,
+                integrity: format!(
+                    "sha512-{}",
+                    BASE64.encode(format!("{version:\0<64}").as_bytes())
+                )
+                .parse::<Integrity>()?,
             }),
         ))
     }

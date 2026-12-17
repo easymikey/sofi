@@ -10,7 +10,7 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use data_encoding::BASE64;
 use sha2::{Digest, Sha512};
 use sofi_core::integrity::Integrity;
 
@@ -29,7 +29,7 @@ pub(crate) fn stderr(output: &Output) -> String {
 pub(crate) fn tarball_integrity(tarball: &str) -> io::Result<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry/tarballs");
     let bytes = std::fs::read(path.join(tarball))?;
-    Ok(format!("sha512-{}", STANDARD.encode(Sha512::digest(bytes))))
+    Ok(format!("sha512-{}", BASE64.encode(&Sha512::digest(bytes))))
 }
 
 /// The kit every npm test adds, as the registry fixtures name it.

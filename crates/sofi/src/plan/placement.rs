@@ -2,7 +2,7 @@
 //! which path under an output root it does not know, and `run`, `write_to`
 //! and `output` interpret it. Everything here is pure except the calls into
 //! `files::write` (writes), `files::read` and `packages` (reads) and
-//! `build_script` (`run`).
+//! `sofi_io` (standalone formatting) and `build_script` (`run`).
 use std::{
     collections::BTreeSet,
     fmt,
@@ -244,14 +244,46 @@ impl Codegen {
     pub fn output_with_custom_data(
         &self,
     ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
-        use crate::custom_data::CustomDataElements;
-
         let (output, placements) = self.output_for(codegen::HeaderFormat::Standalone)?;
-        let elements = placements
-            .iter()
-            .flat_map(|placement| crate::custom_data::custom_data_elements(&placement.elements))
-            .collect();
-        Ok((output, CustomDataElements(elements)))
+        Ok((output, custom_data(&placements)))
+    }
+
+    /// Generates independent output roots with a single formatter invocation.
+    /// Results follow the input order. Without editor data the second item is empty.
+    ///
+    /// # Errors
+    ///
+    /// Each result reports the same problems as [`Self::output`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// use sofi::{Codegen, html::Elements};
+    /// let jobs = ["a.json", "b.json"].map(|path| Codegen::file("ui.rs", Elements::new(path)));
+    /// for result in Codegen::outputs(jobs, false) {
+    ///     let (output, _) = result?;
+    ///     assert_eq!(output.files.len(), 1);
+    /// }
+    /// # Ok(()) }
+    /// ```
+    #[cfg(feature = "tooling")]
+    pub fn outputs(
+        plans: impl IntoIterator<Item = Self>,
+        editor_data: bool,
+    ) -> impl Iterator<Item = Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors>>
+    {
+        let pending: Vec<_> = plans.into_iter().map(|plan| plan.prepare_standalone()).collect();
+        let mut formatter = Formatter::standalone(&pending);
+        pending.into_iter().map(move |plan| job_output(plan.finish(&mut formatter), editor_data))
+    }
+
+    #[cfg(feature = "tooling")]
+    fn prepare_standalone(&self) -> PlacementResults<codegen::RustFile> {
+        self.prepare(
+            #[cfg(feature = "pretty")]
+            |_| Link::Mod,
+        )
     }
 
     fn output_for(
@@ -294,6 +326,22 @@ impl Codegen {
         format: codegen::HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
     ) -> PlacementResults {
+        let pending = self.prepare(
+            #[cfg(feature = "pretty")]
+            link,
+        );
+        let plans = std::slice::from_ref(&pending);
+        let mut formatter = match format {
+            codegen::HeaderFormat::Included => Formatter::InMemory,
+            codegen::HeaderFormat::Standalone => Formatter::standalone(plans),
+        };
+        pending.finish(&mut formatter)
+    }
+
+    fn prepare(
+        &self,
+        #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
+    ) -> PlacementResults<codegen::RustFile> {
         let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
             .placements
             .iter()
@@ -302,7 +350,6 @@ impl Codegen {
         let placement_errors = placement_errors(&checked);
         let results = place_checked(
             checked,
-            format,
             #[cfg(feature = "pretty")]
             link,
         );
@@ -320,16 +367,14 @@ impl Codegen {
 
 fn place_checked(
     checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
-    format: codegen::HeaderFormat,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Vec<Result<(GeneratedPlacement, Files), Errors>> {
+) -> Vec<Placed<codegen::RustFile>> {
     checked
         .into_iter()
         .filter_map(|(placement, path)| Some((placement, path.ok()?)))
         .map(|(placement, path)| {
             placement.place_named(
                 path,
-                format,
                 #[cfg(feature = "pretty")]
                 link,
             )
@@ -350,11 +395,96 @@ impl<const N: usize> From<[Codegen; N]> for Codegen {
 }
 
 /// Every placement of a plan after checking and generation.
-pub(crate) struct PlacementResults {
+pub(crate) struct PlacementResults<T = String> {
     /// The manifest of every placement, generated or not.
     pub(crate) manifests: Vec<PathBuf>,
     placement_errors: Vec<Error>,
-    results: Vec<Result<(GeneratedPlacement, Files), Errors>>,
+    results: Vec<Placed<T>>,
+}
+
+type Placed<T> = Result<(GeneratedPlacement, Vec<(PathBuf, T)>), Errors>;
+
+#[cfg(feature = "tooling")]
+fn custom_data(placements: &[GeneratedPlacement]) -> crate::custom_data::CustomDataElements {
+    crate::custom_data::CustomDataElements(
+        placements
+            .iter()
+            .flat_map(|placement| crate::custom_data::custom_data_elements(&placement.elements))
+            .collect(),
+    )
+}
+
+#[cfg(feature = "tooling")]
+fn job_output(
+    plan: PlacementResults,
+    editor_data: bool,
+) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
+    let (validation, placements, output) = build_output(plan);
+    validation?;
+    let data = if editor_data {
+        custom_data(&placements)
+    } else {
+        crate::custom_data::CustomDataElements(Vec::new())
+    };
+    Ok((output, data))
+}
+
+enum Formatter {
+    InMemory,
+    Formatted(std::vec::IntoIter<String>),
+    Failed(std::io::Error),
+}
+
+impl Formatter {
+    fn standalone(plans: &[PlacementResults<codegen::RustFile>]) -> Self {
+        let raw = plans
+            .iter()
+            .flat_map(|plan| plan.results.iter().flatten())
+            .flat_map(|(_, files)| files.iter().map(|(_, file)| file.raw()));
+        match sofi_io::rustfmt_batch(raw) {
+            Ok(Some(files)) => Self::Formatted(files.into_iter()),
+            Ok(None) => Self::InMemory,
+            Err(error) => Self::Failed(error),
+        }
+    }
+
+    fn render(&mut self, file: &codegen::RustFile) -> std::io::Result<String> {
+        match self {
+            Self::InMemory => Ok(file.included()),
+            Self::Formatted(files) => files
+                .next()
+                .map(|text| file.formatted(&text))
+                .ok_or_else(|| std::io::Error::other("rustfmt omitted a file")),
+            Self::Failed(error) => Err(std::io::Error::new(error.kind(), error.to_string())),
+        }
+    }
+}
+
+fn render_placement(
+    result: Placed<codegen::RustFile>,
+    formatter: &mut Formatter,
+) -> Placed<String> {
+    let (placement, files) = result?;
+    let files = files
+        .into_iter()
+        .map(|(path, file)| formatter.render(&file).map(|text| (path, text)))
+        .collect::<Result<_, _>>()
+        .map_err(|error| {
+            in_manifest(crate::error::GenerationError::Format(error).into(), &placement.manifest)
+        })?;
+    Ok((placement, files))
+}
+
+impl PlacementResults<codegen::RustFile> {
+    fn finish(self, formatter: &mut Formatter) -> PlacementResults {
+        let results =
+            self.results.into_iter().map(|result| render_placement(result, formatter)).collect();
+        PlacementResults {
+            manifests: self.manifests,
+            placement_errors: self.placement_errors,
+            results,
+        }
+    }
 }
 
 impl PlacementResults {
@@ -385,7 +515,7 @@ fn build_output(
     let validation = both(check(placement_errors), all(failed)).map(|_| ());
     let (features, feature_errors) =
         placements.iter().fold((FeatureTable::new(), Vec::new()), merge_one_feature_table);
-    let files = files.into_iter().flat_map(|files| once(files.root).chain(files.modules)).collect();
+    let files = files.into_iter().flatten().collect();
     let diagnostics = placements
         .iter()
         .flat_map(|placement| {
@@ -557,25 +687,17 @@ enum Destination {
     },
 }
 
-/// The entry file (the single file or `mod.rs`) and its sibling modules.
-struct Files {
-    root: (PathBuf, String),
-    modules: Vec<(PathBuf, String)>,
-}
-
 impl Placement {
     /// [`place`], each error naming the manifest.
     fn place_named(
         &self,
         path: PlacementPath,
-        format: codegen::HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> Result<(GeneratedPlacement, Files), Errors> {
+    ) -> Placed<codegen::RustFile> {
         let manifest = self.elements.manifest_path();
         place(
             self,
             path,
-            format,
             #[cfg(feature = "pretty")]
             link,
         )
@@ -586,14 +708,12 @@ impl Placement {
 fn place(
     placement: &Placement,
     path: PlacementPath,
-    format: codegen::HeaderFormat,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Result<(GeneratedPlacement, Files), Errors> {
+) -> Placed<codegen::RustFile> {
     let source = placement.elements.produce_source()?;
     let (destination, files) = match placement.layout {
         Layout::File => {
-            let root = (path.0.clone(), format.apply(source.module_source.code())?);
-            (Destination::File, Files { root, modules: Vec::new() })
+            (Destination::File, vec![(path.0.clone(), source.module_source.into_file())])
         }
         #[cfg(feature = "pretty")]
         Layout::Modules(gating) => {
@@ -604,15 +724,13 @@ fn place(
                 &source.structs,
                 codegen::ModuleLayout { link: link(&dir), gating },
             )?;
-            let root = (path.as_path().join("mod.rs"), format.apply(split.shared)?);
             let parent = path.as_path();
-            let modules = split
-                .files
-                .into_iter()
-                .map(|(name, text)| format.apply(text).map(|text| (parent.join(name), text)))
-                .collect::<Result<_, _>>()?;
+            let root = (parent.join("mod.rs"), split.shared);
+            let files = once(root)
+                .chain(split.files.into_iter().map(|(name, text)| (parent.join(name), text)))
+                .collect();
             let features = split.features.map(FeatureTable::from_map);
-            (Destination::Modules { features }, Files { root, modules })
+            (Destination::Modules { features }, files)
         }
     };
     let placement = GeneratedPlacement {

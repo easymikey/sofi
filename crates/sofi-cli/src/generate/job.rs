@@ -422,8 +422,7 @@ mod tests {
         assert_eq!(validated, [output.join("first.rs")]);
 
         std::fs::write(&package, r#"{"name":"@acme/second"}"#).unwrap();
-        let (changes, _) =
-            changes::plan(&job, &sofi_core::exchange::CustomDataOutputs::default()).unwrap();
+        let changes = changes::plan(&job, job.plan().output().unwrap()).unwrap();
         assert_eq!(changes.write.into_keys().collect::<Vec<_>>(), validated);
     }
 

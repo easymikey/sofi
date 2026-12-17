@@ -65,6 +65,54 @@ fn bounded_bytes(reader: impl Read, limit: u32) -> io::Result<Vec<u8>> {
 /// # Errors
 /// Returns an error on process failure or invalid UTF-8 output.
 pub fn rustfmt(code: String) -> io::Result<String> {
+    Ok(run_rustfmt(&code)?.unwrap_or(code))
+}
+
+/// Formats independent sequences of generated Rust items in one process.
+/// Returns `None` when rustfmt is missing. Inputs must have no inner attributes.
+///
+/// # Errors
+///
+/// Reports process errors, invalid UTF-8 or lost file boundaries.
+///
+/// # Examples
+///
+/// ```
+/// # fn main() -> std::io::Result<()> {
+/// let files = [String::from("fn a() {}"), String::from("fn b() {}")];
+/// if let Some(output) = sofi_io::rustfmt_batch(files)? {
+///     assert_eq!(output.len(), 2);
+/// }
+/// # Ok(()) }
+/// ```
+pub fn rustfmt_batch(files: impl IntoIterator<Item = String>) -> io::Result<Option<Vec<String>>> {
+    // Stdin keeps the caller's rustfmt configuration, never follows `mod` paths
+    // and avoids command-line size limits. Blank lines isolate import groups.
+    const BOUNDARY: &str = "// __sofi_file_boundary__";
+    let mut files = files.into_iter();
+    let Some(first) = files.next() else { return Ok(Some(Vec::new())) };
+    let (input, count) = files.try_fold((first, 1), |(mut input, count), file| {
+        use std::fmt::Write as _;
+        write!(input, "\n\n{BOUNDARY}\n\n{file}").map_err(io::Error::other)?;
+        Ok::<_, io::Error>((input, count + 1))
+    })?;
+    let Some(output) = run_rustfmt(&input)? else { return Ok(None) };
+    if count == 1 {
+        return Ok(Some(vec![output]));
+    }
+    let newline = if output.ends_with("\r\n") { "\r\n" } else { "\n" };
+    let separator = format!("{newline}{BOUNDARY}{newline}");
+    let result: Vec<_> = output
+        .split(&separator)
+        .map(|part| format!("{}{newline}", part.trim_matches(['\r', '\n'])))
+        .collect();
+    if result.len() != count {
+        return Err(io::Error::other("rustfmt changed generated file boundaries"));
+    }
+    Ok(Some(result))
+}
+
+fn run_rustfmt(code: &str) -> io::Result<Option<String>> {
     use std::process::{Command, Stdio};
     let mut child = match Command::new("rustfmt")
         .args(["--emit", "stdout", "--edition", "2024"])
@@ -73,7 +121,7 @@ pub fn rustfmt(code: String) -> io::Result<String> {
         .stderr(Stdio::piped())
         .spawn()
     {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(code),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
     let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("missing rustfmt stdin"))?;
@@ -88,7 +136,7 @@ pub fn rustfmt(code: String) -> io::Result<String> {
         )));
     }
     written?;
-    String::from_utf8(output.stdout).map_err(io::Error::other)
+    String::from_utf8(output.stdout).map(Some).map_err(io::Error::other)
 }
 
 /// Standard output for build script directives.

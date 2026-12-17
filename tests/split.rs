@@ -12,7 +12,9 @@ mod tests {
         let shared = &generated.files[std::path::Path::new("elements/mod.rs")];
         let members = shared
             .lines()
+            // Both the in-memory printer and rustfmt preserve these doc attributes.
             .filter(|line| !line.trim_start().starts_with("///"))
+            .filter(|line| !line.trim_start().starts_with("#[doc = "))
             .collect::<Vec<_>>()
             .join("\n");
         let button = r#"#[cfg(any(feature = "x-button"))]"#;
@@ -39,6 +41,18 @@ mod client_refs {
 
     use sofi::leptos::{Codegen, Elements};
     use sofi_testkit::fixture;
+
+    #[test]
+    fn a_body_placeholder_in_the_manifest_name_stays_in_the_banner() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "{ __sofi_body_SlButton_view }.json";
+        let manifest = dir.path().join(name);
+        fixture::put(&manifest, include_str!("fixtures/button.json")).unwrap();
+        let output = Codegen::modules("elements", Elements::new(manifest)).output().unwrap();
+        let shared = &output.files[Path::new("elements/mod.rs")];
+        assert!(shared.lines().next().unwrap().contains(name));
+        syn::parse_file(shared).unwrap();
+    }
 
     #[test]
     fn parent_import_follows_emitted_types_and_helpers() {

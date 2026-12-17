@@ -602,7 +602,7 @@ fn scan_entry(
     if !trimmed.contains(['*', '?']) {
         let target = scan_target_path(root, trimmed);
         let skip = vendor_under(&target, vendor);
-        return scan_target(&target, skip.as_deref());
+        return scan_target(&target, ScanScope { root, skip: skip.as_deref() });
     }
     // The literal prefix is already matched by construction of the traversal root.
     let mut segments = trimmed.split('/').filter(|s| !s.is_empty()).peekable();
@@ -618,48 +618,63 @@ fn scan_entry(
             name => GlobSegment::Name(wildmatch::WildMatch::new(name)),
         })
         .collect();
-    scan_glob_dir(&base_dir, &[], &compiled, skip.as_deref())
+    scan_glob_dir(&base_dir, &[], &compiled, ScanScope { root, skip: skip.as_deref() })
 }
 
 #[cfg(feature = "tooling")]
-fn scan_target(target: &Path, skip: Option<&Path>) -> Vec<(PathBuf, crate::used::SourceKind)> {
-    if skip == Some(target) {
+#[derive(Clone, Copy)]
+struct ScanScope<'a> {
+    root: &'a Path,
+    skip: Option<&'a Path>,
+}
+
+#[cfg(feature = "tooling")]
+impl ScanScope<'_> {
+    fn source(self, path: PathBuf) -> Vec<(PathBuf, crate::used::SourceKind)> {
+        // Absolute targets outside the project can still have explicit source extensions.
+        let relative =
+            path.strip_prefix(self.root).ok().or_else(|| path.file_name().map(Path::new));
+        relative.and_then(scan_file_kind).map(|kind| (path, kind)).into_iter().collect()
+    }
+}
+
+#[cfg(feature = "tooling")]
+fn scan_target(target: &Path, scope: ScanScope<'_>) -> Vec<(PathBuf, crate::used::SourceKind)> {
+    if scope.skip == Some(target) {
         return Vec::new();
     }
     match sofi_io::metadata(target) {
-        Ok(meta) if meta.is_file() => {
-            scan_file_kind(target).map(|kind| (target.to_path_buf(), kind)).into_iter().collect()
-        }
-        Ok(meta) if meta.is_dir() && !should_skip_source_dir(target, skip) => {
-            scan_dir(target, skip)
+        Ok(meta) if meta.is_file() => scope.source(target.to_path_buf()),
+        Ok(meta) if meta.is_dir() && !should_skip_source_dir(target, scope.skip) => {
+            scan_dir(target, scope)
         }
         Ok(_) | Err(_) => Vec::new(),
     }
 }
 
 #[cfg(feature = "tooling")]
-fn scan_dir(dir: &Path, skip: Option<&Path>) -> Vec<(PathBuf, crate::used::SourceKind)> {
+fn scan_dir(dir: &Path, scope: ScanScope<'_>) -> Vec<(PathBuf, crate::used::SourceKind)> {
     sofi_io::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .flat_map(|entry| scan_dir_entry(&entry, skip))
+        .flat_map(|entry| scan_dir_entry(&entry, scope))
         .collect()
 }
 
 #[cfg(feature = "tooling")]
 fn scan_dir_entry(
     entry: &sofi_io::DirEntry,
-    skip: Option<&Path>,
+    scope: ScanScope<'_>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let path = entry.path();
     let Ok(file_type) = sofi_io::file_type(entry) else {
         return Vec::new();
     };
-    if file_type.is_dir() && !should_skip_source_dir(&path, skip) {
-        scan_dir(&path, skip)
+    if file_type.is_dir() && !should_skip_source_dir(&path, scope.skip) {
+        scan_dir(&path, scope)
     } else if file_type.is_file() {
-        scan_file_kind(&path).map(|kind| (path, kind)).into_iter().collect()
+        scope.source(path)
     } else {
         Vec::new()
     }
@@ -676,13 +691,13 @@ fn scan_glob_dir(
     dir: &Path,
     rel: &[&str],
     pat: &[GlobSegment],
-    skip: Option<&Path>,
+    scope: ScanScope<'_>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     sofi_io::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .flat_map(|entry| scan_glob_entry(&entry, rel, pat, skip))
+        .flat_map(|entry| scan_glob_entry(&entry, rel, pat, scope))
         .collect()
 }
 
@@ -691,13 +706,13 @@ fn scan_glob_entry(
     entry: &sofi_io::DirEntry,
     rel: &[&str],
     pat: &[GlobSegment],
-    skip: Option<&Path>,
+    scope: ScanScope<'_>,
 ) -> Vec<(PathBuf, crate::used::SourceKind)> {
     let path = entry.path();
     let Ok(file_type) = sofi_io::file_type(entry) else {
         return Vec::new();
     };
-    if file_type.is_dir() && should_skip_source_dir(&path, skip) {
+    if file_type.is_dir() && should_skip_source_dir(&path, scope.skip) {
         return Vec::new();
     }
     let file_name = entry.file_name();
@@ -705,11 +720,9 @@ fn scan_glob_entry(
     let entry_segs: Vec<_> = rel.iter().copied().chain([name]).collect();
     let matched = match_glob_segments(pat, &entry_segs);
     match (file_type.is_dir(), file_type.is_file()) {
-        (true, _) if matched => scan_dir(&path, skip),
-        (true, _) => scan_glob_dir(&path, &entry_segs, pat, skip),
-        (_, true) if matched => {
-            scan_file_kind(&path).map(|kind| (path, kind)).into_iter().collect()
-        }
+        (true, _) if matched => scan_dir(&path, scope),
+        (true, _) => scan_glob_dir(&path, &entry_segs, pat, scope),
+        (_, true) if matched => scope.source(path),
         _ => Vec::new(),
     }
 }
@@ -734,13 +747,13 @@ pub(crate) fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
     use crate::used::SourceKind;
     match path.extension().and_then(std::ffi::OsStr::to_str) {
         Some("rs") => Some(SourceKind::Rust),
-        Some("html" | "htm" | "askama" | "jinja" | "jinja2" | "j2" | "tera") => {
-            Some(SourceKind::Html)
-        }
         Some(
-            "txt" | "md" | "xml" | "tmpl" | "tpl" | "hbs" | "handlebars" | "mustache" | "liquid"
-            | "twig",
-        ) if path.components().any(|part| part.as_os_str() == "templates") => {
+            "html" | "htm" | "askama" | "jinja" | "jinja2" | "j2" | "tera" | "tmpl" | "tpl" | "hbs"
+            | "handlebars" | "mustache" | "liquid" | "twig",
+        ) => Some(SourceKind::Html),
+        Some("txt" | "md" | "xml")
+            if path.components().any(|part| part.as_os_str() == "templates") =>
+        {
             Some(SourceKind::Html)
         }
         _ => None,
@@ -1008,6 +1021,36 @@ mod scan_tests {
         assert_eq!(!files.is_empty(), matched);
     }
 
+    #[test]
+    fn scan_explicit_template_glob_outside_templates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let views = tmp.path().join("views/partials");
+        sofi_io::create_dir_all(&views).unwrap();
+        sofi_io::fixtures::write(views.join("card.hbs"), "<sl-card>").unwrap();
+        let files =
+            super::project_sources_with_scan(tmp.path(), None, &["views/**/*.hbs".into()]).unwrap();
+        assert_eq!(
+            files,
+            [crate::used::SourceFile {
+                kind: crate::used::SourceKind::Html,
+                text: "<sl-card>".into()
+            }]
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::file("README.md")]
+    #[case::directory(".")]
+    #[case::glob("**/*.md")]
+    fn scan_ignores_templates_above_project_root(#[case] pattern: &str) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("templates/app");
+        sofi_io::create_dir_all(&root).unwrap();
+        sofi_io::fixtures::write(root.join("README.md"), "<sl-example>").unwrap();
+        let files = super::project_sources_with_scan(&root, None, &[pattern.into()]).unwrap();
+        assert_eq!(files, []);
+    }
+
     #[rstest::rstest]
     #[case::default_layout(&[])]
     #[case::directory(&["templates"])]
@@ -1084,7 +1127,10 @@ mod scan_tests {
         sofi_io::fixtures::create_dir(&dir).unwrap();
         let logo = dir.join("logo.png");
         sofi_io::fixtures::write(&logo, [0xff, 0xfe]).unwrap();
-        assert_eq!(super::scan_target(&logo, None), []);
+        assert_eq!(
+            super::scan_target(&logo, super::ScanScope { root: tmp.path(), skip: None }),
+            []
+        );
     }
 
     #[test]

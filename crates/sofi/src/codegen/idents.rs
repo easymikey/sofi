@@ -138,7 +138,7 @@ pub(crate) fn field_ident(name: &str) -> Ident {
     // Reuse the call-site span instead of registering a source file per field.
     let token = proc_macro2::TokenTree::Ident(Ident::new(name, Span::call_site()));
     match syn::parse2::<Ident>(token.into()) {
-        // syn 2 accepts `gen`, reserved since Rust 2024.
+        // syn accepts `gen`, reserved since Rust 2024.
         Ok(ident) if name != "gen" => ident,
         Ok(_) | Err(_) => Ident::new_raw(name, Span::call_site()),
     }

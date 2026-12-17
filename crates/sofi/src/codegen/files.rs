@@ -7,7 +7,7 @@ use sofi_types::element::TagName;
 use syn::parse_quote;
 
 use super::{
-    ModuleHeader, ModuleSource, Names, VerifiedBodies, field_base, field_ident, render_module,
+    FileContext, ModuleSource, Names, RustFile, VerifiedBodies, banner, field_base, field_ident,
 };
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 use crate::backend::{ComponentMemberRole, ComponentModulePlan};
@@ -16,9 +16,9 @@ use crate::{Error, error::GenerationError, model::Element};
 /// The files of a split module.
 pub(crate) struct ModuleFiles {
     /// `mod.rs`: shared items and the element modules.
-    pub(crate) shared: String,
+    pub(crate) shared: RustFile,
     /// File name and text of each element module.
-    pub(crate) files: Vec<(String, String)>,
+    pub(crate) files: Vec<(String, RustFile)>,
     /// The Cargo feature dependencies when the modules are individually gated.
     pub(crate) features: Option<BTreeMap<String, Vec<String>>>,
 }
@@ -203,7 +203,6 @@ pub(crate) fn split_with(
         #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
         components,
     } = module_source;
-    let render = RenderMeta { source: &source, header_note, bodies: &bodies };
     let roots: BTreeMap<String, usize> = structs
         .iter()
         .zip(&ref_names)
@@ -266,7 +265,12 @@ pub(crate) fn split_with(
     // Own scope, in the order of the structs: the file names stay unique too.
     let (_, modules) =
         Names::default().thread(structs, |names, name| names.fresh(&module_base(name)));
-    let (files, decls): (Vec<(String, String)>, Vec<[syn::Item; 2]>) = modules
+    let context = std::rc::Rc::new(FileContext { banner: banner(&source, header_note), bodies });
+    let render = |attrs, members| RustFile {
+        context: std::rc::Rc::clone(&context),
+        file: syn::File { shebang: None, frontmatter: None, attrs, items: members },
+    };
+    let (files, decls): (Vec<_>, Vec<_>) = modules
         .iter()
         .zip(elements)
         .zip(parts)
@@ -286,7 +290,7 @@ pub(crate) fn split_with(
                 .map(|need| format_ident!("{need}"));
             let body: Vec<syn::Item> =
                 std::iter::once(parse_quote!(use super::{#(#imports),*};)).chain(part).collect();
-            ((format!("{module}.rs"), text(render, Vec::new(), body)), [decl, export])
+            ((format!("{module}.rs"), render(Vec::new(), body)), [decl, export])
         })
         .unzip();
     let decls = decls.into_iter().flatten();
@@ -295,7 +299,7 @@ pub(crate) fn split_with(
     let (macros, shared): (Vec<syn::Item>, Vec<syn::Item>) =
         shared.into_iter().partition(defines_macro);
     let decls: Vec<syn::Item> = macros.into_iter().chain(decls).chain(shared).collect();
-    Ok(ModuleFiles { shared: text(render, link.inner(file.attrs), decls), files, features })
+    Ok(ModuleFiles { shared: render(link.inner(file.attrs), decls), files, features })
 }
 
 /// The cargo features of `elements` behind `--features`: each tag with the
@@ -746,20 +750,6 @@ fn tree_idents(
     }
 }
 
-#[derive(Clone, Copy)]
-struct RenderMeta<'a> {
-    source: &'a str,
-    header_note: &'static str,
-    bodies: &'a VerifiedBodies,
-}
-
-/// Renders the split items with the original module header and macro bodies.
-fn text(meta: RenderMeta<'_>, attrs: Vec<syn::Attribute>, items: Vec<syn::Item>) -> String {
-    let file = syn::File { shebang: None, attrs, items };
-    let header = ModuleHeader { source: meta.source, note: meta.header_note };
-    render_module(header, meta.bodies, &prettyplease::unparse(&file))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -945,8 +935,8 @@ mod tests {
         let layout = ModuleLayout { link: Link::Mod, gating: Gating::PerFeature };
         let output = split_with(module_source, &elements, &structs, layout).unwrap();
         match expected_gate {
-            Some(gate) => assert!(output.shared.contains(gate)),
-            None => assert!(!output.shared.contains("mounted_ref")),
+            Some(gate) => assert!(output.shared.included().contains(gate)),
+            None => assert!(!output.shared.included().contains("mounted_ref")),
         }
     }
 }

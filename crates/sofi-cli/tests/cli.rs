@@ -551,6 +551,48 @@ mod tests {
         assert!(dioxus.iter().all(|object| !has(object, "/kind", "warn")), "{dioxus:?}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn standalone_jobs_share_one_formatter_and_only_fall_back_when_missing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        library(dir, "a", &fixture("button.json")).unwrap();
+        library(dir, "b", &fixture("named.json")).unwrap();
+        std::fs::write(
+            dir.join("sofi.toml"),
+            concat!(
+                "[dependencies]\n",
+                "a = { path = 'a', output = 'out/a', layout = 'modules', backend = 'leptos' }\n",
+                "b = { path = 'b', output = 'out/b.rs', backend = 'dioxus' }\n",
+            ),
+        )
+        .unwrap();
+        let formatter = dir.join("rustfmt");
+        std::fs::write(&formatter, "#!/bin/sh\necho called >> calls\nexit 1\n").unwrap();
+        std::fs::set_permissions(&formatter, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let run =
+            || bin().current_dir(dir).env("PATH", dir).args(["gen", "--cache", "cache"]).output();
+        let failed = run().unwrap();
+        assert_eq!(failed.status.code(), Some(2), "{}", stderr(&failed));
+        assert!(stderr(&failed).contains("cannot format generated Rust"));
+        assert!(!dir.join("out").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap(), "called\n");
+
+        std::fs::remove_file(formatter).unwrap();
+        let fallback = run().unwrap();
+        assert!(fallback.status.success(), "{}", stderr(&fallback));
+        let leptos = std::fs::read_to_string(dir.join("out/a/mod.rs")).unwrap();
+        let dioxus = std::fs::read_to_string(dir.join("out/b.rs")).unwrap();
+        assert!(leptos.contains("view!") && dioxus.contains("rsx!"));
+        assert!(
+            [leptos, dioxus]
+                .iter()
+                .all(|code| !code.contains("__sofi_body_") && !code.contains("rustfmt::skip"))
+        );
+    }
+
     #[test]
     fn gen_without_manifests_runs_every_config_entry() {
         let tmp = tempfile::tempdir().unwrap();

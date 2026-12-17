@@ -25,7 +25,7 @@ thiserror.workspace = true
 toml_edit = { workspace = true, features = ["display"] }
 
 [dev-dependencies]
-base64.workspace = true
+data-encoding.workspace = true
 insta.workspace = true
 rstest.workspace = true
 trybuild.workspace = true

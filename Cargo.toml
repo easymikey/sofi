@@ -12,7 +12,6 @@ authors = ["Mikhail Avdeev"]
 
 [workspace.dependencies]
 askama = { version = "0.16.1", default-features = false, features = ["std"] }
-base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 clap_mangen = "0.3"
@@ -37,7 +36,7 @@ oxc_semantic = "0.152.0"
 oxc_span = "0.152.0"
 oxc_syntax = "0.152.0"
 percent-encoding = { version = "2.3.2", default-features = false, features = ["alloc"] }
-prettyplease = "0.2"
+prettyplease = "0.3"
 proc-macro2 = "1"
 quote = "1"
 rstest = { version = "0.26", default-features = false }
@@ -52,7 +51,7 @@ sofi-io = { path = "crates/sofi-io", version = "=0.5.0" }
 sofi-macros = { path = "crates/sofi-macros", version = "=0.5.0" }
 sofi-types = { path = "crates/sofi-types", version = "=0.5.0", default-features = false }
 strsim = "0.11"
-syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
+syn = { version = "3", default-features = false, features = ["parsing", "printing"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = "2"

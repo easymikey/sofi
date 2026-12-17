@@ -17,7 +17,6 @@ default = ["cli"]
 cli = ["dep:clap", "dep:miette", "dep:url"]
 
 [dependencies]
-base64.workspace = true
 clap = { workspace = true, optional = true }
 data-encoding.workspace = true
 miette = { workspace = true, optional = true }

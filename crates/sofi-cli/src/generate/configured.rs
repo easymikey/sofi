@@ -44,10 +44,15 @@ pub(crate) fn plan(
 /// Plans custom data files once all Rust outputs have been planned.
 pub(crate) fn plan_outputs(named: &[(String, Job)], verified: &VerifiedOutputs) -> CodegenResponse {
     let custom_data: &CustomDataOutputs = &verified.custom_data;
+    let outputs = sofi::Codegen::outputs(
+        named.iter().map(|(_, job)| job.plan()),
+        custom_data.html.is_some() || custom_data.css.is_some(),
+    );
     let (jobs, batches): (Vec<_>, Vec<_>) = named
         .iter()
-        .map(|(_, job)| match changes::plan(job, custom_data) {
-            Ok((changes, elements)) => (Ok(changes), elements),
+        .zip(outputs)
+        .map(|((_, job), output)| match output {
+            Ok((files, data)) => (changes::plan(job, files).map_err(Arc::new), data.0),
             Err(errors) => (Err(Arc::new(errors)), Vec::new()),
         })
         .unzip();

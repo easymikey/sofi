@@ -34,7 +34,7 @@ maud-macro = ["maud", "dep:sofi-macros"]
 askama = []
 leptos = ["pretty"]
 dioxus = ["pretty"]
-pretty = ["dep:prettyplease"]
+pretty = ["dep:prettyplease", "syn/full"]
 packages = ["sofi-io/packages", "dep:toml_edit"]
 tooling = ["dep:strsim", "proc-macro2/span-locations"]
 
@@ -72,13 +72,13 @@ toml_edit = { workspace = true, optional = true }
 wildmatch.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
+data-encoding.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
 sha2.workspace = true
 sofi-compile-tests = { path = "../../tests/compile", features = ["maud"] }
 sofi-io = { workspace = true, features = ["fixtures"] }
-syn = { workspace = true, features = ["visit"] }
+syn = { workspace = true, features = ["full", "visit"] }
 tempfile.workspace = true
 
 [lints]
