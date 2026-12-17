@@ -185,12 +185,21 @@ pub fn manifest_dir() -> Option<PathBuf> {
     std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from)
 }
 
-/// Check a generated source file against the workspace edition.
+/// Check a generated source file against the workspace edition and style.
 ///
 /// # Errors
-/// Returns an error if rustfmt cannot be run.
+/// Returns an error if the file cannot be read or rustfmt cannot be run.
 pub fn check_format(path: impl AsRef<Path>) -> io::Result<ExitStatus> {
-    Command::new("rustfmt").args(["--check", "--edition", "2024"]).arg(path.as_ref()).status()
+    use io::Write as _;
+    let content = bytes(path)?;
+    let mut child = Command::new("rustfmt")
+        .args(["--check", "--edition", "2024"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(&content)?;
+    }
+    child.wait()
 }
 
 /// Compile a standalone consumer in the workspace edition.

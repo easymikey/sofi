@@ -408,7 +408,7 @@ impl<B: Backend + Default> Elements<B> {
         let module_options = codegen::ModuleOptions {
             source: &source,
             imports: imports.as_deref(),
-            #[cfg(feature = "maud")]
+            #[cfg(any(feature = "maud", feature = "maud-macro"))]
             bundle_url,
             import_map: resolved_map.as_ref(),
             strip_prefix: self.strip_prefix.as_deref(),

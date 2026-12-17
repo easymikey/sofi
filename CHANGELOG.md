@@ -12,9 +12,12 @@
 ### Features
 
 - **cli:** Look up stable `SOFIxxxx` codes offline with `sofi explain CODE` or list available diagnostics with `sofi explain --list`. Both support `--format json`. The [diagnostic index](docs/diagnostics/index.md) includes examples and suggested fixes.
+- **maud:** Qualify `bind_maud!` against any crate root and emit a `customElements.whenDefined` FOUC guard from `bundle_head_markup()`.
 
 ### Performance
 
+- **codegen:** Format standalone module layouts in a single `rustfmt` batch without `rustfmt::skip` and skip `syn::File` parsing on standalone single-file outputs.
+- **maud:** Gate generator dependencies out of runtime `maud-macro` consumers and parse kit schemas lazily per referenced custom element.
 - **sofi:** Index element dependencies, avoid rebuilding template prefixes and move generated files into the output without duplicating their contents.
 - **sofi-core:** Accumulate validation errors in one pass and remove duplicate registry routes without repeatedly shifting the array.
 

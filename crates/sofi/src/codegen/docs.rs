@@ -1,7 +1,8 @@
 //! Doc comments and deprecation attributes.
 
-#[cfg(feature = "pretty")]
 use std::collections::BTreeSet;
+
+use proc_macro2::{Delimiter, Ident, TokenTree};
 
 use super::{Deprecated, Element, Named, TokenStream, quote};
 
@@ -243,12 +244,6 @@ pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream
     }
 }
 
-/// Whether `attrs` hold a `#[deprecated]`.
-#[cfg(feature = "pretty")]
-fn is_deprecated(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("deprecated"))
-}
-
 /// Whether `element` is deprecated or has a deprecated attribute: its impls
 /// use the marked items and carry `#[allow(deprecated)]`.
 pub(super) fn touches_deprecated(element: &Element) -> bool {
@@ -256,87 +251,33 @@ pub(super) fn touches_deprecated(element: &Element) -> bool {
         || element.attributes.iter().any(|attr| attr.deprecated.as_ref().is_some_and(marked))
 }
 
-/// The name of a struct or enum deprecated directly or by a field or variant.
-#[cfg(feature = "pretty")]
-fn marked_name(item: &syn::Item) -> Option<String> {
-    if let syn::Item::Struct(item) = item {
-        return (is_deprecated(&item.attrs)
-            || item.fields.iter().any(|field| is_deprecated(&field.attrs)))
-        .then(|| item.ident.to_string());
-    }
-    if let syn::Item::Enum(item) = item {
-        return (is_deprecated(&item.attrs)
-            || item.variants.iter().any(|variant| is_deprecated(&variant.attrs)))
-        .then(|| item.ident.to_string());
-    }
-    None
+fn ends_item(tree: &TokenTree) -> bool {
+    matches!(tree, TokenTree::Punct(p) if p.as_char() == ';')
+        || matches!(tree, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)
+}
+
+/// Writes `tokens` one top-level item per line without parsing with `syn`.
+pub(super) fn write_raw_items(
+    tokens: &TokenStream,
+    f: &mut core::fmt::Formatter<'_>,
+) -> core::fmt::Result {
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    trees
+        .split_inclusive(ends_item)
+        .map(|slice| slice.iter().cloned().collect::<TokenStream>())
+        .try_for_each(|item| writeln!(f, "{item}"))
 }
 
 /// Suppress warnings on generated items only. An impl of a marked type
 /// also needs `allow(deprecated)` before its `allow(dead_code)`.
-#[cfg(feature = "pretty")]
-pub(super) fn allow_generated(mut file: syn::File) -> syn::File {
-    let marked: BTreeSet<String> = file.items.iter().filter_map(marked_name).collect();
-    for item in &mut file.items {
-        allow_deprecated_impl(item, &marked);
-        with_allow_dead_code(item);
-    }
-    file
+pub(super) fn allow_generated(tokens: TokenStream) -> TokenStream {
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    let marked: BTreeSet<String> =
+        trees.split_inclusive(ends_item).filter_map(marked_type_name).collect();
+    trees.split_inclusive(ends_item).flat_map(|slice| annotate_item(slice, &marked)).collect()
 }
 
-#[cfg(feature = "pretty")]
-fn allow_deprecated_impl(item: &mut syn::Item, marked: &BTreeSet<String>) {
-    if !marked.is_empty()
-        && let syn::Item::Impl(item) = item
-        && let syn::Type::Path(ty) = &*item.self_ty
-        && ty
-            .path
-            .segments
-            .last()
-            .is_some_and(|segment| marked.contains(&segment.ident.to_string()))
-    {
-        item.attrs.resize_with(item.attrs.len() + 1, || syn::parse_quote!(#[allow(deprecated)]));
-    }
-}
-
-/// Leave macro items untouched so `unused_attributes` does not fire.
-#[cfg(feature = "pretty")]
-fn with_allow_dead_code(item: &mut syn::Item) {
-    if let syn::Item::Struct(syn::ItemStruct { attrs, .. })
-    | syn::Item::Enum(syn::ItemEnum { attrs, .. })
-    | syn::Item::Impl(syn::ItemImpl { attrs, .. })
-    | syn::Item::Fn(syn::ItemFn { attrs, .. })
-    | syn::Item::Const(syn::ItemConst { attrs, .. })
-    | syn::Item::Static(syn::ItemStatic { attrs, .. })
-    | syn::Item::Type(syn::ItemType { attrs, .. })
-    | syn::Item::Trait(syn::ItemTrait { attrs, .. })
-    | syn::Item::Mod(syn::ItemMod { attrs, .. }) = item
-    {
-        attrs.resize_with(attrs.len() + 1, || syn::parse_quote!(#[allow(dead_code)]));
-    }
-}
-
-/// Attaches `#[allow(dead_code, deprecated)]` to every non-macro top-level item
-/// without parsing with `syn`.
-#[cfg(not(feature = "pretty"))]
-pub(super) fn allow_items(tokens: TokenStream) -> TokenStream {
-    let trees: Vec<proc_macro2::TokenTree> = tokens.into_iter().collect();
-    trees.split_inclusive(ends_item).flat_map(annotate_item).collect()
-}
-
-#[cfg(not(feature = "pretty"))]
-fn ends_item(tree: &proc_macro2::TokenTree) -> bool {
-    matches!(tree, proc_macro2::TokenTree::Punct(p) if p.as_char() == ';')
-        || matches!(
-            tree,
-            proc_macro2::TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace
-        )
-}
-
-#[cfg(not(feature = "pretty"))]
-fn annotate_item(slice: &[proc_macro2::TokenTree]) -> TokenStream {
-    use proc_macro2::{Delimiter, TokenTree};
-
+fn split_attrs(slice: &[TokenTree]) -> (&[TokenTree], &[TokenTree]) {
     let mut rest = slice;
     while let [TokenTree::Punct(hash), TokenTree::Group(group), tail @ ..] = rest
         && hash.as_char() == '#'
@@ -344,6 +285,130 @@ fn annotate_item(slice: &[proc_macro2::TokenTree]) -> TokenStream {
     {
         rest = tail;
     }
+    let attr_len = slice.len() - rest.len();
+    let attrs = slice.get(..attr_len).unwrap_or_default();
+    (attrs, rest)
+}
+
+fn skip_visibility(rest: &[TokenTree]) -> &[TokenTree] {
+    match rest {
+        [TokenTree::Ident(id), TokenTree::Group(group), tail @ ..]
+            if id == "pub" && group.delimiter() == Delimiter::Parenthesis =>
+        {
+            tail
+        }
+        [TokenTree::Ident(id), tail @ ..] if id == "pub" => tail,
+        _ => rest,
+    }
+}
+
+fn is_deprecated_group(group: &proc_macro2::Group) -> bool {
+    group.delimiter() == Delimiter::Bracket
+        && matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(id)) if id == "deprecated")
+}
+
+fn has_deprecated_attr(trees: &[TokenTree]) -> bool {
+    trees.windows(2).any(|pair| {
+        matches!(
+            pair,
+            [TokenTree::Punct(hash), TokenTree::Group(group)]
+                if hash.as_char() == '#' && is_deprecated_group(group)
+        )
+    })
+}
+
+fn as_body_group(tree: &TokenTree) -> Option<&proc_macro2::Group> {
+    match tree {
+        TokenTree::Group(group)
+            if matches!(group.delimiter(), Delimiter::Brace | Delimiter::Parenthesis) =>
+        {
+            Some(group)
+        }
+        TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {
+            None
+        }
+    }
+}
+
+fn has_deprecated_in_body(tail: &[TokenTree]) -> bool {
+    tail.iter().filter_map(as_body_group).any(|group| {
+        let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+        has_deprecated_attr(&inner)
+    })
+}
+
+fn marked_type_name(slice: &[TokenTree]) -> Option<String> {
+    let (attrs, rest) = split_attrs(slice);
+    let [TokenTree::Ident(kw), TokenTree::Ident(name), tail @ ..] = skip_visibility(rest) else {
+        return None;
+    };
+    if kw != "struct" && kw != "enum" {
+        return None;
+    }
+    (has_deprecated_attr(attrs) || has_deprecated_in_body(tail)).then(|| name.to_string())
+}
+
+fn impl_target_ident(rest: &[TokenTree]) -> Option<&Ident> {
+    let impl_rest = match rest {
+        [TokenTree::Ident(id), tail @ ..] if id == "unsafe" => tail,
+        _ => rest,
+    };
+    let [TokenTree::Ident(kw), header_and_body @ ..] = impl_rest else {
+        return None;
+    };
+    if kw != "impl" {
+        return None;
+    }
+    let [header @ .., TokenTree::Group(body)] = header_and_body else {
+        return None;
+    };
+    if body.delimiter() != Delimiter::Brace {
+        return None;
+    }
+    let scanned = header.iter().try_fold((0usize, None), |(depth, target), tree| match tree {
+        TokenTree::Punct(p) if p.as_char() == '<' => {
+            core::ops::ControlFlow::Continue((depth + 1, target))
+        }
+        TokenTree::Punct(p) if p.as_char() == '>' => {
+            core::ops::ControlFlow::Continue((depth.saturating_sub(1), target))
+        }
+        TokenTree::Ident(id) if depth == 0 && id == "where" => {
+            core::ops::ControlFlow::Break(target)
+        }
+        TokenTree::Ident(id) if depth == 0 => core::ops::ControlFlow::Continue((depth, Some(id))),
+        TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {
+            core::ops::ControlFlow::Continue((depth, target))
+        }
+    });
+    match scanned {
+        core::ops::ControlFlow::Continue((_, id)) | core::ops::ControlFlow::Break(id) => id,
+    }
+}
+
+fn needs_allow_dead_code(rest: &[TokenTree]) -> bool {
+    let mut kw_rest = skip_visibility(rest);
+    while let [TokenTree::Ident(id), tail @ ..] = kw_rest
+        && (id == "unsafe" || id == "async")
+    {
+        kw_rest = tail;
+    }
+    matches!(
+        kw_rest,
+        [TokenTree::Ident(kw), ..]
+            if kw == "struct"
+                || kw == "enum"
+                || kw == "impl"
+                || kw == "fn"
+                || kw == "const"
+                || kw == "static"
+                || kw == "type"
+                || kw == "trait"
+                || kw == "mod"
+    )
+}
+
+fn annotate_item(slice: &[TokenTree], marked: &BTreeSet<String>) -> TokenStream {
+    let (attrs, rest) = split_attrs(slice);
     let is_empty_or_semi =
         rest.is_empty() || matches!(rest, [TokenTree::Punct(p)] if p.as_char() == ';');
     let is_macro = matches!(rest, [TokenTree::Ident(id), ..] if id == "macro_rules")
@@ -352,10 +417,15 @@ fn annotate_item(slice: &[proc_macro2::TokenTree]) -> TokenStream {
             .take_while(|tree| !matches!(tree, TokenTree::Group(_)))
             .any(|tree| matches!(tree, TokenTree::Punct(p) if p.as_char() == '!'));
     if is_empty_or_semi || is_macro {
-        slice.iter().cloned().collect()
-    } else {
-        quote! { #[allow(dead_code, deprecated)] #(#slice)* }
+        return slice.iter().cloned().collect();
     }
+    let allow_deprecated = (!marked.is_empty())
+        .then(|| impl_target_ident(rest))
+        .flatten()
+        .is_some_and(|target| marked.contains(&target.to_string()))
+        .then(|| quote!(#[allow(deprecated)]));
+    let allow_dead_code = needs_allow_dead_code(rest).then(|| quote!(#[allow(dead_code)]));
+    quote! { #(#attrs)* #allow_deprecated #allow_dead_code #(#rest)* }
 }
 
 #[cfg(test)]

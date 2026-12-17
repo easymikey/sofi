@@ -32,10 +32,7 @@ use content::{
     ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types, write_escaped,
 };
 use css::{StyleTypes, style, style_types, tokens_module};
-#[cfg(feature = "pretty")]
-use docs::allow_generated;
-#[cfg(not(feature = "pretty"))]
-use docs::allow_items;
+use docs::{allow_generated, write_raw_items};
 pub(crate) use docs::{code_text, docs};
 use docs::{deprecation, element_docs, prose_text, touches_deprecated};
 use element::{
@@ -75,18 +72,15 @@ impl RenderedSource {
     }
 }
 
-/// A parsed module syntax tree with its `view!` and `rsx!` bodies still placeholders:
+/// A generated module token stream with its `view!` and `rsx!` bodies still placeholders:
 /// printing flattens a macro body onto one line, so each file of the module
 /// gets its bodies after any split.
 pub(crate) struct ModuleSource {
-    /// The syntax tree before printing or splitting.
-    #[cfg(feature = "pretty")]
-    file: syn::File,
-    #[cfg(not(feature = "pretty"))]
+    /// The token stream before printing or splitting.
     tokens: TokenStream,
     source: String,
     header_note: &'static str,
-    /// The checked bodies behind the placeholders of `file`.
+    /// The checked bodies behind the placeholders of `tokens`.
     bodies: VerifiedBodies,
     /// Allocated DOM handle names in element order.
     #[cfg(feature = "pretty")]
@@ -132,33 +126,31 @@ fn banner(source: &str, note: &str) -> String {
 
 pub(crate) struct RustFile {
     context: std::rc::Rc<FileContext>,
-    #[cfg(feature = "pretty")]
-    file: syn::File,
-    #[cfg(not(feature = "pretty"))]
     tokens: TokenStream,
 }
 
 // Avoid making rustfmt track every span on one enormous line. Only split at
 // item boundaries, never inside a literal or a macro body.
-#[cfg(feature = "pretty")]
-fn raw_items(file: &syn::File) -> impl std::fmt::Display + '_ {
-    use quote::ToTokens;
-    std::fmt::from_fn(|f| {
-        file.attrs
-            .iter()
-            .map(ToTokens::to_token_stream)
-            .chain(file.items.iter().map(ToTokens::to_token_stream))
-            .try_for_each(|item| writeln!(f, "{item}"))
-    })
+fn raw_items(tokens: &TokenStream) -> impl std::fmt::Display + '_ {
+    std::fmt::from_fn(|f| write_raw_items(tokens, f))
+}
+
+fn render_tokens(tokens: &TokenStream) -> String {
+    #[cfg(feature = "pretty")]
+    {
+        syn::parse2::<syn::File>(tokens.clone())
+            .map(|file| prettyplease::unparse(&file))
+            .unwrap_or_else(|_| tokens.to_string())
+    }
+    #[cfg(not(feature = "pretty"))]
+    {
+        tokens.to_string()
+    }
 }
 
 impl RustFile {
     pub(crate) fn raw(&self) -> String {
-        #[cfg(feature = "pretty")]
-        let tokens = raw_items(&self.file);
-        #[cfg(not(feature = "pretty"))]
-        let tokens = &self.tokens;
-        format!("{}{tokens}", self.context.banner)
+        format!("{}{}", self.context.banner, raw_items(&self.tokens))
     }
 
     pub(crate) fn formatted(&self, code: &str) -> String {
@@ -168,22 +160,27 @@ impl RustFile {
     }
 
     pub(crate) fn included(&self) -> String {
-        #[cfg(feature = "pretty")]
-        let text = prettyplease::unparse(&self.file);
-        #[cfg(not(feature = "pretty"))]
-        let text = self.tokens.to_string();
-        format!("{}{}", self.context.banner, self.context.bodies.apply(&text))
+        format!(
+            "{}{}",
+            self.context.banner,
+            self.context.bodies.apply(&render_tokens(&self.tokens))
+        )
     }
 }
 
 impl ModuleSource {
+    #[cfg(feature = "pretty")]
+    pub(super) fn parse_file(&self) -> Result<syn::File, Error> {
+        syn::parse2(self.tokens.clone()).map_err(crate::error::emit)
+    }
+
     /// The one-file module formatted for `include!()`.
     pub(crate) fn code(&self) -> String {
-        #[cfg(feature = "pretty")]
-        let text = prettyplease::unparse(&self.file);
-        #[cfg(not(feature = "pretty"))]
-        let text = self.tokens.to_string();
-        format!("{}{}", banner(&self.source, self.header_note), self.bodies.apply(&text))
+        format!(
+            "{}{}",
+            banner(&self.source, self.header_note),
+            self.bodies.apply(&render_tokens(&self.tokens))
+        )
     }
 
     pub(crate) fn into_file(self) -> RustFile {
@@ -192,9 +189,6 @@ impl ModuleSource {
                 banner: banner(&self.source, self.header_note),
                 bodies: self.bodies,
             }),
-            #[cfg(feature = "pretty")]
-            file: self.file,
-            #[cfg(not(feature = "pretty"))]
             tokens: self.tokens,
         }
     }
@@ -277,7 +271,7 @@ pub(crate) struct ModuleOptions<'a> {
     /// The import map JSON text the scripts load.
     pub(crate) imports: Option<&'a str>,
     /// The public entry of a self-contained bundle produced by sync.
-    #[cfg(feature = "maud")]
+    #[cfg(any(feature = "maud", feature = "maud-macro"))]
     pub(crate) bundle_url: Option<&'a str>,
     /// The resolved import map entries used for `modulepreload` hints.
     pub(crate) import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
@@ -328,7 +322,7 @@ pub(crate) fn generate_module(
         meta,
         serde,
         tokens_css,
-        #[cfg(feature = "maud")]
+        #[cfg(any(feature = "maud", feature = "maud-macro"))]
         bundle_url,
     } = options;
     let mut json = Json::new(backend.interop(), serde);
@@ -358,7 +352,7 @@ pub(crate) fn generate_module(
         event_enums: &event_enums,
         backend,
         content: &content,
-        #[cfg(feature = "maud")]
+        #[cfg(any(feature = "maud", feature = "maud-macro"))]
         bundle_url,
         #[cfg(feature = "askama")]
         html: html_ident.as_ref(),
@@ -525,14 +519,8 @@ fn build_module_source(
     #[cfg(any(feature = "leptos", feature = "dioxus"))] components: Option<ComponentModulePlan>,
 ) -> Result<ModuleSource, Error> {
     let bodies = bodies.verify(&tokens)?;
-    #[cfg(feature = "pretty")]
-    let file = allow_generated(syn::parse2(tokens).map_err(crate::error::emit)?);
-    #[cfg(not(feature = "pretty"))]
-    let tokens = allow_items(tokens);
+    let tokens = allow_generated(tokens);
     Ok(ModuleSource {
-        #[cfg(feature = "pretty")]
-        file,
-        #[cfg(not(feature = "pretty"))]
         tokens,
         source: source.to_owned(),
         header_note,
@@ -561,7 +549,7 @@ struct ElementGenContext<'a> {
     event_enums: &'a [Option<Ident>],
     backend: &'a dyn Erased,
     content: &'a ElementContent,
-    #[cfg(feature = "maud")]
+    #[cfg(any(feature = "maud", feature = "maud-macro"))]
     bundle_url: Option<&'a str>,
     #[cfg(feature = "askama")]
     html: Option<&'a Ident>,
@@ -609,9 +597,9 @@ fn backend_items(
     let reserved_types = Json::new(backend.interop(), false).taken.0.taken;
     let view = ModuleCode {
         elements: codes,
-        #[cfg(feature = "maud")]
+        #[cfg(any(feature = "maud", feature = "maud-macro"))]
         bundle_url: ctx.bundle_url,
-        #[cfg(any(feature = "maud", feature = "askama"))]
+        #[cfg(any(feature = "maud", feature = "maud-macro", feature = "askama"))]
         tag: ctx.tag,
         #[cfg(feature = "askama")]
         html: ctx.html,
@@ -772,7 +760,7 @@ mod tests {
             source: "café\r\nlabels\t2026.json",
             imports: None,
             import_map: None,
-            #[cfg(feature = "maud")]
+            #[cfg(any(feature = "maud", feature = "maud-macro"))]
             bundle_url: None,
             strip_prefix: None,
             meta: false,
@@ -786,7 +774,7 @@ mod tests {
         assert!(super::GENERATED_HEADER.starts_with("//"));
         assert_eq!(banner, r"// Generated by sofi from café\r\nlabels\t2026.json. Do not edit.");
         #[cfg(feature = "pretty")]
-        assert_eq!(code, prettyplease::unparse(&module_source.file));
+        assert_eq!(code, prettyplease::unparse(&module_source.parse_file().unwrap()));
         #[cfg(not(feature = "pretty"))]
         assert_eq!(code, module_source.tokens.to_string());
     }
@@ -797,7 +785,7 @@ mod tests {
             source: "fixtures/button.json",
             imports: None,
             import_map: None,
-            #[cfg(feature = "maud")]
+            #[cfg(any(feature = "maud", feature = "maud-macro"))]
             bundle_url: None,
             strip_prefix: None,
             meta: false,

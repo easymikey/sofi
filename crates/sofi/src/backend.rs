@@ -425,12 +425,12 @@ impl fmt::Debug for dyn Erased + '_ {
 
 /// The type of children and named slots of an element struct.
 #[derive(Debug)]
-#[cfg_attr(not(feature = "maud"), derive(Clone, Copy))]
+#[cfg_attr(not(any(feature = "maud", feature = "maud-macro")), derive(Clone, Copy))]
 pub(crate) enum Content {
     /// The generated `Html { Text, Raw }` enum; it escapes `Text`.
     Html,
     /// A type of the port's framework.
-    #[cfg(feature = "maud")]
+    #[cfg(any(feature = "maud", feature = "maud-macro"))]
     Foreign {
         /// The type, as written in the struct.
         ty: TokenStream,
@@ -445,7 +445,7 @@ pub(crate) enum Content {
     },
 }
 
-#[cfg(feature = "maud")]
+#[cfg(any(feature = "maud", feature = "maud-macro"))]
 /// Whether a [`Content::Foreign`] type has `PartialEq`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Equality {
@@ -728,10 +728,10 @@ pub(crate) struct ModuleCode<'a> {
     /// The elements, in module order.
     pub(crate) elements: &'a [ElementCode<'a>],
     /// The tag enum used by Maud/Askama script helpers, when generated.
-    #[cfg(any(feature = "maud", feature = "askama"))]
+    #[cfg(any(feature = "maud", feature = "maud-macro", feature = "askama"))]
     pub(crate) tag: Option<&'a Ident>,
     /// The bundled module entry, independent of per-tag import map helpers.
-    #[cfg(feature = "maud")]
+    #[cfg(any(feature = "maud", feature = "maud-macro"))]
     pub(crate) bundle_url: Option<&'a str>,
     /// The generated `Html` enum, when emitted.
     #[cfg(feature = "askama")]
@@ -880,7 +880,7 @@ mod tests {
         assert!(obeys_name_law::<Html>());
         #[cfg(feature = "askama")]
         assert!(obeys_name_law::<crate::askama::Askama>());
-        #[cfg(feature = "maud")]
+        #[cfg(any(feature = "maud", feature = "maud-macro"))]
         assert!(obeys_name_law::<crate::maud::Maud>());
         #[cfg(feature = "maud-macro")]
         assert!(obeys_name_law::<crate::maud::TypedMaud>());

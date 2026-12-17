@@ -400,10 +400,15 @@ pub(crate) fn markup_expr(tokens: &TokenStream) -> String {
 // dot, operator or argument list (prettyplease's 89 columns minus one indent).
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 fn inline_expr(tokens: &TokenStream) -> Option<String> {
+    let trees = tokens.clone().into_iter().collect::<Vec<_>>();
+    inline_trees(&trees)
+}
+
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn inline_trees(trees: &[TokenTree]) -> Option<String> {
     use TokenTree::{Group, Ident, Literal, Punct};
 
-    let trees = tokens.clone().into_iter().collect::<Vec<_>>();
-    let text = match trees.as_slice() {
+    let text = match trees {
         [] => String::new(),
         [Literal(value)] => value.to_string(),
         // Control flow may gain a semicolon in the synthetic function.
@@ -416,24 +421,57 @@ fn inline_expr(tokens: &TokenStream) -> Option<String> {
         [Ident(name), Punct(op), Ident(rhs)] if op.as_char() == '+' => format!("{name} + {rhs}"),
         [Ident(name), Punct(op), Ident(rhs)] if op.as_char() == '.' => format!("{name}.{rhs}"),
         [Ident(name), Group(args)] => format!("{name}({})", inline_argument(args)?),
-        [Ident(_), ..] => inline_chain(&trees, inline_argument)?,
         [Group(tuple)] if tuple.delimiter() == Delimiter::Parenthesis => inline_tuple(tuple)?,
+        [Ident(_), ..] => {
+            inline_path_call(trees).or_else(|| inline_chain(trees, inline_argument))?
+        }
         _ => return None,
     };
     (text.len() <= 85 && !text.contains(['\n', '\r'])).then_some(text)
 }
 
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
-fn inline_tuple(tuple: &proc_macro2::Group) -> Option<String> {
-    use TokenTree::{Group, Punct};
+fn inline_path_call(trees: &[TokenTree]) -> Option<String> {
+    let [path @ .., TokenTree::Group(args)] = trees else { return None };
+    Some(format!("{}({})", inline_path(path)?, inline_argument(args)?))
+}
 
-    // Leptos groups even a lone mounted_ref in a one-element tuple.
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn inline_tuple(tuple: &proc_macro2::Group) -> Option<String> {
     let inner = tuple.stream().into_iter().collect::<Vec<_>>();
-    let [path @ .., Group(args), Punct(comma)] = inner.as_slice() else { return None };
-    if comma.as_char() != ',' {
+    if inner.is_empty() {
+        return Some("()".to_owned());
+    }
+    let parts = inner
+        .split(|tree| matches!(tree, TokenTree::Punct(p) if p.as_char() == ','))
+        .collect::<Vec<_>>();
+    if let [single] = parts.as_slice() {
+        return Some(format!("({})", inline_trees(single)?));
+    }
+    if let [single, []] = parts.as_slice()
+        && !single.is_empty()
+    {
+        return Some(format!("({},)", inline_trees(single)?));
+    }
+    let elements = match parts.as_slice() {
+        [head @ .., []] => head,
+        all => all,
+    };
+    if elements.iter().copied().any(<[TokenTree]>::is_empty) {
         return None;
     }
-    Some(format!("({}({}),)", inline_path(path)?, inline_argument(args)?))
+    let formatted = elements.iter().copied().map(inline_trees).collect::<Option<Vec<_>>>()?;
+    let joined = fmt::from_fn(|f| write_comma_separated(f, &formatted));
+    Some(format!("({joined})"))
+}
+
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+fn write_comma_separated(f: &mut fmt::Formatter<'_>, items: &[String]) -> fmt::Result {
+    let Some((first, rest)) = items.split_first() else {
+        return Ok(());
+    };
+    f.write_str(first)?;
+    rest.iter().try_for_each(|item| write!(f, ", {item}"))
 }
 
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
@@ -561,6 +599,10 @@ mod tests {
     #[case::open(quote!(target.as_ref().map(ToString::to_string)))]
     #[case::literals(quote!(r#type.as_ref().map(|value| value.as_str().to_owned())))]
     #[case::mounted(quote!((self::mounted_ref(on_ref),)))]
+    #[case::unit(quote!(()))]
+    #[case::parenthesized(quote!((a + b)))]
+    #[case::tuple_trailing_comma(quote!((self::mounted_ref(on_ref), value.map(self::js_number),)))]
+    #[case::tuple(quote!((self.disabled, Some(value), "lit")))]
     #[case::control_flow(quote!(return))]
     #[case::nested_block(quote!(value.map(|v| { let n = v + 1; n })))]
     #[case::statements(quote!(first(); second()))]

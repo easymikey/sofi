@@ -7,9 +7,12 @@
 //!
 //! ```no_run
 //! // build.rs
+//! # #[cfg(all(feature = "codegen", any(feature = "maud", feature = "maud-macro")))]
 //! fn main() -> Result<(), sofi::Errors> {
 //!     sofi::maud::build("../ui-kit/custom-elements.json")
 //! }
+//! # #[cfg(not(all(feature = "codegen", any(feature = "maud", feature = "maud-macro"))))]
+//! # fn main() {}
 //! ```
 //!
 //! A build script describes the elements to generate with [`Elements`] and
@@ -17,6 +20,7 @@
 //! [`html::Elements`] selects the elements with or without a backend feature:
 //!
 //! ```no_run
+//! # #[cfg(feature = "codegen")]
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use sofi::{Codegen, html};
 //!
@@ -30,6 +34,8 @@
 //! .run()?;
 //! # Ok(())
 //! # }
+//! # #[cfg(not(feature = "codegen"))]
+//! # fn main() {}
 //! ```
 //!
 //! [`Codegen::write_to`] writes under another directory and [`Codegen::output`]
@@ -40,9 +46,11 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
+#[cfg(feature = "codegen")]
 mod backend;
 #[cfg(feature = "build")]
 pub mod build;
+#[cfg(feature = "codegen")]
 mod codegen;
 #[cfg(feature = "tooling")]
 pub mod custom_data;
@@ -56,18 +64,25 @@ pub mod diff {
 pub mod askama;
 #[cfg(feature = "dioxus")]
 pub mod dioxus;
+#[cfg(feature = "codegen")]
 mod error;
+#[cfg(feature = "codegen")]
 mod files;
 #[cfg(feature = "leptos")]
 pub mod leptos;
 #[cfg(feature = "tooling")]
 pub mod lint;
+#[cfg(feature = "codegen")]
 mod manifest;
-#[cfg(feature = "maud")]
+#[cfg(all(feature = "codegen", any(feature = "maud", feature = "maud-macro")))]
 pub mod maud;
+#[cfg(feature = "codegen")]
 mod model;
+#[cfg(feature = "codegen")]
 mod numbers;
+#[cfg(feature = "codegen")]
 mod packages;
+#[cfg(feature = "codegen")]
 mod plan;
 #[cfg(test)]
 #[cfg(feature = "packages")]
@@ -75,16 +90,25 @@ mod test_support;
 #[cfg(feature = "tooling")]
 pub mod used;
 
+#[cfg(feature = "codegen")]
 pub use backend::{Backend, Html};
+#[cfg(feature = "codegen")]
 use backend::{Interop, Scripts};
+#[cfg(feature = "codegen")]
 pub use error::{Error, Errors, PlacementProblem};
+#[cfg(feature = "codegen")]
 pub use files::write::{absent_watch_path, link_under};
 #[cfg(feature = "packages")]
 pub use packages::{Cache, PackageDir};
+#[cfg(feature = "codegen")]
 pub use plan::elements::{Elements, html};
+#[cfg(feature = "codegen")]
 pub use plan::placement::Codegen;
+#[cfg(feature = "codegen")]
 pub use plan::reconcile::{OutputFilePlan, reconcile};
+#[cfg(feature = "codegen")]
 pub use sofi_types::import_base::{ImportBase, ImportBaseProblem};
+#[cfg(feature = "codegen")]
 pub use sofi_types::{
     codegen::{
         CodegenOutput, Diagnostic, GlobProblem, Input, Loader, Member, RenameProblem, RenameRule,
@@ -100,21 +124,25 @@ pub use sofi_types::{
 
 /// Assign distinct keys consecutive ordinals on first sight, but enumerate
 /// them in key order. No removals: every existing ordinal is below `len`.
+#[cfg(feature = "codegen")]
 #[derive(Debug, Clone)]
 struct Seen<T>(std::collections::BTreeMap<T, usize>);
 
+#[cfg(feature = "codegen")]
 impl<T> Default for Seen<T> {
     fn default() -> Self {
         Self(std::collections::BTreeMap::new())
     }
 }
 
+#[cfg(feature = "codegen")]
 impl<T: Ord> FromIterator<T> for Seen<T> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         iter.into_iter().fold(Self::default(), Self::with)
     }
 }
 
+#[cfg(feature = "codegen")]
 impl<T: Ord> Seen<T> {
     fn with(mut self, key: T) -> Self {
         self.record(key);
@@ -159,6 +187,7 @@ impl<T: Ord> Seen<T> {
 /// # Ok(())
 /// # }
 /// ```
+#[cfg(feature = "codegen")]
 #[derive(Debug)]
 pub struct GeneratedModule {
     /// What went wrong without stopping generation.
@@ -170,6 +199,7 @@ pub struct GeneratedModule {
     parts: plan::placement::ModuleParts,
 }
 
+#[cfg(feature = "codegen")]
 impl std::fmt::Display for GeneratedModule {
     /// The one-file Rust module.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

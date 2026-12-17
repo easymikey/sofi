@@ -194,14 +194,15 @@ pub(crate) fn split_with(
     structs: &[String],
     ModuleLayout { link, gating }: ModuleLayout<'_>,
 ) -> Result<ModuleFiles, Error> {
+    let file = module_source.parse_file()?;
     let ModuleSource {
-        file,
         source,
         header_note,
         bodies,
         ref_names,
         #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
         components,
+        ..
     } = module_source;
     let roots: BTreeMap<String, usize> = structs
         .iter()
@@ -268,7 +269,8 @@ pub(crate) fn split_with(
     let context = std::rc::Rc::new(FileContext { banner: banner(&source, header_note), bodies });
     let render = |attrs, members| RustFile {
         context: std::rc::Rc::clone(&context),
-        file: syn::File { shebang: None, frontmatter: None, attrs, items: members },
+        tokens: syn::File { shebang: None, frontmatter: None, attrs, items: members }
+            .into_token_stream(),
     };
     let (files, decls): (Vec<_>, Vec<_>) = modules
         .iter()
@@ -850,9 +852,10 @@ mod tests {
             pub struct XThree;
             pub struct XFour;
         };
+        let tokens = file.to_token_stream();
         let source = ModuleSource {
-            bodies: Bodies::default().verify(&file.to_token_stream()).unwrap(),
-            file,
+            bodies: Bodies::default().verify(&tokens).unwrap(),
+            tokens,
             source: "custom-elements.json".into(),
             header_note: "",
             ref_names: vec![None; 4],
@@ -922,9 +925,10 @@ mod tests {
                 ],
             )
         };
+        let tokens = file.to_token_stream();
         let module_source = ModuleSource {
-            bodies: Bodies::default().verify(&file.to_token_stream()).unwrap(),
-            file,
+            bodies: Bodies::default().verify(&tokens).unwrap(),
+            tokens,
             source: "custom-elements.json".into(),
             header_note: "",
             ref_names: vec![None, None],

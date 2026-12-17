@@ -1,5 +1,5 @@
 //! Lower custom elements to the exact types and setters allocated by codegen.
-use crate::parse::{self, Element, Kit};
+use crate::parse::{self, Attributes, Element, Kit};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
@@ -78,40 +78,56 @@ fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> S
         .unwrap_or_default()
 }
 pub(super) fn element(
-    kit: &Kit,
+    kit: &mut Kit,
     input: ParseStream<'_>,
     tag: &str,
     name_tokens: &TokenStream,
 ) -> Result<TokenStream> {
-    let schema = kit.tags.get(tag).ok_or_else(|| {
-        let hint = suggestion(tag, kit.tags.keys());
-        Error::new_spanned(name_tokens, format!("unknown custom element `{tag}`{hint}"))
-    })?;
-    let mut shorthand_id = false;
-    let attrs = std::iter::from_fn(|| {
-        (!input.peek(token::Brace) && !input.peek(Token![;]))
-            .then(|| attribute(input, (kit, schema), tag, &mut shorthand_id))
-    })
-    .collect::<Result<TokenStream>>()?;
+    let (ty, allows_children, attrs) = element_header(kit, input, tag, name_tokens)?;
     let children = if input.peek(token::Brace) {
-        children(kit, input, schema, tag)?
+        children(kit, input, allows_children, tag)?
     } else {
         input.parse::<Token![;]>()?;
         TokenStream::new()
     };
     let span = name_tokens.span();
     let path = &kit.path;
-    let ty = &schema.ty;
     let methods = quote! { use #path::__SofiElement as _; };
     Ok(quote_spanned! {span=> ({ #methods #path::#ty::new() #attrs #children }) })
 }
-fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> Result<TokenStream> {
+fn element_header(
+    kit: &mut Kit,
+    input: ParseStream<'_>,
+    tag: &str,
+    name_tokens: &TokenStream,
+) -> Result<(Ident, bool, TokenStream)> {
+    let Some((globals, schema)) = kit.resolve_element(tag)? else {
+        let hint = suggestion(tag, kit.tag_names());
+        return Err(Error::new_spanned(
+            name_tokens,
+            format!("unknown custom element `{tag}`{hint}"),
+        ));
+    };
+    let mut shorthand_id = false;
+    let attrs = std::iter::from_fn(|| {
+        (!input.peek(token::Brace) && !input.peek(Token![;]))
+            .then(|| attribute(input, (globals, schema), tag, &mut shorthand_id))
+    })
+    .collect::<Result<TokenStream>>()?;
+    Ok((schema.ty.clone(), schema.children, attrs))
+}
+fn children(
+    kit: &mut Kit,
+    input: ParseStream<'_>,
+    allows_children: bool,
+    tag: &str,
+) -> Result<TokenStream> {
     let inner;
     braced!(inner in input);
     if inner.is_empty() {
         return Ok(TokenStream::new());
     }
-    if !schema.children {
+    if !allows_children {
         return Err(inner.error(format!("`{tag}` has no slots for children")));
     }
     let body = parse::body(kit, &inner)?;
@@ -119,7 +135,7 @@ fn children(kit: &Kit, input: ParseStream<'_>, schema: &Element, tag: &str) -> R
 }
 fn attribute(
     input: ParseStream<'_>,
-    (kit, schema): (&Kit, &Element),
+    (globals, schema): (&Attributes, &Element),
     tag: &str,
     shorthand_id: &mut bool,
 ) -> Result<TokenStream> {
@@ -142,12 +158,12 @@ fn attribute(
     if !has_value && input.peek(Token![?]) && input.peek2(token::Bracket) {
         input.parse::<Token![?]>()?;
     }
-    let setter = schema.setter(kit, &key);
+    let setter = schema.setter(globals, &key);
     if setter.is_none() && raw(&key) {
         return raw_attribute(input, &tokens, &key, has_value);
     }
     let parse::Attr { mut method, flag } = setter.cloned().ok_or_else(|| {
-        let hint = suggestion(&key, schema.names(kit));
+        let hint = suggestion(&key, schema.names(globals));
         Error::new_spanned(&tokens, format!("unknown attribute `{key}` on `{tag}`{hint}"))
     })?;
     method.set_span(span);

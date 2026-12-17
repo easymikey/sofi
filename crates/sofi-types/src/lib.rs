@@ -4,9 +4,11 @@
 //! through `sofi` or `sofi-core`, which re-export them.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
+#[cfg(feature = "model")]
 extern crate alloc;
 
 /// Implements string-newtype accessors and standard conversion traits.
+#[cfg(feature = "model")]
 macro_rules! impl_str_newtype {
     (@str_traits $ty:ty) => {
         impl core::fmt::Display for $ty {
@@ -76,21 +78,36 @@ macro_rules! impl_str_newtype {
     };
 }
 
+#[cfg(feature = "model")]
 pub mod cargo_toml;
+#[cfg(feature = "model")]
 pub mod codegen;
+#[cfg(feature = "model")]
 pub mod diff;
 pub mod element;
+#[cfg(feature = "model")]
 mod error;
+#[cfg(feature = "model")]
 pub mod exports;
+#[cfg(feature = "model")]
 pub mod import_base;
+#[cfg(feature = "model")]
 pub mod integrity;
+#[cfg(feature = "model")]
 pub mod lint;
+#[cfg(feature = "model")]
 pub mod package_json;
+#[cfg(feature = "model")]
 pub mod package_name;
+#[cfg(feature = "model")]
 pub mod paths;
+#[cfg(feature = "model")]
 pub mod pin;
+#[cfg(feature = "model")]
 pub mod range;
+#[cfg(feature = "model")]
 pub mod reconcile;
 #[cfg(feature = "cli")]
 pub mod registry_url;
+#[cfg(feature = "model")]
 pub mod validated;

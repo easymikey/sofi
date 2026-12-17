@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::utf8("./caf%C3%A9.js", Some("./caf%C3%A9.js"))]
+    #[case::utf8("./menu-%C3%A9.js", Some("./menu-%C3%A9.js"))]
     #[case::malformed("./%zz%2", Some("./%zz%2"))]
     #[case::single_pass("./%252F", Some("./%252F"))]
     #[case::hidden_separator("./%C3%A9%2fother", None)]
