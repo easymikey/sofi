@@ -46,6 +46,7 @@ just check
 
 `just check` runs formatting, spelling, lints, tests, and documentation checks. While iterating locally, run the targeted suite for your change:
 
+- `just test-consumer` generates a fresh app with `sofi new`, compiles the README example and runs the app's tests offline after fetching locked dependencies.
 - `just check-features` checks dependency isolation for Maud templates, Axum builds and Maud-only tests with `cargo tree`, without compiling them.
 - `just test <filter>` (for example `just test registry` or `just test -p sofi-core`) runs fast unit and integration tests without `trybuild` or doctests.
 - `cargo test -p sofi-tests --all-features --locked` verifies the generator API, output, and diagnostics.

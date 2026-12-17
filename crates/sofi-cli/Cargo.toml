@@ -30,6 +30,10 @@ doc = false
 name = "it"
 path = "tests/main.rs"
 
+[[test]]
+name = "consumer"
+path = "tests/consumer.rs"
+
 [dependencies]
 clap.workspace = true
 clap_complete.workspace = true

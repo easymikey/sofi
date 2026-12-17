@@ -46,7 +46,7 @@ test-all: test-consumer
 # run the standalone starter against this checkout and the locked dependency cache
 test-consumer:
     cargo fetch --locked
-    cargo bin cargo-nextest run -p sofi-cli --test it --all-features --locked --run-ignored only --no-tests=fail -E 'test(=new::tests::generated_consumer_serves_page_fragment_and_assets)'
+    cargo bin cargo-nextest run -p sofi-cli --test consumer --locked --run-ignored only
 
 # build the docs, rustdoc warnings are errors
 doc:
