@@ -49,7 +49,25 @@ mod kit {
 
 For a [Cargo bundle](cargo-bundle.md), bind a generated library rather than the shared bundle itself. For instance, the starter binds `crate::ui::lib_starter_kit` inside `mod ui`. Each wrapper selects one kit and is visible within the crate. Without a wrapper, use `sofi::maud_html!(crate::ui::lib_starter_kit; starter-notice { "Ready" })`.
 
-Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Unknown custom tags and attributes are rejected. Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
+Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Unknown attributes, and tags within edit distance 2 of a kit tag (typos), are rejected; any other hyphenated tag is a [local component](#local-components). Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
+
+### Local components
+
+A hyphenated tag that is not in the kit lowers to your own `maud::Render` builder, resolved by normal Rust name resolution in the caller's scope (`use crate::views::kit;`). No config file is needed. The first segment is the module, the rest is the PascalCase type: `kit-danger-button` is `kit::DangerButton`, `kit-notice` is `kit::Notice`.
+
+| Template | Lowered to |
+| --- | --- |
+| `kit-notice ...` | `(kit::Notice::new() ... )`, spliced and rendered by `maud::Render` |
+| `title="x"`, `size=(expr)` | `.title("x")`, `.size(expr)` |
+| `aria-label=...`, `hx-target=...` | `.aria_label(...)`, `.hx_target(...)` (kebab-case becomes snake_case) |
+| `name=[expr]` | `.name(expr)`, passed through (for example an `Option`) |
+| bare `solid`, `full-width` | `.solid()`, `.full_width()` (no arguments) |
+| `.foo` | `.class("foo")`; `.foo[cond]` is a compile error |
+| `#id` | `.id("id")`; a second `#id` is an error |
+| `{ ... }` | `.children(maud::html! { ... })`; nested local and kit tags are lowered too |
+| `{}` or `;` | no `.children` call |
+
+A tag that is a near miss of a kit tag (for example `ui-buton`) is still an `unknown custom element` error with a `did you mean` hint. Kit-only checks, such as the default-slot check, do not apply to local components.
 
 ## Load a synced bundle with Maud
 

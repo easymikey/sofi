@@ -1,5 +1,8 @@
 //! Lower custom elements to the exact types and setters allocated by codegen.
-use crate::parse::{self, Attributes, Element, Kit};
+use crate::{
+    local,
+    parse::{self, Attributes, Element, Kit},
+};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
@@ -38,7 +41,7 @@ fn name_tail(input: ParseStream<'_>) -> Result<TokenStream> {
     let part = fragment(input).then(|| input.parse::<TokenTree>()).transpose()?;
     Ok(quote! { #sep #part })
 }
-fn bracket(input: ParseStream<'_>) -> Result<Expr> {
+pub(super) fn bracket(input: ParseStream<'_>) -> Result<Expr> {
     let inner;
     bracketed!(inner in input);
     inner.parse()
@@ -83,6 +86,9 @@ pub(super) fn element(
     tag: &str,
     name_tokens: &TokenStream,
 ) -> Result<TokenStream> {
+    if kit.resolve_element(tag)?.is_none() && suggestion(tag, kit.tag_names()).is_empty() {
+        return local::element(kit, input, tag, name_tokens);
+    }
     let (ty, allows_children, attrs) = element_header(kit, input, tag, name_tokens)?;
     let children = if input.peek(token::Brace) {
         children(kit, input, allows_children, tag)?
@@ -221,7 +227,7 @@ fn typed_bracket(input: ParseStream<'_>, has_value: bool, flag: bool) -> Result<
         quote_spanned! {span=> ::core::convert::identity::<::core::option::Option<_>>(#expr) }
     })
 }
-fn value(input: ParseStream<'_>) -> Result<TokenStream> {
+pub(super) fn value(input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) {
         let buf = Ident::new("__sofi_attr", proc_macro2::Span::mixed_site());
         let stmts = parse::attr_directive(&buf, input)?;

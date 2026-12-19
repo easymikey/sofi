@@ -1,4 +1,5 @@
 //! Implementation detail of `sofi::maud_html!`.
+mod local;
 mod lower;
 mod parse;
 

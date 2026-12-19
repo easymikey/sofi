@@ -14,6 +14,7 @@
 
 ### Features
 
+- **maud:** Use local `maud::Render` builders as lowercase hyphenated tags in `maud_html!`, for example `kit-danger-button` for `kit::DangerButton`
 - **codegen:** Use `Codegen::quiet()` to suppress manifest diagnostics and feature hints without losing Cargo watches or safety warnings. With `packages` enabled, `run()` skips feature hints already satisfied by `Cargo.toml`.
 - **cli:** Look up stable `SOFIxxxx` codes offline with `sofi explain CODE` or list available diagnostics with `sofi explain --list`. Both support `--format json`. The [diagnostic index](docs/diagnostics/index.md) includes examples and suggested fixes.
 - **maud:** Qualify `bind_maud!` against any crate root and emit a `customElements.whenDefined` FOUC guard from `bundle_head_markup()`.

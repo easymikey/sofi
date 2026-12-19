@@ -1,0 +1,124 @@
+//! Lower unknown hyphenated tags to caller-scope `maud::Render` builders.
+use crate::{
+    lower,
+    parse::{self, Kit},
+};
+use proc_macro2::{Span, TokenStream};
+use quote::{quote, quote_spanned};
+use syn::{
+    Error, Ident, Result, Token, braced, parse::ParseStream, parse_str, spanned::Spanned, token,
+};
+
+/// `danger-button` -> `DangerButton`.
+fn pascal_case(segments: &str) -> String {
+    segments
+        .split('-')
+        .filter(|segment| !segment.is_empty())
+        .flat_map(|segment| {
+            let mut chars = segment.chars();
+            chars.next().into_iter().flat_map(char::to_uppercase).chain(chars)
+        })
+        .collect()
+}
+/// `aria-label` -> `aria_label`.
+fn snake_case(name: &str) -> String {
+    name.replace('-', "_")
+}
+fn ident(text: &str, span: Span) -> Result<Ident> {
+    parse_str::<Ident>(text)
+        .map(|mut ident| {
+            ident.set_span(span);
+            ident
+        })
+        .map_err(|_| Error::new(span, format!("`{text}` is not a valid Rust identifier")))
+}
+pub(super) fn element(
+    kit: &mut Kit,
+    input: ParseStream<'_>,
+    tag: &str,
+    name_tokens: &TokenStream,
+) -> Result<TokenStream> {
+    let span = name_tokens.span();
+    let (module, rest) = tag.split_once('-').unwrap_or((tag, ""));
+    let module = ident(module, span)?;
+    let ty = ident(&pascal_case(rest), span)?;
+    let mut shorthand_id = false;
+    let attrs = std::iter::from_fn(|| {
+        (!input.peek(token::Brace) && !input.peek(Token![;]))
+            .then(|| attribute(input, &mut shorthand_id))
+    })
+    .collect::<Result<TokenStream>>()?;
+    let children = if input.peek(token::Brace) {
+        children(kit, input)?
+    } else {
+        input.parse::<Token![;]>()?;
+        TokenStream::new()
+    };
+    Ok(quote_spanned! {span=> (#module::#ty::new() #attrs #children) })
+}
+fn children(kit: &mut Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    let inner;
+    braced!(inner in input);
+    if inner.is_empty() {
+        return Ok(TokenStream::new());
+    }
+    let body = parse::body(kit, &inner)?;
+    Ok(quote! { .children(::maud::html! { #body }) })
+}
+fn attribute(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStream> {
+    if input.peek(Token![.]) {
+        return class(input);
+    }
+    if input.peek(Token![#]) {
+        return id(input, shorthand_id);
+    }
+    let (key, tokens) = lower::name(input)?;
+    let span = tokens.span();
+    let method = ident(&snake_case(&key), span)?;
+    if input.parse::<Option<Token![=]>>()?.is_none() {
+        return Ok(quote_spanned! {span=> .#method() });
+    }
+    let arg = if input.peek(token::Bracket) {
+        let expr = lower::bracket(input)?;
+        quote! { #expr }
+    } else {
+        lower::value(input)?
+    };
+    Ok(quote_spanned! {span=> .#method(#arg) })
+}
+fn id(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStream> {
+    if core::mem::replace(shorthand_id, true) {
+        return Err(input.error("duplicate shorthand id on custom element"));
+    }
+    input.parse::<Token![#]>()?;
+    let (id, tokens) = lower::name(input)?;
+    let span = tokens.span();
+    Ok(quote_spanned! {span=> .id(#id) })
+}
+fn class(input: ParseStream<'_>) -> Result<TokenStream> {
+    input.parse::<Token![.]>()?;
+    let (class, tokens) = lower::name(input)?;
+    if input.peek(token::Bracket) {
+        return Err(input.error("conditional class shorthand is not supported on local components"));
+    }
+    let span = tokens.span();
+    Ok(quote_spanned! {span=> .class(#class) })
+}
+#[cfg(test)]
+mod tests {
+    use super::{pascal_case, snake_case};
+
+    #[test]
+    fn pascal_joins_segments() {
+        assert_eq!(pascal_case("danger-button"), "DangerButton");
+        assert_eq!(pascal_case("notice"), "Notice");
+        assert_eq!(pascal_case("a--b-"), "AB");
+        assert_eq!(pascal_case(""), "");
+    }
+    #[test]
+    fn snake_replaces_hyphens() {
+        assert_eq!(snake_case("aria-label"), "aria_label");
+        assert_eq!(snake_case("hx-target"), "hx_target");
+        assert_eq!(snake_case("solid"), "solid");
+    }
+}
