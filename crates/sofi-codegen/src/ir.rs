@@ -326,9 +326,7 @@ pub struct Named {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CssCustomProperty {
-    /// The property name, including `--`. It must be safe to write unescaped;
-    /// use [`Self::new`] to check names from external inputs.
-    pub name: String,
+    pub(crate) name: String,
     /// The first line of the description, empty when absent.
     pub description: String,
     /// The CSS syntax, such as `<length>`.
@@ -338,6 +336,20 @@ pub struct CssCustomProperty {
 }
 
 impl CssCustomProperty {
+    /// Returns the checked property name, including the `--` prefix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_codegen::ir::CssCustomProperty;
+    /// let gap = CssCustomProperty::new("--gap", String::new(), None, None).unwrap();
+    /// assert_eq!(gap.name(), "--gap");
+    /// ```
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Checks that `name` starts with `--` and has a nonempty suffix made of
     /// ASCII letters, digits, `-`, `_` or non-ASCII characters other than
     /// whitespace and controls. Returns `None` for all other names.

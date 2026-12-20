@@ -109,7 +109,7 @@ pub(crate) fn custom_data_elements(
             .css_custom_properties
             .iter()
             .map(|item| CustomDataName {
-                name: item.name.clone(),
+                name: item.name().to_owned(),
                 description: item.description.clone(),
             })
             .collect(),
