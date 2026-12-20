@@ -74,12 +74,12 @@ _maud-runtime graph=(shell(target + ' maud-macro')):
 
 _maud-build graph=(shell(target + ' axum,maud')):
     {{ assert(graph !~ '(?m)^(clap|clap_builder|clap_complete|clap_derive|similar|prettyplease) ', 'unexpected CLI or formatting dependency') }}
-    {{ assert(graph !~ '(?m)^sofi .*\b(askama|dioxus|leptos|maud-macro|pretty)\b', 'unexpected Sofi backend, macro or formatter') }}
+    {{ assert(graph !~ '(?m)^sofi(_codegen)? .*\b(askama|dioxus|leptos|maud-macro|pretty)\b', 'unexpected Sofi backend, macro or formatter') }}
     {{ assert(graph !~ '(?m)^sofi_(core|types) .*\bcli\b', 'unexpected CLI feature') }}
     {{ assert(graph !~ '(?m)^syn .*\bfull\b', 'unexpected syn/full on the target') }}
 
 _maud-tests graph=(shell(tree + ' -p sofi-tests --features maud --edges normal,dev,build')):
-    {{ assert(graph !~ '(?m)^(askama |sofi(_compile_tests)? .*\baskama\b)', 'Maud tests pulled in Askama') }}
+    {{ assert(graph !~ '(?m)^(askama |sofi(_codegen|_compile_tests)? .*\baskama\b)', 'Maud tests pulled in Askama') }}
 
 # check unused dependencies, licenses, bans, and sources
 deps:

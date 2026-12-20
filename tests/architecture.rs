@@ -313,7 +313,7 @@ mod tests {
     fn only_the_build_host_accesses_process_state_in_the_build_library() {
         let crates = root().join("crates");
         let host = crates.join("sofi/src/build_host.rs");
-        let violations: Vec<_> = ["sofi", "sofi-fs"]
+        let violations: Vec<_> = ["sofi", "sofi-codegen", "sofi-fs"]
             .into_iter()
             .flat_map(|name| files(crates.join(name).join("src"), &[], rust_source))
             .filter(|path| *path != host && accesses_host(&fixture::read_text(path).unwrap()))
