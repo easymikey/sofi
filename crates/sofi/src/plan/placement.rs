@@ -47,7 +47,7 @@ use crate::{
 /// fn main() -> Result<(), sofi::Errors> {
 ///     Codegen::from([
 ///         Codegen::file("shoelace.rs", Elements::new("a/custom-elements.json")),
-///         Codegen::modules("material", Elements::new("b/custom-elements.json")),
+///         Codegen::file("material.rs", Elements::new("b/custom-elements.json")),
 ///     ])
 ///     .run()
 /// }
