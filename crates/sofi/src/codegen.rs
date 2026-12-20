@@ -262,6 +262,9 @@ use crate::{
     },
 };
 
+#[cfg(feature = "maud")]
+pub(crate) type DataAttributes = std::collections::BTreeSet<sofi_types::codegen::DataAttributeName>;
+
 /// Where a generated module comes from: the `source` its header names and the
 /// `imports` its scripts load.
 #[derive(Debug, Clone, Copy)]
@@ -274,7 +277,7 @@ pub(crate) struct ModuleOptions<'a> {
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     #[cfg(feature = "maud")]
-    pub(crate) data_attributes: Option<&'a std::collections::BTreeSet<String>>,
+    pub(crate) data_attributes: Option<&'a DataAttributes>,
     /// The resolved import map entries used for `modulepreload` hints.
     pub(crate) import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
     /// The literal manifest tag prefix to omit from Rust element names.
@@ -314,11 +317,20 @@ pub(crate) fn generate_module(
     elements: &[Element],
     dependencies: &[&Element],
     backend: &dyn Erased,
-    options: ModuleOptions<'_>,
+    ModuleOptions {
+        source,
+        imports,
+        #[cfg(feature = "maud")]
+        bundle_url,
+        #[cfg(feature = "maud")]
+        data_attributes,
+        import_map,
+        strip_prefix,
+        meta,
+        serde,
+        tokens_css,
+    }: ModuleOptions<'_>,
 ) -> Result<(ModuleSource, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
-    let ModuleOptions {
-        source, imports, import_map, strip_prefix, meta, serde, tokens_css, ..
-    } = options;
     let mut json = Json::new(backend.interop(), serde);
     let (property, event, tag, style_types) =
         reserve_metadata(elements, backend, (imports.is_some(), meta), &mut json.taken);
@@ -347,9 +359,9 @@ pub(crate) fn generate_module(
         backend,
         content: &content,
         #[cfg(feature = "maud")]
-        bundle_url: options.bundle_url,
+        bundle_url,
         #[cfg(feature = "maud")]
-        data_attributes: options.data_attributes,
+        data_attributes,
         #[cfg(feature = "askama")]
         html: html_ident.as_ref(),
     };
@@ -548,7 +560,7 @@ struct ElementGenContext<'a> {
     #[cfg(feature = "maud")]
     bundle_url: Option<&'a str>,
     #[cfg(feature = "maud")]
-    data_attributes: Option<&'a std::collections::BTreeSet<String>>,
+    data_attributes: Option<&'a DataAttributes>,
     #[cfg(feature = "askama")]
     html: Option<&'a Ident>,
 }

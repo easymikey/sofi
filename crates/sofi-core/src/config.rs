@@ -17,6 +17,7 @@ use std::{
 #[cfg(feature = "cli")]
 pub(crate) use edit::NamedRegistryEdit;
 pub use edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit};
+pub use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
 use sofi_types::import_base::{ImportBase, ImportBaseProblem};
 #[cfg(feature = "cli")]
 pub(crate) use validation::read_validated;
@@ -440,7 +441,21 @@ impl Section {
     }
 }
 
-/// Build-script output settings. `module` defaults to `ui.rs`.
+/// Configures build-script output. `module` defaults to `ui.rs`.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::config::{BuildConfig, InvalidDataAttributeName};
+/// # fn main() -> Result<(), InvalidDataAttributeName> {
+/// let build = BuildConfig {
+///     data_attributes: Some(["data-id".parse()?].into()),
+///     ..BuildConfig::default()
+/// };
+/// assert!(build.data_attributes.as_ref().is_some_and(|names| names.contains("data-id")));
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildConfig {
@@ -448,29 +463,10 @@ pub struct BuildConfig {
     pub module: Option<String>,
     /// Backend for libraries without an explicit codegen output.
     pub backend: Option<Backend>,
-    /// Exact `data-*` names checked by typed Maud templates. Omit to allow any name.
-    #[serde(rename = "data-attributes", deserialize_with = "data_attributes")]
-    pub data_attributes: Option<BTreeSet<String>>,
-}
-
-fn data_attributes<'de, D: serde::Deserializer<'de>>(
-    input: D,
-) -> Result<Option<BTreeSet<String>>, D::Error> {
-    let names: BTreeSet<String> = serde::Deserialize::deserialize(input)?;
-    if let Some(name) = names.iter().find(|name| !valid_data_attribute(name)) {
-        return Err(serde::de::Error::custom(format!(
-            "invalid build.data-attributes entry `{name}`; expected a name like `data-id`"
-        )));
-    }
-    Ok(Some(names))
-}
-
-fn valid_data_attribute(name: &str) -> bool {
-    let Some(suffix) = name.strip_prefix("data-") else { return false };
-    !suffix.is_empty()
-        && suffix.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.' | b':')
-        })
+    /// Exact `data-*` names checked by typed Maud templates. Omitting the list
+    /// allows any name; an empty list allows none.
+    #[serde(rename = "data-attributes")]
+    pub data_attributes: Option<BTreeSet<DataAttributeName>>,
 }
 
 /// The config file, every entry checked.
@@ -771,6 +767,18 @@ mod tests {
         assert_eq!(open.build.data_attributes, None);
         let (_, closed) = read_file(path, "[dependencies]\n[build]\ndata-attributes = []").unwrap();
         assert_eq!(closed.build.data_attributes, Some(BTreeSet::new()));
+    }
+
+    #[test]
+    fn data_attributes_keep_exact_spellings_and_collapse_duplicates() {
+        let build: BuildConfig = toml_edit::de::from_str(
+            "data-attributes = ['data-v2:row_id.x-y', 'data-id', 'data-id']",
+        )
+        .unwrap();
+        let names = build.data_attributes.unwrap();
+        assert_eq!(names.len(), 2);
+        assert!(names.contains("data-id"));
+        assert!(names.contains("data-v2:row_id.x-y"));
     }
 
     #[test]

@@ -183,12 +183,15 @@ fn library<B: crate::Backend + Default>(
     let elements = super::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
         .pins(project.pins.clone())
         .cache(cache.cloned());
-    #[cfg(feature = "maud")]
-    let elements = elements.with_data_attributes(project.data_attributes.clone());
-    let generated = elements.bundle_source().map_err(|source| BuildError::Codegen {
-        manifest: lib.manifest.clone(),
-        source: Box::new(source),
-    })?;
+    let generated = elements
+        .bundle_source(
+            #[cfg(feature = "maud")]
+            project.data_attributes.as_ref(),
+        )
+        .map_err(|source| BuildError::Codegen {
+            manifest: lib.manifest.clone(),
+            source: Box::new(source),
+        })?;
     let variants = crate::codegen::scripts::element_variants(&generated.elements);
     let rows = generated
         .elements

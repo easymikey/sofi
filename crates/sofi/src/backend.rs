@@ -734,7 +734,7 @@ pub(crate) struct ModuleCode<'a> {
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     #[cfg(feature = "maud")]
-    pub(crate) data_attributes: Option<&'a BTreeSet<String>>,
+    pub(crate) data_attributes: Option<&'a crate::codegen::DataAttributes>,
     /// The generated `Html` enum, when emitted.
     #[cfg(feature = "askama")]
     pub(crate) html: Option<&'a Ident>,

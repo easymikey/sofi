@@ -59,6 +59,7 @@ use std::path::PathBuf;
 use crate::backend::{self, Content, Equality};
 pub use crate::{Codegen, Errors};
 use quote::quote;
+use sofi_types::codegen::DataAttributeName;
 
 /// The elements of a manifest, generated with [`Maud`].
 pub type Elements = crate::Elements<Maud>;
@@ -236,7 +237,10 @@ fn schema(module: &backend::ModuleCode<'_>) -> proc_macro2::TokenStream {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x100_0000_01b3;
     let globals = crate::codegen::ssr_schema();
-    let data = module.data_attributes.map(|names| quote! { [#(#names)*] });
+    let data = module.data_attributes.map(|names| {
+        let names = names.iter().map(DataAttributeName::as_str);
+        quote! { [#(#names)*] }
+    });
     let rows: Vec<_> = module.elements.iter().map(schema_row).collect();
     let hash = core::iter::once(&globals).chain(&data).chain(&rows).fold(FNV_OFFSET, |acc, row| {
         row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))

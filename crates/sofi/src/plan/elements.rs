@@ -56,8 +56,6 @@ pub struct Elements<B> {
     types: Option<PathBuf>,
     import_base: ImportBase,
     bundle_url: Option<String>,
-    #[cfg(feature = "maud")]
-    data_attributes: Option<BTreeSet<String>>,
     loader: Loader,
     #[cfg(feature = "packages")]
     cache: Option<Cache>,
@@ -111,8 +109,6 @@ impl<B: Backend + Default> Elements<B> {
             types: None,
             import_base: ImportBase::default(),
             bundle_url: None,
-            #[cfg(feature = "maud")]
-            data_attributes: None,
             loader: Loader::default(),
             #[cfg(feature = "packages")]
             cache: None,
@@ -320,18 +316,24 @@ impl<B: Backend + Default> Elements<B> {
 
     /// Generates the parsed module AST and selection outputs without forcing an unparse.
     pub(crate) fn generate_source(&self) -> Result<GeneratedSource, Errors> {
-        self.render(self.select_for_loader()?)
-    }
-
-    #[cfg(all(feature = "maud", feature = "build"))]
-    pub(crate) fn with_data_attributes(self, names: Option<BTreeSet<String>>) -> Self {
-        Self { data_attributes: names, ..self }
+        self.render(
+            self.select_for_loader()?,
+            #[cfg(feature = "maud")]
+            None,
+        )
     }
 
     /// Includes the manifest's script dependencies even for a client-only or prebundled backend.
     #[cfg(feature = "build")]
-    pub(crate) fn bundle_source(&self) -> Result<GeneratedSource, Errors> {
-        self.render(validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?)
+    pub(crate) fn bundle_source(
+        &self,
+        #[cfg(feature = "maud")] data_attributes: Option<&codegen::DataAttributes>,
+    ) -> Result<GeneratedSource, Errors> {
+        self.render(
+            validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?,
+            #[cfg(feature = "maud")]
+            data_attributes,
+        )
     }
 
     fn select_for_loader(&self) -> Result<ValidatedSelection, Errors> {
@@ -395,6 +397,7 @@ impl<B: Backend + Default> Elements<B> {
     fn render(
         &self,
         ValidatedSelection(selected): ValidatedSelection,
+        #[cfg(feature = "maud")] data_attributes: Option<&codegen::DataAttributes>,
     ) -> Result<GeneratedSource, Errors> {
         let Selected {
             elements,
@@ -420,7 +423,7 @@ impl<B: Backend + Default> Elements<B> {
             #[cfg(feature = "maud")]
             bundle_url,
             #[cfg(feature = "maud")]
-            data_attributes: self.data_attributes.as_ref(),
+            data_attributes,
             import_map: resolved_map.as_ref(),
             strip_prefix: self.strip_prefix.as_deref(),
             meta: self.meta,

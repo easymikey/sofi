@@ -41,7 +41,7 @@ pub(super) struct Project {
     pub mode: OutputMode,
     pub scan: Vec<String>,
     #[cfg(feature = "maud")]
-    pub data_attributes: Option<BTreeSet<String>>,
+    pub data_attributes: Option<crate::codegen::DataAttributes>,
 }
 
 pub(super) struct Fingerprint {
@@ -112,10 +112,10 @@ pub(super) fn load(
     };
     let (path, text) =
         file.into_text().map_err(|source| BuildError::ConfigFile(Box::new(source)))?;
-    let (_, config) = sofi_core::config::read_file(&path, &text)
+    let (_, mut config) = sofi_core::config::read_file(&path, &text)
         .map_err(|problems| BuildError::Configuration { path, problems })?;
     let cached = cached_packages(&config.pins, cache)?;
-    let module = config.build.module.clone().unwrap_or_else(|| "ui.rs".to_owned());
+    let module = config.build.module.take().unwrap_or_else(|| "ui.rs".to_owned());
     if !module
         .strip_suffix(".rs")
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
@@ -165,7 +165,7 @@ pub(super) fn load(
         mode: super::output_mode(),
         scan,
         #[cfg(feature = "maud")]
-        data_attributes: config.build.data_attributes.clone(),
+        data_attributes: config.build.data_attributes.take(),
     };
     let additions = config
         .dependencies

@@ -11,6 +11,79 @@ use crate::{
     package_name::PackageId,
 };
 
+/// Names an exact `data-*` attribute allowed by a typed Maud template.
+///
+/// The `data-` prefix must be followed by one or more lowercase ASCII letters,
+/// digits, hyphens, underscores, periods or colons.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
+/// # fn main() -> Result<(), InvalidDataAttributeName> {
+/// let name: DataAttributeName = "data-row-id".parse()?;
+/// assert_eq!(name.as_str(), "data-row-id");
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct DataAttributeName(Box<str>);
+
+impl_str_newtype!(@str_traits DataAttributeName);
+
+impl DataAttributeName {
+    /// Returns the full spelling, including the `data-` prefix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
+    /// # fn main() -> Result<(), InvalidDataAttributeName> {
+    /// let name = DataAttributeName::try_from("data-v2:row_id".to_owned())?;
+    /// assert_eq!(name.as_str(), "data-v2:row_id");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::str::FromStr for DataAttributeName {
+    type Err = InvalidDataAttributeName;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::try_from(name.to_owned())
+    }
+}
+
+impl TryFrom<String> for DataAttributeName {
+    type Error = InvalidDataAttributeName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        let allowed = |c: char| c == ':' || (c.is_ascii() && is_tag_char(c));
+        match name.strip_prefix("data-") {
+            Some(rest) if !rest.is_empty() && rest.chars().all(allowed) => Ok(Self(name.into())),
+            Some(_) | None => Err(InvalidDataAttributeName(name)),
+        }
+    }
+}
+
+/// Reports a spelling that cannot be used as a [`DataAttributeName`].
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
+/// let wildcard: Result<DataAttributeName, InvalidDataAttributeName> = "data-*".parse();
+/// assert!(wildcard.is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid build.data-attributes entry `{0}`; expected a name like `data-id`")]
+pub struct InvalidDataAttributeName(String);
+
 /// A glob of custom element tags: `*` stands for any run of characters, `?`
 /// for one, and every other character is one a tag can have.
 ///
@@ -774,6 +847,12 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn data_attribute_names_exclude_non_ascii_tag_characters() {
+        let name = "data-café";
+        assert_eq!(name.parse::<DataAttributeName>(), Err(InvalidDataAttributeName(name.into())));
+    }
 
     #[rstest]
     #[case::prefix("sl-*", Ok(()))]
