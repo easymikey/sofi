@@ -116,6 +116,28 @@ mod tests {
     }
 
     #[test]
+    fn vendor_used_selects_modules_from_cargo_metadata_without_sofi_toml() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package.metadata.sofi.dependencies]\n\
+             '@acme/kit' = { path = 'kit', output = 'src/ui.rs', backend = 'maud', strip-prefix = 'x-' }\n\
+             [package.metadata.sofi.vendor]\ndir = 'public'\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() { Button::new(); }").unwrap();
+
+        let result = sofi_in(dir, &["vendor", "--used", "--cache", "cache"]).unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let dist = dir.join("public/@acme/kit@1.0.0/dist");
+        assert!(dist.join("button.js").is_file());
+        assert!(!dist.join("unused.js").exists());
+    }
+
+    #[test]
     fn vendor_used_keeps_both_import_routes_into_a_nested_library() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();

@@ -539,7 +539,7 @@ fn fulfil_or_defer(
             responses.npmrc.entry(dir).insert_entry(text);
         }
         Request::List(dir) => {
-            let files = list_directory(&dir, env.cli);
+            let files = list_directory(&dir);
             responses.list.entry(dir).insert_entry(files);
         }
         Request::Cached(key) => {
@@ -620,28 +620,17 @@ fn fulfil_net(net: &[NetRequest], env: ShellEnv<'_>, responses: Responses) -> Re
     results.into_iter().fold(responses, |acc, (_, reply)| record_net(acc, reply))
 }
 
-/// The directory `cli` writes the files of a listed folder into.
-fn vendor_output(cli: &Cli) -> Option<&Path> {
-    let Subcommand::Vendor(vendor) = &cli.command else {
-        return None;
-    };
-    vendor.dir.as_deref()
-}
-
-/// Where `dir` is and the files under it; a folder never lists the directory
-/// `cli` writes into. The plan asks for a package of the cache by its folder.
-fn list_directory(dir: &Dir, cli: &Cli) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
-    let (path, selected) = match dir {
-        Dir::Folder(path) => (path, None),
-        Dir::Bundle { root, files } => (root, Some(files.as_slice())),
-        Dir::VendorDestination(path) => {
-            return shell::list_vendored_files(path, vendor_output(cli).unwrap_or(path))
-                .map(|files| (path.clone(), files));
+/// Lists the requested package or destination with the plan's resolved output directory.
+fn list_directory(dir: &Dir) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
+    let (path, files) = match dir {
+        Dir::Folder(path) => (path, shell::list_package_files(path, None, None)?),
+        Dir::VendorSource { root, out, files } => {
+            (root, shell::list_package_files(root, Some(out), files.as_deref())?)
         }
+        Dir::VendorDestination { root, out } => (root, shell::list_vendored_files(root, out)?),
         Dir::Cached(id) => return Err(file::Error::Uncached(id.clone())),
     };
-    let out = vendor_output(cli).and_then(|out| std::fs::canonicalize(out).ok());
-    shell::list_package_files(path, out.as_deref(), selected).map(|files| (path.clone(), files))
+    Ok((path.clone(), files))
 }
 
 /// A line of progress, for stderr.

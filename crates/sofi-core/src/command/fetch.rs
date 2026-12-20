@@ -59,11 +59,18 @@ pub(super) fn config_packages(
         .try_map(check_path_libraries) // pure:   each is named as its entry
 }
 
-/// The packages and library folders to fetch or vendor, and the directory whose `.npmrc` routes them.
+/// The selected project file, not necessarily the path asked for on the command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PackageSource {
+    Config(PathBuf),
+    Manifest(PathBuf),
+}
+
+/// The packages and library folders to fetch or vendor and the file that selected them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 pub(super) struct ProjectPackages {
-    pub(super) dir: PathBuf,
+    pub(super) source: PackageSource,
     pub(super) libraries: Vec<PathBuf>,
     pub(super) assets: config::Assets,
     pub(super) bundles: config::Bundles,
@@ -73,9 +80,9 @@ pub(super) struct ProjectPackages {
 }
 
 impl ProjectPackages {
-    fn new(dir: PathBuf, libraries: Vec<PathBuf>, pins: Pins) -> Self {
+    fn from_manifest(manifest: PathBuf, libraries: Vec<PathBuf>, pins: Pins) -> Self {
         Self {
-            dir,
+            source: PackageSource::Manifest(manifest),
             libraries,
             assets: config::Assets::new(),
             bundles: config::Bundles::default(),
@@ -84,12 +91,19 @@ impl ProjectPackages {
             routes: Routes::default(),
         }
     }
+
+    pub(super) fn config_dir(&self) -> Option<&Path> {
+        match &self.source {
+            PackageSource::Config(path) => path.parent(),
+            PackageSource::Manifest(_) => None,
+        }
+    }
 }
 
 /// Only the `.npmrc` beside the config file is read; it routes the packages.
 impl Paths for ProjectPackages {
     fn npmrc(&self) -> Option<PathBuf> {
-        Some(self.dir.clone())
+        self.config_dir().map(Path::to_owned)
     }
 }
 
@@ -189,9 +203,12 @@ pub(super) fn resolve_manifest_dependencies<'w>(
 }
 
 /// The pins the search made for the library, as what `vendor` starts from.
-pub(super) fn packages_from_resolution(resolved: Resolved<Library>) -> ProjectPackages {
+pub(super) fn packages_from_resolution(
+    resolved: Resolved<Library>,
+    manifest: PathBuf,
+) -> ProjectPackages {
     let (Library { dir, .. }, resolution) = resolved.into_parts();
-    ProjectPackages::new(dir.clone(), vec![dir], Pins::from(&resolution))
+    ProjectPackages::from_manifest(manifest, vec![dir], Pins::from(&resolution))
 }
 
 /// What is wrong with one path library of the config file.
@@ -291,11 +308,11 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
             Entry::of(&config, name.as_str(), bundles.files.contains_key(name), file)
         })
         .collect();
-    let dir = config.parent().map(Path::to_path_buf).unwrap_or_default();
+    let source = PackageSource::Config(config);
     let libraries = libraries.into_iter().map(|(_, library)| library).collect();
     problems
         .is_empty()
-        .then_some(ProjectPackages { dir, libraries, assets, bundles, vendor, pins, routes })
+        .then_some(ProjectPackages { source, libraries, assets, bundles, vendor, pins, routes })
         .ok_or(Error::Libraries { problems })
 }
 
@@ -428,8 +445,8 @@ mod tests {
             version: crate::range::Version::parse("1.0.0")?,
             integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
         };
-        let pinned = ProjectPackages::new(
-            "app".into(),
+        let pinned = ProjectPackages::from_manifest(
+            "app/custom-elements.json".into(),
             Vec::new(),
             [("kit".parse()?, pin)].into_iter().collect(),
         );

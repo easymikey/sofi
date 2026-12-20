@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     command::{
         Command,
-        fetch::{self, Fetch},
+        fetch::{self, Fetch, PackageSource},
     },
     config::{Assets, Bundles, displayed_value},
     exchange::{CacheKeys, InCache},
@@ -49,7 +49,7 @@ pub struct VendorWrite {
 /// What the shell plans for `--used` or `--bundle` vendoring and sync.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VendorRequest {
-    /// Project config path (`sofi.toml`) used to locate source roots.
+    /// Selected config path (`sofi.toml` or `Cargo.toml`) used to locate source roots.
     pub config: PathBuf,
     /// Optional explicit manifest path (`sofi vendor --manifest`).
     pub manifest: Option<PathBuf>,
@@ -231,15 +231,6 @@ pub enum Error {
     },
 }
 
-/// How vendored writes are grouped in the summary output.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum VendorMode {
-    /// `--manifest`: every copied file rolls up under one manifest summary line.
-    SingleManifest(PathBuf),
-    /// Config mode: each library and pinned package has its own summary line.
-    PerPackage,
-}
-
 /// Key identifying which summary group a copied file belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum GroupKey {
@@ -253,78 +244,58 @@ impl Command for Vendor {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let flags = (self.used, self.bundle);
         match self.manifest {
-            Some(path) => vendor_manifest(project, self.dir, path, flags),
-            None => vendor_config(project, self.dir, self.config, flags),
+            Some(path) => dispatch_vendor(
+                fetch::resolve_manifest_dependencies(project, &path)
+                    .map(|resolved| fetch::packages_from_resolution(resolved, path)),
+                self.dir,
+                flags,
+            ),
+            None => dispatch_vendor(
+                fetch::config_packages(
+                    project,
+                    Fetch { manifest: None, config: self.config, cache: None },
+                ),
+                self.dir,
+                flags,
+            ),
         }
     }
 }
 
-/// The folder's dependencies are searched, as `sofi add` searches a path library's.
-fn vendor_manifest(
-    project: Project<'_>,
-    out: Option<PathBuf>,
-    manifest: PathBuf,
-    (used, bundle): (bool, bool),
-) -> Plan<'_, Report> {
-    let project_packages = fetch::resolve_manifest_dependencies(project, &manifest)
-        .map(fetch::packages_from_resolution);
-    dispatch_vendor(
-        project_packages,
-        (out, Some(manifest.clone()), PathBuf::from("sofi.toml")),
-        (used, bundle),
-        VendorMode::SingleManifest(manifest),
-    )
-}
-
-/// The config file has its pins already.
-fn vendor_config(
-    project: Project<'_>,
-    out: Option<PathBuf>,
-    config: PathBuf,
-    (used, bundle): (bool, bool),
-) -> Plan<'_, Report> {
-    let flags = Fetch { manifest: None, config: config.clone(), cache: None };
-    let project_packages = fetch::config_packages(project, flags);
-    dispatch_vendor(project_packages, (out, None, config), (used, bundle), VendorMode::PerPackage)
-}
-
 fn dispatch_vendor<S: Stage<Settled = S> + Settled>(
-    project_packages: Plan<'_, fetch::ProjectPackages, S>,
-    paths: (Option<PathBuf>, Option<PathBuf>, PathBuf),
+    packages: Plan<'_, fetch::ProjectPackages, S>,
+    out: Option<PathBuf>,
     flags: (bool, bool),
-    mode: VendorMode,
 ) -> Plan<'_, Report> {
-    project_packages
-        .and_then(move |packages, rest| dispatch_vendor_inner(packages, rest, paths, (flags, mode)))
+    packages
+        .try_map(|project| VendorSources::resolve(project, out))
+        .and_then(|sources, rest| plan_sources(sources, rest, flags))
 }
 
-fn dispatch_vendor_inner<S: Stage<Settled = S> + Settled>(
-    packages: fetch::ProjectPackages,
+fn plan_sources<S: Stage<Settled = S> + Settled>(
+    sources: VendorSources,
     rest: Plan<'_, (), S>,
-    paths: (Option<PathBuf>, Option<PathBuf>, PathBuf),
-    ((used, bundle), mode): ((bool, bool), VendorMode),
+    (used, bundle): (bool, bool),
 ) -> Plan<'_, Report> {
-    let use_oxc = used || bundle || packages.vendor.as_ref().is_some_and(|v| v.used || v.bundle);
-    let ready = rest.map(move |()| packages);
-    if use_oxc {
-        plan_vendor_oxc(ready, paths, (used, bundle))
+    let vendor = sources.project_packages.vendor.as_ref();
+    let used = used || vendor.is_some_and(|v| v.used);
+    let bundle = bundle || vendor.is_some_and(|v| v.bundle);
+    if used || bundle {
+        plan_vendor_oxc(rest.map(|()| PendingOxcVendor { sources, used, bundle }))
     } else {
-        plan_vendor(ready, paths.0, mode)
+        plan_vendor(rest.map(|()| sources))
     }
 }
 
 struct PendingOxcVendor {
-    project_packages: fetch::ProjectPackages,
-    out: PathBuf,
-    manifest: Option<PathBuf>,
-    config: PathBuf,
+    sources: VendorSources,
     used: bool,
     bundle: bool,
 }
 
 impl CacheKeys for PendingOxcVendor {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.project_packages.pins.iter().map(|pin| pin.1.integrity.clone()).collect()
+        self.sources.project_packages.pins.iter().map(|pin| pin.1.integrity.clone()).collect()
     }
 }
 
@@ -337,41 +308,30 @@ impl VendorPlans for ReadyOxcVendor {
 }
 
 fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
-    project_packages: Plan<'_, fetch::ProjectPackages, S>,
-    (out, manifest, config): (Option<PathBuf>, Option<PathBuf>, PathBuf),
-    (used, bundle): (bool, bool),
+    plan: Plan<'_, PendingOxcVendor, S>,
 ) -> Plan<'_, Report> {
-    project_packages
-        .try_map(move |project_packages| {
-            resolve_vendor_dir(out, &project_packages).map(|out| PendingOxcVendor {
-                project_packages,
-                out,
-                manifest,
-                config,
-                used,
-                bundle,
-            })
-        })
-        .cached()
+    plan.cached()
         .try_map(|cached| -> Result<ReadyOxcVendor, Error> {
             let (pending, found) = cached.into_parts();
-            let project = pending.project_packages;
+            let VendorSources { project_packages: project, out } = pending.sources;
+            let (config, manifest) = match project.source {
+                PackageSource::Config(path) => (path, None),
+                PackageSource::Manifest(path) => (PathBuf::from("sofi.toml"), Some(path)),
+            };
             let packages = collect_cached_packages(&project.pins, found)?;
             let vendor = project.vendor.as_ref();
             let url_prefix = vendor
                 .and_then(|v| v.url_prefix.as_ref())
                 .map(|b| b.as_str().to_owned())
                 .unwrap_or_else(|| "/vendor".to_owned());
-            let effective_used = pending.used || vendor.is_some_and(|v| v.used);
-            let effective_bundle = pending.bundle || vendor.is_some_and(|v| v.bundle);
             let scan = project.vendor.map(|v| v.scan).unwrap_or_default();
             Ok(ReadyOxcVendor(VendorRequest {
-                config: pending.config,
-                manifest: pending.manifest,
-                dir: pending.out,
+                config,
+                manifest,
+                dir: out,
                 url_prefix,
-                used: effective_used,
-                bundle: effective_bundle,
+                used: pending.used,
+                bundle: pending.bundle,
                 check: false,
                 jobs: Vec::new(),
                 libraries: project.libraries,
@@ -457,19 +417,10 @@ pub(crate) fn outcome_report(
 
 /// Plans file copies under `out` from the config entries or manifest dependencies.
 fn plan_vendor<S: Stage<Settled = S> + Settled>(
-    project_packages: Plan<'_, fetch::ProjectPackages, S>,
-    out: Option<PathBuf>,
-    mode: VendorMode,
+    sources: Plan<'_, VendorSources, S>,
 ) -> Plan<'_, Report> {
-    project_packages
-        .try_map(move |project_packages| {
-            resolve_vendor_dir(out, &project_packages).map(|out| VendorSources {
-                project_packages,
-                out,
-                mode,
-            })
-        }) //                                                                     pure:   what is to be vendored
-        .cached() //                                                              effect: where the cache keeps each package
+    sources
+        .cached()
         .map(VendorSources::package_directories)
         .read()
         .try_map(select_packages)
@@ -480,23 +431,12 @@ fn plan_vendor<S: Stage<Settled = S> + Settled>(
         .report()
 }
 
-fn resolve_vendor_dir(
-    out: Option<PathBuf>,
-    project_packages: &fetch::ProjectPackages,
-) -> Result<PathBuf, Error> {
-    out.or_else(|| {
-        project_packages.vendor.as_ref().map(|vendor| project_packages.dir.join(&vendor.dir))
-    })
-    .ok_or(Error::MissingDir)
-}
-
 /// The packages and libraries to vendor, and where to.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct VendorSources {
     project_packages: fetch::ProjectPackages,
     out: PathBuf,
-    mode: VendorMode,
 }
 
 impl CacheKeys for VendorSources {
@@ -540,10 +480,21 @@ struct PackageDirectories {
     assets: Assets,
     bundles: Bundles,
     out: PathBuf,
-    mode: VendorMode,
+    mode: PackageSource,
 }
 
 impl VendorSources {
+    fn resolve(
+        project_packages: fetch::ProjectPackages,
+        out: Option<PathBuf>,
+    ) -> Result<Self, Error> {
+        let configured = project_packages.config_dir().zip(project_packages.vendor.as_ref());
+        let out = out
+            .or_else(|| configured.map(|(dir, vendor)| dir.join(&vendor.dir)))
+            .ok_or(Error::MissingDir)?;
+        Ok(Self { project_packages, out })
+    }
+
     fn releases(&self) -> impl Iterator<Item = (&PackageName, &crate::pin::Pin)> {
         let bundles = &self.project_packages.bundles;
         let only_bundles = !bundles.files.is_empty() && bundles.files.len() == bundles.roots.len();
@@ -558,7 +509,7 @@ impl VendorSources {
         let ids = sources.releases().map(PackageId::from);
         let (available, unavailable): (Vec<_>, Vec<_>) =
             ids.zip(found).map(in_cache).partition(Result::is_ok);
-        let Self { project_packages, out, mode } = sources;
+        let Self { project_packages, out } = sources;
         let libraries = project_packages.libraries.into_iter().map(FolderOrigin::Library);
         PackageDirectories {
             folders: libraries.chain(available.into_iter().filter_map(Result::ok)).collect(),
@@ -567,7 +518,7 @@ impl VendorSources {
             assets: project_packages.assets,
             bundles: project_packages.bundles,
             out,
-            mode,
+            mode: project_packages.source,
         }
     }
 }
@@ -773,7 +724,7 @@ struct VendorSelection {
     assets: Assets,
     destinations: BTreeMap<PathBuf, Vec<PathBuf>>,
     out: PathBuf,
-    mode: VendorMode,
+    mode: PackageSource,
 }
 
 fn select_packages(read: Read<PackageDirectories>) -> Result<VendorSelection, Error> {
@@ -821,10 +772,15 @@ fn source_dir(selection: &VendorSelection, package: &VendorSource) -> Dir {
     let paths = package
         .identified()
         .and_then(|pkg| selection.destinations.get(&selection.out.join(pkg.id.to_string())));
-    match paths {
-        Some(files) => Dir::Bundle { root: package.root().to_owned(), files: files.clone() },
-        None => Dir::Folder(package.root().to_owned()),
+    Dir::VendorSource {
+        root: package.root().to_owned(),
+        out: selection.out.clone(),
+        files: paths.cloned(),
     }
+}
+
+fn destination_dir(selection: &VendorSelection, root: &Path) -> Dir {
+    Dir::VendorDestination { root: root.to_owned(), out: selection.out.clone() }
 }
 
 impl Dirs for VendorSelection {
@@ -832,7 +788,7 @@ impl Dirs for VendorSelection {
         self.packages
             .iter()
             .map(|package| source_dir(self, package))
-            .chain(self.destinations.keys().cloned().map(Dir::VendorDestination))
+            .chain(self.destinations.keys().map(|dest| destination_dir(self, dest)))
             .collect()
     }
 }
@@ -932,7 +888,7 @@ fn group(
 }
 
 /// A file to copy, and the group that says how many of its kind were written.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 struct CopyPaths {
     group: GroupKey,
     from: PathBuf,
@@ -964,25 +920,54 @@ impl DestinationKey {
     }
 }
 
-fn record_destination(
-    mut seen: BTreeMap<DestinationKey, CopyPaths>,
-    pair: CopyPaths,
-) -> Result<BTreeMap<DestinationKey, CopyPaths>, Error> {
-    match seen.entry(DestinationKey::of(&pair.to)) {
+fn verified_destinations<T: Eq>(
+    pairs: impl IntoIterator<Item = T>,
+    destination: impl Fn(&T) -> &Path,
+) -> Result<BTreeMap<DestinationKey, T>, Error> {
+    pairs
+        .into_iter()
+        .try_fold(BTreeMap::new(), |seen, pair| record_destination(seen, pair, &destination))
+}
+
+fn record_destination<T: Eq>(
+    mut seen: BTreeMap<DestinationKey, T>,
+    pair: T,
+    destination: impl Fn(&T) -> &Path,
+) -> Result<BTreeMap<DestinationKey, T>, Error> {
+    let to = destination(&pair);
+    match seen.entry(DestinationKey::of(to)) {
         Entry::Vacant(slot) => {
             slot.insert(pair);
             Ok(seen)
         }
-        Entry::Occupied(slot) => {
-            Err(Error::CaseCollision { first: slot.get().to.clone(), second: pair.to })
-        }
+        Entry::Occupied(slot) if slot.get() == &pair => Ok(seen),
+        Entry::Occupied(slot) => Err(Error::CaseCollision {
+            first: destination(slot.get()).to_owned(),
+            second: to.to_owned(),
+        }),
     }
 }
 
-fn verified_destinations(
-    pairs: impl IntoIterator<Item = CopyPaths>,
-) -> Result<BTreeMap<DestinationKey, CopyPaths>, Error> {
-    pairs.into_iter().try_fold(BTreeMap::new(), record_destination)
+impl CopyPair {
+    /// Coalesces identical vendor copies selected both as modules and as assets.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::command::VendorError::CaseCollision`] when distinct copies
+    /// share a destination on a case-insensitive filesystem.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_core::file::CopyPair;
+    /// let pair = CopyPair { from: "kit/ui.js".into(), to: "vendor/kit/ui.js".into() };
+    /// let copies = CopyPair::vendor_copies([pair.clone(), pair.clone()])?;
+    /// assert_eq!(copies, [pair]);
+    /// # Ok::<(), sofi_core::command::VendorError>(())
+    /// ```
+    pub fn vendor_copies(pairs: impl IntoIterator<Item = Self>) -> Result<Vec<Self>, Error> {
+        Ok(verified_destinations(pairs, |pair| &pair.to)?.into_values().collect())
+    }
 }
 
 /// The files to copy. A manifest given as a flag names one group of
@@ -992,7 +977,7 @@ fn planned_copies(listed: Listed<VendorSelection>) -> Result<CopyPlan, Error> {
     let listings: BTreeMap<Dir, (PathBuf, Vec<PathBuf>)> =
         dirs.into_iter().map(|(dir, root, files)| (dir, (root, files))).collect();
     if let Some(path) = selection.destinations.iter().find_map(|(dest, expected)| {
-        let (root, files) = listings.get(&Dir::VendorDestination(dest.clone()))?;
+        let (root, files) = listings.get(&destination_dir(&selection, dest))?;
         files.iter().find(|path| !expected.contains(path)).map(|path| root.join(path))
     }) {
         return Err(Error::Stale { path });
@@ -1010,25 +995,26 @@ fn planned_copies(listed: Listed<VendorSelection>) -> Result<CopyPlan, Error> {
     let skipped = planned.iter().filter(|group| group.is_none()).count();
     let groups: Vec<CopyGroup> = planned.into_iter().flatten().collect();
     let group_entries = match &mode {
-        VendorMode::SingleManifest(manifest) => {
+        PackageSource::Manifest(manifest) => {
             vec![(GroupKey::Manifest, manifest.display().to_string())]
         }
-        VendorMode::PerPackage => groups
+        PackageSource::Config(_) => groups
             .iter()
             .map(|group| (GroupKey::Package(group.label.clone()), group.label.clone()))
             .collect(),
     };
-    let pairs = verified_destinations(groups.into_iter().flat_map(|group| {
+    let copies = groups.into_iter().flat_map(|group| {
         let group_key = match &mode {
-            VendorMode::SingleManifest(_) => GroupKey::Manifest,
-            VendorMode::PerPackage => GroupKey::Package(group.label),
+            PackageSource::Manifest(_) => GroupKey::Manifest,
+            PackageSource::Config(_) => GroupKey::Package(group.label),
         };
         group.pairs.into_iter().map(move |(from, to)| CopyPaths {
             group: group_key.clone(),
             from,
             to,
         })
-    }))?;
+    });
+    let pairs = verified_destinations(copies, |pair| &pair.to)?;
     Ok(CopyPlan { group_entries, pairs, skipped, out })
 }
 
@@ -1148,6 +1134,10 @@ mod tests {
         (CopyPair { from: from.into(), to: to.into() }, Ok(status))
     }
 
+    fn source(root: &str, files: Option<Vec<PathBuf>>) -> Dir {
+        Dir::VendorSource { root: root.into(), out: "static".into(), files }
+    }
+
     /// The answers of a run whose pinned `kit` is in the cache with these files.
     fn responses(
         package_json: &str,
@@ -1163,7 +1153,7 @@ mod tests {
             ]),
             copy_check: checks.collect(),
             cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
-            list: [(Dir::Folder(CACHED.into()), Ok(listed))].into_iter().collect(),
+            list: [(source(CACHED, None), Ok(listed))].into_iter().collect(),
             ..Responses::default()
         }
     }
@@ -1205,10 +1195,13 @@ mod tests {
                 .into_iter()
                 .chain([
                     (
-                        Dir::Bundle { root: CACHED.into(), files: vec![relative.clone()] },
+                        source(CACHED, Some(vec![relative.clone()])),
                         Ok((CACHED.into(), vec![relative])),
                     ),
-                    (Dir::VendorDestination(package.clone()), Ok((package, existing))),
+                    (
+                        Dir::VendorDestination { root: package.clone(), out: "static".into() },
+                        Ok((package, existing)),
+                    ),
                 ])
                 .collect(),
             ..answers
@@ -1562,8 +1555,8 @@ mod tests {
                 .collect(),
             cached: [(cache_key(), InCache::Dir(CACHED.into()))].into_iter().collect(),
             list: [
-                (Dir::Folder("ui".into()), Ok(("ui".into(), vec!["index.js".into()]))),
-                (Dir::Folder(CACHED.into()), Ok((CACHED.into(), vec!["kit.js".into()]))),
+                (source("ui", None), Ok(("ui".into(), vec!["index.js".into()]))),
+                (source(CACHED, None), Ok((CACHED.into(), vec!["kit.js".into()]))),
             ]
             .into_iter()
             .collect(),

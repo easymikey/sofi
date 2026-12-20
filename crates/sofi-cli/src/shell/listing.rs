@@ -20,9 +20,24 @@ pub(crate) fn list_package_files(
     {
         return Ok(Vec::new());
     }
+    let out = out.map(|output| nested_output(dir, output)).transpose()?.flatten();
     let selected = selected.map(|paths| paths.iter().map(|p| dir.join(p)).collect::<Vec<_>>());
-    walk(dir, |entry| entry_files(entry, out, selected.as_deref()))
+    walk(dir, |entry| entry_files(entry, out.as_deref(), selected.as_deref()))
         .map(|files| relative(dir, &files))
+}
+
+// Resolve aliases once, then compare entries using the same paths the directory walk emits.
+fn nested_output(dir: &Path, out: &Path) -> Result<Option<PathBuf>, FileError> {
+    let output = match std::fs::canonicalize(out) {
+        Ok(real) => real,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(FileError::Read { path: out.to_owned(), cause: Cause::from(&error) });
+        }
+    };
+    let root = std::fs::canonicalize(dir)
+        .map_err(|error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) })?;
+    Ok(output.strip_prefix(root).ok().map(|relative| dir.join(relative)))
 }
 
 fn relative(dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
@@ -125,10 +140,7 @@ fn entry_files(
     }
     let skipped = selected
         .is_some_and(|files| name.eq_ignore_ascii_case("node_modules") || files.contains(&path));
-    if kind.is_dir()
-        && !skipped
-        && !out.is_some_and(|out| std::fs::canonicalize(&path).is_ok_and(|real| real == out))
-    {
+    if kind.is_dir() && !skipped && out != Some(path.as_path()) {
         walk(&path, |child| entry_files(child, out, selected))
     } else if kind.is_file() && selected.is_none_or(|files| files.contains(&path)) {
         Ok(vec![path])

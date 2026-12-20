@@ -201,7 +201,10 @@ impl File {
 ///
 /// ```
 /// # use sofi_core::file::Dir;
-/// let dir = Dir::VendorDestination("vendor/widget@1.0.0".into());
+/// let dir = Dir::VendorDestination {
+///     root: "vendor/widget@1.0.0".into(),
+///     out: "vendor".into(),
+/// };
 /// assert_eq!(dir.to_string(), "vendor/widget@1.0.0");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -210,22 +213,31 @@ pub enum Dir {
     Cached(PackageId),
     /// A folder of the project.
     Folder(PathBuf),
-    /// The explicitly selected regular files of a bundled package.
-    Bundle {
+    /// A package tree, excluding the resolved vendor output directory.
+    VendorSource {
         /// The package directory.
         root: PathBuf,
-        /// The package-relative bundle and any configured source map.
-        files: Vec<PathBuf>,
+        /// The output directory to skip when nested under the package.
+        out: PathBuf,
+        /// Only the bundle and source map when configured, otherwise all ordinary files.
+        files: Option<Vec<PathBuf>>,
     },
     /// An optional vendor output tree whose entries must all be directories or regular files.
-    VendorDestination(PathBuf),
+    VendorDestination {
+        /// The package's destination directory.
+        root: PathBuf,
+        /// The output directory where symlink checks start.
+        out: PathBuf,
+    },
 }
 
 impl fmt::Display for Dir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let dir = match self {
             Self::Cached(id) => return write!(f, "{id}"),
-            Self::Folder(root) | Self::VendorDestination(root) | Self::Bundle { root, .. } => root,
+            Self::Folder(root)
+            | Self::VendorDestination { root, .. }
+            | Self::VendorSource { root, .. } => root,
         };
         dir.display().fmt(f)
     }

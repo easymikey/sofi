@@ -300,7 +300,8 @@ fn plan_bundled(
     let dest = request.dir.join(&file_name);
     let url_prefix = request.url_prefix.trim_end_matches('/');
     let bundle_url = format!("{url_prefix}/{file_name}");
-    let asset_pairs = collect_asset_pairs(request, targets)?;
+    let asset_pairs =
+        CopyPair::vendor_copies(collect_asset_pairs(request, targets)?).map_err(lines)?;
     let kept: BTreeSet<&Path> = asset_pairs.iter().map(|pair| pair.to.as_path()).collect();
     let removals: Vec<PathBuf> = stale
         .into_iter()
@@ -367,7 +368,8 @@ fn plan_unbundled(
         .map(|target| target_pairs(request, target, reachable.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
     let asset_pairs = collect_asset_pairs(request, targets)?;
-    let pairs = dedup_copy_pairs(target_pairs.into_iter().flatten().chain(asset_pairs));
+    let pairs = CopyPair::vendor_copies(target_pairs.into_iter().flatten().chain(asset_pairs))
+        .map_err(lines)?;
 
     if request.check {
         let changed = changed_copy_pairs(&pairs)?.into_iter().map(|pair| pair.to.clone());
@@ -457,12 +459,12 @@ fn verify_bundle_file(
 fn collect_asset_pairs(
     request: &VendorRequest,
     targets: &[PackageTarget],
-) -> Result<Vec<CopyPair>, Vec<String>> {
+) -> Result<impl Iterator<Item = CopyPair>, Vec<String>> {
     let batches = targets
         .iter()
         .map(|target| target_asset_pairs(request, target))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(dedup_copy_pairs(batches.into_iter().flatten()))
+    Ok(batches.into_iter().flatten())
 }
 
 fn target_asset_pairs(
@@ -507,12 +509,6 @@ fn matched_asset_pairs(
         }));
     }
     Ok(matched)
-}
-
-fn dedup_copy_pairs(pairs: impl IntoIterator<Item = CopyPair>) -> Vec<CopyPair> {
-    let by_dest: BTreeMap<PathBuf, PathBuf> =
-        pairs.into_iter().map(|pair| (pair.to, pair.from)).collect();
-    by_dest.into_iter().map(|(to, from)| CopyPair { from, to }).collect()
 }
 
 fn copy_write(pair: &CopyPair) -> VendorWrite {

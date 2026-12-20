@@ -46,8 +46,13 @@ fn project(config: &str) -> TestResult<tempfile::TempDir> {
 
 /// `sofi vendor` into `dir` from the project `project`.
 fn vendor(project: &Path, dir: &str) -> io::Result<Output> {
+    sofi_in(project, &["vendor", dir])
+}
+
+fn sofi_in(project: &Path, args: &[&str]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .args(["vendor", dir, "--cache"])
+        .args(args)
+        .arg("--cache")
         .arg(project.join("cache"))
         .current_dir(project)
         .output()
@@ -424,6 +429,53 @@ mod tests {
             String::from_utf8(second.stdout).unwrap().contains("@acme/ui@1.0.0: 0 files written")
         );
         assert!(!project.path().join("ui/public/@acme/ui@1.0.0/public").exists());
+    }
+
+    #[rstest]
+    #[case::vendor(&["vendor"])]
+    #[case::sync(&["sync", "--offline"])]
+    fn configured_output_inside_a_library_is_not_a_source(#[case] args: &[&str]) {
+        use crate::sync_and_bundle::{copy_dir_all, fixture};
+
+        let project = project(
+            "[dependencies]\n'@acme/kit' = { path = 'kit' }\n[vendor]\ndir = 'kit/public'\n",
+        )
+        .unwrap();
+        let root = project.path();
+        copy_dir_all(&fixture("sync-kit"), &root.join("kit")).unwrap();
+        let run = || sofi_in(root, args).unwrap();
+        let first = run();
+        assert!(first.status.success(), "{}", stderr(&first));
+        let second = run();
+        assert!(second.status.success(), "{}", stderr(&second));
+        let output = root.join("kit/public/@acme/kit@1.0.0");
+        assert!(output.join("dist/button.js").is_file());
+        assert!(!output.join("public").exists());
+    }
+
+    fn asset_package(dir: &Path, name: &str) -> io::Result<()> {
+        let metadata =
+            serde_json::json!({"name": name, "version": "1.0.0", "customElements": "c.json"});
+        std::fs::create_dir(dir)?;
+        std::fs::write(dir.join("package.json"), metadata.to_string())?;
+        std::fs::write(dir.join("asset.css"), name)
+    }
+
+    #[rstest]
+    #[case::modules(&["vendor", "out", "--used"])]
+    #[case::bundle(&["vendor", "out", "--used", "--bundle"])]
+    fn used_vendor_rejects_case_colliding_assets_before_writing(#[case] args: &[&str]) {
+        let project = project(
+            "[dependencies]\nui = { path = 'one', assets = ['asset.css'] }\nUI = { path = 'two', assets = ['asset.css'] }\n",
+        )
+        .unwrap();
+        let root = project.path();
+        asset_package(&root.join("one"), "ui").unwrap();
+        asset_package(&root.join("two"), "UI").unwrap();
+        let output = sofi_in(root, args).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("SOFI0808"), "{}", stderr(&output));
+        assert!(!root.join("out").exists());
     }
 
     #[test]
