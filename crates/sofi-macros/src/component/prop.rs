@@ -56,7 +56,7 @@ pub(super) enum Setter {
     Flag,
     Class,
     Attrs,
-    Value { arg: TokenStream, value: TokenStream },
+    Value { arg: TokenStream, conversion: Option<TokenStream> },
 }
 
 #[derive(Default)]
@@ -130,16 +130,16 @@ fn special(name: &Ident, ty: &Type) -> Result<Option<Setter>> {
 fn value_setter(name: &Ident, ty: &Type, into: bool) -> Setter {
     let inner = option_inner(ty);
     let arg = inner.unwrap_or(ty);
-    let (arg, value) = if into {
-        (quote!(impl ::core::convert::Into<#arg>), quote!(::core::convert::Into::into(#name)))
-    } else {
-        (quote!(#arg), quote!(#name))
+    let arg = if into { quote!(impl ::core::convert::Into<#arg>) } else { quote!(#arg) };
+    let conversion = into.then(|| quote!(::core::convert::Into::into(#name)));
+    let conversion = match inner {
+        Some(_) => {
+            let value = conversion.unwrap_or_else(|| quote!(#name));
+            Some(quote!(::core::option::Option::Some(#value)))
+        }
+        None => conversion,
     };
-    let value = match inner {
-        Some(_) => quote!(::core::option::Option::Some(#value)),
-        None => value,
-    };
-    Setter::Value { arg, value }
+    Setter::Value { arg, conversion }
 }
 
 pub(super) fn parse(params: &mut Parameters, index: usize, arg: &FnArg) -> Result<Prop> {

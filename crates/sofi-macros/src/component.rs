@@ -5,7 +5,7 @@ mod prop;
 use super::local::{ident, pascal_case};
 use proc_macro2::TokenStream;
 use prop::{Kind, Parameters, Prop, Setter, named};
-use quote::{format_ident, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::{
     Error, FnArg, Ident, ItemFn, PatType, Result, ReturnType, Visibility, parse2, spanned::Spanned,
 };
@@ -81,7 +81,7 @@ impl Plan {
         &self,
         prop: &Prop,
         marker: &Ident,
-        (arg, value): (&TokenStream, &TokenStream),
+        (arg, value): (&TokenStream, &dyn ToTokens),
     ) -> TokenStream {
         let (vis, name, structure, set, field) =
             (&self.vis, &prop.name, &self.name, &self.set, &prop.field);
@@ -127,11 +127,27 @@ impl Plan {
                     if enabled { self.class(class) } else { self }
                 }
             },
-            Setter::Value { arg, value } => match &prop.kind {
-                Kind::Required { marker, .. } => self.required_setter(prop, marker, (arg, value)),
-                Kind::Defaulted { .. } => quote! {
-                    #vis fn #name(self, #name: #arg) -> Self { Self { #name: #value, #rest } }
-                },
+            Setter::Value { arg, conversion } => self.value_setter(prop, arg, conversion.as_ref()),
+        }
+    }
+
+    fn value_setter(
+        &self,
+        prop: &Prop,
+        arg: &TokenStream,
+        conversion: Option<&TokenStream>,
+    ) -> TokenStream {
+        let (vis, name) = (&self.vis, &prop.name);
+        let value: &dyn ToTokens = match conversion {
+            Some(expr) => expr,
+            None => name,
+        };
+        let initializer = conversion.map(|expr| quote!(: #expr));
+        let rest = self.remaining();
+        match &prop.kind {
+            Kind::Required { marker, .. } => self.required_setter(prop, marker, (arg, value)),
+            Kind::Defaulted { .. } => quote! {
+                #vis fn #name(self, #name: #arg) -> Self { Self { #name #initializer, #rest } }
             },
         }
     }
