@@ -230,6 +230,30 @@ mod tests {
     }
 
     #[test]
+    fn used_keeps_components_on_incomplete_scan() {
+        use sofi_testkit::fixture::{create_dir, read_text, write};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &root.join("kit")).unwrap();
+        write(
+            root.join("sofi.toml"),
+            "[vendor]\ndir = 'public/vendor'\n[dependencies]\n'@acme/kit' = { path = 'kit', output = 'src/ui.rs' }\n",
+        )
+        .unwrap();
+        create_dir(root.join("src")).unwrap();
+        write(root.join("src/main.rs"), "use ui::XButton;").unwrap();
+        write(root.join("src/page.rs"), b"use ui::XCard;\n\xff").unwrap();
+
+        let sync = sofi_in(root, &["sync", "--used", "--offline", "--cache", "cache"]).unwrap();
+        assert!(sync.status.success(), "{}", stderr(&sync));
+        let bindings = read_text(root.join("src/ui.rs")).unwrap();
+        assert!(bindings.contains("pub struct XCard"));
+        assert!(bindings.contains("pub struct XUnused"));
+        assert!(root.join("public/vendor/@acme/kit@1.0.0/dist/card.js").is_file());
+    }
+
+    #[test]
     fn used_prunes_unused_components_and_js_and_handles_zero_matches() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();

@@ -37,10 +37,11 @@ mod tests {
         assert!(overlaps.to_string().contains("overlaps OUT_DIR"));
         let assets = out.join("sofi-assets");
         let watches = sync(root, &out, None).unwrap();
+        let project = fs::canonicalize(root).unwrap();
         assert!(
-            ["src", "Cargo.toml", "sofi.toml"]
+            ["src", "templates", "Cargo.toml", "sofi.toml"]
                 .iter()
-                .all(|path| watches.contains(&fs::canonicalize(root.join(path)).unwrap()))
+                .all(|path| watches.contains(&project.join(path)))
         );
         assert!(watches.iter().all(|p| !p.starts_with(&out)));
         let js = find_bundle_file(&assets).unwrap();
@@ -82,6 +83,30 @@ mod tests {
         assert!(error.to_string().contains("sofi-fingerprint.txt"), "{error}");
         assert_eq!(fs::symlink_metadata(&fingerprint).unwrap().file_type(), kind);
         assert!(!out.join("bindings.rs").exists());
+    }
+
+    #[test]
+    fn cargo_watches_missing_sources_and_rejects_an_incomplete_rescan() {
+        use sofi_testkit::fixture::{read_text, write};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let out = root.join("out");
+        let cargo = root.join("Cargo.toml");
+        let config = read_text(&cargo).unwrap();
+        let scan = "[package.metadata.sofi.vendor]\ndir = 'vendor'\nscan = ['pages/**/*.rs', 'extra.rs']\n";
+        write(&cargo, [config.as_str(), scan].concat()).unwrap();
+
+        let watches = sync(root, &out, None).unwrap();
+        let project = fs::canonicalize(root).unwrap();
+        assert!(watches.contains(&project.join("pages")));
+        assert!(watches.contains(&project.join("extra.rs")));
+        let page = project.join("pages/card.rs");
+        sofi_testkit::fixture::create_dir(project.join("pages")).unwrap();
+        write(&page, b"Card::new();\xff").unwrap();
+        let error = sync(root, &out, None).unwrap_err();
+        assert!(error.to_string().contains(&page.display().to_string()), "{error}");
     }
 
     #[test]

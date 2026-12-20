@@ -30,6 +30,7 @@
 
 ### Fixes
 
+- **build:** Keep otherwise selected components on CLI `--used` scan failures. Report the failing path in Cargo builds and watch missing scan inputs.
 - **sofi:** Do not cache truncated alias defaults. Enforce the template expansion limit for mixed boolean unions and traverse deeply nested union hints iteratively.
 - **cli:** Report invalid vendor-only configuration instead of treating it as empty. Keep TOML locations without printing rejected credentials.
 

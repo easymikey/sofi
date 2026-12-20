@@ -2,6 +2,7 @@
 use super::{BuildError, OutputMode, invalid};
 use crate::{
     Cache, PackageId, PackageName, Pins,
+    files::read::{scan_error, scan_metadata},
     used::{SourceFile, SourceKind, UsedMentions},
 };
 use sha2::{Digest as _, Sha256};
@@ -58,9 +59,10 @@ fn file_at(path: PathBuf) -> io::Result<File> {
 }
 
 fn children(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let at_dir = scan_error(dir);
     let mut paths = fs::read_dir(dir)
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?
-        .map(|e| Ok(e?.path()))
+        .map_err(at_dir)?
+        .map(|entry| Ok(entry.map_err(at_dir)?.path()))
         .collect::<io::Result<Vec<_>>>()?;
     paths.sort();
     Ok(paths)
@@ -71,10 +73,15 @@ fn files(root: &Path) -> impl Iterator<Item = io::Result<PathBuf>> {
 }
 
 fn descend(root: &Path, path: PathBuf) -> io::Result<(Vec<PathBuf>, Option<PathBuf>)> {
-    if path != root {
-        reject_link(&path)?;
+    let meta = match path.as_path() {
+        start if start == root => fs::metadata(start),
+        child => fs::symlink_metadata(child),
     }
-    if !fs::is_dir(&path) {
+    .map_err(scan_error(&path))?;
+    if meta.is_symlink() {
+        return Err(invalid(format!("symlink in build input: {}", path.display())));
+    }
+    if !meta.is_dir() {
         return Ok((Vec::new(), Some(path)));
     }
     let mut paths = children(&path)?;
@@ -83,13 +90,6 @@ fn descend(root: &Path, path: PathBuf) -> io::Result<(Vec<PathBuf>, Option<PathB
     });
     paths.reverse();
     Ok((paths, None))
-}
-
-fn reject_link(path: &Path) -> io::Result<()> {
-    if fs::is_symlink(path) {
-        return Err(invalid(format!("symlink in build input: {}", path.display())));
-    }
-    Ok(())
 }
 
 pub(super) fn load(
@@ -138,17 +138,18 @@ pub(super) fn load(
     }
     let backend = config.build.backend.unwrap_or_default();
     let scan = config.vendor.as_ref().map(|v| v.scan.clone()).unwrap_or_default();
-    let scan_watches = scan.iter().filter_map(|pattern| scan_watch(root, pattern));
+    let templates = root.join("templates");
     let watches: BTreeSet<_> = [cargo, root.join("src")]
         .into_iter()
-        .chain([standalone, root.join("templates")].into_iter().filter(|p| fs::exists(p)))
-        .chain(scan_watches)
+        .chain(fs::exists(&standalone).then_some(standalone))
+        .chain((scan.is_empty() || fs::exists(&templates)).then_some(templates))
+        .chain(scan.iter().map(|pattern| scan_watch(root, pattern)))
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
         .collect();
-    watches
-        .iter()
-        .filter(|p| fs::exists(p))
-        .try_for_each(|watch| checked_input(watch, out).map(drop))?;
+    watches.iter().try_for_each(|watch| match checked_input(watch, out) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound && !watch.starts_with(out) => Ok(()),
+        result => result.map(drop),
+    })?;
     let mut project = Project {
         root: root.into(),
         cached,
@@ -189,12 +190,9 @@ pub(super) fn load(
     Ok((project, fingerprint))
 }
 
-fn scan_watch(root: &Path, pattern: &str) -> Option<PathBuf> {
-    let dir_prefix: PathBuf =
-        pattern.split(['/', '\\']).take_while(|seg| !seg.contains(['*', '?'])).collect();
-    let candidate =
-        if dir_prefix.as_os_str().is_empty() { root.to_path_buf() } else { root.join(dir_prefix) };
-    fs::exists(&candidate).then_some(candidate)
+fn scan_watch(root: &Path, pattern: &str) -> PathBuf {
+    let prefix = pattern.split(['/', '\\']).take_while(|seg| !seg.contains(['*', '?']));
+    std::iter::once(root).chain(prefix.map(Path::new)).collect()
 }
 
 struct PackageRoot<'a> {
@@ -505,7 +503,7 @@ fn head_backend(libs: &[Library], configured: Option<Backend>) -> io::Result<Bac
 }
 
 fn checked_input(path: &Path, out: &Path) -> io::Result<PathBuf> {
-    let real = fs::canonicalize(path)?;
+    let real = fs::canonicalize(path).map_err(scan_error(path))?;
     if real.starts_with(out) || out.starts_with(&real) {
         return Err(invalid(format!("build input overlaps OUT_DIR: {}", real.display())));
     }
@@ -513,7 +511,7 @@ fn checked_input(path: &Path, out: &Path) -> io::Result<PathBuf> {
 }
 
 fn read_sources(dir: &Path, layout: SourceKind) -> io::Result<Vec<SourceFile>> {
-    if !fs::is_dir(dir) {
+    if !scan_metadata(dir)?.is_some_and(|meta| meta.is_dir()) {
         return Ok(Vec::new());
     }
     files(dir)
@@ -528,7 +526,7 @@ fn read_source(path: &Path, layout: SourceKind) -> io::Result<Option<SourceFile>
     };
     source
         .map(|kind| {
-            let text = crate::files::read::text(path).map_err(|err| super::at_path(path, &err))?;
+            let text = crate::files::read::text(path).map_err(scan_error(path))?;
             Ok(SourceFile { kind, text })
         })
         .transpose()
