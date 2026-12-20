@@ -47,6 +47,7 @@ codegen = [
     "dep:serde",
     "dep:serde_json",
     "dep:sofi-codegen",
+    "sofi-codegen/engine",
     "dep:sofi-fs",
     "dep:sofi-types",
     "sofi-types/model",

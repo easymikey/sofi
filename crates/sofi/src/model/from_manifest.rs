@@ -201,7 +201,7 @@ fn candidate_element(
         events: members.events,
         style: members.style,
         slots,
-        module: Module::Path(ModulePath(import.to_owned())),
+        module: Module::Path(ModulePath::new(import)),
         dependency_tags,
         manifest_tag: tag.clone(),
         tag: tag.clone(),
@@ -223,18 +223,6 @@ pub(super) struct Members<'m> {
 /// A manifest declaration with the path of the module declaring it.
 type ModuleDeclaration<'m> = (&'m str, &'m cem::Declaration);
 
-// Style builders write these names verbatim, without CSS escaping.
-fn is_custom_property_name(name: &str) -> bool {
-    name.strip_prefix("--")
-        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(css_ident_char))
-}
-
-fn css_ident_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric()
-        || matches!(ch, '-' | '_')
-        || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control())
-}
-
 /// The slots, parts, CSS properties and states along `lineage`, the first of
 /// each name.
 fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
@@ -252,18 +240,17 @@ fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
         slots: listed(|d| &d.slots),
         parts: listed(|d| &d.css_parts),
         css_custom_properties: first_by(
-            lineage
-                .iter()
-                .flat_map(|(_, node)| &node.css_properties)
-                .filter(|item| is_custom_property_name(&item.name)),
+            lineage.iter().flat_map(|(_, node)| &node.css_properties),
             |&item| item.name.as_str(),
         )
         .into_iter()
-        .map(|item| CssCustomProperty {
-            name: item.name.clone(),
-            description: first_line(item.description.as_deref()),
-            syntax: item.syntax.clone(),
-            default: item.default.clone(),
+        .filter_map(|item| {
+            CssCustomProperty::new(
+                &item.name,
+                first_line(item.description.as_deref()),
+                item.syntax.clone(),
+                item.default.clone(),
+            )
         })
         .collect(),
         states: listed(|d| &d.css_states),

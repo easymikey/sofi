@@ -258,9 +258,17 @@ pub(crate) struct CssProperty {
 fn deserialize_deprecated<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Deprecated>, D::Error> {
-    Ok(match Option::<Deprecated>::deserialize(deserializer)? {
-        Some(Deprecated::Flag(false)) | None => None,
-        Some(other) => Some(other),
+    #[derive(Deserialize)]
+    #[serde(untagged, rename = "Deprecated")]
+    enum Wire {
+        Flag(bool),
+        Note(String),
+    }
+
+    Ok(match Option::<Wire>::deserialize(deserializer)? {
+        Some(Wire::Flag(false)) | None => None,
+        Some(Wire::Flag(true)) => Some(Deprecated::Flag(true)),
+        Some(Wire::Note(note)) => Some(Deprecated::Note(note)),
     })
 }
 
@@ -329,6 +337,15 @@ mod tests {
             .unwrap_or_default();
         let kind = elements.first().and_then(|e| e.attributes.first()).map(|a| &a.ty.kind);
         assert_eq!(kind, Some(&union_of(&["s", "m"])));
+    }
+
+    #[test]
+    fn deprecation_preserves_string_notes_but_ignores_null_and_rejects_numbers() {
+        let entry = serde_json::from_str::<super::Member>;
+        let note = entry(r#"{"deprecated":"false"}"#).unwrap();
+        assert_eq!(note.deprecated, Some(super::Deprecated::Note("false".to_owned())));
+        assert_eq!(entry(r#"{"deprecated":null}"#).unwrap().deprecated, None);
+        entry(r#"{"deprecated":1}"#).unwrap_err();
     }
 
     #[test]

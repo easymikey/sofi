@@ -45,7 +45,7 @@ fn specifier(
         .get("exports")
         .and_then(|exports| reverse_export(exports, &format!("./{path}"), BROWSER));
     let specifier = match export.as_deref() {
-        Some(".") => ModuleSpecifier(name.to_owned()),
+        Some(".") => ModuleSpecifier::root(name),
         Some(subpath) => ModuleSpecifier::new(name, subpath.strip_prefix("./")?),
         None => ModuleSpecifier::new(name, &path),
     };
@@ -84,27 +84,10 @@ mod tests {
     use serde_json::json;
 
     use super::with_specifiers;
-    use crate::model::{Element, Module, ModulePath, Style};
-    use sofi_types::element::TagName;
+    use crate::model::{Element, Module, ModulePath};
 
     fn element_with_path(path: &str) -> Element {
-        let tag: TagName = "x-button".parse().unwrap();
-        Element {
-            tag: tag.clone(),
-            manifest_tag: tag,
-            summary: None,
-            description: None,
-            deprecated: None,
-            methods: Vec::new(),
-            attributes: Vec::new(),
-            properties: Vec::new(),
-            reflected_properties: Vec::new(),
-            events: Vec::new(),
-            slots: Vec::new(),
-            style: Style::default(),
-            module: Module::Path(ModulePath(path.to_owned())),
-            dependency_tags: Vec::new(),
-        }
+        Element::new("x-button".parse().unwrap(), Module::Path(ModulePath::new(path)))
     }
 
     #[rstest]

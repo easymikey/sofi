@@ -27,12 +27,15 @@
 //! ```
 //!
 //! The `assets` feature also emits the bundle's static file table and an
-//! optional Axum router. No web framework is linked into this generator.
+//! optional Axum router. The `engine` feature exposes the prepared element
+//! model in `sofi_codegen::ir`. No web framework is linked into this generator.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 #[cfg(feature = "assets")]
 mod assets;
 mod guard;
+#[cfg(feature = "engine")]
+pub mod ir;
 mod scripts;
 
 use proc_macro2::TokenStream;
