@@ -80,9 +80,10 @@ pub(crate) fn swap_value(input: ParseStream<'_>) -> Result<(bool, TokenStream)> 
         let span = expr.span();
         return Ok((
             true,
-            quote_spanned! {span=>
-                ::core::convert::identity::<::core::option::Option<__SofiHxSwap>>(#expr)
-            },
+            quote_spanned! {span=> {
+                let swap: ::core::option::Option<__SofiHxSwap> = #expr;
+                swap
+            } },
         ));
     }
     let expr = crate::lower::value(input)?;
@@ -91,7 +92,7 @@ pub(crate) fn swap_value(input: ParseStream<'_>) -> Result<(bool, TokenStream)> 
         return Ok((false, expr));
     }
     let span = expr.span();
-    Ok((false, quote_spanned! {span=> ::core::convert::identity::<__SofiHxSwap>(#expr) }))
+    Ok((false, quote_spanned! {span=> { let swap: __SofiHxSwap = #expr; swap } }))
 }
 
 pub(super) fn validate_literal(literal: &LitStr) -> Result<()> {

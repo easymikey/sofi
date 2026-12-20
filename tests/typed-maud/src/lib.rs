@@ -262,7 +262,7 @@ mod tests {
                 solid: bool,
                 classes: Vec<&'static str>,
                 id: Option<&'static str>,
-                body: Option<Markup>,
+                body: Markup,
             }
             impl Card {
                 pub fn new() -> Self {
@@ -289,7 +289,7 @@ mod tests {
                     Self { id: Some(id), ..self }
                 }
                 pub fn children(self, body: Markup) -> Self {
-                    Self { body: Some(body), ..self }
+                    Self { body, ..self }
                 }
             }
             impl Render for Card {
@@ -297,7 +297,7 @@ mod tests {
                     html! {
                         section id=[self.id] class=(self.classes.join(" "))
                             title=[self.title.as_deref()] data-size=[self.size] data-solid=(self.solid) {
-                            @if let Some(body) = &self.body { (body) }
+                            (self.body)
                         }
                     }
                 }

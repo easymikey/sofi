@@ -34,19 +34,13 @@ fn hx_typos_pass_through_without_the_feature() {
 #[cfg(feature = "experimental-htmx")]
 #[test]
 fn dynamic_swaps_require_validation() -> Result<(), kitgen::InvalidHxSwap> {
-    use kitgen::{HxSwap, InvalidHxSwap};
+    use kitgen::HxSwap;
     let outer: HxSwap = kitgen::hx_swap!("outerHTML show:none");
     let swap = HxSwap::try_from(String::from("innerHTML show:none"))?;
     let _markup = kitgen::maud_html!(ui;
         ui-button hx-swap=(swap);
         ui-button hx-swap=[Some(outer)];
         ui-button hx-swap=("outerHTML");
-    );
-    ["", "innerHtml", "swap:", "none outerHTML", "outerHTML wrong:1s"].into_iter().for_each(
-        |invalid| {
-            assert_eq!(invalid.parse::<HxSwap>(), Err(InvalidHxSwap));
-            assert_eq!(HxSwap::from_static(invalid), Err(InvalidHxSwap));
-        },
     );
     Ok(())
 }

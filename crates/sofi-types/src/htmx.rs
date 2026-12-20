@@ -115,3 +115,20 @@ fn modifier(word: &str) -> bool {
             "swap" | "settle" | "show" | "scroll" | "transition" | "ignoreTitle" | "focus-scroll"
         )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{HxSwap, InvalidHxSwap};
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::empty("")]
+    #[case::misspelled_style("innerHtml")]
+    #[case::empty_modifier("swap:")]
+    #[case::multiple_styles("none outerHTML")]
+    #[case::unknown_modifier("outerHTML wrong:1s")]
+    fn rejects_invalid_swaps(#[case] value: &'static str) {
+        assert_eq!(value.parse::<HxSwap>(), Err(InvalidHxSwap));
+        assert_eq!(HxSwap::from_static(value), Err(InvalidHxSwap));
+    }
+}

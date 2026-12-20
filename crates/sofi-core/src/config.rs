@@ -773,15 +773,17 @@ mod tests {
         assert_eq!(closed.build.data_attributes, Some(BTreeSet::new()));
     }
 
-    #[rstest]
-    #[case("id")]
-    #[case("data-")]
-    #[case("data-*")]
-    #[case("data-ID")]
-    #[case("data-bad name")]
-    fn data_attributes_reject_invalid_names(#[case] name: &str) {
-        let text = format!("[dependencies]\n[build]\ndata-attributes = ['{name}']");
-        assert!(read_file(Path::new("sofi.toml"), &text).is_err());
+    #[test]
+    fn data_attributes_reject_invalid_names() {
+        let messages = [
+            "data-attributes = ['id']",
+            "data-attributes = ['data-']",
+            "data-attributes = ['data-*']",
+            "data-attributes = ['data-ID']",
+            "data-attributes = ['data-bad name']",
+        ]
+        .map(|toml| toml_edit::de::from_str::<BuildConfig>(toml).unwrap_err().message().to_owned());
+        insta::assert_snapshot!(messages.join("\n"));
     }
 
     #[cfg(feature = "cli")]

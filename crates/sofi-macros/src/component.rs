@@ -367,32 +367,37 @@ impl Plan {
         pick(prop.into, quote!(::core::convert::Into::into(#name)), quote!(#name))
     }
 
+    fn remaining_fields(&self) -> TokenStream {
+        when(self.props.len() > 1, quote!(..self))
+    }
+
     fn optional_setter(&self, prop: &Prop) -> TokenStream {
         let (vis, name) = (&self.vis, &prop.name);
+        let rest = self.remaining_fields();
         match prop.kind {
             Kind::Children => quote! {
                 #vis fn #name(self, #name: impl ::maud::Render) -> Self {
-                    Self { #name: ::maud::Render::render(&#name), ..self }
+                    Self { #name: ::maud::Render::render(&#name), #rest }
                 }
             },
             Kind::Flag => quote! {
                 #vis fn #name(self) -> Self {
-                    Self { #name: true, ..self }
+                    Self { #name: true, #rest }
                 }
             },
             Kind::Attrs => quote!(),
-            Kind::Class => Self::class_setters(vis, prop),
-            Kind::Optional | Kind::Plain => Self::value_setter(vis, prop),
+            Kind::Class => Self::class_setters(vis, prop, &rest),
+            Kind::Optional | Kind::Plain => Self::value_setter(vis, prop, &rest),
         }
     }
 
-    fn class_setters(vis: &Visibility, prop: &Prop) -> TokenStream {
+    fn class_setters(vis: &Visibility, prop: &Prop, rest: &TokenStream) -> TokenStream {
         let name = &prop.name;
         let class_if = format_ident!("{}_if", name);
         quote! {
             #vis fn #name(self, #name: &str) -> Self {
                 let separator = if self.#name.is_empty() { "" } else { " " };
-                Self { #name: self.#name + separator + #name, ..self }
+                Self { #name: self.#name + separator + #name, #rest }
             }
             #vis fn #class_if(self, #name: &str, enabled: bool) -> Self {
                 if enabled { self.#name(#name) } else { self }
@@ -401,13 +406,16 @@ impl Plan {
     }
 
     /// The setter of a plain or `Option<_>` prop, wrapping the value in `Some` for the latter.
-    fn value_setter(vis: &Visibility, prop: &Prop) -> TokenStream {
+    fn value_setter(vis: &Visibility, prop: &Prop, rest: &TokenStream) -> TokenStream {
         let (name, arg, value) = (&prop.name, &prop.arg, Self::value(prop));
-        let assigned =
-            pick(prop.kind == Kind::Optional, quote!(::core::option::Option::Some(#value)), value);
+        let field = match (prop.kind, prop.into) {
+            (Kind::Optional, _) => quote!(#name: ::core::option::Option::Some(#value)),
+            (_, true) => quote!(#name: #value),
+            (_, false) => quote!(#name),
+        };
         quote! {
             #vis fn #name(self, #name: #arg) -> Self {
-                Self { #name: #assigned, ..self }
+                Self { #field, #rest }
             }
         }
     }
@@ -506,10 +514,11 @@ impl Plan {
 
     fn real_attr_methods(&self, prop: &Prop) -> TokenStream {
         let (vis, attrs) = (&self.vis, &prop.name);
+        let rest = self.remaining_fields();
         quote! {
             #vis fn attr(self, name: &str, value: impl ::core::fmt::Display) -> Self {
                 let value = ::core::option::Option::Some(::std::string::ToString::to_string(&value));
-                Self { #attrs: self.#attrs.with(name, value), ..self }
+                Self { #attrs: self.#attrs.with(name, value), #rest }
             }
             #vis fn attr_optional(self, name: &str, value: ::core::option::Option<impl ::core::fmt::Display>) -> Self {
                 match value {
@@ -519,7 +528,7 @@ impl Plan {
             }
             #vis fn attr_flag(self, name: &str, enabled: bool) -> Self {
                 if !enabled { return self; }
-                Self { #attrs: self.#attrs.with(name, ::core::option::Option::None), ..self }
+                Self { #attrs: self.#attrs.with(name, ::core::option::Option::None), #rest }
             }
         }
     }
