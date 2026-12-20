@@ -3,7 +3,7 @@ use super::{
     BuildError,
     project::{Library, Project},
 };
-use crate::{Cache, Elements, TagName, used::UsedMentions};
+use crate::{Cache, Elements, TagName, codegen::BundleSource, used::UsedMentions};
 use serde::{Deserialize, Serialize};
 use sofi_core::codegen::Backend;
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,35 +183,37 @@ fn library<B: crate::Backend + Default>(
     let elements = super::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
         .pins(project.pins.clone())
         .cache(cache.cloned());
-    let generated = elements
+    elements
         .bundle_source(
             #[cfg(feature = "maud")]
             project.data_attributes.as_ref(),
         )
+        .map(|generated| catalog(generated, lib.bundle.as_deref()))
         .map_err(|source| BuildError::Codegen {
             manifest: lib.manifest.clone(),
             source: Box::new(source),
-        })?;
-    let variants = crate::codegen::scripts::element_variants(&generated.elements);
+        })
+}
+
+fn catalog(generated: BundleSource, bundle: Option<&str>) -> (Vec<Component>, String) {
     let rows = generated
-        .elements
-        .iter()
-        .zip(generated.structs)
-        .zip(variants)
-        .map(|((el, name), variant)| (el, Some(name), variant.to_string()))
-        .chain(generated.dependencies.iter().map(|el| (el, None, String::new())))
-        .map(|(el, builder, variant)| Component {
-            tag: el.tag.clone(),
-            original: el.manifest_tag.clone(),
-            builder,
-            variant,
-            module: EntrySpecifier(
-                lib.bundle.clone().unwrap_or_else(|| el.module.as_str().to_owned()),
-            ),
-            dependencies: el.dependency_tags.clone(),
+        .entries
+        .into_iter()
+        .map(|entry| {
+            // Persist dependency-only rows with no builder and the legacy empty variant.
+            let (builder, variant) =
+                entry.names.map(|names| (Some(names.builder), names.variant)).unwrap_or_default();
+            Component {
+                tag: entry.tag,
+                original: entry.original,
+                builder,
+                variant,
+                module: EntrySpecifier(bundle.map(str::to_owned).unwrap_or(entry.module)),
+                dependencies: entry.dependencies,
+            }
         })
         .collect();
-    Ok((rows, generated.module_source.code()))
+    (rows, generated.code)
 }
 
 #[cfg(test)]

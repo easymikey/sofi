@@ -316,11 +316,38 @@ impl<B: Backend + Default> Elements<B> {
 
     /// Generates the parsed module AST and selection outputs without forcing an unparse.
     pub(crate) fn generate_source(&self) -> Result<GeneratedSource, Errors> {
-        self.render(
-            self.select_for_loader()?,
+        let ValidatedSelection(selected) = self.select_for_loader()?;
+        let options = self.module_options(
+            &selected,
             #[cfg(feature = "maud")]
             None,
+        );
+        let generated = codegen::generate_module(
+            &selected.elements,
+            &selected.dependencies,
+            &self.backend,
+            options,
         )
+        .map_err(|error| crate::error::with_manifest_path(error, Path::new(&selected.source)))?;
+        let interop = self.backend.interop();
+        let diagnostics = selected
+            .diagnostics
+            .into_iter()
+            .chain(selected.elements.iter().flat_map(|element| unresolved(element, interop)))
+            .chain(self.backend.diagnostics(&selected.elements))
+            .chain(generated.diagnostics)
+            .chain(selected.cache_diagnostics)
+            .collect();
+        Ok(GeneratedSource {
+            module_source: generated.source,
+            #[cfg(any(feature = "pretty", feature = "tooling"))]
+            elements: selected.elements,
+            #[cfg(feature = "pretty")]
+            structs: generated.structs,
+            diagnostics,
+            inputs: selected.tracked.into_iter().collect(),
+            package_json: selected.package_json.map(|package| package.path),
+        })
     }
 
     /// Includes the manifest's script dependencies even for a client-only or prebundled backend.
@@ -328,12 +355,17 @@ impl<B: Backend + Default> Elements<B> {
     pub(crate) fn bundle_source(
         &self,
         #[cfg(feature = "maud")] data_attributes: Option<&codegen::DataAttributes>,
-    ) -> Result<GeneratedSource, Errors> {
-        self.render(
-            validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?,
+    ) -> Result<codegen::BundleSource, Errors> {
+        let ValidatedSelection(selected) =
+            validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?;
+        let options = self.module_options(
+            &selected,
             #[cfg(feature = "maud")]
             data_attributes,
-        )
+        );
+        let manifest = Path::new(&selected.source);
+        codegen::generate_bundle(&selected.elements, &selected.dependencies, &self.backend, options)
+            .map_err(|error| crate::error::with_manifest_path(error, manifest).into())
     }
 
     fn select_for_loader(&self) -> Result<ValidatedSelection, Errors> {
@@ -394,71 +426,24 @@ impl<B: Backend + Default> Elements<B> {
         })
     }
 
-    fn render(
-        &self,
-        ValidatedSelection(selected): ValidatedSelection,
-        #[cfg(feature = "maud")] data_attributes: Option<&codegen::DataAttributes>,
-    ) -> Result<GeneratedSource, Errors> {
-        let Selected {
-            elements,
-            dependencies,
-            diagnostics,
-            cache_diagnostics,
-            source,
-            package_json,
-            tokens_css,
-            tracked,
-        } = selected;
+    fn module_options<'a>(
+        &'a self,
+        selected: &'a Selected,
+        #[cfg(feature = "maud")] data_attributes: Option<&'a codegen::DataAttributes>,
+    ) -> codegen::ModuleOptions<'a> {
         let bundle_url = self.bundle_url.as_deref();
-        let resolved_map = resolved_import_map(
-            self.loader,
-            bundle_url,
-            package_json.as_ref(),
-            (&elements, &dependencies),
-        );
-        let imports = resolved_map.as_ref().map(super::import_map::LibraryImportMap::json);
-        let module_options = codegen::ModuleOptions {
-            source: &source,
-            imports: imports.as_deref(),
+        codegen::ModuleOptions {
+            source: &selected.source,
+            imports: module_imports(self.loader, bundle_url, self.backend.scripts(), selected),
             #[cfg(feature = "maud")]
             bundle_url,
             #[cfg(feature = "maud")]
             data_attributes,
-            import_map: resolved_map.as_ref(),
             strip_prefix: self.strip_prefix.as_deref(),
             meta: self.meta,
             serde: self.serde,
-            tokens_css: &tokens_css,
-        };
-        let (module_source, structs, prefix_diagnostics) = codegen::generate_module(
-            &elements,
-            &dependencies.iter().collect::<Vec<_>>(),
-            &self.backend,
-            module_options,
-        )
-        .map_err(|error| crate::error::with_manifest_path(error, Path::new(&source)))?;
-        #[cfg(not(any(feature = "pretty", feature = "build")))]
-        drop(structs);
-        let interop = self.backend.interop();
-        let diagnostics = diagnostics
-            .into_iter()
-            .chain(elements.iter().flat_map(|element| unresolved(element, interop)))
-            .chain(self.backend.diagnostics(&elements))
-            .chain(prefix_diagnostics)
-            .chain(cache_diagnostics)
-            .collect();
-        Ok(GeneratedSource {
-            module_source,
-            #[cfg(any(feature = "pretty", feature = "tooling"))]
-            elements,
-            #[cfg(feature = "build")]
-            dependencies,
-            #[cfg(any(feature = "pretty", feature = "build"))]
-            structs: structs.iter().map(ToString::to_string).collect(),
-            diagnostics,
-            inputs: tracked.into_iter().collect(),
-            package_json: package_json.map(|package| package.path),
-        })
+            tokens_css: &selected.tokens_css,
+        }
     }
 }
 
@@ -517,9 +502,7 @@ pub(crate) struct GeneratedSource {
     pub(crate) module_source: codegen::ModuleSource,
     #[cfg(any(feature = "pretty", feature = "tooling"))]
     pub(crate) elements: Vec<model::Element>,
-    #[cfg(feature = "build")]
-    pub(crate) dependencies: Vec<model::Element>,
-    #[cfg(any(feature = "pretty", feature = "build"))]
+    #[cfg(feature = "pretty")]
     pub(crate) structs: Vec<String>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) inputs: BTreeSet<crate::Input>,
@@ -843,27 +826,35 @@ fn apply_package_json(
     }
 }
 
-fn resolved_import_map<'a>(
+fn module_imports<'a>(
     loader: Loader,
     bundle_url: Option<&str>,
-    package_json: Option<&'a read::PackageJson>,
-    (elements, dependencies): (&[model::Element], &[model::Element]),
-) -> Option<super::import_map::LibraryImportMap<'a>> {
+    scripts: Scripts,
+    selected: &'a Selected,
+) -> Option<codegen::ModuleImports<'a>> {
     if loader != Loader::ImportMap {
         return None;
     }
-    let specifiers = || elements.iter().chain(dependencies).map(|element| element.module.as_str());
-    if let Some(url) = bundle_url {
-        return Some(super::import_map::LibraryImportMap::bundle(url, specifiers()));
-    }
-    Some(
-        package_json
+    let specifiers =
+        || selected.elements.iter().chain(&selected.dependencies).map(|el| el.module.as_str());
+    let map = match bundle_url {
+        Some(url) => super::import_map::LibraryImportMap::bundle(url, specifiers()),
+        None => selected
+            .package_json
+            .as_ref()
             .and_then(|found| {
                 let value = found.value.as_ref().ok()?;
                 Some(found.imports.with_library(value, specifiers()))
             })
             .unwrap_or_default(),
-    )
+    };
+    let preload_urls = match scripts {
+        Scripts::Included => {
+            specifiers().filter_map(|module| Some((module, map.resolve_url(module)?))).collect()
+        }
+        Scripts::Omitted => BTreeMap::new(),
+    };
+    Some(codegen::ModuleImports { json: map.json(), preload_urls })
 }
 
 fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {

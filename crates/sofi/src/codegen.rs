@@ -8,6 +8,10 @@ use quote::{format_ident, quote};
 
 use crate::{backend::Scripts, manifest::Deprecated};
 
+#[cfg(feature = "build")]
+mod bundle;
+#[cfg(feature = "build")]
+pub(crate) use bundle::{BundleSource, generate_bundle};
 mod client_ref;
 mod content;
 #[cfg(feature = "build")]
@@ -265,21 +269,26 @@ use crate::{
 #[cfg(feature = "maud")]
 pub(crate) type DataAttributes = std::collections::BTreeSet<sofi_types::codegen::DataAttributeName>;
 
+/// The script data for one module, with URLs already resolved by specifier.
+#[derive(Debug)]
+pub(crate) struct ModuleImports<'a> {
+    pub(crate) json: String,
+    pub(crate) preload_urls: std::collections::BTreeMap<&'a str, String>,
+}
+
 /// Where a generated module comes from: the `source` its header names and the
 /// `imports` its scripts load.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) struct ModuleOptions<'a> {
     /// What the header says the module is generated from.
     pub(crate) source: &'a str,
-    /// The import map JSON text the scripts load.
-    pub(crate) imports: Option<&'a str>,
+    /// The import map and preload hints, omitted for the bundle loader.
+    pub(crate) imports: Option<ModuleImports<'a>>,
     /// The public entry of a self-contained bundle produced by sync.
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     #[cfg(feature = "maud")]
     pub(crate) data_attributes: Option<&'a DataAttributes>,
-    /// The resolved import map entries used for `modulepreload` hints.
-    pub(crate) import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
     /// The literal manifest tag prefix to omit from Rust element names.
     pub(crate) strip_prefix: Option<&'a str>,
     /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`).
@@ -311,11 +320,21 @@ impl Setters {
     }
 }
 
+/// The generated source and the names allocated while emitting it.
+pub(crate) struct ModuleOutput {
+    pub(crate) source: ModuleSource,
+    pub(crate) diagnostics: Vec<crate::Diagnostic>,
+    #[cfg(any(feature = "pretty", feature = "build"))]
+    pub(crate) structs: Vec<String>,
+    #[cfg(feature = "build")]
+    tag_variants: Option<Vec<Ident>>,
+}
+
 /// The Rust module for `elements`, with `backend` behind one vtable so this
 /// is compiled once and not per backend.
 pub(crate) fn generate_module(
     elements: &[Element],
-    dependencies: &[&Element],
+    dependencies: &[Element],
     backend: &dyn Erased,
     ModuleOptions {
         source,
@@ -324,13 +343,12 @@ pub(crate) fn generate_module(
         bundle_url,
         #[cfg(feature = "maud")]
         data_attributes,
-        import_map,
         strip_prefix,
         meta,
         serde,
         tokens_css,
     }: ModuleOptions<'_>,
-) -> Result<(ModuleSource, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
+) -> Result<ModuleOutput, Error> {
     let mut json = Json::new(backend.interop(), serde);
     let (property, event, tag, style_types) =
         reserve_metadata(elements, backend, (imports.is_some(), meta), &mut json.taken);
@@ -342,7 +360,11 @@ pub(crate) fn generate_module(
     let event_enums = event_enum_idents(elements, &structs, &mut json.taken);
     let (enums, alias_items) = attribute_enums(elements, &structs, &mut json);
     let alias_items = alias_items.into_iter().flatten().flatten();
-    let tag_variants = tag.as_ref().map(|_| scripts::element_variants(elements));
+    let (tag_variants, scripts) = tag
+        .as_ref()
+        .zip(imports.as_ref())
+        .map(|(tag, imports)| scripts::items((elements, &structs), dependencies, tag, imports))
+        .unzip();
     let element_ctx = ElementGenContext {
         elements,
         structs: &structs,
@@ -389,9 +411,7 @@ pub(crate) fn generate_module(
     }
     let output = json.finish(module);
     let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), &output.helpers);
-    let import_map_code = imports.map(scripts::import_map);
-    let scripts =
-        tag.as_ref().map(|tag| scripts::items((elements, &structs), dependencies, tag, import_map));
+    let import_map_code = imports.as_ref().map(|imports| scripts::import_map(&imports.json));
     let tokens_mod = tokens_module(tokens_css, strip_prefix);
     let types = output.items;
     let module_tokens = output.tokens;
@@ -410,15 +430,22 @@ pub(crate) fn generate_module(
         #module_tokens
         #(#helpers)*
     };
-    build_module_source(
+    let source = build_module_source(
         (tokens, output.bodies),
         (source, backend.header_note()),
         #[cfg(feature = "pretty")]
         refs,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
         components,
-    )
-    .map(|module_source| (module_source, structs, diagnostics))
+    )?;
+    Ok(ModuleOutput {
+        source,
+        diagnostics,
+        #[cfg(any(feature = "pretty", feature = "build"))]
+        structs: structs.iter().map(ToString::to_string).collect(),
+        #[cfg(feature = "build")]
+        tag_variants,
+    })
 }
 
 /// Computes the Rust struct name (`Ident` string) each element in `elements` would get.
@@ -771,7 +798,6 @@ mod tests {
         let module_options = ModuleOptions {
             source: "café\r\nlabels\t2026.json",
             imports: None,
-            import_map: None,
             #[cfg(feature = "maud")]
             bundle_url: None,
             #[cfg(feature = "maud")]
@@ -781,8 +807,7 @@ mod tests {
             serde: false,
             tokens_css: &[],
         };
-        let (module_source, _, _) =
-            generate_module(&[], &[], &crate::Html, module_options).unwrap();
+        let module_source = generate_module(&[], &[], &crate::Html, module_options).unwrap().source;
         let output = module_source.code();
         let (banner, code) = output.split_once("\n\n").unwrap();
         assert!(super::GENERATED_HEADER.starts_with("//"));
@@ -798,7 +823,6 @@ mod tests {
         let module_options = ModuleOptions {
             source: "fixtures/button.json",
             imports: None,
-            import_map: None,
             #[cfg(feature = "maud")]
             bundle_url: None,
             #[cfg(feature = "maud")]
@@ -808,8 +832,7 @@ mod tests {
             serde: false,
             tokens_css: &[],
         };
-        let (module_source, _, _) =
-            generate_module(&[], &[], &crate::Html, module_options).unwrap();
+        let module_source = generate_module(&[], &[], &crate::Html, module_options).unwrap().source;
         let standalone = module_source.into_file().raw();
         assert!(
             standalone.starts_with("// Generated by sofi from fixtures/button.json. Do not edit.")

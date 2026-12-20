@@ -242,7 +242,7 @@ fn property_item(handle: &Ident, getter: &Ident, prop: &Property, json: &mut Jso
 #[cfg(feature = "leptos")]
 mod tests {
     use crate::{
-        codegen::{ModuleOptions, generate_module},
+        codegen::{ModuleImports, ModuleOptions, generate_module},
         leptos::Leptos,
         manifest::declarations::{self, Declarations, Resolution},
         model::elements,
@@ -267,17 +267,13 @@ mod tests {
             && body.contains("dyn_into(value)")
     }
 
-    fn generate_widget(
-        manifest_json: &str,
-        files: impl IntoIterator<Item = (std::path::PathBuf, declarations::DeclarationFile)>,
-    ) -> String {
-        let manifest = serde_json::from_str(manifest_json).unwrap();
-        let package = Declarations::new("".into(), files.into_iter().collect(), None, None);
-        let (elements, _) = elements(&manifest, Some(&package));
-        let module_options = ModuleOptions {
+    fn widget_options() -> ModuleOptions<'static> {
+        ModuleOptions {
             source: "widget.json",
-            imports: Some(""),
-            import_map: None,
+            imports: Some(ModuleImports {
+                json: r#"{"imports":{}}"#.to_owned(),
+                preload_urls: std::collections::BTreeMap::new(),
+            }),
             #[cfg(feature = "maud")]
             bundle_url: None,
             #[cfg(feature = "maud")]
@@ -286,9 +282,18 @@ mod tests {
             meta: false,
             serde: false,
             tokens_css: &[],
-        };
-        let (module_source, _, _) =
-            generate_module(&elements, &[], &Leptos, module_options).unwrap();
+        }
+    }
+
+    fn generate_widget(
+        manifest_json: &str,
+        files: impl IntoIterator<Item = (std::path::PathBuf, declarations::DeclarationFile)>,
+    ) -> String {
+        let manifest = serde_json::from_str(manifest_json).unwrap();
+        let package = Declarations::new("".into(), files.into_iter().collect(), None, None);
+        let (elements, _) = elements(&manifest, Some(&package));
+        let module_source =
+            generate_module(&elements, &[], &Leptos, widget_options()).unwrap().source;
         module_source.code()
     }
 
@@ -413,21 +418,8 @@ mod tests {
             ]}]
         })).unwrap();
         let (elements, _) = elements(&manifest, None);
-        let module_options = ModuleOptions {
-            source: "widget.json",
-            imports: Some(""),
-            import_map: None,
-            #[cfg(feature = "maud")]
-            bundle_url: None,
-            #[cfg(feature = "maud")]
-            data_attributes: None,
-            strip_prefix: None,
-            meta: false,
-            serde: false,
-            tokens_css: &[],
-        };
-        let (module_source, _, _) =
-            generate_module(&elements, &[], &Leptos, module_options).unwrap();
+        let module_source =
+            generate_module(&elements, &[], &Leptos, widget_options()).unwrap().source;
         let text = module_source.code();
         assert!(text.contains("pub struct XWidgetRef2(web_sys::Element)"));
         assert!(text.contains("pub fn as_ref_2("));

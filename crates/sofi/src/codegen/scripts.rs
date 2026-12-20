@@ -3,8 +3,8 @@
 
 use std::{cell::LazyCell, collections::BTreeMap};
 
-use super::{Names, pascal};
-use crate::{model::Element, plan::import_map::LibraryImportMap};
+use super::{ModuleImports, Names, pascal};
+use crate::model::Element;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use sofi_types::element::TagName;
@@ -34,7 +34,7 @@ mod guard;
 pub(crate) use guard::fouc_guard;
 
 /// The `IMPORT_MAP` and `IMPORT_MAP_TAG` constants holding `imports`.
-pub(crate) fn import_map(imports: &str) -> TokenStream {
+pub(super) fn import_map(imports: &str) -> TokenStream {
     let tag_html = format!("<script type=\"importmap\">{imports}</script>");
     quote! {
         /// The import map that loads the library's modules and the packages
@@ -46,21 +46,14 @@ pub(crate) fn import_map(imports: &str) -> TokenStream {
     }
 }
 
-/// The variant names for `elements` in [`#tag`](items) order.
-pub(crate) fn element_variants(elements: &[Element]) -> Vec<Ident> {
-    variants(elements.iter())
-}
-
-/// `MODULE` and `DEPENDENCIES` per element, the `tag` enum with one variant
-/// per tag the file knows or depends on, and the `module_imports`,
-/// `script_tags`, `fouc_css_for`, `head_tags` and `render_page` functions over
-/// it; the client backends have no `tag` and skip these.
-pub(crate) fn items(
+/// Returns the variants in element-then-dependency order and the script items
+/// that use them. Client backends have no `tag` and skip these.
+pub(super) fn items(
     (elements, structs): (&[Element], &[Ident]),
-    outside: &[&Element],
+    outside: &[Element],
     tag: &Ident,
-    import_map: Option<&LibraryImportMap<'_>>,
-) -> TokenStream {
+    imports: &ModuleImports<'_>,
+) -> (Vec<Ident>, TokenStream) {
     let consts = elements.iter().zip(structs).map(|(element, name)| {
         let module = element.module.as_str();
         let dependencies = element.dependency_tags.iter().map(TagName::as_str);
@@ -74,24 +67,22 @@ pub(crate) fn items(
             }
         }
     });
-    let rows: Vec<&Element> = elements.iter().chain(outside.iter().copied()).collect();
+    let rows: Vec<&Element> = elements.iter().chain(outside).collect();
     if rows.is_empty() {
-        return empty_tag_items(tag);
+        return (Vec::new(), empty_tag_items(tag));
     }
     let variants = variants(rows.iter().copied());
     let row_count = rows.len();
     let words = row_count.div_ceil(64);
     let indices: Vec<usize> = (0..row_count).collect();
-    let (module_indices, module_count) = indexed_ids(rows.iter().map(|row| row.module.as_str()));
-    let urls: Vec<String> = rows
-        .iter()
-        .map(|row| {
-            import_map.and_then(|map| map.resolve_url(row.module.as_str())).unwrap_or_default()
-        })
-        .collect();
-    let (url_indices, url_count) = indexed_ids(urls.iter().map(String::as_str));
     let names: Vec<&str> = rows.iter().map(|row| row.tag.as_str()).collect();
     let modules: Vec<&str> = rows.iter().map(|row| row.module.as_str()).collect();
+    let urls: Vec<_> = modules
+        .iter()
+        .map(|module| imports.preload_urls.get(module).map(String::as_str).unwrap_or_default())
+        .collect();
+    let (module_indices, module_count) = indexed_ids(modules.iter().copied());
+    let (url_indices, url_count) = indexed_ids(urls.iter().copied());
     let dependencies = dependencies(&rows, &variants);
     let base_items = tag_enum_impl(
         tag,
@@ -112,12 +103,13 @@ pub(crate) fn items(
     );
     let free_fns = tag_free_fns(tag);
     let page = page_helpers(tag);
-    quote! {
+    let tokens = quote! {
         #(#consts)*
         #base_items
         #free_fns
         #page
-    }
+    };
+    (variants, tokens)
 }
 
 fn indexed_ids<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usize) {
@@ -209,7 +201,7 @@ struct TagRows<'a> {
     variants: &'a [Ident],
     names: &'a [&'a str],
     modules: &'a [&'a str],
-    urls: &'a [String],
+    urls: &'a [&'a str],
     dependencies: &'a [TokenStream],
     indices: &'a [usize],
     module_indices: &'a [usize],
@@ -536,7 +528,7 @@ fn page_helpers(tag: &Ident) -> TokenStream {
 
 /// The variant of each row: its manifest name in `UpperCamelCase`, numbered
 /// when two rows share one.
-fn variants<'a>(rows: impl Iterator<Item = &'a Element>) -> Vec<Ident> {
+pub(super) fn variants<'a>(rows: impl Iterator<Item = &'a Element>) -> Vec<Ident> {
     rows.scan(Names::default(), |taken, row| {
         Some(format_ident!("{}", taken.fresh(&pascal(row.manifest_tag.as_str()))))
     })

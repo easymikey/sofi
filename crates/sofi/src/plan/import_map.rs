@@ -35,7 +35,7 @@ impl LibraryImportMap<'_> {
 
     /// Resolves `specifier` using import map rules (exact match first,
     /// then longest trailing-`/` prefix match).
-    pub(crate) fn resolve_url(&self, specifier: &str) -> Option<String> {
+    pub(super) fn resolve_url(&self, specifier: &str) -> Option<String> {
         self.lookup(specifier).cloned().or_else(|| resolve_prefix(self, specifier))
     }
 
@@ -45,7 +45,7 @@ impl LibraryImportMap<'_> {
 
     /// Maps only `module_specifiers` to `bundle_url`: the bundle already
     /// holds every dependency, so the browser resolves just the entries.
-    pub(crate) fn bundle<'a>(
+    pub(super) fn bundle<'a>(
         bundle_url: &str,
         module_specifiers: impl Iterator<Item = &'a str>,
     ) -> Self {
