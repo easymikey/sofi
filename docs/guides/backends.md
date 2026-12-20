@@ -111,7 +111,7 @@ Raw attributes (`hx-post`, `data-*`, `aria-*`, ...) need somewhere to go. Declar
 With `experimental-htmx`, `maud_html!` checks `hx-*` attributes on native HTML tags, kit tags and the pass-through attributes of [local components](#local-components-experimental):
 
 - An unknown name is an error on the attribute with a hint, for example `hx-targt` gives ``unknown htmx attribute `hx-targt`; did you mean `hx-target`?``. `hx-on…` handlers are not checked.
-- `hx-swap` requires a value. Sofi checks string literals (including parenthesized literals) at compile time. Use `innerHTML`, `outerHTML`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`, `delete` or `none`, optionally followed by modifiers. Modifiers alone are also valid. `swap:`, `settle:`, `show:`, `scroll:`, `transition:`, `ignoreTitle:` and `focus-scroll:` require a nonempty value; Sofi does not interpret payloads such as selectors or durations.
+- `hx-swap` requires a value. Sofi checks string literals (including parenthesized literals) at compile time. Use `innerHTML`, `outerHTML`, `textContent`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`, `delete` or `none`, optionally followed by modifiers. Modifiers alone are also valid. `swap:`, `settle:`, `show:`, `scroll:`, `transition:`, `ignoreTitle:` and `focus-scroll:` require a nonempty value; Sofi does not interpret payloads such as selectors or durations.
 - `hx-swap=(expr)` takes a `sofi::HxSwap`, and `hx-swap=[expr]` takes an `Option<sofi::HxSwap>`. Parse runtime strings before rendering so the caller can handle `sofi::InvalidHxSwap`. Raw `String` and `&str` expressions do not compile.
 
 ```rust
@@ -123,7 +123,7 @@ fn button(input: &str, enabled: bool) -> Result<maud::Markup, InvalidHxSwap> {
 }
 ```
 
-`HxSwap::try_from` accepts either a `String` or a `&str`. For a reusable literal, `let outer = sofi::hx_swap!("outerHTML show:none");` checks the value at compile time without allocating.
+`HxSwap::try_from` accepts either a `String` or a `&str`. Match `InvalidHxSwap` variants to distinguish errors such as an unknown style from a missing modifier value. For a reusable literal, `const TEXT: sofi::HxSwap = sofi::hx_swap!("textContent show:none");` checks the value at compile time without allocating.
 
 To catch project-specific `data-*` typos, list the full names in `sofi.toml` when using [Cargo bundling](cargo-bundle.md):
 

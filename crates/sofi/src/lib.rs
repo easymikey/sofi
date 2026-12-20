@@ -243,15 +243,20 @@ pub use sofi_macros::component;
 #[doc(hidden)]
 pub use sofi_macros::checked_swap as __checked_swap;
 #[cfg(feature = "experimental-htmx")]
+#[doc(hidden)]
+pub use sofi_types::htmx::SwapLiteral as __SwapLiteral;
+#[cfg(feature = "experimental-htmx")]
 pub use sofi_types::htmx::{HxSwap, InvalidHxSwap};
 
 /// Creates an [`HxSwap`] from a string literal, rejecting invalid values at compile time.
 ///
+/// The result borrows the literal without allocating. For runtime values, use [`HxSwap::try_from`].
+///
 /// # Examples
 ///
 /// ```
-/// let outer: sofi::HxSwap = sofi::hx_swap!("outerHTML show:none");
-/// assert_eq!(outer.to_string(), "outerHTML show:none");
+/// const TEXT: sofi::HxSwap = sofi::hx_swap!("textContent show:none");
+/// assert_eq!(TEXT.to_string(), "textContent show:none");
 /// ```
 ///
 /// ```compile_fail
@@ -260,9 +265,13 @@ pub use sofi_types::htmx::{HxSwap, InvalidHxSwap};
 #[cfg(feature = "experimental-htmx")]
 #[macro_export]
 macro_rules! hx_swap {
-    ($value:literal $(,)?) => {
-        $crate::HxSwap::literal_or_none($crate::__checked_swap!($value))
-    };
+    ($value:literal $(,)?) => {{
+        struct Literal;
+        impl $crate::__SwapLiteral for Literal {
+            const VALUE: &'static ::core::primitive::str = $crate::__checked_swap!($value);
+        }
+        <Literal as $crate::__SwapLiteral>::SWAP
+    }};
 }
 
 /// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
