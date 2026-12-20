@@ -38,6 +38,7 @@ use sofi_core::{
     package_name::{PackageId, PackageName},
     report::{ExitStatus, Expected, FileChanges, FileOp, FileRole, Format, Report, WritePolicy},
 };
+use sofi_io::OutputSnapshot;
 
 /// Runs the command with the arguments of this process.
 ///
@@ -690,6 +691,7 @@ struct GeneratedWrite {
     path: PathBuf,
     source: StagedSource,
     guard_root: Option<PathBuf>,
+    original: Option<OutputSnapshot>,
     mode: Option<u32>,
     role: FileRole,
 }
@@ -697,6 +699,7 @@ struct GeneratedWrite {
 struct GeneratedRemove {
     path: PathBuf,
     guard_root: PathBuf,
+    original: Option<OutputSnapshot>,
 }
 
 struct PartitionedChanges<'r>(Vec<ClassifiedOp<'r>>);
@@ -736,29 +739,26 @@ enum ClassifiedOp<'r> {
     Remove(GeneratedRemove),
 }
 
-struct StagedWrite {
+struct StagedWrite<'a> {
     temp: tempfile::TempPath,
-    path: PathBuf,
-    role: FileRole,
+    write: &'a GeneratedWrite,
 }
 
-/// Executes `changes` in one staged order:
-/// validate all preconditions -> stage generated temp files -> commit CAS edits
-/// -> rename ordinary outputs then `mod.rs` -> execute guarded removals.
+/// Validates the batch and stages all outputs before committing guarded project edits,
+/// ordinary outputs, module roots and finally removals. Each publication is separate.
 fn commit_changes(
     changes: FileChanges,
     responses: &Responses,
     verbosity: Verbosity,
 ) -> Result<(), file::Error> {
     let grouped = partition_changes(changes, responses)?;
-    let staged: Vec<StagedWrite> =
-        grouped.writes().map(stage_generated).collect::<Result<_, _>>()?;
+    let staged = grouped.writes().map(stage_generated).collect::<Result<Vec<_>, _>>()?;
     grouped
         .project_edits()
         .into_iter()
         .try_for_each(|edit| commit_project_edit(edit, verbosity))?;
     let (module_roots, ordinary): (Vec<_>, Vec<_>) =
-        staged.into_iter().partition(|item| item.role == FileRole::ModuleRoot);
+        staged.into_iter().partition(|item| item.write.role == FileRole::ModuleRoot);
     ordinary
         .into_iter()
         .chain(module_roots)
@@ -788,11 +788,25 @@ fn classify_op(
             prepare_project_edit(path, bytes, (expected, order), responses)
                 .map(|edit| Some(ClassifiedOp::Project(edit)))
         }
+        FileOp::Write { bytes, policy: WritePolicy::Reconciled { guard_root, original } } => {
+            let snapshot =
+                original.as_deref().map(snapshot_text).unwrap_or(OutputSnapshot::Missing);
+            check_destination(Some(&guard_root), &path, Some(snapshot))?;
+            Ok(Some(ClassifiedOp::Write(GeneratedWrite {
+                role: FileRole::for_path(&path),
+                path,
+                source: StagedSource::Bytes(bytes),
+                guard_root: Some(guard_root),
+                original: Some(snapshot),
+                mode: None,
+            })))
+        }
         FileOp::Write { bytes, policy: WritePolicy::Generated { guard_root, mode, role } } => {
             validate_generated_write(GeneratedWrite {
                 path,
                 source: StagedSource::Bytes(bytes),
                 guard_root,
+                original: None,
                 mode,
                 role,
             })
@@ -802,15 +816,35 @@ fn classify_op(
             path,
             source: StagedSource::Copy(from),
             guard_root,
+            original: None,
             mode,
             role: FileRole::Ordinary,
         })
         .map(|opt| opt.map(ClassifiedOp::Write)),
-        FileOp::Remove { guard_root } => {
-            check_link(&guard_root, &path)?;
-            Ok(Some(ClassifiedOp::Remove(GeneratedRemove { path, guard_root })))
+        FileOp::Remove { guard_root, original } => {
+            let original = original.as_deref().map(snapshot_text);
+            check_destination(Some(&guard_root), &path, original)?;
+            Ok(Some(ClassifiedOp::Remove(GeneratedRemove { path, guard_root, original })))
         }
     }
+}
+
+fn snapshot_text(text: &str) -> OutputSnapshot {
+    OutputSnapshot::from(text.as_bytes())
+}
+
+fn check_destination(
+    root: Option<&Path>,
+    path: &Path,
+    original: Option<OutputSnapshot>,
+) -> Result<(), file::Error> {
+    if let Some(root) = root {
+        check_link(root, path)?;
+    }
+    if let Some(original) = original {
+        original.verify(path).map_err(|error| write_error(path.to_owned(), Cause::from(&error)))?;
+    }
+    Ok(())
 }
 
 fn prepare_project_edit(
@@ -826,9 +860,7 @@ fn prepare_project_edit(
 }
 
 fn validate_generated_write(write: GeneratedWrite) -> Result<Option<GeneratedWrite>, file::Error> {
-    if let Some(root) = &write.guard_root {
-        check_link(root, &write.path)?;
-    }
+    check_destination(write.guard_root.as_deref(), &write.path, write.original)?;
     let existing = std::fs::metadata(&write.path);
     if existing.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
         return Err(write_error(write.path, Cause::from(std::io::ErrorKind::IsADirectory)));
@@ -850,7 +882,7 @@ fn check_copy_source(from: &Path) -> Result<bool, file::Error> {
     Ok(false)
 }
 
-fn stage_generated(write: &GeneratedWrite) -> Result<StagedWrite, file::Error> {
+fn stage_generated(write: &GeneratedWrite) -> Result<StagedWrite<'_>, file::Error> {
     let failed = |error: std::io::Error| write_error(write.path.clone(), Cause::from(&error));
     let parent = write
         .path
@@ -870,7 +902,7 @@ fn stage_generated(write: &GeneratedWrite) -> Result<StagedWrite, file::Error> {
             stage_copy(parent, from, write.mode, existing_permissions).map_err(failed)?
         }
     };
-    Ok(StagedWrite { temp, path: write.path.clone(), role: write.role })
+    Ok(StagedWrite { temp, write })
 }
 
 fn stage_bytes(
@@ -969,15 +1001,20 @@ fn commit_project_edit(edit: &ProjectEdit<'_>, verbosity: Verbosity) -> Result<(
     Ok(())
 }
 
-fn persist_staged(item: StagedWrite, verbosity: Verbosity) -> Result<(), file::Error> {
-    let path = item.path;
-    item.temp.persist(&path).map_err(|err| write_error(path.clone(), Cause::from(&err.error)))?;
-    report_write(path, verbosity);
+fn persist_staged(item: StagedWrite<'_>, verbosity: Verbosity) -> Result<(), file::Error> {
+    let write = item.write;
+    check_destination(write.guard_root.as_deref(), &write.path, write.original)?;
+    match write.original {
+        Some(OutputSnapshot::Missing) => item.temp.persist_noclobber(&write.path),
+        Some(OutputSnapshot::Present(_)) | None => item.temp.persist(&write.path),
+    }
+    .map_err(|err| write_error(write.path.clone(), Cause::from(&err.error)))?;
+    report_write(write.path.clone(), verbosity);
     Ok(())
 }
 
 fn execute_remove(remove: GeneratedRemove) -> Result<(), file::Error> {
-    check_link(&remove.guard_root, &remove.path)?;
+    check_destination(Some(&remove.guard_root), &remove.path, remove.original)?;
     std::fs::remove_file(&remove.path)
         .map_err(|error| write_error(remove.path, Cause::from(&error)))
 }
@@ -1009,6 +1046,7 @@ fn report_write(path: PathBuf, verbosity: Verbosity) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sofi_core::exchange::{CodegenChanges, CodegenResponse, RunOptions};
 
     #[test]
     fn clap_preserves_the_typed_asset_path_failure() {
@@ -1172,6 +1210,91 @@ mod tests {
                 (std::ffi::OsString::from("mod.rs"), FileRole::ModuleRoot),
             ]
         );
+    }
+
+    fn reconciled(job: CodegenChanges) -> FileChanges {
+        let run = RunOptions { check: false, features: false, format: Format::Text };
+        run.report_response(CodegenResponse { jobs: vec![Ok(job)], custom_data_files: Ok(vec![]) })
+            .changes
+    }
+
+    #[rstest::rstest]
+    #[case::created(None, "")]
+    #[case::edited(Some("// Generated by sofi\n// orig"), "// Generated by sofi\n// mine")]
+    fn stale_plan_does_not_overwrite_an_edited_output(
+        #[case] old: Option<&str>,
+        #[case] edit: &str,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui.rs");
+        old.map(|text| std::fs::write(&path, text)).transpose().unwrap();
+        let new = "// Generated by sofi\n// next".to_owned();
+        let changes = reconciled(CodegenChanges {
+            root: dir.path().to_owned(),
+            write: BTreeMap::from([(path.clone(), (old.map(str::to_owned), new))]),
+            ..CodegenChanges::default()
+        });
+        std::fs::write(&path, edit).unwrap();
+        let result = commit_changes(changes, &Responses::default(), Verbosity::Quiet);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edit);
+        assert_eq!(
+            result,
+            Err(file::Error::Write { path, cause: std::io::ErrorKind::AlreadyExists.into() })
+        );
+    }
+
+    #[test]
+    fn stale_plan_does_not_delete_a_foreign_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("obsolete.rs");
+        let old = "// Generated by sofi";
+        std::fs::write(&path, old).unwrap();
+        let changes = reconciled(CodegenChanges {
+            root: dir.path().to_owned(),
+            write: BTreeMap::from([(dir.path().join("new.rs"), (None, old.to_owned()))]),
+            remove: BTreeMap::from([(path.clone(), old.to_owned())]),
+            ..CodegenChanges::default()
+        });
+        std::fs::write(&path, b"mine").unwrap();
+        let result = commit_changes(changes, &Responses::default(), Verbosity::Quiet);
+        assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(
+            result,
+            Err(file::Error::Write { path, cause: std::io::ErrorKind::AlreadyExists.into() })
+        );
+    }
+
+    #[test]
+    fn stale_plan_rechecks_both_destinations_after_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let module = dir.path().join("mod.rs");
+        let obsolete = dir.path().join("obsolete.rs");
+        let old = "// Generated by sofi\n// old";
+        std::fs::write(&module, old).unwrap();
+        std::fs::write(&obsolete, old).unwrap();
+        let changes = reconciled(CodegenChanges {
+            root: dir.path().to_owned(),
+            write: BTreeMap::from([(
+                module.clone(),
+                (Some(old.to_owned()), "// Generated by sofi".to_owned()),
+            )]),
+            remove: BTreeMap::from([(obsolete.clone(), old.to_owned())]),
+            ..CodegenChanges::default()
+        });
+        let responses = Responses::default();
+        let planned = partition_changes(changes, &responses).unwrap();
+        let staged = stage_generated(planned.writes().next().unwrap()).unwrap();
+        std::fs::write(&module, b"mine").unwrap();
+        std::fs::write(&obsolete, [0xff]).unwrap();
+        let write = persist_staged(staged, Verbosity::Quiet);
+        let remove = execute_remove(planned.into_removes().next().unwrap());
+        assert_eq!(std::fs::read(&module).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&obsolete).unwrap(), [0xff]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        let cause = Cause::from(std::io::ErrorKind::AlreadyExists);
+        assert_eq!(write, Err(file::Error::Write { path: module, cause }));
+        assert_eq!(remove, Err(file::Error::Write { path: obsolete, cause }));
     }
 
     #[cfg(unix)]

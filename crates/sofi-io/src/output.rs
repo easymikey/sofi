@@ -6,6 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sha2::{Digest as _, Sha256};
+
+use crate::OutputSnapshot;
+
 /// Lists immediate Rust siblings outside the planned outputs in a checked module directory.
 /// Paths are relative to `root`. A missing directory has no siblings.
 ///
@@ -126,6 +130,56 @@ pub fn compare_output<T>(
     expected: Option<&str>,
     on_change: impl FnOnce(File) -> io::Result<T>,
 ) -> io::Result<OutputStatus<T>> {
+    compare(path, header, expected, |_| {})?.read_changed(|mut file| {
+        file.rewind()?;
+        on_change(file)
+    })
+}
+
+/// Compares an output like [`compare_output`], fingerprinting the same bytes checked for
+/// ownership so an intervening edit cannot become the plan's baseline on a second read.
+///
+/// # Errors
+/// Returns any error opening, reading or repositioning the file, except a missing path.
+///
+/// # Examples
+/// ```
+/// let file = tempfile::NamedTempFile::new()?;
+/// std::fs::write(file.path(), b"// generated")?;
+/// let status = sofi_io::snapshot_output(file.path(), "// generated", None)?;
+/// assert!(matches!(status, sofi_io::OutputStatus::Changed(_)));
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn snapshot_output(
+    path: &Path,
+    header: &str,
+    expected: Option<&str>,
+) -> io::Result<OutputStatus<OutputSnapshot>> {
+    let mut hash = Sha256::new();
+    compare(path, header, expected, |chunk| hash.update(chunk))?
+        .read_changed(|_| Ok(OutputSnapshot::Present(hash.finalize().into())))
+}
+
+impl OutputStatus<File> {
+    fn read_changed<T>(
+        self,
+        read: impl FnOnce(File) -> io::Result<T>,
+    ) -> io::Result<OutputStatus<T>> {
+        match self {
+            Self::Missing => Ok(OutputStatus::Missing),
+            Self::Foreign => Ok(OutputStatus::Foreign),
+            Self::Unchanged => Ok(OutputStatus::Unchanged),
+            Self::Changed(file) => read(file).map(OutputStatus::Changed),
+        }
+    }
+}
+
+fn compare(
+    path: &Path,
+    header: &str,
+    expected: Option<&str>,
+    record: impl FnMut(&[u8]),
+) -> io::Result<OutputStatus<File>> {
     let mut file = match File::open(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(OutputStatus::Missing),
         result => result?,
@@ -136,14 +190,14 @@ pub fn compare_output<T>(
         return Ok(OutputStatus::Unchanged);
     }
     file.rewind()?;
-    if !generated(&mut file, header)? {
-        return Ok(OutputStatus::Foreign);
+    if generated(&mut file, header, record)? {
+        Ok(OutputStatus::Changed(file))
+    } else {
+        Ok(OutputStatus::Foreign)
     }
-    file.rewind()?;
-    on_change(file).map(OutputStatus::Changed)
 }
 
-fn generated(file: &mut File, header: &str) -> io::Result<bool> {
+fn generated(file: &mut File, header: &str, mut record: impl FnMut(&[u8])) -> io::Result<bool> {
     let mut buffer = vec![0; header.len()];
     match file.read_exact(&mut buffer) {
         Ok(()) if buffer == header.as_bytes() => buffer.clear(),
@@ -151,13 +205,16 @@ fn generated(file: &mut File, header: &str) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
         Err(error) => return Err(error),
     }
+    record(header.as_bytes());
     while file.take(8192).read_to_end(&mut buffer)? != 0 {
-        match str::from_utf8(&buffer) {
-            Ok(_) => buffer.clear(),
+        let valid = match str::from_utf8(&buffer) {
+            Ok(_) => buffer.len(),
             // Carry an incomplete code point into the next chunk.
-            Err(error) if error.error_len().is_none() => drop(buffer.drain(..error.valid_up_to())),
+            Err(error) if error.error_len().is_none() => error.valid_up_to(),
             Err(_) => return Ok(false),
-        }
+        };
+        record(buffer.get(..valid).ok_or(io::ErrorKind::InvalidData)?);
+        drop(buffer.drain(..valid));
     }
     Ok(buffer.is_empty())
 }
@@ -192,8 +249,13 @@ mod tests {
         let status = || compare_output(&path, header, None, io::read_to_string).unwrap();
         fs::write(&path, &text).unwrap();
         assert_eq!(status(), OutputStatus::Changed(text.clone()));
+        assert_eq!(
+            snapshot_output(&path, header, None).unwrap(),
+            OutputStatus::Changed(OutputSnapshot::from(text.as_bytes()))
+        );
         fs::write(&path, &text.as_bytes()[..text.len() - 1]).unwrap();
         assert_eq!(status(), OutputStatus::Foreign);
+        assert_eq!(snapshot_output(&path, header, None).unwrap(), OutputStatus::Foreign);
         fs::write(&path, [text.as_bytes(), &[0xff]].concat()).unwrap();
         assert_eq!(status(), OutputStatus::Foreign);
     }

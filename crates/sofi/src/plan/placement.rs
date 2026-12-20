@@ -4,13 +4,14 @@
 //! `files::write` (writes), `files::read` and `packages` (reads) and
 //! `sofi_io` (standalone formatting) and `build_script` (`run`).
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     iter::once,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
+use sofi_io::OutputSnapshot;
 use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
     element::TagName,
@@ -619,8 +620,8 @@ pub(crate) struct WritePlan {
     pub(crate) placements: Vec<GeneratedPlacement>,
     /// What every placement wants, merged.
     pub(crate) output: CodegenOutput,
-    write: BTreeSet<PathBuf>,
-    remove: BTreeSet<PathBuf>,
+    write: BTreeMap<PathBuf, OutputSnapshot>,
+    remove: BTreeMap<PathBuf, OutputSnapshot>,
 }
 
 impl WritePlan {
@@ -645,19 +646,16 @@ impl WritePlan {
                 problem: PlacementProblem::NotGenerated(root.join(conflict.path)),
             });
         check(conflicts.collect())?;
-        let write = output
-            .files
-            .keys()
-            .filter(|path| disk.get(*path) != Some(&write::Target::Unchanged))
-            .cloned()
-            .collect();
-        // Discovery includes only planned paths and immediate Rust siblings.
-        let remove = disk
+        // A listed sibling may have disappeared before it could be read.
+        let planned = |path: &Path| output.files.contains_key(path);
+        let (write, remove) = disk
             .into_iter()
-            .filter(|(_, status)| *status == write::Target::Changed(()))
-            .map(|(path, _)| path)
-            .filter(|path| !output.files.contains_key(path))
-            .collect();
+            .filter_map(|(path, status)| match status {
+                write::Target::Missing => planned(&path).then_some((path, OutputSnapshot::Missing)),
+                write::Target::Changed(original) => Some((path, original)),
+                write::Target::Unchanged | write::Target::Foreign => None,
+            })
+            .partition(|(path, _)| planned(path));
         Ok(Self { root: root.to_path_buf(), placements, output, write, remove })
     }
 
@@ -668,7 +666,11 @@ impl WritePlan {
 
     /// Writes the files that differ and removes the stale ones.
     pub(crate) fn apply(&self) -> Result<(), Error> {
-        let files = self.output.files.iter().filter(|(path, _)| self.write.contains(*path));
+        let files = self
+            .output
+            .files
+            .iter()
+            .filter_map(|(path, text)| Some((path, text, *self.write.get(path)?)));
         write::apply(&self.root, files, &self.remove)
     }
 }
@@ -934,7 +936,6 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 #[cfg(test)]
 mod tests {
     use sofi_testkit::fixture;
-    use std::collections::BTreeMap;
 
     use super::*;
 

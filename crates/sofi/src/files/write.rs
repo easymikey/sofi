@@ -10,7 +10,7 @@ use std::{
 use sofi_types::reconcile::GENERATED_HEADER;
 
 use crate::Error;
-use sofi_io::{OutputStatus, StagedFile};
+use sofi_io::{OutputSnapshot, OutputStatus, StagedFile};
 
 /// Returns a handle to standard output for build script directives.
 pub(crate) fn stdout() -> std::io::Stdout {
@@ -19,7 +19,7 @@ pub(crate) fn stdout() -> std::io::Stdout {
 
 pub use sofi_io::absent_watch_path;
 
-pub(crate) type Target = OutputStatus<()>;
+pub(crate) type Target = OutputStatus<OutputSnapshot>;
 
 /// Compares managed outputs without retaining their previous text or open handles.
 ///
@@ -45,7 +45,7 @@ pub(crate) fn target_disk_entries(
             let full = root.join(&path);
             check_read(root, &full)?;
             let expected = planned.get(&path).map(String::as_str);
-            let status = sofi_io::compare_output(&full, GENERATED_HEADER, expected, |_| Ok(()))
+            let status = sofi_io::snapshot_output(&full, GENERATED_HEADER, expected)
                 .map_err(|source| Error::Read { path: full, source })?;
             Ok((path, status))
         })
@@ -70,42 +70,50 @@ fn list_rs(
         .map_err(|source| Error::Read { path: full, source })
 }
 
-/// Writes the files `write` holds and removes `remove`, both under `root`,
-/// creating directories: every file is written beside its place first, then
-/// each moves into it, the `mod.rs` files last, so a failure while writing
-/// leaves every file as it was.
+/// Checks removals and stages all writes before publishing any file. Rechecks each
+/// destination before replacing or removing it; late failures do not roll back prior files.
 pub(crate) fn apply<'a>(
     root: &Path,
-    write: impl IntoIterator<Item = (&'a PathBuf, &'a String)>,
-    remove: &BTreeSet<PathBuf>,
+    write: impl IntoIterator<Item = (&'a PathBuf, &'a String, OutputSnapshot)>,
+    remove: &BTreeMap<PathBuf, OutputSnapshot>,
 ) -> Result<(), Error> {
+    for (path, original) in remove {
+        check_remove(root, &root.join(path), *original)?;
+    }
     let (module_roots, other_files): (Vec<_>, Vec<_>) = write
         .into_iter()
-        .map(|(path, text)| stage_file_under(root, &root.join(path), text.as_bytes()))
+        .map(|(path, text, original)| {
+            stage_file_under(root, &root.join(path), text.as_bytes(), original)
+        })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .partition(|staged| staged.target().file_name().is_some_and(|name| name == "mod.rs"));
-    other_files.into_iter().chain(module_roots).try_for_each(|staged| place(&staged))?;
-    remove.iter().try_for_each(|path| remove_under(root, &root.join(path)))
+    for staged in other_files.into_iter().chain(module_roots) {
+        place(root, &staged)?;
+    }
+    for (path, original) in remove {
+        let full = root.join(path);
+        check_remove(root, &full, *original)?;
+        sofi_io::remove_file(&full).map_err(|source| Error::Write { path: full, source })?;
+    }
+    Ok(())
 }
 
-/// Removes a stale generated file after checking its path under `root`.
-///
-/// # Errors
-///
-/// Returns an error if the path crosses a symbolic link below `root` or the file cannot be removed.
-pub(crate) fn remove_under(root: &Path, path: &Path) -> Result<(), Error> {
+fn check_remove(root: &Path, path: &Path, original: OutputSnapshot) -> Result<(), Error> {
     check_write(root, path)?;
-    sofi_io::remove_file(path).map_err(|source| Error::Write { path: path.to_owned(), source })
+    original.verify(path).map_err(|source| Error::Write { path: path.to_owned(), source })
 }
 
-/// `bytes` written beside `path`, after the links between `root` and `path`
-/// are refused and its directories are made.
-fn stage_file_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<StagedFile, Error> {
+fn stage_file_under(
+    root: &Path,
+    path: &Path,
+    bytes: &[u8],
+    original: OutputSnapshot,
+) -> Result<StagedFile, Error> {
     let failed = |source| Error::Write { path: path.to_path_buf(), source };
     check_write(root, path)?;
     path.parent().map(sofi_io::create_dir_all).unwrap_or(Ok(())).map_err(failed)?;
-    StagedFile::new(path, bytes).map_err(failed)
+    StagedFile::new_if_unchanged(path, bytes, original).map_err(failed)
 }
 
 fn check_write(root: &Path, path: &Path) -> Result<(), Error> {
@@ -153,7 +161,8 @@ pub fn link_under(root: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> 
         .transpose()
 }
 
-fn place(staged: &StagedFile) -> Result<(), Error> {
+fn place(root: &Path, staged: &StagedFile) -> Result<(), Error> {
+    check_write(root, staged.target())?;
     staged.commit().map_err(|source| Error::Write { path: staged.target().to_owned(), source })
 }
 
@@ -163,7 +172,7 @@ mod tests {
     use sofi_testkit::fixture;
 
     fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
-        place(&stage_file_under(root, path, bytes)?)
+        place(root, &stage_file_under(root, path, bytes, OutputSnapshot::Missing)?)
     }
 
     fn names(dir: &Path) -> Vec<PathBuf> {
@@ -178,11 +187,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fixture::write(dir.path().join("a.rs"), "old").unwrap();
         fixture::create_dir(dir.path().join("b.rs")).unwrap();
-        let write = BTreeMap::from([
-            (PathBuf::from("a.rs"), "new".to_owned()),
-            (PathBuf::from("b.rs"), "new".to_owned()),
-        ]);
-        let result = apply(dir.path(), &write, &BTreeSet::new());
+        let new = "new".to_owned();
+        let first = PathBuf::from("a.rs");
+        let second = PathBuf::from("b.rs");
+        let write = [
+            (&first, &new, OutputSnapshot::from("old".as_bytes())),
+            (&second, &new, OutputSnapshot::Missing),
+        ];
+        let result = apply(dir.path(), write, &BTreeMap::new());
         assert_eq!(
             (
                 result.is_err(),
@@ -201,9 +213,27 @@ mod tests {
         fixture::create_dir(root.join("sources")).unwrap();
         fixture::symlink(root.join("sources"), root.join("modules")).unwrap();
         let list = target_disk_entries(root, ["modules".into()], &BTreeMap::new());
-        let remove = apply(root, &BTreeMap::new(), &BTreeSet::from(["modules/old.rs".into()]));
+        let stale =
+            BTreeMap::from([("modules/old.rs".into(), OutputSnapshot::from("old".as_bytes()))]);
+        let remove = apply(root, [], &stale);
         assert!(matches!(list, Err(Error::Symlink { .. })));
         assert!(matches!(remove, Err(Error::Symlink { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_introduced_after_staging_prevents_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let modules = root.join("ui");
+        let moved = root.join("moved");
+        let path = modules.join("mod.rs");
+        let staged = stage_file_under(root, &path, b"new", OutputSnapshot::Missing).unwrap();
+        sofi_io::rename(&modules, &moved).unwrap();
+        fixture::symlink(&moved, &modules).unwrap();
+        let result = place(root, &staged);
+        assert!(matches!(result, Err(Error::Symlink { .. })));
+        assert_eq!(sofi_io::symlink_metadata(&path).unwrap_err().kind(), ErrorKind::NotFound);
     }
 
     #[cfg(unix)]
@@ -289,15 +319,42 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "pretty", feature = "maud"))]
+    #[rstest::rstest]
+    #[case::write("mod.rs", "// mine")]
+    #[case::remove("obsolete.rs", "// Generated by sofi\n// mine")]
+    fn stale_plan_preserves_edits_to_modules(#[case] name: &str, #[case] edit: &str) {
+        use crate::codegen::{HeaderFormat, Link};
+        use crate::maud::{Codegen, Elements};
+
+        let dir = tempfile::tempdir().unwrap();
+        let modules = dir.path().join("ui");
+        fixture::create_dir(&modules).unwrap();
+        let path = modules.join(name);
+        fixture::write(&path, "// Generated by sofi\n// orig").unwrap();
+        let elements =
+            Elements::from_manifest_json(include_str!("../../../../tests/fixtures/button.json"));
+        let plan = Codegen::modules("ui", elements)
+            .generate_placements(HeaderFormat::Included, |_| Link::Mod)
+            .plan_writes(Ok(dir.path()))
+            .unwrap();
+        fixture::write(&path, edit).unwrap();
+        let result = plan.apply();
+        assert_eq!(fixture::read_text(&path).unwrap(), edit);
+        assert_eq!(names(&modules), [PathBuf::from(name)]);
+        assert!(matches!(result, Err(Error::Write { .. })));
+    }
+
     #[test]
     fn apply_writes_new_paths_and_removes_stale_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let stale = root.join("old.rs");
         fixture::write(&stale, "old").unwrap();
-        let write = BTreeMap::from([(PathBuf::from("out/a.rs"), "text".to_owned())]);
-        let remove = BTreeSet::from([PathBuf::from("old.rs")]);
-        apply(root, &write, &remove).unwrap();
+        let path = PathBuf::from("out/a.rs");
+        let text = "text".to_owned();
+        let remove = BTreeMap::from([("old.rs".into(), OutputSnapshot::from("old".as_bytes()))]);
+        apply(root, [(&path, &text, OutputSnapshot::Missing)], &remove).unwrap();
         assert_eq!(fixture::read_text(root.join("out/a.rs")).unwrap(), "text");
         assert_eq!(sofi_io::symlink_metadata(&stale).unwrap_err().kind(), ErrorKind::NotFound);
     }

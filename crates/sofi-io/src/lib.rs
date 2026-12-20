@@ -8,9 +8,9 @@ use std::{
 };
 
 mod output;
-pub use output::{OutputStatus, compare_output, module_siblings, unchanged};
+pub use output::{OutputStatus, compare_output, module_siblings, snapshot_output, unchanged};
 mod stage;
-pub use stage::StagedFile;
+pub use stage::{OutputSnapshot, StagedFile};
 mod watch;
 pub use std::fs::{DirEntry, File, Metadata};
 pub use watch::absent_watch_path;

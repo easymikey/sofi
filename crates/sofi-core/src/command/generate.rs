@@ -5,6 +5,7 @@ pub(crate) mod libraries;
 pub(crate) mod work;
 
 use alloc::{
+    borrow::Cow,
     collections::{BTreeMap, btree_map::Entry},
     sync::Arc,
 };
@@ -18,7 +19,7 @@ use crate::{
     command::Command,
     diagnostics,
     plan::{Plan, Project, answer::Generated},
-    report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report},
+    report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report, WritePolicy},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
@@ -265,22 +266,29 @@ pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format:
     }
 }
 
-fn file_changes(run: RunOptions, changes: &CodegenChanges) -> FileChanges {
+fn file_changes(run: RunOptions, changes: Cow<'_, CodegenChanges>) -> FileChanges {
     if run.check {
         return FileChanges::new();
     }
-    let after_writes = changes.write.iter().fold(FileChanges::new(), |plan, (path, (_, new))| {
-        plan.with_generated_write(path.clone(), new.as_bytes().to_vec(), Some(changes.root.clone()))
+    let CodegenChanges { root, write, remove, .. } = changes.into_owned();
+    let writes = write.into_iter().map(|(path, (original, new))| {
+        let policy = WritePolicy::Reconciled { guard_root: root.clone(), original };
+        (path, FileOp::Write { bytes: new.into_bytes(), policy })
     });
-    changes.remove.keys().fold(after_writes, |plan, path| {
-        plan.with_generated_remove(path.clone(), changes.root.clone())
-    })
+    let removals = remove.into_iter().map(|(path, old)| {
+        (path, FileOp::Remove { guard_root: root.clone(), original: Some(old) })
+    });
+    writes.chain(removals).collect()
 }
 
 impl RunOptions {
     /// What one job's `changes` write and say: under `--check` nothing is done
     /// and the changes are drift.
     pub fn report(self, changes: &CodegenChanges) -> Report {
+        self.job_report(Cow::Borrowed(changes))
+    }
+
+    fn job_report(self, changes: Cow<'_, CodegenChanges>) -> Report {
         let drift = !changes.write.is_empty() || !changes.remove.is_empty();
         let status = match (self.check, drift) {
             (true, true) => ExitStatus::Failure,
@@ -292,7 +300,7 @@ impl RunOptions {
             (true, Format::Text) => changes.features_table().into_iter().collect(),
             (false, _) | (true, Format::Json) => Vec::new(),
         };
-        let messages = change_lines(self, changes);
+        let messages = change_lines(self, &changes);
         let (lines, stderr) = match self.format {
             Format::Json => (table.into_iter().chain(messages).collect(), Vec::new()),
             Format::Text => (table, messages),
@@ -309,7 +317,7 @@ impl RunOptions {
             Err(errors) => error_report(errors),
         };
         let job_reports = jobs.into_iter().map(|job| match job {
-            Ok(changes) => self.report(&changes),
+            Ok(changes) => self.job_report(Cow::Owned(changes)),
             Err(errors) => error_report(errors),
         });
         combine_reports(job_reports.chain([custom_data_report]), self.format)
@@ -508,7 +516,7 @@ mod tests {
 
     #[test]
     fn root_empty_output_and_parent_custom_data_keep_independent_guard_roots() {
-        use crate::report::{FileRole, WritePolicy};
+        use crate::report::FileRole;
 
         let response = CodegenResponse {
             jobs: vec![Ok(CodegenChanges {
@@ -525,7 +533,7 @@ mod tests {
             report.changes.get(Path::new("ui.rs")),
             Some(&FileOp::Write {
                 bytes: b"pub fn ui() {}\n".to_vec(),
-                policy: WritePolicy::generated(Some(PathBuf::new()), None, FileRole::Ordinary),
+                policy: WritePolicy::Reconciled { guard_root: PathBuf::new(), original: None },
             })
         );
         assert_eq!(
@@ -551,7 +559,7 @@ mod tests {
 
     #[test]
     fn merge_reports_preserves_guarded_project_and_rejects_path_collisions() {
-        use crate::report::{Expected, WritePolicy};
+        use crate::report::Expected;
 
         let project_report = Report::config_edit("sofi.toml".into(), "[pins]\n".into());
         let first_gen = RUN.report(&CodegenChanges {
