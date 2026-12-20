@@ -506,12 +506,9 @@ fn attribute_value(kind: &ValueKind) -> (TokenStream, BTreeSet<Helper>) {
             (quote! { Some(self::js_number(value)) }, BTreeSet::from([Helper::JsNumber]))
         }
         AttributeFormat::Json(shape) => {
-            let BackendOutput { tokens: write, helpers, .. } =
+            let BackendOutput { tokens: json, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));
-            (
-                quote! { let value = &value; let out = &mut String::new(); #write Some(out.clone()) },
-                helpers,
-            )
+            (quote! { let value = &value; Some(#json) }, helpers)
         }
         AttributeFormat::Open => (quote! { Some(value.to_string()) }, BTreeSet::new()),
         AttributeFormat::Literals => (quote! { Some(value.as_str().to_owned()) }, BTreeSet::new()),

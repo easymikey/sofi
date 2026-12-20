@@ -798,12 +798,16 @@ pub(crate) fn can_emit_markup_tag(
     tag.is_ascii() && tag.split('-').all(|part| parse_ident.parse_str(part).is_ok())
 }
 
-/// Statements appending the reference `value` of `shape` as JSON to the
-/// `out: &mut String` in scope. The helpers they call are in the result.
+/// An owned JSON expression for a borrowed property, with its required helpers.
 #[must_use]
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 pub(crate) fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
-    let (tokens, helpers) = crate::codegen::json_write_statements(shape, value);
+    let (write, helpers) = crate::codegen::json_write_statements(shape, value);
+    let tokens = quote::quote! {{
+        let mut text = String::new();
+        { let out = &mut text; #write }
+        text
+    }};
     BackendOutput { tokens, helpers, ..BackendOutput::default() }
 }
 

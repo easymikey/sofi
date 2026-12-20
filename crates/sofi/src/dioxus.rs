@@ -595,18 +595,9 @@ fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeS
             (quote! { #field.map(self::js_number) }, BTreeSet::from([Helper::JsNumber]))
         }
         AttributeFormat::Json(shape) => {
-            let BackendOutput { tokens: write, helpers, .. } =
+            let BackendOutput { tokens: json, helpers, .. } =
                 json_value_expression(shape, &format_ident!("value"));
-            (
-                quote! {
-                    #field.as_ref().map(|value| {
-                        let mut text = String::new();
-                        { let out = &mut text; #write }
-                        text
-                    })
-                },
-                helpers,
-            )
+            (quote! { #field.as_ref().map(|value| #json) }, helpers)
         }
         AttributeFormat::Open => {
             (quote! { #field.as_ref().map(ToString::to_string) }, BTreeSet::new())
