@@ -265,3 +265,24 @@ pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTyp
         }
     }
 }
+
+/// Element renderers also escape formatted values, not just string slices.
+pub(super) fn write_escaped() -> TokenStream {
+    let writer = sofi_codegen::escaping();
+    quote! {
+        #writer
+
+        fn write_escaped_display(
+            f: &mut core::fmt::Formatter<'_>,
+            value: &dyn core::fmt::Display,
+        ) -> core::fmt::Result {
+            struct EscapeWriter<'a, 'b>(&'a mut core::fmt::Formatter<'b>);
+            impl core::fmt::Write for EscapeWriter<'_, '_> {
+                fn write_str(&mut self, s: &str) -> core::fmt::Result {
+                    write_escaped(self.0, s)
+                }
+            }
+            core::fmt::Write::write_fmt(&mut EscapeWriter(f), format_args!("{value}"))
+        }
+    }
+}

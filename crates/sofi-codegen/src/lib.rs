@@ -5,7 +5,8 @@
 //! it never reads a manifest, invokes a formatter or opens an asset.
 //!
 //! Generate one import map and one set of registration helpers per module.
-//! Include [`escaping`] once, even when element renderers also use it.
+//! For nonempty registration, include [`escaping`] once. Element renderers
+//! can reuse the same writer.
 //!
 //! ```
 //! use quote::{format_ident, quote};
@@ -18,8 +19,8 @@
 //! };
 //! let map = import_map(r#"{"imports":{"kit/":"/kit/"}}"#);
 //! let scripts = registration(&format_ident!("Tag"), &[panel]);
-//! let writers = escaping();
-//! let module = quote! { #map #scripts #writers };
+//! let writer = escaping();
+//! let module = quote! { #map #scripts #writer };
 //! # syn::parse2::<syn::File>(module)?;
 //! # Ok(())
 //! # }
@@ -42,13 +43,13 @@ pub use assets::{Head, HeadMarkup, OutputMode, asset_helpers};
 pub use guard::bundle_head;
 pub use scripts::{Script, import_map, registration};
 
-/// Emits the escaping writers shared by preload URLs, attributes and text.
+/// Emits the escaping writer shared by preload URLs, attributes and text.
 ///
 /// # Examples
 ///
 /// ```
-/// let writers = sofi_codegen::escaping();
-/// # syn::parse2::<syn::File>(writers)?;
+/// let writer = sofi_codegen::escaping();
+/// # syn::parse2::<syn::File>(writer)?;
 /// # Ok::<(), syn::Error>(())
 /// ```
 #[must_use]
@@ -73,19 +74,6 @@ pub fn escaping() -> TokenStream {
                 last = idx + 1;
             }
             f.write_str(value.get(last..).unwrap_or_default())
-        }
-
-        fn write_escaped_display(
-            f: &mut core::fmt::Formatter<'_>,
-            value: &dyn core::fmt::Display,
-        ) -> core::fmt::Result {
-            struct EscapeWriter<'a, 'b>(&'a mut core::fmt::Formatter<'b>);
-            impl core::fmt::Write for EscapeWriter<'_, '_> {
-                fn write_str(&mut self, s: &str) -> core::fmt::Result {
-                    write_escaped(self.0, s)
-                }
-            }
-            core::fmt::Write::write_fmt(&mut EscapeWriter(f), format_args!("{value}"))
         }
     }
 }

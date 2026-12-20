@@ -32,7 +32,9 @@ mod json;
 mod pretty;
 mod scripts;
 
-use content::{ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types};
+use content::{
+    ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types, write_escaped,
+};
 use css::{StyleTypes, style, style_types, tokens_module};
 use docs::{allow_generated, write_raw_items};
 pub(crate) use docs::{code_text, docs};
@@ -776,7 +778,7 @@ impl Helper {
         match self {
             Self::WriteJsonStr => write_json_str(),
             Self::WriteGlobals => write_globals(),
-            Self::WriteEscaped => sofi_codegen::escaping(),
+            Self::WriteEscaped => write_escaped(),
             Self::JsNumber => js_number(),
         }
     }
