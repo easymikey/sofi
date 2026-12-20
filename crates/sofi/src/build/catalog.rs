@@ -3,7 +3,7 @@ use super::{
     BuildError,
     project::{Library, Project},
 };
-use crate::{Cache, Elements, TagName, codegen::BundleSource, used::UsedMentions};
+use crate::{Cache, Elements, TagName, plan::elements::BundleSource, used::UsedMentions};
 use serde::{Deserialize, Serialize};
 use sofi_core::codegen::Backend;
 use std::collections::{BTreeMap, BTreeSet};
@@ -197,19 +197,23 @@ fn library<B: crate::Backend + Default>(
 
 fn catalog(generated: BundleSource, bundle: Option<&str>) -> (Vec<Component>, String) {
     let rows = generated
-        .entries
+        .elements
         .into_iter()
-        .map(|entry| {
+        .zip(generated.names.into_iter().map(Some))
+        .chain(generated.dependencies.into_iter().map(|element| (element, None)))
+        .map(|(element, names)| {
             // Persist dependency-only rows with no builder and the legacy empty variant.
             let (builder, variant) =
-                entry.names.map(|names| (Some(names.builder), names.variant)).unwrap_or_default();
+                names.map(|(builder, variant)| (Some(builder), variant)).unwrap_or_default();
             Component {
-                tag: entry.tag,
-                original: entry.original,
+                tag: element.tag,
+                original: element.manifest_tag,
                 builder,
                 variant,
-                module: EntrySpecifier(bundle.map(str::to_owned).unwrap_or(entry.module)),
-                dependencies: entry.dependencies,
+                module: EntrySpecifier(
+                    bundle.unwrap_or_else(|| element.module.as_str()).to_owned(),
+                ),
+                dependencies: element.dependency_tags,
             }
         })
         .collect();

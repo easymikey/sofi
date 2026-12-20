@@ -30,11 +30,11 @@ pub(super) fn named_union_enum(
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();
     if let Some(literals) = literals {
         let other = other_variant(variants);
-        let mut seen = crate::Seen::default();
+        let mut seen = super::Seen::default();
         let parse_arms = literals
             .iter()
             .zip(variants)
-            .filter(|&(lit, _)| seen.record(*lit))
+            .filter(|&(lit, _)| super::record(&mut seen, *lit))
             .map(|(lit, variant)| quote! { #lit => Self::#variant, });
         let serde_impls = json.serde.then(|| literal_serde_impls(name));
         return quote! {
@@ -149,7 +149,8 @@ fn literal_serde_impls(name: &Ident) -> TokenStream {
 /// The catch-all variant prefers `Other`, then `OtherValue` with a suffix if needed.
 pub(super) fn other_variant(variants: &[Ident]) -> Ident {
     if variants.iter().any(|v| v == "Other") {
-        let taken = variants.iter().map(ToString::to_string).collect();
+        let taken =
+            variants.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
         let name = Names { taken, ..Names::default() }.fresh("OtherValue");
         format_ident!("{name}")
     } else {

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sofi_codegen::engine::tooling::property_type as js_property_type;
 use sofi_types::{
     diff::{Change, Magnitude},
     element::TagName,
@@ -149,10 +150,6 @@ fn property_changes(
 
 fn changed_type(label: &str, before: &str, after: &str) -> Option<(Magnitude, String)> {
     (before != after).then(|| (Magnitude::Major, format!("{label} type `{before}` → `{after}`")))
-}
-
-fn js_property_type(ty: &JsPropertyType) -> String {
-    crate::codegen::property_type_of(ty).0.to_string().replace(" :: ", "::")
 }
 
 fn modelled_kind(ty: &JsPropertyType) -> Option<&ValueKind> {

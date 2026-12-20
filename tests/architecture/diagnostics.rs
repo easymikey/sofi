@@ -89,7 +89,9 @@ fn detail_only(path: &Path, name: &Ident) -> bool {
     (path.ends_with("sofi-core/src/event.rs") && name == "Event")
         || (path.ends_with("sofi-types/src/codegen.rs")
             && matches!(name.to_string().as_str(), "Member" | "Omission" | "Suggestion"))
-        || (path.ends_with("sofi/src/error.rs") && name == "GenerationError")
+        || (name == "GenerationError"
+            && (path.ends_with("sofi/src/error.rs")
+                || path.ends_with("sofi-codegen/src/engine/error.rs")))
 }
 
 #[derive(Default)]

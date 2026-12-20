@@ -1332,9 +1332,6 @@ dependencies = [
 name = "sofi"
 version = "0.5.0"
 dependencies = [
- "css-tokenize",
- "deunicode",
- "heck",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -1343,14 +1340,11 @@ dependencies = [
  "oxc_resolver",
  "oxc_span",
  "oxc_syntax",
- "proc-macro2",
- "quote",
  "serde",
  "serde_json",
  "sofi-codegen",
  "sofi-fs",
  "sofi-types",
- "syn 3.0.10",
  "thiserror",
  "wildmatch",
 ]
@@ -1359,9 +1353,15 @@ dependencies = [
 name = "sofi-codegen"
 version = "0.1.0"
 dependencies = [
+ "css-tokenize",
+ "deunicode",
+ "heck",
  "proc-macro2",
  "quote",
+ "serde_json",
  "sofi-types",
+ "syn 3.0.10",
+ "thiserror",
 ]
 
 [[package]]

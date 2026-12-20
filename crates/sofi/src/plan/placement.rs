@@ -11,6 +11,9 @@ use std::{
     sync::Arc,
 };
 
+use sofi_codegen::engine::RustFile;
+#[cfg(feature = "pretty")]
+use sofi_codegen::engine::{Gating, Link, ModuleLayout};
 use sofi_fs::OutputSnapshot;
 use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
@@ -20,13 +23,10 @@ use sofi_types::{
 };
 
 use super::elements::GeneratedSource;
-#[cfg(feature = "pretty")]
-use crate::codegen::{Gating, Link};
 #[cfg(feature = "tooling")]
 use crate::model;
 use crate::{
     Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem, build_host,
-    codegen,
     error::{GenerationError, all, both, check},
     files::write,
 };
@@ -57,6 +57,16 @@ use crate::{
 pub struct Codegen {
     placements: Vec<Placement>,
     pub(super) warnings: Warnings,
+}
+
+/// Whether a generated file is written as a standalone Rust module (`mod x;`)
+/// or an `OUT_DIR` fragment loaded via `include!()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderFormat {
+    /// Formats checked-in modules with rustfmt when available.
+    Standalone,
+    /// Omits inner attributes so `include!()` accepts the file even after other items.
+    Included,
 }
 
 /// Suppression wins when plans combine; the default is the identity.
@@ -129,7 +139,10 @@ enum Layout {
 /// mix backends.
 trait Describe: fmt::Debug + Send + Sync {
     fn manifest_path(&self) -> &Path;
-    fn produce_source(&self) -> Result<GeneratedSource, Errors>;
+    fn produce_source(
+        &self,
+        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
+    ) -> Result<GeneratedSource, Errors>;
 }
 
 impl<B: Backend + Default + 'static> Describe for Elements<B> {
@@ -137,8 +150,14 @@ impl<B: Backend + Default + 'static> Describe for Elements<B> {
         &self.manifest
     }
 
-    fn produce_source(&self) -> Result<GeneratedSource, Errors> {
-        self.generate_source()
+    fn produce_source(
+        &self,
+        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
+    ) -> Result<GeneratedSource, Errors> {
+        self.generate_source(
+            #[cfg(feature = "pretty")]
+            split,
+        )
     }
 }
 
@@ -247,7 +266,7 @@ impl Codegen {
     /// # }
     /// ```
     pub fn output(&self) -> Result<CodegenOutput, Errors> {
-        self.output_for(codegen::HeaderFormat::Standalone).map(|(output, _)| output)
+        self.output_for(HeaderFormat::Standalone).map(|(output, _)| output)
     }
 
     /// Returns the same files as [`Self::output`] and editor data from the same
@@ -271,7 +290,7 @@ impl Codegen {
     pub fn output_with_custom_data(
         &self,
     ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
-        let (output, placements) = self.output_for(codegen::HeaderFormat::Standalone)?;
+        let (output, placements) = self.output_for(HeaderFormat::Standalone)?;
         Ok((output, custom_data(&placements)))
     }
 
@@ -306,7 +325,7 @@ impl Codegen {
     }
 
     #[cfg(feature = "tooling")]
-    fn prepare_standalone(&self) -> PlacementResults<codegen::RustFile> {
+    fn prepare_standalone(&self) -> PlacementResults<RustFile> {
         self.prepare(
             #[cfg(feature = "pretty")]
             |_| Link::Mod,
@@ -315,7 +334,7 @@ impl Codegen {
 
     fn output_for(
         &self,
-        format: codegen::HeaderFormat,
+        format: HeaderFormat,
     ) -> Result<(CodegenOutput, Vec<GeneratedPlacement>), Errors> {
         #[cfg(feature = "pretty")]
         let results = self.generate_placements(format, |_| Link::Mod);
@@ -337,9 +356,9 @@ impl Codegen {
     /// or removed.
     pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
+        let results = self.generate_placements(HeaderFormat::Standalone, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements(codegen::HeaderFormat::Standalone);
+        let results = self.generate_placements(HeaderFormat::Standalone);
         let write_plan = results.plan_writes(Ok(root.as_ref()))?;
         write_plan.apply()?;
         Ok(write_plan.output)
@@ -350,7 +369,7 @@ impl Codegen {
     /// the directory.
     pub(crate) fn generate_placements(
         &self,
-        format: codegen::HeaderFormat,
+        format: HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
     ) -> PlacementResults {
         let pending = self.prepare(
@@ -359,8 +378,8 @@ impl Codegen {
         );
         let plans = std::slice::from_ref(&pending);
         let mut formatter = match format {
-            codegen::HeaderFormat::Included => Formatter::InMemory,
-            codegen::HeaderFormat::Standalone => Formatter::standalone(plans),
+            HeaderFormat::Included => Formatter::InMemory,
+            HeaderFormat::Standalone => Formatter::standalone(plans),
         };
         pending.finish(&mut formatter)
     }
@@ -368,7 +387,7 @@ impl Codegen {
     fn prepare(
         &self,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> PlacementResults<codegen::RustFile> {
+    ) -> PlacementResults<RustFile> {
         let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
             .placements
             .iter()
@@ -395,7 +414,7 @@ impl Codegen {
 fn place_checked(
     checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Vec<Placed<codegen::RustFile>> {
+) -> Vec<Placed<RustFile>> {
     checked
         .into_iter()
         .filter_map(|(placement, path)| Some((placement, path.ok()?)))
@@ -469,7 +488,7 @@ enum Formatter {
 }
 
 impl Formatter {
-    fn standalone(plans: &[PlacementResults<codegen::RustFile>]) -> Self {
+    fn standalone(plans: &[PlacementResults<RustFile>]) -> Self {
         let raw = plans
             .iter()
             .flat_map(|plan| plan.results.iter().flatten())
@@ -481,7 +500,7 @@ impl Formatter {
         }
     }
 
-    fn render(&mut self, file: &codegen::RustFile) -> Result<String, GenerationError> {
+    fn render(&mut self, file: &RustFile) -> Result<String, GenerationError> {
         match self {
             Self::InMemory => Ok(file.included()),
             Self::Formatted(files) => files
@@ -493,10 +512,7 @@ impl Formatter {
     }
 }
 
-fn render_placement(
-    result: Placed<codegen::RustFile>,
-    formatter: &mut Formatter,
-) -> Placed<String> {
+fn render_placement(result: Placed<RustFile>, formatter: &mut Formatter) -> Placed<String> {
     let (placement, files) = result?;
     let files = files
         .into_iter()
@@ -506,7 +522,7 @@ fn render_placement(
     Ok((placement, files))
 }
 
-impl PlacementResults<codegen::RustFile> {
+impl PlacementResults<RustFile> {
     fn finish(self, formatter: &mut Formatter) -> PlacementResults {
         let results =
             self.results.into_iter().map(|result| render_placement(result, formatter)).collect();
@@ -721,7 +737,7 @@ impl Placement {
         &self,
         path: PlacementPath,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> Placed<codegen::RustFile> {
+    ) -> Placed<RustFile> {
         let manifest = self.elements.manifest_path();
         place(
             self,
@@ -737,27 +753,27 @@ fn place(
     placement: &Placement,
     path: PlacementPath,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Placed<codegen::RustFile> {
-    let source = placement.elements.produce_source()?;
-    let (destination, files) = match placement.layout {
-        Layout::File => {
-            (Destination::File, vec![(path.0.clone(), source.module_source.into_file())])
-        }
+) -> Placed<RustFile> {
+    #[cfg(feature = "pretty")]
+    let dir = match placement.layout {
+        Layout::File => None,
+        Layout::Modules(gating) => Some((path.slashed(), gating)),
+    };
+    let source = placement.elements.produce_source(
         #[cfg(feature = "pretty")]
-        Layout::Modules(gating) => {
-            let dir = path.slashed();
-            let split = codegen::split_with(
-                source.module_source,
-                &source.elements,
-                &source.structs,
-                codegen::ModuleLayout { link: link(&dir), gating },
-            )?;
+        dir.as_ref().map(|(dir, gating)| ModuleLayout { link: link(dir), gating: *gating }),
+    )?;
+    let output = source.output;
+    let (destination, files) = match placement.layout {
+        Layout::File => (Destination::File, vec![(path.0.clone(), output.root)]),
+        #[cfg(feature = "pretty")]
+        Layout::Modules(_) => {
             let parent = path.as_path();
-            let root = (parent.join("mod.rs"), split.shared);
+            let root = (parent.join("mod.rs"), output.root);
             let files = once(root)
-                .chain(split.files.into_iter().map(|(name, text)| (parent.join(name), text)))
+                .chain(output.files.into_iter().map(|(name, file)| (parent.join(name), file)))
                 .collect();
-            let features = split.features.map(FeatureTable::from_map);
+            let features = output.features.map(FeatureTable::from_map);
             (Destination::Modules { features }, files)
         }
     };
@@ -765,7 +781,7 @@ fn place(
         manifest: placement.elements.manifest_path().to_path_buf(),
         path,
         destination,
-        diagnostics: source.diagnostics,
+        diagnostics: output.diagnostics,
         inputs: source.inputs,
         package_json: source.package_json,
         #[cfg(feature = "tooling")]
@@ -878,7 +894,7 @@ pub(crate) struct ModuleParts {
     #[cfg(feature = "tooling")]
     pub(crate) elements: Vec<model::Element>,
     /// The rendered single-file source (`Send + Sync`).
-    pub(crate) module_source: codegen::RenderedSource,
+    pub(crate) module_source: String,
 }
 
 impl GeneratedModule {
@@ -913,9 +929,15 @@ impl Describe for CountingGenerator {
         self.inner.manifest_path()
     }
 
-    fn produce_source(&self) -> Result<GeneratedSource, Errors> {
+    fn produce_source(
+        &self,
+        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
+    ) -> Result<GeneratedSource, Errors> {
         self.generation_count.fetch_add(1, Ordering::SeqCst);
-        self.inner.generate_source()
+        self.inner.generate_source(
+            #[cfg(feature = "pretty")]
+            split,
+        )
     }
 }
 
@@ -936,7 +958,7 @@ mod tests {
 
     // Exercise placement and validation without starting a rustfmt process.
     fn generated(plan: &Codegen) -> Result<CodegenOutput, Errors> {
-        plan.output_for(codegen::HeaderFormat::Included).map(|(output, _)| output)
+        plan.output_for(HeaderFormat::Included).map(|(output, _)| output)
     }
 
     #[cfg(feature = "pretty")]
@@ -1046,9 +1068,9 @@ mod tests {
             .into();
 
         #[cfg(feature = "pretty")]
-        let results = plan.generate_placements(codegen::HeaderFormat::Included, |_| Link::Mod);
+        let results = plan.generate_placements(HeaderFormat::Included, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = plan.generate_placements(codegen::HeaderFormat::Included);
+        let results = plan.generate_placements(HeaderFormat::Included);
         assert_eq!(results.manifests.len(), 4);
         assert_eq!(generation_count.load(Ordering::SeqCst), 1);
 

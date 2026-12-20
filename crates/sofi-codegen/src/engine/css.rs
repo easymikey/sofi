@@ -1,6 +1,6 @@
 //! CSS helpers: typed custom property builders and part/state selectors.
 
-use crate::model::CssCustomProperty;
+use crate::ir::CssCustomProperty;
 
 /// `XxxStyle`: one setter per custom property of `element`, collecting
 /// `--name: value;` declarations for the `style` attribute. A repeated setter
@@ -378,12 +378,12 @@ pub(super) fn tokens_module(css_files: &[String], strip_prefix: Option<&str>) ->
     })
 }
 
-fn token_declarations(tokens: &crate::Seen<String>, name: impl Fn(&str) -> String) -> TokenStream {
+fn token_declarations(tokens: &super::Seen<String>, name: impl Fn(&str) -> String) -> TokenStream {
     if tokens.is_empty() {
         return TokenStream::new();
     }
     let mut taken = Names::default();
-    let consts = tokens.iter().map(|token| {
+    let consts = tokens.keys().map(|token| {
         let ident = format_ident!("{}", taken.fresh(&name(token)));
         let doc = format!(" CSS custom property `{}`.", code_text(token));
         let css_ident = sheet::css_identifier(token);
@@ -416,7 +416,7 @@ pub(crate) fn bundle_tokens(css: &[String]) -> TokenStream {
         &format_ident!("Theme"),
         "Theme classes declared by the bundled CSS.",
         "The class name to put on a theme container.",
-        themes.iter().map(|(name, class)| (name.as_str(), class.as_str(), None)),
+        themes.keys().map(|(name, class)| (name.as_str(), class.as_str(), None)),
     );
     quote! { #tokens #theme }
 }

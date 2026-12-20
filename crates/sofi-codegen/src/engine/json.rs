@@ -109,9 +109,9 @@ pub(super) struct Json {
     unions: Aliases<UnionMember>,
     objects: Aliases<Field>,
     /// Named enums already emitted.
-    pub(super) emitted_enums: crate::Seen<String>,
+    pub(super) emitted_enums: super::Seen<String>,
     /// Generated type methods already emitted, including JSON writers and client readers.
-    pub(super) emitted_methods: crate::Seen<(String, MethodKind)>,
+    pub(super) emitted_methods: super::Seen<(String, MethodKind)>,
     /// The runtime helpers the emitted code calls.
     pub(super) helpers: std::collections::BTreeSet<Helper>,
     /// With client readers, types get `from_js` and event details
@@ -149,8 +149,8 @@ impl Json {
             taken: TypeNames(taken),
             unions: BTreeMap::new(),
             objects: BTreeMap::new(),
-            emitted_enums: crate::Seen::default(),
-            emitted_methods: crate::Seen::default(),
+            emitted_enums: super::Seen::default(),
+            emitted_methods: super::Seen::default(),
             helpers: std::collections::BTreeSet::new(),
             interop,
             serde,
@@ -158,7 +158,7 @@ impl Json {
     }
 
     pub(super) fn claim_method(&mut self, name: String, kind: MethodKind) -> bool {
-        self.emitted_methods.record((name, kind))
+        super::record(&mut self.emitted_methods, (name, kind))
     }
 
     /// Place generated types before the port's own items, sharing runtime helpers.
@@ -222,7 +222,7 @@ fn intern<T: Ord + Clone>(
 
 /// Checks the names that would change if an event used its full base.
 pub(super) fn detail_name_taken(taken: &TypeNames, shape: &JsonShape, base: &str) -> bool {
-    let base_taken = || taken.0.taken.contains(base);
+    let base_taken = || taken.0.taken.contains_key(base);
     let child_taken = |inner: &JsonShape, suffix: &str| {
         detail_name_taken(taken, inner, &format!("{base}{suffix}"))
     };
@@ -323,7 +323,7 @@ fn union_items(
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
     let names = std::cell::LazyCell::new(|| variants(members));
-    if types.json.emitted_enums.record(id.to_string()) {
+    if super::record(&mut types.json.emitted_enums, id.to_string()) {
         let item = named_union_enum(id, members, &names, types.json);
         types.json.add(item);
     }

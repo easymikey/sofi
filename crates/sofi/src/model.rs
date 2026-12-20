@@ -15,8 +15,8 @@ pub(crate) use typescript::TypeAnalysis;
 pub(crate) use typescript::{TypeLookup, parse_in};
 
 pub(crate) use sofi_codegen::ir::{
-    Access, Attribute, AttributeFormat, AttributeReflection, CssCustomProperty, Detail, Element,
-    Event, Field, HostKind, HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath,
+    Access, Attribute, AttributeReflection, CssCustomProperty, Detail, Element, Event, Field,
+    HostKind, HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath,
     ModuleSpecifier, Named, Nullish, Presence, Property, Slot, SlotKey, Style, UnionMember,
     ValueKind, ValueType,
 };

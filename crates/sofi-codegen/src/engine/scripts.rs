@@ -1,16 +1,16 @@
-//! Projects the private element model onto the script generator's inputs.
+//! Projects the prepared elements onto the script generator's inputs.
 
-use super::{Element, Ident, ModuleImports, Names, TokenStream, format_ident, pascal};
-use sofi_codegen::Script;
+use super::{Element, Ident, Names, PreparedModule, TokenStream, format_ident, pascal};
+use crate::Script;
 
 /// The renderer and the build catalog must refer to the same allocated variants.
 pub(super) fn items(
-    (elements, structs): (&[Element], &[Ident]),
-    dependencies: &[Element],
-    tag: &Ident,
-    imports: &ModuleImports<'_>,
-) -> (Vec<Ident>, TokenStream) {
-    let rows = elements.iter().chain(dependencies);
+    input: &PreparedModule<'_>,
+    structs: &[Ident],
+    tag: Option<&Ident>,
+) -> Option<(Vec<Ident>, TokenStream)> {
+    let (tag, imports) = tag.zip(input.imports.as_ref())?;
+    let rows = input.elements.iter().chain(input.dependencies);
     let variants = variants(rows.clone());
     let scripts: Vec<_> = rows
         .zip(&variants)
@@ -27,8 +27,8 @@ pub(super) fn items(
             }
         })
         .collect();
-    let tokens = sofi_codegen::registration(tag, &scripts);
-    (variants, tokens)
+    let tokens = crate::registration(tag, &scripts);
+    Some((variants, tokens))
 }
 
 /// The variant of each row: its manifest name in `UpperCamelCase`, numbered

@@ -14,7 +14,7 @@ use super::{
 use crate::{
     Diagnostic,
     backend::FieldCode,
-    model::{Access, AttributeFormat},
+    ir::{Access, AttributeFormat},
 };
 use std::collections::BTreeMap;
 
@@ -147,7 +147,7 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
         .strip_prefix(prefix)
         .map(|event| format!("{name}{}Detail", pascal(event)))
         .filter(|name| {
-            !json.taken.0.taken.contains(name) && !detail_name_taken(&json.taken, shape, name)
+            !json.taken.0.taken.contains_key(name) && !detail_name_taken(&json.taken, shape, name)
         });
     let (ty, read) = typed(
         &mut Types { json, writer: JsonWriter::Omitted },
@@ -889,7 +889,7 @@ pub(super) fn field(
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let unknown = match &attribute.ty.kind {
-        ValueKind::JsOnly(crate::model::HostValue { text, .. }) | ValueKind::Unknown(text) => {
+        ValueKind::JsOnly(crate::ir::HostValue { text, .. }) | ValueKind::Unknown(text) => {
             let note = format!(" Manifest type: `{}`.", code_text(text));
             Some(quote! { #[doc = #note] })
         }
@@ -1022,9 +1022,9 @@ fn allocate(
     let Some(short) = short else { return (full, None) };
     let helpers = scope.backend.reserved_type_names(&short);
     let unavailable = reserved_short(&short, scope.backend)
-        || std::iter::once(&short)
-            .chain(&helpers)
-            .any(|name| scope.counts.get(name) != Some(&1) || scope.taken.0.taken.contains(name));
+        || std::iter::once(&short).chain(&helpers).any(|name| {
+            scope.counts.get(name) != Some(&1) || scope.taken.0.taken.contains_key(name)
+        });
     if unavailable {
         let diagnostic = Diagnostic::PrefixConflict {
             tag: element.manifest_tag.clone(),

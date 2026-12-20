@@ -15,7 +15,7 @@ use quote::{format_ident, quote};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use syn::ext::IdentExt as _;
 
-use crate::{Error, error::GenerationError};
+use super::error::GenerationError;
 
 /// Macro bodies by placeholder. A component names its body by the struct it
 /// belongs to and a role, the macro it goes into: the placeholder of the
@@ -59,10 +59,10 @@ impl Bodies {
     ///
     /// # Errors
     ///
-    /// [`Error::Internal`] when two bodies share a placeholder, when a doc, a
+    /// Returns [`GenerationError`] when two bodies share a placeholder, when a doc, a
     /// string or a body contains one, when a body's placeholder is not exactly
     /// one identifier of `tokens` or a placeholder identifier has no body.
-    pub(super) fn verify(self, tokens: &TokenStream) -> Result<VerifiedBodies, Error> {
+    pub(super) fn verify(self, tokens: &TokenStream) -> Result<VerifiedBodies, GenerationError> {
         verify_bodies(&self.entries, self.first_duplicate, tokens)?;
         Ok(VerifiedBodies { entries: self.entries })
     }
@@ -554,8 +554,6 @@ fn formatted_expr(tokens: &TokenStream) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error as _;
-
     use proc_macro2::Span;
     use rstest::rstest;
 
@@ -632,7 +630,7 @@ mod tests {
         bodies
             .verify(&quote! { #extra #tokens })
             .map(|bodies| bodies.apply(code).to_string())
-            .unwrap_or_else(|error| error.source().map(ToString::to_string).unwrap_or_default())
+            .unwrap_or_else(|error| error.to_string())
     }
 
     const ONCE: &str =
@@ -882,9 +880,6 @@ fn b() {
                 view! { #placeholder }
             }
         };
-        assert_eq!(
-            bodies().verify(&invalid).unwrap_err().source().map(ToString::to_string).as_deref(),
-            Some(IN_TEXT)
-        );
+        assert_eq!(bodies().verify(&invalid).unwrap_err().to_string(), IN_TEXT);
     }
 }

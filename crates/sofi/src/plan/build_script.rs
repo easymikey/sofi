@@ -7,12 +7,12 @@ use std::{
 
 use sofi_types::reconcile::FeatureTable;
 
-#[cfg(feature = "pretty")]
-use crate::codegen::Link;
 use crate::{
     Codegen, Error, Errors, Input,
-    plan::placement::{GeneratedPlacement, Warnings, WritePlan},
+    plan::placement::{GeneratedPlacement, HeaderFormat, Warnings, WritePlan},
 };
+#[cfg(feature = "pretty")]
+use sofi_codegen::engine::Link;
 
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
 /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
@@ -23,10 +23,9 @@ pub(super) fn run_in(
     stdout: &mut impl Write,
 ) -> Result<(), Errors> {
     #[cfg(feature = "pretty")]
-    let placements =
-        plan.generate_placements(crate::codegen::HeaderFormat::Included, |dir| Link::Include(dir));
+    let placements = plan.generate_placements(HeaderFormat::Included, |dir| Link::Include(dir));
     #[cfg(not(feature = "pretty"))]
-    let placements = plan.generate_placements(crate::codegen::HeaderFormat::Included);
+    let placements = plan.generate_placements(HeaderFormat::Included);
     let manifests = placements.manifests.clone();
     let root = out.as_ref().ok().cloned();
     let write_plan = match placements.plan_writes(out) {

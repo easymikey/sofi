@@ -1,8 +1,10 @@
-//! Generates Rust bindings for custom element scripts and embedded assets.
+//! Generates Rust bindings for custom elements, their scripts and embedded assets.
 //!
-//! The `sofi` build-script library resolves imports, chooses Rust names and
-//! writes the files. This crate consumes those decisions and returns tokens;
-//! it never reads a manifest, invokes a formatter or opens an asset.
+//! The `sofi` build-script library reads manifests, resolves types and imports,
+//! and writes files. This crate emits Rust in memory, without opening assets
+//! or invoking external tools. The optional `engine` feature adds the prepared
+//! element model in `sofi_codegen::ir` and the sealed backends used by
+//! `sofi_codegen::engine::PreparedModule::emit`. Script helpers work on their own.
 //!
 //! Generate one import map and one set of registration helpers per module.
 //! For nonempty registration, include [`escaping`] once. Element renderers
@@ -27,23 +29,46 @@
 //! ```
 //!
 //! The `assets` feature also emits the bundle's static file table and an
-//! optional Axum router. The `engine` feature exposes the prepared element
-//! model in `sofi_codegen::ir`. No web framework is linked into this generator.
+//! optional Axum router. No web framework is linked into this generator.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
+#[cfg(feature = "askama")]
+mod askama;
 #[cfg(feature = "assets")]
 mod assets;
+#[cfg(feature = "engine")]
+mod backend;
+#[cfg(feature = "dioxus")]
+mod dioxus;
+#[cfg(feature = "engine")]
+pub mod engine;
 mod guard;
 #[cfg(feature = "engine")]
 pub mod ir;
+#[cfg(feature = "leptos")]
+mod leptos;
+#[cfg(feature = "maud")]
+mod maud;
 mod scripts;
 
 use proc_macro2::TokenStream;
 use quote::quote;
+#[cfg(feature = "engine")]
+use sofi_types::codegen::{Diagnostic, Error, Unsupported};
 
+#[cfg(feature = "askama")]
+pub use askama::Askama;
 #[cfg(feature = "assets")]
 pub use assets::{Head, HeadMarkup, OutputMode, asset_helpers};
+#[cfg(feature = "engine")]
+pub use backend::{Backend, Html};
+#[cfg(feature = "dioxus")]
+pub use dioxus::Dioxus;
 pub use guard::bundle_head;
+#[cfg(feature = "leptos")]
+pub use leptos::Leptos;
+#[cfg(feature = "maud")]
+pub use maud::{Maud, TypedMaud};
 pub use scripts::{Script, import_map, registration};
 
 /// Emits the escaping writer shared by preload URLs, attributes and text.

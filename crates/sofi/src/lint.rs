@@ -162,7 +162,7 @@ fn literals(kind: &model::ValueKind) -> Option<Vec<String>> {
 
 /// Attributes every HTML element accepts.
 fn is_global_attribute(name: &str) -> bool {
-    crate::codegen::has_global_attribute(name)
+    sofi_codegen::engine::tooling::has_global_attribute(name)
         || matches!(
             name,
             "is" | "nonce" | "accesskey" | "inputmode" | "enterkeyhint" | "autocapitalize"

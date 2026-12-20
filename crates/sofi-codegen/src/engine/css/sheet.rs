@@ -1,5 +1,5 @@
 //! Read declarations and theme selectors from CSS Syntax tokens; values are opaque.
-use crate::Seen;
+use crate::engine::{Seen, record};
 use css_tokenize::Token;
 
 const MAX_DEPTH: usize = 64;
@@ -76,7 +76,7 @@ fn declaration(result: &mut Vocabulary, statement: &[Token], depth: usize) {
     if (1..=MAX_DEPTH).contains(&depth)
         && let Some(name) = property(statement)
     {
-        result.tokens.record(name.to_owned());
+        record(&mut result.tokens, name.to_owned());
     }
 }
 
@@ -98,7 +98,7 @@ fn remember_class(result: &mut Vocabulary, token: &Token, dot: bool) {
         && let Token::Ident(class) = token
         && let Some(name) = theme_name(class)
     {
-        result.themes.record((name.to_owned(), class.clone()));
+        record(&mut result.themes, (name.to_owned(), class.clone()));
     }
 }
 

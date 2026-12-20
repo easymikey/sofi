@@ -50,14 +50,10 @@ is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 /// The version of the `sofi` library linked into the caller, independent of `sofi-cli`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[cfg(feature = "codegen")]
-mod backend;
 #[cfg(feature = "build")]
 pub mod build;
 #[cfg(feature = "codegen")]
 mod build_host;
-#[cfg(feature = "codegen")]
-mod codegen;
 #[cfg(feature = "experimental-components")]
 pub mod components;
 #[cfg(feature = "tooling")]
@@ -99,10 +95,6 @@ mod test_support;
 pub mod used;
 
 #[cfg(feature = "codegen")]
-pub use backend::{Backend, Html};
-#[cfg(feature = "codegen")]
-use backend::{Interop, Scripts};
-#[cfg(feature = "codegen")]
 pub use error::{Error, Errors, PlacementProblem};
 #[cfg(feature = "codegen")]
 pub use files::write::{absent_watch_path, link_under};
@@ -114,6 +106,8 @@ pub use plan::elements::{Elements, html};
 pub use plan::placement::Codegen;
 #[cfg(feature = "codegen")]
 pub use plan::reconcile::{OutputFilePlan, reconcile};
+#[cfg(feature = "codegen")]
+pub use sofi_codegen::{Backend, Html};
 #[cfg(feature = "codegen")]
 pub use sofi_types::import_base::{ImportBase, ImportBaseProblem};
 #[cfg(feature = "codegen")]
@@ -157,6 +151,7 @@ impl<T: Ord> Seen<T> {
         self
     }
 
+    #[cfg(feature = "build")]
     fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -174,6 +169,7 @@ impl<T: Ord> Seen<T> {
         self.0.contains_key(key)
     }
 
+    #[cfg(feature = "tooling")]
     fn iter(&self) -> impl Iterator<Item = &T> {
         self.0.keys()
     }
@@ -211,7 +207,7 @@ pub struct GeneratedModule {
 impl std::fmt::Display for GeneratedModule {
     /// The one-file Rust module.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.parts.module_source.code())
+        f.write_str(&self.parts.module_source)
     }
 }
 

@@ -6,45 +6,70 @@ use quote::{ToTokens, format_ident};
 use sofi_types::element::TagName;
 use syn::parse_quote;
 
+use super::error::GenerationError;
 use super::{
     FileContext, ModuleSource, Names, RustFile, VerifiedBodies, banner, field_base, field_ident,
 };
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 use crate::backend::{ComponentMemberRole, ComponentModulePlan};
-use crate::{Error, error::GenerationError, model::Element};
+use crate::ir::Element;
 
 /// The files of a split module.
-pub(crate) struct ModuleFiles {
+pub(super) struct ModuleFiles {
     /// `mod.rs`: shared items and the element modules.
-    pub(crate) shared: RustFile,
+    pub(super) shared: RustFile,
     /// File name and text of each element module.
-    pub(crate) files: Vec<(String, RustFile)>,
+    pub(super) files: Vec<(String, RustFile)>,
     /// The Cargo feature dependencies when the modules are individually gated.
-    pub(crate) features: Option<BTreeMap<String, Vec<String>>>,
+    pub(super) features: Option<BTreeMap<String, Vec<String>>>,
 }
 
-/// How `mod.rs` reaches the element modules: through `link`, gated as
-/// `gating` says.
+/// Describes how `mod.rs` links and gates each element's file.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::engine::{Gating, Link, ModuleLayout, PreparedModule};
+/// let mut kit = PreparedModule::new("kit.json", &[]);
+/// kit.split = Some(ModuleLayout { link: Link::Mod, gating: Gating::PerFeature });
+/// let files = kit.emit(&sofi_codegen::Html)?;
+/// assert!(files.features.is_some());
+/// # Ok::<(), sofi_types::codegen::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ModuleLayout<'a> {
+pub struct ModuleLayout<'a> {
     /// How `mod.rs` loads each element file.
-    pub(crate) link: Link<'a>,
+    pub link: Link<'a>,
     /// Whether each element module is behind its feature.
-    pub(crate) gating: Gating,
+    pub gating: Gating,
 }
 
-/// Whether `mod.rs` puts each element module behind a cargo feature.
+/// Selects whether each element module requires its own Cargo feature.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::engine::{Gating, Link, ModuleLayout};
+/// let layout = ModuleLayout { link: Link::Mod, gating: Gating::Ungated };
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Gating {
+pub enum Gating {
     /// Every module is always compiled.
     Ungated,
     /// Each module is behind the feature named after its tag.
     PerFeature,
 }
 
-/// How `mod.rs` loads the file of an element module.
+/// Selects how `mod.rs` loads an element file.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::engine::{Gating, Link, ModuleLayout};
+/// let layout = ModuleLayout { link: Link::Include("kit"), gating: Gating::Ungated };
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Link<'a> {
+pub enum Link<'a> {
     /// `pub mod sl_button;`, which a module directory on disk resolves.
     Mod,
     /// `pub mod sl_button { include!(..) }` naming the file under `OUT_DIR`,
@@ -188,12 +213,12 @@ fn partition_items<T>(
 /// each element file holds its struct and the items only it references; `mod.rs`
 /// reaches the files as `layout` says. Each file gets the macro bodies of its
 /// own placeholders, so they keep their formatting.
-pub(crate) fn split_with(
+pub(super) fn split_with(
     module_source: ModuleSource,
     elements: &[Element],
     structs: &[String],
     ModuleLayout { link, gating }: ModuleLayout<'_>,
-) -> Result<ModuleFiles, Error> {
+) -> Result<ModuleFiles, GenerationError> {
     let file = module_source.parse_file()?;
     let ModuleSource {
         source,
@@ -261,8 +286,7 @@ pub(crate) fn split_with(
     let shared = rest
         .into_iter()
         .map(|item| gated(item, gates.as_ref(), &helper_users))
-        .collect::<Result<Vec<syn::Item>, GenerationError>>()
-        .map_err(|invalid| invalid.in_manifest((&source).into()))?;
+        .collect::<Result<Vec<syn::Item>, GenerationError>>()?;
     // Own scope, in the order of the structs: the file names stay unique too.
     let (_, modules) =
         Names::default().thread(structs, |names, name| names.fresh(&module_base(name)));
@@ -349,7 +373,7 @@ fn dependencies(
         .iter()
         .filter_map(|(key, names, _)| Some((key.as_deref()?, names)))
         .filter(|(key, _)| included(key))
-        .fold(BTreeMap::<_, crate::Seen<_>>::new(), |mut deps, (key, names)| {
+        .fold(BTreeMap::<_, super::Seen<_>>::new(), |mut deps, (key, names)| {
             let refs = deps.entry(key).or_default();
             let local =
                 names.iter().map(String::as_str).filter(|&name| name != key && included(name));
@@ -361,9 +385,9 @@ fn dependencies(
         .collect()
 }
 
-fn add_references<'a>(refs: &mut crate::Seen<&'a str>, names: impl Iterator<Item = &'a str>) {
+fn add_references<'a>(refs: &mut super::Seen<&'a str>, names: impl Iterator<Item = &'a str>) {
     names.for_each(|name| {
-        refs.record(name);
+        super::record(refs, name);
     });
 }
 
@@ -518,15 +542,18 @@ fn closure<'a>(
     seen: BTreeSet<&'a str>,
     frontier: impl IntoIterator<Item = &'a str>,
 ) -> BTreeSet<&'a str> {
-    let mut visited: crate::Seen<_> = seen.into_iter().collect();
-    let first: BTreeSet<&'a str> =
-        frontier.into_iter().filter(|name| allowed(name) && visited.record(*name)).collect();
+    let mut visited: super::Seen<_> =
+        seen.into_iter().enumerate().map(|(index, key)| (key, index)).collect();
+    let first: BTreeSet<&'a str> = frontier
+        .into_iter()
+        .filter(|name| allowed(name) && super::record(&mut visited, *name))
+        .collect();
     drop(
         core::iter::successors(Some(first).filter(|f| !f.is_empty()), |current| {
             let next: BTreeSet<&'a str> = current
                 .iter()
                 .flat_map(|name| deps.get(name).into_iter().flatten().copied())
-                .filter(|name| allowed(name) && visited.record(*name))
+                .filter(|name| allowed(name) && super::record(&mut visited, *name))
                 .collect();
             (!next.is_empty()).then_some(next)
         })
@@ -706,7 +733,7 @@ fn key(item: &syn::Item) -> Option<String> {
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
 fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
-    let mut names = crate::Seen::default();
+    let mut names = super::Seen::default();
     if let syn::Item::Enum(item) = item {
         item.variants
             .iter()
@@ -714,7 +741,7 @@ fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
     } else {
         collect_idents(item.to_token_stream(), &mut names);
     }
-    let in_bodies = names.iter().fold(crate::Seen::default(), |mut refs, name| {
+    let in_bodies = names.keys().fold(super::Seen::default(), |mut refs, name| {
         collect_idents(bodies.tokens(name), &mut refs);
         refs
     });
@@ -723,12 +750,12 @@ fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
 
 /// Identifiers that are unqualified or follow `self::`.
 pub(crate) fn idents(tokens: TokenStream) -> BTreeSet<String> {
-    let mut names = crate::Seen::default();
+    let mut names = super::Seen::default();
     collect_idents(tokens, &mut names);
     names.into_keys().collect()
 }
 
-fn collect_idents(tokens: TokenStream, names: &mut crate::Seen<String>) {
+fn collect_idents(tokens: TokenStream, names: &mut super::Seen<String>) {
     tokens.into_iter().fold((0, false), |prefix, tree| tree_idents(prefix, tree, names));
 }
 
@@ -736,11 +763,11 @@ fn collect_idents(tokens: TokenStream, names: &mut crate::Seen<String>) {
 fn tree_idents(
     (colons, after_self): (usize, bool),
     tree: TokenTree,
-    names: &mut crate::Seen<String>,
+    names: &mut super::Seen<String>,
 ) -> (usize, bool) {
     match tree {
         TokenTree::Ident(ident) if colons < 2 || after_self => {
-            names.record(ident.to_string());
+            super::record(names, ident.to_string());
             (0, ident == "self")
         }
         TokenTree::Group(group) => {
@@ -762,8 +789,8 @@ mod tests {
     use super::{Gating, Link, ModuleLayout, closure, partition_items, split_with};
     use crate::{
         backend::{ComponentMemberRole, ComponentModulePlan, RuntimeHelper},
-        codegen::{Bodies, ModuleSource},
-        model::{Element, Module, ModuleSpecifier, Style},
+        engine::{Bodies, ModuleSource},
+        ir::{Element, Module, ModuleSpecifier, Style},
     };
 
     fn synthetic_element(tag: &str) -> Element {

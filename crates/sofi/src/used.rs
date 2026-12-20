@@ -1,18 +1,14 @@
 //! Project source scanning for `--used` tree-shaking of Rust bindings and JS assets.
 
 use proc_macro2::{TokenStream, TokenTree};
+use sofi_types::reconcile::GENERATED_HEADER;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
 use syn::ext::IdentExt as _;
 
-use crate::{
-    TagName,
-    codegen::{self, GENERATED_HEADER},
-    lint,
-    model::Element,
-};
+use crate::{TagName, lint, model::Element};
 
 /// Kind of project source file scanned for component mentions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +153,9 @@ pub(crate) fn reachable_tags<'a>(
             mentions.matches_name(renamed_tag, struct_name)
                 || (original != *renamed_tag && mentions.tags.contains(original))
                 || (!mentions.idents.is_empty()
-                    && mentions.idents.contains(&codegen::pascal(original)))
+                    && mentions
+                        .idents
+                        .contains(&sofi_codegen::engine::tooling::variant_base(&el.manifest_tag)))
         })
         .map(|(idx, _)| idx)
         .collect();

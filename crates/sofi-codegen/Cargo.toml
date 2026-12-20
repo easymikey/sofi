@@ -9,7 +9,7 @@ readme.workspace = true
 authors.workspace = true
 keywords = ["custom-elements", "web-components", "codegen"]
 categories = ["development-tools"]
-description = "Pure Rust source generation for Sofi browser modules and embedded assets"
+description = "Pure Rust source generation for Sofi custom elements, browser modules and embedded assets"
 include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
 
 [package.metadata.docs.rs]
@@ -17,15 +17,38 @@ all-features = true
 
 [features]
 assets = ["dep:mime_guess"]
-engine = []
+engine = [
+    "dep:css-tokenize",
+    "dep:deunicode",
+    "dep:heck",
+    "dep:serde_json",
+    "dep:syn",
+    "dep:thiserror",
+    "sofi-types/model",
+]
+maud = ["engine"]
+askama = ["engine"]
+leptos = ["pretty"]
+dioxus = ["pretty"]
+pretty = ["engine", "dep:prettyplease", "syn/full"]
+tooling = ["engine"]
+build = ["engine", "assets"]
 
 [dependencies]
+css-tokenize = { workspace = true, optional = true }
+deunicode = { workspace = true, optional = true }
+heck = { workspace = true, optional = true }
 mime_guess = { workspace = true, optional = true }
+prettyplease = { workspace = true, optional = true }
 proc-macro2.workspace = true
 quote.workspace = true
+serde_json = { workspace = true, optional = true }
 sofi-types.workspace = true
+syn = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 
 [dev-dependencies]
+rstest.workspace = true
 syn = { workspace = true, features = ["full"] }
 
 [lints]

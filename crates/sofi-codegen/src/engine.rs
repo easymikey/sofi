@@ -1,30 +1,37 @@
-//! Rust source for the model: one struct per element, one enum per literal
-//! union.
+//! Emits Rust from selected, resolved custom elements.
+//!
+//! [`PreparedModule::emit`] takes all inputs in memory. It returns [`Generated`]
+//! files that the caller can render immediately or pass through an external
+//! formatter. Parsing manifests and placing files are the caller's responsibility.
 
 use deunicode::deunicode_with_tofu;
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 
-use crate::{backend::Scripts, manifest::Deprecated};
+pub use crate::backend::Scripts;
+use crate::ir::Deprecated;
+use sofi_types::{
+    codegen::{Diagnostic, Member},
+    reconcile::GENERATED_HEADER,
+};
 
 #[cfg(feature = "build")]
 mod bundle;
 #[cfg(feature = "build")]
-pub(crate) use bundle::{BundleSource, generate_bundle};
+pub use bundle::bundle_source;
 mod client_ref;
 mod content;
-#[cfg(feature = "build")]
-pub(crate) use css::bundle_tokens;
 mod css;
 mod docs;
 mod element;
 mod enums;
+mod error;
 #[cfg(feature = "pretty")]
 mod files;
 mod global_attributes;
 #[cfg(feature = "tooling")]
-pub(crate) use global_attributes::has_global_attribute;
+pub mod tooling;
 #[cfg(feature = "maud")]
 pub(crate) use global_attributes::ssr_schema;
 mod idents;
@@ -44,10 +51,11 @@ use element::{
     struct_names,
 };
 use enums::{other_variant, union_enum, variants};
+use error::GenerationError;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use files::idents;
 #[cfg(feature = "pretty")]
-pub(crate) use files::{Gating, Link, ModuleLayout, split_with};
+pub use files::{Gating, Link, ModuleLayout};
 use global_attributes::{
     Globals, RESERVED_METHODS, SSR_RESERVED_METHODS, element_buf, globals, globals_macro,
     opt_traits, ssr_globals_call, write_globals,
@@ -65,21 +73,18 @@ use pretty::VerifiedBodies;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
 
-/// Rendered one-file Rust module (`Send + Sync`) stored inside
-/// [`GeneratedModule`](crate::GeneratedModule).
-#[derive(Debug)]
-pub(crate) struct RenderedSource(pub(crate) String);
+// Consecutive ordinals distinguish a first sighting from a repeat without a second lookup.
+type Seen<T> = std::collections::BTreeMap<T, usize>;
 
-impl RenderedSource {
-    pub(crate) fn code(&self) -> String {
-        self.0.clone()
-    }
+fn record<T: Ord>(seen: &mut Seen<T>, key: T) -> bool {
+    let next = seen.len();
+    *seen.entry(key).or_insert(next) == next
 }
 
 /// A generated module token stream with its `view!` and `rsx!` bodies still placeholders:
 /// printing flattens a macro body onto one line, so each file of the module
 /// gets its bodies after any split.
-pub(crate) struct ModuleSource {
+struct ModuleSource {
     /// The token stream before printing or splitting.
     tokens: TokenStream,
     source: String,
@@ -108,17 +113,8 @@ impl std::fmt::Debug for ModuleSource {
     }
 }
 
-/// Whether a generated file is written as a standalone Rust module (`mod x;`)
-/// or an `OUT_DIR` fragment loaded via `include!()`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HeaderFormat {
-    /// Formats checked-in modules with rustfmt when available.
-    Standalone,
-    /// Omits inner attributes so `include!()` accepts the file even after other items.
-    Included,
-}
-
 /// The split files of one manifest share the same verified substitutions.
+#[derive(Debug)]
 struct FileContext {
     banner: String,
     bodies: VerifiedBodies,
@@ -128,7 +124,18 @@ fn banner(source: &str, note: &str) -> String {
     format!("{GENERATED_HEADER} from {}. Do not edit.{note}\n\n", source.escape_debug())
 }
 
-pub(crate) struct RustFile {
+/// Holds one generated file with its checked markup substitutions.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::{Html, engine::{PreparedModule, RustFile}};
+/// let file: RustFile = PreparedModule::new("kit.json", &[]).emit(&Html)?.root;
+/// let code = file.included();
+/// # Ok::<(), sofi_types::codegen::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct RustFile {
     context: std::rc::Rc<FileContext>,
     tokens: TokenStream,
 }
@@ -153,17 +160,52 @@ fn render_tokens(tokens: &TokenStream) -> String {
 }
 
 impl RustFile {
-    pub(crate) fn raw(&self) -> String {
+    /// Returns formatter input with opaque placeholders for multiline markup bodies.
+    ///
+    /// For final source, use [`Self::included`] or pass the formatted result to [`Self::formatted`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_codegen::{Html, engine::PreparedModule};
+    /// let file = PreparedModule::new("kit.json", &[]).emit(&Html)?.root;
+    /// let formatter_input = file.raw();
+    /// # Ok::<(), sofi_types::codegen::Error>(())
+    /// ```
+    #[must_use]
+    pub fn raw(&self) -> String {
         format!("{}{}", self.context.banner, raw_items(&self.tokens))
     }
 
-    pub(crate) fn formatted(&self, code: &str) -> String {
+    /// Restores multiline markup bodies in this file's externally formatted [`Self::raw`] source.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_codegen::{Html, engine::PreparedModule};
+    /// let file = PreparedModule::new("kit.json", &[]).emit(&Html)?.root;
+    /// let source = file.formatted(&file.raw());
+    /// # Ok::<(), sofi_types::codegen::Error>(())
+    /// ```
+    #[must_use]
+    pub fn formatted(&self, code: &str) -> String {
         // The manifest name in the first line is not part of the verified tokens.
         let (header, items) = code.split_once('\n').unwrap_or((code, ""));
         format!("{header}\n{}", self.context.bodies.apply(items))
     }
 
-    pub(crate) fn included(&self) -> String {
+    /// Renders final Rust in memory, using prettyplease when `pretty` is enabled.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_codegen::{Html, engine::PreparedModule};
+    /// let file = PreparedModule::new("kit.json", &[]).emit(&Html)?.root;
+    /// let source = file.included();
+    /// # Ok::<(), sofi_types::codegen::Error>(())
+    /// ```
+    #[must_use]
+    pub fn included(&self) -> String {
         format!(
             "{}{}",
             self.context.banner,
@@ -174,20 +216,11 @@ impl RustFile {
 
 impl ModuleSource {
     #[cfg(feature = "pretty")]
-    pub(super) fn parse_file(&self) -> Result<syn::File, Error> {
-        syn::parse2(self.tokens.clone()).map_err(crate::error::emit)
+    fn parse_file(&self) -> Result<syn::File, GenerationError> {
+        syn::parse2(self.tokens.clone()).map_err(GenerationError::Emit)
     }
 
-    /// The one-file module formatted for `include!()`.
-    pub(crate) fn code(&self) -> String {
-        format!(
-            "{}{}",
-            banner(&self.source, self.header_note),
-            self.bodies.apply(&render_tokens(&self.tokens))
-        )
-    }
-
-    pub(crate) fn into_file(self) -> RustFile {
+    fn into_file(self) -> RustFile {
         RustFile {
             context: std::rc::Rc::new(FileContext {
                 banner: banner(&self.source, self.header_note),
@@ -247,20 +280,15 @@ pub(crate) fn property_type_of(ty: &JsPropertyType) -> (TokenStream, PropertySto
     }
 }
 
-/// The first line of every file sofi writes starts with this; a non-file layout
-/// only removes stale files that do.
-pub(crate) const GENERATED_HEADER: &str = "// Generated by sofi";
-
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 use crate::backend::ComponentModulePlan;
-#[cfg(any(feature = "leptos", feature = "dioxus", feature = "tooling"))]
-use crate::model::JsPropertyType;
+use crate::ir::JsPropertyType;
 use crate::{
     Error,
     backend::{
         BackendOutput, Children, Content, ElementCode, Erased, Helper, Interop, ModuleCode, Setters,
     },
-    model::{
+    ir::{
         Attribute, Detail, Element, Event, Field, HostKind, HostValue, JsonShape, Named, Presence,
         Slot, UnionMember, ValueKind,
     },
@@ -269,34 +297,222 @@ use crate::{
 #[cfg(feature = "maud")]
 pub(crate) type DataAttributes = std::collections::BTreeSet<sofi_types::codegen::DataAttributeName>;
 
-/// The script data for one module, with URLs already resolved by specifier.
+/// Supplies an import map and preload URLs resolved by module specifier.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::engine::{ModuleImports, PreparedModule};
+/// let mut kit = PreparedModule::new("kit.json", &[]);
+/// kit.imports = Some(ModuleImports {
+///     json: r#"{"imports":{"kit/":"/ui/"}}"#.into(),
+///     preload_urls: [("kit/panel.js", "/ui/panel.js".into())].into(),
+/// });
+/// ```
 #[derive(Debug)]
-pub(crate) struct ModuleImports<'a> {
-    pub(crate) json: String,
-    pub(crate) preload_urls: std::collections::BTreeMap<&'a str, String>,
+pub struct ModuleImports<'a> {
+    /// Serialized import map for the module's script helpers.
+    pub json: String,
+    /// Public preload URLs keyed by the exact import specifier.
+    pub preload_urls: std::collections::BTreeMap<&'a str, String>,
 }
 
-/// Where a generated module comes from: the `source` its header names and the
-/// `imports` its scripts load.
+/// Describes one module after selection, renaming, type resolution and import planning.
+///
+/// The order of `elements` determines which builder gets an unsuffixed name.
+/// Dependencies supply script registrations only, never additional builders.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::{Html, engine::PreparedModule, ir::{Element, Module, ModulePath}};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let module = Module::Path(ModulePath::new("./panel.js"));
+/// let elements = [Element::new("x-panel".parse()?, module)];
+/// let kit = PreparedModule {
+///     strip_prefix: Some("x-"),
+///     ..PreparedModule::new("kit.json", &elements)
+/// };
+/// let output = kit.emit(&Html)?;
+/// syn::parse_file(&output.root.included())?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug)]
-pub(crate) struct ModuleOptions<'a> {
+pub struct PreparedModule<'a> {
     /// What the header says the module is generated from.
-    pub(crate) source: &'a str,
-    /// The import map and preload hints, omitted for the bundle loader.
-    pub(crate) imports: Option<ModuleImports<'a>>,
-    /// The public entry of a self-contained bundle produced by sync.
+    pub source: &'a str,
+    /// Selected elements, in manifest order.
+    pub elements: &'a [Element],
+    /// Reachable elements outside the selection, in registration order.
+    pub dependencies: &'a [Element],
+    /// Import map and preload hints, omitted for a bundle loader.
+    pub imports: Option<ModuleImports<'a>>,
+    /// Public entry point of a self-contained Maud bundle.
     #[cfg(feature = "maud")]
-    pub(crate) bundle_url: Option<&'a str>,
+    pub bundle_url: Option<&'a str>,
+    /// Explicit `data-*` names accepted by typed Maud templates.
     #[cfg(feature = "maud")]
-    pub(crate) data_attributes: Option<&'a DataAttributes>,
-    /// The literal manifest tag prefix to omit from Rust element names.
-    pub(crate) strip_prefix: Option<&'a str>,
-    /// Emit reflection metadata (`PROPERTIES`, `EVENTS`, `SLOTS`, `PARTS`, `STATES`, `CSS_PROPERTIES`).
-    pub(crate) meta: bool,
-    /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
-    pub(crate) serde: bool,
-    /// CSS source files scanned for `pub mod tokens`.
-    pub(crate) tokens_css: &'a [String],
+    pub data_attributes:
+        Option<&'a std::collections::BTreeSet<sofi_types::codegen::DataAttributeName>>,
+    /// Literal manifest tag prefix to omit from Rust element names.
+    pub strip_prefix: Option<&'a str>,
+    /// Emit reflection metadata for properties, events, slots, parts, states and CSS properties.
+    pub meta: bool,
+    /// Emit manual Serde implementations on literal-union enums.
+    pub serde: bool,
+    /// Contents of stylesheets scanned for `pub mod tokens`.
+    pub tokens_css: &'a [String],
+    /// Split the module into linked files instead of one self-contained file.
+    #[cfg(feature = "pretty")]
+    pub split: Option<ModuleLayout<'a>>,
+}
+
+impl<'a> PreparedModule<'a> {
+    /// Prepares a single file with no import map or optional metadata.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let kit = sofi_codegen::engine::PreparedModule::new("kit.json", &[]);
+    /// assert!(kit.imports.is_none());
+    /// ```
+    #[must_use]
+    pub fn new(source: &'a str, elements: &'a [Element]) -> Self {
+        Self {
+            source,
+            elements,
+            dependencies: &[],
+            imports: None,
+            #[cfg(feature = "maud")]
+            bundle_url: None,
+            #[cfg(feature = "maud")]
+            data_attributes: None,
+            strip_prefix: None,
+            meta: false,
+            serde: false,
+            tokens_css: &[],
+            #[cfg(feature = "pretty")]
+            split: None,
+        }
+    }
+
+    /// Emits all Rust files for a built-in backend, without formatting them externally.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Internal`] if a markup placeholder cannot be substituted
+    /// unambiguously or the generated syntax cannot be split as requested.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_codegen::{Html, engine::PreparedModule};
+    /// let output = PreparedModule::new("kit.json", &[]).emit(&Html)?;
+    /// let module = output.root.included();
+    /// # Ok::<(), sofi_types::codegen::Error>(())
+    /// ```
+    pub fn emit(&self, backend: &impl crate::Backend) -> Result<Generated, Error> {
+        emit(self, backend).map_err(|error| error.in_manifest(self.source))
+    }
+}
+
+/// Holds a generated module and diagnostics in memory, before placement or external formatting.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::{Html, engine::{Generated, PreparedModule}};
+/// let output: Generated = PreparedModule::new("kit.json", &[]).emit(&Html)?;
+/// assert!(output.diagnostics.is_empty());
+/// # Ok::<(), sofi_types::codegen::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct Generated {
+    /// The entire module, or `mod.rs` for a split module.
+    pub root: RustFile,
+    /// Nonfatal type, backend and name diagnostics in reporting order.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Sibling files by name, empty for a single-file module.
+    #[cfg(feature = "pretty")]
+    pub files: Vec<(String, RustFile)>,
+    /// Required Cargo feature dependencies for per-element gating.
+    #[cfg(feature = "pretty")]
+    pub features: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    /// Builder and registration variant names for each selected element in input order.
+    #[cfg(feature = "build")]
+    pub names: Vec<(String, String)>,
+}
+
+fn emit(input: &PreparedModule<'_>, backend: &dyn Erased) -> Result<Generated, GenerationError> {
+    let elements = input.elements;
+    let output = generate_module(backend, input)?;
+    let interop = backend.interop();
+    let diagnostics = elements
+        .iter()
+        .flat_map(|element| unresolved(element, interop))
+        .chain(backend.diagnostics(elements))
+        .chain(output.diagnostics)
+        .collect();
+    #[cfg(feature = "pretty")]
+    let (root, files, features) = match input.split {
+        Some(layout) => {
+            let split = files::split_with(output.source, elements, &output.structs, layout)?;
+            (split.shared, split.files, split.features)
+        }
+        None => (output.source.into_file(), Vec::new(), None),
+    };
+    #[cfg(not(feature = "pretty"))]
+    let root = output.source.into_file();
+    #[cfg(feature = "build")]
+    let names = {
+        // The build catalog recognizes variant mentions even for backends without a Tag enum.
+        let variants = output.tag_variants.unwrap_or_else(|| scripts::variants(elements.iter()));
+        output.structs.into_iter().zip(variants.into_iter().map(|name| name.to_string())).collect()
+    };
+    Ok(Generated {
+        root,
+        diagnostics,
+        #[cfg(feature = "pretty")]
+        files,
+        #[cfg(feature = "pretty")]
+        features,
+        #[cfg(feature = "build")]
+        names,
+    })
+}
+
+fn unmodelled_property_type(ty: &JsPropertyType) -> Option<&str> {
+    let JsPropertyType::Unmodelled { text, .. } = ty else { return None };
+    Some(text)
+}
+
+/// [`Diagnostic::Unresolved`] for each attribute and each writable property
+/// of `element` whose type is not modelled. Readonly properties are left out:
+/// markup cannot set them. So are all properties when `interop` is
+/// [`Interop::ServerOnly`]: the backend does not read them.
+fn unresolved(element: &Element, interop: Interop) -> impl Iterator<Item = Diagnostic> {
+    let diagnostic = |member, name: &str, ty: &str| {
+        // The evaluator substitutes class defaults in the non-nullish type text.
+        (!matches!(ty, "" | "unknown" | "any")).then(|| Diagnostic::Unresolved {
+            tag: element.tag.clone(),
+            member,
+            name: name.to_owned(),
+            ty: ty.to_owned(),
+        })
+    };
+    let attributes = element.attributes.iter().filter_map(move |attribute| {
+        diagnostic(Member::Attribute, &attribute.name, attribute.ty.kind.unmodelled()?)
+    });
+    let properties = element
+        .properties
+        .iter()
+        .filter(|property| property.access == crate::ir::Access::ReadWrite)
+        .filter(move |_| interop == Interop::ClientReaders)
+        .filter_map(move |property| {
+            diagnostic(Member::Property, &property.name, unmodelled_property_type(&property.ty)?)
+        });
+    attributes.chain(properties)
 }
 
 impl Setters {
@@ -321,37 +537,27 @@ impl Setters {
 }
 
 /// The generated source and the names allocated while emitting it.
-pub(crate) struct ModuleOutput {
-    pub(crate) source: ModuleSource,
-    pub(crate) diagnostics: Vec<crate::Diagnostic>,
+struct ModuleOutput {
+    source: ModuleSource,
+    diagnostics: Vec<Diagnostic>,
     #[cfg(any(feature = "pretty", feature = "build"))]
-    pub(crate) structs: Vec<String>,
+    structs: Vec<String>,
     #[cfg(feature = "build")]
     tag_variants: Option<Vec<Ident>>,
 }
 
 /// The Rust module for `elements`, with `backend` behind one vtable so this
 /// is compiled once and not per backend.
-pub(crate) fn generate_module(
-    elements: &[Element],
-    dependencies: &[Element],
+fn generate_module(
     backend: &dyn Erased,
-    ModuleOptions {
-        source,
-        imports,
-        #[cfg(feature = "maud")]
-        bundle_url,
-        #[cfg(feature = "maud")]
-        data_attributes,
-        strip_prefix,
-        meta,
-        serde,
-        tokens_css,
-    }: ModuleOptions<'_>,
-) -> Result<ModuleOutput, Error> {
-    let mut json = Json::new(backend.interop(), serde);
+    input: &PreparedModule<'_>,
+) -> Result<ModuleOutput, GenerationError> {
+    let elements = input.elements;
+    let imports = input.imports.as_ref();
+    let strip_prefix = input.strip_prefix;
+    let mut json = Json::new(backend.interop(), input.serde);
     let (property, event, tag, style_types) =
-        reserve_metadata(elements, backend, (imports.is_some(), meta), &mut json.taken);
+        reserve_metadata(elements, backend, (imports.is_some(), input.meta), &mut json.taken);
     let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
     let refs = alloc_refs(&structs, backend, &mut json);
     let (content, html_ident) = element_content(backend.content(), elements, &mut json.taken);
@@ -360,11 +566,7 @@ pub(crate) fn generate_module(
     let event_enums = event_enum_idents(elements, &structs, &mut json.taken);
     let (enums, alias_items) = attribute_enums(elements, &structs, &mut json);
     let alias_items = alias_items.into_iter().flatten().flatten();
-    let (tag_variants, scripts) = tag
-        .as_ref()
-        .zip(imports.as_ref())
-        .map(|(tag, imports)| scripts::items((elements, &structs), dependencies, tag, imports))
-        .unzip();
+    let (tag_variants, scripts) = scripts::items(input, &structs, tag.as_ref()).unzip();
     let element_ctx = ElementGenContext {
         elements,
         structs: &structs,
@@ -381,9 +583,9 @@ pub(crate) fn generate_module(
         backend,
         content: &content,
         #[cfg(feature = "maud")]
-        bundle_url,
+        bundle_url: input.bundle_url,
         #[cfg(feature = "maud")]
-        data_attributes,
+        data_attributes: input.data_attributes,
         #[cfg(feature = "askama")]
         html: html_ident.as_ref(),
     };
@@ -405,14 +607,14 @@ pub(crate) fn generate_module(
         .map(|name| html_enum(name, &json.taken.fresh("Renders"), &structs, backend.setters()));
     if html.is_some()
         || buf_name.is_some()
-        || (tag.is_some() && !(elements.is_empty() && dependencies.is_empty()))
+        || (tag.is_some() && !(elements.is_empty() && input.dependencies.is_empty()))
     {
         json.require(Helper::WriteEscaped);
     }
     let output = json.finish(module);
     let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), &output.helpers);
-    let import_map_code = imports.as_ref().map(|imports| sofi_codegen::import_map(&imports.json));
-    let tokens_mod = tokens_module(tokens_css, strip_prefix);
+    let import_map_code = imports.map(|imports| crate::import_map(&imports.json));
+    let tokens_mod = tokens_module(input.tokens_css, strip_prefix);
     let types = output.items;
     let module_tokens = output.tokens;
     let helpers = output.helpers.iter().map(|helper| helper.item());
@@ -432,7 +634,7 @@ pub(crate) fn generate_module(
     };
     let source = build_module_source(
         (tokens, output.bodies),
-        (source, backend.header_note()),
+        (input.source, backend.header_note()),
         #[cfg(feature = "pretty")]
         refs,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -450,7 +652,7 @@ pub(crate) fn generate_module(
 
 /// Computes the Rust struct name (`Ident` string) each element in `elements` would get.
 #[cfg(feature = "tooling")]
-pub(crate) fn element_struct_names(
+fn element_struct_names(
     elements: &[Element],
     backend: &dyn Erased,
     (imports, strip_prefix, meta): (bool, Option<&str>, bool),
@@ -497,7 +699,7 @@ fn has_number_attr(element: &Element) -> bool {
     element
         .attributes
         .iter()
-        .any(|attr| matches!(attr.ty.kind.markup_format(), crate::model::AttributeFormat::Number))
+        .any(|attr| matches!(attr.ty.kind.markup_format(), crate::ir::AttributeFormat::Number))
 }
 
 fn event_enum_idents(
@@ -552,7 +754,7 @@ fn build_module_source(
     (source, header_note): (&str, &'static str),
     #[cfg(feature = "pretty")] refs: Vec<Option<Ident>>,
     #[cfg(any(feature = "leptos", feature = "dioxus"))] components: Option<ComponentModulePlan>,
-) -> Result<ModuleSource, Error> {
+) -> Result<ModuleSource, GenerationError> {
     let bodies = bodies.verify(&tokens)?;
     let tokens = allow_generated(tokens);
     Ok(ModuleSource {
@@ -647,8 +849,8 @@ fn backend_items(
             .taken
             .0
             .taken
-            .iter()
-            .filter(|name| !reserved_types.contains(*name))
+            .keys()
+            .filter(|name| !reserved_types.contains_key(*name))
             .map(String::as_str)
             .collect(),
     };
@@ -711,7 +913,7 @@ fn alias_enum(
 ) -> (Option<Ident>, Option<TokenStream>) {
     let (id, new) = alias(json, declared, AliasRef::Members(members));
     let item = new.then(|| {
-        json.emitted_enums.record(id.to_string());
+        record(&mut json.emitted_enums, id.to_string());
         union_enum(&id, None, members, json)
     });
     (Some(id), item)
@@ -787,68 +989,48 @@ impl Helper {
 #[cfg(test)]
 mod tests {
     use super::{
-        ModuleOptions, UnionMember,
+        PreparedModule, UnionMember,
         enums::variants,
-        generate_module,
         idents::{field_base, pascal},
     };
 
     #[test]
     fn manifest_names_stay_on_the_header_line() {
-        let module_options = ModuleOptions {
-            source: "café\r\nlabels\t2026.json",
-            imports: None,
-            #[cfg(feature = "maud")]
-            bundle_url: None,
-            #[cfg(feature = "maud")]
-            data_attributes: None,
-            strip_prefix: None,
-            meta: false,
-            serde: false,
-            tokens_css: &[],
-        };
-        let module_source = generate_module(&[], &[], &crate::Html, module_options).unwrap().source;
-        let output = module_source.code();
+        let input = PreparedModule::new("café\r\nlabels\t2026.json", &[]);
+        let file = input.emit(&crate::Html).unwrap().root;
+        let output = file.included();
         let (banner, code) = output.split_once("\n\n").unwrap();
         assert!(super::GENERATED_HEADER.starts_with("//"));
         assert_eq!(banner, r"// Generated by sofi from café\r\nlabels\t2026.json. Do not edit.");
         #[cfg(feature = "pretty")]
-        assert_eq!(code, prettyplease::unparse(&module_source.parse_file().unwrap()));
+        assert_eq!(code, prettyplease::unparse(&syn::parse2(file.tokens).unwrap()));
         #[cfg(not(feature = "pretty"))]
-        assert_eq!(code, module_source.tokens.to_string());
+        assert_eq!(code, file.tokens.to_string());
+    }
+
+    #[cfg(feature = "leptos")]
+    #[test]
+    fn emission_failure_names_the_prepared_manifest() {
+        use crate::ir::{Element, Module, ModulePath};
+
+        let module = Module::Path(ModulePath::new("./panel.js"));
+        let panel = Element {
+            summary: Some("__sofi_body_XPanel_view".to_owned()),
+            ..Element::new("x-panel".parse().unwrap(), module)
+        };
+        let error = PreparedModule::new("kit.json", &[panel]).emit(&crate::Leptos).unwrap_err();
+        assert_eq!(error.diagnostic_path(), Some(std::path::Path::new("kit.json")));
+        assert_eq!(error.diagnostic_code(), "SOFI0512");
     }
 
     #[test]
     fn standalone_module_has_no_inner_attributes() {
-        let module_options = ModuleOptions {
-            source: "fixtures/button.json",
-            imports: None,
-            #[cfg(feature = "maud")]
-            bundle_url: None,
-            #[cfg(feature = "maud")]
-            data_attributes: None,
-            strip_prefix: None,
-            meta: false,
-            serde: false,
-            tokens_css: &[],
-        };
-        let module_source = generate_module(&[], &[], &crate::Html, module_options).unwrap().source;
-        let standalone = module_source.into_file().raw();
+        let input = PreparedModule::new("fixtures/button.json", &[]);
+        let standalone = input.emit(&crate::Html).unwrap().root.raw();
         assert!(
             standalone.starts_with("// Generated by sofi from fixtures/button.json. Do not edit.")
         );
         assert!(!standalone.contains("#!["));
-    }
-
-    #[test]
-    fn generates_valid_rust_for_button_fixture() {
-        let generated = crate::html::Elements::new("../../tests/fixtures/button.json")
-            .generate()
-            .unwrap()
-            .to_string();
-        assert!(generated.contains("pub struct SlButton"), "{generated}");
-        assert!(generated.contains("dead_code"), "{generated}");
-        syn::parse_file(&generated).unwrap();
     }
 
     #[test]

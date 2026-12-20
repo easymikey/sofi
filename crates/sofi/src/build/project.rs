@@ -42,7 +42,7 @@ pub(super) struct Project {
     pub mode: OutputMode,
     pub scan: Vec<String>,
     #[cfg(feature = "maud")]
-    pub data_attributes: Option<crate::codegen::DataAttributes>,
+    pub data_attributes: Option<crate::plan::elements::DataAttributes>,
 }
 
 pub(super) struct Fingerprint {

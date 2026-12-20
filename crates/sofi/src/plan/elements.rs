@@ -9,16 +9,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sofi_codegen::engine::{self, PreparedModule, Scripts};
 use sofi_types::codegen::{Loader, RenameRule, TagGlob};
 use wildmatch::WildMatch;
 
 #[cfg(feature = "packages")]
 use crate::Cache;
 use crate::{
-    Backend, Diagnostic, Error, Errors, GeneratedModule, ImportBase, Interop, Member, Pins,
-    Scripts, TagName,
-    backend::Erased,
-    codegen,
+    Backend, Diagnostic, Error, Errors, GeneratedModule, ImportBase, Pins, TagName,
     error::{all, check},
     files::read,
     model,
@@ -302,49 +300,44 @@ impl<B: Backend + Default> Elements<B> {
     /// invalid, an unreadable or malformed manifest, a selection that keeps no
     /// element ([`Error::NothingSelected`]).
     pub fn generate(&self) -> Result<GeneratedModule, Errors> {
-        let source = self.generate_source()?;
+        let source = self.generate_source(
+            #[cfg(feature = "pretty")]
+            None,
+        )?;
         Ok(GeneratedModule {
-            diagnostics: source.diagnostics,
+            diagnostics: source.output.diagnostics,
             inputs: source.inputs,
             parts: ModuleParts {
-                module_source: codegen::RenderedSource(source.module_source.code()),
+                module_source: source.output.root.included(),
                 #[cfg(feature = "tooling")]
                 elements: source.elements,
             },
         })
     }
 
-    /// Generates the parsed module AST and selection outputs without forcing an unparse.
-    pub(crate) fn generate_source(&self) -> Result<GeneratedSource, Errors> {
+    /// Generates all files while leaving the choice of formatter to placement.
+    pub(crate) fn generate_source(
+        &self,
+        #[cfg(feature = "pretty")] split: Option<engine::ModuleLayout<'_>>,
+    ) -> Result<GeneratedSource, Errors> {
         let ValidatedSelection(selected) = self.select_for_loader()?;
-        let options = self.module_options(
+        let generated = self.emit(
             &selected,
+            #[cfg(feature = "pretty")]
+            split,
             #[cfg(feature = "maud")]
             None,
-        );
-        let generated = codegen::generate_module(
-            &selected.elements,
-            &selected.dependencies,
-            &self.backend,
-            options,
-        )
-        .map_err(|error| crate::error::with_manifest_path(error, Path::new(&selected.source)))?;
-        let interop = self.backend.interop();
+        )?;
         let diagnostics = selected
             .diagnostics
             .into_iter()
-            .chain(selected.elements.iter().flat_map(|element| unresolved(element, interop)))
-            .chain(self.backend.diagnostics(&selected.elements))
             .chain(generated.diagnostics)
             .chain(selected.cache_diagnostics)
             .collect();
         Ok(GeneratedSource {
-            module_source: generated.source,
-            #[cfg(any(feature = "pretty", feature = "tooling"))]
+            output: engine::Generated { diagnostics, ..generated },
+            #[cfg(feature = "tooling")]
             elements: selected.elements,
-            #[cfg(feature = "pretty")]
-            structs: generated.structs,
-            diagnostics,
             inputs: selected.tracked.into_iter().collect(),
             package_json: selected.package_json.map(|package| package.path),
         })
@@ -354,23 +347,28 @@ impl<B: Backend + Default> Elements<B> {
     #[cfg(feature = "build")]
     pub(crate) fn bundle_source(
         &self,
-        #[cfg(feature = "maud")] data_attributes: Option<&codegen::DataAttributes>,
-    ) -> Result<codegen::BundleSource, Errors> {
+        #[cfg(feature = "maud")] data_attributes: Option<&DataAttributes>,
+    ) -> Result<BundleSource, Errors> {
         let ValidatedSelection(selected) =
             validate_selection(self.select(Scripts::Included)?, &self.manifest, false)?;
-        let options = self.module_options(
+        let generated = self.emit(
             &selected,
+            #[cfg(feature = "pretty")]
+            None,
             #[cfg(feature = "maud")]
             data_attributes,
-        );
-        let manifest = Path::new(&selected.source);
-        codegen::generate_bundle(&selected.elements, &selected.dependencies, &self.backend, options)
-            .map_err(|error| crate::error::with_manifest_path(error, manifest).into())
+        )?;
+        Ok(BundleSource {
+            code: generated.root.included(),
+            names: generated.names,
+            elements: selected.elements,
+            dependencies: selected.dependencies,
+        })
     }
 
     fn select_for_loader(&self) -> Result<ValidatedSelection, Errors> {
         let scripts = match self.loader {
-            Loader::ImportMap => self.backend.scripts(),
+            Loader::ImportMap => Scripts::for_backend(&self.backend),
             Loader::Bundle => Scripts::Omitted,
         };
         #[cfg(feature = "tooling")]
@@ -394,18 +392,16 @@ impl<B: Backend + Default> Elements<B> {
         let all = (!all.is_empty())
             .then_some(all)
             .ok_or_else(|| Error::NoElements { manifest: PathBuf::from(&source) })?;
+        #[cfg(feature = "tooling")]
+        let settings = (self.loader, self.strip_prefix.as_deref(), self.meta);
+        #[cfg(feature = "tooling")]
+        let names = |items: &[_]| engine::tooling::builder_names(&self.backend, items, settings);
         let (elements, dependencies, selection_diagnostics) = select_elements(
             all,
             (&self.selection_globs.selection(), &self.rename.split()),
             scripts,
             #[cfg(feature = "tooling")]
-            self.used.as_deref().map(|mentions| UsedFilter {
-                mentions,
-                backend: &self.backend,
-                imports: self.loader == Loader::ImportMap,
-                strip_prefix: self.strip_prefix.as_deref(),
-                meta: self.meta,
-            }),
+            self.used.as_deref().map(|mentions| UsedFilter { mentions, names: &names }),
         )?;
         let (elements, dependencies, invalid_package_json) =
             apply_package_json(package_json.as_ref(), elements, dependencies);
@@ -426,15 +422,17 @@ impl<B: Backend + Default> Elements<B> {
         })
     }
 
-    fn module_options<'a>(
-        &'a self,
-        selected: &'a Selected,
-        #[cfg(feature = "maud")] data_attributes: Option<&'a codegen::DataAttributes>,
-    ) -> codegen::ModuleOptions<'a> {
+    fn emit(
+        &self,
+        selected: &Selected,
+        #[cfg(feature = "pretty")] split: Option<engine::ModuleLayout<'_>>,
+        #[cfg(feature = "maud")] data_attributes: Option<&DataAttributes>,
+    ) -> Result<engine::Generated, Errors> {
         let bundle_url = self.bundle_url.as_deref();
-        codegen::ModuleOptions {
-            source: &selected.source,
-            imports: module_imports(self.loader, bundle_url, self.backend.scripts(), selected),
+        let scripts = Scripts::for_backend(&self.backend);
+        let prepared = PreparedModule {
+            dependencies: &selected.dependencies,
+            imports: module_imports(self.loader, bundle_url, scripts, selected),
             #[cfg(feature = "maud")]
             bundle_url,
             #[cfg(feature = "maud")]
@@ -443,7 +441,11 @@ impl<B: Backend + Default> Elements<B> {
             meta: self.meta,
             serde: self.serde,
             tokens_css: &selected.tokens_css,
-        }
+            #[cfg(feature = "pretty")]
+            split,
+            ..PreparedModule::new(&selected.source, &selected.elements)
+        };
+        prepared.emit(&self.backend).map_err(Errors::from)
     }
 }
 
@@ -497,16 +499,25 @@ fn validate_selection(
     Ok(ValidatedSelection(selected))
 }
 
-/// Generated AST and metadata ready to format as one file or split directly into modules.
+/// Generated files and the inputs that the build script must track.
 pub(crate) struct GeneratedSource {
-    pub(crate) module_source: codegen::ModuleSource,
-    #[cfg(any(feature = "pretty", feature = "tooling"))]
+    pub(crate) output: engine::Generated,
+    #[cfg(feature = "tooling")]
     pub(crate) elements: Vec<model::Element>,
-    #[cfg(feature = "pretty")]
-    pub(crate) structs: Vec<String>,
-    pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) inputs: BTreeSet<crate::Input>,
     pub(crate) package_json: Option<PathBuf>,
+}
+
+#[cfg(feature = "maud")]
+pub(crate) type DataAttributes = BTreeSet<sofi_types::codegen::DataAttributeName>;
+
+/// The selected elements and their generated names for the persisted build catalog.
+#[cfg(feature = "build")]
+pub(crate) struct BundleSource {
+    pub(crate) code: String,
+    pub(crate) names: Vec<(String, String)>,
+    pub(crate) elements: Vec<model::Element>,
+    pub(crate) dependencies: Vec<model::Element>,
 }
 
 fn closest_glob(diagnostic: &Diagnostic) -> Option<String> {
@@ -831,7 +842,7 @@ fn module_imports<'a>(
     bundle_url: Option<&str>,
     scripts: Scripts,
     selected: &'a Selected,
-) -> Option<codegen::ModuleImports<'a>> {
+) -> Option<engine::ModuleImports<'a>> {
     if loader != Loader::ImportMap {
         return None;
     }
@@ -854,40 +865,7 @@ fn module_imports<'a>(
         }
         Scripts::Omitted => BTreeMap::new(),
     };
-    Some(codegen::ModuleImports { json: map.json(), preload_urls })
-}
-
-fn unmodelled_property_type(ty: &model::JsPropertyType) -> Option<&str> {
-    let model::JsPropertyType::Unmodelled { text, .. } = ty else { return None };
-    Some(text)
-}
-
-/// [`Diagnostic::Unresolved`] for each attribute and each writable property
-/// of `element` whose type is not modelled. Readonly properties are left out:
-/// markup cannot set them. So are all properties when `interop` is
-/// [`Interop::ServerOnly`]: the backend does not read them.
-fn unresolved(element: &model::Element, interop: Interop) -> impl Iterator<Item = Diagnostic> {
-    let diagnostic = |member, name: &str, ty: &str| {
-        // The evaluator substitutes class defaults in the non-nullish type text.
-        (!matches!(ty, "" | "unknown" | "any")).then(|| Diagnostic::Unresolved {
-            tag: element.tag.clone(),
-            member,
-            name: name.to_owned(),
-            ty: ty.to_owned(),
-        })
-    };
-    let attributes = element.attributes.iter().filter_map(move |attribute| {
-        diagnostic(Member::Attribute, &attribute.name, attribute.ty.kind.unmodelled()?)
-    });
-    let properties = element
-        .properties
-        .iter()
-        .filter(|property| property.access == model::Access::ReadWrite)
-        .filter(move |_| interop == Interop::ClientReaders)
-        .filter_map(move |property| {
-            diagnostic(Member::Property, &property.name, unmodelled_property_type(&property.ty)?)
-        });
-    attributes.chain(properties)
+    Some(engine::ModuleImports { json: map.json(), preload_urls })
 }
 
 /// The elements, their dependencies and the selection diagnostics of [`select_elements`].
@@ -896,10 +874,7 @@ type SelectedElements = (Vec<model::Element>, Vec<model::Element>, Vec<Diagnosti
 #[cfg(feature = "tooling")]
 struct UsedFilter<'a> {
     mentions: &'a crate::used::UsedMentions,
-    backend: &'a dyn Erased,
-    imports: bool,
-    strip_prefix: Option<&'a str>,
-    meta: bool,
+    names: &'a dyn Fn(&[model::Element]) -> Vec<String>,
 }
 
 /// What the module emits of the `all` elements: those `selection` keeps and,
@@ -966,11 +941,7 @@ fn prune_unused(
     rules: &Rules,
     filter: &UsedFilter<'_>,
 ) -> (Vec<model::Element>, Vec<model::Element>) {
-    let names = codegen::element_struct_names(
-        &kept,
-        filter.backend,
-        (filter.imports, filter.strip_prefix, filter.meta),
-    );
+    let names = (filter.names)(&kept);
     let renamed_tags: Vec<_> =
         kept.iter().map(|element| rules.rename_or_keep(&element.tag)).collect();
     let reachable = crate::used::reachable_tags(
@@ -1138,6 +1109,17 @@ mod tests {
 
     use super::{Rename, Rules, SelectionGlobs, first_by_tag};
     use crate::{Diagnostic, RenameRule, TagGlob, TagName};
+
+    #[test]
+    fn generates_valid_rust_for_button_fixture() {
+        let generated = crate::html::Elements::new("../../tests/fixtures/button.json")
+            .generate()
+            .unwrap()
+            .to_string();
+        assert!(generated.contains("pub struct SlButton"), "{generated}");
+        assert!(generated.contains("dead_code"), "{generated}");
+        syn::parse_file(&generated).unwrap();
+    }
 
     fn element(tag: &str, dependencies: &[&str]) -> crate::model::Element {
         use crate::model::{Element, Module, ModuleSpecifier, Style};

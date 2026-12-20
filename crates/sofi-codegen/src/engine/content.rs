@@ -268,7 +268,7 @@ pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTyp
 
 /// Element renderers also escape formatted values, not just string slices.
 pub(super) fn write_escaped() -> TokenStream {
-    let writer = sofi_codegen::escaping();
+    let writer = crate::escaping();
     quote! {
         #writer
 

@@ -6,18 +6,18 @@ use proc_macro2::{Ident, TokenStream};
 
 use crate::Diagnostic;
 #[cfg(feature = "leptos")]
-pub(crate) use crate::codegen::PropertyStorage;
-pub(crate) use crate::model::Attribute;
+pub(crate) use crate::engine::PropertyStorage;
+pub(crate) use crate::ir::Attribute;
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
-use crate::model::JsonShape;
-pub(crate) use crate::{Unsupported, codegen::Bodies, model::Element};
+use crate::ir::JsonShape;
+pub(crate) use crate::{Unsupported, engine::Bodies, ir::Element};
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) use crate::{
-    codegen::{
+    engine::{
         Names, docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
         markup_expr, property_type_of, slot_base,
     },
-    model::{Access, AttributeFormat, JsPropertyType, Nullish, ValueKind},
+    ir::{Access, AttributeFormat, JsPropertyType, Nullish, ValueKind},
 };
 
 /// A manifest value field and the events that report edits to it.
@@ -163,16 +163,20 @@ pub(crate) fn value_binding_helpers() -> [TokenStream; 2] {
     ]
 }
 
-/// Selects the output of [`Elements`](crate::Elements).
+/// Selects a built-in renderer for [`PreparedModule::emit`](crate::engine::PreparedModule::emit).
 ///
-/// This trait is sealed. [`Html`] is always available. The `maud`, `leptos`,
-/// and `dioxus` features enable `sofi::maud::Maud`, `sofi::leptos::Leptos`,
-/// and `sofi::dioxus::Dioxus`, respectively.
+/// This trait is sealed. [`Html`] is always available with `engine`. The
+/// `maud`, `askama`, `leptos` and `dioxus` features add framework backends.
 ///
 /// # Examples
 ///
 /// ```
-/// let elements = sofi::Elements::<sofi::Html>::new("custom-elements.json");
+/// # use sofi_codegen::{Backend, Html, engine::PreparedModule};
+/// fn generate(backend: &impl Backend) -> Result<String, sofi_types::codegen::Error> {
+///     Ok(PreparedModule::new("kit.json", &[]).emit(backend)?.root.included())
+/// }
+/// let code = generate(&Html)?;
+/// # Ok::<(), sofi_types::codegen::Error>(())
 /// ```
 ///
 /// A downstream type cannot implement this trait.
@@ -181,13 +185,13 @@ pub(crate) fn value_binding_helpers() -> [TokenStream; 2] {
 /// #[derive(Debug, Default)]
 /// struct Plain;
 ///
-/// impl sofi::Backend for Plain {}
+/// impl sofi_codegen::Backend for Plain {}
 /// ```
 ///
 /// The generator hooks are private.
 ///
 /// ```compile_fail,E0599
-/// fn content<B: sofi::Backend>(backend: B) {
+/// fn content<B: sofi_codegen::Backend>(backend: B) {
 ///     let _ = backend.content();
 /// }
 /// ```
@@ -464,13 +468,35 @@ pub(crate) enum Interop {
     ClientReaders,
 }
 
-/// Whether the script helpers are generated.
+/// Indicates whether selection must include dependencies for per-tag scripts.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_codegen::{Html, engine::Scripts};
+/// assert_eq!(Scripts::for_backend(&Html), Scripts::Included);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Scripts {
+pub enum Scripts {
     /// `MODULE`, `DEPENDENCIES`, `module_imports` and `script_tags`.
     Included,
     /// None of them.
     Omitted,
+}
+
+impl Scripts {
+    /// Returns the script requirements of `backend` for an import-map loader.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sofi_codegen::{Html, engine::Scripts};
+    /// let scripts = Scripts::for_backend(&Html);
+    /// ```
+    #[must_use]
+    pub fn for_backend(backend: &impl Backend) -> Self {
+        backend.scripts()
+    }
 }
 
 /// Whether element structs get `new()` and setters.
@@ -487,7 +513,9 @@ pub(crate) enum Setters {
 /// # Examples
 ///
 /// ```
-/// let elements = sofi::Elements::<sofi::Html>::new("custom-elements.json");
+/// # use sofi_codegen::engine::PreparedModule;
+/// let output = PreparedModule::new("kit.json", &[]).emit(&sofi_codegen::Html)?;
+/// # Ok::<(), sofi_types::codegen::Error>(())
 /// ```
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Html;
@@ -565,7 +593,7 @@ pub(crate) struct ComponentModule {
     pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
 }
 
-/// Send+Sync provenance plan retained by [`ModuleSource`](crate::codegen::ModuleSource).
+/// Send+Sync provenance plan retained until the module is split.
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Default)]
 pub(crate) struct ComponentModulePlan {
@@ -734,7 +762,7 @@ pub(crate) struct ModuleCode<'a> {
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     #[cfg(feature = "maud")]
-    pub(crate) data_attributes: Option<&'a crate::codegen::DataAttributes>,
+    pub(crate) data_attributes: Option<&'a crate::engine::DataAttributes>,
     /// The generated `Html` enum, when emitted.
     #[cfg(feature = "askama")]
     pub(crate) html: Option<&'a Ident>,
@@ -749,7 +777,7 @@ fn needs_parent_import(
     !helpers.is_empty()
         || fields
             .iter()
-            .flat_map(|field| crate::codegen::idents(field.ty.clone()))
+            .flat_map(|field| crate::engine::idents(field.ty.clone()))
             .any(|name| parent_types.contains(name.as_str()))
 }
 
@@ -802,7 +830,7 @@ pub(crate) fn can_emit_markup_tag(
 #[must_use]
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 pub(crate) fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
-    let (write, helpers) = crate::codegen::json_write_statements(shape, value);
+    let (write, helpers) = crate::engine::json_write_statements(shape, value);
     let tokens = quote::quote! {{
         let mut text = String::new();
         { let out = &mut text; #write }
