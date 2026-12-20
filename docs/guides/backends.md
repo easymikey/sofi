@@ -62,10 +62,11 @@ A hyphenated tag that is not in the kit lowers to your own `maud::Render` builde
 | --- | --- |
 | `kit-notice ...` | `(maud::Render::render(&kit::Notice::new() ... ))`, spliced |
 | `title="x"`, `size=(expr)` | `.title("x")`, `.size(expr)` |
-| `aria-label=...`, `hx-target=...` | `.aria_label(...)`, `.hx_target(...)` (kebab-case becomes snake_case) |
+| `data-*`, `aria-*`, `hx-*`, `style`, `role`, `slot`, `on…` | pass-through: `.attr("hx-post", v)`, `.attr_optional(name, opt)` for `=[opt]`, `.attr_flag(name, on)` for a bare name or `name[on]` |
+| any other name, e.g. `full-width=...` | `.full_width(...)` (kebab-case becomes snake_case) |
 | `name=[expr]` | `.name(expr)`, passed through (for example an `Option`) |
 | bare `solid`, `full-width` | `.solid()`, `.full_width()` (no arguments) |
-| `.foo` | `.class("foo")`; `.foo[cond]` is a compile error |
+| `.foo`, `.foo[cond]` | `.class("foo")`, `.class_if("foo", cond)` |
 | `#id` | `.id("id")`; a second `#id` is an error |
 | `{ ... }` | `.children(maud::html! { ... })`; nested local and kit tags are lowered too |
 | `{}` or `;` | no `.children` call |
@@ -95,6 +96,10 @@ The function becomes a private inner `fn` (still unit-testable). The macro gener
 - `impl maud::Render`, which calls the inner function with clones of the stored props, so props must be `Clone`.
 
 Required props are checked when you build. A prop is **required** unless its type is `Option<_>` or `bool`, it is `children`, or it carries `#[prop(default)]` (uses `Default::default()`) or `#[prop(default = expr)]`. Other `#[prop(..)]` keys are an error. The struct has one marker parameter per required prop, and `Render` is implemented only once each is set, so a missing prop is the error ``kit-notice` is missing required prop `icon```. Setting a required prop twice is allowed (the last wins). A component with no required props is a plain struct. An unknown attribute, such as a typo, is rejected with rustc's "similar name" hint.
+
+A prop with `#[prop(into)]` takes `impl Into<T>`, so a `String` prop accepts `&str`, `String` and `Cow`. It combines with `#[prop(default ..)]` and `Option<_>` props.
+
+Raw attributes (`hx-post`, `data-*`, `aria-*`, ...) need somewhere to go. Declare `attrs: sofi::components::Attrs` and wrap the root element: `attrs.apply(html! { button { .. } })`. Maud cannot splice attribute names, so `apply` writes the escaped attributes into the first start tag of the rendered markup. A component without `attrs` rejects a raw attribute with ``kit-x` does not forward attributes; declare `attrs: Attrs``. `class_if` exists whenever the component declares `class: Option<&str>`.
 
 `#[component]` rejects a return type other than `maud::Markup`, a `self` receiver, pattern arguments, `async`, `const` and generics, each with a spanned error.
 

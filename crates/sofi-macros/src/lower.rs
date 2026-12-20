@@ -61,7 +61,7 @@ fn class(input: ParseStream<'_>) -> Result<TokenStream> {
 fn raw_global(key: &str) -> bool {
     matches!(key, "id" | "class" | "style" | "role" | "slot")
 }
-fn raw(key: &str) -> bool {
+pub(super) fn raw(key: &str) -> bool {
     raw_global(key)
         || ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
         || key

@@ -272,8 +272,10 @@ mod tests {
                 pub fn solid(self) -> Self {
                     Self { solid: true, ..self }
                 }
-                pub fn aria_label(self, label: Option<&str>) -> Self {
-                    Self { title: label.map(str::to_owned).or(self.title), ..self }
+                // Raw attributes are forwarded here; this fixture keeps the aria label as its title.
+                pub fn attr_optional(self, name: &str, value: Option<&str>) -> Self {
+                    assert_eq!(name, "aria-label");
+                    Self { title: value.map(str::to_owned).or(self.title), ..self }
                 }
                 pub fn class(self, class: &'static str) -> Self {
                     Self { classes: self.classes.into_iter().chain([class]).collect(), ..self }

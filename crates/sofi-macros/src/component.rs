@@ -7,7 +7,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{
     Attribute, Error, Expr, FnArg, GenericArgument, Ident, ItemFn, Lifetime, Pat, PatType,
-    PathArguments, Result, ReturnType, Token, Type, TypeReference, Visibility, parse2,
+    PathArguments, Result, ReturnType, Token, Type, TypeReference, Visibility, parse_quote, parse2,
     spanned::Spanned,
     visit_mut::{self, VisitMut},
 };
@@ -60,6 +60,8 @@ enum Kind {
     Flag,
     /// `class: Option<&str>`: appended, space-joined.
     Class,
+    /// `attrs: Attrs`: collects the forwarded raw attributes.
+    Attrs,
     /// `Option<T>`: the setter takes `T`.
     Optional,
     Plain,
@@ -76,27 +78,36 @@ struct Prop {
     required: bool,
     /// Initial value of an optional prop.
     default: TokenStream,
+    /// The setter takes `impl Into<arg>`.
+    into: bool,
 }
 
-/// `#[prop(default)]` / `#[prop(default = expr)]`.
-fn default_attr(attrs: &[Attribute]) -> Result<Option<TokenStream>> {
-    let mut default = None;
+/// What `#[prop(..)]` says about one argument.
+#[derive(Default)]
+struct PropAttrs {
+    default: Option<TokenStream>,
+    into: bool,
+}
+
+/// `#[prop(default)]`, `#[prop(default = expr)]` and `#[prop(into)]`.
+fn prop_attrs(attrs: &[Attribute]) -> Result<PropAttrs> {
+    let mut parsed = PropAttrs::default();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("prop")) {
-        attr.parse_nested_meta(|meta| parse_default(&meta, &mut default))?;
+        attr.parse_nested_meta(|meta| parse_key(&meta, &mut parsed))?;
     }
-    Ok(default)
+    Ok(parsed)
 }
 
-fn parse_default(
-    meta: &syn::meta::ParseNestedMeta<'_>,
-    default: &mut Option<TokenStream>,
-) -> Result<()> {
-    if !meta.path.is_ident("default") {
-        return Err(
-            meta.error("unknown `#[prop(..)]` key; expected `default` or `default = <expr>`")
-        );
+fn parse_key(meta: &syn::meta::ParseNestedMeta<'_>, parsed: &mut PropAttrs) -> Result<()> {
+    if meta.path.is_ident("into") {
+        parsed.into = true;
+        return Ok(());
     }
-    *default = Some(default_value(meta)?);
+    if !meta.path.is_ident("default") {
+        return Err(meta
+            .error("unknown `#[prop(..)]` key; expected `default`, `default = <expr>` or `into`"));
+    }
+    parsed.default = Some(default_value(meta)?);
     Ok(())
 }
 
@@ -130,6 +141,9 @@ fn classify(name: &Ident, written: &Type) -> Result<Kind> {
     if name == "children" {
         return children_kind(written);
     }
+    if name == "attrs" {
+        return Ok(Kind::Attrs);
+    }
     if is_last_segment(written, "bool") {
         return Ok(Kind::Flag);
     }
@@ -143,10 +157,16 @@ fn initial_value(kind: Kind, explicit: Option<TokenStream>) -> TokenStream {
     match kind {
         Kind::Children => quote!(::maud::PreEscaped(::std::string::String::new())),
         Kind::Class => quote!(::std::string::String::new()),
-        Kind::Flag | Kind::Optional | Kind::Plain => {
+        Kind::Attrs | Kind::Flag | Kind::Optional | Kind::Plain => {
             explicit.unwrap_or_else(|| quote!(::core::default::Default::default()))
         }
     }
+}
+
+/// The type a setter takes: `T` of `Option<T>`, wrapped in `impl Into<_>` for `#[prop(into)]`.
+fn setter_type(field: &Type, kind: Kind, into: bool) -> Type {
+    let arg = option_inner(field).filter(|_| kind == Kind::Optional).unwrap_or(field);
+    if into { parse_quote!(impl ::core::convert::Into<#arg>) } else { arg.clone() }
 }
 
 fn prop(arg: &FnArg, lifetimes: &mut Lifetimes) -> Result<Prop> {
@@ -156,14 +176,19 @@ fn prop(arg: &FnArg, lifetimes: &mut Lifetimes) -> Result<Prop> {
     let name = arg_name(typed)?;
     let written = (*typed.ty).clone();
     let kind = classify(&name, &written)?;
-    let explicit = default_attr(&typed.attrs)?;
+    let PropAttrs { default: explicit, into } = prop_attrs(&typed.attrs)?;
+    if into && !matches!(kind, Kind::Optional | Kind::Plain) {
+        return Err(Error::new(
+            typed.span(),
+            "`#[prop(into)]` applies to plain and `Option<_>` props",
+        ));
+    }
     let mut field = written;
     // `class` is stored as an owned `String`, so its reference needs no lifetime.
     if kind != Kind::Class {
         lifetimes.visit_type_mut(&mut field);
     }
-    let setter_arg =
-        option_inner(&field).filter(|_| kind == Kind::Optional).unwrap_or(&field).clone();
+    let setter_arg = setter_type(&field, kind, into);
     let required = kind == Kind::Plain && explicit.is_none();
     Ok(Prop {
         name,
@@ -172,6 +197,7 @@ fn prop(arg: &FnArg, lifetimes: &mut Lifetimes) -> Result<Prop> {
         arg: setter_arg,
         required,
         default: initial_value(kind, explicit),
+        into,
     })
 }
 
@@ -302,8 +328,8 @@ impl Plan {
         match (prop.kind, prop.required) {
             (Kind::Children, _) => quote!(#name: ::maud::Markup),
             (Kind::Class, _) => quote!(#name: ::std::string::String),
-            (Kind::Flag | Kind::Optional | Kind::Plain, true) => wrapped,
-            (Kind::Flag | Kind::Optional | Kind::Plain, false) => plain,
+            (Kind::Attrs | Kind::Flag | Kind::Optional | Kind::Plain, true) => wrapped,
+            (Kind::Attrs | Kind::Flag | Kind::Optional | Kind::Plain, false) => plain,
         }
     }
 
@@ -320,6 +346,7 @@ impl Plan {
     fn required_setter(&self, prop: &Prop) -> TokenStream {
         let (vis, name, arg, structure, set) =
             (&self.vis, &prop.name, &prop.arg, &self.name, self.set());
+        let value = Self::value(prop);
         let position = self.required().iter().position(|other| other.name == prop.name);
         let result: Vec<TokenStream> = self
             .markers()
@@ -333,15 +360,21 @@ impl Plan {
             #vis fn #name(self, #name: #arg) -> #structure #result {
                 #structure {
                     #(#moved,)*
-                    #name: ::core::option::Option::Some(#name),
+                    #name: ::core::option::Option::Some(#value),
                     __state: ::core::marker::PhantomData,
                 }
             }
         }
     }
 
+    /// The setter argument, converted for `#[prop(into)]`.
+    fn value(prop: &Prop) -> TokenStream {
+        let name = &prop.name;
+        pick(prop.into, quote!(::core::convert::Into::into(#name)), quote!(#name))
+    }
+
     fn optional_setter(&self, prop: &Prop) -> TokenStream {
-        let (vis, name, arg) = (&self.vis, &prop.name, &prop.arg);
+        let (vis, name) = (&self.vis, &prop.name);
         match prop.kind {
             Kind::Children => quote! {
                 #vis fn #name(mut self, #name: impl ::maud::Render) -> Self {
@@ -355,44 +388,53 @@ impl Plan {
                     self
                 }
             },
-            Kind::Class => quote! {
-                #vis fn #name(mut self, #name: &str) -> Self {
-                    if !self.#name.is_empty() {
-                        self.#name.push(' ');
-                    }
-                    self.#name.push_str(#name);
-                    self
+            Kind::Attrs => quote!(),
+            Kind::Class => Self::class_setters(vis, prop),
+            Kind::Optional | Kind::Plain => Self::value_setter(vis, prop),
+        }
+    }
+
+    fn class_setters(vis: &Visibility, prop: &Prop) -> TokenStream {
+        let name = &prop.name;
+        let class_if = format_ident!("{}_if", name);
+        quote! {
+            #vis fn #name(mut self, #name: &str) -> Self {
+                if !self.#name.is_empty() {
+                    self.#name.push(' ');
                 }
-            },
-            Kind::Optional => quote! {
-                #vis fn #name(mut self, #name: #arg) -> Self {
-                    self.#name = ::core::option::Option::Some(#name);
-                    self
-                }
-            },
-            Kind::Plain => quote! {
-                #vis fn #name(mut self, #name: #arg) -> Self {
-                    self.#name = #name;
-                    self
-                }
-            },
+                self.#name.push_str(#name);
+                self
+            }
+            #vis fn #class_if(self, #name: &str, enabled: bool) -> Self {
+                if enabled { self.#name(#name) } else { self }
+            }
+        }
+    }
+
+    /// The setter of a plain or `Option<_>` prop, wrapping the value in `Some` for the latter.
+    fn value_setter(vis: &Visibility, prop: &Prop) -> TokenStream {
+        let (name, arg, value) = (&prop.name, &prop.arg, Self::value(prop));
+        let assigned =
+            pick(prop.kind == Kind::Optional, quote!(::core::option::Option::Some(#value)), value);
+        quote! {
+            #vis fn #name(mut self, #name: #arg) -> Self {
+                self.#name = #assigned;
+                self
+            }
         }
     }
 
     fn call_arg(prop: &Prop) -> TokenStream {
         let name = &prop.name;
-        let cloned = clone_field(name);
-        match (prop.required, prop.kind) {
-            (true, _) => quote!(#name),
-            (false, Kind::Class) => quote! {
-                if self.#name.is_empty() {
-                    ::core::option::Option::None
-                } else {
-                    ::core::option::Option::Some(self.#name.as_str())
-                }
-            },
-            (false, Kind::Children | Kind::Flag | Kind::Optional | Kind::Plain) => cloned,
-        }
+        let class = quote! {
+            if self.#name.is_empty() {
+                ::core::option::Option::None
+            } else {
+                ::core::option::Option::Some(self.#name.as_str())
+            }
+        };
+        let optional = pick(prop.kind == Kind::Class, class, clone_field(name));
+        pick(prop.required, quote!(#name), optional)
     }
 
     /// Required props are `Some` whenever the marker bounds hold; the `else` is unreachable.
@@ -437,6 +479,65 @@ impl Plan {
         quote!(#marker: #has)
     }
 
+    fn attrs_prop(&self) -> Option<&Prop> {
+        self.props.iter().find(|prop| prop.kind == Kind::Attrs)
+    }
+
+    fn forwards(&self) -> Ident {
+        format_ident!("__{}ForwardsAttrs", self.name)
+    }
+
+    /// Without an `attrs` argument, a hidden trait no name satisfies carries the diagnostic.
+    fn forwards_trait(&self) -> TokenStream {
+        let (vis, forwards) = (&self.vis, self.forwards());
+        let tag = self.fn_name.to_string().replace('_', "-");
+        let message = format!("`kit-{tag}` does not forward attributes; declare `attrs: Attrs`");
+        quote! {
+            #[doc(hidden)]
+            #[diagnostic::on_unimplemented(message = #message, label = "declare `attrs: Attrs` on the component")]
+            #vis trait #forwards {}
+        }
+    }
+
+    /// `attr`, `attr_optional` and `attr_flag`, real or failing with the diagnostic.
+    fn attr_methods(&self) -> TokenStream {
+        match self.attrs_prop() {
+            Some(prop) => self.real_attr_methods(prop),
+            None => self.trap_attr_methods(),
+        }
+    }
+
+    fn trap_attr_methods(&self) -> TokenStream {
+        let (vis, forwards) = (&self.vis, self.forwards());
+        quote! {
+            #vis fn attr(self, _name: impl #forwards, _value: impl ::core::fmt::Display) -> Self { self }
+            #vis fn attr_optional(self, _name: impl #forwards, _value: ::core::option::Option<impl ::core::fmt::Display>) -> Self { self }
+            #vis fn attr_flag(self, _name: impl #forwards, _enabled: bool) -> Self { self }
+        }
+    }
+
+    fn real_attr_methods(&self, prop: &Prop) -> TokenStream {
+        let (vis, attrs) = (&self.vis, &prop.name);
+        quote! {
+            #vis fn attr(mut self, name: &str, value: impl ::core::fmt::Display) -> Self {
+                self.#attrs = self.#attrs.with(name, ::core::option::Option::Some(::std::string::ToString::to_string(&value)));
+                self
+            }
+            #vis fn attr_optional(self, name: &str, value: ::core::option::Option<impl ::core::fmt::Display>) -> Self {
+                match value {
+                    ::core::option::Option::Some(value) => self.attr(name, value),
+                    ::core::option::Option::None => self,
+                }
+            }
+            #vis fn attr_flag(mut self, name: &str, enabled: bool) -> Self {
+                if enabled {
+                    self.#attrs = self.#attrs.with(name, ::core::option::Option::None);
+                }
+                self
+            }
+        }
+    }
+
     fn render_generics(&self) -> TokenStream {
         let markers = self.markers();
         let bounds: Vec<TokenStream> = markers
@@ -467,12 +568,16 @@ impl Plan {
         let initial = self.props.iter().map(Self::initial);
         let state_init = self.state_init();
         let setters = self.props.iter().map(|prop| self.setter(prop));
+        let attr_methods = self.attr_methods();
+        let forwards_trait = when(self.attrs_prop().is_none(), self.forwards_trait());
         let unwrap = self.required().into_iter().map(Self::unwrap_required);
         let call_args = self.props.iter().map(Self::call_arg);
         quote! {
             #inner
 
             #marker_items
+
+            #forwards_trait
 
             #[doc = #doc]
             #(#attrs)*
@@ -481,6 +586,7 @@ impl Plan {
                 #state
             }
 
+            #[allow(dead_code, reason = "generated builder methods may go unused")]
             impl #new_impl #name #new_generics {
                 /// A component with every optional prop at its default and every required prop unset.
                 #vis fn new() -> Self {
@@ -488,8 +594,10 @@ impl Plan {
                 }
             }
 
+            #[allow(dead_code, reason = "generated builder methods may go unused")]
             impl #impl_generics #name #self_args {
                 #(#setters)*
+                #attr_methods
             }
 
             impl #render_generics ::maud::Render for #name #render_args {

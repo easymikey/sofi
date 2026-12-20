@@ -5,7 +5,7 @@ use sofi_typed_maud_tests::ui;
 
 mod kit {
     use crate::kit;
-    use kitgen::component;
+    use kitgen::{component, components::Attrs};
     use maud::{Markup, html};
 
     #[component]
@@ -20,6 +20,16 @@ mod kit {
         html! {
             section title=(title) data-size=[size] data-solid[solid] class=[class] id=[id] { (children) }
         }
+    }
+
+    #[component]
+    pub fn action(
+        #[prop(into)] label: String,
+        #[prop(into, default = String::from("button"))] kind: String,
+        class: Option<&str>,
+        attrs: Attrs,
+    ) -> Markup {
+        attrs.apply(html! { button type=(kind) class=[class] { (label) } })
     }
 
     #[component]
@@ -100,4 +110,31 @@ fn defaulted_props_use_their_default() {
 #[test]
 fn required_prop_can_be_set_twice() {
     assert_eq!(html(kitgen::maud_html!(ui; kit-badge label="a" label="b";)), "<b>b</b>");
+}
+
+#[test]
+fn raw_attributes_are_forwarded_and_escaped() {
+    let maybe = Some("<l>");
+    let none: Option<&str> = None;
+    let rendered = kitgen::maud_html!(ui;
+        kit-action hx-post=("/x?a=1&b=2") data-confirm="y" aria-label=[maybe] data-gone=[none]
+            data-flag[true] data-off[false] .wide[true] .narrow[false] .base label="Go";
+    );
+    assert_eq!(
+        html(rendered),
+        r#"<button hx-post="/x?a=1&amp;b=2" data-confirm="y" aria-label="&lt;l&gt;" data-flag type="button" class="wide base">Go</button>"#
+    );
+}
+
+#[test]
+fn into_accepts_str_and_string() {
+    assert_eq!(
+        html(kitgen::maud_html!(ui; kit-action label="a";)),
+        r#"<button type="button">a</button>"#
+    );
+    let owned = String::from("b");
+    assert_eq!(
+        html(kitgen::maud_html!(ui; kit-action label=(owned) kind="submit";)),
+        r#"<button type="submit">b</button>"#
+    );
 }

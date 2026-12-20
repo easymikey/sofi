@@ -74,6 +74,9 @@ fn attribute(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStr
     }
     let (key, tokens) = lower::name(input)?;
     let span = tokens.span();
+    if forwarded(&key) {
+        return pass_through(input, &key, span);
+    }
     let method = ident(&snake_case(&key), span)?;
     if input.parse::<Option<Token![=]>>()?.is_none() {
         return Ok(quote_spanned! {span=> .#method() });
@@ -85,6 +88,31 @@ fn attribute(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStr
         lower::value(input)?
     };
     Ok(quote_spanned! {span=> .#method(#arg) })
+}
+/// Raw attributes go to the component's generic `attr*` setters; `id` and `class` keep their own.
+fn forwarded(key: &str) -> bool {
+    lower::raw(key) && !matches!(key, "id" | "class")
+}
+/// `k=v` -> `.attr(k, v)`, `k=[opt]` -> `.attr_optional(k, opt)`, `k` / `k[on]` -> `.attr_flag(k, on)`.
+fn pass_through(input: ParseStream<'_>, key: &str, span: Span) -> Result<TokenStream> {
+    if input.parse::<Option<Token![=]>>()?.is_none() {
+        let enabled = flag_condition(input)?;
+        return Ok(quote_spanned! {span=> .attr_flag(#key, #enabled) });
+    }
+    if input.peek(token::Bracket) {
+        let expr = lower::bracket(input)?;
+        return Ok(quote_spanned! {span=> .attr_optional(#key, #expr) });
+    }
+    let value = lower::value(input)?;
+    Ok(quote_spanned! {span=> .attr(#key, #value) })
+}
+/// `[cond]` after a bare name, or `true`.
+fn flag_condition(input: ParseStream<'_>) -> Result<TokenStream> {
+    if !input.peek(token::Bracket) {
+        return Ok(quote! { true });
+    }
+    let expr = lower::bracket(input)?;
+    Ok(quote! { #expr })
 }
 fn id(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStream> {
     if core::mem::replace(shorthand_id, true) {
@@ -98,10 +126,11 @@ fn id(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStream> {
 fn class(input: ParseStream<'_>) -> Result<TokenStream> {
     input.parse::<Token![.]>()?;
     let (class, tokens) = lower::name(input)?;
-    if input.peek(token::Bracket) {
-        return Err(input.error("conditional class shorthand is not supported on local components"));
-    }
     let span = tokens.span();
+    if input.peek(token::Bracket) {
+        let enabled = lower::bracket(input)?;
+        return Ok(quote_spanned! {span=> .class_if(#class, #enabled) });
+    }
     Ok(quote_spanned! {span=> .class(#class) })
 }
 #[cfg(test)]

@@ -14,7 +14,7 @@
 
 ### Features
 
-- **macros:** Experimental, behind the `experimental-components` feature: `#[component]` turns a function into a local `maud::Render` component for `maud_html!` tags such as `kit-notice icon="lock"`. Required props are checked at build time. See [Local components](docs/guides/backends.md#component).
+- **macros:** Experimental, behind the `experimental-components` feature: `#[component]` turns a function into a local `maud::Render` component for `maud_html!` tags such as `kit-notice icon="lock"`. Required props are checked at build time, `#[prop(into)]`, `.foo[cond]` classes and `attrs: Attrs` forward `hx-*`/`data-*`/`aria-*` attributes. See [Local components](docs/guides/backends.md#component).
 - **maud:** Experimental, behind the `experimental-components` feature: use local `maud::Render` builders as lowercase hyphenated tags in `maud_html!`, for example `kit-danger-button` for `kit::DangerButton`
 - **codegen:** Use `Codegen::quiet()` to suppress manifest diagnostics and feature hints without losing Cargo watches or safety warnings. With `packages` enabled, `run()` skips feature hints already satisfied by `Cargo.toml`.
 - **cli:** Look up stable `SOFIxxxx` codes offline with `sofi explain CODE` or list available diagnostics with `sofi explain --list`. Both support `--format json`. The [diagnostic index](docs/diagnostics/index.md) includes examples and suggested fixes.

@@ -53,6 +53,8 @@ mod backend;
 pub mod build;
 #[cfg(feature = "codegen")]
 mod codegen;
+#[cfg(feature = "experimental-components")]
+pub mod components;
 #[cfg(feature = "tooling")]
 pub mod custom_data;
 /// Comparing two generated custom-element modules.

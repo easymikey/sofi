@@ -64,7 +64,7 @@ codegen = [
 maud = ["codegen"]
 maud-macro = ["dep:sofi-macros"]
 # Experimental: local `kit-*` components and `#[component]`; the API may change.
-experimental-components = ["maud-macro", "sofi-macros/experimental-components"]
+experimental-components = ["maud-macro", "dep:maud", "sofi-macros/experimental-components"]
 askama = ["codegen"]
 leptos = ["pretty"]
 dioxus = ["pretty"]
@@ -77,6 +77,7 @@ css-tokenize = { workspace = true, optional = true }
 data-encoding = { workspace = true, optional = true }
 deunicode = { workspace = true, optional = true }
 heck = { workspace = true, optional = true }
+maud = { version = "=0.27.0", default-features = false, optional = true }
 mime_guess = { workspace = true, optional = true }
 oxc_allocator = { workspace = true, optional = true }
 oxc_ast = { workspace = true, optional = true }
