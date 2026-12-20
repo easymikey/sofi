@@ -200,7 +200,7 @@ type SelectedReleases = BTreeMap<PackageName, ResolvedRelease>;
 
 type Asks = Stack<Requirement>;
 
-/// Diagnostics and candidate filters use discovery order, not rollback order.
+/// Only diagnostics need an owned snapshot in discovery order.
 fn ordered_asks(asks: &Asks) -> Vec<Requirement> {
     let mut ordered: Vec<_> = asks.newest_first().cloned().collect();
     ordered.reverse();
@@ -437,7 +437,18 @@ fn discover<'a>(
 struct Frame<'a> {
     name: PackageName,
     versions: Box<dyn Iterator<Item = (&'a Version, &'a Arc<Release>)> + 'a>,
-    best: Conflict,
+    latest: Option<&'a Version>,
+    best: Option<Conflict>,
+}
+
+impl Frame<'_> {
+    fn with_conflict(self, conflict: Conflict) -> Self {
+        let best = match self.best {
+            Some(earlier) if earlier.depth >= conflict.depth => earlier,
+            Some(_) | None => conflict,
+        };
+        Self { best: Some(best), ..self }
+    }
 }
 
 fn require_packuments<'a>(
@@ -456,23 +467,19 @@ fn frame<'a>(
     inputs: &'a ResolverInputs<'_>,
     state: &SearchState,
 ) -> Result<Option<Frame<'a>>, Stop> {
-    let Some((name, asks)) = state.pending.first_key_value() else { return Ok(None) };
+    let Some((name, _)) = state.pending.first_key_value() else { return Ok(None) };
     let packument = inputs
         .packuments
         .0
         .get(name)
         .ok_or_else(|| Stop::Request(BTreeSet::from([name.clone()])))?;
-    let best = Conflict {
-        depth: state.chosen.len(),
+    let versions = ordered_releases(packument, inputs.preferred_versions.get(name));
+    Ok(Some(Frame {
         name: name.clone(),
-        requirements: ordered_asks(asks),
-    };
-    let requirements = best.requirements.clone();
-    let versions =
-        Box::new(ordered_releases(packument, inputs.preferred_versions.get(name)).filter(
-            move |(version, _)| fits_published(version, &requirements, packument.latest.as_ref()),
-        ));
-    Ok(Some(Frame { name: name.clone(), versions, best }))
+        versions: Box::new(versions),
+        latest: packument.latest.as_ref(),
+        best: None,
+    }))
 }
 
 type Parents<'a> = Stack<(Frame<'a>, Vec<PackageName>)>;
@@ -498,8 +505,19 @@ fn advance<'a>(
     parents: &mut Parents<'a>,
     mut current: Frame<'a>,
 ) -> Result<ControlFlow<Conflict, Option<Frame<'a>>>, Stop> {
-    let Some((version, release)) = current.versions.next() else {
-        return Ok(backtrack(state, parents, current.best));
+    // Restore puts the original asks back before a parent resumes. Borrow them rather
+    // than cloning two snapshots for every decision on the successful path.
+    let asks = state.pending.get(&current.name).ok_or(Stop::Failed(Error::Unsettled))?;
+    let next = current
+        .versions
+        .find(|(version, _)| fits_published(version, asks.newest_first(), current.latest));
+    let Some((version, release)) = next else {
+        let conflict = current.best.unwrap_or_else(|| Conflict {
+            depth: state.chosen.len(),
+            name: current.name,
+            requirements: ordered_asks(asks),
+        });
+        return Ok(backtrack(state, parents, conflict));
     };
     state.remaining_steps =
         state.remaining_steps.checked_sub(1).ok_or(Stop::Failed(Error::Unsettled))?;
@@ -507,8 +525,7 @@ fn advance<'a>(
     let dependencies = choose(state, &current.name, picked)?;
     if let Some(conflict) = first_conflict(inputs, state, &dependencies) {
         restore(state, &current.name, dependencies);
-        current.best = deeper(current.best, conflict);
-        return Ok(ControlFlow::Continue(Some(current)));
+        return Ok(ControlFlow::Continue(Some(current.with_conflict(conflict))));
     }
     require_packuments(inputs, &dependencies)?;
     parents.prepend((current, dependencies));
@@ -524,7 +541,7 @@ fn backtrack<'a>(
         return ControlFlow::Break(conflict);
     };
     restore(state, &parent.name, dependencies);
-    ControlFlow::Continue(Some(Frame { best: deeper(parent.best, conflict), ..parent }))
+    ControlFlow::Continue(Some(parent.with_conflict(conflict)))
 }
 
 /// Preferred first, then latest, then descending versions without duplicates.
@@ -608,11 +625,6 @@ fn dependency_requirements(
             }),
         })
         .collect()
-}
-
-/// The conflict reached after more choices; `first` when they tie.
-fn deeper(first: Conflict, second: Conflict) -> Conflict {
-    if second.depth > first.depth { second } else { first }
 }
 
 #[cfg(test)]
