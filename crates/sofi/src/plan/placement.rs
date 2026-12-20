@@ -988,7 +988,7 @@ mod tests {
             std::io::ErrorKind::FileTooLarge
         );
         let file = dir.path().join(&path);
-        fixture::set_modified(&file, std::time::Duration::from_secs(60)).unwrap();
+        fixture::set_modified(&file, std::time::Duration::from_mins(1)).unwrap();
         let before = sofi_fs::metadata(&file).unwrap().modified().unwrap();
         let repeated = plan(changed.output);
         repeated.apply().unwrap();
