@@ -835,9 +835,7 @@ impl Tag {
         }
     }
     #[allow(clippy::disallowed_types)]
-    fn with_rendered<R>(
-        f: impl FnOnce(&core::cell::Cell<[u64; Self::WORDS]>) -> R,
-    ) -> R {
+    fn with_rendered<R>(f: impl FnOnce(&core::cell::Cell<[u64; 1usize]>) -> R) -> R {
         std::thread_local! {
             static RENDERED : core::cell::Cell < [u64; Tag::WORDS] > = const {
             core::cell::Cell::new([0; Tag::WORDS]) };

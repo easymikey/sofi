@@ -236,7 +236,7 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
         words,
     } = rows;
     let rules = names.iter().map(|name| Rule(name).to_string());
-    let thread_local = tag_thread_local(tag);
+    let thread_local = tag_thread_local(tag, *words);
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
         /// out: the tags whose modules [`script_tags`] can load.
@@ -319,11 +319,12 @@ fn tag_enum_impl(tag: &Ident, rows: &TagRows<'_>) -> TokenStream {
     }
 }
 
-fn tag_thread_local(tag: &Ident) -> TokenStream {
+fn tag_thread_local(tag: &Ident, words: usize) -> TokenStream {
+    // A literal lets rust-analyzer resolve Cell methods across the thread-local callback.
     quote! {
         #[allow(clippy::disallowed_types)]
         fn with_rendered<R>(
-            f: impl FnOnce(&core::cell::Cell<[u64; Self::WORDS]>) -> R,
+            f: impl FnOnce(&core::cell::Cell<[u64; #words]>) -> R,
         ) -> R {
             std::thread_local! {
                 static RENDERED: core::cell::Cell<[u64; #tag::WORDS]> =
