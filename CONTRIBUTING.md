@@ -54,6 +54,8 @@ just check
 - `cargo test -p sofi-compile-tests --features maud --locked` compiles generated bindings in a consumer crate (replace `maud` with `leptos` or `dioxus` to check another backend).
 - Follow the [Lit example](examples/lit/README.md) for a browser smoke check.
 
+To speed up clean builds, this workspace uses Cargo's default `opt-level = 0` for build scripts and procedural macros in the dev and test profiles. If you repeatedly regenerate the full kits in `sofi-compile-tests`, set `CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL=2` locally to trade a slower first build for faster regeneration.
+
 When updating outputs or CLI definitions:
 
 - Review `insta` snapshot diffs carefully, and set `INSTA_UPDATE=always` only when updating snapshots intentionally.
