@@ -10,6 +10,9 @@ description = "Integration tests of sofi: generated code, snapshots and the buil
 publish = false
 autotests = false
 
+[package.metadata.release]
+release = false
+
 [[test]]
 name = "it"
 path = "main.rs"

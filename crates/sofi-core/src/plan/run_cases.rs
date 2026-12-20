@@ -390,7 +390,8 @@ fn fulfil_from_pool(
             let entry = pool.advisories.get(&key).cloned().map(|val| (key, val)).into_iter();
             Responses { advisories: acc.advisories.into_iter().chain(entry).collect(), ..acc }
         }
-        Request::CopyCheck(_)
+        Request::SofiVersion
+        | Request::CopyCheck(_)
         | Request::List(_)
         | Request::Fetch { .. }
         | Request::Cached(_)

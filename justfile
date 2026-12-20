@@ -100,7 +100,9 @@ release-check: doc
     cargo bin cargo-deny --config .config/deny.toml check advisories licenses sources
     just _production-bans
 
-# bump, commit and tag locally; asks [y/N]
+# preview one crate's version; execute bumps, commits and tags locally after confirmation
 [private]
-release level:
-    cargo bin cargo-release {{ level }} --workspace --exclude sofi-tests --exclude sofi-compile-tests --exclude sofi-typed-maud-tests --execute --no-push --no-publish
+release package level mode="preview":
+    {{ assert(package =~ '^[a-zA-Z0-9_-]+$', 'expected one package name') }}
+    {{ assert(mode =~ '^(preview|execute)$', 'expected preview or execute') }}
+    cargo bin cargo-release {{ if mode == 'execute' { '--execute --no-push --no-publish' } else { 'version' } }} --package={{quote(package)}} -- {{quote(level)}}

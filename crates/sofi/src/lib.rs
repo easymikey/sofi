@@ -47,6 +47,9 @@ is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
+/// The version of the `sofi` library linked into the caller, independent of `sofi-cli`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(feature = "codegen")]
 mod backend;
 #[cfg(feature = "build")]

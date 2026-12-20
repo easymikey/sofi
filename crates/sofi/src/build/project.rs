@@ -446,7 +446,7 @@ fn fingerprint(inputs: &KeyInputs<'_>, facts: &BTreeMap<PathBuf, String>) -> Str
             OutputMode::Axum => 1,
         },
     ]);
-    hash_field(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
+    hash_field(&mut hash, crate::VERSION.as_bytes());
     hash_field(&mut hash, inputs.config.as_bytes());
     hash.update(inputs.tool.modified_nanos.to_le_bytes());
     hash.update(inputs.tool.len.to_le_bytes());

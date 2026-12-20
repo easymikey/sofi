@@ -58,10 +58,12 @@ pub trait CacheKeys {
     fn cache_keys(&self) -> Vec<Integrity>;
 }
 
-/// Something outside the process a plan has to know before it can go on.
+/// Something a plan must learn from the shell before it can go on.
 /// Each need has its own answer field in [`Responses`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Request {
+    /// The version of the `sofi` library linked to the shell for `init --build-rs`.
+    SofiVersion,
     /// A file.
     Read(PathBuf),
     /// Compare a source file with its destination without buffering contents.
@@ -310,7 +312,7 @@ impl PackumentResponse {
 /// Registry answers keyed by the complete request, including the TLS policy.
 pub type PackumentMap = BTreeMap<(PackageName, Registry), Result<PackumentResponse, RegistryError>>;
 
-/// Everything the shell has brought so far, one map per kind of [`Request`].
+/// Everything the shell has brought so far, one field per kind of [`Request`].
 ///
 /// # Examples
 ///
@@ -320,6 +322,8 @@ pub type PackumentMap = BTreeMap<(PackageName, Registry), Result<PackumentRespon
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct Responses {
+    /// The shell's linked `sofi` version, not its own package version.
+    pub sofi_version: Option<&'static str>,
     /// The files read.
     pub read: BTreeMap<PathBuf, Result<File, file::Error>>,
     /// Source-to-destination file comparisons without buffered bytes.

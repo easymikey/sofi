@@ -57,7 +57,9 @@ use crate::{
     elements::{LintRequest, ManifestComparisons},
     error,
     event::{Event, Verbosity},
-    exchange::{CacheKeys, NpmrcDir, Query, ReadPath, Registry, Requests, Responses, VendorPlans},
+    exchange::{
+        CacheKeys, NpmrcDir, Query, ReadPath, Registry, Request, Requests, Responses, VendorPlans,
+    },
     fetch::{FetchStatus, Packages, RegistryError},
     file::{self, CopyPairs, Dirs, File, Paths},
     npmrc::Registries,
@@ -505,6 +507,15 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
 }
 
 impl<'w, S: Stage> Plan<'w, (), S> {
+    /// The shell links the facade, which can depend on this crate but not vice versa.
+    pub(crate) fn sofi_version(self) -> Plan<'w, &'static str, S>
+    where
+        S: Settled,
+    {
+        let missing = || Stop::Requests([Request::SofiVersion].into());
+        self.step(|shell, ()| shell.responses.sofi_version.ok_or_else(missing))
+    }
+
     /// The same run, from the start of a command of its own.
     fn restart(self) -> Project<'w> {
         let Self { shell, format, outcome, .. } = self;

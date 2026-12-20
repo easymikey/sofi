@@ -146,7 +146,7 @@ where
     S: Settled + Stage<Settled = S>,
 {
     if setup.origin.request.init.build_rs {
-        plan_build_script(plan.map(|()| setup))
+        plan_build_script(setup, plan)
     } else {
         plan_committed_module(plan.map(|()| setup))
     }
@@ -239,7 +239,7 @@ impl GenerationSetup {
 
     /// `sofi add` for build.rs: written when the project has none, else
     /// the lines to add to it; `read` holds the build.rs of the project.
-    fn for_build_script(read: Read<Self>) -> Result<Add, error::Error> {
+    fn for_build_script(read: Read<Self>, sofi_version: &'static str) -> Result<Add, error::Error> {
         let (setup, files) = read.into_parts();
         let mut files = files.into_iter();
         let build_rs = files.next().ok_or_else(|| setup.build_rs_missing())?;
@@ -264,7 +264,7 @@ impl GenerationSetup {
             script: Vec::new(),
             build_script,
             cargo,
-            generation: GenerationMode::BuildScript,
+            generation: GenerationMode::BuildScript(sofi_version),
         }))
     }
 
@@ -277,14 +277,14 @@ pub(super) fn build_script_hints(
     steps: Vec<String>,
     name: &str,
     backend: Backend,
-    missing_manifest: bool,
+    suggested_version: Option<&str>,
 ) -> Vec<String> {
     let include = r#"Put `include!(concat!(env!("OUT_DIR"), "/ui.rs"));` in mod ui. Place `ui::bundle_head_markup()` in the head."#;
     let serve = "Serve ui::ASSETS_DIR or enable the axum build feature and merge ui::assets_router(). Daily builds need only Cargo.";
     let binding = (backend == Backend::Maud).then(|| typed_binding_hint(name));
     steps
         .into_iter()
-        .chain(missing_manifest.then(|| missing_manifest_hint(backend)))
+        .chain(suggested_version.map(|version| missing_manifest_hint(backend, version)))
         .chain([include.to_owned()])
         .chain(binding)
         .chain([serve.to_owned()])
@@ -302,11 +302,10 @@ fn typed_binding_hint(name: &str) -> String {
     )
 }
 
-fn missing_manifest_hint(backend: Backend) -> String {
+fn missing_manifest_hint(backend: Backend, version: &str) -> String {
     let features = super::scaffold::build_features(backend).collect::<toml_edit::Array>();
     format!(
-        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{}\", features = {features} }}",
-        env!("CARGO_PKG_VERSION")
+        "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{version}\", features = {features} }}"
     )
 }
 
@@ -374,13 +373,17 @@ where
 }
 
 /// The library goes into the config for build.rs, which is written or told.
-fn plan_build_script<S>(plan: Plan<'_, GenerationSetup, S>) -> Plan<'_, Report>
+fn plan_build_script<S>(setup: GenerationSetup, plan: Plan<'_, (), S>) -> Plan<'_, Report>
 where
     S: Settled + Stage<Settled = S>,
 {
-    plan.read() //                                     effect: build.rs
-        .try_map(GenerationSetup::for_build_script) // pure:   Read<GenerationSetup> -> Add
-        .then::<Add>() //                                  the plan of `sofi add`, to its report
+    plan.sofi_version()
+        .and_then(|version, rest| {
+            rest.map(|()| setup)
+                .read()
+                .try_map(|read| GenerationSetup::for_build_script(read, version))
+        })
+        .then::<Add>()
 }
 
 #[cfg(test)]
@@ -389,7 +392,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        cli::{round_error, round_report, run, sofi_toml_only},
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,
         exchange::{Registry, Responses},
         fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
@@ -524,9 +527,28 @@ mod tests {
     }
 
     #[test]
+    fn build_script_uses_the_facade_version_supplied_by_the_shell() {
+        let flags = Init { build_rs: true, ..init("lit@^3").unwrap() };
+        let answers =
+            responses(PackageKind::Library, &[("build.rs", ""), ("Cargo.toml", "")]).unwrap();
+        let (requests, _) =
+            pending_requests(run(flags.clone(), &answers, Verbosity::Normal)).unwrap();
+        assert!(requests.contains(&crate::Request::SofiVersion));
+
+        let answers = Responses { sofi_version: Some("7.8.9"), ..answers };
+        let report = round_report(run(flags, &answers, Verbosity::Normal)).unwrap();
+        let bytes = report.changes.written_bytes(Path::new("Cargo.toml")).unwrap();
+        let doc = core::str::from_utf8(bytes).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(doc["build-dependencies"]["sofi"]["version"].as_str(), Some("7.8.9"));
+    }
+
+    #[test]
     fn build_script_rejects_an_undiscoverable_config_before_adding() -> Fallible {
         let flags = Init { build_rs: true, config: "ui.toml".into(), ..init("lit@^3")? };
-        let answers = responses(PackageKind::Library, &[("build.rs", "")])?;
+        let answers = Responses {
+            sofi_version: Some("7.8.9"),
+            ..responses(PackageKind::Library, &[("build.rs", "")])?
+        };
         let error = round_error(run(flags, &answers, Verbosity::Normal)).ok_or("did not fail")?;
         assert_eq!(miette::Diagnostic::code(&error).ok_or("missing code")?.to_string(), "SOFI0918");
         Ok(())

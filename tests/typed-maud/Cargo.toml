@@ -9,6 +9,9 @@ authors.workspace = true
 description = "External consumer of optional typed Maud bindings"
 publish = false
 
+[package.metadata.release]
+release = false
+
 # The bundle generator references axum in OUT_DIR.
 [package.metadata.cargo-machete]
 ignored = ["axum"]

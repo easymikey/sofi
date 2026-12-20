@@ -10,14 +10,14 @@ pub(super) fn build_features(backend: Backend) -> impl Iterator<Item = &'static 
     core::iter::once("build").chain((backend != Backend::Html).then_some(backend.name()))
 }
 
-fn build_dependency(text: &str, backend: Backend) -> Result<String, Error> {
+fn build_dependency(text: &str, backend: Backend, sofi_version: &str) -> Result<String, Error> {
     let mut doc: DocumentMut = text.parse().map_err(|source| Error::Manifest(Box::new(source)))?;
     let deps = doc
         .entry("build-dependencies")
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_like_mut()
         .ok_or(Error::BuildDependencies)?;
-    let dep = deps.entry("sofi").or_insert_with(|| toml_edit::value(env!("CARGO_PKG_VERSION")));
+    let dep = deps.entry("sofi").or_insert_with(|| toml_edit::value(sofi_version));
     if let Some(version) = dep.as_str() {
         let mut table = InlineTable::new();
         table.insert("version", Value::from(version));
@@ -49,14 +49,15 @@ pub(super) fn edits(
     config: Edit,
     manifest: Option<Edit>,
     backend: Backend,
+    sofi_version: &str,
 ) -> Result<(Edit, Option<Edit>), Error> {
     let Some((path, original)) = manifest else {
         return Ok((config, None));
     };
     if path == config.0 {
-        return Ok(((path, build_dependency(&config.1, backend)?), None));
+        return Ok(((path, build_dependency(&config.1, backend, sofi_version)?), None));
     }
-    let edited = build_dependency(&original, backend)?;
+    let edited = build_dependency(&original, backend, sofi_version)?;
     Ok((config, (edited != original).then_some((path, edited))))
 }
 
@@ -76,6 +77,7 @@ mod tests {
             ("sofi.toml".into(), String::new()),
             Some(("Cargo.toml".into(), text.into())),
             Backend::Maud,
+            "7.8.9",
         )
         .unwrap_err();
         assert!(!error.to_string().contains("private"));

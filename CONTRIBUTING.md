@@ -80,9 +80,17 @@ Pull requests squash-merge into `main` using the pull request title. Write [Conv
 
 ## Changelog
 
-For a user-visible change, add an entry under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) in the same commit:
+For a user-visible change, add an entry under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) in the same commit:
 
 - Group entries under `Breaking`, `Features`, or `Fixes` using `- **scope:** summary`.
 - Include migration steps in `Breaking` entries.
+
+## Preparing a crate release
+
+Each published crate owns its version in its `Cargo.toml`. Workspace dependencies use compatible version requirements, not exact pins. Prepare dependencies before crates that need their new APIs. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
+
+1. Run `just release-check` on `main`. Preview one version change with `just release sofi-cli patch`, replacing the package and level as needed. This runs the version step of the pinned cargo-release without writing files.
+2. Move only that crate's notes out of `Unreleased` into a dated section named for its tag, `<package>-v<version>`. Commit the changelog separately. The old `v<version>` tags cover the whole workspace.
+3. From a clean `main`, `just release sofi-cli patch execute` asks for confirmation before updating the selected version, workspace dependency requirements and lockfile. It creates a local commit and a package-specific tag. It may read the registry index but never publishes or pushes.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in sofi is dual-licensed under the [Apache License, Version 2.0](LICENSE-APACHE) and [MIT License](LICENSE-MIT), without additional terms or conditions.

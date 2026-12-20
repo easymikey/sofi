@@ -1,7 +1,7 @@
 //! `sofi add`: a registry package and the pins of its tree, or a library
 //! folder, into `sofi.toml`, without touching the rest of the file.
 
-use super::init::build_script_hints;
+use super::{init::build_script_hints, scaffold::edits};
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -128,8 +128,8 @@ pub(crate) enum GenerationMode {
     /// By `sofi gen`, into the `output` of the entry.
     #[default]
     CommittedModule,
-    /// By the build script of the project: the entry has no `output`.
-    BuildScript,
+    /// By the build script with this version of `sofi`: the entry has no `output`.
+    BuildScript(&'static str),
 }
 
 fn instructions_for_kind(
@@ -143,9 +143,12 @@ fn instructions_for_kind(
     }
     let hints = match instructions.generation {
         GenerationMode::CommittedModule => instructions.library,
-        GenerationMode::BuildScript => {
-            build_script_hints(instructions.library, &edit.name, backend, missing_manifest)
-        }
+        GenerationMode::BuildScript(sofi_version) => build_script_hints(
+            instructions.library,
+            &edit.name,
+            backend,
+            missing_manifest.then_some(sofi_version),
+        ),
     };
     (hints, instructions.build_script)
 }
@@ -589,8 +592,8 @@ fn requested_generation(
     library: DependencyKind,
 ) -> DependencyKind {
     match (mode, has_output) {
-        (GenerationMode::BuildScript, false) => DependencyKind::BuildScript,
-        (GenerationMode::CommittedModule, _) | (GenerationMode::BuildScript, true) => library,
+        (GenerationMode::BuildScript(_), false) => DependencyKind::BuildScript,
+        (GenerationMode::CommittedModule, _) | (GenerationMode::BuildScript(_), true) => library,
     }
 }
 
@@ -601,8 +604,8 @@ fn scaffold_backend(
 ) -> Result<Backend, error::Error> {
     // Without a flag, the build script inherits the project's configured backend.
     let backend = match (mode, flag) {
-        (GenerationMode::BuildScript, None) => doc.entries_for_resolution(None)?.1.build.backend,
-        (GenerationMode::CommittedModule, _) | (GenerationMode::BuildScript, Some(_)) => flag,
+        (GenerationMode::BuildScript(_), None) => doc.entries_for_resolution(None)?.1.build.backend,
+        (GenerationMode::CommittedModule, _) | (GenerationMode::BuildScript(_), Some(_)) => flag,
     };
     Ok(backend.unwrap_or_default())
 }
@@ -638,10 +641,15 @@ impl PendingRegistryEdit {
             Some(b) => doc.with_build_backend(b)?,
             None => doc,
         };
-        let backend = scaffold_backend(instructions.generation, backend, &doc)?;
+        let generation = instructions.generation;
+        let backend = scaffold_backend(generation, backend, &doc)?;
         let (hints, build_script) =
             instructions_for_kind(instructions, &edit, backend, cargo.is_none());
-        let (config_edit, cargo) = super::scaffold::edits(doc.into_edit(), cargo, backend)?;
+        let config = doc.into_edit();
+        let (config_edit, cargo) = match generation {
+            GenerationMode::CommittedModule => (config, None),
+            GenerationMode::BuildScript(version) => edits(config, cargo, backend, version)?,
+        };
         Ok(Self {
             route,
             npmrc,

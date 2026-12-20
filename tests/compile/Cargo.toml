@@ -11,6 +11,9 @@ authors.workspace = true
 description = "Compiles the code sofi generates, in a build script, against maud, leptos and dioxus"
 publish = false
 
+[package.metadata.release]
+release = false
+
 # The generated code, in `OUT_DIR`, names these crates; machete scans only `src/`.
 [package.metadata.cargo-machete]
 ignored = ["askama", "maud", "js-sys", "serde", "wasm-bindgen", "leptos", "dioxus", "web-sys"]

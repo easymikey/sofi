@@ -1,10 +1,10 @@
 # Changelog
 
-<!-- next-header -->
-## [Unreleased] - ReleaseDate
+## Unreleased
 
 ### Breaking
 
+- **sofi-core:** When driving `init --build-rs`, answer `Request::SofiVersion` by setting `Responses::sofi_version` to `Some(sofi::VERSION)`.
 - **build:** Enable each non-HTML backend alongside `build` or `axum`. For typed Maud templates use `maud` on the build dependency and `maud-macro` on the normal dependency. See the [migration example](docs/guides/backends.md#typed-maud-templates).
 - **build:** Bundle and registry operations now return `BundleError` instead of `String`. Match the error variants or use `Display` for messages.
 - **sofi-core:** Use `Report.changes` and `FileChangeConflict` for planned file operations. Reconciliation borrows its inputs and reports `ForeignFileConflict` separately from feature conflicts.
@@ -31,6 +31,7 @@
 ### Fixes
 
 - **build:** Keep otherwise selected components on CLI `--used` scan failures. Report the failing path in Cargo builds and watch missing scan inputs.
+- **cli:** Use the linked `sofi` library version for new dependencies and setup hints. `sofi --version` reports the CLI version.
 - **sofi:** Do not cache truncated alias defaults. Enforce the template expansion limit for mixed boolean unions and traverse deeply nested union hints iteratively.
 - **cli:** Report invalid vendor-only configuration instead of treating it as empty. Keep TOML locations without printing rejected credentials.
 
@@ -123,8 +124,6 @@
 - **cli:** Add `init`, `add`, `update`, `remove`, `prune`, `pins`, `why`, `fetch`, and `vendor` with SHA-512 pins and `.npmrc` tokens
 - **cli:** Add `lint`, `diff`, `outdated`, `audit`, `--format json`, `completions`, and `man`
 
-<!-- next-url -->
-[Unreleased]: https://github.com/easymikey/sofi/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/easymikey/sofi/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/easymikey/sofi/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/easymikey/sofi/compare/v0.2.0...v0.3.0

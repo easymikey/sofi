@@ -8,6 +8,8 @@ sofi init @acme/ui --backend maud --build-rs
 
 This adds `build` and the selected `maud` backend to the app's Sofi build dependency. HTML needs only `build`. For multiple backends, enable each one used by the configured libraries.
 
+Both `sofi new` and `sofi init --build-rs` use the library version linked into the CLI for new Sofi dependencies. It can differ from the CLI version. If you already have a Sofi build dependency, `init` keeps its source and version.
+
 For the embedded router below, use `axum` (which includes `build`) and keep `maud`. Disabling default features avoids compiling the optional Rust pretty-printer. The generated router uses the application's own Axum 0.8 dependency. The build script does not link a web framework or HTTP client.
 
 ```toml

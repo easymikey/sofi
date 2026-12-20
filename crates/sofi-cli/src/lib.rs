@@ -28,7 +28,6 @@ use sofi::Cache;
 use sofi_core::{
     Cli, Request, Requests, Responses, Round, Subcommand,
     advisory::AdvisoryRecord,
-    cli::binary_command,
     error::Error,
     event::{Event, Verbosity},
     exchange::{PackumentMap, PackumentResponse, Registry},
@@ -39,6 +38,10 @@ use sofi_core::{
     report::{ExitStatus, Expected, FileChanges, FileOp, FileRole, Format, Report, WritePolicy},
 };
 use sofi_io::OutputSnapshot;
+
+fn binary_command() -> clap::Command {
+    sofi_core::cli::binary_command().version(env!("CARGO_PKG_VERSION"))
+}
 
 /// Runs the command with the arguments of this process.
 ///
@@ -121,7 +124,8 @@ fn generate_only(requests: &Requests) -> Option<&sofi_core::exchange::CodegenReq
     }
     match requests.first()? {
         Request::Generate(request) => Some(request),
-        Request::Read(_)
+        Request::SofiVersion
+        | Request::Read(_)
         | Request::CopyCheck(_)
         | Request::List(_)
         | Request::Npmrc(_)
@@ -527,6 +531,7 @@ fn fulfil_or_defer(
         Request::Fetch { package, tarball_change_policy } => {
             return Some(NetRequest::Fetch { package, tarball_change_policy });
         }
+        Request::SofiVersion => responses.sofi_version = Some(sofi::VERSION),
         Request::Read(path) => {
             let file = shell::read_file(&path);
             responses.read.entry(path).insert_entry(file);

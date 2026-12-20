@@ -53,7 +53,7 @@ fn create(name: &str) -> io::Result<()> {
     fs::create_dir(root.join("kit"))?;
     let manifest = include_str!("../starter/Cargo.toml.in")
         .replace("APP_NAME", name)
-        .replace("SOFI_VERSION", env!("CARGO_PKG_VERSION"));
+        .replace("SOFI_VERSION", sofi::VERSION);
     let files: &[(&str, &[u8])] = &[
         ("Cargo.toml", manifest.as_bytes()),
         (".gitignore", b"/target\n"),
