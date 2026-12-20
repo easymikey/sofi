@@ -1,0 +1,13 @@
+error[E0599]: no method named `icn` found for struct `Notice<'a, __S0>` in the current scope
+  --> tests/ui/typo_prop.rs:10:70
+   |
+ 3 |     #[kitgen::component]
+   |     -------------------- method `icn` not found for this struct
+...
+10 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice icn="x";);
+   |                                                                      ^^^
+   |
+help: there is a method `icon` with a similar name
+   |
+10 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice icon="x";);
+   |                                                                        +

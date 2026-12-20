@@ -1,0 +1,522 @@
+//! `#[component]`: turn a plain function into a local `maud::Render` builder.
+//!
+//! The builder is a typestate: every required prop adds a marker parameter that
+//! starts `Unset` and becomes `Set` once the prop is given, and `Render` is only
+//! implemented when every marker is `Set`.
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote};
+use syn::{
+    Attribute, Error, Expr, FnArg, GenericArgument, Ident, ItemFn, Lifetime, Pat, PatType,
+    PathArguments, Result, ReturnType, Token, Type, TypeReference, Visibility, parse2,
+    spanned::Spanned,
+    visit_mut::{self, VisitMut},
+};
+
+/// `notice_box` -> `NoticeBox`.
+fn pascal_case(name: &str) -> String {
+    name.trim_start_matches("r#")
+        .split('_')
+        .filter(|segment| !segment.is_empty())
+        .flat_map(|segment| {
+            let mut chars = segment.chars();
+            chars.next().into_iter().flat_map(char::to_uppercase).chain(chars)
+        })
+        .collect()
+}
+
+/// Gives every elided reference the struct's single `'a` lifetime.
+struct Lifetimes {
+    found: bool,
+}
+
+impl VisitMut for Lifetimes {
+    fn visit_type_reference_mut(&mut self, i: &mut TypeReference) {
+        self.found |= i.lifetime.is_none();
+        i.lifetime.get_or_insert_with(|| Lifetime::new("'a", Span::call_site()));
+        visit_mut::visit_type_reference_mut(self, i);
+    }
+}
+
+/// `Option<T>` -> `T`.
+fn option_inner(ty: &Type) -> Option<&Type> {
+    let Type::Path(path) = ty else { return None };
+    let segment = path.path.segments.last().filter(|segment| segment.ident == "Option")?;
+    let PathArguments::AngleBracketed(args) = &segment.arguments else { return None };
+    let GenericArgument::Type(inner) = args.args.first()? else { return None };
+    Some(inner)
+}
+
+fn is_last_segment(ty: &Type, name: &str) -> bool {
+    matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == name))
+}
+
+fn is_str_ref(ty: &Type) -> bool {
+    matches!(ty, Type::Reference(reference) if reference.mutability.is_none() && is_last_segment(&reference.elem, "str"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Children,
+    Flag,
+    /// `class: Option<&str>`: appended, space-joined.
+    Class,
+    /// `Option<T>`: the setter takes `T`.
+    Optional,
+    Plain,
+}
+
+struct Prop {
+    name: Ident,
+    kind: Kind,
+    /// The struct field type, with `'a` filled in.
+    field: Type,
+    /// What the setter takes.
+    arg: Type,
+    /// Must be set before the component renders; stored as `Option<field>`.
+    required: bool,
+    /// Initial value of an optional prop.
+    default: TokenStream,
+}
+
+/// `#[prop(default)]` / `#[prop(default = expr)]`.
+fn default_attr(attrs: &[Attribute]) -> Result<Option<TokenStream>> {
+    let mut default = None;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("prop")) {
+        attr.parse_nested_meta(|meta| parse_default(&meta, &mut default))?;
+    }
+    Ok(default)
+}
+
+fn parse_default(
+    meta: &syn::meta::ParseNestedMeta<'_>,
+    default: &mut Option<TokenStream>,
+) -> Result<()> {
+    if !meta.path.is_ident("default") {
+        return Err(
+            meta.error("unknown `#[prop(..)]` key; expected `default` or `default = <expr>`")
+        );
+    }
+    *default = Some(default_value(meta)?);
+    Ok(())
+}
+
+fn default_value(meta: &syn::meta::ParseNestedMeta<'_>) -> Result<TokenStream> {
+    if !meta.input.peek(Token![=]) {
+        return Ok(quote!(::core::default::Default::default()));
+    }
+    let value: Expr = meta.value()?.parse()?;
+    Ok(quote!(#value))
+}
+
+fn arg_name(arg: &PatType) -> Result<Ident> {
+    let message = "#[component] arguments must be plain identifiers, not patterns";
+    let Pat::Ident(pat) = &*arg.pat else {
+        return Err(Error::new(arg.pat.span(), message));
+    };
+    if pat.by_ref.is_some() || pat.subpat.is_some() {
+        return Err(Error::new(pat.span(), message));
+    }
+    Ok(pat.ident.clone())
+}
+
+fn children_kind(written: &Type) -> Result<Kind> {
+    if is_last_segment(written, "Markup") {
+        return Ok(Kind::Children);
+    }
+    Err(Error::new(written.span(), "`children` must have type `maud::Markup`"))
+}
+
+fn classify(name: &Ident, written: &Type) -> Result<Kind> {
+    if name == "children" {
+        return children_kind(written);
+    }
+    if is_last_segment(written, "bool") {
+        return Ok(Kind::Flag);
+    }
+    if name == "class" && option_inner(written).is_some_and(is_str_ref) {
+        return Ok(Kind::Class);
+    }
+    Ok(if option_inner(written).is_some() { Kind::Optional } else { Kind::Plain })
+}
+
+fn initial_value(kind: Kind, explicit: Option<TokenStream>) -> TokenStream {
+    match kind {
+        Kind::Children => quote!(::maud::PreEscaped(::std::string::String::new())),
+        Kind::Class => quote!(::std::string::String::new()),
+        Kind::Flag | Kind::Optional | Kind::Plain => {
+            explicit.unwrap_or_else(|| quote!(::core::default::Default::default()))
+        }
+    }
+}
+
+fn prop(arg: &FnArg, lifetimes: &mut Lifetimes) -> Result<Prop> {
+    let FnArg::Typed(typed) = arg else {
+        return Err(Error::new(arg.span(), "#[component] functions cannot take `self`"));
+    };
+    let name = arg_name(typed)?;
+    let written = (*typed.ty).clone();
+    let kind = classify(&name, &written)?;
+    let explicit = default_attr(&typed.attrs)?;
+    let mut field = written;
+    // `class` is stored as an owned `String`, so its reference needs no lifetime.
+    if kind != Kind::Class {
+        lifetimes.visit_type_mut(&mut field);
+    }
+    let setter_arg =
+        option_inner(&field).filter(|_| kind == Kind::Optional).unwrap_or(&field).clone();
+    let required = kind == Kind::Plain && explicit.is_none();
+    Ok(Prop {
+        name,
+        kind,
+        field,
+        arg: setter_arg,
+        required,
+        default: initial_value(kind, explicit),
+    })
+}
+
+fn clone_field(name: &Ident) -> TokenStream {
+    quote!(::core::clone::Clone::clone(&self.#name))
+}
+
+/// `<items..>`, or nothing without items.
+fn angle(items: &[TokenStream]) -> TokenStream {
+    if items.is_empty() { quote!() } else { quote!(<#(#items),*>) }
+}
+
+/// The tokens when the condition holds, nothing otherwise.
+fn pick(condition: bool, yes: TokenStream, no: TokenStream) -> TokenStream {
+    if condition { yes } else { no }
+}
+
+/// The tokens when the condition holds, nothing otherwise.
+fn when(condition: bool, tokens: TokenStream) -> TokenStream {
+    if condition { tokens } else { quote!() }
+}
+
+fn moved_field(other: &Prop) -> TokenStream {
+    let field = &other.name;
+    quote!(#field: self.#field)
+}
+
+fn check(item: &ItemFn) -> Result<()> {
+    let sig = &item.sig;
+    if sig.asyncness.is_some() {
+        return Err(Error::new(sig.asyncness.span(), "#[component] functions cannot be `async`"));
+    }
+    if sig.constness.is_some() {
+        return Err(Error::new(sig.constness.span(), "#[component] functions cannot be `const`"));
+    }
+    if !sig.generics.params.is_empty() || sig.generics.where_clause.is_some() {
+        return Err(Error::new(
+            sig.generics.span(),
+            "#[component] functions cannot be generic; reference props share one generated lifetime",
+        ));
+    }
+    if let ReturnType::Type(_, ty) = &sig.output
+        && is_last_segment(ty, "Markup")
+    {
+        return Ok(());
+    }
+    let span = match &sig.output {
+        ReturnType::Type(_, ty) => ty.span(),
+        ReturnType::Default => sig.ident.span(),
+    };
+    Err(Error::new(span, "#[component] functions must return `maud::Markup`"))
+}
+
+/// Everything the generated items are built from.
+struct Plan {
+    vis: Visibility,
+    fn_name: Ident,
+    name: Ident,
+    props: Vec<Prop>,
+    borrows: bool,
+}
+
+impl Plan {
+    fn new(item: &ItemFn) -> Result<Self> {
+        let mut lifetimes = Lifetimes { found: false };
+        let props = item
+            .sig
+            .inputs
+            .iter()
+            .map(|arg| prop(arg, &mut lifetimes))
+            .collect::<Result<Vec<_>>>()?;
+        let fn_name = item.sig.ident.clone();
+        let name = format_ident!("{}", pascal_case(&fn_name.to_string()), span = fn_name.span());
+        Ok(Self { vis: item.vis.clone(), fn_name, name, props, borrows: lifetimes.found })
+    }
+
+    fn required(&self) -> Vec<&Prop> {
+        self.props.iter().filter(|prop| prop.required).collect()
+    }
+
+    fn markers(&self) -> Vec<Ident> {
+        (0..self.required().len()).map(|index| format_ident!("__S{index}")).collect()
+    }
+
+    fn unset(&self) -> Ident {
+        format_ident!("__{}Unset", self.name)
+    }
+
+    fn set(&self) -> Ident {
+        format_ident!("__{}Set", self.name)
+    }
+
+    fn has(&self, prop: &Prop) -> Ident {
+        format_ident!("__{}Has{}", self.name, pascal_case(&prop.name.to_string()))
+    }
+
+    /// `<'a, args..>`, or nothing when there is neither a lifetime nor an argument.
+    fn generics(&self, args: &[TokenStream]) -> TokenStream {
+        let lifetime = self.borrows.then(|| quote!('a));
+        let items: Vec<TokenStream> = lifetime.into_iter().chain(args.iter().cloned()).collect();
+        angle(&items)
+    }
+
+    fn marker_args(&self) -> Vec<TokenStream> {
+        self.markers().iter().map(|marker| quote!(#marker)).collect()
+    }
+
+    fn state_field(&self) -> TokenStream {
+        let markers = self.markers();
+        when(!markers.is_empty(), quote!(__state: ::core::marker::PhantomData<(#(#markers,)*)>,))
+    }
+
+    fn state_init(&self) -> TokenStream {
+        when(!self.required().is_empty(), quote!(__state: ::core::marker::PhantomData,))
+    }
+
+    fn declared_generics(&self) -> TokenStream {
+        let unset = self.unset();
+        let defaults: Vec<TokenStream> =
+            self.markers().iter().map(|marker| quote!(#marker = #unset)).collect();
+        self.generics(&defaults)
+    }
+
+    fn field(prop: &Prop) -> TokenStream {
+        let (name, field) = (&prop.name, &prop.field);
+        let wrapped = quote!(#name: ::core::option::Option<#field>);
+        let plain = quote!(#name: #field);
+        match (prop.kind, prop.required) {
+            (Kind::Children, _) => quote!(#name: ::maud::Markup),
+            (Kind::Class, _) => quote!(#name: ::std::string::String),
+            (Kind::Flag | Kind::Optional | Kind::Plain, true) => wrapped,
+            (Kind::Flag | Kind::Optional | Kind::Plain, false) => plain,
+        }
+    }
+
+    fn initial(prop: &Prop) -> TokenStream {
+        let (name, default) = (&prop.name, &prop.default);
+        pick(prop.required, quote!(#name: ::core::option::Option::None), quote!(#name: #default))
+    }
+
+    fn setter(&self, prop: &Prop) -> TokenStream {
+        pick(prop.required, self.required_setter(prop), self.optional_setter(prop))
+    }
+
+    /// Moves every field into the type with this prop's marker switched to `Set`.
+    fn required_setter(&self, prop: &Prop) -> TokenStream {
+        let (vis, name, arg, structure, set) =
+            (&self.vis, &prop.name, &prop.arg, &self.name, self.set());
+        let position = self.required().iter().position(|other| other.name == prop.name);
+        let result: Vec<TokenStream> = self
+            .markers()
+            .iter()
+            .enumerate()
+            .map(|(index, marker)| pick(Some(index) == position, quote!(#set), quote!(#marker)))
+            .collect();
+        let result = self.generics(&result);
+        let moved = self.props.iter().filter(|other| other.name != prop.name).map(moved_field);
+        quote! {
+            #vis fn #name(self, #name: #arg) -> #structure #result {
+                #structure {
+                    #(#moved,)*
+                    #name: ::core::option::Option::Some(#name),
+                    __state: ::core::marker::PhantomData,
+                }
+            }
+        }
+    }
+
+    fn optional_setter(&self, prop: &Prop) -> TokenStream {
+        let (vis, name, arg) = (&self.vis, &prop.name, &prop.arg);
+        match prop.kind {
+            Kind::Children => quote! {
+                #vis fn #name(mut self, #name: impl ::maud::Render) -> Self {
+                    self.#name = ::maud::Render::render(&#name);
+                    self
+                }
+            },
+            Kind::Flag => quote! {
+                #vis fn #name(mut self) -> Self {
+                    self.#name = true;
+                    self
+                }
+            },
+            Kind::Class => quote! {
+                #vis fn #name(mut self, #name: &str) -> Self {
+                    if !self.#name.is_empty() {
+                        self.#name.push(' ');
+                    }
+                    self.#name.push_str(#name);
+                    self
+                }
+            },
+            Kind::Optional => quote! {
+                #vis fn #name(mut self, #name: #arg) -> Self {
+                    self.#name = ::core::option::Option::Some(#name);
+                    self
+                }
+            },
+            Kind::Plain => quote! {
+                #vis fn #name(mut self, #name: #arg) -> Self {
+                    self.#name = #name;
+                    self
+                }
+            },
+        }
+    }
+
+    fn call_arg(prop: &Prop) -> TokenStream {
+        let name = &prop.name;
+        let cloned = clone_field(name);
+        match (prop.required, prop.kind) {
+            (true, _) => quote!(#name),
+            (false, Kind::Class) => quote! {
+                if self.#name.is_empty() {
+                    ::core::option::Option::None
+                } else {
+                    ::core::option::Option::Some(self.#name.as_str())
+                }
+            },
+            (false, Kind::Children | Kind::Flag | Kind::Optional | Kind::Plain) => cloned,
+        }
+    }
+
+    /// Required props are `Some` whenever the marker bounds hold; the `else` is unreachable.
+    fn unwrap_required(prop: &Prop) -> TokenStream {
+        let name = &prop.name;
+        quote! {
+            let ::core::option::Option::Some(#name) = ::core::clone::Clone::clone(&self.#name) else {
+                return ::maud::PreEscaped(::std::string::String::new());
+            };
+        }
+    }
+
+    /// The hidden trait per required prop that carries the diagnostic.
+    fn marker_trait(&self, prop: &Prop) -> TokenStream {
+        let (vis, set, has) = (&self.vis, self.set(), self.has(prop));
+        let tag = self.fn_name.to_string().replace('_', "-");
+        let message = format!("`kit-{tag}` is missing required prop `{}`", prop.name);
+        let label = format!("set it with `{}=...`", prop.name);
+        quote! {
+            #[doc(hidden)]
+            #[diagnostic::on_unimplemented(message = #message, label = #label)]
+            #vis trait #has {}
+            impl #has for #set {}
+        }
+    }
+
+    /// Marker types, only when some prop is required.
+    fn marker_items(&self) -> TokenStream {
+        let (vis, unset, set) = (&self.vis, self.unset(), self.set());
+        let traits = self.required().into_iter().map(|prop| self.marker_trait(prop));
+        quote! {
+            #[doc(hidden)]
+            #vis struct #unset;
+            #[doc(hidden)]
+            #vis struct #set;
+            #(#traits)*
+        }
+    }
+
+    fn bound(&self, marker: &Ident, prop: &Prop) -> TokenStream {
+        let has = self.has(prop);
+        quote!(#marker: #has)
+    }
+
+    fn render_generics(&self) -> TokenStream {
+        let markers = self.markers();
+        let bounds: Vec<TokenStream> = markers
+            .iter()
+            .zip(self.required())
+            .map(|(marker, prop)| self.bound(marker, prop))
+            .collect();
+        self.generics(&bounds)
+    }
+
+    fn expand(&self, inner: &ItemFn, attrs: &[Attribute]) -> TokenStream {
+        let (vis, name, fn_name) = (&self.vis, &self.name, &self.fn_name);
+        let args = self.marker_args();
+        let (impl_generics, self_args) = (self.generics(&args), self.generics(&args));
+        let unset = self.unset();
+        let new_args: Vec<TokenStream> = args.iter().map(|_| quote!(#unset)).collect();
+        let new_generics = self.generics(&new_args);
+        let new_impl = when(self.borrows, quote!(<'a>));
+        let render_generics = self.render_generics();
+        let render_args = self.generics(&args);
+        let doc = format!(
+            "Local component built from `{fn_name}`. Required props are checked at build time: it renders only once each is set."
+        );
+        let marker_items = when(!self.required().is_empty(), self.marker_items());
+        let declared = self.declared_generics();
+        let fields = self.props.iter().map(Self::field);
+        let state = self.state_field();
+        let initial = self.props.iter().map(Self::initial);
+        let state_init = self.state_init();
+        let setters = self.props.iter().map(|prop| self.setter(prop));
+        let unwrap = self.required().into_iter().map(Self::unwrap_required);
+        let call_args = self.props.iter().map(Self::call_arg);
+        quote! {
+            #inner
+
+            #marker_items
+
+            #[doc = #doc]
+            #(#attrs)*
+            #vis struct #name #declared {
+                #(#fields,)*
+                #state
+            }
+
+            impl #new_impl #name #new_generics {
+                /// A component with every optional prop at its default and every required prop unset.
+                #vis fn new() -> Self {
+                    Self { #(#initial,)* #state_init }
+                }
+            }
+
+            impl #impl_generics #name #self_args {
+                #(#setters)*
+            }
+
+            impl #render_generics ::maud::Render for #name #render_args {
+                fn render(&self) -> ::maud::Markup {
+                    #(#unwrap)*
+                    #fn_name(#(#call_args),*)
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn expand(args: &TokenStream, input: TokenStream) -> Result<TokenStream> {
+    if !args.is_empty() {
+        return Err(Error::new(args.span(), "#[component] takes no arguments"));
+    }
+    let item: ItemFn = parse2(input)?;
+    check(&item)?;
+    let plan = Plan::new(&item)?;
+    let mut inner = item.clone();
+    inner.attrs.clear();
+    inner.vis = Visibility::Inherited;
+    for typed in inner.sig.inputs.iter_mut().filter_map(|arg| match arg {
+        FnArg::Typed(typed) => Some(typed),
+        FnArg::Receiver(_) => None,
+    }) {
+        typed.attrs.retain(|attr| !attr.path().is_ident("prop"));
+    }
+    Ok(plan.expand(&inner, &item.attrs))
+}

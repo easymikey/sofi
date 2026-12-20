@@ -54,7 +54,7 @@ pub(super) fn element(
         input.parse::<Token![;]>()?;
         TokenStream::new()
     };
-    Ok(quote_spanned! {span=> (#module::#ty::new() #attrs #children) })
+    Ok(quote_spanned! {span=> (::maud::Render::render(&#module::#ty::new() #attrs #children)) })
 }
 fn children(kit: &mut Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     let inner;

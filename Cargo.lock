@@ -4401,6 +4401,7 @@ dependencies = [
  "quote",
  "serde_json",
  "sofi",
+ "trybuild",
 ]
 
 [[package]]

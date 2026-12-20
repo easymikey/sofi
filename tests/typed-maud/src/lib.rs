@@ -48,13 +48,44 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-buton {});
 //! ```
-//! ```compile_fail
-//! // Conditional class shorthand is rejected on local components.
-//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
-//! let _ = kitgen::maud_html!(kit; local-card .on[true] {});
-//! ```
 #[cfg(all(test, feature = "used-bundle"))]
 mod mixed_fragment;
+
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// fn generic<T>(a: u8) -> maud::Markup { maud::html! {} }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// struct S;
+/// impl S {
+///     #[component]
+///     fn with_self(&self) -> maud::Markup { maud::html! {} }
+/// }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// fn wrong_return(a: u8) -> String { String::new() }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// fn pattern((a, b): (u8, u8)) -> maud::Markup { maud::html! {} }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// async fn later() -> maud::Markup { maud::html! {} }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// const fn fixed() -> maud::Markup { maud::PreEscaped(String::new()) }
+/// ```
+#[cfg(all(doctest, feature = "experimental-components"))]
+struct ComponentCompileFail;
 
 /// Full Shoelace fixture.
 pub mod library {
@@ -214,6 +245,7 @@ mod tests {
         let markup = kitgen::maud_html!(reserved; x-tabs new="new" to-string="text" {});
         assert_eq!(markup.0, r#"<x-tabs new="new" to-string="text"></x-tabs>"#);
     }
+    #[cfg(feature = "experimental-components")]
     #[test]
     fn local_components_lower_to_render_builders() {
         mod kit {

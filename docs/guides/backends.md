@@ -51,13 +51,16 @@ For a [Cargo bundle](cargo-bundle.md), bind a generated library rather than the 
 
 Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Unknown attributes, and tags within edit distance 2 of a kit tag (typos), are rejected; any other hyphenated tag is a [local component](#local-components). Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
 
-### Local components
+### Local components (experimental)
+
+> [!WARNING]
+> Local components and `#[component]` are experimental and may change. Enable them with `sofi = { version = "..", features = ["maud-macro", "experimental-components"] }`. Without the feature, an unknown hyphenated tag is an `unknown custom element` error.
 
 A hyphenated tag that is not in the kit lowers to your own `maud::Render` builder, resolved by normal Rust name resolution in the caller's scope (`use crate::views::kit;`). No config file is needed. The first segment is the module, the rest is the PascalCase type: `kit-danger-button` is `kit::DangerButton`, `kit-notice` is `kit::Notice`.
 
 | Template | Lowered to |
 | --- | --- |
-| `kit-notice ...` | `(kit::Notice::new() ... )`, spliced and rendered by `maud::Render` |
+| `kit-notice ...` | `(maud::Render::render(&kit::Notice::new() ... ))`, spliced |
 | `title="x"`, `size=(expr)` | `.title("x")`, `.size(expr)` |
 | `aria-label=...`, `hx-target=...` | `.aria_label(...)`, `.hx_target(...)` (kebab-case becomes snake_case) |
 | `name=[expr]` | `.name(expr)`, passed through (for example an `Option`) |
@@ -68,6 +71,32 @@ A hyphenated tag that is not in the kit lowers to your own `maud::Render` builde
 | `{}` or `;` | no `.children` call |
 
 A tag that is a near miss of a kit tag (for example `ui-buton`) is still an `unknown custom element` error with a `did you mean` hint. Kit-only checks, such as the default-slot check, do not apply to local components.
+
+#### `#[component]` (experimental)
+
+`sofi::component` (feature `maud-macro`) writes that builder for you from a plain function:
+
+```rust
+use sofi::component;
+use maud::{Markup, html};
+
+#[component]
+pub fn notice(icon: &str, #[prop(default = 20)] size: u8, solid: bool, class: Option<&str>, children: Markup) -> Markup {
+    html! { div class=[class] data-solid[solid] { (icon) (size) (children) } }
+}
+// sofi::maud_html!(ui; kit-notice icon="lock" size=(16) solid .wide { "Saved" })
+```
+
+The function becomes a private inner `fn` (still unit-testable). The macro generates, with the function's visibility:
+
+- A struct named after the function in PascalCase (`notice_box` -> `NoticeBox`) and `Notice::new()`. All reference props (`&str`, `&[T]`, `Option<&str>`) share one generated lifetime `'a`. Generic functions are rejected.
+- One setter per argument, named like the argument and taking its type as written. For `Option<T>` the setter takes `T`. A `bool` prop has a zero-argument flag setter (`.solid()`) and nothing else. `children: Markup` gets `.children(impl maud::Render)`, which stores the rendered markup.
+- `class: Option<&str>` makes `.class("a")` append (calls are joined by a space). `id: Option<&str>` is an ordinary optional prop, so `.id("x")` replaces. Without those arguments there is no `.class()` or `.id()`, and the tag fails to compile.
+- `impl maud::Render`, which calls the inner function with clones of the stored props, so props must be `Clone`.
+
+Required props are checked when you build. A prop is **required** unless its type is `Option<_>` or `bool`, it is `children`, or it carries `#[prop(default)]` (uses `Default::default()`) or `#[prop(default = expr)]`. Other `#[prop(..)]` keys are an error. The struct has one marker parameter per required prop, and `Render` is implemented only once each is set, so a missing prop is the error ``kit-notice` is missing required prop `icon```. Setting a required prop twice is allowed (the last wins). A component with no required props is a plain struct. An unknown attribute, such as a typo, is rejected with rustc's "similar name" hint.
+
+`#[component]` rejects a return type other than `maud::Markup`, a `self` receiver, pattern arguments, `async`, `const` and generics, each with a spanned error.
 
 ## Load a synced bundle with Maud
 

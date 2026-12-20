@@ -212,6 +212,22 @@ impl std::fmt::Display for GeneratedModule {
 #[doc(hidden)]
 pub use sofi_macros::lower_maud;
 
+/// Turns a function into a local component for `maud_html!`.
+///
+/// ```ignore
+/// #[component]
+/// fn notice(icon: &str, children: maud::Markup) -> maud::Markup { /* ... */ }
+/// ```
+///
+/// generates `Notice` with `Notice::new()`, one setter per argument and `impl maud::Render`.
+/// A prop that is not `Option`, `bool`, `children` or `#[prop(default ..)]` is required, and
+/// leaving it out is a compile error.
+/// See the "Local components" section of the Maud backend guide for the full rules.
+///
+/// Experimental: needs the `experimental-components` feature.
+#[cfg(feature = "experimental-components")]
+pub use sofi_macros::component;
+
 /// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
 #[cfg(feature = "maud-macro")]
 #[macro_export]

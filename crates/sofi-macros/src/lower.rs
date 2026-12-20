@@ -1,8 +1,7 @@
 //! Lower custom elements to the exact types and setters allocated by codegen.
-use crate::{
-    local,
-    parse::{self, Attributes, Element, Kit},
-};
+#[cfg(feature = "experimental-components")]
+use crate::local;
+use crate::parse::{self, Attributes, Element, Kit};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
@@ -86,6 +85,7 @@ pub(super) fn element(
     tag: &str,
     name_tokens: &TokenStream,
 ) -> Result<TokenStream> {
+    #[cfg(feature = "experimental-components")]
     if kit.resolve_element(tag)?.is_none() && suggestion(tag, kit.tag_names()).is_empty() {
         return local::element(kit, input, tag, name_tokens);
     }
@@ -101,6 +101,19 @@ pub(super) fn element(
     let methods = quote! { use #path::__SofiElement as _; };
     Ok(quote_spanned! {span=> ({ #methods #path::#ty::new() #attrs #children }) })
 }
+/// Without the feature, tells a far miss that local components are opt-in.
+#[cfg(not(feature = "experimental-components"))]
+fn unknown_hint(hint: &str) -> String {
+    if hint.is_empty() {
+        "; local components need the `experimental-components` feature".to_owned()
+    } else {
+        hint.to_owned()
+    }
+}
+#[cfg(feature = "experimental-components")]
+fn unknown_hint(hint: &str) -> String {
+    hint.to_owned()
+}
 fn element_header(
     kit: &mut Kit,
     input: ParseStream<'_>,
@@ -108,7 +121,7 @@ fn element_header(
     name_tokens: &TokenStream,
 ) -> Result<(Ident, bool, TokenStream)> {
     let Some((globals, schema)) = kit.resolve_element(tag)? else {
-        let hint = suggestion(tag, kit.tag_names());
+        let hint = unknown_hint(&suggestion(tag, kit.tag_names()));
         return Err(Error::new_spanned(
             name_tokens,
             format!("unknown custom element `{tag}`{hint}"),
