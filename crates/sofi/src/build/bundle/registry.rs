@@ -378,5 +378,5 @@ fn is_external_url(specifier: &str) -> bool {
 /// Returns the canonical path if present, or the supplied path otherwise.
 #[must_use]
 pub(crate) fn canonicalize_or_keep(path: &Path) -> PathBuf {
-    sofi_io::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    sofi_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

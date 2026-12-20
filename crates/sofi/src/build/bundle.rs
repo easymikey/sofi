@@ -123,8 +123,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let pkg_a = tmp.path().join("kit");
         let pkg_b = tmp.path().join("lit");
-        sofi_io::create_dir_all(pkg_a.join("dist")).unwrap();
-        sofi_io::create_dir_all(pkg_b.join("sub")).unwrap();
+        sofi_fs::create_dir_all(pkg_a.join("dist")).unwrap();
+        sofi_fs::create_dir_all(pkg_b.join("sub")).unwrap();
 
         fixture::write(
             pkg_a.join("package.json"),
@@ -486,7 +486,7 @@ mod tests {
         let outside = tmp.path().join("outside.js");
         fixture::write(&outside, "export const SECRET = 1;").unwrap();
         let pkg = tmp.path().join("pkg");
-        sofi_io::create_dir_all(&pkg).unwrap();
+        sofi_fs::create_dir_all(&pkg).unwrap();
         fixture::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./index.js":"./index.js"}}"#,
@@ -513,7 +513,7 @@ mod tests {
     fn anonymous_default_export_asi_and_cyclic_function_exports_bundle_cleanly() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = tmp.path().join("pkg");
-        sofi_io::create_dir_all(&pkg).unwrap();
+        sofi_fs::create_dir_all(&pkg).unwrap();
         fixture::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./a.js":"./a.js","./b.js":"./b.js"}}"#,

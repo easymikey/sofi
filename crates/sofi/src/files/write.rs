@@ -10,9 +10,9 @@ use std::{
 use sofi_types::reconcile::GENERATED_HEADER;
 
 use crate::Error;
-use sofi_io::{OutputSnapshot, OutputStatus, StagedFile};
+use sofi_fs::{OutputSnapshot, OutputStatus, StagedFile};
 
-pub use sofi_io::absent_watch_path;
+pub use sofi_fs::absent_watch_path;
 
 pub(crate) type Target = OutputStatus<OutputSnapshot>;
 
@@ -40,7 +40,7 @@ pub(crate) fn target_disk_entries(
             let full = root.join(&path);
             check_read(root, &full)?;
             let expected = planned.get(&path).map(String::as_str);
-            let status = sofi_io::snapshot_output(&full, GENERATED_HEADER, expected)
+            let status = sofi_fs::snapshot_output(&full, GENERATED_HEADER, expected)
                 .map_err(|source| Error::Read { path: full, source })?;
             Ok((path, status))
         })
@@ -61,7 +61,7 @@ fn list_rs(
 ) -> Result<Vec<PathBuf>, Error> {
     let full = root.join(dir);
     check_read(root, &full)?;
-    sofi_io::module_siblings(root, dir, planned)
+    sofi_fs::module_siblings(root, dir, planned)
         .map_err(|source| Error::Read { path: full, source })
 }
 
@@ -89,7 +89,7 @@ pub(crate) fn apply<'a>(
     for (path, original) in remove {
         let full = root.join(path);
         check_remove(root, &full, *original)?;
-        sofi_io::remove_file(&full).map_err(|source| Error::Write { path: full, source })?;
+        sofi_fs::remove_file(&full).map_err(|source| Error::Write { path: full, source })?;
     }
     Ok(())
 }
@@ -107,7 +107,7 @@ fn stage_file_under(
 ) -> Result<StagedFile, Error> {
     let failed = |source| Error::Write { path: path.to_path_buf(), source };
     check_write(root, path)?;
-    path.parent().map(sofi_io::create_dir_all).unwrap_or(Ok(())).map_err(failed)?;
+    path.parent().map(sofi_fs::create_dir_all).unwrap_or(Ok(())).map_err(failed)?;
     StagedFile::new_if_unchanged(path, bytes, original).map_err(failed)
 }
 
@@ -147,7 +147,7 @@ pub fn link_under(root: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> 
         .filter(|part| matches!(part, Component::Normal(_)))
         .find_map(|part| {
             candidate.push(part);
-            match sofi_io::symlink_metadata(&candidate) {
+            match sofi_fs::symlink_metadata(&candidate) {
                 Ok(found) => found.is_symlink().then(|| Ok(candidate.clone())),
                 Err(source) if source.kind() == ErrorKind::NotFound => None,
                 Err(source) => Some(Err(source)),
@@ -171,7 +171,7 @@ mod tests {
     }
 
     fn names(dir: &Path) -> Vec<PathBuf> {
-        let entries = sofi_io::read_dir(dir).unwrap();
+        let entries = sofi_fs::read_dir(dir).unwrap();
         let names = entries.map(|entry| PathBuf::from(entry.unwrap().file_name()));
         names.collect::<BTreeSet<_>>().into_iter().collect()
     }
@@ -224,11 +224,11 @@ mod tests {
         let moved = root.join("moved");
         let path = modules.join("mod.rs");
         let staged = stage_file_under(root, &path, b"new", OutputSnapshot::Missing).unwrap();
-        sofi_io::rename(&modules, &moved).unwrap();
+        sofi_fs::rename(&modules, &moved).unwrap();
         fixture::symlink(&moved, &modules).unwrap();
         let result = place(root, &staged);
         assert!(matches!(result, Err(Error::Symlink { .. })));
-        assert_eq!(sofi_io::symlink_metadata(&path).unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(sofi_fs::symlink_metadata(&path).unwrap_err().kind(), ErrorKind::NotFound);
     }
 
     #[cfg(unix)]
@@ -256,8 +256,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outside = dir.path().join("outside");
         let root = dir.path().join("vendor");
-        sofi_io::create_dir_all(&outside).unwrap();
-        sofi_io::create_dir_all(&root).unwrap();
+        sofi_fs::create_dir_all(&outside).unwrap();
+        sofi_fs::create_dir_all(&root).unwrap();
         let outside_file = outside.join("run.sh");
         fixture::write(&outside_file, "mine").unwrap();
         let link_target = if link_dir { outside.as_path() } else { outside_file.as_path() };
@@ -351,7 +351,7 @@ mod tests {
         let remove = BTreeMap::from([("old.rs".into(), OutputSnapshot::from("old".as_bytes()))]);
         apply(root, [(&path, &text, OutputSnapshot::Missing)], &remove).unwrap();
         assert_eq!(fixture::read_text(root.join("out/a.rs")).unwrap(), "text");
-        assert_eq!(sofi_io::symlink_metadata(&stale).unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(sofi_fs::symlink_metadata(&stale).unwrap_err().kind(), ErrorKind::NotFound);
     }
 
     #[cfg(unix)]
@@ -362,7 +362,7 @@ mod tests {
         fixture::create_dir(root.join("ui")).unwrap();
         let unreadable = root.join("ui/secret.rs");
         fixture::write(&unreadable, "fn secret() {}").unwrap();
-        let file = sofi_io::open(&unreadable).unwrap();
+        let file = sofi_fs::open(&unreadable).unwrap();
         fixture::chmod(&file, 0o000).unwrap();
 
         let entries_err = target_disk_entries(root, ["ui".into()], &BTreeMap::new());

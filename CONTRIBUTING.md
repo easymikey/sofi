@@ -9,9 +9,9 @@ To report a bug, use the [bug report template](.github/ISSUE_TEMPLATE/bug_report
 The workspace layers flow in one direction:
 
 - `sofi-types`: internal shared types.
-- `sofi`: the `build.rs` codegen library.
+- `sofi`: the `build.rs` library. Its private `build_host` module reads the environment, locks Cargo's output stream, locates the build script executable and runs `rustfmt`.
 - `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
-- `sofi-io`: filesystem, environment and process adapters for `sofi` and `sofi-cli`. Publish it before those crates.
+- `sofi-fs`: bounded input reads, managed output checks and snapshots, staged writes and Cargo watch paths. Publish it before `sofi` and `sofi-cli`.
 - `sofi-testkit`: unpublished test fixtures, including the local HTTP server. Use `sofi_testkit::fixture` for on-disk fixtures in unit and integration tests.
 - `sofi-cli`: thin I/O shell around `sofi-core`.
 
@@ -69,7 +69,7 @@ Pull requests squash-merge into `main` using the pull request title. Write [Conv
 ## Code
 
 - Keep nesting shallow (depth 2) and functions to at most 4 parameters (`excessive-nesting-threshold` and `too-many-arguments-threshold` in [clippy.toml](clippy.toml)).
-- Suppress lints only with `#[expect(lint, reason = "..")]`, never with `#[allow]`.
+- Keep handwritten sources free of `#[allow]` and `#[expect]`. Shell Clippy configurations may omit only the system calls listed for them in the architecture tests.
 - Document every public item with rustdoc: a one-line summary, `# Errors` on functions returning `Result`, and `# Examples` using `?`.
 
 ## Docs

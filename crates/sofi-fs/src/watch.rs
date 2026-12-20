@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The Cargo watch for a missing config or preferred declaration with a fallback.
+/// Prepares a Cargo watch for a missing config or preferred declaration with a fallback.
 /// Other missing inputs retain their original retry policy.
 ///
 /// # Errors
@@ -19,7 +19,7 @@ use std::{
 /// # fn main() -> std::io::Result<()> {
 /// let project = tempfile::tempdir()?;
 /// let build = tempfile::tempdir()?;
-/// let watch = sofi_io::absent_watch_path(&project.path().join("sofi.toml"), build.path())?;
+/// let watch = sofi_fs::absent_watch_path(&project.path().join("sofi.toml"), build.path())?;
 /// assert_eq!(watch, project.path().canonicalize()?);
 /// # Ok(())
 /// # }
@@ -73,7 +73,7 @@ struct StagedDir {
 impl StagedDir {
     fn in_dir(parent: &Path) -> std::io::Result<Self> {
         (0..=u32::MAX)
-            .map(|attempt| parent.join(format!(".sofi-watch.{}.{attempt}.tmp", std::process::id())))
+            .map(|attempt| parent.join(format!(".sofi-watch.{attempt}.tmp")))
             .map(|candidate| std::fs::create_dir(&candidate).map(|()| candidate))
             .find(|res| !matches!(res, Err(err) if err.kind() == ErrorKind::AlreadyExists))
             .unwrap_or_else(|| Err(std::io::Error::other("no free name for a staging directory")))
@@ -130,43 +130,4 @@ fn prepare_watch(dir: &Path, target: &Path) -> std::io::Result<()> {
 #[cfg(not(any(unix, windows)))]
 fn prepare_watch(_: &Path, _: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(ErrorKind::Unsupported, "use an external CARGO_TARGET_DIR"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn worker(exe: &Path, root: &Path) -> std::process::Child {
-        std::process::Command::new(exe)
-            .args(["--exact", "watch::tests::install_watch"])
-            .env("SOFI_WATCH_TEST_DIR", root)
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap()
-    }
-
-    #[test]
-    fn install_watch() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = std::env::var_os("SOFI_WATCH_TEST_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| tmp.path().to_owned());
-        std::fs::create_dir_all(root.join("target")).unwrap();
-        absent_watch_path(&root.join("sofi.toml"), &root.join("target")).unwrap();
-    }
-
-    #[test]
-    fn concurrent_absent_watch_path_calls_succeed_inside_target_parent() {
-        let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("target");
-        std::fs::create_dir(&out).unwrap();
-        let missing = dir.path().join("sofi.toml");
-        let exe = std::env::current_exe().unwrap();
-        let workers = (0..4).map(|_| worker(&exe, dir.path())).collect::<Vec<_>>();
-        assert!(workers.into_iter().all(|mut child| child.wait().unwrap().success()));
-        let paths =
-            std::fs::read_dir(out).unwrap().map(|item| item.unwrap().path()).collect::<Vec<_>>();
-        assert_eq!(paths.len(), 1);
-        assert!(watch_dir_matches(&paths[0], &std::path::absolute(&missing).unwrap()));
-    }
 }

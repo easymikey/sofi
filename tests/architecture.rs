@@ -70,6 +70,8 @@ fn check_workspace(metadata: &serde_json::Value) {
         .iter()
         .map(|pkg| (pkg["name"].as_str().unwrap(), pkg))
         .collect();
+    let filesystem = workspace["sofi-fs"]["dependencies"].as_array().unwrap();
+    assert!(filesystem.iter().all(|dep| matches!(dep["name"].as_str(), Some("sha2" | "tempfile"))));
     for name in ["sofi-types", "sofi-core", "sofi-macros"] {
         check_edges(&workspace, name);
     }
@@ -91,7 +93,7 @@ fn check_edges(workspace: &BTreeMap<&str, &serde_json::Value>, name: &str) {
     }
 }
 
-const ALLOWED_SHELL_SYSCALLS: &[&str] = &[
+const FILESYSTEM_METHODS: &[&str] = &[
     "std::path::Path::exists",
     "std::path::Path::try_exists",
     "std::path::Path::is_file",
@@ -119,6 +121,8 @@ const ALLOWED_SHELL_SYSCALLS: &[&str] = &[
     "std::fs::File::open",
     "std::fs::File::create",
     "std::fs::File::create_new",
+];
+const SHELL_METHODS: &[&str] = &[
     "std::env::var",
     "std::env::var_os",
     "std::env::current_dir",
@@ -126,6 +130,8 @@ const ALLOWED_SHELL_SYSCALLS: &[&str] = &[
     "std::process::Command::new",
 ];
 
+const BUILD_HOST_METHODS: &[&str] =
+    &["std::io::stdout", "std::env::var_os", "std::env::current_exe", "std::process::Command::new"];
 const CLI_METHODS: &[&str] = &[
     "std::io::stdout",
     "std::io::stderr",
@@ -139,20 +145,60 @@ const TESTKIT_TYPES: &[&str] =
     &["std::net::TcpListener", "std::net::TcpStream", "std::time::Instant"];
 
 fn permitted_omission(shell: &str, key: &str, path: &str) -> bool {
+    let filesystem = FILESYSTEM_METHODS.contains(&path);
+    let shared = filesystem || SHELL_METHODS.contains(&path);
     match (shell, key) {
         ("sofi-testkit", "disallowed-types") => TESTKIT_TYPES.contains(&path),
-        ("sofi-testkit", "disallowed-methods") => {
-            ALLOWED_SHELL_SYSCALLS.contains(&path) || TESTKIT_METHODS.contains(&path)
-        }
-        ("sofi-cli", "disallowed-methods") => {
-            ALLOWED_SHELL_SYSCALLS.contains(&path) || CLI_METHODS.contains(&path)
-        }
-        ("sofi-io", "disallowed-methods") => {
-            ALLOWED_SHELL_SYSCALLS.contains(&path)
-                || matches!(path, "std::io::stdout" | "std::env::current_exe")
-        }
+        ("sofi-testkit", "disallowed-methods") => shared || TESTKIT_METHODS.contains(&path),
+        ("sofi-cli", "disallowed-methods") => shared || CLI_METHODS.contains(&path),
+        ("sofi-fs", "disallowed-methods") => filesystem,
+        ("sofi", "disallowed-methods") => BUILD_HOST_METHODS.contains(&path),
         _ => false,
     }
+}
+
+// Clippy grants the four build-host methods per crate, not per module.
+struct HostAccess(bool);
+
+fn host_name(ident: &syn::Ident) -> bool {
+    let name = ident.unraw();
+    name == "env" || name == "process" || name == "stdout"
+}
+
+impl<'ast> Visit<'ast> for HostAccess {
+    fn visit_path(&mut self, i: &'ast syn::Path) {
+        // A bare identifier may name a local binding or the compile-time env! macro.
+        self.0 |= i.segments.len() > 1 && i.segments.iter().any(|part| host_name(&part.ident));
+        syn::visit::visit_path(self, i);
+    }
+
+    fn visit_macro(&mut self, i: &'ast syn::Macro) {
+        // A writer or environment read may be an argument to writeln! or another macro.
+        let arguments = i.parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated);
+        self.0 |= arguments.is_ok_and(|args| args.iter().any(host_argument));
+    }
+
+    fn visit_use_tree(&mut self, i: &'ast syn::UseTree) {
+        self.0 |= match i {
+            syn::UseTree::Path(path) => host_name(&path.ident),
+            syn::UseTree::Name(name) => host_name(&name.ident),
+            syn::UseTree::Rename(rename) => host_name(&rename.ident),
+            syn::UseTree::Group(_) | syn::UseTree::Glob(_) => false,
+        };
+        syn::visit::visit_use_tree(self, i);
+    }
+}
+
+fn host_argument(expression: &syn::Expr) -> bool {
+    let mut access = HostAccess(false);
+    access.visit_expr(expression);
+    access.0
+}
+
+fn accesses_host(source: &str) -> bool {
+    let mut access = HostAccess(false);
+    access.visit_file(&syn::parse_file(source).unwrap());
+    access.0
 }
 
 fn banned_path(value: &toml_edit::Value) -> &str {
@@ -216,7 +262,7 @@ fn check_config(root_config: &DocumentMut, repo: &Path, path: &Path) {
         assert!(text.parse::<DocumentMut>().unwrap().is_empty(), "{}", relative.display());
         return;
     }
-    let shell = ["sofi-cli", "sofi-io", "sofi-testkit"]
+    let shell = ["sofi", "sofi-cli", "sofi-fs", "sofi-testkit"]
         .into_iter()
         .find(|name| relative == Path::new("crates").join(name).join("clippy.toml"))
         .unwrap_or_else(|| panic!("unexpected Clippy config {}", relative.display()));
@@ -264,9 +310,35 @@ mod tests {
     }
 
     #[test]
+    fn only_the_build_host_accesses_process_state_in_the_build_library() {
+        let crates = root().join("crates");
+        let host = crates.join("sofi/src/build_host.rs");
+        let violations: Vec<_> = ["sofi", "sofi-fs"]
+            .into_iter()
+            .flat_map(|name| files(crates.join(name).join("src"), &[], rust_source))
+            .filter(|path| *path != host && accesses_host(&fixture::read_text(path).unwrap()))
+            .collect();
+        assert!(violations.is_empty(), "direct build-host access in {violations:?}");
+    }
+
+    #[test]
+    fn host_check_detects_qualified_calls_and_aliased_imports() {
+        assert!(accesses_host("fn get() { std::env::current_exe(); }"));
+        assert!(accesses_host("use std::{io::stdout as output};"));
+        assert!(accesses_host("use std::process::Command;"));
+        assert!(accesses_host(r#"fn emit() { writeln!(std::io::stdout(), ""); }"#));
+        assert!(!accesses_host(r#"fn get() { env!("OUT_DIR"); }"#));
+    }
+
+    #[test]
     fn root_config_disallows_shell_io_in_functional_core() {
         let config: DocumentMut = include_str!("../clippy.toml").parse().unwrap();
-        let methods = ALLOWED_SHELL_SYSCALLS.iter().chain(CLI_METHODS).chain(TESTKIT_METHODS);
+        let methods = FILESYSTEM_METHODS
+            .iter()
+            .chain(SHELL_METHODS)
+            .chain(BUILD_HOST_METHODS)
+            .chain(CLI_METHODS)
+            .chain(TESTKIT_METHODS);
         let types = TESTKIT_TYPES.iter().copied().chain([
             "std::time::SystemTime",
             "std::sync::Mutex",

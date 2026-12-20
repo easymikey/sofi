@@ -12,7 +12,7 @@ use sofi_core::{
     file::File,
     package_json::PackageJson,
 };
-use sofi_io::{self as fs, process};
+use sofi_fs as fs;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -384,7 +384,7 @@ pub(super) struct ToolIdentity {
 
 impl ToolIdentity {
     pub(super) fn current() -> io::Result<Self> {
-        let executable = process::current_exe()?;
+        let executable = crate::build_host::executable()?;
         let metadata = fs::metadata(&executable)?;
         let modified =
             metadata.modified()?.duration_since(std::time::UNIX_EPOCH).map_err(invalid)?;

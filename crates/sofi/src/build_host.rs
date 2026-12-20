@@ -2,61 +2,37 @@
 
 use std::{
     env,
-    ffi::OsString,
     fmt::{self, Write as _},
     io::{self, Write as _},
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
 };
 
-/// Returns standard output for build script directives.
-///
-/// # Examples
-/// ```
-/// let cargo = sofi_io::process::stdout().lock();
-/// ```
-#[must_use]
-pub fn stdout() -> io::Stdout {
-    io::stdout()
+/// Locks the stream Cargo reads for build script directives.
+pub(crate) fn cargo_output() -> io::StdoutLock<'static> {
+    io::stdout().lock()
 }
 
-/// Reads an environment value without Unicode conversion.
-///
-/// # Examples
-/// ```
-/// let out = sofi_io::process::var_os("OUT_DIR").map(std::path::PathBuf::from);
-/// ```
-#[must_use]
-pub fn var_os(name: &str) -> Option<OsString> {
-    env::var_os(name)
+/// Preserves the distinction between an unset `OUT_DIR` and an empty path for `Codegen::run`.
+pub(crate) fn out_dir() -> Result<PathBuf, crate::Error> {
+    env::var_os("OUT_DIR").map(PathBuf::from).ok_or(crate::Error::OutDir)
 }
 
-/// Locates the current executable.
-///
-/// # Errors
-/// Returns the OS error when the executable cannot be located.
-///
-/// # Examples
-/// ```
-/// let executable = sofi_io::process::current_exe()?;
-/// # Ok::<(), std::io::Error>(())
-/// ```
-pub fn current_exe() -> io::Result<PathBuf> {
+/// Looks up a non-empty cache or project path without Unicode conversion.
+#[cfg(feature = "packages")]
+pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+/// Locates the build script executable for the bundle fingerprint.
+#[cfg(feature = "build")]
+pub(crate) fn executable() -> io::Result<PathBuf> {
     env::current_exe()
 }
 
 /// Describes formatter failures carried by [`io::Error::get_ref`] in [`rustfmt_batch`].
-///
-/// # Examples
-/// ```
-/// use sofi_io::process::RustfmtError;
-/// fn formatter_error(error: &std::io::Error) -> Option<&RustfmtError> {
-///     error.get_ref()?.downcast_ref()
-/// }
-/// ```
 #[derive(Debug)]
-#[non_exhaustive]
-pub enum RustfmtError {
+enum RustfmtError {
     /// The child did not provide the requested input pipe.
     MissingStdin,
     /// The child exited unsuccessfully.
@@ -80,7 +56,10 @@ impl fmt::Display for RustfmtError {
         match self {
             Self::MissingStdin => f.write_str("missing rustfmt stdin"),
             Self::Exit { status, stderr } => write!(f, "rustfmt {status}: {stderr}"),
-            Self::FileCount { .. } => f.write_str("rustfmt changed generated file boundaries"),
+            Self::FileCount { expected, actual } => write!(
+                f,
+                "rustfmt changed generated file boundaries: expected {expected} files, got {actual}"
+            ),
         }
     }
 }
@@ -94,15 +73,9 @@ const BOUNDARY: &str = "// __sofi_file_boundary__";
 ///
 /// # Errors
 /// Reports process I/O errors, invalid UTF-8 or a [`RustfmtError`].
-///
-/// # Examples
-/// ```
-/// let files = [String::from("fn a() {}"), String::from("fn b() {}")];
-/// let formatted = sofi_io::process::rustfmt_batch(files)?;
-/// assert!(formatted.is_none_or(|output| output.len() == 2));
-/// # Ok::<(), std::io::Error>(())
-/// ```
-pub fn rustfmt_batch(files: impl IntoIterator<Item = String>) -> io::Result<Option<Vec<String>>> {
+pub(crate) fn rustfmt_batch(
+    files: impl IntoIterator<Item = String>,
+) -> io::Result<Option<Vec<String>>> {
     // Stdin honors the caller's configuration without following modules or hitting argument limits.
     let mut files = files.into_iter();
     let Some(first) = files.next() else { return Ok(Some(Vec::new())) };
@@ -163,7 +136,20 @@ fn run_rustfmt(code: &str) -> io::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOUNDARY, RustfmtError, split_files};
+    use super::{BOUNDARY, RustfmtError, rustfmt_batch, split_files};
+
+    fn has_exit_diagnostic(error: &std::io::Error) -> bool {
+        match error.get_ref().and_then(|cause| cause.downcast_ref::<RustfmtError>()) {
+            Some(RustfmtError::Exit { status, stderr }) => !status.success() && !stderr.is_empty(),
+            Some(RustfmtError::MissingStdin | RustfmtError::FileCount { .. }) | None => false,
+        }
+    }
+
+    #[test]
+    fn formatter_rejection_keeps_the_exit_status_and_stderr() {
+        let rejection = rustfmt_batch([String::from("fn invalid(")]).transpose();
+        assert!(rejection.is_none_or(|result| has_exit_diagnostic(&result.unwrap_err())));
+    }
 
     #[test]
     fn lost_boundaries_reject_the_batch_with_both_file_counts() {

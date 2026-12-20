@@ -2,7 +2,7 @@
 use super::{
     bundle::BundledJs, catalog::Generated, project::Project, safe_destination, write_changed,
 };
-use sofi_io as fs;
+use sofi_fs as fs;
 use std::{
     collections::BTreeSet,
     fmt::Write as _,

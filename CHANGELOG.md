@@ -14,6 +14,7 @@
 
 ### Features
 
+- **sofi-fs:** The new filesystem crate provides bounded input reads, output snapshots, staged writes and Cargo watch paths for build scripts and the CLI.
 - **macros:** Experimental, behind the `experimental-components` feature: `#[component]` turns a function into a local `maud::Render` component for `maud_html!` tags such as `kit-notice icon="lock"`. Required props are checked at build time, `#[prop(into)]`, `.foo[cond]` classes and `attrs: Attrs` forward `hx-*`/`data-*`/`aria-*` attributes. See [Local components](docs/guides/backends.md#component).
 - **maud:** Experimental, behind the `experimental-htmx` feature: `maud_html!` validates `hx-*` attribute names and literal `hx-swap` values, including the pass-through attributes of local components. Use `hx_swap!` for allocation-free literals such as `textContent`, or parse runtime values into `HxSwap` and handle the `InvalidHxSwap` variants.
 - **maud:** Experimental, behind the `experimental-components` feature: use local `maud::Render` builders as lowercase hyphenated tags in `maud_html!`, for example `kit-danger-button` for `kit::DangerButton`

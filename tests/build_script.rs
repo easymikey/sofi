@@ -576,6 +576,38 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "run by `concurrent_absent_watch_path_calls_succeed_inside_target_parent`"]
+    fn install_watch() {
+        let root = fixture::manifest_dir().unwrap();
+        sofi::absent_watch_path(&root.join("sofi.toml"), &root.join("target")).unwrap();
+    }
+
+    fn watch_worker(project: &Path) -> std::process::Child {
+        fixture::ignored_test("build_script::tests::install_watch")
+            .unwrap()
+            .env("CARGO_MANIFEST_DIR", project)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn concurrent_absent_watch_path_calls_succeed_inside_target_parent() {
+        let project = tempfile::tempdir().unwrap();
+        let out = project.path().join("target");
+        fixture::create_dir(&out).unwrap();
+        let workers: Vec<_> = (0..4).map(|_| watch_worker(project.path())).collect();
+        let statuses: Vec<_> = workers.into_iter().map(|mut child| child.wait().unwrap()).collect();
+        assert!(statuses.iter().all(std::process::ExitStatus::success));
+        let watches = fixture::entries(out).unwrap();
+        assert_eq!(watches.len(), 1);
+        let inputs = fixture::entries(&watches[0]).unwrap();
+        assert_eq!(inputs.len(), 1);
+        fixture::write(project.path().join("sofi.toml"), b"new config").unwrap();
+        assert_eq!(read(&inputs[0]), "new config");
+    }
+
     fn run_watch_script(project: &Path, out: &Path) -> std::process::Output {
         fixture::ignored_test("build_script::tests::watch_dir_conflict_script")
             .unwrap()

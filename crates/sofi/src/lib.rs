@@ -55,6 +55,8 @@ mod backend;
 #[cfg(feature = "build")]
 pub mod build;
 #[cfg(feature = "codegen")]
+mod build_host;
+#[cfg(feature = "codegen")]
 mod codegen;
 #[cfg(feature = "experimental-components")]
 pub mod components;

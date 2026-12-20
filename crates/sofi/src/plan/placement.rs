@@ -2,7 +2,7 @@
 //! which path under an output root it does not know, and `run`, `write_to`
 //! and `output` interpret it. Everything here is pure except the calls into
 //! `files::write` (writes), `files::read` and `packages` (reads) and
-//! `sofi_io::process` (formatting and Cargo) and `build_script` (`run`).
+//! `build_host` (formatting and Cargo) and `build_script` (`run`).
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use sofi_io::{OutputSnapshot, process};
+use sofi_fs::OutputSnapshot;
 use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
     element::TagName,
@@ -25,7 +25,8 @@ use crate::codegen::{Gating, Link};
 #[cfg(feature = "tooling")]
 use crate::model;
 use crate::{
-    Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem, codegen,
+    Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem, build_host,
+    codegen,
     error::{GenerationError, all, both, check},
     files::write,
 };
@@ -221,8 +222,7 @@ impl Codegen {
     /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
     /// is not set, as outside a build script, together with the rest.
     pub fn run(&self) -> Result<(), Errors> {
-        let out = process::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir);
-        super::build_script::run_in(self, out, &mut process::stdout().lock())
+        super::build_script::run_in(self, build_host::out_dir(), &mut build_host::cargo_output())
     }
 
     /// The files, `[features]` table, diagnostics and inputs of every placement
@@ -474,7 +474,7 @@ impl Formatter {
             .iter()
             .flat_map(|plan| plan.results.iter().flatten())
             .flat_map(|(_, files)| files.iter().map(|(_, file)| file.raw()));
-        match process::rustfmt_batch(raw) {
+        match build_host::rustfmt_batch(raw) {
             Ok(Some(files)) => Self::Formatted(files.into_iter()),
             Ok(None) => Self::InMemory,
             Err(error) => Self::Failed(Arc::new(error)),
@@ -950,12 +950,12 @@ mod tests {
         let path = dir.path().join("ui/mod.rs");
         let alias = dir.path().join("ui/MOD.rs");
         let expected = &generated.files[Path::new("ui/mod.rs")];
-        sofi_io::remove_file(&path).unwrap();
+        sofi_fs::remove_file(&path).unwrap();
         fixture::write(alias, old.unwrap_or(expected)).unwrap();
         plan.write_to(dir.path()).unwrap();
         assert_eq!(fixture::read_text(path).unwrap(), *expected);
         assert_eq!(
-            sofi_io::read_dir(dir.path().join("ui")).unwrap().count(),
+            sofi_fs::read_dir(dir.path().join("ui")).unwrap().count(),
             generated.files.len()
         );
     }
@@ -984,19 +984,19 @@ mod tests {
         let changed = plan(larger);
         changed.apply().unwrap();
         assert_eq!(
-            sofi_io::read_text_bytes(&dir.path().join(&path)).unwrap_err().kind(),
+            sofi_fs::read_text_bytes(&dir.path().join(&path)).unwrap_err().kind(),
             std::io::ErrorKind::FileTooLarge
         );
         let file = dir.path().join(&path);
         fixture::set_modified(&file, std::time::Duration::from_secs(60)).unwrap();
-        let before = sofi_io::metadata(&file).unwrap().modified().unwrap();
+        let before = sofi_fs::metadata(&file).unwrap().modified().unwrap();
         let repeated = plan(changed.output);
         repeated.apply().unwrap();
-        assert_eq!(sofi_io::metadata(&file).unwrap().modified().unwrap(), before);
+        assert_eq!(sofi_fs::metadata(&file).unwrap().modified().unwrap(), before);
 
         let smaller = Codegen::file(&path, Elements::<crate::Html>::from_manifest_json(BUTTON));
         let output = smaller.write_to(dir.path()).unwrap();
-        assert!(sofi_io::unchanged(&file, output.files[&path].as_bytes()).unwrap());
+        assert!(sofi_fs::unchanged(&file, output.files[&path].as_bytes()).unwrap());
     }
 
     #[cfg(feature = "tooling")]

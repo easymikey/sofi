@@ -70,7 +70,7 @@ pub(crate) fn plan(
 }
 
 fn canonicalize_or_keep(path: &Path) -> PathBuf {
-    sofi_io::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    sofi_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn collect_entry_specifiers(
@@ -103,7 +103,7 @@ fn collect_entry_specifiers(
         used: request.used,
         // An explicit CLI output is relative to the process, not the config directory.
         skip_vendor_dir: Some(
-            sofi_io::absolute(&request.dir)
+            sofi_fs::absolute(&request.dir)
                 .map_err(|err| lines(PlanningError::Destination(err)))?,
         ),
         scan: request.scan.clone(),

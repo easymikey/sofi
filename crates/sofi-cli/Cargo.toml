@@ -45,7 +45,7 @@ serde_json.workspace = true
 sha2.workspace = true
 sofi = { workspace = true, features = ["askama", "build", "dioxus", "leptos", "maud", "pretty"] }
 sofi-core = { workspace = true, features = ["cli"] }
-sofi-io.workspace = true
+sofi-fs.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

@@ -1,8 +1,14 @@
-//! Filesystem adapters for Sofi's build scripts and CLI, plus [`process`] for the build host.
+//! Shares filesystem operations between Sofi's build scripts and CLI.
+//!
+//! Use [`read_text_bytes`] for bounded inputs. Compare managed outputs with
+//! [`compare_output`] or capture an [`OutputSnapshot`] with [`snapshot_output`]
+//! before staging an edit with [`StagedFile::new_if_unchanged`].
+//! [`absent_watch_path`] prepares a Cargo watch for an input that does not exist yet.
+//!
+//! Enable `packages` for temporary package directories and file replacement.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 mod output;
-pub mod process;
 mod stage;
 mod watch;
 
@@ -17,31 +23,27 @@ pub use stage::{OutputSnapshot, StagedFile};
 pub use std::fs::{DirEntry, File, Metadata};
 pub use watch::absent_watch_path;
 
-// Keep the original paths available to existing build scripts.
-pub use process::{current_exe, rustfmt_batch, stdout, var_os};
-
 const MAX_TEXT_FILE_BYTES: u32 = 64 * 1024 * 1024;
 
 /// Returns the error reported by oversized text probes.
 ///
 /// # Examples
 /// ```
-/// assert_eq!(sofi_io::text_file_too_large().kind(), std::io::ErrorKind::FileTooLarge);
+/// assert_eq!(sofi_fs::text_file_too_large().kind(), std::io::ErrorKind::FileTooLarge);
 /// ```
 #[must_use]
 pub fn text_file_too_large() -> io::Error {
     io::Error::new(io::ErrorKind::FileTooLarge, "text file exceeds 64 MiB")
 }
 
-// Metadata is only an early rejection: streams and growing files must obey the same limit.
-/// Read at most 64 MiB from a text input, without decoding it.
+/// Reads a text input of at most 64 MiB without decoding it.
 ///
 /// # Errors
 /// Returns the underlying I/O error or [`io::ErrorKind::FileTooLarge`].
 ///
 /// # Examples
 /// ```
-/// let bytes = sofi_io::read_text_bytes(std::path::Path::new("Cargo.toml"))?;
+/// let bytes = sofi_fs::read_text_bytes(std::path::Path::new("Cargo.toml"))?;
 /// assert!(!bytes.is_empty());
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -56,11 +58,12 @@ pub fn read_text_bytes(path: &Path) -> io::Result<Vec<u8>> {
 ///
 /// # Examples
 /// ```
-/// let file = std::fs::File::open("Cargo.toml")?;
-/// assert!(!sofi_io::read_file_bytes(file)?.is_empty());
+/// let file = sofi_fs::open("Cargo.toml")?;
+/// assert!(!sofi_fs::read_file_bytes(file)?.is_empty());
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn read_file_bytes(file: File) -> io::Result<Vec<u8>> {
+    // Metadata alone cannot enforce the limit for streams and growing files.
     if file.metadata().is_ok_and(|meta| meta.len() > u64::from(MAX_TEXT_FILE_BYTES)) {
         return Err(text_file_too_large());
     }

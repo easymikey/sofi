@@ -20,7 +20,7 @@ use crate::OutputSnapshot;
 /// ```
 /// use std::path::Path;
 /// let root = tempfile::tempdir()?;
-/// let files = sofi_io::module_siblings(root.path(), Path::new("ui"), &Default::default())?;
+/// let files = sofi_fs::module_siblings(root.path(), Path::new("ui"), &Default::default())?;
 /// assert!(files.is_empty());
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -65,14 +65,14 @@ fn listed_alias(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
     }
 }
 
-/// Whether an existing output has exactly the given contents.
+/// Checks whether an existing output has exactly the given contents.
 /// # Errors
 /// Returns an error if the output cannot be opened or checked.
 ///
 /// # Examples
 /// ```
 /// let file = tempfile::NamedTempFile::new()?;
-/// assert!(sofi_io::unchanged(file.path(), b"")?);
+/// assert!(sofi_fs::unchanged(file.path(), b"")?);
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn unchanged(path: &Path, bytes: &[u8]) -> io::Result<bool> {
@@ -95,7 +95,7 @@ fn matches_bytes(file: &mut File, mut expected: &[u8]) -> io::Result<bool> {
     }
 }
 
-/// The result of comparing a managed output with its planned contents.
+/// Reports how a managed output compares with its planned contents.
 ///
 /// # Examples
 /// See [`compare_output`].
@@ -120,8 +120,8 @@ pub enum OutputStatus<T> {
 /// # Examples
 /// ```
 /// let file = tempfile::NamedTempFile::new()?;
-/// let status = sofi_io::compare_output(file.path(), "// generated", None, std::io::read_to_string)?;
-/// assert!(matches!(status, sofi_io::OutputStatus::Foreign));
+/// let status = sofi_fs::compare_output(file.path(), "// generated", None, std::io::read_to_string)?;
+/// assert!(matches!(status, sofi_fs::OutputStatus::Foreign));
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn compare_output<T>(
@@ -146,8 +146,8 @@ pub fn compare_output<T>(
 /// ```
 /// let file = tempfile::NamedTempFile::new()?;
 /// std::fs::write(file.path(), b"// generated")?;
-/// let status = sofi_io::snapshot_output(file.path(), "// generated", None)?;
-/// assert!(matches!(status, sofi_io::OutputStatus::Changed(_)));
+/// let status = sofi_fs::snapshot_output(file.path(), "// generated", None)?;
+/// assert!(matches!(status, sofi_fs::OutputStatus::Changed(_)));
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn snapshot_output(

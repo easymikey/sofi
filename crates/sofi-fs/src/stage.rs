@@ -13,7 +13,7 @@ use sha2::{Digest as _, Sha256};
 /// # Examples
 /// ```
 /// let file = tempfile::NamedTempFile::new()?;
-/// let original = sofi_io::OutputSnapshot::from(b"".as_slice());
+/// let original = sofi_fs::OutputSnapshot::from(b"".as_slice());
 /// original.verify(file.path())?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -41,7 +41,7 @@ impl OutputSnapshot {
     /// # Examples
     /// ```
     /// let dir = tempfile::tempdir()?;
-    /// sofi_io::OutputSnapshot::Missing.verify(&dir.path().join("out.rs"))?;
+    /// sofi_fs::OutputSnapshot::Missing.verify(&dir.path().join("out.rs"))?;
     /// # Ok::<(), std::io::Error>(())
     /// ```
     pub fn verify(self, path: &Path) -> io::Result<()> {
@@ -111,7 +111,7 @@ impl StagedFile {
     ///
     /// # Examples
     /// ```
-    /// use sofi_io::{OutputSnapshot, StagedFile};
+    /// use sofi_fs::{OutputSnapshot, StagedFile};
     /// let dir = tempfile::tempdir()?;
     /// let path = dir.path().join("out.rs");
     /// StagedFile::new_if_unchanged(&path, b"new", OutputSnapshot::Missing)?.commit()?;
@@ -147,7 +147,7 @@ impl StagedFile {
     /// # Examples
     /// ```
     /// let dir = tempfile::tempdir()?;
-    /// let staged = sofi_io::StagedFile::new(&dir.path().join("out"), b"new")?;
+    /// let staged = sofi_fs::StagedFile::new(&dir.path().join("out"), b"new")?;
     /// staged.commit()?;
     /// assert_eq!(std::fs::read(staged.target())?, b"new");
     /// # Ok::<(), std::io::Error>(())
@@ -189,7 +189,7 @@ fn create_temporary(target: &Path) -> io::Result<(File, PathBuf)> {
     let name = target.file_name().unwrap_or_default();
     (0..=u32::MAX)
         .map(|attempt| {
-            let suffix = format!(".{}.{attempt}.tmp", std::process::id());
+            let suffix = format!(".{attempt}.tmp");
             target.with_file_name(
                 [OsStr::new("."), name, OsStr::new(&suffix)].into_iter().collect::<OsString>(),
             )
@@ -235,6 +235,19 @@ mod tests {
         std::fs::write(&path, b"orig").unwrap();
         staged.commit().unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"planned");
+    }
+
+    #[test]
+    fn pending_writes_to_one_destination_keep_their_own_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.rs");
+        let first = StagedFile::new(&target, b"first").unwrap();
+        let second = StagedFile::new(&target, b"second").unwrap();
+        first.commit().unwrap();
+        assert_eq!(second.commit().unwrap_err().kind(), ErrorKind::AlreadyExists);
+        drop(second);
+        assert_eq!(std::fs::read(target).unwrap(), b"first");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -299,14 +312,14 @@ mod tests {
     #[test]
     fn a_file_of_the_user_beside_the_target_survives() {
         let dir = tempfile::tempdir().unwrap();
-        let taken = format!(".a.rs.{}.0.tmp", std::process::id());
+        let taken = ".a.rs.0.tmp";
         std::fs::write(dir.path().join("a.rs.tmp"), "mine").unwrap();
-        std::fs::write(dir.path().join(&taken), "taken").unwrap();
+        std::fs::write(dir.path().join(taken), "taken").unwrap();
         StagedFile::new(&dir.path().join("a.rs"), b"new").unwrap().commit().unwrap();
         assert_eq!(
             (
                 std::fs::read_to_string(dir.path().join("a.rs.tmp")).unwrap(),
-                std::fs::read_to_string(dir.path().join(&taken)).unwrap(),
+                std::fs::read_to_string(dir.path().join(taken)).unwrap(),
                 std::fs::read_to_string(dir.path().join("a.rs")).unwrap(),
                 std::fs::read_dir(dir.path()).unwrap().count(),
             ),

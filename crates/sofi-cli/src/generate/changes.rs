@@ -101,13 +101,13 @@ fn read_checked_entry(
     path: PathBuf,
     generated: &mut CodegenOutput,
 ) -> Result<Option<(PathBuf, DiskEntry)>, Error> {
-    use sofi_io::OutputStatus;
+    use sofi_fs::OutputStatus;
     let full = root.join(&path);
     check_read(root, &full)?;
     let failed = |source| Error::Read { path: full.clone(), source };
     let expected = generated.files.get(&path).map(String::as_str);
     let entry =
-        match sofi_io::compare_output(&full, GENERATED_HEADER, expected, std::io::read_to_string)
+        match sofi_fs::compare_output(&full, GENERATED_HEADER, expected, std::io::read_to_string)
             .map_err(failed)?
         {
             OutputStatus::Missing => return Ok(None),
@@ -138,7 +138,7 @@ fn list_rs(
 ) -> Result<Vec<PathBuf>, Error> {
     let full = root.join(dir);
     check_read(root, &full)?;
-    sofi_io::module_siblings(root, dir, planned)
+    sofi_fs::module_siblings(root, dir, planned)
         .map_err(|source| Error::Read { path: full, source })
 }
 

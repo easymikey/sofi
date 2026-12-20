@@ -65,7 +65,7 @@ fn report_oversize(sender: &mpsc::SyncSender<PathBuf>, path: &Path, err: &io::Er
 
 impl PackageFs for ResolverFs {
     fn is_file(&self, path: &Path) -> bool {
-        sofi_io::is_file(path)
+        sofi_fs::is_file(path)
     }
 }
 
@@ -418,7 +418,7 @@ fn read_module<'a, F: PackageFs>(
 }
 
 fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
-    loader.fs.canonicalize(dir).ok().or_else(|| sofi_io::absolute(dir).ok())
+    loader.fs.canonicalize(dir).ok().or_else(|| sofi_fs::absolute(dir).ok())
 }
 
 fn bounded_resolved<F: PackageFs>(
@@ -760,11 +760,11 @@ enum DirItem {
 #[cfg(feature = "packages")]
 fn classify_entry(
     root: &Path,
-    entry: io::Result<sofi_io::DirEntry>,
+    entry: io::Result<sofi_fs::DirEntry>,
     unread: &impl Fn(io::Error) -> Error,
 ) -> Result<Option<DirItem>, Error> {
     let entry = entry.map_err(unread)?;
-    let kind = sofi_io::file_type(&entry).map_err(unread)?;
+    let kind = sofi_fs::file_type(&entry).map_err(unread)?;
     if !sofi_types::package_json::ordinary_package_name(&entry.file_name(), kind.is_dir()) {
         return Ok(None);
     }
@@ -783,7 +783,7 @@ fn classify_entry(
 #[cfg(feature = "packages")]
 fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
     let unread = |source| Error::Read { path: dir.to_path_buf(), source };
-    let items: Vec<DirItem> = sofi_io::read_dir(dir)
+    let items: Vec<DirItem> = sofi_fs::read_dir(dir)
         .map_err(&unread)?
         .filter_map(|entry| classify_entry(root, entry, &unread).transpose())
         .collect::<Result<_, _>>()?;

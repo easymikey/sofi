@@ -112,7 +112,7 @@ fn watched(input: &Input, out: &Path) -> Option<Result<PathBuf, Error>> {
 fn notes(write_plan: &WritePlan) -> Vec<String> {
     #[cfg(feature = "packages")]
     let manifest = (!write_plan.output.features.is_empty())
-        .then(|| crate::packages::env_path("CARGO_MANIFEST_DIR"))
+        .then(|| crate::build_host::env_path("CARGO_MANIFEST_DIR"))
         .flatten()
         .and_then(|root| crate::files::read::text(&root.join("Cargo.toml")).ok());
     #[cfg(feature = "packages")]

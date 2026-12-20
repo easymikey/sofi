@@ -46,7 +46,7 @@ codegen = [
     "dep:quote",
     "dep:serde",
     "dep:serde_json",
-    "dep:sofi-io",
+    "dep:sofi-fs",
     "dep:sofi-types",
     "sofi-types/model",
     "dep:syn",
@@ -68,7 +68,7 @@ askama = ["codegen"]
 leptos = ["pretty"]
 dioxus = ["pretty"]
 pretty = ["codegen", "dep:prettyplease", "syn/full"]
-packages = ["codegen", "sofi-io/packages", "dep:toml_edit"]
+packages = ["codegen", "sofi-fs/packages", "dep:toml_edit"]
 tooling = ["codegen", "dep:strsim", "proc-macro2/span-locations"]
 
 [dependencies]
@@ -96,7 +96,7 @@ serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 sofi-core = { workspace = true, default-features = false, features = ["config"], optional = true }
-sofi-io = { workspace = true, optional = true }
+sofi-fs = { workspace = true, optional = true }
 sofi-macros = { workspace = true, optional = true }
 sofi-types = { workspace = true, optional = true }
 strsim = { workspace = true, optional = true }

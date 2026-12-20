@@ -3,7 +3,7 @@
 use super::{digest, safe_destination, write_changed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use sofi_io as fs;
+use sofi_fs as fs;
 use std::{collections::BTreeMap, io, path::Path};
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]

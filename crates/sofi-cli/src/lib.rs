@@ -37,7 +37,7 @@ use sofi_core::{
     package_name::{PackageId, PackageName},
     report::{ExitStatus, Expected, FileChanges, FileOp, FileRole, Format, Report, WritePolicy},
 };
-use sofi_io::OutputSnapshot;
+use sofi_fs::OutputSnapshot;
 
 fn binary_command() -> clap::Command {
     sofi_core::cli::binary_command().version(env!("CARGO_PKG_VERSION"))
@@ -166,7 +166,7 @@ fn watch_config_input(
     let path = match input {
         Ok(file::File::Found { path, .. }) => path.clone(),
         Ok(file::File::Missing { path }) if path.ends_with("sofi.toml") => {
-            sofi::absent_watch_path(path, out)?
+            sofi_fs::absent_watch_path(path, out)?
         }
         _ => return Ok(()),
     };

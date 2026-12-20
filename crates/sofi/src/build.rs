@@ -9,11 +9,11 @@ pub use error::BuildError;
 mod project;
 mod render;
 
-use crate::{Cache, used::UsedMentions};
+use crate::{Cache, build_host, used::UsedMentions};
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use sofi_io::{self as fs, process};
+use sofi_fs as fs;
 use std::{
     collections::BTreeSet,
     io::{self, Write as _},
@@ -67,11 +67,11 @@ pub fn configured_elements<B: crate::Backend + Default>(
 /// }
 /// ```
 pub fn sync_used_bundle() -> Result<(), BuildError> {
-    let root = crate::packages::env_path("CARGO_MANIFEST_DIR")
+    let root = build_host::env_path("CARGO_MANIFEST_DIR")
         .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
-    let out = crate::packages::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
-    let mut cargo = process::stdout().lock();
-    let (cache, inputs) = cache_inputs(crate::packages::env_path);
+    let out = build_host::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
+    let mut cargo = build_host::cargo_output();
+    let (cache, inputs) = cache_inputs(build_host::env_path);
     inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;
     if let Some(warning) = result.warning {
