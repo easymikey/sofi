@@ -27,7 +27,7 @@ sl-button:not(:defined) { visibility: hidden; }
 
 ## Typed Maud templates
 
-Enable `maud` on the build dependency to generate the kit's schema. Enable `maud-macro` only on the normal dependency to expand `sofi::bind_maud!`, the resulting `html!` wrapper and `sofi::maud_html!`. With default features disabled, this Sofi dependency adds no target dependencies. Keep `maud` under its own name.
+Enable `maud` on the build dependency to generate the kit's schema. Enable `maud-macro` only on the normal dependency to expand `sofi::bind_maud!`, the resulting `html!` wrapper and `sofi::maud_html!`. With default features disabled, `maud-macro` alone adds no target dependencies. Keep `maud` under its own name.
 
 ```toml
 [dependencies]
@@ -37,6 +37,8 @@ sofi = { version = "0.5", default-features = false, features = ["maud-macro"] }
 [build-dependencies]
 sofi = { version = "0.5", default-features = false, features = ["maud"] }
 ```
+
+Both experimental features below enable `maud-macro`. To use both, list `experimental-components` and `experimental-htmx` together on the same `[dependencies]` entry.
 
 For a single manifest, call `sofi::maud::build` in `build.rs`, then bind the module that includes the generated file:
 
@@ -49,12 +51,12 @@ mod kit {
 
 For a [Cargo bundle](cargo-bundle.md), bind a generated library rather than the shared bundle itself. For instance, the starter binds `crate::ui::lib_starter_kit` inside `mod ui`. Each wrapper selects one kit and is visible within the crate. Without a wrapper, use `sofi::maud_html!(crate::ui::lib_starter_kit; starter-notice { "Ready" })`.
 
-Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Unknown attributes, and tags within edit distance 2 of a kit tag (typos), are rejected; any other hyphenated tag is a [local component](#local-components). Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
+Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Sofi rejects unknown attributes and near misses (unknown tags within edit distance 2 of a kit tag). Other unknown hyphenated tags require [local components](#local-components-experimental). Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
 
 ### Local components (experimental)
 
 > [!WARNING]
-> Local components and `#[component]` are experimental and may change. Enable them with `sofi = { version = "..", features = ["maud-macro", "experimental-components"] }`. Without the feature, an unknown hyphenated tag is an `unknown custom element` error.
+> Local components and `#[component]` are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.5", default-features = false, features = ["experimental-components"] }`. Without this feature, an unknown hyphenated tag is an `unknown custom element` error.
 
 A hyphenated tag that is not in the kit lowers to your own `maud::Render` builder, resolved by normal Rust name resolution in the caller's scope (`use crate::views::kit;`). No config file is needed. The first segment is the module, the rest is the PascalCase type: `kit-danger-button` is `kit::DangerButton`, `kit-notice` is `kit::Notice`.
 
@@ -75,7 +77,7 @@ A tag that is a near miss of a kit tag (for example `ui-buton`) is still an `unk
 
 #### `#[component]` (experimental)
 
-`sofi::component` (feature `maud-macro`) writes that builder for you from a plain function:
+`sofi::component` (feature `experimental-components`) writes that builder for you from a plain function:
 
 ```rust
 use sofi::component;
@@ -106,7 +108,7 @@ Raw attributes (`hx-post`, `data-*`, `aria-*`, ...) need somewhere to go. Declar
 ### Typed `hx-*` attributes (experimental)
 
 > [!WARNING]
-> Experimental and may change. Enable it with `sofi = { version = "..", features = ["maud-macro", "experimental-htmx"] }`. Without the feature, `hx-*` stays raw pass-through.
+> Typed `hx-*` attributes are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.5", default-features = false, features = ["experimental-htmx"] }`. Without this feature, `hx-*` stays raw pass-through.
 
 With `experimental-htmx`, `maud_html!` checks `hx-*` attributes on native HTML tags, kit tags and the pass-through attributes of [local components](#local-components-experimental):
 
