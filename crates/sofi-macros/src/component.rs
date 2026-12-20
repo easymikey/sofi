@@ -6,22 +6,16 @@
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{
-    Attribute, Error, Expr, FnArg, GenericArgument, Ident, ItemFn, Lifetime, Pat, PatType,
+    Attribute, Error, FnArg, GenericArgument, Ident, ItemFn, Lifetime, Meta, Pat, PatType,
     PathArguments, Result, ReturnType, Token, Type, TypeReference, Visibility, parse_quote, parse2,
+    punctuated::Punctuated,
     spanned::Spanned,
     visit_mut::{self, VisitMut},
 };
 
 /// `notice_box` -> `NoticeBox`.
 fn pascal_case(name: &str) -> String {
-    name.trim_start_matches("r#")
-        .split('_')
-        .filter(|segment| !segment.is_empty())
-        .flat_map(|segment| {
-            let mut chars = segment.chars();
-            chars.next().into_iter().flat_map(char::to_uppercase).chain(chars)
-        })
-        .collect()
+    super::local::pascal_case(name.trim_start_matches("r#"), '_')
 }
 
 /// Gives every elided reference the struct's single `'a` lifetime.
@@ -91,32 +85,32 @@ struct PropAttrs {
 
 /// `#[prop(default)]`, `#[prop(default = expr)]` and `#[prop(into)]`.
 fn prop_attrs(attrs: &[Attribute]) -> Result<PropAttrs> {
-    let mut parsed = PropAttrs::default();
-    for attr in attrs.iter().filter(|attr| attr.path().is_ident("prop")) {
-        attr.parse_nested_meta(|meta| parse_key(&meta, &mut parsed))?;
-    }
-    Ok(parsed)
+    attrs.iter().filter(|attr| attr.path().is_ident("prop")).try_fold(
+        PropAttrs::default(),
+        |props, attr| {
+            attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?
+                .into_iter()
+                .try_fold(props, parse_key)
+        },
+    )
 }
 
-fn parse_key(meta: &syn::meta::ParseNestedMeta<'_>, parsed: &mut PropAttrs) -> Result<()> {
-    if meta.path.is_ident("into") {
-        parsed.into = true;
-        return Ok(());
-    }
-    if !meta.path.is_ident("default") {
-        return Err(meta
-            .error("unknown `#[prop(..)]` key; expected `default`, `default = <expr>` or `into`"));
-    }
-    parsed.default = Some(default_value(meta)?);
-    Ok(())
-}
-
-fn default_value(meta: &syn::meta::ParseNestedMeta<'_>) -> Result<TokenStream> {
-    if !meta.input.peek(Token![=]) {
-        return Ok(quote!(::core::default::Default::default()));
-    }
-    let value: Expr = meta.value()?.parse()?;
-    Ok(quote!(#value))
+fn parse_key(props: PropAttrs, meta: Meta) -> Result<PropAttrs> {
+    let default = match meta {
+        Meta::Path(path) if path.is_ident("into") => return Ok(PropAttrs { into: true, ..props }),
+        Meta::Path(path) if path.is_ident("default") => quote!(::core::default::Default::default()),
+        Meta::NameValue(pair) if pair.path.is_ident("default") => {
+            let value = pair.value;
+            quote!(#value)
+        }
+        other @ (Meta::Path(_) | Meta::List(_) | Meta::NameValue(_)) => {
+            return Err(Error::new_spanned(
+                other,
+                "unknown `#[prop(..)]` key; expected `default`, `default = <expr>` or `into`",
+            ));
+        }
+    };
+    Ok(PropAttrs { default: Some(default), ..props })
 }
 
 fn arg_name(arg: &PatType) -> Result<Ident> {
@@ -377,15 +371,13 @@ impl Plan {
         let (vis, name) = (&self.vis, &prop.name);
         match prop.kind {
             Kind::Children => quote! {
-                #vis fn #name(mut self, #name: impl ::maud::Render) -> Self {
-                    self.#name = ::maud::Render::render(&#name);
-                    self
+                #vis fn #name(self, #name: impl ::maud::Render) -> Self {
+                    Self { #name: ::maud::Render::render(&#name), ..self }
                 }
             },
             Kind::Flag => quote! {
-                #vis fn #name(mut self) -> Self {
-                    self.#name = true;
-                    self
+                #vis fn #name(self) -> Self {
+                    Self { #name: true, ..self }
                 }
             },
             Kind::Attrs => quote!(),
@@ -398,12 +390,9 @@ impl Plan {
         let name = &prop.name;
         let class_if = format_ident!("{}_if", name);
         quote! {
-            #vis fn #name(mut self, #name: &str) -> Self {
-                if !self.#name.is_empty() {
-                    self.#name.push(' ');
-                }
-                self.#name.push_str(#name);
-                self
+            #vis fn #name(self, #name: &str) -> Self {
+                let separator = if self.#name.is_empty() { "" } else { " " };
+                Self { #name: self.#name + separator + #name, ..self }
             }
             #vis fn #class_if(self, #name: &str, enabled: bool) -> Self {
                 if enabled { self.#name(#name) } else { self }
@@ -417,9 +406,8 @@ impl Plan {
         let assigned =
             pick(prop.kind == Kind::Optional, quote!(::core::option::Option::Some(#value)), value);
         quote! {
-            #vis fn #name(mut self, #name: #arg) -> Self {
-                self.#name = #assigned;
-                self
+            #vis fn #name(self, #name: #arg) -> Self {
+                Self { #name: #assigned, ..self }
             }
         }
     }
@@ -519,9 +507,9 @@ impl Plan {
     fn real_attr_methods(&self, prop: &Prop) -> TokenStream {
         let (vis, attrs) = (&self.vis, &prop.name);
         quote! {
-            #vis fn attr(mut self, name: &str, value: impl ::core::fmt::Display) -> Self {
-                self.#attrs = self.#attrs.with(name, ::core::option::Option::Some(::std::string::ToString::to_string(&value)));
-                self
+            #vis fn attr(self, name: &str, value: impl ::core::fmt::Display) -> Self {
+                let value = ::core::option::Option::Some(::std::string::ToString::to_string(&value));
+                Self { #attrs: self.#attrs.with(name, value), ..self }
             }
             #vis fn attr_optional(self, name: &str, value: ::core::option::Option<impl ::core::fmt::Display>) -> Self {
                 match value {
@@ -529,11 +517,9 @@ impl Plan {
                     ::core::option::Option::None => self,
                 }
             }
-            #vis fn attr_flag(mut self, name: &str, enabled: bool) -> Self {
-                if enabled {
-                    self.#attrs = self.#attrs.with(name, ::core::option::Option::None);
-                }
-                self
+            #vis fn attr_flag(self, name: &str, enabled: bool) -> Self {
+                if !enabled { return self; }
+                Self { #attrs: self.#attrs.with(name, ::core::option::Option::None), ..self }
             }
         }
     }
@@ -617,14 +603,18 @@ pub(crate) fn expand(args: &TokenStream, input: TokenStream) -> Result<TokenStre
     let item: ItemFn = parse2(input)?;
     check(&item)?;
     let plan = Plan::new(&item)?;
-    let mut inner = item.clone();
-    inner.attrs.clear();
-    inner.vis = Visibility::Inherited;
-    for typed in inner.sig.inputs.iter_mut().filter_map(|arg| match arg {
-        FnArg::Typed(typed) => Some(typed),
-        FnArg::Receiver(_) => None,
-    }) {
-        typed.attrs.retain(|attr| !attr.path().is_ident("prop"));
-    }
+    let inputs = item.sig.inputs.into_iter().map(without_prop_attrs).collect();
+    let inner = ItemFn {
+        attrs: Vec::new(),
+        vis: Visibility::Inherited,
+        sig: syn::Signature { inputs, ..item.sig },
+        ..item
+    };
     Ok(plan.expand(&inner, &item.attrs))
+}
+
+fn without_prop_attrs(arg: FnArg) -> FnArg {
+    let FnArg::Typed(typed) = arg else { return arg };
+    let attrs = typed.attrs.into_iter().filter(|attr| !attr.path().is_ident("prop")).collect();
+    FnArg::Typed(PatType { attrs, ..typed })
 }

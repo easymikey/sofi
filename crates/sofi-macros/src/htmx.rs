@@ -1,6 +1,8 @@
 //! Experimental typed `hx-*` attributes: known names and `hx-swap` values.
 use proc_macro2::TokenStream;
-use syn::{Error, LitStr, Result, parse::ParseStream};
+use quote::quote_spanned;
+use sofi_types::htmx::HxSwap;
+use syn::{Error, LitStr, Result, parse::ParseStream, spanned::Spanned, token};
 
 /// htmx 2 attributes. `hx-on…` handlers are checked by prefix.
 const KNOWN: &[&str] = &[
@@ -42,20 +44,6 @@ const KNOWN: &[&str] = &[
     "hx-ws",
 ];
 
-const SWAP_STYLES: &[&str] = &[
-    "innerHTML",
-    "outerHTML",
-    "beforebegin",
-    "afterbegin",
-    "beforeend",
-    "afterend",
-    "delete",
-    "none",
-];
-
-const SWAP_MODIFIERS: &[&str] =
-    &["swap:", "settle:", "show:", "scroll:", "transition:", "ignoreTitle:", "focus-scroll:"];
-
 fn known(key: &str) -> bool {
     KNOWN.contains(&key) || key.starts_with("hx-on")
 }
@@ -70,13 +58,8 @@ fn did_you_mean(key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Checks an `hx-*` attribute name and a literal `hx-swap` value. `input` is just past any `=`.
-pub(crate) fn validate(
-    input: ParseStream<'_>,
-    tokens: &TokenStream,
-    key: &str,
-    has_value: bool,
-) -> Result<()> {
+/// Checks an `hx-*` attribute name and requires a value for `hx-swap`.
+pub(crate) fn validate(tokens: &TokenStream, key: &str, has_value: bool) -> Result<()> {
     if !key.starts_with("hx-") {
         return Ok(());
     }
@@ -84,33 +67,48 @@ pub(crate) fn validate(
         let hint = did_you_mean(key);
         return Err(Error::new_spanned(tokens, format!("unknown htmx attribute `{key}`{hint}")));
     }
-    if key == "hx-swap" && has_value && input.peek(LitStr) {
-        return swap(&input.fork().parse::<LitStr>()?);
+    if key == "hx-swap" && !has_value {
+        return Err(Error::new_spanned(tokens, "attribute `hx-swap` requires a value"));
     }
     Ok(())
 }
 
-fn swap(literal: &LitStr) -> Result<()> {
-    let value = literal.value();
-    let mut words = value.split_whitespace();
-    let first = words.next().unwrap_or_default();
-    let styled = SWAP_STYLES.contains(&first);
-    let rest: Vec<&str> = if styled { words.collect() } else { value.split_whitespace().collect() };
-    match rest.iter().find(|word| !modifier(word)) {
-        None if styled || !rest.is_empty() => Ok(()),
-        _ => Err(Error::new_spanned(
-            literal,
-            format!(
-                "invalid hx-swap value `{value}`; use one of {} with optional modifiers ({})",
-                SWAP_STYLES.join(", "),
-                SWAP_MODIFIERS.join(", "),
-            ),
-        )),
+/// Returns optionality and a Rust expression for the value following `=`.
+pub(crate) fn swap_value(input: ParseStream<'_>) -> Result<(bool, TokenStream)> {
+    if input.peek(token::Bracket) {
+        let expr = crate::lower::bracket(input)?;
+        let span = expr.span();
+        return Ok((
+            true,
+            quote_spanned! {span=>
+                ::core::convert::identity::<::core::option::Option<__SofiHxSwap>>(#expr)
+            },
+        ));
     }
+    let expr = crate::lower::value(input)?;
+    if let Ok(literal) = syn::parse2::<LitStr>(expr.clone()) {
+        validate_literal(&literal)?;
+        return Ok((false, expr));
+    }
+    let span = expr.span();
+    Ok((false, quote_spanned! {span=> ::core::convert::identity::<__SofiHxSwap>(#expr) }))
 }
 
-fn modifier(word: &str) -> bool {
-    SWAP_MODIFIERS
-        .iter()
-        .any(|prefix| word.strip_prefix(prefix).is_some_and(|tail| !tail.is_empty()))
+pub(super) fn validate_literal(literal: &LitStr) -> Result<()> {
+    let value = literal.value();
+    HxSwap::try_from(value.as_str()).map_err(|error| {
+        Error::new_spanned(literal, format!("invalid hx-swap value `{value}`; {error}"))
+    })?;
+    Ok(())
+}
+
+pub(crate) fn swap_setter(
+    input: ParseStream<'_>,
+    tokens: &TokenStream,
+    optional_setter: &str,
+) -> Result<TokenStream> {
+    let (optional, value) = swap_value(input)?;
+    let method = if optional { optional_setter } else { "attr" };
+    let setter = syn::Ident::new(method, tokens.span());
+    Ok(quote_spanned! {tokens.span()=> .#setter("hx-swap", #value) })
 }

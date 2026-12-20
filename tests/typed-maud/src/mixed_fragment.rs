@@ -1,13 +1,10 @@
 //! The only source mentioning these two independent library entries is this fragment.
-#[allow(clippy::enum_variant_names, reason = "generated Tag variants share their manifest prefix")]
-mod bindings {
-    include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
-}
+use crate::bindings;
 mod ui {
-    kitgen::bind_maud!(crate::mixed_fragment::bindings::lib_acme_kit);
+    kitgen::bind_maud!(crate::bindings::lib_acme_kit);
 }
 mod b {
-    kitgen::bind_maud!(crate::mixed_fragment::bindings::lib_notice_kit);
+    kitgen::bind_maud!(crate::bindings::lib_notice_kit);
 }
 
 fn fragment() -> maud::Markup {

@@ -280,6 +280,8 @@ mod tests {
             import_map: None,
             #[cfg(feature = "maud")]
             bundle_url: None,
+            #[cfg(feature = "maud")]
+            data_attributes: None,
             strip_prefix: None,
             meta: false,
             serde: false,
@@ -417,6 +419,8 @@ mod tests {
             import_map: None,
             #[cfg(feature = "maud")]
             bundle_url: None,
+            #[cfg(feature = "maud")]
+            data_attributes: None,
             strip_prefix: None,
             meta: false,
             serde: false,

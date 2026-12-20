@@ -27,3 +27,16 @@ pub fn component(
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
+
+/// Checks the literal passed to `sofi::hx_swap!` before constructing the typed value.
+#[cfg(feature = "experimental-htmx")]
+#[proc_macro]
+pub fn checked_swap(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    syn::parse2::<syn::LitStr>(input.into())
+        .and_then(|literal| {
+            htmx::validate_literal(&literal)?;
+            Ok(quote::quote!(#literal))
+        })
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}

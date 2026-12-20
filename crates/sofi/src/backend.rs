@@ -733,6 +733,8 @@ pub(crate) struct ModuleCode<'a> {
     /// The bundled module entry, independent of per-tag import map helpers.
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
+    #[cfg(feature = "maud")]
+    pub(crate) data_attributes: Option<&'a BTreeSet<String>>,
     /// The generated `Html` enum, when emitted.
     #[cfg(feature = "askama")]
     pub(crate) html: Option<&'a Ident>,

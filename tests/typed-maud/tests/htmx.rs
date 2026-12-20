@@ -30,3 +30,40 @@ fn hx_typos_pass_through_without_the_feature() {
         r##"<ui-button hx-targt="#x" hx-swap="whatever"></ui-button>"##
     );
 }
+
+#[cfg(feature = "experimental-htmx")]
+#[test]
+fn dynamic_swaps_require_validation() -> Result<(), kitgen::InvalidHxSwap> {
+    use kitgen::{HxSwap, InvalidHxSwap};
+    let outer: HxSwap = kitgen::hx_swap!("outerHTML show:none");
+    let swap = HxSwap::try_from(String::from("innerHTML show:none"))?;
+    let _markup = kitgen::maud_html!(ui;
+        ui-button hx-swap=(swap);
+        ui-button hx-swap=[Some(outer)];
+        ui-button hx-swap=("outerHTML");
+    );
+    ["", "innerHtml", "swap:", "none outerHTML", "outerHTML wrong:1s"].into_iter().for_each(
+        |invalid| {
+            assert_eq!(invalid.parse::<HxSwap>(), Err(InvalidHxSwap));
+            assert_eq!(HxSwap::from_static(invalid), Err(InvalidHxSwap));
+        },
+    );
+    Ok(())
+}
+
+#[cfg(all(feature = "experimental-htmx", feature = "experimental-components"))]
+#[test]
+fn kit_accepts_validated_swaps() -> Result<(), kitgen::InvalidHxSwap> {
+    mod kit {
+        use kitgen::components::Attrs;
+        #[kitgen::component]
+        pub fn notice(attrs: Attrs) -> maud::Markup {
+            attrs.apply(maud::html! { i {} })
+        }
+    }
+    let _markup = kitgen::maud_html!(ui;
+        kit-notice hx-swap=("delete".parse()?);
+        kit-notice hx-swap=[None];
+    );
+    Ok(())
+}

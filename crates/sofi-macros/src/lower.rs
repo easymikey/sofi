@@ -1,7 +1,7 @@
 //! Lower custom elements to the exact types and setters allocated by codegen.
 #[cfg(feature = "experimental-components")]
 use crate::local;
-use crate::parse::{self, Attributes, Element, Kit};
+use crate::parse::{self, Kit, Resolved};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
@@ -79,6 +79,19 @@ fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> S
         .map(|(_, closest)| format!("; did you mean `{closest}`?"))
         .unwrap_or_default()
 }
+pub(super) fn check_data(
+    names: Option<&std::collections::BTreeSet<String>>,
+    tokens: &TokenStream,
+    key: &str,
+) -> Result<()> {
+    let Some(names) = names else { return Ok(()) };
+    if cfg!(feature = "experimental-htmx") && key.starts_with("data-") && !names.contains(key) {
+        let hint = suggestion(key, names.iter());
+        return Err(Error::new_spanned(tokens, format!("unknown data attribute `{key}`{hint}")));
+    }
+    Ok(())
+}
+
 pub(super) fn element(
     kit: &mut Kit,
     input: ParseStream<'_>,
@@ -120,7 +133,7 @@ fn element_header(
     tag: &str,
     name_tokens: &TokenStream,
 ) -> Result<(Ident, bool, TokenStream)> {
-    let Some((globals, schema)) = kit.resolve_element(tag)? else {
+    let Some(resolved @ (_, schema, _)) = kit.resolve_element(tag)? else {
         let hint = unknown_hint(&suggestion(tag, kit.tag_names()));
         return Err(Error::new_spanned(
             name_tokens,
@@ -130,7 +143,7 @@ fn element_header(
     let mut shorthand_id = false;
     let attrs = std::iter::from_fn(|| {
         (!input.peek(token::Brace) && !input.peek(Token![;]))
-            .then(|| attribute(input, (globals, schema), tag, &mut shorthand_id))
+            .then(|| attribute(input, resolved, tag, &mut shorthand_id))
     })
     .collect::<Result<TokenStream>>()?;
     Ok((schema.ty.clone(), schema.children, attrs))
@@ -154,7 +167,7 @@ fn children(
 }
 fn attribute(
     input: ParseStream<'_>,
-    (globals, schema): (&Attributes, &Element),
+    (globals, schema, data_attributes): Resolved<'_>,
     tag: &str,
     shorthand_id: &mut bool,
 ) -> Result<TokenStream> {
@@ -176,6 +189,11 @@ fn attribute(
     let has_value = input.parse::<Option<Token![=]>>()?.is_some();
     if !has_value && input.peek(Token![?]) && input.peek2(token::Bracket) {
         input.parse::<Token![?]>()?;
+    }
+    check_data(data_attributes, &tokens, &key)?;
+    #[cfg(feature = "experimental-htmx")]
+    if key == "hx-swap" {
+        return raw_attribute(input, &tokens, &key, has_value);
     }
     let setter = schema.setter(globals, &key);
     if setter.is_none() && raw(&key) {
@@ -212,7 +230,11 @@ fn raw_attribute(
         return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
     }
     #[cfg(feature = "experimental-htmx")]
-    crate::htmx::validate(input, tokens, key, has_value)?;
+    crate::htmx::validate(tokens, key, has_value)?;
+    #[cfg(feature = "experimental-htmx")]
+    if key == "hx-swap" {
+        return crate::htmx::swap_setter(input, tokens, "__sofi_raw_optional");
+    }
     let span = tokens.span();
     match (has_value, input.peek(token::Bracket)) {
         (true, false) => {

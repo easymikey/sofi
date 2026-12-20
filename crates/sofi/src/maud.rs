@@ -167,7 +167,7 @@ impl backend::Generator for TypedMaud {
     fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
         let output = Maud.module_items(module);
         let tokens = &output.tokens;
-        let schema = schema(module.elements);
+        let schema = schema(module);
         backend::BackendOutput { tokens: quote! { #tokens #schema }, ..output }
     }
 }
@@ -232,12 +232,13 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
     }
 }
 
-fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
+fn schema(module: &backend::ModuleCode<'_>) -> proc_macro2::TokenStream {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x100_0000_01b3;
     let globals = crate::codegen::ssr_schema();
-    let rows: Vec<_> = elements.iter().map(schema_row).collect();
-    let hash = core::iter::once(&globals).chain(&rows).fold(FNV_OFFSET, |acc, row| {
+    let data = module.data_attributes.map(|names| quote! { [#(#names)*] });
+    let rows: Vec<_> = module.elements.iter().map(schema_row).collect();
+    let hash = core::iter::once(&globals).chain(&data).chain(&rows).fold(FNV_OFFSET, |acc, row| {
         row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
     });
     let export_name = quote::format_ident!("__sofi_schema_{hash:016x}");
@@ -253,7 +254,7 @@ fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
         #[allow(unused_macros, reason = "templates are optional")]
         macro_rules! #export_name {
             ($sofi:ident, $kit:path; $($markup:tt)*) => {
-                $sofi::lower_maud! { $kit; [{ #globals }; #(#rows)*] $($markup)* }
+                $sofi::lower_maud! { $kit; [{ #globals }; #data #(#rows)*] $($markup)* }
             };
         }
         #[doc(hidden)]

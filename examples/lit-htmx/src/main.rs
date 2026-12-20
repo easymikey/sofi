@@ -14,9 +14,17 @@ mod ui {
     include!(concat!(env!("OUT_DIR"), "/elements.rs"));
 }
 
-use ui::{
-    MyCard, MyCardEvent, MyCounter, MyCounterEvent, Tag, import_map_markup, script_tags_markup,
-};
+use ui::{MyCardEvent, MyCounterEvent, Tag, import_map_markup, script_tags_markup};
+
+mod kit {
+    use maud::{Markup, html};
+    use sofi::components::Attrs;
+
+    #[sofi::component]
+    pub fn action(label: &str, attrs: Attrs) -> Markup {
+        attrs.apply(html! { button type="button" { (label) } })
+    }
+}
 
 // the version `sofi add htmx.org` pinned in sofi.toml; `sofi vendor` copies it here
 const HTMX_SCRIPT_URL: &str = "/vendor/htmx.org@2.0.11/dist/htmx.min.js";
@@ -25,21 +33,18 @@ static NEXT_CARD: AtomicU32 = AtomicU32::new(3);
 
 /// A card that asks the server to delete it when its close event fires.
 fn card(id: u32) -> Markup {
-    html! {
-        (MyCard::new()
-            .id(format!("card-{id}"))
-            .heading(format!("Card {id}"))
-            .closable(true)
-            .extra("hx-delete", format!("/cards/{id}"))
-            .extra("hx-trigger", MyCardEvent::CardClose.as_str())
-            .extra("hx-target", "this")
-            .extra("hx-swap", "outerHTML")
-            .children(html! { "Closing it sends DELETE and removes the element." }))
+    sofi::maud_html! { ui;
+        my-card id=(format!("card-{id}")) heading=(format!("Card {id}")) closable
+            hx-delete=(format!("/cards/{id}")) hx-trigger=(MyCardEvent::CardClose.as_str())
+            hx-target="this" hx-swap="outerHTML" {
+                "Closing it sends DELETE and removes the element."
+            }
     }
 }
 
 async fn page() -> Markup {
-    html! {
+    let append = sofi::hx_swap!("beforeend");
+    sofi::maud_html! { ui;
         (DOCTYPE)
         html lang="en" {
             head {
@@ -53,16 +58,13 @@ async fn page() -> Markup {
             body {
                 h1 { "sofi, Lit and htmx" }
                 p {
-                    (MyCounter::new()
-                        .extra("hx-post", "/clicks")
-                        .extra("hx-trigger", MyCounterEvent::CounterChange.as_str())
-                        .extra("hx-vals", "js:{count: event.detail.count}")
-                        .extra("hx-target", "#server")
-                        .extra("hx-swap", "innerHTML")
-                        .children(html! { "Clicks" }))
+                    my-counter hx-post="/clicks" hx-trigger=(MyCounterEvent::CounterChange.as_str())
+                        hx-vals="js:{count: event.detail.count}" hx-target="#server" hx-swap="innerHTML" {
+                            "Clicks"
+                        }
                 }
                 p id="server" { "the server has not seen a click" }
-                button hx-post="/cards" hx-target="#cards" hx-swap="beforeend" { "Add card" }
+                kit-action label="Add card" hx-post="/cards" hx-target="#cards" hx-swap=(append);
                 div id="cards" { (card(1)) (card(2)) }
             }
         }

@@ -10,13 +10,11 @@ use syn::{
 };
 
 /// `danger-button` -> `DangerButton`.
-fn pascal_case(segments: &str) -> String {
+pub(super) fn pascal_case(segments: &str, separator: char) -> String {
     segments
-        .split('-')
-        .filter(|segment| !segment.is_empty())
+        .split(separator)
         .flat_map(|segment| {
-            let mut chars = segment.chars();
-            chars.next().into_iter().flat_map(char::to_uppercase).chain(chars)
+            segment.chars().take(1).flat_map(char::to_uppercase).chain(segment.chars().skip(1))
         })
         .collect()
 }
@@ -41,13 +39,8 @@ pub(super) fn element(
     let span = name_tokens.span();
     let (module, rest) = tag.split_once('-').unwrap_or((tag, ""));
     let module = ident(module, span)?;
-    let ty = ident(&pascal_case(rest), span)?;
-    let mut shorthand_id = false;
-    let attrs = std::iter::from_fn(|| {
-        (!input.peek(token::Brace) && !input.peek(Token![;]))
-            .then(|| attribute(input, &mut shorthand_id))
-    })
-    .collect::<Result<TokenStream>>()?;
+    let ty = ident(&pascal_case(rest, '-'), span)?;
+    let attrs = attributes(kit, input)?;
     let children = if input.peek(token::Brace) {
         children(kit, input)?
     } else {
@@ -65,16 +58,32 @@ fn children(kit: &mut Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     let body = parse::body(kit, &inner)?;
     Ok(quote! { .children(::maud::html! { #body }) })
 }
-fn attribute(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStream> {
+fn attributes(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    std::iter::from_fn(|| {
+        (!input.peek(token::Brace) && !input.peek(Token![;])).then(|| input.peek(Token![#]))
+    })
+    .scan(false, |seen, is_id| {
+        let duplicate = *seen && is_id;
+        *seen |= is_id;
+        Some(duplicate)
+    })
+    .map(|duplicate| attribute(kit, input, duplicate))
+    .collect()
+}
+fn attribute(kit: &Kit, input: ParseStream<'_>, duplicate: bool) -> Result<TokenStream> {
+    if duplicate {
+        return Err(input.error("duplicate shorthand id on custom element"));
+    }
     if input.peek(Token![.]) {
         return class(input);
     }
     if input.peek(Token![#]) {
-        return id(input, shorthand_id);
+        return id(input);
     }
     let (key, tokens) = lower::name(input)?;
     let span = tokens.span();
     if forwarded(&key) {
+        lower::check_data(kit.data_attributes.as_ref(), &tokens, &key)?;
         return pass_through(input, &tokens, &key);
     }
     let method = ident(&snake_case(&key), span)?;
@@ -98,7 +107,11 @@ fn pass_through(input: ParseStream<'_>, tokens: &TokenStream, key: &str) -> Resu
     let span = tokens.span();
     let has_value = input.parse::<Option<Token![=]>>()?.is_some();
     #[cfg(feature = "experimental-htmx")]
-    crate::htmx::validate(input, tokens, key, has_value)?;
+    crate::htmx::validate(tokens, key, has_value)?;
+    #[cfg(feature = "experimental-htmx")]
+    if key == "hx-swap" {
+        return crate::htmx::swap_setter(input, tokens, "attr_optional");
+    }
     if !has_value {
         let enabled = flag_condition(input)?;
         return Ok(quote_spanned! {span=> .attr_flag(#key, #enabled) });
@@ -118,10 +131,7 @@ fn flag_condition(input: ParseStream<'_>) -> Result<TokenStream> {
     let expr = lower::bracket(input)?;
     Ok(quote! { #expr })
 }
-fn id(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStream> {
-    if core::mem::replace(shorthand_id, true) {
-        return Err(input.error("duplicate shorthand id on custom element"));
-    }
+fn id(input: ParseStream<'_>) -> Result<TokenStream> {
     input.parse::<Token![#]>()?;
     let (id, tokens) = lower::name(input)?;
     let span = tokens.span();
@@ -139,7 +149,11 @@ fn class(input: ParseStream<'_>) -> Result<TokenStream> {
 }
 #[cfg(test)]
 mod tests {
-    use super::{pascal_case, snake_case};
+    use super::snake_case;
+
+    fn pascal_case(name: &str) -> String {
+        super::pascal_case(name, '-')
+    }
 
     #[test]
     fn pascal_joins_segments() {

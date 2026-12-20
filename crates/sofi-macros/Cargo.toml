@@ -15,7 +15,7 @@ categories = ["template-engine"]
 # Experimental: local `kit-*` components and `#[component]`.
 experimental-components = []
 # Experimental: validate `hx-*` attribute names and `hx-swap` values.
-experimental-htmx = []
+experimental-htmx = ["sofi-types/htmx"]
 
 [dependencies]
 proc-macro2.workspace = true

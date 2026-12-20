@@ -57,6 +57,7 @@ codegen = [
     "dep:serde_json",
     "dep:sofi-io",
     "dep:sofi-types",
+    "sofi-types/model",
     "dep:syn",
     "dep:thiserror",
     "dep:wildmatch",
@@ -64,7 +65,7 @@ codegen = [
 maud = ["codegen"]
 maud-macro = ["dep:sofi-macros"]
 # Experimental: validate `hx-*` attribute names and `hx-swap` values.
-experimental-htmx = ["maud-macro", "sofi-macros/experimental-htmx"]
+experimental-htmx = ["maud-macro", "sofi-macros/experimental-htmx", "sofi-types/htmx"]
 # Experimental: local `kit-*` components and `#[component]`; the API may change.
 experimental-components = ["maud-macro", "dep:maud", "sofi-macros/experimental-components"]
 askama = ["codegen"]
@@ -101,7 +102,7 @@ sha2 = { workspace = true, optional = true }
 sofi-core = { workspace = true, default-features = false, features = ["config"], optional = true }
 sofi-io = { workspace = true, optional = true }
 sofi-macros = { workspace = true, optional = true }
-sofi-types = { workspace = true, default-features = false, features = ["model"], optional = true }
+sofi-types = { workspace = true, optional = true }
 strsim = { workspace = true, optional = true }
 syn = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }

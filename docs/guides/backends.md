@@ -108,12 +108,31 @@ Raw attributes (`hx-post`, `data-*`, `aria-*`, ...) need somewhere to go. Declar
 > [!WARNING]
 > Experimental and may change. Enable it with `sofi = { version = "..", features = ["maud-macro", "experimental-htmx"] }`. Without the feature, `hx-*` stays raw pass-through.
 
-With `experimental-htmx`, `maud_html!` checks `hx-*` attributes on kit tags and on the pass-through attributes of [local components](#local-components-experimental):
+With `experimental-htmx`, `maud_html!` checks `hx-*` attributes on native HTML tags, kit tags and the pass-through attributes of [local components](#local-components-experimental):
 
 - An unknown name is an error on the attribute with a hint, for example `hx-targt` gives ``unknown htmx attribute `hx-targt`; did you mean `hx-target`?``. `hx-on…` handlers are not checked.
-- A string literal `hx-swap` must be `innerHTML`, `outerHTML`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`, `delete` or `none`, optionally followed by `swap:`, `settle:`, `show:`, `scroll:`, `transition:`, `ignoreTitle:` or `focus-scroll:` modifiers. Expressions such as `hx-swap=(value)` are not checked.
+- `hx-swap` requires a value. Sofi checks string literals (including parenthesized literals) at compile time. Use `innerHTML`, `outerHTML`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`, `delete` or `none`, optionally followed by modifiers. Modifiers alone are also valid. `swap:`, `settle:`, `show:`, `scroll:`, `transition:`, `ignoreTitle:` and `focus-scroll:` require a nonempty value; Sofi does not interpret payloads such as selectors or durations.
+- `hx-swap=(expr)` takes a `sofi::HxSwap`, and `hx-swap=[expr]` takes an `Option<sofi::HxSwap>`. Parse runtime strings before rendering so the caller can handle `sofi::InvalidHxSwap`. Raw `String` and `&str` expressions do not compile.
 
-Listing project `data-*` names in `sofi.toml` is not implemented yet.
+```rust
+use sofi::{HxSwap, InvalidHxSwap, maud_html};
+
+fn button(input: &str, enabled: bool) -> Result<maud::Markup, InvalidHxSwap> {
+    let swap: HxSwap = input.parse()?;
+    Ok(maud_html!(ui; ui-button hx-swap=[enabled.then_some(swap)];))
+}
+```
+
+`HxSwap::try_from` accepts either a `String` or a `&str`. For a reusable literal, `let outer = sofi::hx_swap!("outerHTML show:none");` checks the value at compile time without allocating.
+
+To catch project-specific `data-*` typos, list the full names in `sofi.toml` when using [Cargo bundling](cargo-bundle.md):
+
+```toml
+[build]
+data-attributes = ["data-confirm", "data-id"]
+```
+
+With `experimental-htmx`, this accepts `x-card data-id=[Some("a")]` and suggests `data-id` for `data-di`. The same list applies to native HTML and local components. Omit the list to allow any name, or use `[]` to reject all `data-*` names. Without the feature the macro ignores the list. Plain `maud::html!` does not use Sofi’s schema.
 
 ## Load a synced bundle with Maud
 

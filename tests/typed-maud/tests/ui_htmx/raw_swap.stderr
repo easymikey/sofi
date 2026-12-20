@@ -1,0 +1,53 @@
+error: invalid hx-swap value `innerHtml`; use one of innerHTML, outerHTML, beforebegin, afterbegin, beforeend, afterend, delete, none with optional modifiers (swap:, settle:, show:, scroll:, transition:, ignoreTitle:, focus-scroll:)
+  --> tests/ui_htmx/raw_swap.rs:14:79
+   |
+14 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice hx-swap=("innerHtml"););
+   |                                                                               ^^^^^^^^^^^
+
+error: attribute `hx-swap` requires a value
+  --> tests/ui_htmx/raw_swap.rs:15:69
+   |
+15 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-swap;);
+   |                                                                     ^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui_htmx/raw_swap.rs:12:78
+   |
+12 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-swap=(swap););
+   |                                                                              ^^^^
+   |                                                                              |
+   |                                                                              expected `HxSwap`, found `String`
+   |                                                                              arguments to this function are incorrect
+   |
+help: the return type of this call is `std::string::String` due to the type of the argument passed
+  --> tests/ui_htmx/raw_swap.rs:12:78
+   |
+12 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-swap=(swap););
+   |                                                                              ^^^^ this argument influences the return type of `identity`
+note: function defined here
+  --> $RUST/core/src/convert/mod.rs
+   |
+   | pub const fn identity<T>(x: T) -> T {
+   |              ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui_htmx/raw_swap.rs:13:79
+   |
+13 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice hx-swap=[optional];);
+   |                                                                               ^^^^^^^^
+   |                                                                               |
+   |                                                                               expected `Option<HxSwap>`, found `Option<&str>`
+   |                                                                               arguments to this function are incorrect
+   |
+   = note: expected enum `Option<HxSwap>`
+              found enum `Option<&str>`
+help: the return type of this call is `Option<&str>` due to the type of the argument passed
+  --> tests/ui_htmx/raw_swap.rs:13:79
+   |
+13 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice hx-swap=[optional];);
+   |                                                                               ^^^^^^^^ this argument influences the return type of `identity`
+note: function defined here
+  --> $RUST/core/src/convert/mod.rs
+   |
+   | pub const fn identity<T>(x: T) -> T {
+   |              ^^^^^^^^

@@ -4,7 +4,7 @@
 //! through `sofi` or `sofi-core`, which re-export them.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
-#[cfg(feature = "model")]
+#[cfg(any(feature = "model", feature = "htmx"))]
 extern crate alloc;
 
 /// Implements string-newtype accessors and standard conversion traits.
@@ -89,6 +89,8 @@ pub mod element;
 mod error;
 #[cfg(feature = "model")]
 pub mod exports;
+#[cfg(feature = "htmx")]
+pub mod htmx;
 #[cfg(feature = "model")]
 pub mod import_base;
 #[cfg(feature = "model")]

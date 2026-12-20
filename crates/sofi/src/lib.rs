@@ -216,22 +216,65 @@ pub use sofi_macros::lower_maud;
 
 /// Turns a function into a local component for `maud_html!`.
 ///
-/// ```ignore
-/// #[component]
-/// fn notice(icon: &str, children: maud::Markup) -> maud::Markup { /* ... */ }
+/// Generates a builder with one setter per argument and a `maud::Render` implementation.
+/// A prop is required unless it is `Option`, `bool`, `children` or has `#[prop(default)]`.
+/// Missing required props prevent rendering at compile time.
+///
+/// # Examples
+///
 /// ```
+/// use maud::{Markup, Render, html};
 ///
-/// generates `Notice` with `Notice::new()`, one setter per argument and `impl maud::Render`.
-/// A prop that is not `Option`, `bool`, `children` or `#[prop(default ..)]` is required, and
-/// leaving it out is a compile error.
-/// See the "Local components" section of the Maud backend guide for the full rules.
+/// #[sofi::component]
+/// fn notice(icon: &str, children: Markup) -> Markup {
+///     html! { aside { (icon) (children) } }
+/// }
 ///
-/// Experimental: needs the `experimental-components` feature.
+/// let notice = Notice::new().icon("lock").children(html! { "Private" });
+/// let output: Markup = notice.render();
+/// ```
 #[cfg(feature = "experimental-components")]
 pub use sofi_macros::component;
 
+#[cfg(feature = "experimental-htmx")]
+#[doc(hidden)]
+pub use sofi_macros::checked_swap as __checked_swap;
+#[cfg(feature = "experimental-htmx")]
+pub use sofi_types::htmx::{HxSwap, InvalidHxSwap};
+
+/// Creates an [`HxSwap`] from a string literal, rejecting invalid values at compile time.
+///
+/// # Examples
+///
+/// ```
+/// let outer: sofi::HxSwap = sofi::hx_swap!("outerHTML show:none");
+/// assert_eq!(outer.to_string(), "outerHTML show:none");
+/// ```
+///
+/// ```compile_fail
+/// let bad: sofi::HxSwap = sofi::hx_swap!("innerHtml");
+/// ```
+#[cfg(feature = "experimental-htmx")]
+#[macro_export]
+macro_rules! hx_swap {
+    ($value:literal $(,)?) => {
+        $crate::HxSwap::literal_or_none($crate::__checked_swap!($value))
+    };
+}
+
 /// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
-#[cfg(feature = "maud-macro")]
+#[cfg(feature = "experimental-htmx")]
+#[macro_export]
+macro_rules! maud_html {
+    ($($kit:ident)::+; $($markup:tt)*) => {{
+        // Resolve the runtime type even when the application renames sofi.
+        type __SofiHxSwap = $crate::HxSwap;
+        $($kit)::+::__sofi_schema!($crate, $($kit)::+; $($markup)*)
+    }};
+}
+
+/// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
+#[cfg(all(feature = "maud-macro", not(feature = "experimental-htmx")))]
 #[macro_export]
 macro_rules! maud_html {
     ($($kit:ident)::+; $($markup:tt)*) => {

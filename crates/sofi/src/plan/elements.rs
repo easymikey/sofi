@@ -56,6 +56,8 @@ pub struct Elements<B> {
     types: Option<PathBuf>,
     import_base: ImportBase,
     bundle_url: Option<String>,
+    #[cfg(feature = "maud")]
+    data_attributes: Option<BTreeSet<String>>,
     loader: Loader,
     #[cfg(feature = "packages")]
     cache: Option<Cache>,
@@ -109,6 +111,8 @@ impl<B: Backend + Default> Elements<B> {
             types: None,
             import_base: ImportBase::default(),
             bundle_url: None,
+            #[cfg(feature = "maud")]
+            data_attributes: None,
             loader: Loader::default(),
             #[cfg(feature = "packages")]
             cache: None,
@@ -319,6 +323,11 @@ impl<B: Backend + Default> Elements<B> {
         self.render(self.select_for_loader()?)
     }
 
+    #[cfg(all(feature = "maud", feature = "build"))]
+    pub(crate) fn with_data_attributes(self, names: Option<BTreeSet<String>>) -> Self {
+        Self { data_attributes: names, ..self }
+    }
+
     /// Includes the manifest's script dependencies even for a client-only or prebundled backend.
     #[cfg(feature = "build")]
     pub(crate) fn bundle_source(&self) -> Result<GeneratedSource, Errors> {
@@ -410,6 +419,8 @@ impl<B: Backend + Default> Elements<B> {
             imports: imports.as_deref(),
             #[cfg(feature = "maud")]
             bundle_url,
+            #[cfg(feature = "maud")]
+            data_attributes: self.data_attributes.as_ref(),
             import_map: resolved_map.as_ref(),
             strip_prefix: self.strip_prefix.as_deref(),
             meta: self.meta,

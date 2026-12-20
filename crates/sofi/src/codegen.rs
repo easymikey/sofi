@@ -273,6 +273,8 @@ pub(crate) struct ModuleOptions<'a> {
     /// The public entry of a self-contained bundle produced by sync.
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
+    #[cfg(feature = "maud")]
+    pub(crate) data_attributes: Option<&'a std::collections::BTreeSet<String>>,
     /// The resolved import map entries used for `modulepreload` hints.
     pub(crate) import_map: Option<&'a crate::plan::import_map::LibraryImportMap<'a>>,
     /// The literal manifest tag prefix to omit from Rust element names.
@@ -315,15 +317,7 @@ pub(crate) fn generate_module(
     options: ModuleOptions<'_>,
 ) -> Result<(ModuleSource, Vec<Ident>, Vec<crate::Diagnostic>), Error> {
     let ModuleOptions {
-        source,
-        imports,
-        import_map,
-        strip_prefix,
-        meta,
-        serde,
-        tokens_css,
-        #[cfg(feature = "maud")]
-        bundle_url,
+        source, imports, import_map, strip_prefix, meta, serde, tokens_css, ..
     } = options;
     let mut json = Json::new(backend.interop(), serde);
     let (property, event, tag, style_types) =
@@ -353,7 +347,9 @@ pub(crate) fn generate_module(
         backend,
         content: &content,
         #[cfg(feature = "maud")]
-        bundle_url,
+        bundle_url: options.bundle_url,
+        #[cfg(feature = "maud")]
+        data_attributes: options.data_attributes,
         #[cfg(feature = "askama")]
         html: html_ident.as_ref(),
     };
@@ -551,6 +547,8 @@ struct ElementGenContext<'a> {
     content: &'a ElementContent,
     #[cfg(feature = "maud")]
     bundle_url: Option<&'a str>,
+    #[cfg(feature = "maud")]
+    data_attributes: Option<&'a std::collections::BTreeSet<String>>,
     #[cfg(feature = "askama")]
     html: Option<&'a Ident>,
 }
@@ -599,6 +597,8 @@ fn backend_items(
         elements: codes,
         #[cfg(feature = "maud")]
         bundle_url: ctx.bundle_url,
+        #[cfg(feature = "maud")]
+        data_attributes: ctx.data_attributes,
         #[cfg(any(feature = "maud", feature = "askama"))]
         tag: ctx.tag,
         #[cfg(feature = "askama")]
@@ -762,6 +762,8 @@ mod tests {
             import_map: None,
             #[cfg(feature = "maud")]
             bundle_url: None,
+            #[cfg(feature = "maud")]
+            data_attributes: None,
             strip_prefix: None,
             meta: false,
             serde: false,
@@ -787,6 +789,8 @@ mod tests {
             import_map: None,
             #[cfg(feature = "maud")]
             bundle_url: None,
+            #[cfg(feature = "maud")]
+            data_attributes: None,
             strip_prefix: None,
             meta: false,
             serde: false,

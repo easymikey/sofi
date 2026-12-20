@@ -48,6 +48,11 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! let _ = kitgen::maud_html!(kit; ui-buton {});
 //! ```
+#[cfg(feature = "used-bundle")]
+#[allow(clippy::enum_variant_names, reason = "generated Tag variants share their manifest prefix")]
+pub mod bindings {
+    include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
+}
 #[cfg(all(test, feature = "used-bundle"))]
 mod mixed_fragment;
 

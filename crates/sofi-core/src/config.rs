@@ -8,7 +8,7 @@ mod edit;
 mod validation;
 mod vendor;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -448,6 +448,29 @@ pub struct BuildConfig {
     pub module: Option<String>,
     /// Backend for libraries without an explicit codegen output.
     pub backend: Option<Backend>,
+    /// Exact `data-*` names checked by typed Maud templates. Omit to allow any name.
+    #[serde(rename = "data-attributes", deserialize_with = "data_attributes")]
+    pub data_attributes: Option<BTreeSet<String>>,
+}
+
+fn data_attributes<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<BTreeSet<String>>, D::Error> {
+    let names: BTreeSet<String> = serde::Deserialize::deserialize(input)?;
+    if let Some(name) = names.iter().find(|name| !valid_data_attribute(name)) {
+        return Err(serde::de::Error::custom(format!(
+            "invalid build.data-attributes entry `{name}`; expected a name like `data-id`"
+        )));
+    }
+    Ok(Some(names))
+}
+
+fn valid_data_attribute(name: &str) -> bool {
+    let Some(suffix) = name.strip_prefix("data-") else { return false };
+    !suffix.is_empty()
+        && suffix.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.' | b':')
+        })
 }
 
 /// The config file, every entry checked.
@@ -740,6 +763,26 @@ mod tests {
     };
 
     type Outcome = Result<(), Box<dyn Error>>;
+
+    #[test]
+    fn data_attributes_distinguish_omitted_and_empty_lists() {
+        let path = Path::new("sofi.toml");
+        let (_, open) = read_file(path, "[dependencies]").unwrap();
+        assert_eq!(open.build.data_attributes, None);
+        let (_, closed) = read_file(path, "[dependencies]\n[build]\ndata-attributes = []").unwrap();
+        assert_eq!(closed.build.data_attributes, Some(BTreeSet::new()));
+    }
+
+    #[rstest]
+    #[case("id")]
+    #[case("data-")]
+    #[case("data-*")]
+    #[case("data-ID")]
+    #[case("data-bad name")]
+    fn data_attributes_reject_invalid_names(#[case] name: &str) {
+        let text = format!("[dependencies]\n[build]\ndata-attributes = ['{name}']");
+        assert!(read_file(Path::new("sofi.toml"), &text).is_err());
+    }
 
     #[cfg(feature = "cli")]
     #[test]

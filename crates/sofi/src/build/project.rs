@@ -40,6 +40,8 @@ pub(super) struct Project {
     pub backend: Backend,
     pub mode: OutputMode,
     pub scan: Vec<String>,
+    #[cfg(feature = "maud")]
+    pub data_attributes: Option<BTreeSet<String>>,
 }
 
 pub(super) struct Fingerprint {
@@ -162,6 +164,8 @@ pub(super) fn load(
         backend,
         mode: super::output_mode(),
         scan,
+        #[cfg(feature = "maud")]
+        data_attributes: config.build.data_attributes.clone(),
     };
     let additions = config
         .dependencies

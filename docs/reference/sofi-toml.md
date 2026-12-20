@@ -81,3 +81,7 @@ Each scanned source can be at most 64 MiB. If a source exceeds this limit, CLI `
 ## Build script
 
 `[build] module` names the generated Rust file (default `ui.rs`); `[build] backend` selects the shared head helper and the backend of CEM libraries without `output`. These settings also work under `[package.metadata.sofi.build]`. See [Cargo bundling](../guides/cargo-bundle.md) for asset paths, configuration and deployment.
+
+`[build] data-attributes` is an optional array of exact `data-*` names, for example `data-attributes = ["data-confirm", "data-id"]`. Use the `data-` prefix followed by one or more lowercase ASCII letters, digits, hyphens, underscores, periods or colons. Wildcards are not supported.
+
+`sofi::build::sync_used_bundle` embeds the list in every generated typed Maud kit. With `experimental-htmx`, [typed templates](../guides/backends.md#typed-maud-templates) reject unlisted names. An empty array rejects all `data-*` names. Omit the key to keep unrestricted pass-through. Standalone manifest generation does not read this setting.

@@ -16,14 +16,14 @@ ignored = ["axum"]
 [features]
 experimental-components = ["kitgen/experimental-components"]
 experimental-htmx = ["kitgen/experimental-htmx"]
-used-bundle = ["kitgen/axum", "kitgen/maud"]
+used-bundle = ["dep:axum", "kitgen/axum", "kitgen/maud"]
 
 [dependencies]
+axum = { version = "0.8", default-features = false, optional = true }
 kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro"] }
 maud = "=0.27.0"
 
 [dev-dependencies]
-axum = { version = "0.8", default-features = false }
 trybuild.workspace = true
 
 [build-dependencies]
