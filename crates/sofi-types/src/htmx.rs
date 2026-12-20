@@ -72,14 +72,9 @@ pub trait SwapLiteral {
     const VALUE: &'static str;
 
     /// The validated swap, borrowing the original literal.
-    #[expect(
-        clippy::disallowed_macros,
-        reason = "this assertion only runs during constant evaluation, never at runtime"
-    )]
-    const SWAP: HxSwap = {
-        let value = Self::VALUE;
-        assert!(validate(value).is_ok(), "invalid hx-swap literal");
-        HxSwap(Cow::Borrowed(value))
+    const SWAP: HxSwap = match validate(Self::VALUE) {
+        Ok(()) => HxSwap(Cow::Borrowed(Self::VALUE)),
+        Err(_) => panic!("invalid hx-swap literal"),
     };
 }
 
