@@ -1,19 +1,24 @@
-//! Filesystem and process adapters shared by Sofi's build scripts and CLI.
+//! Filesystem adapters for Sofi's build scripts and CLI, plus [`process`] for the build host.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
+
+mod output;
+pub mod process;
+mod stage;
+mod watch;
 
 use std::{
     fs,
-    io::{self, Read, Write as _},
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
-mod output;
 pub use output::{OutputStatus, compare_output, module_siblings, snapshot_output, unchanged};
-mod stage;
 pub use stage::{OutputSnapshot, StagedFile};
-mod watch;
 pub use std::fs::{DirEntry, File, Metadata};
 pub use watch::absent_watch_path;
+
+// Keep the original paths available to existing build scripts.
+pub use process::{current_exe, rustfmt_batch, stdout, var_os};
 
 const MAX_TEXT_FILE_BYTES: u32 = 64 * 1024 * 1024;
 
@@ -70,96 +75,6 @@ fn bounded_bytes(reader: impl Read, limit: u32) -> io::Result<Vec<u8>> {
         return Err(text_file_too_large());
     }
     Ok(bytes)
-}
-
-/// Formats independent sequences of generated Rust items in one process.
-/// Returns `None` when rustfmt is missing. Inputs must have no inner attributes.
-///
-/// # Errors
-///
-/// Reports process errors, invalid UTF-8 or lost file boundaries.
-///
-/// # Examples
-///
-/// ```
-/// # fn main() -> std::io::Result<()> {
-/// let files = [String::from("fn a() {}"), String::from("fn b() {}")];
-/// if let Some(output) = sofi_io::rustfmt_batch(files)? {
-///     assert_eq!(output.len(), 2);
-/// }
-/// # Ok(()) }
-/// ```
-pub fn rustfmt_batch(files: impl IntoIterator<Item = String>) -> io::Result<Option<Vec<String>>> {
-    // Stdin keeps the caller's rustfmt configuration, never follows `mod` paths
-    // and avoids command-line size limits. Blank lines isolate import groups.
-    const BOUNDARY: &str = "// __sofi_file_boundary__";
-    let mut files = files.into_iter();
-    let Some(first) = files.next() else { return Ok(Some(Vec::new())) };
-    let (input, count) = files.try_fold((first, 1), |(mut input, count), file| {
-        use std::fmt::Write as _;
-        write!(input, "\n\n{BOUNDARY}\n\n{file}").map_err(io::Error::other)?;
-        Ok::<_, io::Error>((input, count + 1))
-    })?;
-    let Some(output) = run_rustfmt(&input)? else { return Ok(None) };
-    if count == 1 {
-        return Ok(Some(vec![output]));
-    }
-    let newline = if output.ends_with("\r\n") { "\r\n" } else { "\n" };
-    let separator = format!("{newline}{BOUNDARY}{newline}");
-    let result: Vec<_> = output
-        .split(&separator)
-        .map(|part| format!("{}{newline}", part.trim_matches(['\r', '\n'])))
-        .collect();
-    if result.len() != count {
-        return Err(io::Error::other("rustfmt changed generated file boundaries"));
-    }
-    Ok(Some(result))
-}
-
-fn run_rustfmt(code: &str) -> io::Result<Option<String>> {
-    use std::process::{Command, Stdio};
-    let mut child = match Command::new("rustfmt")
-        .args(["--emit", "stdout", "--edition", "2024"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        result => result?,
-    };
-    let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("missing rustfmt stdin"))?;
-    let written = stdin.write_all(code.as_bytes());
-    drop(stdin);
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "rustfmt {}: {}",
-            output.status,
-            String::from_utf8(output.stderr).map_err(io::Error::other)?
-        )));
-    }
-    written?;
-    String::from_utf8(output.stdout).map(Some).map_err(io::Error::other)
-}
-
-/// Standard output for build script directives.
-#[must_use]
-pub fn stdout() -> io::Stdout {
-    io::stdout()
-}
-
-/// A process environment value, without Unicode conversion.
-#[must_use]
-pub fn var_os(name: &str) -> Option<std::ffi::OsString> {
-    std::env::var_os(name)
-}
-
-/// Location of the current executable.
-/// # Errors
-/// Returns the OS error when the executable cannot be located.
-pub fn current_exe() -> io::Result<PathBuf> {
-    std::env::current_exe()
 }
 
 /// Filesystem adapter for [`std::path::absolute`].
@@ -261,6 +176,8 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
 /// # Errors
 /// Returns an error if staging or persisting fails.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "output has no directory"))?;

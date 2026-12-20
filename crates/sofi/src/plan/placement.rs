@@ -2,7 +2,7 @@
 //! which path under an output root it does not know, and `run`, `write_to`
 //! and `output` interpret it. Everything here is pure except the calls into
 //! `files::write` (writes), `files::read` and `packages` (reads) and
-//! `sofi_io` (standalone formatting) and `build_script` (`run`).
+//! `sofi_io::process` (formatting and Cargo) and `build_script` (`run`).
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use sofi_io::OutputSnapshot;
+use sofi_io::{OutputSnapshot, process};
 use sofi_types::{
     codegen::{CodegenOutput, Input, Member},
     element::TagName,
@@ -26,7 +26,7 @@ use crate::codegen::{Gating, Link};
 use crate::model;
 use crate::{
     Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem, codegen,
-    error::{all, both, check},
+    error::{GenerationError, all, both, check},
     files::write,
 };
 
@@ -221,11 +221,8 @@ impl Codegen {
     /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
     /// is not set, as outside a build script, together with the rest.
     pub fn run(&self) -> Result<(), Errors> {
-        super::build_script::run_in(
-            self,
-            crate::files::read::out_dir(),
-            &mut write::stdout().lock(),
-        )
+        let out = process::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir);
+        super::build_script::run_in(self, out, &mut process::stdout().lock())
     }
 
     /// The files, `[features]` table, diagnostics and inputs of every placement
@@ -468,7 +465,7 @@ fn job_output(
 enum Formatter {
     InMemory,
     Formatted(std::vec::IntoIter<String>),
-    Failed(std::io::Error),
+    Failed(Arc<std::io::Error>),
 }
 
 impl Formatter {
@@ -477,21 +474,21 @@ impl Formatter {
             .iter()
             .flat_map(|plan| plan.results.iter().flatten())
             .flat_map(|(_, files)| files.iter().map(|(_, file)| file.raw()));
-        match sofi_io::rustfmt_batch(raw) {
+        match process::rustfmt_batch(raw) {
             Ok(Some(files)) => Self::Formatted(files.into_iter()),
             Ok(None) => Self::InMemory,
-            Err(error) => Self::Failed(error),
+            Err(error) => Self::Failed(Arc::new(error)),
         }
     }
 
-    fn render(&mut self, file: &codegen::RustFile) -> std::io::Result<String> {
+    fn render(&mut self, file: &codegen::RustFile) -> Result<String, GenerationError> {
         match self {
             Self::InMemory => Ok(file.included()),
             Self::Formatted(files) => files
                 .next()
                 .map(|text| file.formatted(&text))
-                .ok_or_else(|| std::io::Error::other("rustfmt omitted a file")),
-            Self::Failed(error) => Err(std::io::Error::new(error.kind(), error.to_string())),
+                .ok_or(GenerationError::MissingFormattedFile),
+            Self::Failed(error) => Err(GenerationError::Format(Arc::clone(error))),
         }
     }
 }
@@ -505,9 +502,7 @@ fn render_placement(
         .into_iter()
         .map(|(path, file)| formatter.render(&file).map(|text| (path, text)))
         .collect::<Result<_, _>>()
-        .map_err(|error| {
-            in_manifest(crate::error::GenerationError::Format(error).into(), &placement.manifest)
-        })?;
+        .map_err(|error| in_manifest(error.into(), &placement.manifest))?;
     Ok((placement, files))
 }
 

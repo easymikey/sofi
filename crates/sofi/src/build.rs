@@ -13,7 +13,7 @@ use crate::{Cache, used::UsedMentions};
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use sofi_io as fs;
+use sofi_io::{self as fs, process};
 use std::{
     collections::BTreeSet,
     io::{self, Write as _},
@@ -70,7 +70,7 @@ pub fn sync_used_bundle() -> Result<(), BuildError> {
     let root = crate::packages::env_path("CARGO_MANIFEST_DIR")
         .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
     let out = crate::packages::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
-    let mut cargo = sofi_io::stdout().lock();
+    let mut cargo = process::stdout().lock();
     let (cache, inputs) = cache_inputs(crate::packages::env_path);
     inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;

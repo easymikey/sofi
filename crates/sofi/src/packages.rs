@@ -104,7 +104,7 @@ impl Cache {
 /// The non-empty environment variable `name`, as a path.
 #[cfg(feature = "packages")]
 pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
-    sofi_io::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+    sofi_io::process::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 /// The root of the user's cache with the environment given as a function.

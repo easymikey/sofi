@@ -12,11 +12,6 @@ use sofi_types::reconcile::GENERATED_HEADER;
 use crate::Error;
 use sofi_io::{OutputSnapshot, OutputStatus, StagedFile};
 
-/// Returns a handle to standard output for build script directives.
-pub(crate) fn stdout() -> std::io::Stdout {
-    sofi_io::stdout()
-}
-
 pub use sofi_io::absent_watch_path;
 
 pub(crate) type Target = OutputStatus<OutputSnapshot>;

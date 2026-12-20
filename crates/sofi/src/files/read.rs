@@ -507,12 +507,6 @@ fn types_dir(package_json: Option<&serde_json::Value>, dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
-/// The directory cargo gives a build script: the `OUT_DIR` environment
-/// variable.
-pub(crate) fn out_dir() -> Result<PathBuf, Error> {
-    sofi_io::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
-}
-
 /// Collects project source files under `root` using custom `scan` paths/globs when non-empty,
 /// or the default project layout (`src/**/*.rs`, `templates/**/*`, `**/*.html`) when empty,
 /// skipping `target/`, `.git/`, `node_modules/`, `.unlazy/`, and `skip_vendor_dir`.

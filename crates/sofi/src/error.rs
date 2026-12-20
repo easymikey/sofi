@@ -9,7 +9,9 @@ pub use sofi_types::codegen::{Error, Errors, PlacementProblem};
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GenerationError {
     #[error("cannot format generated Rust: {0}")]
-    Format(#[source] std::io::Error),
+    Format(#[source] std::sync::Arc<std::io::Error>),
+    #[error("cannot format generated Rust: rustfmt omitted a file")]
+    MissingFormattedFile,
     /// The generated Rust does not parse.
     #[cfg(feature = "pretty")]
     #[error("cannot emit Rust")]
