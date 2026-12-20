@@ -14,6 +14,8 @@ categories = ["template-engine"]
 [features]
 # Experimental: local `kit-*` components and `#[component]`.
 experimental-components = []
+# Experimental: validate `hx-*` attribute names and `hx-swap` values.
+experimental-htmx = []
 
 [dependencies]
 proc-macro2.workspace = true

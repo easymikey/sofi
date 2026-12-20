@@ -1,0 +1,5 @@
+error: invalid hx-swap value `innerHtml`; use one of innerHTML, outerHTML, beforebegin, afterbegin, beforeend, afterend, delete, none with optional modifiers (swap:, settle:, show:, scroll:, transition:, ignoreTitle:, focus-scroll:)
+ --> tests/ui_htmx/bad_swap.rs:2:77
+  |
+2 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-swap="innerHtml";);
+  |                                                                             ^^^^^^^^^^^

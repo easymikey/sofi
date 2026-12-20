@@ -1,0 +1,5 @@
+error: unknown htmx attribute `hx-targt`; did you mean `hx-target`?
+ --> tests/ui_htmx/typo_name.rs:2:69
+  |
+2 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-targt="#x";);
+  |                                                                     ^^^^^^^^

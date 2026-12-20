@@ -15,6 +15,7 @@ ignored = ["axum"]
 
 [features]
 experimental-components = ["kitgen/experimental-components"]
+experimental-htmx = ["kitgen/experimental-htmx"]
 used-bundle = ["kitgen/axum", "kitgen/maud"]
 
 [dependencies]

@@ -103,6 +103,18 @@ Raw attributes (`hx-post`, `data-*`, `aria-*`, ...) need somewhere to go. Declar
 
 `#[component]` rejects a return type other than `maud::Markup`, a `self` receiver, pattern arguments, `async`, `const` and generics, each with a spanned error.
 
+### Typed `hx-*` attributes (experimental)
+
+> [!WARNING]
+> Experimental and may change. Enable it with `sofi = { version = "..", features = ["maud-macro", "experimental-htmx"] }`. Without the feature, `hx-*` stays raw pass-through.
+
+With `experimental-htmx`, `maud_html!` checks `hx-*` attributes on kit tags and on the pass-through attributes of [local components](#local-components-experimental):
+
+- An unknown name is an error on the attribute with a hint, for example `hx-targt` gives ``unknown htmx attribute `hx-targt`; did you mean `hx-target`?``. `hx-on…` handlers are not checked.
+- A string literal `hx-swap` must be `innerHTML`, `outerHTML`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`, `delete` or `none`, optionally followed by `swap:`, `settle:`, `show:`, `scroll:`, `transition:`, `ignoreTitle:` or `focus-scroll:` modifiers. Expressions such as `hx-swap=(value)` are not checked.
+
+Listing project `data-*` names in `sofi.toml` is not implemented yet.
+
 ## Load a synced bundle with Maud
 
 With a Maud output and `[vendor]` configured, run `sofi sync --used --bundle` and serve `[vendor].dir` at its configured URL prefix. Include the generated module (here `ui`) and call the helper once per full document, from just **one** binding module if several share the bundle:

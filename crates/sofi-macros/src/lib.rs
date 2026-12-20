@@ -1,6 +1,8 @@
 //! Implementation detail of `sofi::maud_html!`.
 #[cfg(feature = "experimental-components")]
 mod component;
+#[cfg(feature = "experimental-htmx")]
+mod htmx;
 #[cfg(feature = "experimental-components")]
 mod local;
 mod lower;

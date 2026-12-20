@@ -75,7 +75,7 @@ fn attribute(input: ParseStream<'_>, shorthand_id: &mut bool) -> Result<TokenStr
     let (key, tokens) = lower::name(input)?;
     let span = tokens.span();
     if forwarded(&key) {
-        return pass_through(input, &key, span);
+        return pass_through(input, &tokens, &key);
     }
     let method = ident(&snake_case(&key), span)?;
     if input.parse::<Option<Token![=]>>()?.is_none() {
@@ -94,8 +94,12 @@ fn forwarded(key: &str) -> bool {
     lower::raw(key) && !matches!(key, "id" | "class")
 }
 /// `k=v` -> `.attr(k, v)`, `k=[opt]` -> `.attr_optional(k, opt)`, `k` / `k[on]` -> `.attr_flag(k, on)`.
-fn pass_through(input: ParseStream<'_>, key: &str, span: Span) -> Result<TokenStream> {
-    if input.parse::<Option<Token![=]>>()?.is_none() {
+fn pass_through(input: ParseStream<'_>, tokens: &TokenStream, key: &str) -> Result<TokenStream> {
+    let span = tokens.span();
+    let has_value = input.parse::<Option<Token![=]>>()?.is_some();
+    #[cfg(feature = "experimental-htmx")]
+    crate::htmx::validate(input, tokens, key, has_value)?;
+    if !has_value {
         let enabled = flag_condition(input)?;
         return Ok(quote_spanned! {span=> .attr_flag(#key, #enabled) });
     }

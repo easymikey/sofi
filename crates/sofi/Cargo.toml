@@ -63,6 +63,8 @@ codegen = [
 ]
 maud = ["codegen"]
 maud-macro = ["dep:sofi-macros"]
+# Experimental: validate `hx-*` attribute names and `hx-swap` values.
+experimental-htmx = ["maud-macro", "sofi-macros/experimental-htmx"]
 # Experimental: local `kit-*` components and `#[component]`; the API may change.
 experimental-components = ["maud-macro", "dep:maud", "sofi-macros/experimental-components"]
 askama = ["codegen"]

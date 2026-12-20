@@ -211,6 +211,8 @@ fn raw_attribute(
     if !has_value && raw_global(key) {
         return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
     }
+    #[cfg(feature = "experimental-htmx")]
+    crate::htmx::validate(input, tokens, key, has_value)?;
     let span = tokens.span();
     match (has_value, input.peek(token::Bracket)) {
         (true, false) => {
