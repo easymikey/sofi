@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- **sofi:** With `default-features = false`, enable `codegen` for the HTML builders, `html` and `Codegen`. Add `pretty` for `Codegen::modules` and `Codegen::features`; `build` no longer enables it.
+- **sofi-core:** Supply `guard_root` and `original` for `WritePolicy::Reconciled` (`None` requires a free path). Set `FileOp::Remove.original` to the observed contents or `None` for removal without a snapshot. Add `data_attributes` to `BuildConfig` literals or use `..BuildConfig::default()`.
 - **sofi-core:** When driving `init --build-rs`, answer `Request::SofiVersion` by setting `Responses::sofi_version` to `Some(sofi::VERSION)`.
 - **build:** Enable each non-HTML backend alongside `build` or `axum`. For typed Maud templates use `maud` on the build dependency and `maud-macro` on the normal dependency. See the [migration example](docs/guides/backends.md#typed-maud-templates).
 - **build:** Bundle and registry operations now return `BundleError` instead of `String`. Match the error variants or use `Display` for messages.
@@ -15,8 +17,8 @@
 ### Features
 
 - **sofi-fs:** The new filesystem crate provides bounded input reads, output snapshots, staged writes and Cargo watch paths for build scripts and the CLI.
-- **sofi-codegen:** Generate Rust modules in memory from prepared elements with the HTML, Maud, Askama, Leptos and Dioxus backends. Script registration and embedded asset helpers remain available without the full engine. Build scripts can keep using `sofi` unchanged.
-- **macros:** Experimental, behind the `experimental-components` feature: `#[component]` turns a function into a local `maud::Render` component for `maud_html!` tags such as `kit-notice icon="lock"`. Required props are checked at build time, `#[prop(into)]`, `.foo[cond]` classes and `attrs: Attrs` forward `hx-*`/`data-*`/`aria-*` attributes. See [Local components](docs/guides/backends.md#component).
+- **sofi-codegen:** Generate Rust modules in memory from prepared elements with the HTML, Maud, Askama, Leptos and Dioxus backends. Script registration and embedded asset helpers remain available without the full engine. The existing backend entry points remain available through `sofi`.
+- **macros:** Experimental, behind the `experimental-components` feature: `#[component]` turns a function into a local `maud::Render` component for `maud_html!` tags such as `kit-notice icon="lock"`. Required props are checked at build time, `#[prop(into)]`, `.foo[cond]` classes and `attrs: Attrs` forward `hx-*`/`data-*`/`aria-*` attributes. See [Local components](docs/guides/backends.md#local-components-experimental).
 - **maud:** Experimental, behind the `experimental-htmx` feature: `maud_html!` validates `hx-*` attribute names and literal `hx-swap` values, including the pass-through attributes of local components. Use `hx_swap!` for allocation-free literals such as `textContent`, or parse runtime values into `HxSwap` and handle the `InvalidHxSwap` variants.
 - **maud:** Experimental, behind the `experimental-components` feature: use local `maud::Render` builders as lowercase hyphenated tags in `maud_html!`, for example `kit-danger-button` for `kit::DangerButton`
 - **codegen:** Use `Codegen::quiet()` to suppress manifest diagnostics and feature hints without losing Cargo watches or safety warnings. With `packages` enabled, `run()` skips feature hints already satisfied by `Cargo.toml`.

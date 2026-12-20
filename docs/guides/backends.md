@@ -156,7 +156,7 @@ Add `sofi-cli` under `[build-dependencies]` as `sofi` in `Cargo.toml`, call `sof
 
 ```toml
 [build-dependencies]
-sofi = { package = "sofi-cli", version = "0.1" }
+sofi = { package = "sofi-cli", version = "0.5" }
 ```
 
 ```rust

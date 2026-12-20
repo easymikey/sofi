@@ -63,12 +63,13 @@ The `sofi` library crate exposes these feature flags:
 | Feature     | Enables                                                                              |
 | ----------- | ------------------------------------------------------------------------------------ |
 | _(default)_ | HTML element builders (`Display`, `import_map`, `script_tags`), `pretty`, `packages`. |
+| `codegen`   | Minimal HTML generation (`Elements`, `html`, `Codegen`) when default features are disabled. |
 | `maud`      | Build-time Maud bindings, markup helpers and typed schema generation. |
 | `maud-macro` | Template expansion only. Disable default features on the normal dependency to keep the generator out of the application. |
 | `askama`    | Askama `FastWritable` and `HtmlSafe` implementations.                                |
 | `leptos`    | Typed `view!` components, reactive signal bindings, and custom event callbacks.      |
 | `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |
-| `pretty`    | Formatted generated code (`syn`, `prettyplease`). Turn it off in `build.rs` for faster builds. |
+| `pretty`    | Formatted generated code (`syn`, `prettyplease`), `Codegen::modules` and `Codegen::features`. Enable explicitly when using `build` without defaults. |
 | `packages`  | Reading packages and `sofi.toml` (`toml_edit`, `tempfile`).                          |
 | `build`     | Cargo-native used bundling and embedded assets. HTML is built in; enable other backends by name. |
 | `axum`      | `build`, plus a generated Axum 0.8 router serving those assets from the binary.       |

@@ -9,6 +9,7 @@ To report a bug, use the [bug report template](.github/ISSUE_TEMPLATE/bug_report
 The workspace layers flow in one direction:
 
 - `sofi-types`: internal shared types.
+- `sofi-macros`: procedural macros for typed Maud templates, local components and HTMX.
 - `sofi-codegen`: the prepared element model, sealed backends and pure Rust emitters. `PreparedModule::emit` takes resolved inputs and returns generated files in memory. Script registration and embedded asset helpers also work without the `engine` feature. Publish it after `sofi-types` and before `sofi`.
 - `sofi`: the `build.rs` facade. It parses manifests, resolves imports, prepares modules and places the generated files. Its private `build_host` module handles environment access, Cargo output and `rustfmt`.
 - `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
@@ -90,7 +91,7 @@ For a user-visible change, add an entry under `## Unreleased` in [CHANGELOG.md](
 
 ## Preparing a crate release
 
-Each published crate owns its version in its `Cargo.toml`. Workspace dependencies use compatible version requirements, not exact pins. Prepare dependencies before crates that need their new APIs. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
+Each published crate owns its version in its `Cargo.toml`. Workspace dependencies use compatible version requirements, not exact pins. For a release spanning all packages, publish `sofi-types` first, then `sofi-codegen`, `sofi-core` and `sofi-macros` in any order. Independent `sofi-fs` must also precede `sofi`. Publish `sofi` before `sofi-cli`. Before tagging each consumer, check that its dependency requirements exclude versions missing required features or APIs. In particular, the original `v0.5.0` packages do not provide the new feature split or `sofi::VERSION`. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
 
 1. Run `just release-check` on `main`. Preview one version change with `just release sofi-cli patch`, replacing the package and level as needed. This runs the version step of the pinned cargo-release without writing files.
 2. Move only that crate's notes out of `Unreleased` into a dated section named for its tag, `<package>-v<version>`. Commit the changelog separately. The old `v<version>` tags cover the whole workspace.

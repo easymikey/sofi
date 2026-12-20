@@ -3,7 +3,7 @@
 //!
 //! A build script depends on this crate under `[build-dependencies]` and names
 //! the backends it generates for:
-//! `sofi = { version = "0.1", features = ["maud"] }`.
+//! `sofi = { version = "0.5", default-features = false, features = ["maud"] }`.
 //!
 //! ```no_run
 //! // build.rs
