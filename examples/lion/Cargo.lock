@@ -1347,11 +1347,21 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
+ "sofi-codegen",
  "sofi-fs",
  "sofi-types",
  "syn 3.0.10",
  "thiserror",
  "wildmatch",
+]
+
+[[package]]
+name = "sofi-codegen"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "sofi-types",
 ]
 
 [[package]]
