@@ -4367,6 +4367,7 @@ dependencies = [
  "sofi-types",
  "strsim",
  "syn 3.0.9",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

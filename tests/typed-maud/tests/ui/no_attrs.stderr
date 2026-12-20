@@ -1,4 +1,4 @@
-error[E0277]: `kit-notice` does not forward attributes; declare `attrs: Attrs`
+error[E0277]: `Notice` does not forward attributes; declare `attrs: Attrs`
   --> tests/ui/no_attrs.rs:10:13
    |
 10 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice icon="x" hx-post="/x";);

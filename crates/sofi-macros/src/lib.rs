@@ -1,4 +1,5 @@
 //! Implementation detail of `sofi::maud_html!`.
+mod attribute;
 #[cfg(feature = "experimental-components")]
 mod component;
 #[cfg(feature = "experimental-htmx")]
@@ -7,6 +8,7 @@ mod htmx;
 mod local;
 mod lower;
 mod parse;
+mod schema;
 
 use syn::parse::Parser;
 
@@ -32,11 +34,8 @@ pub fn component(
 #[cfg(feature = "experimental-htmx")]
 #[proc_macro]
 pub fn checked_swap(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    syn::parse2::<syn::LitStr>(input.into())
-        .and_then(|literal| {
-            htmx::validate_literal(&literal)?;
-            Ok(quote::quote!(#literal))
-        })
+    syn::parse2::<htmx::SwapLiteral>(input.into())
+        .map(quote::ToTokens::into_token_stream)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
