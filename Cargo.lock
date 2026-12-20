@@ -4266,7 +4266,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "sofi-codegen",
- "sofi-compile-tests",
  "sofi-core",
  "sofi-fs",
  "sofi-macros",

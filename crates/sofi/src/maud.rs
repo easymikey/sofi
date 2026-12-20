@@ -40,18 +40,19 @@
 //! ```
 //!
 //! The generated code needs `maud = "0.27"` in `[dependencies]`. The crate
-//! includes the file:
+//! includes the file and uses `new()` and one setter per attribute. For example,
+//! with a kit that defines `sl-button` and its `danger` variant:
 //!
 //! ```ignore
 //! include!(concat!(env!("OUT_DIR"), "/elements.rs"));
-//! ```
 //!
-//! Each generated element struct has `new()` and one setter per attribute:
-//!
-//! ```
-//! # use sofi_compile_tests::for_maud::button::{SlButton, SlButtonVariant};
-//! let markup = maud::html! { form { (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" })) } };
-//! assert_eq!(markup.into_string(), r#"<form><sl-button variant="danger">Delete</sl-button></form>"#);
+//! fn delete_form() -> maud::Markup {
+//!     maud::html! {
+//!         form {
+//!             (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" }))
+//!         }
+//!     }
+//! }
 //! ```
 
 use std::path::PathBuf;

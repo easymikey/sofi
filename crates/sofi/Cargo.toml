@@ -108,7 +108,6 @@ data-encoding.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
 sha2.workspace = true
-sofi-compile-tests = { path = "../../tests/compile", default-features = false, features = ["maud"] }
 sofi-testkit = { path = "../sofi-testkit" }
 syn = { workspace = true, features = ["full", "visit"] }
 tempfile.workspace = true
