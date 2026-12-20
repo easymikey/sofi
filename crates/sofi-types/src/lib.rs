@@ -8,7 +8,6 @@
 extern crate alloc;
 
 /// Implements string-newtype accessors and standard conversion traits.
-#[cfg(feature = "model")]
 macro_rules! impl_str_newtype {
     (@str_traits $ty:ty) => {
         impl core::fmt::Display for $ty {

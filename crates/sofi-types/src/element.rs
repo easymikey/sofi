@@ -45,7 +45,6 @@ pub fn is_attribute_name(name: &str) -> bool {
     is_name(name)
 }
 
-#[cfg(feature = "model")]
 /// The tag of a custom element, the HTML custom element name: a lower-case
 /// ASCII letter, then lower-case letters, digits, `-`, `.`, `_` or the
 /// non-ASCII letters the standard allows, with at least one `-`. The
@@ -66,8 +65,8 @@ pub fn is_attribute_name(name: &str) -> bool {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "model", derive(serde::Serialize), serde(transparent))]
 pub struct TagName(Box<str>);
 
 #[cfg(feature = "model")]
@@ -77,7 +76,6 @@ impl<'de> serde::Deserialize<'de> for TagName {
     }
 }
 
-#[cfg(feature = "model")]
 impl_str_newtype!(
     TagName,
     err = InvalidTagName,
@@ -85,13 +83,26 @@ impl_str_newtype!(
     doc = "The tag as written in the manifest."
 );
 
-#[cfg(feature = "model")]
-/// The text is not a custom element name.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not a custom element name")]
+/// Reports text that is not a custom element name.
+///
+/// # Examples
+///
+/// ```
+/// use sofi_types::element::{InvalidTagName, TagName};
+/// let result: Result<TagName, InvalidTagName> = "button".parse();
+/// assert!(result.is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidTagName(String);
 
-#[cfg(feature = "model")]
+impl core::fmt::Display for InvalidTagName {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:?} is not a custom element name", self.0)
+    }
+}
+
+impl core::error::Error for InvalidTagName {}
+
 fn parse_tag_name(text: &str) -> Result<TagName, InvalidTagName> {
     let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
         && text.contains('-')
@@ -110,7 +121,6 @@ fn parse_tag_name(text: &str) -> Result<TagName, InvalidTagName> {
     valid.then(|| TagName(text.into())).ok_or_else(|| InvalidTagName(text.to_owned()))
 }
 
-#[cfg(feature = "model")]
 /// Whether `c` may follow the first letter of a tag (`PCENChar` of the HTML standard).
 ///
 /// No quote, brace, `!` or `/` passes, so none can reach a macro.
@@ -146,7 +156,6 @@ pub fn is_tag_char(c: char) -> bool {
         )
 }
 
-#[cfg(feature = "model")]
 impl From<TagName> for String {
     fn from(tag: TagName) -> Self {
         tag.0.into()
@@ -169,7 +178,6 @@ mod tests {
         assert_eq!(is_attribute_name(name), valid);
     }
 
-    #[cfg(feature = "model")]
     #[rstest]
     #[case::plain("sl-button")]
     #[case::short("x-a")]
@@ -182,7 +190,6 @@ mod tests {
         assert_eq!(text.parse::<TagName>().unwrap().as_str(), text);
     }
 
-    #[cfg(feature = "model")]
     #[rstest]
     #[case::quote("x-\"c")]
     #[case::macro_include("x-{include_str!(\"/etc/passwd\")}")]

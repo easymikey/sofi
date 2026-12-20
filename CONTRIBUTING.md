@@ -9,7 +9,8 @@ To report a bug, use the [bug report template](.github/ISSUE_TEMPLATE/bug_report
 The workspace layers flow in one direction:
 
 - `sofi-types`: internal shared types.
-- `sofi`: the `build.rs` library. Its private `build_host` module reads the environment, locks Cargo's output stream, locates the build script executable and runs `rustfmt`.
+- `sofi-codegen`: pure Rust emitters for script registration and embedded assets. Publish it after `sofi-types` and before `sofi`.
+- `sofi`: the `build.rs` codegen library. It owns the sealed backends, manifest model, import resolution and output placement. Its private `build_host` module handles environment access, Cargo output and `rustfmt`.
 - `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
 - `sofi-fs`: bounded input reads, managed output checks and snapshots, staged writes and Cargo watch paths. Publish it before `sofi` and `sofi-cli`.
 - `sofi-testkit`: unpublished test fixtures, including the local HTTP server. Use `sofi_testkit::fixture` for on-disk fixtures in unit and integration tests.

@@ -30,11 +30,9 @@ pub(crate) use global_attributes::ssr_schema;
 mod idents;
 mod json;
 mod pretty;
-pub(crate) mod scripts;
+mod scripts;
 
-use content::{
-    ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types, write_escaped,
-};
+use content::{ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types};
 use css::{StyleTypes, style, style_types, tokens_module};
 use docs::{allow_generated, write_raw_items};
 pub(crate) use docs::{code_text, docs};
@@ -411,7 +409,7 @@ pub(crate) fn generate_module(
     }
     let output = json.finish(module);
     let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), &output.helpers);
-    let import_map_code = imports.as_ref().map(|imports| scripts::import_map(&imports.json));
+    let import_map_code = imports.as_ref().map(|imports| sofi_codegen::import_map(&imports.json));
     let tokens_mod = tokens_module(tokens_css, strip_prefix);
     let types = output.items;
     let module_tokens = output.tokens;
@@ -778,7 +776,7 @@ impl Helper {
         match self {
             Self::WriteJsonStr => write_json_str(),
             Self::WriteGlobals => write_globals(),
-            Self::WriteEscaped => write_escaped(),
+            Self::WriteEscaped => sofi_codegen::escaping(),
             Self::JsNumber => js_number(),
         }
     }

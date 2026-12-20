@@ -174,13 +174,8 @@ impl backend::Generator for TypedMaud {
 }
 
 fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
-    let tags: Vec<_> = elements.iter().map(|code| code.element.tag.as_str()).collect();
-    let guard = crate::codegen::scripts::fouc_guard(&tags).unwrap_or_default();
-    let url =
-        url.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
-    let head = format!(
-        r#"<link rel="modulepreload" href="{url}">{guard}<script type="module" src="{url}"></script>"#
-    );
+    let tags: Vec<_> = elements.iter().map(|code| &code.element.tag).collect();
+    let head = sofi_codegen::bundle_head(url, &tags);
     quote! {
         /// Loads the self-contained module produced by `sofi sync --bundle`.
         /// Call once in the document head, not in individual fragments.

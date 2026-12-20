@@ -2,6 +2,9 @@
 use super::{
     bundle::BundledJs, catalog::Generated, project::Project, safe_destination, write_changed,
 };
+use proc_macro2::TokenStream;
+use sofi_codegen::{Head, HeadMarkup, asset_helpers};
+use sofi_core::codegen::Backend;
 use sofi_fs as fs;
 use std::{
     collections::BTreeSet,
@@ -9,6 +12,20 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+
+fn head_markup(backend: Backend) -> HeadMarkup {
+    match backend {
+        Backend::Maud => HeadMarkup::Maud,
+        Backend::Askama => HeadMarkup::Askama,
+        Backend::Html | Backend::Dioxus | Backend::Leptos => HeadMarkup::Text,
+    }
+}
+
+fn write_source(out: &mut String, tokens: &TokenStream) -> io::Result<()> {
+    #[cfg(feature = "pretty")]
+    let tokens = prettyplease::unparse(&syn::parse2(tokens.clone()).map_err(super::invalid)?);
+    write!(out, "{tokens}").map_err(io::Error::other)
+}
 
 fn asset_bytes(name: &str, path: &Path, styles: &BTreeSet<&str>) -> io::Result<Vec<u8>> {
     if styles.contains(name) { super::text_bytes(path) } else { fs::read(path) }
@@ -24,8 +41,8 @@ pub(super) fn write(
     let asset_dir = Path::new("sofi-assets");
     let bundle = asset_dir.join(&filename);
     write_changed(&safe_destination(out, &bundle)?, js.code.as_bytes())?;
-    let ordered_styles: Vec<_> = project.styles.values().cloned().collect();
-    let style_names: BTreeSet<_> = ordered_styles.iter().map(String::as_str).collect();
+    let ordered_styles: Vec<_> = project.styles.values().map(String::as_str).collect();
+    let style_names: BTreeSet<_> = ordered_styles.iter().copied().collect();
     let (assets, styles): (Vec<_>, Vec<_>) = project
         .assets
         .iter()
@@ -53,13 +70,13 @@ pub(super) fn write(
         writeln!(code, "#[allow(unused_imports)] pub use {name}::*;").map_err(io::Error::other)?;
     }
     code += "#[allow(dead_code)] mod __sofi_vocabulary {\n";
-    super::render::write_source(&mut code, &crate::codegen::bundle_tokens(&styles))?;
+    write_source(&mut code, &crate::codegen::bundle_tokens(&styles))?;
     code += "\n}\n#[allow(unused_imports)] pub use __sofi_vocabulary::*;\n";
-    let tags: Vec<&str> = generated.components.iter().map(super::catalog::Component::tag).collect();
-    let helpers = super::render::helpers(
-        super::render::Head {
+    let tags: Vec<_> = generated.components.iter().map(super::catalog::Component::tag).collect();
+    let helpers = asset_helpers(
+        Head {
             mode: project.mode,
-            backend: project.backend,
+            markup: head_markup(project.backend),
             prefix: &project.prefix,
             styles: &ordered_styles,
             tags: &tags,
@@ -67,7 +84,7 @@ pub(super) fn write(
         &assets,
         &filename,
     );
-    super::render::write_source(&mut code, &helpers)?;
+    write_source(&mut code, &helpers)?;
     write_changed(&safe_destination(out, Path::new(&project.module))?, code.as_bytes())?;
     Ok(project
         .assets
@@ -75,4 +92,38 @@ pub(super) fn write(
         .map(|name| asset_dir.join(name))
         .chain([bundle, PathBuf::from(&project.module)])
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Backend, Head, asset_helpers, head_markup};
+    use sofi_codegen::OutputMode;
+
+    #[rstest::rstest]
+    fn helper_syntax_and_router_presence_follow_the_selected_mode(
+        #[values(Backend::Maud, Backend::Askama, Backend::Dioxus, Backend::Leptos, Backend::Html)]
+        backend: Backend,
+        #[values(OutputMode::Plain, OutputMode::Axum)] mode: OutputMode,
+    ) {
+        let mut source = String::new();
+        super::write_source(
+            &mut source,
+            &asset_helpers(
+                Head {
+                    mode,
+                    markup: head_markup(backend),
+                    prefix: "/vendor",
+                    styles: &[],
+                    tags: &[],
+                },
+                &[("theme.css", "\"hash\"".into())],
+                "bundle.js",
+            ),
+        )
+        .unwrap();
+        syn::parse_file(&source).unwrap();
+        let axum = matches!(mode, OutputMode::Axum);
+        assert_eq!(source.contains("fn assets_router"), axum);
+        assert_eq!(source.contains("/__sofi_reload"), axum);
+    }
 }

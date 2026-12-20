@@ -46,6 +46,7 @@ serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.10"
 similar = "2.7"
 sofi = { path = "crates/sofi", version = "0.5.0", default-features = false }
+sofi-codegen = { path = "crates/sofi-codegen", version = "0.1.0", default-features = false }
 sofi-core = { path = "crates/sofi-core", version = "0.5.0", default-features = false }
 sofi-fs = { path = "crates/sofi-fs", version = "0.1.0" }
 sofi-macros = { path = "crates/sofi-macros", version = "0.5.0" }

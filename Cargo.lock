@@ -4252,7 +4252,6 @@ dependencies = [
  "deunicode",
  "heck",
  "maud",
- "mime_guess",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -4271,6 +4270,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sofi-codegen",
  "sofi-compile-tests",
  "sofi-core",
  "sofi-fs",
@@ -4309,6 +4309,17 @@ dependencies = [
  "thiserror 2.0.21",
  "toml_edit",
  "ureq",
+]
+
+[[package]]
+name = "sofi-codegen"
+version = "0.1.0"
+dependencies = [
+ "mime_guess",
+ "proc-macro2",
+ "quote",
+ "sofi-types",
+ "syn 3.0.9",
 ]
 
 [[package]]

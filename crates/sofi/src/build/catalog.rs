@@ -19,8 +19,8 @@ pub(super) struct Component {
 }
 
 impl Component {
-    pub(super) fn tag(&self) -> &str {
-        self.tag.as_str()
+    pub(super) fn tag(&self) -> &TagName {
+        &self.tag
     }
 }
 

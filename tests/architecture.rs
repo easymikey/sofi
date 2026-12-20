@@ -72,7 +72,7 @@ fn check_workspace(metadata: &serde_json::Value) {
         .collect();
     let filesystem = workspace["sofi-fs"]["dependencies"].as_array().unwrap();
     assert!(filesystem.iter().all(|dep| matches!(dep["name"].as_str(), Some("sha2" | "tempfile"))));
-    for name in ["sofi-types", "sofi-core", "sofi-macros"] {
+    for name in ["sofi-types", "sofi-core", "sofi-macros", "sofi-codegen"] {
         check_edges(&workspace, name);
     }
 }

@@ -7,24 +7,18 @@ mod emit;
 mod error;
 pub use error::BuildError;
 mod project;
-mod render;
 
 use crate::{Cache, build_host, used::UsedMentions};
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use sofi_codegen::OutputMode;
 use sofi_fs as fs;
 use std::{
     collections::BTreeSet,
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
-
-#[derive(Clone, Copy, Debug)]
-enum OutputMode {
-    Plain,
-    Axum,
-}
 
 const fn output_mode() -> OutputMode {
     if cfg!(feature = "axum") { OutputMode::Axum } else { OutputMode::Plain }
