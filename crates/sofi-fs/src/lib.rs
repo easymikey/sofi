@@ -80,104 +80,217 @@ fn bounded_bytes(reader: impl Read, limit: u32) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Filesystem adapter for [`std::path::absolute`].
+/// Makes a path absolute without resolving symbolic links or requiring the target to exist.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error from [`std::path::absolute`].
+///
+/// # Examples
+/// ```
+/// assert!(sofi_fs::absolute("out.rs")?.is_absolute());
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn absolute(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::path::absolute(path)
 }
 
-/// Filesystem adapter for [`fs::canonicalize`].
+/// Resolves symbolic links and returns the absolute path of an existing entry.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error from [`fs::canonicalize`] if the path cannot be resolved.
+///
+/// # Examples
+/// ```
+/// let root = sofi_fs::canonicalize(".")?;
+/// assert_eq!(sofi_fs::canonicalize("src/..")?, root);
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     fs::canonicalize(path)
 }
 
-/// Filesystem adapter for [`fs::metadata`].
+/// Reads metadata, following symbolic links.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error from [`fs::metadata`] if the target cannot be inspected.
+///
+/// # Examples
+/// ```
+/// assert!(sofi_fs::metadata("Cargo.toml")?.is_file());
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     fs::metadata(path)
 }
 
-/// Filesystem adapter for [`fs::symlink_metadata`].
+/// Reads metadata without following the last symbolic link.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error from [`fs::symlink_metadata`] if the entry cannot be inspected.
+///
+/// # Examples
+/// ```
+/// let file = tempfile::NamedTempFile::new()?;
+/// assert!(!sofi_fs::symlink_metadata(file.path())?.is_symlink());
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     fs::symlink_metadata(path)
 }
 
-/// Filesystem adapter for [`fs::read_dir`].
+/// Lists a directory's immediate children in filesystem order.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error opening the directory. Individual entries may also fail.
+///
+/// # Examples
+/// ```
+/// let entries = sofi_fs::read_dir("src")?.collect::<std::io::Result<Vec<_>>>()?;
+/// assert!(entries.iter().any(|entry| entry.file_name() == "lib.rs"));
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
     fs::read_dir(path)
 }
 
-/// Filesystem adapter for [`fs::read`].
+/// Reads an entire binary asset without the size limit of [`read_text_bytes`].
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error opening or reading the file.
+///
+/// # Examples
+/// ```
+/// let file = tempfile::NamedTempFile::new()?;
+/// std::fs::write(file.path(), [0xff])?;
+/// assert_eq!(sofi_fs::read(file.path())?, [0xff]);
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
-/// Filesystem adapter for [`fs::create_dir_all`].
+/// Creates a directory and any missing ancestors.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error creating any component of the path.
+///
+/// # Examples
+/// ```
+/// let root = tempfile::tempdir()?;
+/// sofi_fs::create_dir_all(root.path().join("out/assets"))?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
     fs::create_dir_all(path)
 }
 
-/// Filesystem adapter for [`fs::remove_file`].
+/// Removes a file without checking ownership or contents.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error from [`fs::remove_file`], including a missing target.
+///
+/// # Examples
+/// ```
+/// # let root = tempfile::tempdir()?;
+/// # let stale = root.path().join("old.rs");
+/// # std::fs::write(&stale, b"old")?;
+/// let original = sofi_fs::OutputSnapshot::from(b"old".as_slice());
+/// original.verify(&stale)?;
+/// sofi_fs::remove_file(&stale)?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     fs::remove_file(path)
 }
 
-/// Filesystem adapter for [`File::open`].
+/// Opens a file for reading.
+///
 /// # Errors
-/// Propagates the underlying filesystem error.
+/// Returns the error from [`File::open`].
+///
+/// # Examples
+/// See [`read_file_bytes`].
 pub fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
 }
 
-/// Probe [`Path::exists`], returning false on errors.
+/// Checks whether a path exists, returning `false` on errors.
+///
+/// # Examples
+/// ```
+/// assert!(sofi_fs::exists(std::path::Path::new("Cargo.toml")));
+/// ```
 #[must_use]
 pub fn exists(path: &Path) -> bool {
     path.exists()
 }
 
-/// Probe [`Path::is_file`], returning false on errors.
+/// Checks for a regular file, following links and returning `false` on errors.
+///
+/// # Examples
+/// ```
+/// assert!(sofi_fs::is_file(std::path::Path::new("Cargo.toml")));
+/// ```
 #[must_use]
 pub fn is_file(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Probe [`Path::is_dir`], returning false on errors.
+/// Checks for a directory, following links and returning `false` on errors.
+///
+/// # Examples
+/// ```
+/// assert!(sofi_fs::is_dir(std::path::Path::new("src")));
+/// ```
 #[must_use]
 pub fn is_dir(path: &Path) -> bool {
     path.is_dir()
 }
 
-/// Probe [`Path::is_symlink`], returning false on errors.
+/// Checks whether the last component is a symbolic link, returning `false` on errors.
+///
+/// # Examples
+/// ```
+/// let file = tempfile::NamedTempFile::new()?;
+/// assert!(!sofi_fs::is_symlink(file.path()));
+/// # Ok::<(), std::io::Error>(())
+/// ```
 #[must_use]
 pub fn is_symlink(path: &Path) -> bool {
     path.is_symlink()
 }
 
-/// Rename a staged package into its final location.
+/// Moves an entry to its destination on the same filesystem.
+///
 /// # Errors
-/// Propagates the filesystem rename error.
+/// Returns the error from [`fs::rename`] if the move fails.
+///
+/// # Examples
+/// ```
+/// let dir = tempfile::tempdir()?;
+/// let pending = dir.path().join("pending");
+/// sofi_fs::create_dir_all(&pending)?;
+/// sofi_fs::rename(pending, dir.path().join("ready"))?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-#[cfg(feature = "packages")]
-/// Write a replacement through a temporary file beside the destination.
+/// Writes a replacement through a temporary file beside the destination.
+///
 /// # Errors
 /// Returns an error if staging or persisting fails.
+///
+/// # Examples
+/// ```
+/// let root = tempfile::tempdir()?;
+/// let index = root.path().join("cache/index");
+/// sofi_fs::replace(&index, b"new")?;
+/// assert_eq!(sofi_fs::read(&index)?, b"new");
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[cfg(feature = "packages")]
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
 
@@ -191,15 +304,31 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "packages")]
-/// Allocate a private staging directory on the destination filesystem.
+/// Allocates a temporary staging directory on the destination filesystem.
+///
 /// # Errors
 /// Returns an error if directory creation fails.
+///
+/// # Examples
+/// ```
+/// let root = tempfile::tempdir()?;
+/// let staging = sofi_fs::staging_dir(root.path())?;
+/// sofi_fs::replace(&staging.path().join("package.json"), b"{}")?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[cfg(feature = "packages")]
 pub fn staging_dir(parent: &Path) -> io::Result<tempfile::TempDir> {
     tempfile::tempdir_in(parent)
 }
 
-/// Modification time of an already open file, if available and after the epoch.
+/// Returns nanoseconds since the Unix epoch, or `None` for unavailable or earlier timestamps.
+///
+/// # Examples
+/// ```
+/// let index = sofi_fs::open("Cargo.toml")?;
+/// let stamp = sofi_fs::modified_nanos(&index);
+/// # Ok::<(), std::io::Error>(())
+/// ```
 #[must_use]
 pub fn modified_nanos(file: &File) -> Option<u128> {
     file.metadata()
@@ -209,9 +338,19 @@ pub fn modified_nanos(file: &File) -> Option<u128> {
         .map(|d| d.as_nanos())
 }
 
-/// Query the type of an entry without following symlinks.
+/// Queries an entry's type without following symbolic links.
+///
 /// # Errors
 /// Returns the filesystem error when the type cannot be determined.
+///
+/// # Examples
+/// ```
+/// let kinds = sofi_fs::read_dir("src")?
+///     .map(|entry| sofi_fs::file_type(&entry?))
+///     .collect::<std::io::Result<Vec<_>>>()?;
+/// assert!(kinds.iter().any(std::fs::FileType::is_file));
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub fn file_type(entry: &DirEntry) -> io::Result<fs::FileType> {
     entry.file_type()
 }
