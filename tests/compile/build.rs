@@ -185,29 +185,8 @@ const ASKAMA: &[Case] = &[
     Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
 ];
 
-#[cfg(feature = "leptos")]
-const LEPTOS: &[Case] = &[
-    Case::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
-    Case::new("dotted_tag", "fixtures/button.json").rename("sl-button=x-1.2"),
-    Case::new("unicode_tag", "fixtures/button.json").rename("sl-button=x-e\u{301}"),
-    Case::new("emoji_tag", "fixtures/button.json").rename("sl-button=x-\u{1f600}"),
-    Case::new("binding_locals", "fixtures/binding-locals.json"),
-    Case::new("brace_names", "fixtures/brace-names.json"),
-    Case::new("button", "fixtures/button.json"),
-    Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
-    Case::new("clash", "fixtures/clash.json"),
-    Case::new("details", "fixtures/details.json"),
-    Case::new("details_features", "fixtures/details.json").features(),
-    Case::new("plain", "fixtures/plain.json"),
-    Case::new("raw", "fixtures/raw.json"),
-    #[cfg(feature = "real-kits")]
-    Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
-    #[cfg(feature = "real-kits")]
-    Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
-];
-
-#[cfg(feature = "dioxus")]
-const DIOXUS: &[Case] = &[
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+const CLIENT: &[Case] = &[
     Case::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
     Case::new("dotted_tag", "fixtures/button.json").rename("sl-button=x-1.2"),
     Case::new("keyword_tag", "fixtures/button.json").rename("sl-button=x-box"),
@@ -242,9 +221,9 @@ fn main() -> Result<(), BuildError> {
         #[cfg(feature = "askama")]
         plan::<sofi::askama::Askama>("for_askama", ASKAMA)?,
         #[cfg(feature = "leptos")]
-        plan::<sofi::leptos::Leptos>("for_leptos", LEPTOS)?,
+        plan::<sofi::leptos::Leptos>("for_leptos", CLIENT)?,
         #[cfg(feature = "dioxus")]
-        plan::<sofi::dioxus::Dioxus>("for_dioxus", DIOXUS)?,
+        plan::<sofi::dioxus::Dioxus>("for_dioxus", CLIENT)?,
     ]
     .into_iter()
     .collect::<Codegen>()

@@ -84,14 +84,23 @@ pub mod for_askama {
     generated!("for_askama", files: [shoelace], modules: []);
 }
 
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+macro_rules! generated_client {
+    ($dir:literal) => {
+        generated!($dir, files: [
+            binary_tag, binding_locals, brace_names, button, button_acme, clash, details,
+            dotted_tag, emoji_tag, keyword_tag, plain, property, raw, slot_and_property,
+            slot_entities, stripped_helpers, unicode_tag
+        ], modules: [details_features]);
+        #[cfg(feature = "real-kits")]
+        generated!($dir, files: [shoelace], modules: [shoelace_split]);
+    };
+}
+
 /// The leptos port.
 #[cfg(feature = "leptos")]
 pub mod for_leptos {
-    generated!("for_leptos", files: [
-        binary_tag, binding_locals, button, button_acme, clash, details, dotted_tag, emoji_tag, plain, raw, unicode_tag
-    ], modules: [details_features]);
-    #[cfg(feature = "real-kits")]
-    generated!("for_leptos", files: [shoelace], modules: [shoelace_split]);
+    generated_client!("for_leptos");
 
     #[cfg(test)]
     mod tests {
@@ -167,12 +176,7 @@ pub mod for_leptos {
 /// The dioxus port.
 #[cfg(feature = "dioxus")]
 pub mod for_dioxus {
-    generated!("for_dioxus", files: [
-        binary_tag, binding_locals, brace_names, button, button_acme, clash, details, dotted_tag, emoji_tag, keyword_tag, plain, property, raw,
-        slot_and_property, slot_entities, stripped_helpers, unicode_tag
-    ], modules: [details_features]);
-    #[cfg(feature = "real-kits")]
-    generated!("for_dioxus", files: [shoelace], modules: [shoelace_split]);
+    generated_client!("for_dioxus");
 
     #[cfg(test)]
     mod tests {
