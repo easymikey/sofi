@@ -25,14 +25,22 @@ mod starter;
 mod terminal;
 mod vendor_exec;
 
-use crate::{color::ColorChoice, presentation::Presentation};
+use crate::{
+    color::ColorChoice,
+    presentation::Presentation,
+    shell::{
+        filesystem, generation,
+        http::{self, HttpPool},
+        listing, registry,
+    },
+};
 
 use clap::{
     FromArgMatches as _, Parser as _,
     error::{ContextKind, ContextValue, ErrorKind},
 };
 use clap_complete::Shell;
-use sofi::{Cache, build::bundle};
+use sofi::Cache;
 use sofi_core::{
     Cli, Request, Requests, Responses, Round, Subcommand,
     advisory::AdvisoryRecord,
@@ -119,7 +127,7 @@ pub fn command() -> ExitCode {
 pub fn build() -> miette::Result<()> {
     let cli = Cli::try_parse_from(["sofi", "gen"]).map_err(error::BuildArguments)?;
     let cache = command_cache(&cli);
-    let http = shell::HttpPool::new();
+    let http = HttpPool::new();
     let env = ShellEnv {
         cli: &cli,
         cache: cache.as_ref(),
@@ -217,7 +225,7 @@ fn run_build_codegen(
 }
 
 fn run_generate(cli: &Cli, args: &sofi_core::cli::Generate, output: Presentation) -> ExitStatus {
-    match terminal::during(output, "Generating", || generate::generate_from_flags(args)) {
+    match terminal::during(output, "Generating", || generate::plan_flags(args)) {
         Some(report) => terminal::apply_report(
             report,
             cli,
@@ -395,7 +403,7 @@ fn command_cache(cli: &Cli) -> Option<Cache> {
 
 /// Drives the plan iteratively so new requests do not grow the stack.
 fn run_plan_with_cache(cli: &Cli, cache: Option<&Cache>, output: Presentation) -> ExitStatus {
-    let http = shell::HttpPool::new();
+    let http = HttpPool::new();
     let env = ShellEnv { cli, cache, http: &http, output };
     std::iter::repeat(())
         .try_fold((Responses::default(), 0), |state, ()| command_round(env, state))
@@ -448,7 +456,7 @@ struct ShellEnv<'a> {
     output: Presentation,
     cli: &'a Cli,
     cache: Option<&'a Cache>,
-    http: &'a shell::HttpPool,
+    http: &'a HttpPool,
 }
 
 enum NetRequest {
@@ -526,15 +534,15 @@ fn fulfil_local_or_defer(
         }
         Request::SofiVersion => responses.sofi_version = Some(sofi::VERSION),
         Request::Read(path) => {
-            let file = shell::read_file(&path);
+            let file = filesystem::read_file(&path);
             responses.read.entry(path).insert_entry(file);
         }
         Request::CopyCheck(pair) => {
-            let status = shell::check_copy(&pair);
+            let status = filesystem::check_copy(&pair);
             responses.copy_check.entry(pair).insert_entry(status);
         }
         Request::Npmrc(dir) => {
-            let text = shell::read_merged_npmrc(&dir);
+            let text = filesystem::read_merged_npmrc(&dir);
             responses.npmrc.entry(dir).insert_entry(text);
         }
         Request::List(dir) => {
@@ -542,15 +550,15 @@ fn fulfil_local_or_defer(
             responses.list.entry(dir).insert_entry(files);
         }
         Request::Cached(key) => {
-            let location = shell::in_cache(env.cache, &key);
+            let location = registry::in_cache(env.cache, &key);
             responses.cached.entry(key).insert_entry(location);
         }
         Request::CompareManifests(comparison) => {
-            let diff = shell::compare_manifests(env.cache, &comparison);
+            let diff = generation::compare_manifests(env.cache, &comparison);
             responses.manifest_diffs.entry(comparison).insert_entry(diff);
         }
         Request::Lint(lint) => {
-            let findings = shell::lint_markup(env.cache, &lint);
+            let findings = generation::lint_markup(env.cache, &lint);
             responses.lint.entry(lint).insert_entry(findings);
         }
         Request::Generate(codegen) => {
@@ -573,15 +581,15 @@ fn run_net_request(
 ) -> NetResponse {
     match request {
         NetRequest::Packument { name, registry } => {
-            let response = shell::fetch_packument(env.http, name, registry);
+            let response = http::fetch_packument(env.http, name, registry);
             NetResponse::Packument((name.clone(), registry.clone()), response)
         }
         NetRequest::Advisories { id, registry } => {
-            let advisories = shell::fetch_advisories(env.http, id, registry);
+            let advisories = http::fetch_advisories(env.http, id, registry);
             NetResponse::Advisories((id.clone(), registry.clone()), advisories)
         }
         NetRequest::Fetch { package, tarball_change_policy } => {
-            let outcome = shell::fetch(env.http, env.cache, package, packuments);
+            let outcome = registry::fetch(env.http, env.cache, package, packuments);
             NetResponse::Fetch(((**package).clone(), *tarball_change_policy), outcome)
         }
     }
@@ -632,11 +640,11 @@ fn fulfil_net_requests(
 /// Lists the requested package or destination with the plan's resolved output directory.
 fn list_directory(dir: &Dir) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
     let (path, files) = match dir {
-        Dir::Folder(path) => (path, shell::list_package_files(path, None, None)?),
+        Dir::Folder(path) => (path, listing::package_files(path, None, None)?),
         Dir::VendorSource { root, out, files } => {
-            (root, shell::list_package_files(root, Some(out), files.as_deref())?)
+            (root, listing::package_files(root, Some(out), files.as_deref())?)
         }
-        Dir::VendorDestination { root, out } => (root, shell::list_vendored_files(root, out)?),
+        Dir::VendorDestination { root, out } => (root, listing::vendored_files(root, out)?),
         Dir::Cached(id) => return Err(file::Error::Uncached(id.clone())),
     };
     Ok((path.clone(), files))

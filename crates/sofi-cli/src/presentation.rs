@@ -9,7 +9,7 @@ use sofi_core::{
     report::{ExitStatus, Format},
 };
 
-use crate::{color::ColorChoice, render, shell::PublishedFiles};
+use crate::{color::ColorChoice, render, shell::commit};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Presentation {
@@ -94,7 +94,7 @@ pub(crate) fn summary(
     output: Presentation,
     command: &Subcommand,
     outcome: ExitStatus,
-    files: &PublishedFiles,
+    files: &commit::Summary,
 ) -> Option<String> {
     let Presentation::Terminal(choice) = output else { return None };
     let check = match command {

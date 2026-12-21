@@ -18,12 +18,15 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use oxc_syntax::number::ToJsString as _;
 
+use crate::manifest::cem::{self, Manifest, Reference};
 #[cfg(test)]
-use crate::model::{self, TypeAnalysis, ValueType};
-use crate::{
-    manifest::cem::{self, Manifest, Reference},
-    model::UnionMember,
+use crate::model::{
+    eval::references,
+    typescript::{TypeAnalysis, TypeLookup},
 };
+use sofi_codegen::ir::UnionMember;
+#[cfg(test)]
+use sofi_codegen::ir::ValueType;
 
 /// The `.d.ts` files of one package, indexed by module graph; every lookup is
 /// a pure function of this value. `packages::exports::declarations` reads them.
@@ -255,11 +258,11 @@ pub(crate) trait DeclarationSource {
     fn lookup(&self, file: &Path, name: &str) -> Option<ResolvedType> {
         let allocator = Allocator::default();
         let arena = self.arena(&allocator);
-        model::lookup_resolved(
+        references::lookup_resolved(
             &allocator,
             &arena,
             &Chain { file, name, arguments: &[], parent: None, namespace: Namespace::Lexical },
-            &model::TypeLookup::new(arena.declarations(), file, &[]),
+            &TypeLookup::new(arena.declarations(), file, &[]),
         )
     }
 }
@@ -434,11 +437,11 @@ impl Declarations {
     pub(crate) fn lookup_analysis(
         &self,
         link: &Chain<'_>,
-        caller: &model::TypeLookup<'_>,
+        caller: &TypeLookup<'_>,
     ) -> LookupOutcome {
         let allocator = Allocator::default();
         let arena = self.arena(&allocator);
-        model::lookup_analysis_in(&allocator, &arena, link, caller)
+        references::lookup_analysis_in(&allocator, &arena, link, caller)
     }
 
     /// Whether `name` is declared in `file` or what it imports and re-exports.
@@ -1042,7 +1045,7 @@ fn enum_member<'a>(
                 label: Some(label.to_owned()),
             });
         }
-        Some(expr) => crate::numbers::constant(expr, |reference| {
+        Some(expr) => crate::numbers::evaluate(expr, |reference| {
             prior.get(enum_reference(reference, name)?).copied()
         })?,
         None => (*next)?,
@@ -1054,14 +1057,30 @@ fn enum_member<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::manifest::declarations::*;
-    use crate::model::ValueKind;
+    #[cfg(feature = "packages")]
+    use crate::manifest::declarations::LoadedDeclarations;
+    use crate::manifest::declarations::{
+        Chain, DeclarationFile, DeclarationSource, Declarations, LookupOutcome, Namespace,
+        Resolution, parse, preferred_entry,
+    };
+    use crate::model::typescript::TypeLookup;
+    use crate::model::typescript::parse_in;
+    #[cfg(feature = "packages")]
+    use crate::packages::exports::{PackageRoots, VirtualPackageFs, declarations_with_fs};
     #[cfg(feature = "packages")]
     use crate::packages::{Cache, exports::DeclarationSources};
+    #[cfg(feature = "packages")]
+    use oxc_allocator::Allocator;
+    use sofi_codegen::ir::{Field, JsonShape, Presence};
+    use sofi_codegen::ir::{UnionMember, ValueKind};
     #[cfg(feature = "packages")]
     use sofi_types::{
         package_name::PackageName,
         pin::{Pin, Pins},
+    };
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
     };
 
     #[rstest::rstest]
@@ -1078,7 +1097,7 @@ mod tests {
         let (pins, cache) = (lion_pins(), Cache::new("../../tests/fixtures/cache"));
         crate::packages::exports::declarations(
             allocator,
-            crate::packages::exports::PackageRoots { types: root, manifest: root },
+            PackageRoots { types: root, manifest: root },
             modules.iter().map(|module| preferred_entry(root, module)),
             &fixture_scope(&pins, &cache),
         )
@@ -1143,7 +1162,7 @@ mod tests {
         let root = Path::new("../../tests/fixtures/lion/dist-types");
         let declarations = crate::packages::exports::declarations(
             &allocator,
-            crate::packages::exports::PackageRoots { types: root, manifest: root },
+            PackageRoots { types: root, manifest: root },
             [cycle.to_path_buf()],
             &fixture_scope(&pins, &cache),
         )
@@ -1169,7 +1188,6 @@ mod tests {
 
     #[test]
     fn generic_arguments_keep_their_lexical_scope_across_imports() {
-        use crate::model::{Field, JsonShape, Presence};
         let caller = parse(
             "import { Id, Forward, Pair, Labels, Boxed, Loop, OnlyDefault, Callbacks, Wrapped, MaybeMany } from './defs';
              type Local = number; type CallerOnly = boolean; type U = number; type Handler = (value: string) => void;",
@@ -1192,8 +1210,8 @@ mod tests {
         );
         let modules = [("caller".into(), caller), ("defs".into(), defs)].into_iter().collect();
         let declarations = Declarations::new(PathBuf::new(), modules, None, None);
-        let scope = model::TypeLookup::new(&declarations, Path::new("caller"), &[]);
-        let read = |text| model::parse_in(text, Some(&scope));
+        let scope = TypeLookup::new(&declarations, Path::new("caller"), &[]);
+        let read = |text| parse_in(text, Some(&scope));
         assert_eq!(read("Id<Id<Local>>"), read("number"));
         assert_eq!(read("Forward<CallerOnly>"), read("boolean"));
         assert_eq!(read("OnlyDefault"), read("string"));
@@ -1257,7 +1275,6 @@ mod tests {
 
     #[cfg(feature = "packages")]
     fn load_virtual<'a>(allocator: &'a Allocator, source: &str) -> LoadedDeclarations<'a> {
-        use crate::packages::exports::{PackageRoots, VirtualPackageFs, declarations_with_fs};
         let pins = lion_pins();
         let cache = Cache::new("/cache");
         let package = cache.package(&pins.get("awesome-phonenumber").unwrap().integrity);
@@ -1417,7 +1434,7 @@ mod tests {
                     parent: None,
                     namespace: Namespace::Lexical,
                 },
-                &model::TypeLookup::new(&declarations, local, &[]),
+                &TypeLookup::new(&declarations, local, &[]),
             ),
             LookupOutcome::OpaqueOrCutoff
         ));

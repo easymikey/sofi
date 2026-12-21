@@ -12,7 +12,8 @@ use sofi_core::{
 use crate::{
     color::ColorChoice,
     presentation::{self, Presentation},
-    progress, render, shell,
+    progress, render,
+    shell::commit,
 };
 
 pub(crate) fn detect(matches: &clap::ArgMatches) -> Presentation {
@@ -80,7 +81,7 @@ pub(crate) fn apply_report(
     let Report { changes, lines, stderr, warnings, errors, status } = report;
     let show_writes = output.show_writes(cli);
     let publish = |written| publish_event(output, show_writes, &written);
-    let files = match shell::commit_changes(changes, &responses.read, publish) {
+    let files = match commit::apply(changes, &responses.read, publish) {
         Ok(files) => files,
         Err(error) => return failure(output, error.into()),
     };

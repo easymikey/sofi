@@ -2,16 +2,16 @@
 
 use std::{path::Path, sync::Arc};
 
-use sofi::Cache;
+use sofi::{Cache, used::UsedMentions};
 use sofi_core::{
     exchange::{CodegenRequest, CodegenResponse, GenerationJob},
     validated::{self, NonEmptyVec},
 };
 
-use crate::error::{Error as JobError, Nested};
+use crate::error::{Error, Nested};
 use crate::generate::{
-    CheckedCustomDataOutputs, changes, check_custom_data_outputs, custom_data_files,
-    job::{Job, JobInputs},
+    CheckedEditorPaths, changes, check_editor_paths, editor_files,
+    job::{self, Job},
     output_path_errors, read_module_name, report,
 };
 
@@ -22,17 +22,17 @@ pub(crate) fn plan(
     cache: Option<&Cache>,
 ) -> Result<CodegenResponse, Vec<String>> {
     let format = request.format;
-    let error_lines = |problems: Vec<JobError>| report::render_errors(problems, format).stderr;
+    let error_lines = |problems: Vec<Error>| report::render_errors(problems, format).stderr;
     match jobs(request, cache) {
         Err(problems) => Err(error_lines(problems)),
         Ok(named_jobs) => match output_path_errors(&request.config, &named_jobs) {
             path_errors if path_errors.is_empty() => {
-                let verified = check_custom_data_outputs(
+                let editor_paths = check_editor_paths(
                     named_jobs.iter().map(|(name, job)| (name.as_str(), job)),
                     &request.custom_data,
                 )
                 .map_err(|problems| error_lines(problems.into_vec()))?;
-                Ok(plan_outputs(&named_jobs, verified))
+                Ok(plan_outputs(&named_jobs, editor_paths))
             }
             path_errors => Err(error_lines(path_errors)),
         },
@@ -42,10 +42,12 @@ pub(crate) fn plan(
 /// Plans custom data files once all Rust outputs have been planned.
 pub(in crate::generate) fn plan_outputs(
     named_jobs: &[(String, Job)],
-    custom_data: Option<CheckedCustomDataOutputs<'_>>,
+    editor_paths: Option<CheckedEditorPaths<'_>>,
 ) -> CodegenResponse {
-    let outputs =
-        sofi::Codegen::outputs(named_jobs.iter().map(|(_, job)| job.plan()), custom_data.is_some());
+    let outputs = sofi::Codegen::outputs(
+        named_jobs.iter().map(|(_, job)| job.plan()),
+        editor_paths.is_some(),
+    );
     let (job_results, element_batches): (Vec<_>, Vec<_>) = named_jobs
         .iter()
         .zip(outputs)
@@ -54,9 +56,9 @@ pub(in crate::generate) fn plan_outputs(
             Err(errors) => (Err(Arc::new(errors)), Vec::new()),
         })
         .unzip();
-    let files = custom_data
+    let files = editor_paths
         .filter(|_| job_results.iter().all(Result::is_ok))
-        .map(|checked| custom_data_files(checked.paths, &element_batches))
+        .map(|checked| editor_files(checked.paths, &element_batches))
         .unwrap_or_default();
     CodegenResponse { jobs: job_results, custom_data_files: Ok(files) }
 }
@@ -65,7 +67,7 @@ pub(in crate::generate) fn plan_outputs(
 pub(crate) fn jobs(
     request: &CodegenRequest,
     cache: Option<&Cache>,
-) -> Result<Vec<(String, Job)>, Vec<JobError>> {
+) -> Result<Vec<(String, Job)>, Vec<Error>> {
     let needs_scan = request.used || request.jobs.iter().any(|entry| entry.settings.used);
     let mentions = needs_scan.then(|| {
         let root = request
@@ -73,7 +75,7 @@ pub(crate) fn jobs(
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        Arc::new(sofi::used::UsedMentions::scan_project_paths(
+        Arc::new(UsedMentions::scan_project_paths(
             root,
             request.skip_vendor_dir.as_deref(),
             &request.scan,
@@ -89,8 +91,8 @@ fn configure_job(
     request: &CodegenRequest,
     entry: &GenerationJob,
     cache: Option<&Cache>,
-    mentions: Option<&Arc<sofi::used::UsedMentions>>,
-) -> Result<(String, Job), NonEmptyVec<JobError>> {
+    mentions: Option<&Arc<UsedMentions>>,
+) -> Result<(String, Job), NonEmptyVec<Error>> {
     let job = manifest_job(entry)
         .map_err(|problems| entry_errors(&request.config, &entry.name, problems))?
         .cache(cache.cloned())
@@ -100,17 +102,17 @@ fn configure_job(
 }
 
 /// Builds a job from the manifest named by the library’s `customElements` field.
-fn manifest_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<JobError>> {
+fn manifest_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<Error>> {
     let manifest = entry
         .custom_elements
         .parse::<sofi::PackagePath>()
         .ok()
         .map(|target| target.join_under(&entry.dir))
         .ok_or_else(|| {
-            NonEmptyVec::from(JobError::NoCustomElements { path: entry.dir.join("package.json") })
+            NonEmptyVec::from(Error::NoCustomElements { path: entry.dir.join("package.json") })
         })?;
     Job::prepare(
-        JobInputs {
+        job::Inputs {
             manifests: vec![manifest],
             settings: entry.settings.clone(),
             pins: Some(entry.pins.clone()),
@@ -119,18 +121,13 @@ fn manifest_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<JobError>> {
     )
     .map_err(|problems| {
         NonEmptyVec::try_from_iter(problems)
-            .unwrap_or_else(|| NonEmptyVec::from(JobError::MissingOutput))
+            .unwrap_or_else(|| NonEmptyVec::from(Error::MissingOutput))
     })
 }
 
-/// `problems` of the dependency `name` of the config file `config`, as problems
-/// of the project.
-fn entry_errors(
-    config: &Path,
-    name: &str,
-    problems: NonEmptyVec<JobError>,
-) -> NonEmptyVec<JobError> {
-    problems.map(|problem| JobError::Entry {
+/// Attach the config path and dependency name to each project diagnostic.
+fn entry_errors(config: &Path, name: &str, problems: NonEmptyVec<Error>) -> NonEmptyVec<Error> {
+    problems.map(|problem| Error::Entry {
         path: config.to_path_buf(),
         name: name.to_owned(),
         problem: Nested(Box::new(problem)),
@@ -149,7 +146,7 @@ mod tests {
     };
 
     use crate::generate::{
-        check_custom_data_outputs,
+        check_editor_paths,
         configured::{manifest_job, plan, plan_outputs},
     };
 
@@ -233,8 +230,7 @@ mod tests {
         let job = manifest_job(&entry).unwrap().used_in(Some(Arc::new(mentions)));
         let paths = CustomDataOutputs { html: Some("tags.json".into()), css: None };
         let outputs =
-            check_custom_data_outputs(std::iter::once((entry.name.as_str(), &job)), &paths)
-                .unwrap();
+            check_editor_paths(std::iter::once((entry.name.as_str(), &job)), &paths).unwrap();
         let response = plan_outputs(&[(entry.name, job)], outputs);
         assert!(response.jobs[0].is_ok(), "{:?}", response.jobs);
         let files = response.custom_data_files.unwrap();

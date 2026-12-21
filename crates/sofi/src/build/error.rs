@@ -1,7 +1,10 @@
 //! Failures of the Cargo adapter, before an error is rendered by a build script.
-use crate::PackageId;
 use sofi_core::{config::Problem, diagnostics};
-use std::{error::Error as StdError, fmt, io, path::PathBuf};
+use sofi_types::{
+    codegen::{Error, Errors},
+    package_name::{PackageId, PackageName},
+};
+use std::{error, fmt, io, path::PathBuf};
 
 /// The stage that stopped a Cargo bundle build. Match variants to suggest a repair;
 /// retain the source error when reporting a filesystem, manifest or codegen failure.
@@ -37,7 +40,7 @@ pub enum BuildError {
     #[error("cannot load {name}: {source}")]
     Library {
         /// The dependency key.
-        name: crate::PackageName,
+        name: PackageName,
         /// The local resolution or I/O error.
         source: io::Error,
     },
@@ -47,7 +50,7 @@ pub enum BuildError {
         /// The CEM used by codegen.
         manifest: PathBuf,
         /// The detailed generator diagnostics.
-        source: Box<crate::Errors>,
+        source: Box<Errors>,
     },
     /// Browser entry resolution or JavaScript bundling failed.
     #[error("cannot bundle browser modules: {0}")]
@@ -109,9 +112,9 @@ fn config_code(entry: Option<&diagnostics::Entry>) -> &'static str {
     entry.map(|entry| entry.code).unwrap_or("SOFI0221")
 }
 
-fn generator_code(errors: &crate::Errors) -> &'static str {
+fn generator_code(errors: &Errors) -> &'static str {
     // Errors is nonempty by construction. An empty iterator would be a generator bug.
-    errors.iter().next().map(crate::Error::diagnostic_code).unwrap_or("SOFI0512")
+    errors.iter().next().map(Error::diagnostic_code).unwrap_or("SOFI0512")
 }
 
 // Rust reports a build script's `main() -> Result` using Debug; leave Display unchanged.
@@ -129,7 +132,7 @@ fn related_codes(error: &BuildError, primary: &str, f: &mut fmt::Formatter<'_>) 
     if let BuildError::Codegen { source, .. } = error {
         source
             .iter()
-            .map(crate::Error::diagnostic_code)
+            .map(Error::diagnostic_code)
             .filter(|code| seen.record(*code))
             .try_for_each(|code| write!(f, ", {code}"))?;
     }
@@ -148,12 +151,12 @@ fn descriptions(problems: &[Problem]) -> String {
 }
 
 fn description(problem: &Problem) -> String {
-    StdError::source(problem)
+    error::Error::source(problem)
         .map(|cause| format!("{problem}: {}", message(cause)))
         .unwrap_or_else(|| problem.to_string())
 }
 
-fn generator_messages(errors: &crate::Errors) -> String {
+fn generator_messages(errors: &Errors) -> String {
     // Preserve the generator's formatting and deduplication unless a cause quotes TOML.
     if !errors.iter().flat_map(chain).any(|cause| toml_location(cause).is_some()) {
         return errors.to_string();
@@ -165,17 +168,17 @@ fn generator_messages(errors: &crate::Errors) -> String {
         .join("\n")
 }
 
-fn chain(error: &crate::Error) -> impl Iterator<Item = &(dyn StdError + 'static)> {
-    let first: &(dyn StdError + 'static) = error;
+fn chain(error: &Error) -> impl Iterator<Item = &(dyn error::Error + 'static)> {
+    let first: &(dyn error::Error + 'static) = error;
     std::iter::successors(Some(first), |cause| (*cause).source())
 }
 
-fn message(cause: &(dyn StdError + 'static)) -> String {
+fn message(cause: &(dyn error::Error + 'static)) -> String {
     toml_location(cause).unwrap_or_else(|| cause.to_string())
 }
 
 // A TOML parser's display may quote the whole line, including credentials.
-fn toml_location(cause: &(dyn StdError + 'static)) -> Option<String> {
+fn toml_location(cause: &(dyn error::Error + 'static)) -> Option<String> {
     let span = match cause_ref::<toml_edit::de::Error>(cause) {
         Some(error) => error.span(),
         None => cause_ref::<toml_edit::TomlError>(cause)?.span(),
@@ -184,15 +187,17 @@ fn toml_location(cause: &(dyn StdError + 'static)) -> Option<String> {
     Some(format!("invalid TOML configuration{offset}"))
 }
 
-fn cause_ref<'a, T: StdError + 'static>(cause: &'a (dyn StdError + 'static)) -> Option<&'a T> {
+fn cause_ref<'a, T: error::Error + 'static>(
+    cause: &'a (dyn error::Error + 'static),
+) -> Option<&'a T> {
     cause.downcast_ref::<T>().or_else(|| cause.downcast_ref::<Box<T>>().map(Box::as_ref))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::build::error::BuildError;
-    use crate::{Error, Errors};
     use sofi_test_common::fixture;
+    use sofi_types::codegen::{Error, Errors};
 
     #[test]
     fn build_script_reports_generator_codes_in_source_order_without_changing_display() {

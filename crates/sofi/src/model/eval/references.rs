@@ -5,7 +5,6 @@ use crate::manifest::declarations::{
 };
 #[cfg(test)]
 use crate::manifest::declarations::{Chain, LookupOutcome, ResolvedType};
-use crate::model::HostValue;
 use crate::model::eval::builtin::eval_builtin_type;
 use crate::model::eval::expression::{enum_object, eval_array, eval_const_expr, eval_ts_type};
 use crate::model::eval::index::index_by_key;
@@ -28,7 +27,7 @@ use crate::model::typescript::TypeLookup;
 use crate::model::typescript::{local_reference_module, type_arguments, unparen};
 use crate::model::value_type::host_name_kind;
 #[cfg(test)]
-use crate::model::{Nullish, TypeAnalysis, TypeCertainty, ValueKind, ValueType};
+use crate::model::{TypeCertainty, typescript::TypeAnalysis};
 #[cfg(test)]
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -37,6 +36,9 @@ use oxc_ast::ast::{
 };
 use oxc_span::GetSpan;
 use oxc_span::Span;
+use sofi_codegen::ir::HostValue;
+#[cfg(test)]
+use sofi_codegen::ir::{Nullish, ValueKind, ValueType};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
@@ -73,32 +75,38 @@ pub(in crate::model::eval) fn single_nested_ref_hint<'a>(
 }
 
 // Suspend only nonempty sibling slices. Flat unions and tail descents need no heap.
-struct Pending<'a>(&'a [TSType<'a>], Option<Box<Self>>);
+struct UnionCursor<'a> {
+    remaining: &'a [TSType<'a>],
+    parent: Option<Box<Self>>,
+}
 
-fn next_union_node<'a>(cursor: &mut Pending<'a>) -> Option<&'a TSType<'a>> {
-    let (head, rest) = cursor.0.split_first()?;
+fn next_union_node<'a>(cursor: &mut UnionCursor<'a>) -> Option<&'a TSType<'a>> {
+    let (head, rest) = cursor.remaining.split_first()?;
     let arm = unparen(head);
-    cursor.0 = rest;
+    cursor.remaining = rest;
     if let TSType::TSUnionType(union) = arm {
         suspend_siblings(cursor);
-        cursor.0 = &union.types;
+        cursor.remaining = &union.types;
     }
-    if cursor.0.is_empty()
-        && let Some(parent) = cursor.1.take()
+    if cursor.remaining.is_empty()
+        && let Some(parent) = cursor.parent.take()
     {
         *cursor = *parent;
     }
     Some(arm)
 }
 
-fn suspend_siblings(cursor: &mut Pending<'_>) {
-    if !cursor.0.is_empty() {
-        cursor.1 = Some(Box::new(Pending(cursor.0, cursor.1.take())));
+fn suspend_siblings(cursor: &mut UnionCursor<'_>) {
+    if !cursor.remaining.is_empty() {
+        cursor.parent = Some(Box::new(UnionCursor {
+            remaining: cursor.remaining,
+            parent: cursor.parent.take(),
+        }));
     }
 }
 
 fn unique_reference<'a>(ty: &'a TSType<'a>) -> Option<&'a TSTypeReference<'a>> {
-    let mut cursor = Pending(core::slice::from_ref(ty), None);
+    let mut cursor = UnionCursor { remaining: core::slice::from_ref(ty), parent: None };
     let mut present = core::iter::from_fn(|| next_union_node(&mut cursor))
         .filter(|arm| !matches!(arm, TSType::TSUnionType(_)) && !is_ast_nullish_or_never(arm));
     let result = match present.next() {
@@ -106,7 +114,7 @@ fn unique_reference<'a>(ty: &'a TSType<'a>) -> Option<&'a TSTypeReference<'a>> {
         _ => None,
     };
     // Early exits must also discard suspended frames iteratively.
-    while let Some(parent) = cursor.1 {
+    while let Some(parent) = cursor.parent {
         cursor = *parent;
     }
     result

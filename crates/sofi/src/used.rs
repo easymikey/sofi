@@ -8,7 +8,12 @@ use std::{
 };
 use syn::ext::IdentExt as _;
 
-use crate::{TagName, lint, model::Element};
+use crate::lint::{
+    self,
+    maud_invocations::{self, Event},
+};
+use sofi_codegen::ir::Element;
+use sofi_types::element::TagName;
 
 /// Kind of project source file scanned for component mentions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +91,7 @@ impl UsedMentions {
         skip_vendor_dir: Option<&Path>,
         scan: &[String],
     ) -> Self {
-        match crate::files::read::project_sources_with_scan(root, skip_vendor_dir, scan) {
+        match crate::files::read::project_sources(root, skip_vendor_dir, scan) {
             Ok(files) => Self::scan(&files),
             Err(_) => Self { incomplete: true, ..Self::default() },
         }
@@ -208,9 +213,9 @@ fn scan_rust(text: &str, mentions: &mut Scan) {
         mentions.incomplete = true;
         return;
     };
-    lint::walk(text, stream).fold(false, |lifetime, event| match event {
-        lint::Event::Token(token) => scan_token(token, lifetime, mentions),
-        lint::Event::Tag(tag) => {
+    maud_invocations::walk(text, stream).fold(false, |lifetime, event| match event {
+        Event::Token(token) => scan_token(token, lifetime, mentions),
+        Event::Tag(tag) => {
             record_markup(mentions, [tag]);
             lifetime
         }
@@ -241,7 +246,8 @@ fn collect_literal(literal: proc_macro2::Literal, mentions: &mut Scan) {
 
 #[cfg(test)]
 mod tests {
-    use crate::used::*;
+    use crate::used::{SourceFile, SourceKind, UsedMentions, reachable_tags};
+    use std::collections::BTreeSet;
 
     #[rstest::rstest]
     #[case::nested_raw_and_unicode(
@@ -302,7 +308,7 @@ mod tests {
         ]}]}"#,
         )
         .unwrap();
-        let (elements, _) = crate::model::elements(&manifest, None);
+        let (elements, _) = crate::model::from_manifest::elements(&manifest, None);
         let mentions = UsedMentions::scan(&[SourceFile { kind, text: source.into() }]);
         let kept = reachable_tags(
             &elements,

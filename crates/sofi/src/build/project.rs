@@ -1,18 +1,22 @@
 //! Resolves only locked cache directories and explicitly configured local inputs.
-use crate::build::{BuildError, OutputMode, invalid};
+use crate::build::{bundle::registry::RegisteredPackage, error::BuildError, invalid};
 use crate::{
-    Cache, PackageId, PackageName, Pins,
     files::read::{scan_error, scan_metadata},
+    packages::{Cache, PackageDir},
     used::{SourceFile, SourceKind, UsedMentions},
 };
 use sha2::{Digest as _, Sha256};
+use sofi_codegen::OutputMode;
 use sofi_core::{
     codegen::{Backend, CodegenSettings, Layout},
     config::{ConfigEntries, Dependency, Source},
     file::File,
     package_json::PackageJson,
 };
-use sofi_fs as fs;
+use sofi_types::{
+    package_name::{PackageId, PackageName},
+    pin::Pins,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -29,7 +33,7 @@ pub(in crate::build) struct Library {
 pub(in crate::build) struct Project {
     root: PathBuf,
     pub entry_files: BTreeMap<String, PathBuf>,
-    pub packages: BTreeMap<PackageName, crate::build::bundle::RegisteredPackage>,
+    pub packages: BTreeMap<PackageName, RegisteredPackage>,
     pub cached: Vec<(PackageId, PathBuf)>,
     pub local: Vec<PathBuf>,
     pub libs: Vec<Library>,
@@ -60,7 +64,7 @@ fn file_at(path: PathBuf) -> io::Result<File> {
 
 fn children(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let at_dir = scan_error(dir);
-    let mut paths = fs::read_dir(dir)
+    let mut paths = sofi_fs::read_dir(dir)
         .map_err(at_dir)?
         .map(|entry| Ok(entry.map_err(at_dir)?.path()))
         .collect::<io::Result<Vec<_>>>()?;
@@ -74,8 +78,8 @@ fn files(root: &Path) -> impl Iterator<Item = io::Result<PathBuf>> {
 
 fn descend(root: &Path, path: PathBuf) -> io::Result<(Vec<PathBuf>, Option<PathBuf>)> {
     let meta = match path.as_path() {
-        start if start == root => fs::metadata(start),
-        child => fs::symlink_metadata(child),
+        start if start == root => sofi_fs::metadata(start),
+        child => sofi_fs::symlink_metadata(child),
     }
     .map_err(scan_error(&path))?;
     if meta.is_symlink() {
@@ -141,8 +145,8 @@ pub(in crate::build) fn load(
     let templates = root.join("templates");
     let watches: BTreeSet<_> = [cargo, root.join("src")]
         .into_iter()
-        .chain(fs::exists(&standalone).then_some(standalone))
-        .chain((scan.is_empty() || fs::exists(&templates)).then_some(templates))
+        .chain(sofi_fs::exists(&standalone).then_some(standalone))
+        .chain((scan.is_empty() || sofi_fs::exists(&templates)).then_some(templates))
         .chain(scan.iter().map(|pattern| scan_watch(root, pattern)))
         .chain(cached.iter().map(|(_, p)| p.join("package.json")))
         .collect();
@@ -202,7 +206,7 @@ struct PackageRoot<'a> {
 
 impl PackageRoot<'_> {
     fn check(&self, file: &Path) -> io::Result<()> {
-        fs::canonicalize(file)?
+        sofi_fs::canonicalize(file)?
             .starts_with(self.canonical)
             .then_some(())
             .ok_or_else(|| invalid(format!("{} escapes package root", file.display())))
@@ -222,7 +226,7 @@ fn add(
         }
     };
     let root = match source {
-        Source::Path(path) => fs::canonicalize(project.root.join(path))?,
+        Source::Path(path) => sofi_fs::canonicalize(project.root.join(path))?,
         // cached_packages preserves the unique name order of Pins::iter.
         Source::Registry(range) => project
             .cached
@@ -246,10 +250,10 @@ fn add(
     project
         .packages
         .entry(name.clone())
-        .or_insert_with(|| crate::build::bundle::RegisteredPackage::resolved(&root, &package));
+        .or_insert_with(|| RegisteredPackage::resolved(&root, &package));
     let id =
         package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
-    let cached_root = local.is_none().then(|| fs::canonicalize(&root)).transpose()?;
+    let cached_root = local.is_none().then(|| sofi_fs::canonicalize(&root)).transpose()?;
     let package_root =
         PackageRoot { path: &root, canonical: cached_root.as_deref().unwrap_or(&root) };
     config
@@ -386,7 +390,7 @@ pub(in crate::build) struct ToolIdentity {
 impl ToolIdentity {
     pub(in crate::build) fn current() -> io::Result<Self> {
         let executable = crate::build_host::executable()?;
-        let metadata = fs::metadata(&executable)?;
+        let metadata = sofi_fs::metadata(&executable)?;
         let modified =
             metadata.modified()?.duration_since(std::time::UNIX_EPOCH).map_err(invalid)?;
         Ok(Self { executable, modified_nanos: modified.as_nanos(), len: metadata.len() })
@@ -430,7 +434,7 @@ fn collect_inputs(
         .collect::<io::Result<_>>()?;
     let mut index = crate::build::digests::Index::load(out)?;
     facts.iter_mut().try_for_each(|(path, content)| {
-        index.hash(path, |p| fs::open(p)).map(|digest| *content = digest)
+        index.hash(path, |p| sofi_fs::open(p)).map(|digest| *content = digest)
     })?;
     index.save(out)?;
     Ok((facts, watches))
@@ -475,8 +479,7 @@ fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
 
 pub(in crate::build) fn mentions(project: &Project) -> io::Result<UsedMentions> {
     if !project.scan.is_empty() {
-        let files =
-            crate::files::read::project_sources_with_scan(&project.root, None, &project.scan)?;
+        let files = crate::files::read::project_sources(&project.root, None, &project.scan)?;
         return Ok(UsedMentions::scan(&files));
     }
     let files = [
@@ -504,7 +507,7 @@ fn head_backend(libs: &[Library], configured: Option<Backend>) -> io::Result<Bac
 }
 
 fn checked_input(path: &Path, out: &Path) -> io::Result<PathBuf> {
-    let real = fs::canonicalize(path).map_err(scan_error(path))?;
+    let real = sofi_fs::canonicalize(path).map_err(scan_error(path))?;
     if real.starts_with(out) || out.starts_with(&real) {
         return Err(invalid(format!("build input overlaps OUT_DIR: {}", real.display())));
     }
@@ -549,7 +552,7 @@ fn cached_packages(
             let id = PackageId::from(entry);
             let path = cache
                 .map(|c| c.package(&entry.1.integrity))
-                .filter(crate::PackageDir::exists)
+                .filter(PackageDir::exists)
                 .ok_or_else(|| BuildError::MissingPackage(id.clone()))?;
             Ok((id, path.path().into()))
         })
@@ -583,8 +586,18 @@ mod url_policy_tests {
 
 #[cfg(test)]
 mod fingerprint_tests {
-    use crate::build::project::*;
+    use crate::build::project::{KeyInputs, ToolIdentity, fingerprint};
+    #[cfg(unix)]
+    use crate::{
+        build::{error::BuildError, project::load},
+        packages::Cache,
+    };
+    use sofi_codegen::OutputMode;
+    #[cfg(unix)]
     use sofi_test_common::fixture;
+    #[cfg(unix)]
+    use std::io;
+    use std::{collections::BTreeMap, path::Path};
 
     #[cfg(unix)]
     #[rstest::rstest]
@@ -599,7 +612,7 @@ mod fingerprint_tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let ui = root.join("ui");
-        fs::create_dir_all(&ui).unwrap();
+        sofi_fs::create_dir_all(&ui).unwrap();
         fixture::write(
             root.join("sofi.toml"),
             format!("[dependencies]\nui = {{ path = 'ui', {options} }}\n"),
@@ -612,7 +625,7 @@ mod fingerprint_tests {
         fixture::symlink(root, ui.join("link")).unwrap();
         let tool = ToolIdentity::current().unwrap();
         let error = load(root, &root.join("out"), None, &tool).err().unwrap();
-        let path = fs::canonicalize(&ui).unwrap().join("link").join(file);
+        let path = sofi_fs::canonicalize(&ui).unwrap().join("link").join(file);
         assert!(
             matches!(&error, BuildError::Library { source, .. } if source.to_string() == format!("{} escapes package root", path.display())),
             "{error}"
@@ -632,7 +645,7 @@ mod fingerprint_tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
+        sofi_fs::create_dir_all(&out).unwrap();
         fixture::symlink(root, root.join("alias")).unwrap();
         let cache = Cache::new(root.join("alias/cache"));
         let integrity = crate::test_support::integrity(b"ui");
@@ -655,7 +668,9 @@ ui = {{ version = "1.0.0", integrity = "{integrity}" }}
         assert!(fingerprint.watches.contains(&package.path().join("package.json")));
         let paths: Vec<_> = project.styles.values().map(|name| &project.assets[name]).collect();
         assert_eq!(paths, [&package.path().join("b.css"), &package.path().join("a.css")]);
-        assert!(paths.iter().all(|p| fingerprint.watches.contains(&fs::canonicalize(p).unwrap())));
+        assert!(
+            paths.iter().all(|p| fingerprint.watches.contains(&sofi_fs::canonicalize(p).unwrap()))
+        );
     }
 
     fn key(exe: &str, out: &str) -> String {

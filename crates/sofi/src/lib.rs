@@ -95,9 +95,7 @@ mod test_support;
 pub mod used;
 
 #[cfg(feature = "codegen")]
-pub use error::{Error, Errors, PlacementProblem};
-#[cfg(feature = "codegen")]
-pub use files::write::{absent_watch_path, link_under};
+pub use files::write::link_under;
 #[cfg(feature = "packages")]
 pub use packages::{Cache, PackageDir};
 #[cfg(feature = "codegen")]
@@ -109,12 +107,14 @@ pub use plan::reconcile::{OutputFilePlan, reconcile};
 #[cfg(feature = "codegen")]
 pub use sofi_codegen::{Backend, Html};
 #[cfg(feature = "codegen")]
+pub use sofi_fs::absent_watch_path;
+#[cfg(feature = "codegen")]
 pub use sofi_types::import_base::{ImportBase, ImportBaseProblem};
 #[cfg(feature = "codegen")]
 pub use sofi_types::{
     codegen::{
-        CodegenOutput, Diagnostic, GlobProblem, Input, Loader, Member, RenameProblem, RenameRule,
-        RuleError, TagGlob, Unsupported,
+        CodegenOutput, Diagnostic, Error, Errors, GlobProblem, Input, Loader, Member,
+        PlacementProblem, RenameProblem, RenameRule, RuleError, TagGlob, Unsupported,
     },
     element::{InvalidTagName, TagName},
     exports::{InvalidPackagePath, PackagePath},

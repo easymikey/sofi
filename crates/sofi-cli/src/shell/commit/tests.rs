@@ -11,7 +11,7 @@ use sofi_core::{
     report::{Expected, FileChanges, Format, WritePolicy},
 };
 
-use crate::shell::{self, commit_changes};
+use crate::shell::{commit, filesystem};
 
 #[cfg(unix)]
 #[test]
@@ -27,7 +27,7 @@ fn a_vendored_file_behind_a_link_is_refused_and_the_outside_file_is_untouched() 
         b"evil".to_vec(),
         WritePolicy::generated(Some(vendor), Some(0o755), FileRole::Ordinary),
     );
-    let result = commit_changes(changes, &BTreeMap::new(), drop);
+    let result = commit::apply(changes, &BTreeMap::new(), drop);
     assert_eq!(result, Err(file::Error::Symlink { link: path }));
     assert_eq!(fs::read_to_string(&outside).unwrap(), "mine");
 }
@@ -38,14 +38,14 @@ fn generated_writes_preserve_an_unreadable_destination() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("editor.json");
     fs::write(&path, "original").unwrap();
-    shell::chmod(&path, 0).unwrap();
+    filesystem::chmod(&path, 0).unwrap();
     let changes = FileChanges::new().with_generated_write(
         path.clone(),
         b"new".to_vec(),
         Some(dir.path().to_owned()),
     );
-    let result = commit_changes(changes, &BTreeMap::new(), drop);
-    shell::chmod(&path, 0o600).unwrap();
+    let result = commit::apply(changes, &BTreeMap::new(), drop);
+    filesystem::chmod(&path, 0o600).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"original");
     assert!(matches!(result, Err(file::Error::Read { path: failed, .. }) if failed == path));
 }
@@ -56,19 +56,19 @@ fn generated_bytes_keep_permissions_but_an_explicit_mode_applies_even_to_identic
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.js");
     fs::write(&path, "old").unwrap();
-    shell::chmod(&path, 0o600).unwrap();
+    filesystem::chmod(&path, 0o600).unwrap();
     let update = || FileChanges::new().with_generated_write(path.clone(), b"new".to_vec(), None);
-    commit_changes(update(), &BTreeMap::new(), drop).unwrap();
+    commit::apply(update(), &BTreeMap::new(), drop).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
     assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o7777, 0o600);
-    commit_changes(update(), &BTreeMap::new(), |event| panic!("unexpected: {event}")).unwrap();
+    commit::apply(update(), &BTreeMap::new(), |event| panic!("unexpected: {event}")).unwrap();
 
     let changes = FileChanges::new().with_write(
         path.clone(),
         b"new".to_vec(),
         WritePolicy::generated(None, Some(0o755), FileRole::Ordinary),
     );
-    commit_changes(changes, &BTreeMap::new(), drop).unwrap();
+    commit::apply(changes, &BTreeMap::new(), drop).unwrap();
     assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o7777, 0o755);
 }
 
@@ -82,7 +82,7 @@ fn preflight_reports_the_first_invalid_path_before_staging_or_later_read_errors(
         .with_generated_write(parent.join("btn.rs"), b"new".to_vec(), None)
         .with_generated_write(target.clone(), b"new".to_vec(), None)
         .with_project_edit(dir.path().join("sofi.toml"), b"cfg".to_vec(), Expected::OriginalRead);
-    let result = commit_changes(changes, &BTreeMap::new(), drop);
+    let result = commit::apply(changes, &BTreeMap::new(), drop);
     assert_eq!(
         result,
         Err(file::Error::Write { path: target, cause: ErrorKind::IsADirectory.into() })
@@ -98,14 +98,14 @@ fn staging_failure_rolls_back_earlier_generated_writes_without_leaving_temp_file
     fs::write(&blocker, "not a dir").unwrap();
     let bad_target = blocker.join("nested/editor.json");
     let config = dir.path().join("sofi.toml");
-    let originals = BTreeMap::from([(config.clone(), shell::read_file(&config))]);
+    let originals = BTreeMap::from([(config.clone(), filesystem::read_file(&config))]);
     let changes = FileChanges::new()
         .with_project_edit(config.clone(), b"planned".to_vec(), Expected::OriginalRead)
         .with_generated_write(first.clone(), b"new".to_vec(), Some(dir.path().to_owned()))
         // Omit guard_root on the second target so pre-validation passes and staging hits ENOTDIR.
         .with_generated_write(bad_target.clone(), b"{}".to_vec(), None);
-    let err = commit_changes(changes, &originals, drop).unwrap_err();
-    assert_eq!(shell::read_file(&config), Ok(file::File::Missing { path: config }));
+    let err = commit::apply(changes, &originals, drop).unwrap_err();
+    assert_eq!(filesystem::read_file(&config), Ok(file::File::Missing { path: config }));
     assert!(matches!(err, file::Error::Write { path, .. } if path == bad_target));
     assert_eq!(fs::symlink_metadata(&first).unwrap_err().kind(), ErrorKind::NotFound);
     let out_entries: Vec<_> =
@@ -123,8 +123,10 @@ fn publication_orders_project_edits_outputs_module_roots_and_removals() {
     let module = dir.path().join("gen/mod.rs");
     let obsolete = dir.path().join("a_old.rs");
     fs::write(&obsolete, "old").unwrap();
-    let originals =
-        [&config, &npmrc].into_iter().map(|path| (path.clone(), shell::read_file(path))).collect();
+    let originals = [&config, &npmrc]
+        .into_iter()
+        .map(|path| (path.clone(), filesystem::read_file(path)))
+        .collect();
     let changes = FileChanges::new()
         .with_write(
             npmrc.clone(),
@@ -137,7 +139,7 @@ fn publication_orders_project_edits_outputs_module_roots_and_removals() {
         .with_generated_write(first.clone(), b"struct Btn;".to_vec(), None)
         .with_generated_remove(obsolete.clone(), dir.path().to_owned());
     let mut expected = [config, npmrc, first, last, module].into_iter();
-    commit_changes(changes, &originals, |event| {
+    commit::apply(changes, &originals, |event| {
         let path = expected.next().unwrap();
         assert!(path.is_file());
         assert_eq!(event, Event::Wrote(path));
@@ -168,7 +170,7 @@ fn stale_plan_does_not_overwrite_an_edited_output(#[case] old: Option<&str>, #[c
         ..CodegenChanges::default()
     });
     fs::write(&path, edit).unwrap();
-    let result = commit_changes(changes, &BTreeMap::new(), drop);
+    let result = commit::apply(changes, &BTreeMap::new(), drop);
     assert_eq!(fs::read_to_string(&path).unwrap(), edit);
     assert_eq!(result, Err(file::Error::Write { path, cause: ErrorKind::AlreadyExists.into() }));
 }
@@ -186,7 +188,7 @@ fn stale_plan_does_not_delete_a_foreign_file() {
         ..CodegenChanges::default()
     });
     fs::write(&path, b"mine").unwrap();
-    let result = commit_changes(changes, &BTreeMap::new(), drop);
+    let result = commit::apply(changes, &BTreeMap::new(), drop);
     assert_eq!(fs::read(&path).unwrap(), b"mine");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert_eq!(result, Err(file::Error::Write { path, cause: ErrorKind::AlreadyExists.into() }));
@@ -214,7 +216,7 @@ fn publication_rechecks_destinations_after_staging(#[case] name: &str, #[case] e
         remove: BTreeMap::from([(obsolete.clone(), old.to_owned())]),
         ..CodegenChanges::default()
     });
-    let result = commit_changes(changes, &BTreeMap::new(), |event| {
+    let result = commit::apply(changes, &BTreeMap::new(), |event| {
         if event == Event::Wrote(first.clone()) {
             fs::write(&changed, edit).unwrap();
         }
@@ -240,7 +242,7 @@ fn a_report_rechecks_its_removals() {
     let link = dir.path().join("old.rs");
     std::os::unix::fs::symlink(dir.path().join("absent"), &link).unwrap();
     let changes = FileChanges::new().with_generated_remove(link.clone(), dir.path().to_owned());
-    assert_eq!(commit_changes(changes, &BTreeMap::new(), drop), Err(file::Error::Symlink { link }));
+    assert_eq!(commit::apply(changes, &BTreeMap::new(), drop), Err(file::Error::Symlink { link }));
 }
 
 #[test]
@@ -251,7 +253,7 @@ fn a_stale_registry_edit_leaves_both_project_files_untouched() {
     fs::write(&registry, "# old").unwrap();
     let originals = [&config, &registry]
         .into_iter()
-        .map(|path| (path.clone(), shell::read_file(path)))
+        .map(|path| (path.clone(), filesystem::read_file(path)))
         .collect();
     let changes = FileChanges::new()
         .with_project_edit(config.clone(), b"planned".to_vec(), Expected::OriginalRead)
@@ -262,11 +264,11 @@ fn a_stale_registry_edit_leaves_both_project_files_untouched() {
         );
     fs::write(&registry, "# concurrent edit").unwrap();
     assert_eq!(
-        commit_changes(changes, &originals, drop),
+        commit::apply(changes, &originals, drop),
         Err(file::Error::ConfigChanged { path: registry.clone() })
     );
     assert_eq!(fs::read(registry).unwrap(), b"# concurrent edit");
-    assert_eq!(shell::read_file(&config), Ok(file::File::Missing { path: config }));
+    assert_eq!(filesystem::read_file(&config), Ok(file::File::Missing { path: config }));
 }
 
 #[cfg(unix)]
@@ -276,10 +278,10 @@ fn a_config_file_that_is_a_link_keeps_its_link() {
     let (real, link) = (dir.path().join("real.toml"), dir.path().join("sofi.toml"));
     fs::write(&real, "old").unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let originals = BTreeMap::from([(link.clone(), shell::read_file(&link))]);
+    let originals = BTreeMap::from([(link.clone(), filesystem::read_file(&link))]);
     let changes =
         FileChanges::new().with_project_edit(link.clone(), b"new".to_vec(), Expected::OriginalRead);
-    commit_changes(changes, &originals, drop).unwrap();
+    commit::apply(changes, &originals, drop).unwrap();
     assert_eq!(
         (fs::read_to_string(&real).unwrap(), fs::symlink_metadata(&link).unwrap().is_symlink()),
         ("new".to_owned(), true)
@@ -295,14 +297,14 @@ fn copied_vendor_file_is_isolated_clamps_permissions_and_rejects_symlinks() {
     let dst = vendor.join("kit@1.0.0/run.js");
     fs::create_dir_all(src.parent().unwrap()).unwrap();
     fs::write(&src, "export const v = 1;\n").unwrap();
-    shell::chmod(&src, 0o777).unwrap();
+    filesystem::chmod(&src, 0o777).unwrap();
 
     let changes = FileChanges::new().with_copy(
         file::CopyPair { from: src.clone(), to: dst.clone() },
         Some(vendor.clone()),
         Some(0o755),
     );
-    commit_changes(changes, &BTreeMap::new(), drop).unwrap();
+    commit::apply(changes, &BTreeMap::new(), drop).unwrap();
     assert_eq!(fs::read_to_string(&dst).unwrap(), "export const v = 1;\n");
     assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o7777, 0o755);
 
@@ -319,7 +321,7 @@ fn copied_vendor_file_is_isolated_clamps_permissions_and_rejects_symlinks() {
         Some(0o644),
     );
     assert_eq!(
-        commit_changes(symlink_src, &BTreeMap::new(), drop),
+        commit::apply(symlink_src, &BTreeMap::new(), drop),
         Err(file::Error::Symlink { link })
     );
 
@@ -331,7 +333,7 @@ fn copied_vendor_file_is_isolated_clamps_permissions_and_rejects_symlinks() {
         Some(0o644),
     );
     assert_eq!(
-        commit_changes(symlink_dst, &BTreeMap::new(), drop),
+        commit::apply(symlink_dst, &BTreeMap::new(), drop),
         Err(file::Error::Symlink { link: dst })
     );
 }

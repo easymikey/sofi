@@ -5,13 +5,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::build::bundle::BundleError;
-use crate::{
-    PackageId, PackageName,
-    packages::exports::{ResolverFs, is_relative_or_internal, split_bare},
-};
+use crate::build::bundle::error::BundleError;
+use crate::packages::exports::{ResolverFs, is_relative_or_internal, split_bare};
 use oxc_resolver::{EnforceExtension, ResolveOptions, ResolverGeneric};
+use serde_json::Value;
 use sofi_core::exports::{BROWSER, browser_entry, export_target};
+use sofi_types::package_name::{PackageId, PackageName};
 
 /// A resolved ESM package directory (canonicalized when available on disk).
 #[derive(Debug, Clone)]
@@ -20,7 +19,7 @@ pub(in crate::build) struct RegisteredPackage {
     pub(crate) canonical: PathBuf,
     name: Option<String>,
     entry: String,
-    exports: Option<serde_json::Value>,
+    exports: Option<Value>,
     native_exports: bool,
 }
 
@@ -308,23 +307,23 @@ fn read_package_dir(root: &Path) -> Result<Option<RegisteredPackage>, BundleErro
 
 fn load_package_dir(root: &Path) -> Result<RegisteredPackage, BundleError> {
     let path = root.join("package.json");
-    let read = crate::files::read::text_bytes(&path)
+    let read = sofi_fs::read_text_bytes(&path)
         .map_err(|source| BundleError::Io { path: path.clone(), source })?;
-    let mut json: serde_json::Value = serde_json::from_slice(&read)
+    let mut json: Value = serde_json::from_slice(&read)
         .map_err(|source| BundleError::PackageManifest { path, source })?;
     Ok(RegisteredPackage {
         root: root.into(),
         canonical: canonicalize_or_keep(root),
-        name: json.get("name").and_then(serde_json::Value::as_str).map(str::to_owned),
+        name: json.get("name").and_then(Value::as_str).map(str::to_owned),
         entry: browser_entry(&json),
         native_exports: json.get("exports").is_some_and(native_exports),
-        exports: json.get_mut("exports").map(serde_json::Value::take),
+        exports: json.get_mut("exports").map(Value::take),
     })
 }
 
 // Keep legacy folder mappings, arrays and encoded targets on sofi's rules.
 // Oxc 11.25 also continues to the next condition after a nested null.
-fn native_exports(value: &serde_json::Value) -> bool {
+fn native_exports(value: &Value) -> bool {
     let Some(map) = value.as_object() else { return false };
     map.iter().all(|(key, target)| {
         (key == "." || key.starts_with("./"))
@@ -336,8 +335,7 @@ fn native_exports(value: &serde_json::Value) -> bool {
     })
 }
 
-fn native_target(value: &serde_json::Value) -> bool {
-    use serde_json::Value;
+fn native_target(value: &Value) -> bool {
     match value {
         Value::String(path) => {
             sofi_types::exports::is_package_target(path) && !path.contains(['%', '?', '#', '\\'])

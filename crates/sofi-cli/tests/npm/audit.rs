@@ -50,7 +50,8 @@ fn lines(bytes: &[u8]) -> TestResult<Vec<String>> {
 mod tests {
     use rstest::rstest;
 
-    use crate::npm::audit::*;
+    use crate::npm::audit::{ICONS, KIT, audit, lines, project};
+    use crate::support::MiniRegistry;
 
     #[rstest]
     #[case::an_advisory_of_a_pinned_package_is_a_line_and_exit_status_1(

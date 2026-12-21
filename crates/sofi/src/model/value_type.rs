@@ -5,10 +5,8 @@ use core::fmt::Write as _;
 use oxc_ast::ast::{TSType, TSTypeName, TSTypeReference};
 use oxc_span::GetSpan;
 
-use crate::model::{
-    HostKind,
-    typescript::{TypeLookup, type_arguments, union_members, unparen},
-};
+use crate::model::typescript::{TypeLookup, type_arguments, union_members, unparen};
+use sofi_codegen::ir::HostKind;
 
 /// Partitions a type's top-level union members into `(host_arms, rest_arms)`.
 pub(in crate::model) fn split_host_arms<'a>(
@@ -113,10 +111,12 @@ pub(in crate::model) fn host_name_kind<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{
-        Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind,
-        ValueType, typescript::parse_type,
+    use crate::manifest::declarations::{self, Declarations};
+    use crate::model::typescript::{TypeLookup, parse_in, parse_type};
+    use sofi_codegen::ir::{
+        Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
     };
+    use std::path::Path;
 
     fn lit(values: &[&str]) -> ValueKind {
         ValueKind::Union(
@@ -437,11 +437,6 @@ mod tests {
         #[case] expr: &str,
         #[case] expected: ValueType,
     ) {
-        use std::path::Path;
-
-        use crate::manifest::declarations::{self, Declarations};
-        use crate::model::typescript::{TypeLookup, parse_in};
-
         let defs = declarations::parse(
             "type List<T> = [...T];
              type Tail<H, T> = [H, ...T];
@@ -466,11 +461,6 @@ mod tests {
     }
 
     fn parse_dts(file: &str, dts: &str, expr: &str) -> ValueType {
-        use std::path::Path;
-
-        use crate::manifest::declarations::{self, Declarations};
-        use crate::model::typescript::{TypeLookup, parse_in};
-
         let defs = declarations::parse(dts, |_| declarations::Resolution::Nowhere(None));
         let package =
             Declarations::new(Path::new("").into(), [(file.into(), defs)].into(), None, None);

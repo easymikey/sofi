@@ -3,11 +3,14 @@
 use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
 use crate::build::bundle::{
-    BundleError,
+    error::BundleError,
     registry::PackageRegistry,
     trace::{ModuleGraph, ParsedModule, trace_graph},
 };
 use oxc_allocator::Allocator;
+use oxc_ast::ast::ImportDeclarationSpecifier::{
+    ImportDefaultSpecifier, ImportNamespaceSpecifier, ImportSpecifier,
+};
 use oxc_ast::{
     ast::{
         ExportDefaultDeclarationKind, Expression, ModuleDeclaration, ModuleExportName, Statement,
@@ -330,7 +333,7 @@ fn visit_top_statement(ctx: &mut RewriteCtx<'_>, stmt: &Statement<'_>) -> Result
 }
 
 fn is_type_import_spec(specifier: &oxc_ast::ast::ImportDeclarationSpecifier<'_>) -> bool {
-    matches!(specifier, oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(s) if s.import_kind.is_type())
+    matches!(specifier, ImportSpecifier(s) if s.import_kind.is_type())
 }
 
 fn rewrite_import(
@@ -370,9 +373,6 @@ fn push_import_binding(
     mod_var: &str,
     specifier: &oxc_ast::ast::ImportDeclarationSpecifier<'_>,
 ) {
-    use oxc_ast::ast::ImportDeclarationSpecifier::{
-        ImportDefaultSpecifier, ImportNamespaceSpecifier, ImportSpecifier,
-    };
     match specifier {
         ImportDefaultSpecifier(s) => {
             let local = s.local.name.as_str();

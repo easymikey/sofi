@@ -14,15 +14,15 @@ use sofi_core::{
 };
 use sofi_fs::OutputStatus;
 
-use crate::generate::job::{Job, JobOutput};
+use crate::generate::job::{Destination, Job};
 
 /// What `job` would change, or every problem with it.
 pub(crate) fn plan(job: &Job, mut generated: CodegenOutput) -> Result<CodegenChanges, Errors> {
-    let disk = read_reconciliation_entries(job.output(), &mut generated).map_err(Errors::from)?;
-    reconcile_job(job, generated, &disk)
+    let disk = read_output_entries(job.output(), &mut generated).map_err(Errors::from)?;
+    reconcile_outputs(job, generated, &disk)
 }
 
-fn reconcile_job(
+fn reconcile_outputs(
     job: &Job,
     generated: CodegenOutput,
     disk: &BTreeMap<PathBuf, DiskEntry>,
@@ -55,10 +55,10 @@ fn combine_conflicts(root: &Path, conflicts: NonEmptyVec<ForeignFileConflict>) -
         .fold(first, Errors::combine)
 }
 
-fn managed_outputs(output: &JobOutput, generated: &CodegenOutput) -> Vec<ManagedOutput> {
+fn managed_outputs(output: &Destination, generated: &CodegenOutput) -> Vec<ManagedOutput> {
     match output {
-        JobOutput::ModuleDir { dir, .. } => vec![ManagedOutput::ModuleDir(dir.clone())],
-        JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => {
+        Destination::ModuleDir { dir, .. } => vec![ManagedOutput::ModuleDir(dir.clone())],
+        Destination::File { .. } | Destination::FilePerManifest { .. } => {
             generated.files.keys().cloned().map(ManagedOutput::SingleFile).collect()
         }
     }
@@ -75,14 +75,14 @@ fn reconcile_error(root: &Path, conflict: ForeignFileConflict) -> Error {
 
 /// Omits identical outputs from both sides of reconciliation. Only changed
 /// and stale generated files need their previous contents for CLI diffs.
-fn read_reconciliation_entries(
-    output: &JobOutput,
+fn read_output_entries(
+    output: &Destination,
     generated: &mut CodegenOutput,
 ) -> Result<BTreeMap<PathBuf, DiskEntry>, Error> {
     let root = output.root();
     let module_dir = match output {
-        JobOutput::ModuleDir { dir, .. } => Some(dir.as_path()),
-        JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => None,
+        Destination::ModuleDir { dir, .. } => Some(dir.as_path()),
+        Destination::File { .. } | Destination::FilePerManifest { .. } => None,
     };
     let listed = module_dir
         .map(|dir| list_module_siblings(root, dir, &generated.files))
@@ -151,11 +151,12 @@ mod tests {
 
     use rstest::rstest;
     use sofi::CodegenOutput;
+    use sofi_core::codegen::{self, CodegenSettings, Layout};
     use sofi_core::report::reconcile::{DiskEntry, GENERATED_HEADER};
 
     use crate::generate::{
-        changes::{read_reconciliation_entries, reconcile_job},
-        job::{CodegenSettings, Job, JobInputs, Layout, codegen},
+        changes::{read_output_entries, reconcile_outputs},
+        job::{self, Job},
     };
 
     fn generated_output(file: &str) -> CodegenOutput {
@@ -167,7 +168,7 @@ mod tests {
 
     fn job(output: &str, layout: Layout) -> Job {
         Job::prepare(
-            JobInputs {
+            job::Inputs {
                 manifests: vec!["a.json".into()],
                 settings: CodegenSettings {
                     output: output.into(),
@@ -211,8 +212,8 @@ mod tests {
             ]),
             ..CodegenOutput::default()
         };
-        let disk = read_reconciliation_entries(job.output(), &mut output).unwrap();
-        let changes = reconcile_job(&job, output, &disk).unwrap();
+        let disk = read_output_entries(job.output(), &mut output).unwrap();
+        let changes = reconcile_outputs(&job, output, &disk).unwrap();
         assert_eq!(
             changes.write,
             BTreeMap::from([(modules.join("mod.rs"), (Some(old.clone()), new))])
@@ -235,7 +236,8 @@ mod tests {
     ) {
         let disk: BTreeMap<PathBuf, DiskEntry> =
             on_disk.map(|entry| (PathBuf::from("a.rs"), entry)).into_iter().collect();
-        let result = reconcile_job(&job("out/a.rs", Layout::File), generated_output("a.rs"), &disk);
+        let result =
+            reconcile_outputs(&job("out/a.rs", Layout::File), generated_output("a.rs"), &disk);
         assert_eq!(result.err().is_some(), is_foreign);
     }
 
@@ -252,7 +254,7 @@ mod tests {
     ) {
         let disk = BTreeMap::from([(PathBuf::from(file), DiskEntry::Utf8("// mine".to_owned()))]);
 
-        let errors: Vec<_> = reconcile_job(&job(output, layout), generated_output(file), &disk)
+        let errors: Vec<_> = reconcile_outputs(&job(output, layout), generated_output(file), &disk)
             .unwrap_err()
             .into_iter()
             .map(|error| (error.diagnostic_code(), error.to_string()))

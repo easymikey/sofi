@@ -6,7 +6,11 @@ use std::{
     sync::Arc,
 };
 
-use sofi::{Cache, PackageName, used::UsedMentions};
+use sofi::{
+    Cache, PackageName,
+    build::bundle::{self, BundleError, PackageRegistry},
+    used::UsedMentions,
+};
 use sofi_core::{
     command::VendorError,
     config::{Dependency, Source},
@@ -20,10 +24,9 @@ use sofi_core::{
 };
 
 use crate::{
-    bundle::{self, BundleError, PackageRegistry},
     generate::{configured, report},
     render::GenerationError,
-    shell,
+    shell::{filesystem, listing},
 };
 
 // The shell exchange carries rendered stderr lines. Resolve typed diagnostics here,
@@ -131,7 +134,7 @@ fn collect_entry_specifiers(
 }
 
 fn jobs_from_config(request: &VendorRequest) -> Result<Vec<GenerationJob>, Vec<String>> {
-    let Ok(text) = shell::read_text(&request.config) else {
+    let Ok(text) = filesystem::read_text(&request.config) else {
         return Ok(Vec::new());
     };
     let (dir, entries) = sofi_core::config::read_file(&request.config, &text)
@@ -175,7 +178,7 @@ fn config_dep_job(
 }
 
 fn read_custom_elements(pkg_dir: &Path) -> Option<String> {
-    let text = shell::read_text(pkg_dir.join("package.json")).ok()?;
+    let text = filesystem::read_text(pkg_dir.join("package.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     json.get("customElements").and_then(serde_json::Value::as_str).map(str::to_owned)
 }
@@ -201,7 +204,7 @@ fn package_entry_specifiers(
     if generated_roots.contains(&canonicalize_or_keep(pkg_dir)) {
         return Ok(Vec::new());
     }
-    let Ok(text) = shell::read_text(pkg_dir.join("package.json")) else {
+    let Ok(text) = filesystem::read_text(pkg_dir.join("package.json")) else {
         return Ok(Vec::new());
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -261,7 +264,7 @@ fn collect_package_targets(request: &VendorRequest) -> Result<Vec<PackageTarget>
 
 fn library_target(root: &Path) -> Result<Option<PackageTarget>, VendorError> {
     let pkg_json_path = root.join("package.json");
-    let Ok(text) = shell::read_text(&pkg_json_path) else {
+    let Ok(text) = filesystem::read_text(&pkg_json_path) else {
         return Ok(None);
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -310,7 +313,7 @@ fn plan_bundled(
         .collect();
 
     let bundle_matches =
-        shell::guarded_output_matches(&request.dir, &dest, bundled.code.as_bytes())
+        filesystem::guarded_output_matches(&request.dir, &dest, bundled.code.as_bytes())
             .map_err(lines)?;
     if request.check {
         return bundled_check_outcome(bundle_url, dest, bundle_matches, (removals, &asset_pairs));
@@ -421,8 +424,8 @@ fn select_target_files(
         return verify_bundle_file(request, target, name, bundle_path);
     }
     let all_files =
-        shell::list_package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
-    let Ok(text) = shell::read_text(target.root.join("package.json")) else {
+        listing::package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
+    let Ok(text) = filesystem::read_text(target.root.join("package.json")) else {
         return Ok(Vec::new());
     };
     let browser: PackageJson = serde_json::from_str(&text).unwrap_or_default();
@@ -445,8 +448,8 @@ fn verify_bundle_file(
     bundle_path: &Path,
 ) -> Result<Vec<PathBuf>, Vec<String>> {
     let selected = vec![bundle_path.to_path_buf()];
-    let listed = shell::list_package_files(&target.root, Some(&request.dir), Some(&selected))
-        .map_err(lines)?;
+    let listed =
+        listing::package_files(&target.root, Some(&request.dir), Some(&selected)).map_err(lines)?;
     if !listed.iter().any(|file| file == bundle_path) {
         return Err(lines(VendorError::MissingBundle {
             name: name.clone(),
@@ -478,7 +481,7 @@ fn target_asset_pairs(
         return Ok(Vec::new());
     };
     let all_files =
-        shell::list_package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
+        listing::package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
     let ordinary: Vec<&PathBuf> = all_files
         .iter()
         .filter(|file| sofi_core::package_json::ordinary_package_file(file))
@@ -518,7 +521,7 @@ fn copy_write(pair: &CopyPair) -> VendorWrite {
 fn changed_copy_pairs(pairs: &[CopyPair]) -> Result<Vec<&CopyPair>, Vec<String>> {
     pairs
         .iter()
-        .filter_map(|pair| match shell::check_copy_with_mode(pair, |_| VENDORED_FILE_MODE) {
+        .filter_map(|pair| match filesystem::check_copy_with_mode(pair, |_| VENDORED_FILE_MODE) {
             Ok(CopyStatus::Unchanged) => None,
             Ok(CopyStatus::Copy { .. }) => Some(Ok(pair)),
             Err(err) => Some(Err(lines(err))),
@@ -571,10 +574,8 @@ fn is_bundle_filename(name: &str) -> bool {
 mod tests {
     use std::error::Error as _;
 
-    use crate::{
-        bundle::{BundleError, PackageRegistry},
-        vendor_exec::{PlanningError, library_target, lines},
-    };
+    use crate::vendor_exec::{PlanningError, library_target, lines};
+    use sofi::build::bundle::{BundleError, PackageRegistry};
 
     #[test]
     fn registry_error_does_not_repeat_raw_credentials_from_an_invalid_name() {

@@ -3,5 +3,3 @@
 
 pub(crate) mod cem;
 pub(crate) mod declarations;
-
-pub(crate) use sofi_codegen::ir::Deprecated;

@@ -9,13 +9,13 @@ use crate::model::eval::ir::{
 use crate::model::eval::object::{eval_mapped, eval_members, prop_key};
 use crate::model::eval::printer::format_ts_type;
 use crate::model::eval::references::{eval_import_common, eval_type_query, eval_type_ref};
-use crate::model::eval::template::{eval_tpl_lit, tpl_quasi_str};
+use crate::model::eval::template;
 use crate::model::eval::{EvalScope, EvalState, record_cutoff, span_pair, tick_state};
 use crate::model::typescript::unparen;
-use crate::model::{HostKind, Presence, UnionMember};
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ObjectPropertyKind, TSLiteral, TSTupleElement, TSType,
 };
+use sofi_codegen::ir::{HostKind, Presence, UnionMember};
 
 pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
@@ -37,7 +37,7 @@ pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
         TSType::TSSymbolKeyword(_) => EvalType::Symbol,
         TSType::TSObjectKeyword(_) => EvalType::ObjectKeyword,
         TSType::TSLiteralType(lit) => eval_lit(&lit.literal),
-        TSType::TSTemplateLiteralType(tpl) => eval_tpl_lit(scope, tpl, state),
+        TSType::TSTemplateLiteralType(literal) => template::evaluate(scope, literal, state),
         TSType::TSArrayType(arr) => eval_array(scope, &arr.element_type, ty, state),
         TSType::TSTupleType(tuple) => eval_tuple(scope, &tuple.element_types, state),
         TSType::TSTypeLiteral(lit) => {
@@ -82,12 +82,13 @@ fn eval_lit<'a>(lit: &TSLiteral<'a>) -> EvalType<'a> {
         TSLiteral::BigIntLiteral(bi) => {
             EvalType::StringLit { value: bi.value.as_str().to_owned(), label: None }
         }
-        TSLiteral::TemplateLiteral(tpl) => {
-            let value = tpl.quasis.first().map(tpl_quasi_str).unwrap_or_default().to_owned();
+        TSLiteral::TemplateLiteral(literal) => {
+            let value =
+                literal.quasis.first().map(template::quasi_text).unwrap_or_default().to_owned();
             EvalType::StringLit { value, label: None }
         }
-        TSLiteral::UnaryExpression(u) => {
-            crate::numbers::unary(u).map(number_literal).unwrap_or(EvalType::Unknown)
+        TSLiteral::UnaryExpression(unary) => {
+            crate::numbers::unary_literal(unary).map(number_literal).unwrap_or(EvalType::Unknown)
         }
     }
 }
@@ -165,7 +166,7 @@ pub(in crate::model::eval) fn eval_const_expr<'ar, 'a>(
         Expression::BooleanLiteral(b) => EvalType::BooleanLit(b.value),
         Expression::NullLiteral(_) => EvalType::Null,
         Expression::UnaryExpression(_) | Expression::BinaryExpression(_) => {
-            crate::numbers::constant(expr, |_| None)
+            crate::numbers::evaluate(expr, |_| None)
                 .map(number_literal)
                 .unwrap_or(EvalType::Unresolved)
         }

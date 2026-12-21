@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use crate::support::{KIT, MiniRegistry, TestResult, stderr, stdout};
+use crate::support::TestResult;
 
 /// `sofi <command> <args>` in `dir` with the cache `dir/cache`, an empty home
 /// and no terminal on stdin.
@@ -34,7 +34,8 @@ fn ui_kit() -> PathBuf {
 #[cfg(test)]
 mod tests {
 
-    use crate::npm::init::*;
+    use crate::npm::init::{project, sofi, ui_kit};
+    use crate::support::{KIT, MiniRegistry, stderr, stdout};
 
     #[test]
     fn init_with_every_flag_and_no_terminal_does_what_sofi_add_does() {

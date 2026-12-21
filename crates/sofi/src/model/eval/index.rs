@@ -1,16 +1,16 @@
 //! Indexed access and `keyof` across objects, arrays, tuples and unions.
 
-use crate::model::Presence;
 use crate::model::eval::expression::eval_ts_type;
 use crate::model::eval::ir::{
     EvalObject, EvalTupleElem, EvalType, NumKey, ObjectLayer, PropKey, TupleKind, eval_key,
     make_union, number_literal, union_items,
 };
-use crate::model::eval::object::{lookup_object_prop, obj_keys};
+use crate::model::eval::object;
 use crate::model::eval::template::TemplatePattern;
 use crate::model::eval::{EvalScope, EvalState, record_cutoff, tick_state};
 use oxc_ast::ast::{TSIndexedAccessType, TSTypeOperator, TSTypeOperatorOperator};
 use oxc_ecmascript::ToUint32 as _;
+use sofi_codegen::ir::Presence;
 use std::collections::BTreeSet;
 
 pub(in crate::model::eval) fn eval_indexed_access<'ar, 'a>(
@@ -45,13 +45,11 @@ fn index_non_union<'a>(
     idx: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    use EvalType::{Any, Cutoff, Never, Unresolved};
-
     match (obj, idx) {
-        (Never, _) | (_, Never) => Never,
-        (Cutoff, _) | (_, Cutoff) => Cutoff,
-        (Unresolved, _) | (_, Unresolved) => Unresolved,
-        (Any, _) | (_, Any) => Any,
+        (EvalType::Never, _) | (_, EvalType::Never) => EvalType::Never,
+        (EvalType::Cutoff, _) | (_, EvalType::Cutoff) => EvalType::Cutoff,
+        (EvalType::Unresolved, _) | (_, EvalType::Unresolved) => EvalType::Unresolved,
+        (EvalType::Any, _) | (_, EvalType::Any) => EvalType::Any,
         (object, index) => index_concrete(object, index, state),
     }
 }
@@ -166,7 +164,7 @@ fn index_object_key<'a>(
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    lookup_object_prop(obj, key, state).map(optionalize).unwrap_or(EvalType::Unresolved)
+    object::lookup(obj, key, state).map(optionalize).unwrap_or(EvalType::Unresolved)
 }
 
 fn index_object_broad<'a>(
@@ -174,10 +172,10 @@ fn index_object_broad<'a>(
     numeric_only: bool,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    let values: Vec<_> = obj_keys(obj)
+    let values: Vec<_> = object::keys(obj)
         .into_iter()
         .filter(|k| !numeric_only || k.is_numeric)
-        .filter_map(|k| lookup_object_prop(obj, &k, state))
+        .filter_map(|k| object::lookup(obj, &k, state))
         .map(optionalize)
         .collect();
     let sig_values =
@@ -300,7 +298,7 @@ fn keyof_object<'a>(obj: &EvalObject<'a>) -> EvalType<'a> {
     if has_index_sig(obj, false) {
         return make_union([EvalType::String, EvalType::Number]);
     }
-    let keys = obj_keys(obj);
+    let keys = object::keys(obj);
     if keys.is_empty() && has_index_sig(obj, true) {
         return EvalType::Number;
     }

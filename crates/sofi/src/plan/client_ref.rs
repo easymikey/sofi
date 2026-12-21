@@ -3,11 +3,14 @@
 #[cfg(test)]
 mod tests {
     use crate::{
-        leptos::Leptos,
         manifest::declarations::{self, Declarations, Resolution},
-        model::elements,
+        model::from_manifest::elements,
     };
-    use sofi_codegen::engine::{ModuleImports, PreparedModule};
+    use sofi_codegen::{
+        Leptos,
+        engine::{ModuleImports, PreparedModule},
+        ir::Element,
+    };
 
     fn getter_body<'a>(code: &'a str, name: &str) -> &'a str {
         let (_, getter) = code.split_once(&["pub fn ", name, "("].concat()).unwrap();
@@ -28,7 +31,7 @@ mod tests {
             && body.contains("dyn_into(value)")
     }
 
-    fn widget(elements: &[crate::model::Element]) -> String {
+    fn widget(elements: &[Element]) -> String {
         let input = PreparedModule {
             imports: Some(ModuleImports {
                 json: r#"{"imports":{}}"#.to_owned(),

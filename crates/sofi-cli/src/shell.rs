@@ -3,12 +3,12 @@
 //! the core's plans make.
 
 mod archive;
-mod commit;
-mod filesystem;
-mod generation;
-mod http;
-mod listing;
-mod registry;
+pub(crate) mod commit;
+pub(crate) mod filesystem;
+pub(crate) mod generation;
+pub(crate) mod http;
+pub(crate) mod listing;
+pub(crate) mod registry;
 
 use sofi_core::fetch::{self, RegistryError};
 
@@ -18,16 +18,6 @@ use sofi_core::{
     package_name::{PackageId, PackageName},
     secret::Text,
 };
-
-pub(crate) use commit::{PublishedFiles, commit_changes};
-pub(crate) use filesystem::{
-    check_copy, check_copy_with_mode, chmod, guarded_output_matches, read_file, read_merged_npmrc,
-    read_text,
-};
-pub(crate) use generation::{compare_manifests, lint_markup};
-pub(crate) use http::{HttpPool, fetch_advisories, fetch_packument};
-pub(crate) use listing::{list_package_files, list_vendored_files};
-pub(crate) use registry::{fetch, in_cache};
 
 /// `package` could not be put into the cache because of `source`.
 fn download_error(package: &fetch::Package, source: RegistryError) -> fetch::Error {

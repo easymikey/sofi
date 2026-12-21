@@ -3,7 +3,8 @@
 use crate::build::{digest, safe_destination, write_changed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use sofi_fs as fs;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
 use std::{collections::BTreeMap, io, path::Path};
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -16,8 +17,7 @@ struct Stamp {
 }
 
 #[cfg(unix)]
-fn stamp(metadata: &fs::Metadata) -> Option<Stamp> {
-    use std::os::unix::fs::MetadataExt as _;
+fn stamp(metadata: &sofi_fs::Metadata) -> Option<Stamp> {
     // Coarse timestamps cannot distinguish a same-size in-place rewrite.
     (metadata.is_file()
         && metadata.ino() != 0
@@ -33,7 +33,7 @@ fn stamp(metadata: &fs::Metadata) -> Option<Stamp> {
 }
 
 #[cfg(not(unix))]
-fn stamp(_: &fs::Metadata) -> Option<Stamp> {
+fn stamp(_: &sofi_fs::Metadata) -> Option<Stamp> {
     None
 }
 
@@ -50,7 +50,7 @@ const NAME: &str = "sofi-local-digests-v1.json";
 impl Index {
     pub(in crate::build) fn load(out: &Path) -> io::Result<Self> {
         let path = safe_destination(out, Path::new(NAME))?;
-        Ok(fs::open(path).map(read_index).unwrap_or_default())
+        Ok(sofi_fs::open(path).map(read_index).unwrap_or_default())
     }
 
     pub(in crate::build) fn save(&self, out: &Path) -> io::Result<()> {
@@ -61,10 +61,10 @@ impl Index {
     pub(in crate::build) fn hash(
         &mut self,
         path: &Path,
-        open: impl FnOnce(&Path) -> io::Result<fs::File>,
+        open: impl FnOnce(&Path) -> io::Result<sofi_fs::File>,
     ) -> io::Result<String> {
         let key = digest(path.as_os_str().as_encoded_bytes());
-        let before = stamp(&fs::metadata(path)?);
+        let before = stamp(&sofi_fs::metadata(path)?);
         let matching = self.previous.remove(&key).filter(|(old, _)| Some(old) == before.as_ref());
         let reusable = matching.as_ref().is_some_and(|(s, _)| settled(s, self.certified_at));
         self.recertify |= matching.is_some() && !reusable;
@@ -93,13 +93,13 @@ fn save_index(path: &Path, index: &Index) -> io::Result<()> {
         return write_changed(path, &serde_json::to_vec(&index.current)?);
     }
     // Identical bytes still need a new certification time after a racy rehash.
-    fs::replace(path, &serde_json::to_vec(&index.current)?)
+    sofi_fs::replace(path, &serde_json::to_vec(&index.current)?)
 }
 
-fn read_index(file: fs::File) -> Index {
-    let certified_at = fs::modified_nanos(&file);
+fn read_index(file: sofi_fs::File) -> Index {
+    let certified_at = sofi_fs::modified_nanos(&file);
     Index {
-        previous: fs::read_file_bytes(file)
+        previous: sofi_fs::read_file_bytes(file)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default(),
@@ -117,13 +117,13 @@ fn settled(stamp: &Stamp, certified_at: Option<u128>) -> bool {
 fn read_verified(
     path: &Path,
     before: Option<&Stamp>,
-    open: impl FnOnce(&Path) -> io::Result<fs::File>,
+    open: impl FnOnce(&Path) -> io::Result<sofi_fs::File>,
 ) -> io::Result<(Option<Stamp>, String)> {
     // These inputs include both source files and arbitrary binary assets.
     let mut hash = Sha256::new();
     io::copy(&mut open(path)?, &mut hash)?;
     let hash = data_encoding::HEXLOWER.encode(&hash.finalize());
-    let after = stamp(&fs::metadata(path)?).filter(|s| Some(s) == before);
+    let after = stamp(&sofi_fs::metadata(path)?).filter(|s| Some(s) == before);
     Ok((after, hash))
 }
 

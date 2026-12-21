@@ -7,7 +7,11 @@ use std::{
 };
 
 use oxc_allocator::Allocator;
-use sofi_types::pin::Pins;
+use sofi_types::{
+    codegen::{Diagnostic, Error, Input},
+    import_base::ImportBase,
+    pin::Pins,
+};
 #[cfg(feature = "packages")]
 use sofi_types::{
     package_name::{PackageId, PackageName},
@@ -16,23 +20,23 @@ use sofi_types::{
 
 #[cfg(feature = "packages")]
 use crate::plan::import_map::CachedPackage;
-use crate::{
-    Diagnostic, Error, ImportBase, Input,
-    manifest::cem::Manifest,
-    manifest::declarations::{self, LoadedDeclarations},
-    packages::exports::{self, DeclarationSources, Library, Packages, dir_or_here},
-    plan::import_map::Imports,
-};
 #[cfg(feature = "packages")]
 use crate::{
     build_host::env_path,
     packages::{Cache, sofi_toml_pins},
 };
+use crate::{
+    manifest::cem::Manifest,
+    manifest::declarations::{self, LoadedDeclarations},
+    packages::exports::{self, DeclarationSources, Library, Packages, dir_or_here},
+    plan::import_map::DependencyImports,
+};
 
-pub(crate) use sofi_fs::{read_text_bytes as text_bytes, text_file_too_large};
+#[cfg(feature = "tooling")]
+use crate::used::{SourceFile, SourceKind};
 
 pub(crate) fn text(path: &Path) -> io::Result<String> {
-    oxc_resolver::FileSystemOs::validate_string(text_bytes(path)?)
+    oxc_resolver::FileSystemOs::validate_string(sofi_fs::read_text_bytes(path)?)
 }
 
 // Best-effort probes still tolerate unreadable files, but size violations are fatal.
@@ -51,7 +55,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) source: String,
     /// The manifest parsed once, or why it is malformed, which generation
     /// reports.
-    pub(crate) manifest: Result<ManifestInputs<'a>, Error>,
+    pub(crate) manifest: Result<LoadedManifest<'a>, Error>,
     /// The package.json next to the manifest, when it was read.
     pub(crate) package_json: Option<PackageJson>,
     /// CSS source files read for `pub mod tokens`.
@@ -61,7 +65,7 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// A manifest that parsed, with what depends on it.
-pub(crate) struct ManifestInputs<'a> {
+pub(crate) struct LoadedManifest<'a> {
     pub(crate) manifest: Manifest,
     /// The `.d.ts` files the manifest's types come from.
     pub(crate) declarations: LoadedDeclarations<'a>,
@@ -77,7 +81,7 @@ pub(crate) struct PackageJson {
     /// The document, or what the JSON parser says about it.
     pub(crate) value: Result<serde_json::Value, serde_json::Error>,
     /// The import map of the library's dependencies.
-    pub(crate) imports: Imports,
+    pub(crate) imports: DependencyImports,
 }
 
 #[cfg(test)]
@@ -93,7 +97,7 @@ pub(crate) fn fixture(json: &str) -> Result<Inputs<'static>, Error> {
         .map_err(|error| Error::Json { path: PathBuf::from(&source), source: error })?;
     Ok(Inputs {
         source,
-        manifest: Ok(ManifestInputs {
+        manifest: Ok(LoadedManifest {
             manifest,
             declarations: LoadedDeclarations { graph, modules: std::collections::BTreeMap::new() },
             cache_diagnostics: Vec::new(),
@@ -106,7 +110,7 @@ pub(crate) fn fixture(json: &str) -> Result<Inputs<'static>, Error> {
 
 /// The manifest, the package.json next to it (when readable) and the
 /// directory of `.d.ts` files.
-pub(crate) fn read<'a>(
+pub(crate) fn inputs<'a>(
     (allocator, manifest): (&'a Allocator, &Path),
     (types, tokens): (Option<&Path>, &[PathBuf]),
     import_base: Option<&ImportBase>,
@@ -176,7 +180,7 @@ pub(crate) fn read<'a>(
                 declarations::entries(&types_dir, &cem),
                 &scope,
             )?;
-            Ok(ManifestInputs { manifest: cem, declarations, cache_diagnostics })
+            Ok(LoadedManifest { manifest: cem, declarations, cache_diagnostics })
         }
         Err(source) => Err(Error::Json { path: manifest.to_path_buf(), source }),
     };
@@ -216,7 +220,7 @@ pub(crate) fn read<'a>(
 
 fn absent_inputs<'a>(
     manifest: &Path,
-    manifest_inputs: Option<&'a ManifestInputs<'_>>,
+    manifest_inputs: Option<&'a LoadedManifest<'_>>,
     config: Option<&'a (PathBuf, Pins)>,
 ) -> impl Iterator<Item = Input> + 'a {
     let adjacent_path = manifest.with_file_name("package.json");
@@ -239,7 +243,7 @@ fn portable_source(
     #[cfg(feature = "packages")] cache: Option<&Cache>,
     package_json: Option<&PackageDocument>,
 ) -> String {
-    let Some(rel) = cached_manifest_rel(
+    let Some(rel) = cached_manifest_path(
         manifest,
         #[cfg(feature = "packages")]
         cache,
@@ -266,7 +270,7 @@ fn portable_source(
     }
 }
 
-fn cached_manifest_rel(
+fn cached_manifest_path(
     manifest: &Path,
     #[cfg(feature = "packages")] cache: Option<&Cache>,
 ) -> Option<String> {
@@ -276,17 +280,17 @@ fn cached_manifest_rel(
     #[cfg(feature = "packages")]
     {
         cache
-            .and_then(|cache| npm_cache_rel(manifest, &cache.npm()))
-            .or_else(|| npm_layout_rel(manifest))
+            .and_then(|cache| npm_cache_path(manifest, &cache.npm()))
+            .or_else(|| npm_layout_path(manifest))
     }
     #[cfg(not(feature = "packages"))]
     {
-        npm_layout_rel(manifest)
+        npm_layout_path(manifest)
     }
 }
 
 #[cfg(feature = "packages")]
-fn npm_cache_rel(manifest: &Path, npm_dir: &Path) -> Option<String> {
+fn npm_cache_path(manifest: &Path, npm_dir: &Path) -> Option<String> {
     let under = manifest.strip_prefix(npm_dir).ok().map(Path::to_path_buf).or_else(|| {
         let real_manifest = sofi_fs::canonicalize(manifest).ok()?;
         let real_npm = sofi_fs::canonicalize(npm_dir).ok()?;
@@ -298,7 +302,7 @@ fn npm_cache_rel(manifest: &Path, npm_dir: &Path) -> Option<String> {
     Some(slashed_components(parts))
 }
 
-fn npm_layout_rel(manifest: &Path) -> Option<String> {
+fn npm_layout_path(manifest: &Path) -> Option<String> {
     let parts: Vec<_> = manifest.components().collect();
     let idx = parts.windows(3).position(is_npm_cache_triple)?;
     Some(slashed_components(parts.get(idx + 3..)?.iter().copied()))
@@ -443,34 +447,40 @@ fn read_imports(
     import_base: Option<&ImportBase>,
     pins: Option<&Pins>,
     cache: Option<&Cache>,
-) -> Result<Imports, Error> {
+) -> Result<DependencyImports, Error> {
     import_base
-        .map(|base| pins_imports(pins, base, cache))
+        .map(|base| imports_from_pins(pins, base, cache))
         .transpose()
         .map(Option::unwrap_or_default)
 }
 
 #[cfg(not(feature = "packages"))]
-fn read_imports(import_base: Option<&ImportBase>, pins: Option<&Pins>) -> Result<Imports, Error> {
-    import_base.map(|base| pins_imports(pins, base)).transpose().map(Option::unwrap_or_default)
+fn read_imports(
+    import_base: Option<&ImportBase>,
+    pins: Option<&Pins>,
+) -> Result<DependencyImports, Error> {
+    import_base.map(|base| imports_from_pins(pins, base)).transpose().map(Option::unwrap_or_default)
 }
 
 #[cfg(feature = "packages")]
-fn pins_imports(
+fn imports_from_pins(
     pins: Option<&Pins>,
     base: &ImportBase,
     cache: Option<&Cache>,
-) -> Result<Imports, Error> {
+) -> Result<DependencyImports, Error> {
     let read =
         |_: &PackageName, pin: &Pin| cache.map(|cache| cached(cache, pin)).unwrap_or(Ok(None));
-    pins.map(|pins| Imports::of_pins(pins, read, base.clone()))
-        .unwrap_or_else(|| Ok(Imports { base: base.clone(), ..Imports::default() }))
+    pins.map(|pins| DependencyImports::from_pins(pins, read, base.clone())).unwrap_or_else(|| {
+        Ok(DependencyImports { base: base.clone(), ..DependencyImports::default() })
+    })
 }
 
 #[cfg(not(feature = "packages"))]
-fn pins_imports(pins: Option<&Pins>, base: &ImportBase) -> Result<Imports, Error> {
-    pins.map(|pins| Imports::of_pins(pins, |_, _| Ok(None), base.clone()))
-        .unwrap_or_else(|| Ok(Imports { base: base.clone(), ..Imports::default() }))
+fn imports_from_pins(pins: Option<&Pins>, base: &ImportBase) -> Result<DependencyImports, Error> {
+    pins.map(|pins| DependencyImports::from_pins(pins, |_, _| Ok(None), base.clone()))
+        .unwrap_or_else(|| {
+            Ok(DependencyImports { base: base.clone(), ..DependencyImports::default() })
+        })
 }
 
 /// The JSON document at `path`, when it reads and parses.
@@ -514,12 +524,11 @@ fn types_dir(package_json: Option<&serde_json::Value>, dir: &Path) -> PathBuf {
 /// or the default project layout (`src/**/*.rs`, `templates/**/*`, `**/*.html`) when empty,
 /// skipping `target/`, `.git/`, `node_modules/`, `.unlazy/`, and `skip_vendor_dir`.
 #[cfg(feature = "tooling")]
-pub(crate) fn project_sources_with_scan(
+pub(crate) fn project_sources(
     root: &Path,
     skip_vendor_dir: Option<&Path>,
     scan: &[String],
-) -> io::Result<Vec<crate::used::SourceFile>> {
-    use crate::used::SourceFile;
+) -> io::Result<Vec<SourceFile>> {
     let vendor = skip_vendor_dir.map(|dir| vendor_dir(root, dir));
     let collected = match scan {
         [] => default_sources(root, vendor.as_ref())?,
@@ -559,7 +568,7 @@ pub(crate) fn scan_metadata(path: &Path) -> io::Result<Option<sofi_fs::Metadata>
 }
 
 #[cfg(feature = "tooling")]
-type ScanFiles = std::collections::BTreeMap<PathBuf, crate::used::SourceKind>;
+type ScanFiles = std::collections::BTreeMap<PathBuf, SourceKind>;
 
 #[cfg(feature = "tooling")]
 struct VendorDir {
@@ -667,7 +676,7 @@ struct ScanScope<'a> {
 
 #[cfg(feature = "tooling")]
 impl ScanScope<'_> {
-    fn kind(self, path: &Path, layout: ScanLayout<'_>) -> Option<crate::used::SourceKind> {
+    fn kind(self, path: &Path, layout: ScanLayout<'_>) -> Option<SourceKind> {
         match layout {
             ScanLayout::Default => source_kind(self.root, path),
             // Absolute targets outside the project can still have explicit source extensions.
@@ -713,7 +722,7 @@ fn collect_source_dir(
 #[cfg(feature = "tooling")]
 enum ScanEntry {
     Directory,
-    Source(crate::used::SourceKind),
+    Source(SourceKind),
 }
 
 #[cfg(feature = "tooling")]
@@ -752,7 +761,7 @@ fn visit_source_entry(
 }
 
 #[cfg(feature = "tooling")]
-fn add_source(path: PathBuf, kind: crate::used::SourceKind, mut files: ScanFiles) -> ScanFiles {
+fn add_source(path: PathBuf, kind: SourceKind, mut files: ScanFiles) -> ScanFiles {
     files.entry(path).or_insert(kind);
     files
 }
@@ -773,8 +782,7 @@ fn match_glob_segments(mut pat: &[GlobSegment], mut path: &[&str]) -> bool {
 }
 
 #[cfg(feature = "tooling")]
-pub(crate) fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
-    use crate::used::SourceKind;
+pub(crate) fn scan_file_kind(path: &Path) -> Option<SourceKind> {
     match path.extension().and_then(std::ffi::OsStr::to_str) {
         Some("rs") => Some(SourceKind::Rust),
         Some(
@@ -791,8 +799,7 @@ pub(crate) fn scan_file_kind(path: &Path) -> Option<crate::used::SourceKind> {
 }
 
 #[cfg(feature = "tooling")]
-fn source_kind(root: &Path, path: &Path) -> Option<crate::used::SourceKind> {
-    use crate::used::SourceKind;
+fn source_kind(root: &Path, path: &Path) -> Option<SourceKind> {
     let rel = path.strip_prefix(root).ok()?;
     if rel.starts_with("templates") {
         return scan_file_kind(rel);
@@ -816,10 +823,25 @@ fn should_skip_source_dir(dir: &Path, skip: Option<&Path>) -> bool {
 #[cfg(test)]
 #[cfg(feature = "packages")]
 mod tests {
-    use crate::files::read::*;
+    use crate::files::read::{InputPaths, imports_from_pins, inputs, portable_source};
     use crate::test_support::integrity;
+    use crate::{
+        packages::{Cache, exports::Packages, sofi_toml_pins},
+        plan::import_map::DependencyImports,
+    };
+    use oxc_allocator::Allocator;
     use sofi_test_common::fixture;
-    use sofi_types::integrity::Integrity;
+    use sofi_types::{
+        codegen::{Error, Input},
+        import_base::ImportBase,
+        integrity::Integrity,
+        package_name::PackageId,
+        pin::{Pin, Pins},
+    };
+    use std::{
+        io,
+        path::{Path, PathBuf},
+    };
 
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
     /// integrity of its tarball `lit 3.3.1`, and a cache that holds a package
@@ -859,15 +881,15 @@ mod tests {
         fixture::sparse(&oversized, 64 * 1024 * 1024 + 1).unwrap();
         let allocator = Allocator::default();
         let packages = Packages { cache: None, pins: None };
-        let result = read((&allocator, &manifest), (None, &[css]), None, packages);
+        let result = inputs((&allocator, &manifest), (None, &[css]), None, packages);
         assert!(matches!(result, Err(Error::Read { path, source })
             if path == oversized && source.kind() == io::ErrorKind::FileTooLarge));
     }
 
-    fn imports(dir: &Path) -> Imports {
+    fn imports(dir: &Path) -> DependencyImports {
         let cache = Cache::new(dir.join("cache"));
         let pins = sofi_toml_pins(dir).unwrap().map(|(_, pins)| pins);
-        pins_imports(pins.as_ref(), &ImportBase::default(), Some(&cache)).unwrap()
+        imports_from_pins(pins.as_ref(), &ImportBase::default(), Some(&cache)).unwrap()
     }
 
     #[test]
@@ -923,7 +945,7 @@ mod tests {
         let packages = Packages { cache: Some(&cache), pins: Some(&pins) };
         let allocator = Allocator::default();
         let inputs =
-            read((&allocator, &manifest), (None, &[]), Some(&ImportBase::default()), packages)
+            inputs((&allocator, &manifest), (None, &[]), Some(&ImportBase::default()), packages)
                 .unwrap();
         let absent = inputs
             .tracked
@@ -992,10 +1014,12 @@ mod tests {
 #[cfg(test)]
 #[cfg(feature = "tooling")]
 mod scan_tests {
+    use crate::files::read::project_sources;
+    use crate::used::SourceKind::{Html, Rust};
     use sofi_test_common::fixture;
     use std::path::Path;
 
-    use crate::used::UsedMentions;
+    use crate::used::{SourceFile, UsedMentions};
 
     #[rstest::rstest]
     #[case::zero_segments("src/**/lib.rs", "src/lib.rs", true)]
@@ -1017,9 +1041,7 @@ mod scan_tests {
         let path = tmp.path().join(file);
         sofi_fs::create_dir_all(path.parent().unwrap()).unwrap();
         fixture::write(path, "").unwrap();
-        let files =
-            crate::files::read::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()])
-                .unwrap();
+        let files = project_sources(tmp.path(), None, &[pattern.to_owned()]).unwrap();
         assert_eq!(!files.is_empty(), matched);
     }
 
@@ -1029,19 +1051,8 @@ mod scan_tests {
         let views = tmp.path().join("views/partials");
         sofi_fs::create_dir_all(&views).unwrap();
         fixture::write(views.join("card.hbs"), "<sl-card>").unwrap();
-        let files = crate::files::read::project_sources_with_scan(
-            tmp.path(),
-            None,
-            &["views/**/*.hbs".into()],
-        )
-        .unwrap();
-        assert_eq!(
-            files,
-            [crate::used::SourceFile {
-                kind: crate::used::SourceKind::Html,
-                text: "<sl-card>".into()
-            }]
-        );
+        let files = project_sources(tmp.path(), None, &["views/**/*.hbs".into()]).unwrap();
+        assert_eq!(files, [SourceFile { kind: Html, text: "<sl-card>".into() }]);
     }
 
     #[rstest::rstest]
@@ -1053,8 +1064,7 @@ mod scan_tests {
         let root = tmp.path().join("templates/app");
         sofi_fs::create_dir_all(&root).unwrap();
         fixture::write(root.join("README.md"), "<sl-example>").unwrap();
-        let files =
-            crate::files::read::project_sources_with_scan(&root, None, &[pattern.into()]).unwrap();
+        let files = project_sources(&root, None, &[pattern.into()]).unwrap();
         assert_eq!(files, []);
     }
 
@@ -1095,24 +1105,12 @@ mod scan_tests {
         fixture::write(root.join("pages/vendor/sub/ignore.html"), "ignore").unwrap();
         fixture::write(root.join("pages/keep.html"), "keep").unwrap();
         let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
-        let files = crate::files::read::project_sources_with_scan(
-            &root,
-            Some(Path::new("vendor-alias")),
-            &scan,
-        )
-        .unwrap();
-        assert_eq!(
-            files,
-            [crate::used::SourceFile {
-                kind: crate::used::SourceKind::Html,
-                text: "keep".to_owned()
-            }]
-        );
+        let files = project_sources(&root, Some(Path::new("vendor-alias")), &scan).unwrap();
+        assert_eq!(files, [SourceFile { kind: Html, text: "keep".to_owned() }]);
     }
 
     #[test]
     fn default_layout_keeps_template_rust_and_sorts_overlapping_scans() {
-        use crate::used::SourceKind::{Html, Rust};
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         sofi_fs::create_dir_all(root.join("templates")).unwrap();
@@ -1122,16 +1120,13 @@ mod scan_tests {
         fixture::write(root.join("src/b.rs"), "first").unwrap();
         fixture::write(root.join("src/a.txt"), "ignored").unwrap();
         fixture::write(root.join("outside.rs"), "ignored").unwrap();
-        let defaults = crate::files::read::project_sources_with_scan(root, None, &[]).unwrap();
+        let defaults = project_sources(root, None, &[]).unwrap();
         assert_eq!(
             defaults.iter().map(|f| (f.kind, f.text.as_str())).collect::<Vec<_>>(),
             [(Rust, "first"), (Html, "middle"), (Rust, "last")]
         );
         let patterns = ["templates/**", "src/*.rs", "templates/z.rs"].map(String::from);
-        assert_eq!(
-            crate::files::read::project_sources_with_scan(root, None, &patterns).unwrap(),
-            defaults
-        );
+        assert_eq!(project_sources(root, None, &patterns).unwrap(), defaults);
     }
 
     #[test]
@@ -1141,15 +1136,7 @@ mod scan_tests {
         fixture::create_dir(&dir).unwrap();
         let logo = dir.join("logo.png");
         fixture::write(&logo, [0xff, 0xfe]).unwrap();
-        assert_eq!(
-            crate::files::read::project_sources_with_scan(
-                tmp.path(),
-                None,
-                &["templates/logo.png".into()]
-            )
-            .unwrap(),
-            []
-        );
+        assert_eq!(project_sources(tmp.path(), None, &["templates/logo.png".into()]).unwrap(), []);
     }
 
     #[rstest::rstest]
@@ -1164,7 +1151,7 @@ mod scan_tests {
         let path = root.join("src/page.rs");
         fixture::write(&path, [0xff]).unwrap();
         let scan: Vec<_> = patterns.iter().copied().map(String::from).collect();
-        let err = crate::files::read::project_sources_with_scan(root, None, &scan).unwrap_err();
+        let err = project_sources(root, None, &scan).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert!(err.to_string().contains(&path.display().to_string()));
         assert!(
@@ -1181,7 +1168,7 @@ mod scan_tests {
         let root = tmp.path();
         fixture::write(root.join("blocked"), "").unwrap();
         let scan = [pattern.to_owned()];
-        let err = crate::files::read::project_sources_with_scan(root, None, &scan).unwrap_err();
+        let err = project_sources(root, None, &scan).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NotADirectory);
         assert!(err.to_string().contains(&root.join(failed).display().to_string()));
         assert!(
@@ -1205,9 +1192,7 @@ mod scan_tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("page.html");
         fixture::sparse(&path, 64 * 1024 * 1024 + 1).unwrap();
-        let err =
-            crate::files::read::project_sources_with_scan(tmp.path(), None, &["*.html".into()])
-                .unwrap_err();
+        let err = project_sources(tmp.path(), None, &["*.html".into()]).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
         assert!(err.to_string().contains(&path.display().to_string()));
         assert!(UsedMentions::scan_project(tmp.path(), None).matches("x-tag", "XTag", "Tag"));

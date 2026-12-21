@@ -45,7 +45,8 @@ fn prune(dir: &Path, args: &[&str]) -> io::Result<Output> {
 mod tests {
     use rstest::rstest;
 
-    use crate::npm::prune::*;
+    use crate::npm::prune::{STALE, TIDY, project, prune};
+    use crate::support::MiniRegistry;
 
     #[rstest]
     #[case::drops_the_pin_and_keeps_the_rest(&[], "- lit 3.3.1\n", TIDY)]

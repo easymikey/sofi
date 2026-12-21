@@ -1,5 +1,16 @@
-use crate::build::catalog::*;
-use crate::used::{SourceFile, SourceKind};
+use crate::build::catalog::{
+    Component, EntrySpecifier, Selected, catalog, select, unknown_warning,
+};
+use crate::{
+    build::error::BuildError,
+    plan::elements::Elements,
+    used::{SourceFile, SourceKind, UsedMentions},
+};
+use sofi_codegen::Html;
+use sofi_test_common::fixture;
+use sofi_types::{codegen::Loader, element::TagName};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 fn mentions<'a>(tags: impl Iterator<Item = &'a TagName>) -> UsedMentions {
     let files: Vec<_> =
@@ -16,15 +27,15 @@ fn persisted_selection_remains_a_tag_then_module_pair() {
 }
 
 #[rstest::rstest]
-#[case::scripts(crate::Loader::ImportMap, None, ["panel.js", "icon.js"])]
-#[case::prebundled(crate::Loader::Bundle, Some("kit"), ["kit", "kit"])]
+#[case::scripts(Loader::ImportMap, None, ["panel.js", "icon.js"])]
+#[case::prebundled(Loader::Bundle, Some("kit"), ["kit", "kit"])]
 fn generated_names_select_the_same_modules_after_renaming(
-    #[case] loader: crate::Loader,
+    #[case] loader: Loader,
     #[case] bundle: Option<&str>,
     #[case] expected: [&str; 2],
 ) {
     // Both tags normalize to XCardPanel, but only the second builder loses its prefix.
-    let generated = Elements::<crate::Html>::from_manifest_json(
+    let generated = Elements::<Html>::from_manifest_json(
         r#"{"modules":[
             {"path":"other.js","declarations":[
                 {"name":"Other","customElement":true,"tagName":"x_card-panel"}]},
@@ -130,9 +141,6 @@ fn incomplete_rust_does_not_prune_components(#[case] source: &str) {
 #[case("dioxus", cfg!(feature = "dioxus"))]
 #[case("leptos", cfg!(feature = "leptos"))]
 fn backend_selection_explains_missing_build_features(#[case] name: &str, #[case] enabled: bool) {
-    use sofi_test_common::fixture;
-    use std::path::Path;
-
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let out = root.join("out");

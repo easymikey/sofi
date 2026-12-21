@@ -5,14 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::build::bundle::BundleError;
+use crate::build::bundle::error::BundleError;
 use crate::build::bundle::registry::{
     BrowserResolver, PackageRegistry, canonicalize_or_keep, registry_resolver,
 };
-use crate::{
-    PackageName,
-    packages::exports::{is_relative_or_internal, split_bare},
-};
+use crate::packages::exports::{is_relative_or_internal, split_bare};
 use oxc_allocator::Allocator;
 use oxc_ast::{
     AstKind,
@@ -21,6 +18,7 @@ use oxc_ast::{
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{SourceType, Span};
+use sofi_types::package_name::PackageName;
 
 /// Traces all files reachable from `entry_specifiers` across `registry`, returning
 /// `(package_root -> BTreeSet<relative_file_path>)` for `--used` vendoring.
@@ -104,7 +102,7 @@ impl<'a, 'r> Tracer<'a, 'r> {
 }
 
 fn oversized_error(path: &Path) -> Result<Vec<usize>, BundleError> {
-    Err(BundleError::Io { path: path.into(), source: crate::files::read::text_file_too_large() })
+    Err(BundleError::Io { path: path.into(), source: sofi_fs::text_file_too_large() })
 }
 
 fn visit_entry_spec(tracer: &mut Tracer<'_, '_>, spec: &str) -> Result<Option<usize>, BundleError> {

@@ -1,10 +1,13 @@
 //! Materializes the module and its compile-time-known asset table.
 use crate::build::{
-    bundle::BundledJs, catalog::Generated, project::Project, safe_destination, write_changed,
+    bundle::link::BundledJs,
+    catalog::{Bindings, Component},
+    digest, invalid,
+    project::Project,
+    safe_destination, text_bytes, write_changed,
 };
 use sofi_codegen::{Head, HeadMarkup, engine::bundle_source};
 use sofi_core::codegen::Backend;
-use sofi_fs as fs;
 use std::{
     collections::BTreeSet,
     io,
@@ -20,13 +23,13 @@ fn head_markup(backend: Backend) -> HeadMarkup {
 }
 
 fn asset_bytes(name: &str, path: &Path, styles: &BTreeSet<&str>) -> io::Result<Vec<u8>> {
-    if styles.contains(name) { crate::build::text_bytes(path) } else { fs::read(path) }
+    if styles.contains(name) { text_bytes(path) } else { sofi_fs::read(path) }
 }
 
 pub(in crate::build) fn write(
     out: &Path,
     project: &Project,
-    generated: &Generated,
+    bindings: &Bindings,
     js: &BundledJs,
 ) -> io::Result<BTreeSet<PathBuf>> {
     let filename = format!("bundle.{}.js", js.hash);
@@ -41,20 +44,19 @@ pub(in crate::build) fn write(
         .map(|(name, source)| {
             let bytes = asset_bytes(name, source, &style_names)?;
             write_changed(&safe_destination(out, &asset_dir.join(name))?, &bytes)?;
-            let asset = (name.as_str(), format!("\"{}\"", crate::build::digest(&bytes)));
+            let asset = (name.as_str(), format!("\"{}\"", digest(&bytes)));
             let style = style_names
                 .contains(name.as_str())
                 .then(|| String::from_utf8(bytes))
                 .transpose()
-                .map_err(crate::build::invalid)?;
+                .map_err(invalid)?;
             Ok((asset, style))
         })
         .collect::<io::Result<_>>()?;
     let styles = styles.into_iter().flatten().collect::<Vec<_>>();
-    let tags: Vec<_> =
-        generated.components.iter().map(crate::build::catalog::Component::tag).collect();
+    let tags: Vec<_> = bindings.components.iter().map(Component::tag).collect();
     let code = bundle_source(
-        &generated.modules,
+        &bindings.modules,
         &styles,
         Head {
             mode: project.mode,
@@ -65,7 +67,7 @@ pub(in crate::build) fn write(
         },
         (&assets, &filename),
     )
-    .map_err(crate::build::invalid)?;
+    .map_err(invalid)?;
     write_changed(&safe_destination(out, Path::new(&project.module))?, code.as_bytes())?;
     Ok(project
         .assets
@@ -77,8 +79,9 @@ pub(in crate::build) fn write(
 
 #[cfg(test)]
 mod tests {
-    use crate::build::emit::{Backend, Head, bundle_source, head_markup};
-    use sofi_codegen::OutputMode;
+    use crate::build::emit::head_markup;
+    use sofi_codegen::{Head, OutputMode, engine::bundle_source};
+    use sofi_core::codegen::Backend;
 
     #[rstest::rstest]
     fn helper_syntax_and_router_presence_follow_the_selected_mode(

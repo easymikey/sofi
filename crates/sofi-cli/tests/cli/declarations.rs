@@ -1,4 +1,5 @@
-use crate::cli::{bin, stderr};
+use crate::cli::bin;
+use crate::support::stderr;
 
 #[rstest::rstest]
 #[case::esm("x.mjs", "x.d.mts", None)]

@@ -1,4 +1,4 @@
-use crate::support::{TestResult, stderr};
+use crate::support::TestResult;
 use sofi_core::integrity::Integrity;
 use std::{
     io,
@@ -71,9 +71,16 @@ fn project_with_library(package_json: &str) -> TestResult<tempfile::TempDir> {
 
 #[cfg(test)]
 mod tests {
+    use crate::sync_and_bundle::{copy_dir_all, fixture};
     use rstest::rstest;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
-    use crate::path_dependency::*;
+    use crate::path_dependency::{
+        cache_lit, gen_in, lit_pin, project, project_with_library, sofi_in, ui_kit, vendor,
+    };
+    use crate::support::{TestResult, stderr};
+    use std::{io, path::Path, process::Command};
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {
@@ -435,8 +442,6 @@ mod tests {
     #[case::vendor(&["vendor"])]
     #[case::sync(&["sync", "--offline"])]
     fn configured_output_inside_a_library_is_not_a_source(#[case] args: &[&str]) {
-        use crate::sync_and_bundle::{copy_dir_all, fixture};
-
         let project = project(
             "[dependencies]\n'@acme/kit' = { path = 'kit' }\n[vendor]\ndir = 'kit/public'\n",
         )
@@ -498,8 +503,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn vendor_fails_on_a_source_file_it_cannot_read() {
-        use std::os::unix::fs::PermissionsExt;
-
         // given a library file without read permission
         let project = project_with_library(
             r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,

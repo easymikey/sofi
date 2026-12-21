@@ -5,7 +5,7 @@ use std::{
 
 use sofi_core::integrity::Integrity;
 
-use crate::support::{TestResult, stderr, stdout};
+use crate::support::TestResult;
 
 fn sofi_in(dir: &Path, args: &[&str]) -> TestResult<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).current_dir(dir).output()?)
@@ -83,7 +83,21 @@ fn is_bundle_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::sync_and_bundle::*;
+    use crate::support::{stderr, stdout};
+    use crate::sync_and_bundle::{
+        copy_dir_all, enable_lit_dep, find_bundle_file, fixture, setup_cached_lit, sofi_in,
+        sofi_in_with_home,
+    };
+    use sofi_core::integrity::Integrity;
+    use sofi_test_common::fixture::{create_dir, read_text, write};
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
+    use std::process::Output;
+    use std::{
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
     #[cfg(unix)]
     #[rstest::rstest]
@@ -217,7 +231,6 @@ mod tests {
 
     #[cfg(unix)]
     fn assert_executable_source_vendors_as_0644(dir: &Path, kit: &Path, cache: &Path) {
-        use std::os::unix::fs::PermissionsExt as _;
         let source = kit.join("dist/button.js");
         std::fs::set_permissions(source, std::fs::Permissions::from_mode(0o755)).unwrap();
         let sync_out = sync_used(dir, cache, &[]);
@@ -231,8 +244,6 @@ mod tests {
 
     #[test]
     fn used_keeps_components_on_incomplete_scan() {
-        use sofi_test_common::fixture::{create_dir, read_text, write};
-
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         copy_dir_all(&fixture("sync-kit"), &root.join("kit")).unwrap();

@@ -8,11 +8,11 @@ use sofi_core::{
         self, FileFinding, Kept, LintRequest, Manifest, ManifestComparison, ManifestDiff, Selection,
     },
     exchange::InCache,
-    file::{Cause, Error as FileError},
+    file::{self, Cause},
     package_json::PackageJson,
 };
 
-use crate::shell::{in_cache, read_text};
+use crate::shell::{filesystem::read_text, registry::in_cache};
 
 /// Compares the selected elements of the two manifests as the generated Rust sees them.
 pub(crate) fn compare_manifests(
@@ -39,14 +39,14 @@ fn resolve_manifest<'cache>(
         Manifest::File(path) => return Ok((path.clone(), None)),
         Manifest::Cached(release) => (&release.0, &release.1),
     };
-    let uncached = || unreadable(FileError::Uncached(id.clone()));
+    let uncached = || unreadable(file::Error::Uncached(id.clone()));
     let package_cache = cache.ok_or_else(uncached)?;
     let InCache::Dir(package_dir) = in_cache(Some(package_cache), integrity) else {
         return Err(uncached());
     };
     let package_json = package_dir.join("package.json");
     let text = read_text(&package_json).map_err(|error| {
-        unreadable(FileError::Read { path: package_json.clone(), cause: Cause::from(&error) })
+        unreadable(file::Error::Read { path: package_json.clone(), cause: Cause::from(&error) })
     })?;
     let path = serde_json::from_str::<PackageJson>(&text)
         .ok()

@@ -1,30 +1,29 @@
 //! Built-in zero-Node ESM dependency tracer and Oxc bundler (`--used` and `--bundle`).
 
 mod error;
-mod link;
-mod registry;
+pub(in crate::build) mod link;
+pub(in crate::build) mod registry;
 mod trace;
 
 pub use error::BundleError;
-pub(in crate::build) use link::bundle_entries;
 pub use link::{BundledJs, bundle_esm};
 pub use registry::PackageRegistry;
-pub(in crate::build) use registry::{RegisteredPackage, preloaded};
 pub use trace::reachable_package_files;
 
 #[cfg(test)]
 mod tests {
-    use crate::PackageId;
-    use crate::build::bundle::*;
     use crate::build::bundle::{
-        link::minify_esm,
-        registry::{browser_resolver, canonicalize_or_keep},
+        error::BundleError,
+        link::{BundledJs, bundle_esm, minify_esm},
+        registry::{PackageRegistry, browser_resolver, canonicalize_or_keep, preloaded},
+        trace::reachable_package_files,
     };
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;
     use oxc_span::SourceType;
     use sha2::{Digest as _, Sha256};
     use sofi_test_common::fixture;
+    use sofi_types::package_name::PackageId;
     use std::{
         collections::{BTreeMap, BTreeSet},
         fmt::Write as _,

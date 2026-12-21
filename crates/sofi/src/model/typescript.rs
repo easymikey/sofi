@@ -13,7 +13,8 @@ use crate::manifest::{
     cem,
     declarations::{self, ArenaDeclarations},
 };
-use crate::model::{Nullish, TypeCertainty, ValueKind, ValueType, eval};
+use crate::model::{TypeCertainty, eval};
+use sofi_codegen::ir::{Nullish, ValueKind, ValueType};
 
 /// Combined single-pass analysis result: modelled value type and expansion lattice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,10 +284,11 @@ mod tests {
             cem,
             declarations::{self, DeclarationSource, Declarations},
         },
-        model::{Nullish, TypeLookup, ValueKind},
+        model::typescript::TypeLookup,
     };
 
     use crate::model::typescript::parse_typed_analysis_in;
+    use sofi_codegen::ir::{Nullish, ValueKind};
 
     #[rstest::rstest]
     #[case::first_local_wins(Some("first.js"), ValueKind::Number)]

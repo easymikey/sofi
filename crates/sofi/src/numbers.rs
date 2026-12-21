@@ -15,15 +15,15 @@ use oxc_ecmascript::{
 };
 use oxc_span::SPAN;
 
-struct Context<'a>(AstBuilder<'a>);
+struct FoldContext<'a>(AstBuilder<'a>);
 
-impl<'a> GetAllocator<'a> for Context<'a> {
+impl<'a> GetAllocator<'a> for FoldContext<'a> {
     fn allocator(&self) -> &'a Allocator {
         self.0.allocator()
     }
 }
 
-impl<'a> GetAstBuilder<'a> for Context<'a> {
+impl<'a> GetAstBuilder<'a> for FoldContext<'a> {
     type Builder = AstBuilder<'a>;
 
     fn builder(&self) -> &Self::Builder {
@@ -31,13 +31,13 @@ impl<'a> GetAstBuilder<'a> for Context<'a> {
     }
 }
 
-impl<'a> GlobalContext<'a> for Context<'a> {
+impl<'a> GlobalContext<'a> for FoldContext<'a> {
     fn is_global_reference(&self, _: &IdentifierReference<'a>) -> bool {
         false
     }
 }
 
-impl<'a> MayHaveSideEffectsContext<'a> for Context<'a> {
+impl<'a> MayHaveSideEffectsContext<'a> for FoldContext<'a> {
     fn annotations(&self) -> bool {
         false
     }
@@ -55,58 +55,71 @@ impl<'a> MayHaveSideEffectsContext<'a> for Context<'a> {
     }
 }
 
-impl<'a> ConstantEvaluationCtx<'a> for Context<'a> {}
+impl<'a> ConstantEvaluationCtx<'a> for FoldContext<'a> {}
 
-pub(crate) fn unary(unary: &UnaryExpression<'_>) -> Option<f64> {
-    let Expression::NumericLiteral(_) = &unary.argument else { return None };
+pub(crate) fn unary_literal(expression: &UnaryExpression<'_>) -> Option<f64> {
+    let Expression::NumericLiteral(_) = &expression.argument else { return None };
     let arena = Allocator::new();
-    unary.evaluate_value(&Context(AstBuilder::new(&arena)))?.into_number()
+    expression.evaluate_value(&FoldContext(AstBuilder::new(&arena)))?.into_number()
 }
 
-pub(crate) fn constant(
-    expr: &Expression<'_>,
-    resolve: impl Fn(&Expression<'_>) -> Option<f64>,
+const MAX_FOLD_DEPTH: u8 = 48;
+
+pub(crate) fn evaluate(
+    expression: &Expression<'_>,
+    resolve_reference: impl Fn(&Expression<'_>) -> Option<f64>,
 ) -> Option<f64> {
     let arena = Allocator::new();
-    fold(&Context(AstBuilder::new(&arena)), expr, &resolve, 48)
+    fold_numeric(
+        &FoldContext(AstBuilder::new(&arena)),
+        expression,
+        &resolve_reference,
+        MAX_FOLD_DEPTH,
+    )
 }
 
 // Parsed declarations have no semantic reference IDs. Resolve earlier members before
 // passing operands to Oxc, which can otherwise fold even effectful sequences.
-fn fold(
-    ctx: &Context<'_>,
-    expr: &Expression<'_>,
-    resolve: &impl Fn(&Expression<'_>) -> Option<f64>,
-    depth: u8,
+fn fold_numeric(
+    context: &FoldContext<'_>,
+    expression: &Expression<'_>,
+    resolve_reference: &impl Fn(&Expression<'_>) -> Option<f64>,
+    budget: u8,
 ) -> Option<f64> {
-    let remaining = depth.checked_sub(1)?;
-    let operand = |child: &Expression<'_>| fold(ctx, child, resolve, remaining);
+    let remaining_depth = budget.checked_sub(1)?;
+    let operand =
+        |child: &Expression<'_>| fold_numeric(context, child, resolve_reference, remaining_depth);
     let literal =
-        |value| Expression::new_numeric_literal(SPAN, value, None, NumberBase::Float, ctx);
-    let expr = expr.without_parentheses();
-    let value = if let Expression::NumericLiteral(n) = expr {
-        n.value
-    } else if let Expression::UnaryExpression(u) = expr {
-        let unary = UnaryExpression::new(u.span, u.operator, literal(operand(&u.argument)?), ctx);
-        unary.evaluate_value(ctx)?.into_number()?
-    } else if let Expression::BinaryExpression(b) = expr
-        && b.operator == BinaryOperator::Exponential
+        |value| Expression::new_numeric_literal(SPAN, value, None, NumberBase::Float, context);
+    let expression = expression.without_parentheses();
+    let value = if let Expression::NumericLiteral(number) = expression {
+        number.value
+    } else if let Expression::UnaryExpression(unary) = expression {
+        let folded = UnaryExpression::new(
+            unary.span,
+            unary.operator,
+            literal(operand(&unary.argument)?),
+            context,
+        );
+        folded.evaluate_value(context)?.into_number()?
+    } else if let Expression::BinaryExpression(binary) = expression
+        && binary.operator == BinaryOperator::Exponential
     {
         // Oxc skips large or fractional powers to save emitted bytes. Both inputs are finite.
-        operand(&b.left)?.powf(operand(&b.right)?)
-    } else if let Expression::BinaryExpression(b) = expr
-        && b.operator.is_numeric_or_string_binary_operator()
+        operand(&binary.left)?.powf(operand(&binary.right)?)
+    } else if let Expression::BinaryExpression(binary) = expression
+        && binary.operator.is_numeric_or_string_binary_operator()
     {
-        let binary = BinaryExpression::new(
-            b.span,
-            literal(operand(&b.left)?),
-            b.operator,
-            literal(operand(&b.right)?),
-            ctx,
+        let folded = BinaryExpression::new(
+            binary.span,
+            literal(operand(&binary.left)?),
+            binary.operator,
+            literal(operand(&binary.right)?),
+            context,
         );
-        binary.evaluate_value(ctx)?.into_number()?
+        folded.evaluate_value(context)?.into_number()?
     } else {
-        resolve(expr)?
+        resolve_reference(expression)?
     };
     value.is_finite().then_some(value)
 }

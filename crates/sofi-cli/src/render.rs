@@ -10,7 +10,7 @@ use miette::{Diagnostic, GraphicalReportHandler, GraphicalTheme, Severity, Sourc
 use serde_json::{Value, json};
 use sofi_core::diagnostics;
 
-pub(crate) use sofi_core::report::Format;
+use sofi_core::report::Format;
 
 use crate::color::ColorChoice;
 
@@ -403,14 +403,15 @@ mod tests {
     use miette::{Diagnostic, LabeledSpan, MietteDiagnostic, NamedSource, SourceSpan};
     use serde_json::{Value, json};
     use sofi_core::{
-        config::{ConfigDocument, Error as ConfigError},
+        config::{self, ConfigDocument},
         fetch,
         package_name::PackageId,
+        report::Format,
     };
 
     use crate::color::ColorChoice;
     use crate::generate::report::render_errors;
-    use crate::render::{Format, GenerationError, render, render_with_color};
+    use crate::render::{GenerationError, render, render_with_color};
 
     const INVALID_TOML: &str = "[package]\ntoken = 'private-marker' !";
 
@@ -430,8 +431,7 @@ mod tests {
         #[values(Format::Text, Format::Json)] format: Format,
     ) {
         let text = "[dependencies]\nui = { backend = 'private-marker' }";
-        let problems =
-            sofi_core::config::read_file(std::path::Path::new("sofi.toml"), text).unwrap_err();
+        let problems = config::read_file(std::path::Path::new("sofi.toml"), text).unwrap_err();
         let error = sofi_core::error::Error::from(problems);
         let report = render(&error, format).join("\n");
         assert!(report.contains("line 2, column 18"), "{report}");
@@ -444,7 +444,7 @@ mod tests {
         let error = ConfigDocument::parse(std::path::Path::new("sofi.toml"), input).unwrap_err();
         assert!(matches!(
             &error,
-            ConfigError::Toml { source, .. }
+            config::Error::Toml { source, .. }
                 if source.span().is_none()
                     && source.message() == "pin private-marker is missing string field `version`"
         ));
@@ -487,8 +487,7 @@ mod tests {
     #[test]
     fn forwarding_an_aggregate_preserves_distinct_siblings_without_repeating_them() {
         let config = "[dependencies]\na = {}\nb = {}";
-        let problems =
-            sofi_core::config::read_file(std::path::Path::new("sofi.toml"), config).unwrap_err();
+        let problems = config::read_file(std::path::Path::new("sofi.toml"), config).unwrap_err();
         let error = ProjectFailure { source: problems.into() };
         let text = render(&error, Format::Text).join("\n");
         assert_eq!(text.matches("SOFI0221").count(), 1, "{text}");

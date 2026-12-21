@@ -1,6 +1,6 @@
 use std::process::Output;
 
-use crate::support::{MiniRegistry, add, cached_dir, stderr, stdout};
+use crate::support::stdout;
 
 /// The `name@version` of each pin `sofi add` says is new.
 fn added_pins(output: &Output) -> Vec<String> {
@@ -18,7 +18,9 @@ mod tests {
 
     use rstest::rstest;
 
-    use crate::npm::registry::*;
+    use crate::npm::registry::added_pins;
+    use crate::support::{MiniRegistry, add, cached_dir, stderr, stdout};
+    use std::process::Output;
 
     fn sofi(project: &Path, args: &[&str]) -> io::Result<Output> {
         Command::new(env!("CARGO_BIN_EXE_sofi"))

@@ -13,7 +13,7 @@ use sofi_core::{
     integrity::{Algorithm, Integrity},
 };
 
-use crate::shell::{chmod, download_error};
+use crate::shell::{download_error, filesystem::chmod};
 
 /// The most a tarball may unpack to, so a small gzip bomb cannot fill the disk.
 const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -120,11 +120,16 @@ mod tests {
     use sofi::Cache;
     use sofi_core::{
         exchange::{InCache, PackumentMap},
-        fetch::RegistryError,
+        fetch::{self, RegistryError},
     };
 
     use crate::shell::archive::{MAX_ENTRIES, MAX_UNPACKED_BYTES, store, unpack, unpack_error};
-    use crate::shell::{HttpPool, TINY_INTEGRITY, chain, fetch, in_cache, tiny};
+    use crate::shell::{
+        TINY_INTEGRITY, chain,
+        http::HttpPool,
+        registry::{self, in_cache},
+        tiny,
+    };
 
     /// A package tarball whose `integrity` is the sha512 of its bytes.
     const TINY: &[u8] = include_bytes!("../../tests/fixtures/tiny-1.0.0.tgz");
@@ -367,7 +372,8 @@ mod tests {
         })
         .unwrap();
         let package = fetch::Package { integrity, ..tiny(&format!("registry={registry}")) };
-        let result = fetch(&HttpPool::new(), Some(&cache), &package, &PackumentMap::new());
+        let result =
+            registry::fetch(&HttpPool::new(), Some(&cache), &package, &PackumentMap::new());
         assert!(
             matches!(
                 result,

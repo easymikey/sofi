@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use sofi_core::{
     config::{
-        self as config_file,
+        self,
         Problem::{Entry, File},
     },
     file,
@@ -30,7 +30,7 @@ pub(crate) enum Error {
     /// A problem of the config file's text.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Config(#[from] config_file::Error),
+    Config(#[from] config::Error),
     /// A problem of the job the command-line flags give.
     #[error("cannot generate from the flags given")]
     #[diagnostic(forward(problem))]
@@ -169,8 +169,8 @@ pub(crate) enum Error {
 #[diagnostic(transparent)]
 pub(crate) struct Nested<E: std::error::Error + miette::Diagnostic + 'static>(pub(crate) Box<E>);
 
-impl From<config_file::Problem> for Error {
-    fn from(problem: config_file::Problem) -> Self {
+impl From<config::Problem> for Error {
+    fn from(problem: config::Problem) -> Self {
         match problem {
             File(error) => error.into(),
             Entry { path, name, cause } => Self::Entry { path, name, problem: cause.into() },
@@ -178,8 +178,8 @@ impl From<config_file::Problem> for Error {
     }
 }
 
-impl From<config_file::Error> for Nested<Error> {
-    fn from(error: config_file::Error) -> Self {
+impl From<config::Error> for Nested<Error> {
+    fn from(error: config::Error) -> Self {
         Self(Box::new(error.into()))
     }
 }

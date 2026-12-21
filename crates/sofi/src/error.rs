@@ -1,6 +1,6 @@
 //! The errors of a run live in `sofi-types`; this holds what combines them.
 
-pub use sofi_types::codegen::{Error, Errors, PlacementProblem};
+use sofi_types::codegen::{Error, Errors};
 
 /// External formatter failures are internal errors of the current placement.
 #[derive(Debug, thiserror::Error)]
@@ -47,8 +47,11 @@ pub(crate) fn all<T, E: Into<Errors>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::TagName;
-    use crate::error::{Error, Errors, all};
+    use crate::error::all;
+    use sofi_types::{
+        codegen::{Error, Errors},
+        element::TagName,
+    };
 
     fn bad(text: &str) -> Result<(), Errors> {
         let renamed = |tag| Error::RenamedTag {

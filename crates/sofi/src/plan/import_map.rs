@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use serde_json::Value;
 
 use sofi_types::{
+    codegen::Error,
     exports::{BROWSER, PackagePath, browser_entry, export_target},
     import_base::ImportBase,
     package_json::{PackageJson, shipped_browser_plan},
@@ -14,20 +15,18 @@ use sofi_types::{
     range::Version,
 };
 
-use crate::Error;
-
 /// An import map: bare specifier (or prefix ending in `/`) to URL.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ImportMap(BTreeMap<String, String>);
+pub(crate) struct Entries(BTreeMap<String, String>);
 
 /// An import map combining borrowed dependency entries with the library's own entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct LibraryImportMap<'a> {
-    dependencies: Option<&'a ImportMap>,
+pub(crate) struct ImportMap<'a> {
+    dependencies: Option<&'a Entries>,
     library: BTreeMap<String, String>,
 }
 
-impl LibraryImportMap<'_> {
+impl ImportMap<'_> {
     /// The map as the JSON an `importmap` script holds, safe inside HTML.
     pub(crate) fn json(&self) -> String {
         serde_json::json!({ "imports": self.entries() }).to_string().replace('<', "\\u003c")
@@ -36,7 +35,7 @@ impl LibraryImportMap<'_> {
     /// Resolves `specifier` using import map rules (exact match first,
     /// then longest trailing-`/` prefix match).
     pub(in crate::plan) fn resolve_url(&self, specifier: &str) -> Option<String> {
-        self.lookup(specifier).cloned().or_else(|| resolve_prefix(self, specifier))
+        self.lookup(specifier).cloned().or_else(|| resolve_longest_prefix(self, specifier))
     }
 
     fn lookup(&self, key: &str) -> Option<&String> {
@@ -69,7 +68,7 @@ impl LibraryImportMap<'_> {
         self.mappings().collect()
     }
 
-    fn scan_prefix(&self, specifier: &str) -> Option<String> {
+    fn scan_prefixes(&self, specifier: &str) -> Option<String> {
         self.mappings()
             .filter(|(key, _)| key.ends_with('/'))
             .filter_map(|(key, base)| Some((key.len(), base, specifier.strip_prefix(key)?)))
@@ -78,13 +77,13 @@ impl LibraryImportMap<'_> {
     }
 }
 
-fn resolve_prefix(map: &LibraryImportMap<'_>, specifier: &str) -> Option<String> {
+fn resolve_longest_prefix(map: &ImportMap<'_>, specifier: &str) -> Option<String> {
     // A single scan is cheap for tiny maps. Otherwise try the longest
     // candidates first, excluding the exact key already checked. Cap the
     // probes so slash-heavy paths cannot trigger quadratic comparisons.
     const MAX_PROBES: usize = 8;
     if map.library.len() <= 4 && map.dependencies.is_none_or(|deps| deps.0.len() <= 4) {
-        return map.scan_prefix(specifier);
+        return map.scan_prefixes(specifier);
     }
     let shorter = specifier.strip_suffix('/').unwrap_or(specifier);
     let mut slashes = shorter.rmatch_indices('/');
@@ -95,25 +94,25 @@ fn resolve_prefix(map: &LibraryImportMap<'_>, specifier: &str) -> Option<String>
             let (key, rest) = specifier.split_at_checked(slash.checked_add(1)?)?;
             map.lookup(key).map(|base| format!("{base}{rest}"))
         })
-        .or_else(|| slashes.next().and_then(|_| map.scan_prefix(specifier)))
+        .or_else(|| slashes.next().and_then(|_| map.scan_prefixes(specifier)))
 }
 
 /// The import map of a library's non-dev dependencies, and the base the map
 /// of the library itself uses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Imports {
+pub(crate) struct DependencyImports {
     pub(crate) base: ImportBase,
-    pub(crate) dependencies: ImportMap,
+    pub(crate) dependencies: Entries,
     /// The files the map was built from: the cached package.json files, so a
     /// build script reruns when one changes.
     pub(crate) read_files: Vec<PathBuf>,
 }
 
-impl Imports {
+impl DependencyImports {
     /// The entries of every package of `pins` that `read` finds the
     /// package.json of, with its path (self-hosted); the prefix entry covers
     /// subpaths such as `lit/decorators.js`.
-    pub(crate) fn of_pins(
+    pub(crate) fn from_pins(
         pins: &Pins,
         read: impl Fn(&PackageName, &Pin) -> Result<Option<CachedPackage>, Error>,
         base: ImportBase,
@@ -124,7 +123,7 @@ impl Imports {
             .collect::<Result<_, Error>>()?;
         Ok(Self {
             base,
-            dependencies: ImportMap(entries.into_iter().flatten().collect()),
+            dependencies: Entries(entries.into_iter().flatten().collect()),
             read_files: read_files.into_iter().flatten().collect(),
         })
     }
@@ -136,7 +135,7 @@ impl Imports {
         &self,
         package_json: &Value,
         specifiers: impl Iterator<Item = &'a str>,
-    ) -> LibraryImportMap<'_> {
+    ) -> ImportMap<'_> {
         let named = package_json
             .get("name")
             .and_then(Value::as_str)
@@ -150,7 +149,7 @@ impl Imports {
             .zip(version)
             .map(|pair| library_entries(base, pair, package_json, specifiers))
             .unwrap_or_default();
-        LibraryImportMap { dependencies: Some(&self.dependencies), library }
+        ImportMap { dependencies: Some(&self.dependencies), library }
     }
 }
 
@@ -176,7 +175,7 @@ fn package_entries(
     let package_url = base.package(name.as_str(), &version.to_string());
     let prefix = (format!("{name}/"), format!("{package_url}/"));
     let Some(package) = package else { return (None, vec![prefix]) };
-    let browser = browser_package_json(package.json);
+    let browser = browser_fields(package.json);
     let plan = shipped_browser_plan(&browser, &package.files, &[]);
     if plan.shipped_files.is_empty() && plan.entry.is_none() {
         return (Some(package.package_json), Vec::new());
@@ -195,15 +194,15 @@ fn package_entries(
     (Some(package.package_json), entries)
 }
 
-fn into_string(value: Value) -> Option<String> {
+fn json_string(value: Value) -> Option<String> {
     if let Value::String(text) = value { Some(text) } else { None }
 }
 
-fn browser_package_json(value: Value) -> PackageJson {
+fn browser_fields(value: Value) -> PackageJson {
     match value {
         Value::Object(mut obj) => {
-            let module = obj.remove("module").and_then(into_string);
-            let main = obj.remove("main").and_then(into_string);
+            let module = obj.remove("module").and_then(json_string);
+            let main = obj.remove("main").and_then(json_string);
             let exports = obj.remove("exports");
             PackageJson { exports, module, main, ..PackageJson::default() }
         }
@@ -255,11 +254,20 @@ fn export_file(subpath: &str, package_json: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use serde_json::json;
-    use sofi_types::import_base::ImportBaseProblem;
-    use std::path::Path;
+    use serde_json::{Value, json};
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+    };
 
-    use crate::plan::import_map::*;
+    use crate::plan::import_map::{
+        CachedPackage, DependencyImports, Entries, ImportMap, package_entries,
+    };
+    use sofi_types::{
+        import_base::{ImportBase, ImportBaseProblem},
+        package_name::PackageName,
+        pin::{Pin, Pins},
+    };
 
     /// The package.json and the other files of each package of a cache.
     fn packages() -> Vec<(&'static str, Value, &'static [&'static str])> {
@@ -291,10 +299,10 @@ mod tests {
         }
     }
 
-    fn imports_from_cache(pins: &Pins) -> Imports {
+    fn imports_from_cache(pins: &Pins) -> DependencyImports {
         let cache: BTreeMap<_, _> =
             packages().into_iter().map(|package| (package.0, cached_package(package))).collect();
-        Imports::of_pins(
+        DependencyImports::from_pins(
             pins,
             |name, _| Ok(cache.get(name.as_str()).cloned()),
             ImportBase::default(),
@@ -310,13 +318,13 @@ mod tests {
     #[case::longer_library_prefix("kit/sub/ui/item", Some("/ui/item"))]
     #[case::unmapped_sibling("kit-x/item", None)]
     fn resolves_across_both_maps(#[case] specifier: &str, #[case] expected: Option<&str>) {
-        let dependencies = ImportMap(BTreeMap::from([
+        let dependencies = Entries(BTreeMap::from([
             ("kit".into(), "/dep".into()),
             ("kit/".into(), "/dep/".into()),
             ("kit/main".into(), "/main".into()),
             ("kit/sub/".into(), "/nested/".into()),
         ]));
-        let map = LibraryImportMap {
+        let map = ImportMap {
             dependencies: Some(&dependencies),
             library: BTreeMap::from([
                 ("kit".into(), "/lib".into()),
@@ -331,7 +339,7 @@ mod tests {
     #[case::tiny(0)]
     #[case::many_exports(1024)]
     fn resolution_matches_a_full_scan(#[case] extra: usize) {
-        let dependencies = ImportMap(
+        let dependencies = Entries(
             (0..extra)
                 .map(|n| (format!("kit/export{n}"), format!("/export{n}")))
                 .chain([
@@ -341,7 +349,7 @@ mod tests {
                 ])
                 .collect(),
         );
-        let map = LibraryImportMap {
+        let map = ImportMap {
             dependencies: Some(&dependencies),
             library: BTreeMap::from([
                 ("kit/".into(), "/lib/".into()),
@@ -401,7 +409,7 @@ mod tests {
         })
     }
 
-    fn map(imports: &Imports, specifiers: &[&str]) -> BTreeMap<String, String> {
+    fn map(imports: &DependencyImports, specifiers: &[&str]) -> BTreeMap<String, String> {
         imports
             .with_library(&library(), specifiers.iter().copied())
             .entries()
@@ -465,7 +473,7 @@ mod tests {
         let read =
             |_: &PackageName, _: &Pin| Ok(Some(cached_package((name, json.clone(), &files))));
 
-        let imports = Imports::of_pins(&pins, read, ImportBase::default()).unwrap();
+        let imports = DependencyImports::from_pins(&pins, read, ImportBase::default()).unwrap();
 
         assert_eq!(
             pairs(&imports.dependencies.0),
@@ -555,7 +563,7 @@ mod tests {
 
     #[test]
     fn a_library_module_points_at_the_file_its_exports_name() {
-        let imports = Imports::default();
+        let imports = DependencyImports::default();
         assert_eq!(
             pairs(&map(&imports, &["@ui/kit/button.js", "other/x.js"])),
             [
@@ -576,7 +584,7 @@ mod tests {
 
     #[test]
     fn a_sibling_package_with_a_longer_name_is_not_a_library_module() {
-        let imports = Imports::default();
+        let imports = DependencyImports::default();
         let library = json!({ "name": "@acme/ui", "version": "1.0.0", "main": "index.js" });
         let specifiers = ["@acme/ui-icons/icon.js", "@acme/ui/button.js"];
         let mapped = imports.with_library(&library, specifiers.into_iter());
@@ -613,7 +621,8 @@ mod tests {
         let cached_packages = BTreeMap::from([("kit", kit), ("docs-only", docs_only)]);
         let read_non_ordinary =
             |name: &PackageName, _: &Pin| Ok(cached_packages.get(name.as_str()).cloned());
-        let imports = Imports::of_pins(&pins, read_non_ordinary, ImportBase::default()).unwrap();
+        let imports =
+            DependencyImports::from_pins(&pins, read_non_ordinary, ImportBase::default()).unwrap();
         assert_eq!(
             pairs(&imports.dependencies.0),
             [("kit/", "/vendor/kit@1.0.0/"), ("kit/button", "/vendor/kit@1.0.0/dist/button.js")]
@@ -622,7 +631,7 @@ mod tests {
 
     #[test]
     fn library_entries_reject_unsafe_url_paths_and_versions() {
-        let imports = Imports::default();
+        let imports = DependencyImports::default();
         let bad_targets = json!({
             "name": "@acme/ui",
             "version": "1.0.0",
@@ -687,7 +696,7 @@ mod tests {
     #[test]
     fn the_json_keeps_markup_out_of_the_script() {
         let base = "/</script>".parse().unwrap();
-        let imports = Imports { base, ..Imports::default() };
+        let imports = DependencyImports { base, ..DependencyImports::default() };
         assert_eq!(
             imports.with_library(&library(), [].into_iter()).json(),
             r#"{"imports":{"@ui/kit":"/\u003c/script>/@ui/kit@0.0.0/dist/index.js"}}"#

@@ -1,13 +1,17 @@
 //! Evaluated types, structural keys and union and intersection normalization.
 
-use crate::model::eval::template::{TemplatePattern, matches_concrete_pattern};
-use crate::model::eval::{EnvFrame, EvalChain, EvalScope};
+use crate::model::eval::template::{self, TemplatePattern};
+use crate::model::eval::{EnvFrame, EvalScope, references::EvalChain};
 use crate::model::value_type::write_separated;
-use crate::model::{HostKind, HostValue, Presence, UnionMember};
 use core::fmt::{self, Write as _};
 use oxc_ast::ast::TSType;
 use oxc_ecmascript::StringToNumber as _;
 use oxc_syntax::number::ToJsString as _;
+use sofi_codegen::ir::{
+    HostKind,
+    HostKind::{Date, Element, Opaque},
+    HostValue, Presence, UnionMember,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -487,7 +491,7 @@ fn intersect_scalars<'a>(left: EvalType<'a>, right: EvalType<'a>) -> EvalType<'a
         }
         (EvalType::StringLit { value, label }, EvalType::TemplatePattern(p))
         | (EvalType::TemplatePattern(p), EvalType::StringLit { value, label })
-            if matches_concrete_pattern(&value, &p) =>
+            if template::matches(&value, &p) =>
         {
             EvalType::StringLit { value, label }
         }
@@ -540,10 +544,8 @@ impl From<UnionMember> for EvalType<'_> {
 
 impl From<HostValue> for EvalType<'_> {
     fn from(host: HostValue) -> Self {
-        use HostKind::{Date, Element, Function, Opaque};
-
         match host.kind {
-            Function => Self::Function(host.text),
+            HostKind::Function => Self::Function(host.text),
             Date | Element | Opaque => Self::Host(host.kind, host.text),
         }
     }

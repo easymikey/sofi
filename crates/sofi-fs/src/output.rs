@@ -8,7 +8,7 @@ use std::{
 
 use sha2::{Digest as _, Sha256};
 
-use crate::OutputSnapshot;
+use crate::stage::OutputSnapshot;
 
 /// Lists immediate Rust siblings outside the planned outputs in a checked module directory.
 /// Paths are relative to `root`. A missing directory has no siblings.
@@ -37,22 +37,22 @@ pub fn module_siblings(
         .map(|entry| Ok(dir.join(entry?.file_name())))
         .collect::<io::Result<BTreeSet<_>>>()?;
     // On a case-insensitive volume a listed MOD.rs may already be the planned mod.rs.
-    let planned_aliases = planned
+    let alternate_spellings = planned
         .range(dir.to_path_buf()..)
         .map(|(path, _)| path)
         .take_while(|path| path.starts_with(dir))
         .filter(|path| path.parent() == Some(dir) && !listed.contains(*path))
-        .map(|path| on_disk_alias(root, path))
+        .map(|path| existing_spelling(root, path))
         .filter_map(Result::transpose)
         .collect::<io::Result<BTreeSet<_>>>()?;
     Ok(listed
         .into_iter()
         .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-        .filter(|path| !planned.contains_key(path) && !planned_aliases.contains(path))
+        .filter(|path| !planned.contains_key(path) && !alternate_spellings.contains(path))
         .collect())
 }
 
-fn on_disk_alias(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
+fn existing_spelling(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
     let output_path = root.join(path);
     // Never follow a link here. The caller checks every planned path separately.
     match fs::symlink_metadata(&output_path) {
@@ -76,10 +76,10 @@ fn on_disk_alias(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn unchanged(path: &Path, bytes: &[u8]) -> io::Result<bool> {
-    matches_bytes(&mut File::open(path)?, bytes)
+    contents_match(&mut File::open(path)?, bytes)
 }
 
-fn matches_bytes(file: &mut File, mut remaining: &[u8]) -> io::Result<bool> {
+fn contents_match(file: &mut File, mut remaining: &[u8]) -> io::Result<bool> {
     let mut buffer = [0; 8192];
     loop {
         let count = match file.read(&mut buffer) {
@@ -130,7 +130,7 @@ pub fn compare_output<T>(
     expected: Option<&str>,
     on_change: impl FnOnce(File) -> io::Result<T>,
 ) -> io::Result<OutputStatus<T>> {
-    classify_output(path, header, expected, |_| {})?.try_map_changed(|mut file| {
+    classify(path, header, expected, |_| {})?.try_map_changed(|mut file| {
         file.rewind()?;
         on_change(file)
     })
@@ -156,7 +156,7 @@ pub fn snapshot_output(
     expected: Option<&str>,
 ) -> io::Result<OutputStatus<OutputSnapshot>> {
     let mut hash = Sha256::new();
-    classify_output(path, header, expected, |chunk| hash.update(chunk))?
+    classify(path, header, expected, |chunk| hash.update(chunk))?
         .try_map_changed(|_| Ok(OutputSnapshot::Present(hash.finalize().into())))
 }
 
@@ -174,33 +174,33 @@ impl OutputStatus<File> {
     }
 }
 
-fn classify_output(
+fn classify(
     path: &Path,
     header: &str,
     expected: Option<&str>,
-    record_chunk: impl FnMut(&[u8]),
+    observe_chunk: impl FnMut(&[u8]),
 ) -> io::Result<OutputStatus<File>> {
     let mut file = match File::open(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(OutputStatus::Missing),
         result => result?,
     };
     if let Some(text) = expected.filter(|text| text.starts_with(header))
-        && matches_bytes(&mut file, text.as_bytes())?
+        && contents_match(&mut file, text.as_bytes())?
     {
         return Ok(OutputStatus::Unchanged);
     }
     file.rewind()?;
-    if is_generated_text(&mut file, header, record_chunk)? {
+    if has_generated_text(&mut file, header, observe_chunk)? {
         Ok(OutputStatus::Changed(file))
     } else {
         Ok(OutputStatus::Foreign)
     }
 }
 
-fn is_generated_text(
+fn has_generated_text(
     file: &mut File,
     header: &str,
-    mut record_chunk: impl FnMut(&[u8]),
+    mut observe_chunk: impl FnMut(&[u8]),
 ) -> io::Result<bool> {
     let mut buffer = vec![0; header.len()];
     match file.read_exact(&mut buffer) {
@@ -209,7 +209,7 @@ fn is_generated_text(
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
         Err(error) => return Err(error),
     }
-    record_chunk(header.as_bytes());
+    observe_chunk(header.as_bytes());
     while file.take(8192).read_to_end(&mut buffer)? != 0 {
         let valid_len = match str::from_utf8(&buffer) {
             Ok(_) => buffer.len(),
@@ -217,7 +217,7 @@ fn is_generated_text(
             Err(error) if error.error_len().is_none() => error.valid_up_to(),
             Err(_) => return Ok(false),
         };
-        record_chunk(buffer.get(..valid_len).ok_or(io::ErrorKind::InvalidData)?);
+        observe_chunk(buffer.get(..valid_len).ok_or(io::ErrorKind::InvalidData)?);
         drop(buffer.drain(..valid_len));
     }
     Ok(buffer.is_empty())
@@ -227,7 +227,8 @@ fn is_generated_text(
 mod tests {
     use std::{fs, io};
 
-    use crate::{OutputSnapshot, OutputStatus, compare_output, snapshot_output, unchanged};
+    use crate::output::{OutputStatus, compare_output, snapshot_output, unchanged};
+    use crate::stage::OutputSnapshot;
 
     #[test]
     fn comparison_reports_read_errors_instead_of_a_mismatch() {

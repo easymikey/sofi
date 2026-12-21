@@ -7,12 +7,10 @@ use std::{
 
 use sofi_types::reconcile::FeatureTable;
 
-use crate::{
-    Codegen, Error, Errors, Input,
-    plan::placement::{GeneratedPlacement, HeaderFormat, Warnings, WritePlan},
-};
+use crate::plan::placement::{Codegen, HeaderFormat, PlacementMetadata, Warnings, WritePlan};
 #[cfg(feature = "pretty")]
 use sofi_codegen::engine::Link;
+use sofi_types::codegen::{Error, Errors, Input};
 
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
 /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
@@ -99,7 +97,7 @@ fn rerun_lines(
 fn watched(input: &Input, out: &Path) -> Option<Result<PathBuf, Error>> {
     if let Input::Absent { path } = input {
         return Some(
-            crate::files::write::absent_watch_path(path, out)
+            sofi_fs::absent_watch_path(path, out)
                 .map_err(|source| Error::Write { path: out.into(), source }),
         );
     }
@@ -150,7 +148,7 @@ fn satisfied_features<'a>(
 
 fn placement_notes(
     write_plan: &WritePlan,
-    placement: &GeneratedPlacement,
+    placement: &PlacementMetadata,
     satisfied: &BTreeSet<&str>,
 ) -> Vec<String> {
     let warnings = placement
@@ -212,7 +210,19 @@ impl Write for FailingWriter {
 
 #[cfg(test)]
 mod tests {
-    use crate::plan::build_script::*;
+    use crate::plan::build_script::{FailingWriter, print_all, rerun_lines, run_in, warning_lines};
+    #[cfg(feature = "packages")]
+    use crate::plan::build_script::{feature_hint, satisfied_features, warnings};
+    use crate::plan::{
+        elements::html,
+        placement::{Codegen, Warnings},
+    };
+    use sofi_types::codegen::{Error, Input};
+    use sofi_types::reconcile::FeatureTable;
+    use std::{
+        collections::BTreeSet,
+        path::{Path, PathBuf},
+    };
 
     #[test]
     fn a_failed_print_is_a_stdout_error() {
@@ -278,7 +288,7 @@ mod tests {
 
     #[test]
     fn without_out_dir_nothing_is_printed() {
-        let plan = Codegen::file("a.rs", crate::html::Elements::new("a.json"));
+        let plan = Codegen::file("a.rs", html::Elements::new("a.json"));
         let result = run_in(&plan, Err(Error::OutDir), &mut FailingWriter)
             .map_err(|errors| errors.to_string());
         assert!(
@@ -292,8 +302,8 @@ mod tests {
     #[test]
     fn quiet_propagates_associatively_with_an_empty_identity() {
         let empty = Codegen::from([]);
-        let plain = Codegen::file("a.rs", crate::html::Elements::new("a.json"));
-        let quiet = Codegen::file("b.rs", crate::html::Elements::new("b.json")).quiet();
+        let plain = Codegen::file("a.rs", html::Elements::new("a.json"));
+        let quiet = Codegen::file("b.rs", html::Elements::new("b.json")).quiet();
         let combine = |a: &Codegen, b: &Codegen| Codegen::from([a.clone(), b.clone()]);
         assert_eq!(combine(&plain, &empty).warnings, Warnings::Emit);
         assert_eq!(combine(&empty, &plain).warnings, Warnings::Emit);
@@ -308,7 +318,7 @@ mod tests {
     #[test]
     fn quiet_keeps_unwatchable_path_warnings_and_errors() {
         let out = tempfile::tempdir().unwrap();
-        let plan = Codegen::file("a.rs", crate::html::Elements::new("bad\npath.json")).quiet();
+        let plan = Codegen::file("a.rs", html::Elements::new("bad\npath.json")).quiet();
         let mut lines = Vec::new();
         assert!(run_in(&plan, Ok(out.path().to_owned()), &mut lines).is_err());
         assert_eq!(
@@ -328,8 +338,7 @@ mod tests {
     #[cfg(feature = "pretty")]
     #[test]
     fn quiet_keeps_watches_but_skips_diagnostics_and_hints() {
-        let plan =
-            Codegen::features("ui", crate::html::Elements::new("../../tests/fixtures/button.json"));
+        let plan = Codegen::features("ui", html::Elements::new("../../tests/fixtures/button.json"));
         let verbose = run(&plan);
         assert!(verbose.contains("cargo::warning=add to Cargo.toml"));
         assert!(verbose.contains("HTMLFormElement"));

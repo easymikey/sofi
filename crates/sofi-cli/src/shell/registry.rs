@@ -10,7 +10,9 @@ use sofi_core::{
 };
 
 use crate::shell::{
-    HttpPool, archive, download_error, fetch_packument, http::download_tarball, read_text,
+    archive, download_error,
+    filesystem::read_text,
+    http::{HttpPool, download_tarball, fetch_packument},
 };
 
 /// Only a complete, non-symlinked package counts as a cache hit.
@@ -97,8 +99,8 @@ mod tests {
     use sofi_core::{exchange::PackumentMap, registry_url::TarballUrl};
 
     #[cfg(unix)]
-    use crate::shell::in_cache;
-    use crate::shell::{HttpPool, TINY_INTEGRITY, registry::resolve_tarball_url, tiny};
+    use crate::shell::registry::in_cache;
+    use crate::shell::{TINY_INTEGRITY, http::HttpPool, registry::resolve_tarball_url, tiny};
 
     #[cfg(unix)]
     #[rstest]

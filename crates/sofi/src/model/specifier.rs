@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::model::{Element, Module, ModuleSpecifier};
+use sofi_codegen::ir::{Element, Module, ModuleSpecifier};
 use sofi_types::exports::{BROWSER, reverse_export};
 
 /// `elements` with each module path turned into an import specifier: the
@@ -84,7 +84,7 @@ mod tests {
     use serde_json::json;
 
     use crate::model::specifier::with_specifiers;
-    use crate::model::{Element, Module, ModulePath};
+    use sofi_codegen::ir::{Element, Module, ModulePath};
 
     fn element_with_path(path: &str) -> Element {
         Element::new("x-button".parse().unwrap(), Module::Path(ModulePath::new(path)))

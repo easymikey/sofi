@@ -1,12 +1,12 @@
 //! Three-valued structural assignability for `extends` and utility types.
 
-use crate::model::Presence;
 use crate::model::eval::ir::{
     EvalObject, EvalTupleElem, EvalType, ObjectLayer, PropKey, TupleKind, object_is_empty,
 };
-use crate::model::eval::object::{lookup_object_prop, obj_keys};
-use crate::model::eval::template::matches_concrete_pattern;
+use crate::model::eval::object;
+use crate::model::eval::template;
 use crate::model::eval::{EvalState, tick_state};
+use sofi_codegen::ir::Presence;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::model::eval) enum Extends {
@@ -113,8 +113,9 @@ fn assignable_to_object<'a>(
     let EvalType::Object(src) = lhs else {
         return Extends::Never;
     };
-    let checks =
-        obj_keys(target).into_iter().map(|k| check_object_field_assignable(src, target, &k, state));
+    let checks = object::keys(target)
+        .into_iter()
+        .map(|k| check_object_field_assignable(src, target, &k, state));
     combine_conjunction(checks)
 }
 
@@ -124,10 +125,10 @@ fn check_object_field_assignable<'a>(
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    let Some((target_ty, target_opt)) = lookup_object_prop(target, key, state) else {
+    let Some((target_ty, target_opt)) = object::lookup(target, key, state) else {
         return Extends::Unknown;
     };
-    let Some((src_ty, src_opt)) = lookup_object_prop(src, key, state) else {
+    let Some((src_ty, src_opt)) = object::lookup(src, key, state) else {
         return bool_extends(target_opt);
     };
     if src_opt && !target_opt {
@@ -155,7 +156,7 @@ fn assignable_obj_to_map<'a>(
     any_value: bool,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    let keys = obj_keys(obj);
+    let keys = object::keys(obj);
     let key_checks = combine_conjunction(
         keys.iter().map(|k| eval_assignable(&EvalType::from(k), target_key, state)),
     );
@@ -198,7 +199,7 @@ fn check_map_value<'a>(
     target_val: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    lookup_object_prop(obj, k, state)
+    object::lookup(obj, k, state)
         .map(|(v, _)| eval_assignable(&v, target_val, state))
         .unwrap_or(Extends::Unknown)
 }
@@ -234,7 +235,7 @@ fn assignable_scalar_or_composite<'a>(
             bool_extends(a == b)
         }
         (EvalType::StringLit { value, .. }, EvalType::TemplatePattern(pat)) => {
-            bool_extends(matches_concrete_pattern(value, pat))
+            bool_extends(template::matches(value, pat))
         }
         (EvalType::NumberLit { key: a, .. }, EvalType::NumberLit { key: b, .. }) => {
             bool_extends(a == b)

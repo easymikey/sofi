@@ -45,11 +45,11 @@ impl OutputSnapshot {
     /// # Ok::<(), std::io::Error>(())
     /// ```
     pub fn verify(self, path: &Path) -> io::Result<()> {
-        inspect_output(path, Some(self)).map(drop)
+        inspect_target(path, Some(self)).map(drop)
     }
 }
 
-fn inspect_output(
+fn inspect_target(
     path: &Path,
     expected: Option<OutputSnapshot>,
 ) -> io::Result<(OutputSnapshot, Option<Permissions>)> {
@@ -126,8 +126,8 @@ impl StagedFile {
     }
 
     fn stage(target: &Path, bytes: &[u8], expected: Option<OutputSnapshot>) -> io::Result<Self> {
-        let (original, original_permissions) = inspect_output(target, expected)?;
-        let (file, temporary) = create_staging_file(target)?;
+        let (original, permissions) = inspect_target(target, expected)?;
+        let (file, temporary) = create_temporary_sibling(target)?;
         let staged = Self {
             temporary,
             target: target.to_path_buf(),
@@ -135,9 +135,7 @@ impl StagedFile {
             pending: AtomicBool::new(true),
         };
         // Set before the text goes in, so a token is never readable by others.
-        original_permissions
-            .map(|permissions| file.set_permissions(permissions))
-            .unwrap_or(Ok(()))?;
+        permissions.map(|mode| file.set_permissions(mode)).unwrap_or(Ok(()))?;
         (&file).write_all(bytes)?;
         file.sync_all()?;
         Ok(staged)
@@ -187,7 +185,7 @@ impl Drop for StagedFile {
 
 /// A new file beside `target` under a name no other file has: `create_new`
 /// fails on a taken one, so a file of the user or of a concurrent run stays.
-fn create_staging_file(target: &Path) -> io::Result<(File, PathBuf)> {
+fn create_temporary_sibling(target: &Path) -> io::Result<(File, PathBuf)> {
     let name = target.file_name().unwrap_or_default();
     (0..=u32::MAX)
         .map(|attempt| {
@@ -213,7 +211,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
-    use crate::StagedFile;
+    use crate::stage::StagedFile;
 
     #[test]
     fn stale_plan_does_not_replace_a_new_file() {

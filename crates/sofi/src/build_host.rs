@@ -1,5 +1,6 @@
 //! Accesses the build host's environment, standard output and Rust formatter.
 
+use sofi_types::codegen::Error;
 use std::{
     env,
     fmt::{self, Write as _},
@@ -14,8 +15,8 @@ pub(crate) fn cargo_output() -> io::StdoutLock<'static> {
 }
 
 /// Preserves the distinction between an unset `OUT_DIR` and an empty path for `Codegen::run`.
-pub(crate) fn out_dir() -> Result<PathBuf, crate::Error> {
-    env::var_os("OUT_DIR").map(PathBuf::from).ok_or(crate::Error::OutDir)
+pub(crate) fn out_dir() -> Result<PathBuf, Error> {
+    env::var_os("OUT_DIR").map(PathBuf::from).ok_or(Error::OutDir)
 }
 
 /// Looks up a non-empty cache or project path without Unicode conversion.

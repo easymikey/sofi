@@ -4,8 +4,6 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{ICONS, KIT, MiniRegistry, stderr, stdout};
-
 /// `sofi pins <args>` in `dir` with an empty home.
 fn pins(dir: &Path, args: &[&str]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
@@ -20,7 +18,8 @@ fn pins(dir: &Path, args: &[&str]) -> io::Result<Output> {
 mod tests {
     use rstest::rstest;
 
-    use crate::npm::pins::*;
+    use crate::npm::pins::pins;
+    use crate::support::{ICONS, KIT, MiniRegistry, stderr, stdout};
 
     #[rstest]
     #[case::text(&[], "@acme/icons 1.2.0\n@acme/ui-kit 1.1.0\nlit 3.3.1\n")]

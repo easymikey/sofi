@@ -69,10 +69,10 @@ pub fn read_file_bytes(file: File) -> io::Result<Vec<u8>> {
     if file.metadata().is_ok_and(|meta| meta.len() > u64::from(MAX_TEXT_FILE_BYTES)) {
         return Err(text_file_too_large());
     }
-    read_bounded_bytes(file, MAX_TEXT_FILE_BYTES)
+    read_with_limit(file, MAX_TEXT_FILE_BYTES)
 }
 
-fn read_bounded_bytes(reader: impl Read, max_bytes: u32) -> io::Result<Vec<u8>> {
+fn read_with_limit(reader: impl Read, max_bytes: u32) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut limited = reader.take(u64::from(max_bytes) + 1);
     limited.read_to_end(&mut bytes)?;
@@ -359,16 +359,13 @@ pub fn file_type(entry: &DirEntry) -> io::Result<fs::FileType> {
 mod tests {
     use std::io;
 
-    use crate::read_bounded_bytes;
+    use crate::read_with_limit;
 
     #[test]
     fn oversized_text_stream_reads_only_one_extra_byte() {
         let mut bytes = &b"abcde"[..];
-        assert_eq!(
-            read_bounded_bytes(&mut bytes, 3).unwrap_err().kind(),
-            io::ErrorKind::FileTooLarge
-        );
+        assert_eq!(read_with_limit(&mut bytes, 3).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
         assert_eq!(bytes, b"e");
-        assert_eq!(read_bounded_bytes(bytes, 1).unwrap(), b"e");
+        assert_eq!(read_with_limit(bytes, 1).unwrap(), b"e");
     }
 }

@@ -1,11 +1,16 @@
 //! The persisted selection index uses names assigned by codegen, including collisions and prefixes.
 use crate::build::{
-    BuildError,
+    error::BuildError,
     project::{Library, Project},
 };
-use crate::{Cache, Elements, TagName, plan::elements::BundleSource, used::UsedMentions};
+use crate::{
+    packages::Cache,
+    plan::elements::{BundleSource, Elements},
+    used::UsedMentions,
+};
 use serde::{Deserialize, Serialize};
 use sofi_core::codegen::Backend;
+use sofi_types::element::TagName;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
@@ -46,7 +51,7 @@ impl Serialize for Selected {
     }
 }
 
-pub(in crate::build) struct Generated {
+pub(in crate::build) struct Bindings {
     pub components: Vec<Component>,
     pub modules: BTreeMap<String, String>,
 }
@@ -69,8 +74,8 @@ pub(in crate::build) fn select(rows: &[Component], mentions: &UsedMentions) -> B
             .collect();
     }
     rows.iter()
-        .filter(|r| tags.contains(&r.tag))
-        .map(|r| Selected { tag: r.tag.clone(), module: r.module.clone() })
+        .filter(|row| tags.contains(&row.tag))
+        .map(|row| Selected { tag: row.tag.clone(), module: row.module.clone() })
         .collect()
 }
 
@@ -111,21 +116,21 @@ type Generator =
 
 fn generator(backend: Backend) -> Result<Generator, BuildError> {
     let generate: Option<Generator> = match backend {
-        Backend::Html => Some(library::<crate::Html>),
+        Backend::Html => Some(library::<sofi_codegen::Html>),
         #[cfg(feature = "maud")]
-        Backend::Maud => Some(library::<crate::maud::TypedMaud>),
+        Backend::Maud => Some(library::<sofi_codegen::TypedMaud>),
         #[cfg(not(feature = "maud"))]
         Backend::Maud => None,
         #[cfg(feature = "askama")]
-        Backend::Askama => Some(library::<crate::askama::Askama>),
+        Backend::Askama => Some(library::<sofi_codegen::Askama>),
         #[cfg(not(feature = "askama"))]
         Backend::Askama => None,
         #[cfg(feature = "leptos")]
-        Backend::Leptos => Some(library::<crate::leptos::Leptos>),
+        Backend::Leptos => Some(library::<sofi_codegen::Leptos>),
         #[cfg(not(feature = "leptos"))]
         Backend::Leptos => None,
         #[cfg(feature = "dioxus")]
-        Backend::Dioxus => Some(library::<crate::dioxus::Dioxus>),
+        Backend::Dioxus => Some(library::<sofi_codegen::Dioxus>),
         #[cfg(not(feature = "dioxus"))]
         Backend::Dioxus => None,
     };
@@ -148,7 +153,7 @@ pub(in crate::build) fn validate_backends(project: &Project) -> Result<(), Build
 pub(in crate::build) fn generate(
     project: &Project,
     cache: Option<&Cache>,
-) -> Result<Generated, BuildError> {
+) -> Result<Bindings, BuildError> {
     let mut modules = BTreeMap::new();
     let rows = project
         .libs
@@ -162,7 +167,7 @@ pub(in crate::build) fn generate(
             Ok::<_, BuildError>(rows)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Generated { modules, components: rows.into_iter().flatten().collect() })
+    Ok(Bindings { modules, components: rows.into_iter().flatten().collect() })
 }
 
 fn add_module(
@@ -181,7 +186,7 @@ fn add_module(
     }
 }
 
-fn library<B: crate::Backend + Default>(
+fn library<B: sofi_codegen::Backend + Default>(
     lib: &Library,
     project: &Project,
     cache: Option<&Cache>,
@@ -232,8 +237,9 @@ mod tests;
 
 #[cfg(test)]
 mod selection_tests {
-    use crate::build::catalog::*;
-    use crate::used::{SourceFile, SourceKind};
+    use crate::build::catalog::{Component, EntrySpecifier, Selected, select};
+    use crate::used::{SourceFile, SourceKind, UsedMentions};
+    use std::collections::BTreeSet;
 
     #[test]
     fn duplicate_tags_contribute_all_modules_and_dependencies() {

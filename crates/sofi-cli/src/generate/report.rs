@@ -1,7 +1,7 @@
 //! Error rendering for `sofi gen` pre-plan job problems.
-use sofi_core::report::{ExitStatus, Report};
+use sofi_core::report::{ExitStatus, Format, Report};
 
-use crate::render::{Format, render};
+use crate::render::render;
 
 /// Renders `errors` onto stderr in `format` with [`ExitStatus::Error`].
 pub(crate) fn render_errors(
@@ -21,8 +21,9 @@ mod tests {
 
     use sofi::{Error, PlacementProblem};
 
-    use crate::generate::report::{Format, render_errors};
+    use crate::generate::report::render_errors;
     use crate::render::GenerationError;
+    use sofi_core::report::Format;
 
     #[test]
     fn an_error_prints_its_cause() {

@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use crate::manifest::Deprecated;
+use sofi_codegen::ir::Deprecated;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Manifest {
@@ -283,7 +283,7 @@ fn preferred_type(declared: Option<TypeText>, resolved: Option<TypeText>) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{UnionMember, ValueKind};
+    use sofi_codegen::ir::{Deprecated, UnionMember, ValueKind};
 
     /// A union of string literals without labels.
     fn union_of(values: &[&str]) -> ValueKind {
@@ -336,7 +336,7 @@ mod tests {
         let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json).ok();
         let elements = manifest
             .as_ref()
-            .map(|manifest| crate::model::elements(manifest, None).0)
+            .map(|manifest| crate::model::from_manifest::elements(manifest, None).0)
             .unwrap_or_default();
         let kind = elements.first().and_then(|e| e.attributes.first()).map(|a| &a.ty.kind);
         assert_eq!(kind, Some(&union_of(&["s", "m"])));
@@ -346,10 +346,7 @@ mod tests {
     fn deprecation_preserves_string_notes_but_ignores_null_and_rejects_numbers() {
         let entry = serde_json::from_str::<crate::manifest::cem::Member>;
         let note = entry(r#"{"deprecated":"false"}"#).unwrap();
-        assert_eq!(
-            note.deprecated,
-            Some(crate::manifest::cem::Deprecated::Note("false".to_owned()))
-        );
+        assert_eq!(note.deprecated, Some(Deprecated::Note("false".to_owned())));
         assert_eq!(entry(r#"{"deprecated":null}"#).unwrap().deprecated, None);
         entry(r#"{"deprecated":1}"#).unwrap_err();
     }
@@ -379,16 +376,10 @@ mod tests {
         assert!(decl.deprecated.is_none());
         assert_eq!(decl.members[0].kind, crate::manifest::cem::MemberKind::Field);
         assert_eq!(decl.members[0].privacy, Some(crate::manifest::cem::Privacy::Public));
-        assert!(matches!(
-            decl.members[0].deprecated,
-            Some(crate::manifest::cem::Deprecated::Flag(true))
-        ));
+        assert!(matches!(decl.members[0].deprecated, Some(Deprecated::Flag(true))));
         assert_eq!(decl.members[1].kind, crate::manifest::cem::MemberKind::Method);
         assert_eq!(decl.members[1].privacy, Some(crate::manifest::cem::Privacy::Protected));
-        assert!(matches!(
-            decl.members[1].deprecated,
-            Some(crate::manifest::cem::Deprecated::Note(_))
-        ));
+        assert!(matches!(decl.members[1].deprecated, Some(Deprecated::Note(_))));
         assert_eq!(
             decl.members[2].kind,
             crate::manifest::cem::MemberKind::Other("accessor".to_owned())

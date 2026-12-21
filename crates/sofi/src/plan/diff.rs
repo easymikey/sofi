@@ -2,60 +2,57 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sofi_codegen::engine::tooling::property_type as js_property_type;
+use sofi_codegen::engine::tooling::property_type;
 use sofi_types::{
     diff::{Change, Magnitude},
     element::TagName,
 };
 
-use crate::{
-    GeneratedModule,
-    model::{
-        Access, Element, JsPropertyType, JsonShape, Property, SlotKey, UnionMember, ValueKind,
-    },
+use crate::GeneratedModule;
+use sofi_codegen::ir::{
+    Access, Element, JsPropertyType, JsonShape, Property, Slot, SlotKey, UnionMember, ValueKind,
 };
 
-enum MergeItem<'a, K, V> {
+enum Entry<'a, K, V> {
     Old(&'a K),
     New(&'a K),
     Both(&'a K, V, V),
 }
 
-impl<K, V: Copy> Clone for MergeItem<'_, K, V> {
+impl<K, V: Copy> Clone for Entry<'_, K, V> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K, V: Copy> Copy for MergeItem<'_, K, V> {}
+impl<K, V: Copy> Copy for Entry<'_, K, V> {}
 
 fn merge_entries<'a, K: Ord + 'a, V: 'a>(
     old: impl Iterator<Item = (&'a K, V)>,
     new: impl Iterator<Item = (&'a K, V)>,
-) -> impl Iterator<Item = MergeItem<'a, K, V>> {
+) -> impl Iterator<Item = Entry<'a, K, V>> {
     let mut left = old.peekable();
     let mut right = new.peekable();
     core::iter::from_fn(move || match (left.peek(), right.peek()) {
-        (Some(&(lk, _)), Some(&(rk, _))) => match lk.cmp(rk) {
-            std::cmp::Ordering::Less => left.next().map(|(k, _)| MergeItem::Old(k)),
-            std::cmp::Ordering::Greater => right.next().map(|(k, _)| MergeItem::New(k)),
-            std::cmp::Ordering::Equal => {
-                left.next().zip(right.next()).map(|((k, lv), (_, rv))| MergeItem::Both(k, lv, rv))
-            }
+        (Some(&(old_key, _)), Some(&(new_key, _))) => match old_key.cmp(new_key) {
+            std::cmp::Ordering::Less => left.next().map(|(k, _)| Entry::Old(k)),
+            std::cmp::Ordering::Greater => right.next().map(|(k, _)| Entry::New(k)),
+            std::cmp::Ordering::Equal => left
+                .next()
+                .zip(right.next())
+                .map(|((k, before), (_, after))| Entry::Both(k, before, after)),
         },
-        (Some(_), None) => left.next().map(|(k, _)| MergeItem::Old(k)),
-        (None, Some(_)) => right.next().map(|(k, _)| MergeItem::New(k)),
+        (Some(_), None) => left.next().map(|(k, _)| Entry::Old(k)),
+        (None, Some(_)) => right.next().map(|(k, _)| Entry::New(k)),
         (None, None) => None,
     })
 }
 
-fn element_change_item<'a>(
-    item: MergeItem<'a, &'a TagName, &'a Element>,
-) -> (&'a TagName, ElementChanges) {
+fn changes_for_tag<'a>(item: Entry<'a, &'a TagName, &'a Element>) -> (&'a TagName, ElementChanges) {
     match item {
-        MergeItem::Old(tag) => (tag, vec![(Magnitude::Major, "element removed".to_owned())]),
-        MergeItem::New(tag) => (tag, vec![(Magnitude::Minor, "element added".to_owned())]),
-        MergeItem::Both(tag, old, new) => (tag, element(old, new)),
+        Entry::Old(tag) => (tag, vec![(Magnitude::Major, "element removed".to_owned())]),
+        Entry::New(tag) => (tag, vec![(Magnitude::Minor, "element added".to_owned())]),
+        Entry::Both(tag, old, new) => (tag, compare_element(old, new)),
     }
 }
 
@@ -65,7 +62,7 @@ pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
     let new: BTreeMap<&TagName, &Element> = new.iter().map(|e| (&e.tag, e)).collect();
     merge_entries(old.iter().map(|(k, v)| (k, *v)), new.iter().map(|(k, v)| (k, *v)))
         .flat_map(|item| {
-            let (tag, changes) = element_change_item(item);
+            let (tag, changes) = changes_for_tag(item);
             changes.into_iter().map(move |(magnitude, message)| Change {
                 magnitude,
                 tag: (*tag).clone(),
@@ -77,19 +74,23 @@ pub(crate) fn elements(old: &[Element], new: &[Element]) -> Vec<Change> {
 
 type ElementChanges = Vec<(Magnitude, String)>;
 
-fn attrs(e: &Element) -> BTreeMap<&str, &ValueKind> {
-    e.attributes.iter().map(|a| (a.name.as_str(), &a.ty.kind)).collect()
+fn attributes(element: &Element) -> BTreeMap<&str, &ValueKind> {
+    element
+        .attributes
+        .iter()
+        .map(|attribute| (attribute.name.as_str(), &attribute.ty.kind))
+        .collect()
 }
 
-fn events(e: &Element) -> BTreeMap<&str, &str> {
-    e.events.iter().map(|v| (v.name.as_str(), v.text.as_str())).collect()
+fn events(element: &Element) -> BTreeMap<&str, &str> {
+    element.events.iter().map(|event| (event.name.as_str(), event.text.as_str())).collect()
 }
 
-fn slots(e: &Element) -> BTreeSet<SlotKey<'_>> {
-    e.slots.iter().map(crate::model::Slot::key).collect()
+fn slots(element: &Element) -> BTreeSet<SlotKey<'_>> {
+    element.slots.iter().map(Slot::key).collect()
 }
 
-fn element(old: &Element, new: &Element) -> ElementChanges {
+fn compare_element(old: &Element, new: &Element) -> ElementChanges {
     let named = |noun| move |name: &&str| format!("{noun} `{name}`");
     let slot_label = |key: &SlotKey<'_>| match key {
         SlotKey::Default => "default slot".to_owned(),
@@ -97,19 +98,25 @@ fn element(old: &Element, new: &Element) -> ElementChanges {
     };
     let (old_slots, new_slots) = (slots(old), slots(new));
     [
-        compare(attrs(old).iter(), attrs(new).iter(), named("attribute"), |name, old, new| {
-            type_changes("attribute", name, old, new)
-        }),
-        compare(
+        compare_members(
+            attributes(old).iter(),
+            attributes(new).iter(),
+            named("attribute"),
+            |name, old, new| type_changes("attribute", name, old, new),
+        ),
+        compare_members(
             properties(old).iter(),
             properties(new).iter(),
             named("property"),
             |name, old, new| property_changes(name, old, new),
         ),
-        compare(events(old).iter(), events(new).iter(), named("event"), |name, old, new| {
-            event_detail_change(name, old, new)
-        }),
-        compare(
+        compare_members(
+            events(old).iter(),
+            events(new).iter(),
+            named("event"),
+            |name, old, new| event_detail_change(name, old, new),
+        ),
+        compare_members(
             old_slots.iter().map(|k| (k, ())),
             new_slots.iter().map(|k| (k, ())),
             slot_label,
@@ -137,8 +144,8 @@ fn property_changes(
         }
         (Access::ReadWrite, Access::ReadWrite) => changed_type(
             &format!("property `{name}` setter"),
-            &js_property_type(&old.ty),
-            &js_property_type(&new.ty),
+            &property_type(&old.ty),
+            &property_type(&new.ty),
         ),
         _ => None,
     };
@@ -154,8 +161,8 @@ fn changed_type(label: &str, before: &str, after: &str) -> Option<(Magnitude, St
 
 fn modelled_kind(ty: &JsPropertyType) -> Option<&ValueKind> {
     let kind = match ty {
-        JsPropertyType::Modelled(vt) => &vt.kind,
-        JsPropertyType::OnlyNullish { fallback: Some(fb), .. } => &fb.kind,
+        JsPropertyType::Modelled(value) => &value.kind,
+        JsPropertyType::OnlyNullish { fallback: Some(fallback), .. } => &fallback.kind,
         JsPropertyType::JsOnly { .. }
         | JsPropertyType::OnlyNullish { fallback: None, .. }
         | JsPropertyType::Unmodelled { .. }
@@ -176,11 +183,10 @@ fn getter_changes(name: &str, old: &Property, new: &Property) -> ElementChanges 
     if let (Some(old_kind), Some(new_kind)) = (modelled_kind(&old.ty), modelled_kind(&new.ty)) {
         return type_changes("property", name, old_kind, new_kind);
     }
-    let base = |p: &Property| {
-        modelled_kind(&p.ty).map(rust_type).unwrap_or_else(|| js_property_type(&p.ty))
-    };
-    let before = base(old);
-    let after = base(new);
+    let getter_type =
+        |p: &Property| modelled_kind(&p.ty).map(rust_type).unwrap_or_else(|| property_type(&p.ty));
+    let before = getter_type(old);
+    let after = getter_type(new);
     if before == after {
         return vec![];
     }
@@ -192,7 +198,7 @@ fn getter_changes(name: &str, old: &Property, new: &Property) -> ElementChanges 
 }
 
 /// Removed, added and common keys of two sorted entry iterators in one lockstep pass.
-fn compare<'a, K: Ord + 'a, V: 'a>(
+fn compare_members<'a, K: Ord + 'a, V: 'a>(
     old: impl Iterator<Item = (&'a K, V)>,
     new: impl Iterator<Item = (&'a K, V)>,
     label: impl Fn(&K) -> String,
@@ -200,9 +206,9 @@ fn compare<'a, K: Ord + 'a, V: 'a>(
 ) -> ElementChanges {
     let (primary, added): (Vec<_>, Vec<_>) = merge_entries(old, new)
         .map(|item| match item {
-            MergeItem::Old(key) => Ok(vec![(Magnitude::Major, format!("{} removed", label(key)))]),
-            MergeItem::Both(key, before, after) => Ok(common(key, before, after)),
-            MergeItem::New(key) => Err((Magnitude::Minor, format!("{} added", label(key)))),
+            Entry::Old(key) => Ok(vec![(Magnitude::Major, format!("{} removed", label(key)))]),
+            Entry::Both(key, before, after) => Ok(common(key, before, after)),
+            Entry::New(key) => Err((Magnitude::Minor, format!("{} added", label(key)))),
         })
         .partition(Result::is_ok);
     primary
@@ -348,9 +354,9 @@ pub fn diff<'a>(
 
 #[cfg(test)]
 mod tests {
-
-    use crate::html;
-    use crate::plan::diff::*;
+    use crate::GeneratedModule;
+    use crate::plan::diff::diff;
+    use crate::plan::elements::html;
 
     #[test]
     fn diff_against_no_module_adds_or_removes_every_element() {

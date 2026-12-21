@@ -11,13 +11,11 @@ use std::{
 use oxc_resolver::{FileSystem, FileSystemOs};
 #[cfg(feature = "packages")]
 use serde::{Deserialize, de::IgnoredAny};
-#[cfg(all(test, feature = "packages"))]
-use sofi_types::package_name::PackageName;
 #[cfg(feature = "packages")]
 use sofi_types::{cargo_toml::CargoToml, integrity::Integrity, pin::Pins};
 
 #[cfg(feature = "packages")]
-use crate::Error;
+use sofi_types::codegen::Error;
 
 pub(crate) mod exports;
 #[cfg(test)]
@@ -245,7 +243,7 @@ struct PinsOnly {
 /// The bytes of the file `path`; none when there is no such file.
 #[cfg(feature = "packages")]
 fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
-    match crate::files::read::text_bytes(path) {
+    match sofi_fs::read_text_bytes(path) {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
         Ok(bytes) => Ok(Some(bytes)),
@@ -308,9 +306,15 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
 #[cfg(test)]
 #[cfg(feature = "packages")]
 mod tests {
-    use crate::packages::*;
+    use crate::packages::{Cache, PackageDir, sofi_toml_pins, user_root};
     use crate::test_support::integrity;
     use sofi_test_common::fixture;
+    use sofi_types::codegen::Error;
+    use sofi_types::{integrity::Integrity, package_name::PackageName};
+    use std::{
+        io,
+        path::{Path, PathBuf},
+    };
 
     /// The cache root when the environment holds `vars`.
     fn root(vars: &[(&str, &str)]) -> Option<PathBuf> {
