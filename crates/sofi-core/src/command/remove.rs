@@ -1,19 +1,17 @@
 //! `sofi remove`: a dependency out of `sofi.toml`, and the pins nothing needs
 //! any more, without touching the rest of the file.
 
-use core::iter::once;
+use core::{error::Error as _, iter::once};
 use std::path::PathBuf;
 
+use sofi_types::{package_name::PackageName, pin::Pins, range::Version, validated::NonEmptyVec};
+
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots, prune::pruned_line},
-    config::{Config, ConfigDocument, Problem, Section, displayed_value},
-    error,
-    package_name::PackageName,
-    pin::Pins,
+    command::{Command, PathLibraries, ProjectRoots, prune::pruned_line, read_document},
+    config::{Config, ConfigDocument, Problem, Section, displayed_value, read_validated},
+    diagnostics, error,
     plan::{Plan, Project, answer::Read, stage},
-    range::Version,
     report::{Format, Report},
-    validated::NonEmptyVec,
 };
 
 /// Deletes a `[dependencies]` entry and the pins its tree no longer needs.
@@ -33,10 +31,10 @@ impl Command for Remove {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let format = self.format;
         project
-            .ready(self) //                                      pure:   the flags
-            .read() //                                           effect: sofi.toml
-            .try_map(Removal::of) //                             pure:   text -> Removal, with the config left
-            .and_then(move |(removal, remaining), plan| apply(removal, remaining, plan, format))
+            .ready(self) //                   pure:   the flags
+            .read() //                        effect: sofi.toml
+            .try_map(Removal::from_config) // pure:   text -> Removal, with the config left
+            .and_then(move |(edit, deps), plan| plan_pruning(edit, deps, plan, format))
     }
 
     fn format(&self) -> Format {
@@ -60,7 +58,7 @@ pub enum Error {
     },
     /// The config file has no entry at all.
     #[error("{} is not in {} of {}", displayed_value(.name), Section::Dependencies.in_file(path), path.display())]
-    #[diagnostic(code(SOFI0907), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0907), help("{}", diagnostics::native_help(self)))]
     NoEntries {
         /// The name asked for.
         name: String,
@@ -88,7 +86,7 @@ fn require_entry(name: &str, doc: &ConfigDocument) -> Result<(), Error> {
 }
 
 #[derive(Debug)]
-enum Remaining {
+enum RemainingDependencies {
     Resolve(Box<ProjectRoots<(), PathLibraries>>),
     KeepPins(NonEmptyVec<Problem>),
 }
@@ -103,19 +101,19 @@ struct Removal {
 }
 
 impl Removal {
-    fn of(read: Read<Remove>) -> Result<(Self, Remaining), error::Error> {
-        let (Remove { name, .. }, _, doc, registries) = crate::command::document(read)?;
+    fn from_config(read: Read<Remove>) -> Result<(Self, RemainingDependencies), error::Error> {
+        let (Remove { name, .. }, _, doc, registries) = read_document(read)?;
         require_entry(&name, &doc)?;
         let output = doc.output_of(&name);
         let doc = doc.without_dependency(&name)?;
         // Removing the last dotted key can also remove its implicit table on disk.
-        let remaining = match crate::config::read_validated(doc.path(), &doc.text()) {
-            Ok((dir, file)) => Remaining::Resolve(Box::new(ProjectRoots::new(
+        let remaining = match read_validated(doc.path(), &doc.text()) {
+            Ok((dir, file)) => RemainingDependencies::Resolve(Box::new(ProjectRoots::new(
                 Config::from_entries(dir, file, registries),
                 PathLibraries::from_config(&doc)?,
                 (),
             ))),
-            Err(problems) => Remaining::KeepPins(problems),
+            Err(problems) => RemainingDependencies::KeepPins(problems),
         };
         Ok((Self { doc, output }, remaining))
     }
@@ -154,27 +152,27 @@ impl Removal {
     }
 }
 
-fn apply(
+fn plan_pruning(
     removal: Removal,
-    remaining: Remaining,
+    remaining: RemainingDependencies,
     plan: Plan<'_, (), stage::Loaded>,
     format: Format,
 ) -> Plan<'_, Report> {
     match remaining {
-        Remaining::Resolve(roots) => plan
+        RemainingDependencies::Resolve(roots) => plan
             .map(|()| *roots)
             .read()
-            .try_map(ProjectRoots::with_library_requirements)
+            .try_map(ProjectRoots::read_libraries)
             .attempt()
-            .and_then(move |roots, plan| finish(removal, roots, plan, format)),
-        Remaining::KeepPins(problems) => {
+            .and_then(move |roots, plan| resolve_remaining(removal, roots, plan, format)),
+        RemainingDependencies::KeepPins(problems) => {
             let warnings = problems.into_iter().map(PruneWarning::Entry);
             plan.map(|()| removal.report(Err(warnings), format)).report()
         }
     }
 }
 
-fn finish(
+fn resolve_remaining(
     removal: Removal,
     roots: Result<ProjectRoots<()>, error::Error>,
     plan: Plan<'_, (), stage::Loaded>,
@@ -230,7 +228,6 @@ enum PruneWarning {
 
 impl PruneWarning {
     fn lines(&self, format: Format) -> Vec<String> {
-        use core::error::Error as _;
         let message = "cannot prune the pins";
         let fix_entry = "fix the entry, then run sofi update";
         let unpinned = "SOFI0912";
@@ -243,7 +240,7 @@ impl PruneWarning {
             Self::UnpinnedVersion(name, version) => (
                 format!("the remaining dependencies need {name}@{version}, which is not pinned"),
                 Some(unpinned.to_owned()),
-                crate::diagnostics::help(unpinned),
+                diagnostics::help(unpinned),
             ),
             Self::Entry(problem) => (problem.to_string(), warning_code(problem), fix_entry),
         };
@@ -296,20 +293,23 @@ impl UnusedOutput<'_> {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
-    use std::path::Path;
+    use core::str::from_utf8;
+    use std::path::{Path, PathBuf};
 
-    use crate::command::remove::*;
+    use rstest::rstest;
+    use sofi_types::{package_name::PackageName, registry_url::RegistryUrl};
+
     use crate::{
+        TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::remove::{Error, Remove},
         event::Verbosity,
-        exchange::{Registry, Request, Requests, Responses},
+        exchange::{Request, Requests, Responses},
         file::{self, File},
-        registry_url::RegistryUrl,
+        npmrc::{Registry, Tokens},
+        report::{FileOp, Format, Report},
         secret::Text,
     };
-
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
 
     const CONFIG: &str = "[dependencies]
 kit = { version = \"^1\", output = \"kit.rs\" }
@@ -351,11 +351,8 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     /// The answers of a project whose config file is `config`, with an empty
     /// `.npmrc`, a library folder `ui` that asks for `lit` and, when given, what
     /// the registry says of `lit`.
-    fn responses(
-        config: &str,
-        lit: Option<&str>,
-    ) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    fn responses(config: &str, lit: Option<&str>) -> TestResult<Responses> {
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let name = "lit".parse::<PackageName>()?;
         let packument = lit.map(|text| ((name, registry), Ok(text.into()))).into_iter().collect();
         Ok(Responses {
@@ -366,10 +363,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         })
     }
 
-    use core::str::from_utf8;
-
     fn report_snapshot(report: &Report) -> String {
-        use crate::report::FileOp;
         let files = report
             .changes
             .ops()
@@ -431,7 +425,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] config: &str,
         #[case] lit: Option<&str>,
         #[case] name: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let report = removal_report(remove(entry), &responses(config, lit)?).ok_or("not done")?;
 
         insta::assert_snapshot!(name, report_snapshot(&report));
@@ -439,7 +433,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn invalid_remainder_skips_library_and_registry_requests_and_keeps_every_pin() -> Fallible {
+    fn invalid_remainder_skips_library_and_registry_requests_and_keeps_every_pin() -> TestResult {
         let config = BROKEN.replace(
             "[dependencies]",
             r#"[dependencies]
@@ -470,7 +464,7 @@ remote = "^2""#,
     }
 
     #[test]
-    fn removing_the_last_dotted_entry_leaves_no_dependencies_table() -> Fallible {
+    fn removing_the_last_dotted_entry_leaves_no_dependencies_table() -> TestResult {
         let config = "dependencies.kit = \"^1\"\n";
         let report = removal_report(remove("kit"), &responses(config, None)?).ok_or("not done")?;
         assert_eq!(
@@ -484,7 +478,7 @@ remote = "^2""#,
     }
 
     #[test]
-    fn library_errors_follow_document_order_not_package_name_order() -> Fallible {
+    fn library_errors_follow_document_order_not_package_name_order() -> TestResult {
         let config = LIBRARY.replace("ui =", "zulu = { path = \"z\" }\nui =");
         let answers = Responses {
             read: sofi_toml_only([
@@ -507,7 +501,7 @@ remote = "^2""#,
     }
 
     #[test]
-    fn a_pin_only_a_path_library_needs_stays() -> Fallible {
+    fn a_pin_only_a_path_library_needs_stays() -> TestResult {
         let report =
             removal_report(remove("kit"), &responses(LIBRARY, Some(LIT))?).ok_or("not done")?;
 
@@ -524,7 +518,7 @@ remote = "^2""#,
     fn removing_keeps_all_pins_and_warns_when_the_remaining_pins_cannot_satisfy_the_tree(
         #[case] config: String,
         #[case] registry: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let command = Remove { format: Format::Json, ..remove("kit") };
         let report =
             removal_report(command, &responses(&config, Some(registry))?).ok_or("not done")?;
@@ -566,7 +560,7 @@ remote = "^2""#,
         #[case] config: &str,
         #[case] chain: &[&str],
         #[case] cause: (Error, &str),
-    ) -> Fallible {
+    ) -> TestResult {
         let round = run(remove(entry), &responses(config, None)?, Verbosity::Normal);
 
         let error = round_error(round).ok_or("did not fail")?;

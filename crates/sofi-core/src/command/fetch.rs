@@ -4,13 +4,14 @@
 
 use std::path::{Path, PathBuf};
 
+use sofi_types::pin::Pins;
+
 use crate::{
     command::{Command, add},
     config, error,
-    fetch::{FetchStatus, Package, Packages},
+    fetch::{FetchStatus, Package, Packages, pinned_packages},
     file::{self, File, Paths},
     npmrc::{Registries, Routes},
-    pin::Pins,
     plan::{
         Plan, Project, Resolvable,
         answer::{Fetched, Read, Resolved},
@@ -54,7 +55,7 @@ pub(in crate::command) fn config_packages(
     project
         .ready(fetch) //                  pure:   the flags
         .read() //                        effect: the config file
-        .try_map(Fetch::libraries) //     pure:   its path libraries and pins
+        .try_map(Fetch::read_config) //   pure:   its path libraries and pins
         .read() //                        effect: the package.json of every path library
         .try_map(check_path_libraries) // pure:   each is named as its entry
 }
@@ -123,7 +124,7 @@ impl Paths for ManifestDirectory {
 impl ManifestDirectory {
     /// The nearest package.json read: its folder is the library, and its
     /// dependencies are what the search starts from.
-    fn nearest_library(read: Read<Self>) -> Result<LibraryRequirements, error::Error> {
+    fn nearest_library(read: Read<Self>) -> Result<ManifestRoots, error::Error> {
         let (Self { dir }, files) = read.into_parts();
         let (library, file) = dir
             .ancestors()
@@ -132,7 +133,7 @@ impl ManifestDirectory {
             .ok_or_else(|| file::Error::Missing { path: dir.join("package.json") })?;
         let library = explicit_directory(library);
         let roots = add::library_roots(&library.display().to_string(), file)?;
-        Ok(LibraryRequirements { dir: library.to_owned(), roots })
+        Ok(ManifestRoots { dir: library.to_owned(), roots })
     }
 }
 
@@ -143,13 +144,13 @@ fn explicit_directory(dir: &Path) -> &Path {
 /// The library folder and what its package.json asks for, before its `.npmrc` is read.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct LibraryRequirements {
+struct ManifestRoots {
     dir: PathBuf,
     roots: Requirements,
 }
 
 /// The `.npmrc` that routes the library's packages is the one in its folder.
-impl Paths for LibraryRequirements {
+impl Paths for ManifestRoots {
     fn npmrc(&self) -> Option<PathBuf> {
         Some(self.dir.clone())
     }
@@ -159,20 +160,20 @@ impl Paths for LibraryRequirements {
 /// the registries of the `.npmrc` in the folder.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-pub(in crate::command) struct Library {
+pub(in crate::command) struct ManifestPackage {
     dir: PathBuf,
     roots: Requirements,
     registries: Registries,
 }
 
-impl Library {
-    fn with_registries(read: Read<LibraryRequirements>) -> Self {
-        let (LibraryRequirements { dir, roots }, _, registries) = read.into_parts_with_registries();
+impl ManifestPackage {
+    fn with_registries(read: Read<ManifestRoots>) -> Self {
+        let (ManifestRoots { dir, roots }, _, registries) = read.into_parts_with_registries();
         Self { dir, roots, registries }
     }
 }
 
-impl Resolvable for Library {
+impl Resolvable for ManifestPackage {
     fn requirements(&self) -> Requirements {
         self.roots.clone()
     }
@@ -191,29 +192,29 @@ impl Resolvable for Library {
 pub(in crate::command) fn resolve_manifest_dependencies<'w>(
     project: Project<'w>,
     manifest: &Path,
-) -> Plan<'w, Resolved<Library>, stage::Resolved> {
+) -> Plan<'w, Resolved<ManifestPackage>, stage::Resolved> {
     let dir = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
     project
         .ready(ManifestDirectory { dir }) //            pure:   the folder
         .read() //                                      effect: its package.json
         .try_map(ManifestDirectory::nearest_library) // pure:   the dependencies it asks for
         .read() //                                      effect: .npmrc in the folder
-        .map(Library::with_registries) //               pure:   the registries join the library
+        .map(ManifestPackage::with_registries) //       pure:   the registries join the library
         .resolve() //                                   effect: packuments of the tree
 }
 
 /// The pins the search made for the library, as what `vendor` starts from.
 pub(in crate::command) fn packages_from_resolution(
-    resolved: Resolved<Library>,
+    resolved: Resolved<ManifestPackage>,
     manifest: PathBuf,
 ) -> ProjectPackages {
-    let (Library { dir, .. }, resolution) = resolved.into_parts();
+    let (ManifestPackage { dir, .. }, resolution) = resolved.into_parts();
     ProjectPackages::from_manifest(manifest, vec![dir], Pins::from(&resolution))
 }
 
 /// What is wrong with one path library of the config file.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
-pub(crate) enum Problem {
+enum Problem {
     /// Its package.json is missing or is not text.
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -238,7 +239,7 @@ pub(crate) enum Problem {
 /// A path library that cannot be used, and its entry in the config file.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error("cannot use the entry {name} of {}", config.display())]
-pub struct Entry {
+pub struct EntryError {
     config: PathBuf,
     name: String,
     #[source]
@@ -255,7 +256,7 @@ pub enum Error {
     Libraries {
         /// Every library that is wrong.
         #[related]
-        problems: Vec<Entry>,
+        problems: Vec<EntryError>,
     },
 }
 
@@ -267,7 +268,7 @@ impl Paths for Fetch {
 
 impl Fetch {
     /// The config file read: its path libraries and its pins.
-    fn libraries(read: Read<Self>) -> Result<Libraries, error::Error> {
+    fn read_config(read: Read<Self>) -> Result<Libraries, error::Error> {
         let (command, config, _, _) = read.into_config_parts();
         let (path, text) =
             config.ok_or(file::Error::Missing { path: command.config })?.into_text()?;
@@ -289,9 +290,9 @@ impl Paths for Libraries {
     }
 }
 
-impl Entry {
+impl EntryError {
     /// The entry `name` of `config`, if the package.json `file` of its library is wrong.
-    fn of(config: &Path, name: &str, bundle: bool, file: File) -> Option<Self> {
+    fn check(config: &Path, name: &str, bundle: bool, file: File) -> Option<Self> {
         let problem = check_library(name, bundle, file).err()?;
         Some(Self { config: config.to_path_buf(), name: name.to_owned(), problem })
     }
@@ -301,11 +302,11 @@ impl Entry {
 fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
     let (Libraries { config, entries }, files) = read.into_parts();
     let config::FetchEntries { libraries, assets, bundles, vendor, pins, routes } = entries;
-    let problems: Vec<Entry> = libraries
+    let problems: Vec<EntryError> = libraries
         .iter()
         .zip(files)
         .filter_map(|((name, _), file)| {
-            Entry::of(&config, name.as_str(), bundles.files.contains_key(name), file)
+            EntryError::check(&config, name.as_str(), bundles.files.contains_key(name), file)
         })
         .collect();
     let source = PackageSource::Config(config);
@@ -318,10 +319,10 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
 
 /// Whether the package.json `file` of the library under the entry `name`
 /// names itself `name` and has `customElements`.
-fn check_library(name: &str, bundle: bool, file: File) -> Result<(), Problem> {
+fn check_library(name: &str, bundled: bool, file: File) -> Result<(), Problem> {
     let (path, text) = file.into_text()?;
     let package = add::package_json(&path, &text)?;
-    let found = if bundle {
+    let found = if bundled {
         package.name.as_ref().ok_or_else(|| add::Error::NoName { path: path.clone() })?
     } else {
         add::manifest_library_name(&path, &package)?
@@ -346,14 +347,14 @@ impl FetchList {
     /// The `.npmrc` read: each package with the registry that serves it.
     pub(in crate::command) fn from_config(read: Read<ProjectPackages>) -> Self {
         let (pinned, _, registries) = read.into_parts_with_registries();
-        let packages = add::packages(&pinned.pins, &registries.with_routes(&pinned.routes));
+        let packages = pinned_packages(&pinned.pins, &registries.with_routes(&pinned.routes));
         Self { package_json_path: None, packages }
     }
 
     /// The search of a library folder done: each pin with the registry that serves it.
-    fn from_manifest(resolved: Resolved<Library>) -> Self {
-        let (Library { dir, registries, .. }, resolution) = resolved.into_parts();
-        let packages = add::packages(&Pins::from(&resolution), &registries);
+    fn from_manifest(resolved: Resolved<ManifestPackage>) -> Self {
+        let (ManifestPackage { dir, registries, .. }, resolution) = resolved.into_parts();
+        let packages = pinned_packages(&Pins::from(&resolution), &registries);
         Self { package_json_path: Some(dir.join("package.json")), packages }
     }
 
@@ -385,11 +386,18 @@ impl Packages for FetchList {
 
 #[cfg(test)]
 mod tests {
-    use crate::command::fetch::*;
-    use crate::pin::Pin;
-    use rstest::rstest;
+    use std::path::Path;
 
-    type TestResult = Result<(), Box<dyn core::error::Error>>;
+    use miette::Diagnostic as _;
+    use rstest::rstest;
+    use sofi_types::{pin::Pin, range::Version};
+
+    use crate::{
+        TestResult,
+        command::fetch::{EntryError, Error, Problem, ProjectPackages, check_library},
+        error,
+        file::{self, File},
+    };
 
     fn package_json(text: &str) -> File {
         File::Found { path: "kit/package.json".into(), bytes: text.as_bytes().to_vec(), mode: None }
@@ -411,14 +419,14 @@ mod tests {
 
     #[test]
     fn path_library_errors_keep_their_own_codes_under_the_fetch_summary() {
-        use miette::Diagnostic as _;
+        let path = Path::new("sofi.toml");
         let problems = [
             r#"{"name":"other","customElements":"c.json"}"#,
             r#"{"customElements":"c.json"}"#,
             "{}",
             "!",
         ]
-        .map(|text| Entry::of(Path::new("sofi.toml"), "kit", false, package_json(text)).unwrap());
+        .map(|text| EntryError::check(path, "kit", false, package_json(text)).unwrap());
         let error = error::Error::from(Error::Libraries { problems: problems.into() });
         assert_eq!(error.code().unwrap().to_string(), "SOFI0906");
         assert!(error.related().unwrap().all(|entry| entry.code().is_none()));
@@ -442,7 +450,7 @@ mod tests {
     #[test]
     fn every_pin_is_a_package_to_fetch() -> TestResult {
         let pin = Pin {
-            version: crate::range::Version::parse("1.0.0")?,
+            version: Version::parse("1.0.0")?,
             integrity: "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse()?,
         };
         let pinned = ProjectPackages::from_manifest(

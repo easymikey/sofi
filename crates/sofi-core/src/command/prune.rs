@@ -4,13 +4,16 @@
 use core::convert::identity;
 use std::path::PathBuf;
 
-use crate::{
-    command::{Command, ProjectRoots},
-    config::ConfigDocument,
+use sofi_types::{
     package_name::PackageName,
     pin::{Pin, PinDiff, Pins},
-    plan::{Plan, Project, answer::Resolved},
     range::Version,
+};
+
+use crate::{
+    command::{Command, ProjectRoots, resolve_project},
+    config::ConfigDocument,
+    plan::{Plan, Project, answer::Resolved},
     report::{Format, IntoReport, Report, Write},
 };
 
@@ -30,7 +33,7 @@ pub struct Prune {
 
 impl Command for Prune {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        crate::command::resolve_project(project, self, |read| ProjectRoots::load(read, identity))
+        resolve_project(project, self, |read| ProjectRoots::from_config(read, identity))
             .map(prune_pins) //                                  pure:   the search -> the pins it still needs
             .report() //                                         pure:   PruneResult -> Report
     }
@@ -54,7 +57,7 @@ enum PruneResult {
 
 /// Keep each pin as written when the search still picked its package.
 fn prune_pins(resolved: Resolved<ProjectRoots<ConfigDocument>>) -> PruneResult {
-    let (ProjectRoots { command_data: doc, .. }, resolution) = resolved.into_parts();
+    let (ProjectRoots { policy: doc, .. }, resolution) = resolved.into_parts();
     let (retained_pins, dropped): (Vec<_>, Vec<_>) =
         doc.pins().into_iter().partition(|(name, _)| resolution.get(name).is_some());
     if dropped.is_empty() {
@@ -130,19 +133,25 @@ impl IntoReport for PruneResult {
 
 #[cfg(test)]
 mod tests {
-    use crate::command::prune::*;
+    use core::str::from_utf8;
+    use std::path::PathBuf;
+
+    use rstest::rstest;
+    use sofi_types::{package_name::PackageName, range::ParseError, registry_url::RegistryUrl};
+
     use crate::{
+        TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::prune::Prune,
+        config::{self, Problem},
+        error,
         event::Verbosity,
-        exchange::{Registry, Request, Requests, Responses},
+        exchange::{Request, Requests, Responses},
         file::{self, File},
-        registry_url::RegistryUrl,
-        report::ExitStatus,
+        npmrc::{Registry, Tokens},
+        report::{ExitStatus, FileOp, Format, Report},
         secret::Text,
     };
-    use rstest::rstest;
-
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
 
     const CONFIG: &str = "[dependencies]
 kit = { version = \"^1\", output = \"kit.rs\" }
@@ -175,13 +184,13 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     /// The answers of a project whose config file is `config`, with an empty
     /// `.npmrc`, a library folder `ui` that asks for `lit`, and what the registry says of `kit` and `lit`.
-    fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    fn responses(config: &str) -> TestResult<Responses> {
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [("kit", KIT), ("lit", LIT)]
             .into_iter()
             .map(|(name, text)| Ok((key(name)?, Ok(text.into()))))
-            .collect::<Result<_, crate::range::ParseError>>()?;
+            .collect::<Result<_, ParseError>>()?;
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
             npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
@@ -190,10 +199,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         })
     }
 
-    use core::str::from_utf8;
-
     fn report_snapshot(report: &Report) -> String {
-        use crate::report::FileOp;
         let files = report
             .changes
             .ops()
@@ -211,7 +217,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         format!("{}\n---\n{files}\n---\n{:?}", report.lines.join("\n"), report.status)
     }
 
-    fn report(command: Prune, config: &str) -> Result<Report, Box<dyn core::error::Error>> {
+    fn report(command: Prune, config: &str) -> TestResult<Report> {
         let round = run(command, &responses(config)?, Verbosity::Normal);
         Ok(round_report(round).ok_or("not done")?)
     }
@@ -225,15 +231,13 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     fn a_bad_dependency_type_points_into_the_selected_file(
         #[case] file: &str,
         #[case] text: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let command = Prune { config: file.into(), ..prune(Format::Text, false) };
         let answers = Responses { read: sofi_toml_only([found(file, text)]), ..responses(text)? };
         let error = round_error(run(command, &answers, Verbosity::Normal))
             .ok_or("expected config error")?;
-        let crate::error::Error::Config { problems } = error else { return Err(error.into()) };
-        let [crate::config::Problem::File(crate::config::Error::Toml { path, source })] =
-            problems.as_slice()
-        else {
+        let error::Error::Config { problems } = error else { return Err(error.into()) };
+        let [Problem::File(config::Error::Toml { path, source })] = problems.as_slice() else {
             return Err("expected one TOML diagnostic".into());
         };
         assert_eq!(path, &PathBuf::from(file));
@@ -277,7 +281,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] format: Format,
         #[case] dry_run: bool,
         #[case] name: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let report = report(prune(format, dry_run), CONFIG)?;
 
         insta::assert_snapshot!(name, report_snapshot(&report));
@@ -285,7 +289,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn a_pin_only_a_path_library_needs_stays() -> Fallible {
+    fn a_pin_only_a_path_library_needs_stays() -> TestResult {
         let report = report(prune(Format::Text, false), LIBRARY)?;
 
         assert_eq!(report.lines, ["- icons 2.0.0"]);
@@ -300,7 +304,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-b2xkAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] format: Format,
         #[case] dry_run: bool,
         #[case] line: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let needed =
             CONFIG.replace("icons = { version = \"2.0.0\", integrity = \"sha512-aQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n", "");
 

@@ -10,8 +10,7 @@ use core::str::FromStr;
 
 use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
-
-use crate::{
+use sofi_types::{
     integrity::Integrity,
     package_json::Dependencies,
     package_name::{PackageId, PackageName},
@@ -19,12 +18,14 @@ use crate::{
     registry_url::{RegistryUrl, TarballUrl},
 };
 
+use crate::diagnostics;
+
 /// Why what a registry sent is not a packument.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The text is not the JSON of a packument.
     #[error("the answer of {} about {name} is not a packument", registry.as_str())]
-    #[diagnostic(code(SOFI0316), help("{}", crate::diagnostics::registry::PACKUMENT))]
+    #[diagnostic(code(SOFI0316), help("{}", diagnostics::registry::PACKUMENT))]
     Packument {
         /// The package asked for.
         name: PackageName,
@@ -92,7 +93,7 @@ impl Packument {
 /// A release is published, but has no supported digest for its pin.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 #[error("{0} is published with only a legacy shasum")]
-#[diagnostic(code(SOFI0318), help("{}", crate::diagnostics::registry::SHASUM))]
+#[diagnostic(code(SOFI0318), help("{}", diagnostics::registry::SHASUM))]
 pub struct LegacyShasum(pub PackageId);
 
 /// One version of a package.
@@ -142,7 +143,7 @@ struct RawDistTags<'a> {
 }
 
 /// Classification of one valid-version entry in `versions`.
-enum ClassifiedRelease {
+enum ReleaseStatus {
     Usable(Arc<Release>),
     ShasumOnly,
     Unusable,
@@ -181,22 +182,22 @@ struct RawPeerMeta {
     optional: bool,
 }
 
-enum ClassifiedDist {
+enum Distribution {
     Usable(TarballUrl, Integrity),
     ShasumOnly,
     Unusable,
 }
 
-fn classify_dist(dist: DistProbe<'_>) -> ClassifiedDist {
+fn classify_distribution(dist: DistProbe<'_>) -> Distribution {
     let has_shasum = dist.shasum.is_some_and(|raw| raw.get().starts_with('"'));
     if has_shasum && dist.integrity.is_none() {
-        return ClassifiedDist::ShasumOnly;
+        return Distribution::ShasumOnly;
     }
     let tarball = dist.tarball.and_then(|url| TarballUrl::try_from(&*url).ok());
     let integrity = dist.integrity.and_then(|digest| digest.parse::<Integrity>().ok());
     match (tarball, integrity) {
-        (Some(tarball), Some(integrity)) => ClassifiedDist::Usable(tarball, integrity),
-        (None, _) | (_, None) => ClassifiedDist::Unusable,
+        (Some(tarball), Some(integrity)) => Distribution::Usable(tarball, integrity),
+        (None, _) | (_, None) => Distribution::Unusable,
     }
 }
 
@@ -210,14 +211,14 @@ fn parse_dependency_map<'de, V: serde::Deserialize<'de>>(
     }
 }
 
-fn classify_release(release_json: &RawValue) -> Result<ClassifiedRelease, serde_json::Error> {
+fn classify_release(release_json: &RawValue) -> Result<ReleaseStatus, serde_json::Error> {
     let Some(raw) = serde_json::from_str::<Option<RawRelease<'_>>>(release_json.get())? else {
-        return Ok(ClassifiedRelease::Unusable);
+        return Ok(ReleaseStatus::Unusable);
     };
-    let (tarball, integrity) = match raw.dist.map(classify_dist) {
-        Some(ClassifiedDist::Usable(tarball, integrity)) => (tarball, integrity),
-        Some(ClassifiedDist::ShasumOnly) => return Ok(ClassifiedRelease::ShasumOnly),
-        Some(ClassifiedDist::Unusable) | None => return Ok(ClassifiedRelease::Unusable),
+    let (tarball, integrity) = match raw.dist.map(classify_distribution) {
+        Some(Distribution::Usable(tarball, integrity)) => (tarball, integrity),
+        Some(Distribution::ShasumOnly) => return Ok(ReleaseStatus::ShasumOnly),
+        Some(Distribution::Unusable) | None => return Ok(ReleaseStatus::Unusable),
     };
     let runtime_ranges = parse_dependency_map::<Cow<'_, str>>(raw.dependencies)?;
     let peer_ranges = parse_dependency_map::<Cow<'_, str>>(raw.peer_dependencies)?;
@@ -235,8 +236,8 @@ fn classify_release(release_json: &RawValue) -> Result<ClassifiedRelease, serde_
         .collect::<Option<Dependencies>>();
     Ok(dependencies
         .map(|dependencies| Arc::new(Release { dependencies, tarball, integrity }))
-        .map(ClassifiedRelease::Usable)
-        .unwrap_or(ClassifiedRelease::Unusable))
+        .map(ReleaseStatus::Usable)
+        .unwrap_or(ReleaseStatus::Unusable))
 }
 
 /// Runtime dependencies take precedence over peers with the same name.
@@ -300,17 +301,15 @@ impl FromStr for Packument {
     }
 }
 
-fn usable_release(
-    (version, entry): &(Version, ClassifiedRelease),
-) -> Option<(Version, Arc<Release>)> {
+fn usable_release((version, entry): &(Version, ReleaseStatus)) -> Option<(Version, Arc<Release>)> {
     match entry {
-        ClassifiedRelease::Usable(release) => Some((version.clone(), Arc::clone(release))),
-        ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => None,
+        ReleaseStatus::Usable(release) => Some((version.clone(), Arc::clone(release))),
+        ReleaseStatus::ShasumOnly | ReleaseStatus::Unusable => None,
     }
 }
 
-fn shasum_only_version(version: Version, entry: &ClassifiedRelease) -> Option<Version> {
-    matches!(entry, ClassifiedRelease::ShasumOnly).then_some(version)
+fn shasum_only_version(version: Version, entry: &ReleaseStatus) -> Option<Version> {
+    matches!(entry, ReleaseStatus::ShasumOnly).then_some(version)
 }
 
 #[cfg(test)]
@@ -321,15 +320,16 @@ mod tests {
     };
 
     use serde_json::value::RawValue;
-
-    use crate::{
-        package_json::Dependencies,
+    use sofi_types::{
+        package_json::{Dependencies, PackageJson},
         package_name::PackageName,
         range::{ParseError, Version},
-        registry::{
-            ClassifiedRelease, Packument, Release, classify_release, required_dependencies,
-        },
         registry_url::TarballUrl,
+    };
+
+    use crate::{
+        TestResult,
+        registry::{Packument, Release, ReleaseStatus, classify_release, required_dependencies},
     };
 
     #[test]
@@ -367,8 +367,6 @@ mod tests {
         assert_eq!("not json".parse::<Packument>().err().map(|_| ()), Some(()));
     }
 
-    type TestResult = Result<(), Box<dyn core::error::Error>>;
-
     #[test]
     fn path_and_registry_metadata_select_the_same_required_ranges() -> TestResult {
         let metadata = serde_json::json!({
@@ -383,15 +381,15 @@ mod tests {
         let text = metadata.to_string();
         let raw = serde_json::from_str::<&RawValue>(&text)?;
         let release = match classify_release(raw)? {
-            ClassifiedRelease::Usable(release) => Ok(release),
-            ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => Err("missing release"),
+            ReleaseStatus::Usable(release) => Ok(release),
+            ReleaseStatus::ShasumOnly | ReleaseStatus::Unusable => Err("missing release"),
         }?;
         let expected = local_ranges
             .into_iter()
             .map(|(name, range)| Ok((name.parse()?, range.parse())))
             .collect::<Result<Dependencies, ParseError>>()?;
         assert_eq!(release.dependencies, expected);
-        let pkg: crate::package_json::PackageJson = text.parse()?;
+        let pkg: PackageJson = text.parse()?;
         let pkg_deps = pkg
             .required_dependencies()
             .into_iter()

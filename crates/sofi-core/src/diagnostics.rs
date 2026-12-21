@@ -5,8 +5,8 @@ mod commands;
 mod config;
 mod delivery;
 mod findings;
-mod general;
 mod generation;
+mod invocation;
 pub(crate) mod registry;
 
 /// Describes one diagnostic without including data from a particular run.
@@ -43,7 +43,7 @@ pub struct Entry {
 
 // The allocation tests enforce strict ordering across section boundaries.
 static SECTIONS: &[&[Entry]] = &[
-    general::ENTRIES,
+    invocation::ENTRIES,
     config::ENTRIES,
     registry::ENTRIES,
     generation::ENTRIES,
@@ -77,10 +77,11 @@ pub fn entries() -> impl Iterator<Item = &'static Entry> {
 /// ```
 #[must_use]
 pub fn lookup(code: &str) -> Option<&'static Entry> {
-    let section =
-        SECTIONS.partition_point(|entries| entries.last().is_none_or(|last| last.code < code));
-    let entries = SECTIONS.get(section)?;
-    entries.get(entries.binary_search_by(|entry| entry.code.cmp(code)).ok()?)
+    let section_index =
+        SECTIONS.partition_point(|section| section.last().is_none_or(|last| last.code < code));
+    let section = SECTIONS.get(section_index)?;
+    let index = section.binary_search_by(|entry| entry.code.cmp(code)).ok()?;
+    section.get(index)
 }
 
 /// Finds the first registered diagnostic on an error or its diagnostic sources.

@@ -4,25 +4,32 @@
 use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::path::{Path, PathBuf};
 
-use crate::{
-    command::{
-        Command,
-        fetch::{self, Fetch, PackageSource},
-    },
-    config::{Assets, Bundles, displayed_value},
-    exchange::{CacheKeys, InCache},
-    file::{self, CopyPair, CopyPairs, CopyStatus, Dir, Dirs, File, Paths},
+use sofi_types::{
     integrity::Integrity,
     package_json::{CaseFoldedPath, PackageJson, ordinary_package_file, shipped_browser_plan},
     package_name::{PackageId, PackageName},
     paths,
+    pin::{Pin, Pins},
+    range::{ParseError, Version},
+};
+
+use crate::{
+    command::{
+        Command,
+        fetch::{self, Fetch, PackageSource},
+        generate::libraries::GenerationJob,
+    },
+    config::{AssetPath, Assets, Bundles, displayed_value},
+    diagnostics,
+    exchange::{CacheKeys, InCache},
+    file::{self, CopyPair, CopyPairs, CopyStatus, Dir, Dirs, File, Paths},
     plan::{
         Plan, Project,
         answer::{Cached, CheckedCopies, Listed, Read},
         stage::{Settled, Stage},
     },
-    range::{ParseError, Version},
-    report::{FileChanges, Report},
+    registry,
+    report::{ExitStatus, FileChanges, Report},
 };
 
 /// Permissions of every file copied by `--used` or `--bundle` vendoring.
@@ -64,7 +71,7 @@ pub struct VendorRequest {
     /// Compute drift without modifying files on disk (`sofi sync --check`).
     pub check: bool,
     /// Configured generation jobs so `--used`/`--bundle` know component filters.
-    pub jobs: Vec<crate::exchange::GenerationJob>,
+    pub jobs: Vec<GenerationJob>,
     /// Local path library roots from `[dependencies]`.
     pub libraries: Vec<PathBuf>,
     /// Cached registry packages `(PackageId, cache_dir)`.
@@ -81,7 +88,7 @@ impl VendorRequest {
     /// Returns the configured standalone bundle path for `name`, if any.
     #[must_use]
     pub fn bundle_file(&self, name: &PackageName) -> Option<&Path> {
-        self.bundles.files.get(name).map(crate::config::AssetPath::as_path)
+        self.bundles.files.get(name).map(AssetPath::as_path)
     }
 }
 
@@ -137,7 +144,7 @@ pub struct Vendor {
 pub enum Error {
     /// Neither `<DIR>` nor `[vendor] dir` was provided.
     #[error("no vendor directory given")]
-    #[diagnostic(code(SOFI0800), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0800), help("{}", diagnostics::native_help(self)))]
     MissingDir,
     /// A file to copy is gone, or cannot be used.
     #[error(transparent)]
@@ -145,7 +152,7 @@ pub enum Error {
     File(#[from] file::Error),
     /// A package is pinned and there is no cache directory to find it in.
     #[error("there is no cache directory")]
-    #[diagnostic(code(SOFI0322), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0322), help("{}", diagnostics::native_help(self)))]
     NoCache,
     /// The name of the library's package.json, which names its vendor
     /// directory, is not a package name.
@@ -192,7 +199,7 @@ pub enum Error {
     },
     /// An earlier publication or a user file would remain beside a strict bundle.
     #[error("unexpected existing vendor file {}", path.display())]
-    #[diagnostic(code(SOFI0805), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0805), help("{}", diagnostics::native_help(self)))]
     Stale {
         /// The existing file.
         path: PathBuf,
@@ -222,7 +229,7 @@ pub enum Error {
         first.display(),
         second.display()
     )]
-    #[diagnostic(code(SOFI0808), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0808), help("{}", diagnostics::native_help(self)))]
     CaseCollision {
         /// The first destination path.
         first: PathBuf,
@@ -268,12 +275,12 @@ fn dispatch_vendor<S: Stage<Settled = S> + Settled>(
     flags: (bool, bool),
 ) -> Plan<'_, Report> {
     packages
-        .try_map(|project| VendorSources::resolve(project, out))
+        .try_map(|project| VendorInputs::resolve(project, out))
         .and_then(|sources, rest| plan_sources(sources, rest, flags))
 }
 
 fn plan_sources<S: Stage<Settled = S> + Settled>(
-    sources: VendorSources,
+    sources: VendorInputs,
     rest: Plan<'_, (), S>,
     (used, bundle): (bool, bool),
 ) -> Plan<'_, Report> {
@@ -288,14 +295,14 @@ fn plan_sources<S: Stage<Settled = S> + Settled>(
 }
 
 struct PendingOxcVendor {
-    sources: VendorSources,
+    sources: VendorInputs,
     used: bool,
     bundle: bool,
 }
 
 impl CacheKeys for PendingOxcVendor {
     fn cache_keys(&self) -> Vec<Integrity> {
-        self.sources.project_packages.pins.iter().map(|pin| pin.1.integrity.clone()).collect()
+        self.sources.project_packages.pins.iter().map(|(_, pin)| pin.integrity.clone()).collect()
     }
 }
 
@@ -313,7 +320,7 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
     plan.cached()
         .try_map(|cached| -> Result<ReadyOxcVendor, Error> {
             let (pending, found) = cached.into_parts();
-            let VendorSources { project_packages: project, out } = pending.sources;
+            let VendorInputs { project_packages: project, out } = pending.sources;
             let (config, manifest) = match project.source {
                 PackageSource::Config(path) => (path, None),
                 PackageSource::Manifest(path) => (PathBuf::from("sofi.toml"), Some(path)),
@@ -349,8 +356,8 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
         .report()
 }
 
-pub(crate) fn collect_cached_packages(
-    pins: &crate::pin::Pins,
+pub(in crate::command) fn collect_cached_packages(
+    pins: &Pins,
     found: Vec<InCache>,
 ) -> Result<Vec<(PackageId, PathBuf)>, Error> {
     pins.iter()
@@ -366,7 +373,7 @@ pub(crate) fn collect_cached_packages(
         .collect()
 }
 
-pub(crate) fn outcome_report(
+pub(in crate::command) fn outcome_report(
     vendor_dir: Option<&Path>,
     response: Option<Result<VendorOutcome, Vec<String>>>,
 ) -> Report {
@@ -376,11 +383,7 @@ pub(crate) fn outcome_report(
     let outcome = match result {
         Ok(outcome) => outcome,
         Err(lines) => {
-            return Report {
-                stderr: lines,
-                status: crate::report::ExitStatus::Error,
-                ..Report::default()
-            };
+            return Report { stderr: lines, status: ExitStatus::Error, ..Report::default() };
         }
     };
     if !outcome.drift.is_empty() {
@@ -389,7 +392,7 @@ pub(crate) fn outcome_report(
         return Report {
             lines: outcome.lines,
             stderr: lines,
-            status: crate::report::ExitStatus::Failure,
+            status: ExitStatus::Failure,
             ..Report::default()
         };
     }
@@ -417,11 +420,11 @@ pub(crate) fn outcome_report(
 
 /// Plans file copies under `out` from the config entries or manifest dependencies.
 fn plan_vendor<S: Stage<Settled = S> + Settled>(
-    sources: Plan<'_, VendorSources, S>,
+    sources: Plan<'_, VendorInputs, S>,
 ) -> Plan<'_, Report> {
     sources
         .cached()
-        .map(VendorSources::package_directories)
+        .map(VendorInputs::package_directories)
         .read()
         .try_map(select_packages)
         .list()
@@ -434,12 +437,12 @@ fn plan_vendor<S: Stage<Settled = S> + Settled>(
 /// The packages and libraries to vendor, and where to.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct VendorSources {
+struct VendorInputs {
     project_packages: fetch::ProjectPackages,
     out: PathBuf,
 }
 
-impl CacheKeys for VendorSources {
+impl CacheKeys for VendorInputs {
     fn cache_keys(&self) -> Vec<Integrity> {
         self.releases().map(|(_, pin)| pin.integrity.clone()).collect()
     }
@@ -463,7 +466,7 @@ impl FolderOrigin {
 }
 
 /// The folder of a package that is in the cache, or an error when absent.
-fn in_cache((id, found): (PackageId, InCache)) -> Result<FolderOrigin, (PackageName, Error)> {
+fn cached_folder((id, found): (PackageId, InCache)) -> Result<FolderOrigin, (PackageName, Error)> {
     match found {
         InCache::Dir(path) => Ok(FolderOrigin::Cached(id, path)),
         InCache::Absent => Err((id.name.clone(), file::Error::Uncached(id).into())),
@@ -483,7 +486,7 @@ struct PackageDirectories {
     mode: PackageSource,
 }
 
-impl VendorSources {
+impl VendorInputs {
     fn resolve(
         project_packages: fetch::ProjectPackages,
         out: Option<PathBuf>,
@@ -495,7 +498,7 @@ impl VendorSources {
         Ok(Self { project_packages, out })
     }
 
-    fn releases(&self) -> impl Iterator<Item = (&PackageName, &crate::pin::Pin)> {
+    fn releases(&self) -> impl Iterator<Item = (&PackageName, &Pin)> {
         let bundles = &self.project_packages.bundles;
         let only_bundles = !bundles.files.is_empty() && bundles.files.len() == bundles.roots.len();
         self.project_packages
@@ -508,7 +511,7 @@ impl VendorSources {
         let (sources, found) = cached.into_parts();
         let ids = sources.releases().map(PackageId::from);
         let (available, unavailable): (Vec<_>, Vec<_>) =
-            ids.zip(found).map(in_cache).partition(Result::is_ok);
+            ids.zip(found).map(cached_folder).partition(Result::is_ok);
         let Self { project_packages, out } = sources;
         let libraries = project_packages.libraries.into_iter().map(FolderOrigin::Library);
         PackageDirectories {
@@ -600,7 +603,7 @@ impl VendorSource {
     }
 }
 
-fn package_of(origin: FolderOrigin, metadata_file: &File) -> Result<VendorSource, Error> {
+fn read_vendor_package(origin: FolderOrigin, metadata_file: &File) -> Result<VendorSource, Error> {
     let parsed = parse_package_json(metadata_file);
     let library_identity = match (&origin, &parsed) {
         (FolderOrigin::Library(root), Ok(json)) => (
@@ -611,7 +614,7 @@ fn package_of(origin: FolderOrigin, metadata_file: &File) -> Result<VendorSource
     };
     let metadata = match parsed {
         Ok(json) => {
-            let required_dependencies = crate::registry::required_dependencies(&json)
+            let required_dependencies = registry::required_dependencies(&json)
                 .into_keys()
                 .filter_map(|dep| dep.parse::<PackageName>().ok())
                 .collect();
@@ -735,7 +738,7 @@ fn select_packages(read: Read<PackageDirectories>) -> Result<VendorSelection, Er
     let mut packages = folders
         .into_iter()
         .zip(metadata_files)
-        .map(|(folder, json)| package_of(folder, &json))
+        .map(|(folder, json)| read_vendor_package(folder, &json))
         .collect::<Result<Vec<_>, _>>()?;
     let has_bundles = !bundles.files.is_empty();
     let reachable_packages =
@@ -1095,14 +1098,32 @@ impl CopyPlan {
 
 #[cfg(test)]
 mod tests {
-    use crate::command::vendor::*;
+    use alloc::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+
+    use rstest::rstest;
+    use sofi_types::{
+        integrity::Integrity,
+        package_json::{PackageJson, shipped_browser_plan},
+        package_name::{PackageId, PackageName},
+        range::Version,
+        registry_url::RegistryUrl,
+    };
+
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::vendor::{
+            FolderOrigin, Vendor, library_label, parse_package_json, read_vendor_package,
+            required_packages,
+        },
+        config::Bundles,
         event::Verbosity,
-        exchange::{Request, Requests, Responses},
+        exchange::{InCache, Request, Requests, Responses},
+        file::{self, CopyPair, CopyStatus, Dir, File},
+        npmrc::{Registry, Tokens},
         report::FileOp,
+        secret::Text,
     };
-    use rstest::rstest;
 
     const CONFIG: &str = "[dependencies]\n\n[pins]\nkit = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
     const CACHED: &str = "cache/kit@1.0.0";
@@ -1214,7 +1235,7 @@ mod tests {
     #[test]
     fn mixed_bundle_vendoring_keeps_the_json_error_from_a_required_package() {
         let name = "kit".parse::<PackageName>().unwrap();
-        let package = package_of(
+        let package = read_vendor_package(
             FolderOrigin::Cached(
                 PackageId { name: name.clone(), version: Version::parse("1.0.0").unwrap() },
                 CACHED.into(),
@@ -1505,10 +1526,7 @@ mod tests {
 
     #[test]
     fn single_manifest_mode_groups_all_writes_under_manifest_label() {
-        let registry = crate::exchange::Registry::new(
-            crate::registry_url::RegistryUrl::npmjs(),
-            crate::npmrc::Tokens::default(),
-        );
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let kit_name: PackageName = "kit".parse().unwrap();
         let packument = serde_json::json!({
             "versions": {
@@ -1547,9 +1565,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
-            npmrc: [("ui".into(), Ok(crate::secret::Text::new(String::new())))]
-                .into_iter()
-                .collect(),
+            npmrc: [("ui".into(), Ok(Text::new(String::new())))].into_iter().collect(),
             packument: [((kit_name, registry), Ok(packument.as_str().into()))]
                 .into_iter()
                 .collect(),

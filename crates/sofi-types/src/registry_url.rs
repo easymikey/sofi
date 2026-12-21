@@ -108,24 +108,27 @@ impl Hash for RegistryUrl {
 
 /// `http://` only to this machine, since the token and the packument (with
 /// the integrity that gets pinned) would travel unencrypted.
+fn is_localhost(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
+        Some(Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
+        None => false,
+    }
+}
+
 impl TryFrom<Url> for RegistryUrl {
     type Error = ParseError;
 
     fn try_from(mut url: Url) -> Result<Self, ParseError> {
         let redacted_url = || RedactedUrl::from(url.as_str().trim_end_matches('/'));
-        let is_localhost = match url.host() {
-            Some(Host::Domain(name)) => name == "localhost",
-            Some(Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
-            Some(Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
-            None => false,
-        };
         (url.host().is_some() && matches!(url.scheme(), "https" | "http"))
             .then_some(())
             .ok_or_else(|| ParseError::UnsupportedOrigin { url: redacted_url() })?;
         (url.username().is_empty() && url.password().is_none())
             .then_some(())
             .ok_or_else(|| ParseError::Credentials { url: redacted_url() })?;
-        (url.scheme() == "https" || is_localhost)
+        (url.scheme() == "https" || is_localhost(&url))
             .then_some(())
             .ok_or_else(|| ParseError::Insecure { url: redacted_url() })?;
         (url.query().is_none() && url.fragment().is_none())
@@ -272,14 +275,8 @@ impl TryFrom<Url> for TarballUrl {
     type Error = ParseError;
 
     fn try_from(url: Url) -> Result<Self, ParseError> {
-        let is_localhost = match url.host() {
-            Some(Host::Domain(name)) => name == "localhost",
-            Some(Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
-            Some(Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
-            None => false,
-        };
         let allowed_origin = url.host().is_some()
-            && (url.scheme() == "https" || (url.scheme() == "http" && is_localhost));
+            && (url.scheme() == "https" || (url.scheme() == "http" && is_localhost(&url)));
         allowed_origin.then_some(()).ok_or_else(|| ParseError::UnsupportedOrigin {
             url: RedactedUrl::from(url.as_str()),
         })?;

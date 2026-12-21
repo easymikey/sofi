@@ -4,17 +4,21 @@
 
 mod registry;
 
-use registry::CertificateVerification;
 pub use registry::Registry;
 
-use crate::{
+use alloc::{collections::BTreeMap, sync::Arc};
+
+use sofi_types::{
     package_name::PackageName,
     range::ParseError,
     registry_url::RegistryUrl,
+    validated::{self, NonEmptyVec, Validated},
+};
+
+use crate::{
+    npmrc::registry::CertificateVerification::{Relaxed, Required},
     secret::{Bearer, Text},
 };
-use alloc::{collections::BTreeMap, sync::Arc};
-use sofi_types::validated::{self, NonEmptyVec, Validated};
 
 /// Why an `.npmrc` text cannot be used.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -224,7 +228,6 @@ impl Registries {
     /// which the request picks by the URL it sends to.
     #[must_use]
     pub fn of(&self, name: &PackageName) -> Registry {
-        use CertificateVerification::{Relaxed, Required};
         let url = self.routes.registry_for(name);
         let verification = match self.routes.strict_ssl.get(&url) {
             Some(false) => Relaxed { nested: nested_tls_policies(&self.routes, &url) },
@@ -397,14 +400,24 @@ fn parse_all(text: &Text) -> Validated<(Routes, Tokens), Error> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::sync::Arc;
 
     use miette::Diagnostic as _;
     use rstest::rstest;
+    use sofi_types::{
+        package_name::PackageName,
+        range::ParseError,
+        registry_url::{RegistryUrl, TarballUrl},
+    };
 
-    use crate::npmrc::*;
-    use crate::registry_url::TarballUrl;
-
-    type TestResult = Result<(), Box<dyn core::error::Error>>;
+    use crate::{
+        TestResult,
+        npmrc::{
+            Error, Registries, Routes, Tokens, collapse_errors, interpolate, parse_all,
+            registry::Registry,
+        },
+        secret::Text,
+    };
 
     fn parse(text: &str) -> Result<(Routes, Tokens), Error> {
         parse_all(&Text::new(text.to_owned())).map_err(collapse_errors)

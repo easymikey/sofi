@@ -59,6 +59,9 @@ pub use sofi_types::{
 #[cfg(feature = "config")]
 use core::fmt;
 
+#[cfg(all(test, feature = "config"))]
+type TestResult<T = ()> = Result<T, Box<dyn core::error::Error>>;
+
 #[cfg(feature = "config")]
 pub(crate) fn separated(items: &[impl fmt::Display], separator: &str) -> impl fmt::Display {
     fmt::from_fn(move |f| write_separated(f, items, separator))

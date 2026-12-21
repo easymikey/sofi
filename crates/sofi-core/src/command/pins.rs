@@ -2,13 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+use sofi_types::{package_name::PackageName, range::Version};
+
 use crate::{
-    command::Command,
+    command::{Command, read_document},
     error,
     file::Paths,
-    package_name::PackageName,
     plan::{Plan, Project, answer::Read},
-    range::Version,
     report::{Format, IntoReport, Report},
     resolve::PreferredVersions,
 };
@@ -27,10 +27,10 @@ pub struct Pins {
 impl Command for Pins {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //             pure:   the flags
-            .read() //                  effect: sofi.toml
-            .try_map(PinListing::of) // pure:   text -> PinListing
-            .report() //                pure:   PinListing -> Report
+            .ready(self) //                      pure:   the flags
+            .read() //                           effect: sofi.toml
+            .try_map(PinListing::from_config) // pure:   text -> PinListing
+            .report() //                         pure:   PinListing -> Report
     }
 
     fn format(&self) -> Format {
@@ -53,8 +53,8 @@ struct PinListing {
 
 impl PinListing {
     /// The config file read: its pins, and nothing else of it.
-    fn of(read: Read<Pins>) -> Result<Self, error::Error> {
-        let (_, _, doc, _) = crate::command::document(read)?;
+    fn from_config(read: Read<Pins>) -> Result<Self, error::Error> {
+        let (_, _, doc, _) = read_document(read)?;
         let versions = doc.stored_pins().versions();
         Ok(Self { versions })
     }
@@ -78,17 +78,17 @@ impl IntoReport for PinListing {
 
 #[cfg(test)]
 mod tests {
-    use crate::command::pins::*;
-    use crate::report::ExitStatus;
+    use rstest::rstest;
+
     use crate::{
+        TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::{Command, pins::Pins},
         event::Verbosity,
         exchange::{Request, Requests, Responses},
         file::File,
+        report::{ExitStatus, Format},
     };
-    use rstest::rstest;
-
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
 
     const CONFIG: &str = "[dependencies]
 kit = { version = \"^1\", output = \"kit.rs\" }
@@ -144,7 +144,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] format: Format,
         #[case] config: &str,
         #[case] lines: &[&str],
-    ) -> Fallible {
+    ) -> TestResult {
         let report = round_report(run(pins(format), &found(config), Verbosity::Normal));
         let report = report.ok_or("not done")?;
         assert_eq!(
@@ -155,7 +155,7 @@ kit = { version = \"1.0.0\", integrity = \"sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn a_config_that_is_not_there_fails() -> Fallible {
+    fn a_config_that_is_not_there_fails() -> TestResult {
         let missing = responses(File::Missing { path: "sofi.toml".into() });
         let error = round_error(run(pins(Format::Text), &missing, Verbosity::Normal));
         let error = error.ok_or("did not fail")?;

@@ -2,22 +2,23 @@
 
 use std::path::{Path, PathBuf};
 
+use sofi_types::{codegen::Backend, package_name::PackageName, registry_url::RegistryUrl};
+
 use crate::{
-    codegen::Backend,
+    cli::RegistryValueParser,
     command::{
         Command,
         add::{self, Add, GenerationMode, InitInstructions, Spec, parse_spec},
+        scaffold,
     },
-    config::default_output,
+    config::{default_output, rust_name},
     error,
     file::{self, File, Paths},
-    package_name::PackageName,
     plan::{
         Plan, Project,
         answer::Read,
         stage::{Settled, Stage},
     },
-    registry_url::RegistryUrl,
     report::{Format, Report},
 };
 
@@ -40,7 +41,7 @@ pub struct Init {
     )]
     pub output: Option<PathBuf>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file
-    #[arg(long, value_name = "URL", value_parser = crate::cli::RegistryValueParser)]
+    #[arg(long, value_name = "URL", value_parser = RegistryValueParser)]
     pub registry: Option<RegistryUrl>,
     /// Let build.rs regenerate the code.
     #[arg(long, help = "Let build.rs regenerate the code [default: commit the generated file]")]
@@ -100,87 +101,50 @@ impl Init {
 
 impl Command for Init {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        plan_add(
-            project
-                .ready(self) //                pure:   the flags
-                .map(InitSpec::from_flags), // pure:   the spec
-        )
+        project
+            .ready(LibraryLookup(self))
+            .read()
+            .try_map(GenerationSetup::from_package)
+            .and_then(plan_generation)
     }
 }
 
-/// What to add is settled.
+/// Looks up a local package before choosing how to generate its bindings.
 #[derive(Debug)]
-struct InitSpec {
-    init: Init,
-    spec: Spec,
-}
+struct LibraryLookup(Init);
 
-impl InitSpec {
-    fn from_flags(init: Init) -> Self {
-        Self { spec: init.spec.clone(), init }
-    }
-}
-
-/// The package.json of a library folder is read for its name.
-impl Paths for InitSpec {
+impl Paths for LibraryLookup {
     fn paths(&self) -> Vec<PathBuf> {
-        self.spec.package_json(self.init.dir()).into_iter().collect()
+        let flags = &self.0;
+        flags.spec.package_json(flags.dir()).into_iter().collect()
     }
-}
-
-/// The plan from the library to the report: how it is used and where the
-/// code goes from the flags or their defaults, then `sofi add` with the lines
-/// for that use.
-fn plan_add<S>(plan: Plan<'_, InitSpec, S>) -> Plan<'_, Report>
-where
-    S: Settled + Stage<Settled = S>,
-{
-    plan.read() //                               effect: the folder's package.json
-        .try_map(LibraryOrigin::from_package) // pure:   its name
-        .map(GenerationSetup::with_backend) //   pure:   the backend of the flag, or html
-        .and_then(plan_generation)
 }
 
 fn plan_generation<S>(setup: GenerationSetup, plan: Plan<'_, (), S>) -> Plan<'_, Report>
 where
     S: Settled + Stage<Settled = S>,
 {
-    if setup.origin.request.init.build_rs {
+    if setup.flags.build_rs {
         plan_build_script(setup, plan)
     } else {
-        plan_committed_module(plan.map(|()| setup))
+        plan.map(|()| setup.for_committed_module()).then::<Add>()
     }
 }
 
-/// The name of the library to add.
-#[derive(Debug)]
-struct LibraryOrigin {
-    request: InitSpec,
-    name: PackageName,
-}
-
-impl LibraryOrigin {
-    fn from_package(read: Read<InitSpec>) -> Result<Self, error::Error> {
-        let (request, files) = read.into_parts();
-        let name = library_name(&request, files.into_iter().next())?;
-        Ok(Self { request, name })
-    }
-}
-
-/// The name of what `request` adds; `file` is the package.json
+/// The name of what `spec` adds; `file` is the package.json
 /// it may name, and a bare name is a folder when it is one, as for `sofi add`.
-fn library_name(request: &InitSpec, file: Option<File>) -> Result<PackageName, error::Error> {
-    match (&request.spec, file) {
-        (Spec::Path(dir), file) => library(dir, file),
+fn library_name(spec: &Spec, file: Option<File>) -> Result<PackageName, error::Error> {
+    match (spec, file) {
+        (Spec::Path(dir), file) => local_library_name(dir, file),
         (Spec::Registry(name, None), Some(file)) if matches!(file, File::Found { .. }) => {
-            library(name.as_str(), Some(file))
+            local_library_name(name.as_str(), Some(file))
         }
         (Spec::Registry(name, _), _) => Ok(name.clone()),
     }
 }
 
 /// Validates the local manifest target before requesting any project edits.
-fn library(dir: &str, file: Option<File>) -> Result<PackageName, error::Error> {
+fn local_library_name(dir: &str, file: Option<File>) -> Result<PackageName, error::Error> {
     let missing = File::Missing { path: Path::new(dir).join("package.json") };
     let (path, text) = file.unwrap_or(missing).into_text()?;
     let package = add::package_json(&path, &text)?;
@@ -192,22 +156,25 @@ fn library(dir: &str, file: Option<File>) -> Result<PackageName, error::Error> {
 /// The library and the backend it generates for.
 #[derive(Debug)]
 struct GenerationSetup {
-    origin: LibraryOrigin,
+    flags: Init,
+    name: PackageName,
     backend: Backend,
 }
 
 impl GenerationSetup {
-    fn with_backend(origin: LibraryOrigin) -> Self {
-        let backend = origin.request.init.backend.unwrap_or_default();
-        Self { origin, backend }
+    fn from_package(read: Read<LibraryLookup>) -> Result<Self, error::Error> {
+        let (LibraryLookup(flags), files) = read.into_parts();
+        let name = library_name(&flags.spec, files.into_iter().next())?;
+        let backend = flags.backend.unwrap_or_default();
+        Ok(Self { flags, name, backend })
     }
 
     /// `sofi add` with the flags as given, which decides the defaults, and what
     /// `instructions` adds to the report for the chosen use.
     fn add(self, instructions: InitInstructions) -> Add {
-        let InitSpec { init, spec } = self.origin.request;
+        let init = self.flags;
         Add {
-            spec,
+            spec: init.spec,
             backend: init.backend,
             output: init.output,
             registry: init.registry,
@@ -222,18 +189,9 @@ impl GenerationSetup {
 
     /// `sofi add` for a committed file: the lines say what runs next.
     fn for_committed_module(self) -> Add {
-        let output = self
-            .origin
-            .request
-            .init
-            .output
-            .clone()
-            .unwrap_or_else(|| default_output(&self.origin.name));
-        let instructions = committed_module_instructions(
-            &output,
-            self.backend,
-            self.origin.request.init.vendor.is_some(),
-        );
+        let output = self.flags.output.clone().unwrap_or_else(|| default_output(&self.name));
+        let instructions =
+            committed_module_instructions(&output, self.backend, self.flags.vendor.is_some());
         self.add(instructions)
     }
 
@@ -243,7 +201,7 @@ impl GenerationSetup {
         let (setup, files) = read.into_parts();
         let mut files = files.into_iter();
         let build_rs = files.next().ok_or_else(|| setup.build_rs_missing())?;
-        let init = &setup.origin.request.init;
+        let init = &setup.flags;
         matches!(
             init.config.file_name().and_then(|n| n.to_str()),
             Some("sofi.toml" | "Cargo.toml")
@@ -269,7 +227,7 @@ impl GenerationSetup {
     }
 
     fn build_rs_missing(&self) -> file::Error {
-        file::Error::Missing { path: self.origin.request.init.dir().join("build.rs") }
+        file::Error::Missing { path: self.flags.dir().join("build.rs") }
     }
 }
 
@@ -293,7 +251,7 @@ pub(in crate::command) fn build_script_hints(
 
 fn typed_binding_hint(name: &str) -> String {
     let name = name.trim_start_matches('@');
-    let module = crate::config::rust_name(&format!("lib_{name}"));
+    let module = rust_name(&format!("lib_{name}"));
     format!(
         "For typed Maud templates, enable `maud` on `sofi` in [build-dependencies]. \
          In [dependencies], use `sofi` from the same source with `default-features = false, features = [\"maud-macro\"]` \
@@ -303,7 +261,7 @@ fn typed_binding_hint(name: &str) -> String {
 }
 
 fn missing_manifest_hint(backend: Backend, version: &str) -> String {
-    let features = crate::command::scaffold::build_features(backend).collect::<toml_edit::Array>();
+    let features = scaffold::build_features(backend).collect::<toml_edit::Array>();
     format!(
         "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{version}\", features = {features} }}"
     )
@@ -312,7 +270,7 @@ fn missing_manifest_hint(backend: Backend, version: &str) -> String {
 /// Read both scaffold targets so existing project settings can be preserved.
 impl Paths for GenerationSetup {
     fn paths(&self) -> Vec<PathBuf> {
-        ["build.rs", "Cargo.toml"].map(|p| self.origin.request.init.dir().join(p)).to_vec()
+        ["build.rs", "Cargo.toml"].map(|p| self.flags.dir().join(p)).to_vec()
     }
 }
 
@@ -363,15 +321,6 @@ fn import_map_instruction(backend: Backend) -> String {
     format!("Put `{call}` in the page head, before the module scripts.")
 }
 
-/// The library goes into the config as a committed file.
-fn plan_committed_module<S>(plan: Plan<'_, GenerationSetup, S>) -> Plan<'_, Report>
-where
-    S: Settled + Stage<Settled = S>,
-{
-    plan.map(GenerationSetup::for_committed_module) //                         pure:   GenerationSetup -> Add
-        .then::<Add>() //                                  the plan of `sofi add`, to its report
-}
-
 /// The library goes into the config for build.rs, which is written or told.
 fn plan_build_script<S>(setup: GenerationSetup, plan: Plan<'_, (), S>) -> Plan<'_, Report>
 where
@@ -388,20 +337,30 @@ where
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
+    use std::path::{Path, PathBuf};
 
-    use crate::command::init::*;
-    use crate::{
-        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
-        event::Verbosity,
-        exchange::{Registry, Responses},
-        fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
-        package_name::PackageId,
+    use rstest::rstest;
+    use sofi_types::{
+        codegen::Backend,
+        package_name::{PackageId, PackageName},
         range::{ParseError, Version},
-        secret::Text,
+        registry_url::RegistryUrl,
     };
 
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
+    use crate::{
+        TestResult,
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::{
+            add::parse_spec,
+            init::{Init, VENDOR, typed_binding_hint},
+        },
+        event::Verbosity,
+        exchange::{Request, Responses},
+        fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
+        file::{self, File},
+        npmrc::{Registry, Tokens},
+        secret::Text,
+    };
 
     const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
 
@@ -430,11 +389,8 @@ mod tests {
 
     /// The answers of a project whose registry has `lit` 3.0.0, which the cache
     /// unpacked as `kind`; `files` are the files it has, and sofi.toml is missing unless given.
-    fn responses(
-        kind: PackageKind,
-        files: &[(&str, &str)],
-    ) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    fn responses(kind: PackageKind, files: &[(&str, &str)]) -> TestResult<Responses> {
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let name = "lit".parse::<PackageName>()?;
         let package = Package {
             id: PackageId { name: name.clone(), version: Version::parse("3.0.0")? },
@@ -476,7 +432,7 @@ mod tests {
         #[case] backend: Option<Backend>,
         #[case] output: Option<&str>,
         #[case] tail: [&str; 3],
-    ) -> Fallible {
+    ) -> TestResult {
         let flags = Init { backend, output: output.map(PathBuf::from), ..init("lit@^3")? };
 
         let round = run(flags, &responses(PackageKind::Library, &[])?, Verbosity::Normal);
@@ -487,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn an_init_with_a_script_adds_it_and_says_how_to_vendor_it() -> Fallible {
+    fn an_init_with_a_script_adds_it_and_says_how_to_vendor_it() -> TestResult {
         let round = run(init("lit@^3")?, &responses(PackageKind::Script, &[])?, Verbosity::Normal);
 
         let report = round_report(round).ok_or("asked or failed")?;
@@ -496,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn an_init_over_an_entry_keeps_the_flags_it_was_not_given() -> Fallible {
+    fn an_init_over_an_entry_keeps_the_flags_it_was_not_given() -> TestResult {
         let config = "[dependencies]\nlit = { version = \"^3\", backend = \"maud\", output = \"src/ui.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
         let round = run(
             init("lit@^3")?,
@@ -515,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_name_is_the_folder_beside_the_config_file_when_it_is_one() -> Fallible {
+    fn a_bare_name_is_the_folder_beside_the_config_file_when_it_is_one() -> TestResult {
         let manifest = r#"{"name":"acme-ui","customElements":"custom-elements.json"}"#;
         let responses = responses(PackageKind::Library, &[("kit/package.json", manifest)])?;
 
@@ -533,7 +489,7 @@ mod tests {
             responses(PackageKind::Library, &[("build.rs", ""), ("Cargo.toml", "")]).unwrap();
         let (requests, _) =
             pending_requests(run(flags.clone(), &answers, Verbosity::Normal)).unwrap();
-        assert!(requests.contains(&crate::Request::SofiVersion));
+        assert!(requests.contains(&Request::SofiVersion));
 
         let answers = Responses { sofi_version: Some("7.8.9"), ..answers };
         let report = round_report(run(flags, &answers, Verbosity::Normal)).unwrap();
@@ -543,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn build_script_rejects_an_undiscoverable_config_before_adding() -> Fallible {
+    fn build_script_rejects_an_undiscoverable_config_before_adding() -> TestResult {
         let flags = Init { build_rs: true, config: "ui.toml".into(), ..init("lit@^3")? };
         let answers = Responses {
             sofi_version: Some("7.8.9"),
@@ -561,7 +517,7 @@ mod tests {
     #[case::encoded_node_modules("./%6eode_modules/evil/custom-elements.json")]
     fn a_build_script_rejects_unsafe_custom_elements_targets(
         #[case] custom_elements: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let package_json = format!(r#"{{"name":"acme-ui","customElements":"{custom_elements}"}}"#);
         let answers = Responses {
             read: sofi_toml_only([

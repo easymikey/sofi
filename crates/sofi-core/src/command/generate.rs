@@ -11,12 +11,15 @@ use alloc::{
 };
 use std::path::{Path, PathBuf};
 
-pub(crate) use libraries::Error;
-use work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Generations};
+use sofi_types::codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob};
 
 use crate::{
-    codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
-    command::Command,
+    command::{
+        Command,
+        generate::work::{
+            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Generations,
+        },
+    },
     diagnostics,
     plan::{Plan, Project, answer::Generated},
     report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report, WritePolicy},
@@ -124,9 +127,9 @@ pub struct RunOptions {
 
 /// The jobs, asked of the generator, and how to report what it says.
 #[derive(Debug)]
-pub(crate) struct GenerationPlan {
-    pub(crate) request: CodegenRequest,
-    pub(crate) run: RunOptions,
+pub(in crate::command) struct GenerationPlan {
+    pub(in crate::command) request: CodegenRequest,
+    pub(in crate::command) run: RunOptions,
 }
 
 impl Generations for GenerationPlan {
@@ -171,7 +174,7 @@ impl Command for Generate {
 }
 
 /// The report of what the generator answered.
-pub(crate) fn generation_report(generated: Generated<GenerationPlan>) -> Report {
+fn generation_report(generated: Generated<GenerationPlan>) -> Report {
     let (generation, response) = generated.into_parts();
     generation.report(response)
 }
@@ -433,9 +436,22 @@ fn diff(path: &Path, old: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
+    use alloc::sync::Arc;
+    use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
 
-    use crate::command::generate::*;
+    use rstest::rstest;
+    use sofi_types::codegen::{self, Diagnostic, Errors};
+
+    use crate::{
+        command::generate::{
+            RunOptions, combine_reports, error_report,
+            work::{CodegenChanges, CodegenResponse},
+        },
+        diagnostics,
+        report::{ExitStatus, Expected, FileOp, FileRole, Format, Report, WritePolicy},
+    };
 
     const RUN: RunOptions = RunOptions { check: false, features: false, format: Format::Text };
 
@@ -508,10 +524,7 @@ mod tests {
     #[test]
     fn a_failed_job_does_not_keep_the_others_from_being_written() {
         let report = combine_reports(
-            [
-                error_report(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
-                RUN.report(&written()),
-            ],
+            [error_report(Arc::new(Errors::from(codegen::Error::OutDir))), RUN.report(&written())],
             Format::Text,
         );
 
@@ -522,8 +535,6 @@ mod tests {
 
     #[test]
     fn root_empty_output_and_parent_custom_data_keep_independent_guard_roots() {
-        use crate::report::FileRole;
-
         let response = CodegenResponse {
             jobs: vec![Ok(CodegenChanges {
                 root: PathBuf::new(),
@@ -565,8 +576,6 @@ mod tests {
 
     #[test]
     fn merge_reports_preserves_guarded_project_and_rejects_path_collisions() {
-        use crate::report::Expected;
-
         let project_report = Report::config_edit("sofi.toml".into(), "[pins]\n".into());
         let first_gen = RUN.report(&CodegenChanges {
             root: "out".into(),
@@ -673,8 +682,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn json_omits_only_the_file_with_a_non_utf8_path() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-
         let changes = CodegenChanges {
             keep: [PathBuf::from(OsStr::from_bytes(b"\xff")), "ok.rs".into()].into(),
             ..CodegenChanges::default()

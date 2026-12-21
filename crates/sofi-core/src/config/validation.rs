@@ -8,31 +8,31 @@ use std::{
 
 use sofi_types::{
     cargo_toml::CargoToml,
-    import_base::ImportBase,
-    validated::{self, NonEmptyVec, Validated},
-};
-
-use crate::config::{
-    AssetPath, Assets, BuildConfig, Bundles, ConfigEntries, ConfigLocation, Dependency, Error,
-    LibraryGeneration, LibraryOptions, Problem, Source, VendorConfig, checked_registry,
-};
-use crate::{
     codegen::{Backend, CodegenSettings, Layout, Loader, RenameRule, TagGlob},
-    file::{self, File},
-    npmrc::Routes,
+    import_base::ImportBase,
     package_name::{PackageName, PackageScope},
     pin::Pins,
     registry_url::RegistryUrl,
+    validated::{self, NonEmptyVec, Validated},
+};
+
+use crate::{
+    config::{
+        AssetPath, Assets, BuildConfig, Bundles, ConfigEntries, ConfigLocation, Dependency, Error,
+        LibraryGeneration, LibraryOptions, Problem, Source, VendorConfig, checked_registry,
+    },
+    file::{self, File},
+    npmrc::Routes,
 };
 
 /// The config in the file `path` with `text` read as a `T`; none when a
 /// `Cargo.toml` has no table for it. The whole text is read, so an error
 /// points into the real file.
-fn table<T: serde::de::DeserializeOwned>(
+fn parse_settings<T: serde::de::DeserializeOwned>(
     path: &Path,
     text: &str,
 ) -> Result<Option<T>, toml_edit::de::Error> {
-    deserialize_table(ConfigLocation::of(path), toml_edit::de::Deserializer::parse(text)?)
+    deserialize_table(ConfigLocation::from_path(path), toml_edit::de::Deserializer::parse(text)?)
 }
 
 fn deserialize_table<T: serde::de::DeserializeOwned>(
@@ -74,7 +74,7 @@ pub fn select_config_file(sofi_toml: File, cargo_toml: File) -> Result<File, fil
     };
     let text =
         core::str::from_utf8(bytes).map_err(|_| file::Error::NotText { path: path.clone() })?;
-    let has_sofi_metadata = table::<serde::de::IgnoredAny>(path, text)
+    let has_sofi_metadata = parse_settings::<serde::de::IgnoredAny>(path, text)
         .map_err(|source| file::Error::NotToml { path: path.clone(), source: Box::new(source) })?
         .is_some();
     match (sofi_toml, has_sofi_metadata) {
@@ -115,7 +115,7 @@ pub(crate) fn read_validated(
     path: &Path,
     text: &str,
 ) -> Validated<(PathBuf, ConfigEntries), Problem> {
-    validate_file(path, table(path, text))
+    validate_file(path, parse_settings(path, text))
 }
 
 // Only a TOML error needs the original text again: DocumentMut no longer carries spans.
@@ -128,8 +128,8 @@ pub(in crate::config) fn read_document(
 ) -> Result<(PathBuf, ConfigEntries), Vec<Problem>> {
     let raw = deserialize_table(location, toml_edit::de::Deserializer::from(doc.clone()));
     let raw = raw.or_else(|_| match original {
-        Some(text) => table(path, text),
-        None => table(path, &doc.to_string()),
+        Some(text) => parse_settings(path, text),
+        None => parse_settings(path, &doc.to_string()),
     });
     validate_file(path, raw).map_err(NonEmptyVec::into_vec)
 }

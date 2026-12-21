@@ -49,32 +49,35 @@ use alloc::collections::BTreeSet;
 use core::{marker::PhantomData, ops::ControlFlow};
 use std::path::{Path, PathBuf};
 
+use sofi_types::{
+    package_name::{PackageId, PackageName},
+    pin::Pins,
+};
+
 use crate::{
     advisory::{self, Advisory, AdvisoryRecord},
     cli::{self, Round},
-    command::{Command, generate::work::Generations},
+    command::{Command, generate::work::Generations, vendor::VendorPlans},
     config::{self, Config},
     elements::{LintRequest, ManifestComparisons},
     error,
     event::{Event, Verbosity},
-    exchange::{
-        CacheKeys, NpmrcDir, Query, ReadPath, Registry, Request, Requests, Responses, VendorPlans,
-    },
+    exchange::{CacheKeys, Query, ReadFile, ReadNpmrc, Request, Requests, Responses},
     fetch::{FetchStatus, Packages, RegistryError},
     file::{self, CopyPairs, Dirs, File, Paths},
-    npmrc::Registries,
-    package_name::{PackageId, PackageName},
-    pin::Pins,
+    npmrc::{Registries, Registry},
+    plan::{
+        answer::{
+            Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed,
+            Read, Resolved, Vendored,
+        },
+        stage::{BeforeGenerator, Settled, Stage, Unaudited, Unfetched, Unresolved, Unstarted},
+    },
+    registry,
     report::{Format, IntoReport, Report, Write},
     resolve::{self, Packuments, PreferredVersions, Resolution},
     stack::Stack,
 };
-use answer::{
-    Audited, Cached, CheckedCopies, ComparedManifests, Fetched, Generated, Linted, Listed, Read,
-    Resolved, Vendored,
-};
-
-use stage::{BeforeGenerator, Settled, Stage, Unaudited, Unfetched, Unresolved, Unstarted};
 
 /// A value that can be followed by `.resolve()`: it says which requirements
 /// the search starts from and which preferences it keeps where they still
@@ -196,25 +199,49 @@ struct Shell<'w> {
 
 impl<'w> Shell<'w> {
     /// Looks up one typed query, emitting its progress event and stopping if absent.
-    fn query<Q: Query>(&mut self, query: Q) -> Result<Q::Output, Stop> {
-        lookup_answer(self, query)
+    fn query<Q: Query>(&mut self, query: Q) -> Result<Q::Answer, Stop> {
+        emit(self, query.event());
+        Q::answers(self.responses)
+            .get(query.key())
+            .cloned()
+            .ok_or_else(|| Stop::Requests(BTreeSet::from([query.into_request()])))
     }
 
     /// Emits unique query events in canonical order and returns answers in input order.
     fn query_all<Q: Query + 'w>(
         &mut self,
         queries: impl IntoIterator<Item = Q>,
-    ) -> Result<Vec<Q::Output>, Stop> {
-        Ok(lookup_answers(self, queries)?.map(|(_, output)| output.clone()).collect())
+    ) -> Result<Vec<Q::Answer>, Stop> {
+        Ok(self.answered_queries(queries)?.map(|(_, answer)| answer.clone()).collect())
+    }
+
+    /// Borrows the answers for replay without cloning packuments or losing request order.
+    fn answered_queries<Q: Query + 'w>(
+        &mut self,
+        queries: impl IntoIterator<Item = Q>,
+    ) -> Result<impl Iterator<Item = (Q, &'w Q::Answer)>, Stop> {
+        let ordered: Vec<Q> = queries.into_iter().collect();
+        let unique: BTreeSet<Q> = ordered.iter().cloned().collect();
+        let answers = Q::answers(self.responses);
+        emit(self, unique.iter().filter_map(Query::event));
+        let requests: Requests = unique
+            .into_iter()
+            .filter(|query| !answers.contains_key(query.key()))
+            .map(Query::into_request)
+            .collect();
+        requests.is_empty().then_some(()).ok_or(Stop::Requests(requests))?;
+        Ok(ordered
+            .into_iter()
+            .filter_map(move |query| answers.get(query.key()).map(|answer| (query, answer))))
     }
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
-        Ok(self.query(ReadPath(path.to_owned()))??)
+        Ok(self.query(ReadFile(path.to_owned()))??)
     }
 
     /// The registries and tokens of the `.npmrc` in `dir`.
     fn registries(&mut self, dir: &Path) -> Result<Registries, Stop> {
-        let text = self.query(NpmrcDir(dir.to_owned()))??;
+        let text = self.query(ReadNpmrc(dir.to_owned()))??;
         Ok(Registries::read(&text)?)
     }
 }
@@ -224,37 +251,8 @@ fn emit(shell: &mut Shell<'_>, events: impl IntoIterator<Item = Event>) {
     let visible_events: Vec<_> =
         events.into_iter().filter(|event| event.level() <= shell.verbosity).collect();
     if !visible_events.is_empty() {
-        shell.events.prepend(visible_events);
+        shell.events.push(visible_events);
     }
-}
-
-fn lookup_answer<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
-    emit(shell, query.event());
-    Q::table(shell.responses)
-        .get(query.key())
-        .cloned()
-        .ok_or_else(|| Stop::Requests(BTreeSet::from([query.into_request()])))
-}
-
-fn lookup_answers<'w, Q: Query + 'w>(
-    shell: &mut Shell<'w>,
-    queries: impl IntoIterator<Item = Q>,
-) -> Result<impl Iterator<Item = (Q, &'w Q::Output)>, Stop> {
-    let ordered_queries: Vec<Q> = queries.into_iter().collect();
-    let unique_queries: BTreeSet<Q> = ordered_queries.iter().cloned().collect();
-    let answers = Q::table(shell.responses);
-    emit(shell, unique_queries.iter().filter_map(Query::event));
-    let requests: Requests = unique_queries
-        .into_iter()
-        .filter(|query| !answers.contains_key(query.key()))
-        .map(Query::into_request)
-        .collect();
-    if !requests.is_empty() {
-        return Err(Stop::Requests(requests));
-    }
-    Ok(ordered_queries
-        .into_iter()
-        .filter_map(move |query| answers.get(query.key()).map(|answer| (query, answer))))
 }
 
 /// Where every plan starts: a project nothing is known about yet.
@@ -285,7 +283,7 @@ pub struct Plan<'w, T, S = stage::Reported> {
 
 impl<'w> Plan<'w, (), stage::Start> {
     /// A project nothing is known of but what the shell has brought so far.
-    /// It takes the token only `app.rs` can make, so no other file of the
+    /// It takes the token only `cli` can make, so no other file of the
     /// crate opens a second project.
     pub(crate) const fn open(
         responses: &'w Responses,
@@ -654,7 +652,7 @@ fn advisories_of(
 fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
     let config = value.config().map(|path| read_config_file(shell, path)).transpose();
     let files = shell
-        .query_all(value.paths().into_iter().map(ReadPath))
+        .query_all(value.paths().into_iter().map(ReadFile))
         .and_then(|results| results.into_iter().collect::<Result<Vec<_>, _>>().map_err(Stop::from));
     let registries = value.npmrc().map(|dir| shell.registries(&dir)).transpose();
     let ((config, files), registries) = zip_answers(zip_answers(config, files), registries)?;
@@ -785,12 +783,12 @@ fn lookup_packuments(
         let registry = registries.of(&name);
         (name, registry)
     });
-    for ((name, registry), answer) in lookup_answers(shell, queries)? {
+    for ((name, registry), answer) in shell.answered_queries(queries)? {
         let response = match answer {
             Ok(response) => response,
             Err(error) => return Ok(Err(with_route_hint(error.clone(), registries))),
         };
-        let packument = response.parsed().map_err(|source| crate::registry::Error::Packument {
+        let packument = response.parsed().map_err(|source| registry::Error::Packument {
             name: name.clone(),
             registry: registry.url,
             source: serde::de::Error::custom(source),

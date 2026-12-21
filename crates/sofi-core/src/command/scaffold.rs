@@ -1,23 +1,29 @@
 //! Guarded edits for the Cargo half of `init --build-rs`. Keep an existing dependency source.
-use crate::codegen::Backend;
-use crate::command::init::Error;
 use std::path::PathBuf;
+
+use sofi_types::codegen::Backend;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
-type Edit = (PathBuf, String);
+use crate::command::init::Error;
+
+type ManifestEdit = (PathBuf, String);
 
 pub(in crate::command) fn build_features(backend: Backend) -> impl Iterator<Item = &'static str> {
     core::iter::once("build").chain((backend != Backend::Html).then_some(backend.name()))
 }
 
-fn build_dependency(text: &str, backend: Backend, sofi_version: &str) -> Result<String, Error> {
+fn ensure_build_dependency(
+    text: &str,
+    backend: Backend,
+    sofi_version: &str,
+) -> Result<String, Error> {
     let mut doc: DocumentMut = text.parse().map_err(|source| Error::Manifest(Box::new(source)))?;
-    let deps = doc
+    let dependencies = doc
         .entry("build-dependencies")
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_like_mut()
         .ok_or(Error::BuildDependencies)?;
-    let dep = deps.entry("sofi").or_insert_with(|| toml_edit::value(sofi_version));
+    let dep = dependencies.entry("sofi").or_insert_with(|| toml_edit::value(sofi_version));
     if let Some(version) = dep.as_str() {
         let mut table = InlineTable::new();
         table.insert("version", Value::from(version));
@@ -46,25 +52,27 @@ fn ensure_feature(features: &mut Array, required: &str) {
 
 /// The selected config can itself be the Cargo manifest. Return only one edit per file.
 pub(in crate::command) fn edits(
-    config: Edit,
-    manifest: Option<Edit>,
+    config: ManifestEdit,
+    manifest: Option<ManifestEdit>,
     backend: Backend,
     sofi_version: &str,
-) -> Result<(Edit, Option<Edit>), Error> {
+) -> Result<(ManifestEdit, Option<ManifestEdit>), Error> {
     let Some((path, original)) = manifest else {
         return Ok((config, None));
     };
     if path == config.0 {
-        return Ok(((path, build_dependency(&config.1, backend, sofi_version)?), None));
+        return Ok(((path, ensure_build_dependency(&config.1, backend, sofi_version)?), None));
     }
-    let edited = build_dependency(&original, backend, sofi_version)?;
+    let edited = ensure_build_dependency(&original, backend, sofi_version)?;
     Ok((config, (edited != original).then_some((path, edited))))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::command::scaffold::*;
     use miette::Diagnostic as _;
+    use sofi_types::codegen::Backend;
+
+    use crate::command::scaffold::edits;
 
     #[rstest::rstest]
     #[case::toml("token = 'private' ???", "SOFI0913")]

@@ -10,14 +10,16 @@
 
 use std::path::PathBuf;
 
+use sofi_types::package_name::PackageName;
+
 use crate::{
     advisory::Advisory,
+    command::{generate::work::CodegenResponse, vendor::VendorOutcome},
     elements::{Error, FileFinding, ManifestDiff},
-    exchange::{CodegenResponse, InCache, VendorOutcome},
+    exchange::InCache,
     fetch::FetchOutcome,
     file::{CopyStatus, Dir, File},
     npmrc::Registries,
-    package_name::PackageName,
     resolve::Resolution,
 };
 

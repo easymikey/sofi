@@ -1,7 +1,14 @@
 //! Package names, npm scopes, and the id of one exact version.
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
+#[cfg(feature = "config")]
+use alloc::sync::Arc;
 use core::{cmp::Ordering, fmt};
+#[cfg(feature = "config")]
+use std::sync::LazyLock;
+
+#[cfg(feature = "config")]
+use url::Url;
 
 #[cfg(feature = "config")]
 use crate::registry_url::{RedactedUrl, RegistryUrl};
@@ -13,14 +20,14 @@ use crate::{
 // Keep the handle small even when a package ID travels inside an error.
 // A clone shares both the spelling and its proof of a usable registry base.
 #[cfg(feature = "config")]
-type Name = alloc::sync::Arc<NameWithOrigin>;
+type Name = Arc<NameWithOrigin>;
 #[cfg(not(feature = "config"))]
 type Name = Box<str>;
 
 #[cfg(feature = "config")]
 struct NameWithOrigin {
     text: Box<str>,
-    origin: &'static url::Url,
+    origin: &'static Url,
 }
 
 /// An npm package name: `name` or `@scope/name`.
@@ -79,7 +86,7 @@ impl PackageName {
     }
 
     #[cfg(feature = "config")]
-    pub(crate) fn npm_origin(&self) -> &url::Url {
+    pub(crate) fn npm_origin(&self) -> &Url {
         self.0.origin
     }
 
@@ -111,7 +118,7 @@ fn parse_name(text: &str) -> Result<PackageName, ParseError> {
         };
     if valid {
         #[cfg(feature = "config")]
-        let name = Name::new(NameWithOrigin { text: text.into(), origin: shared_npm_origin()? });
+        let name = Arc::new(NameWithOrigin { text: text.into(), origin: shared_npm_origin()? });
         #[cfg(not(feature = "config"))]
         let name = text.into();
         Ok(PackageName(name))
@@ -124,9 +131,9 @@ fn parse_name(text: &str) -> Result<PackageName, ParseError> {
 // the fallible name boundary so even the const registry can return an owned
 // packument Url without parsing or panicking.
 #[cfg(feature = "config")]
-fn shared_npm_origin() -> Result<&'static url::Url, ParseError> {
-    static ORIGIN: std::sync::LazyLock<Result<url::Url, url::ParseError>> =
-        std::sync::LazyLock::new(|| url::Url::parse(RegistryUrl::npmjs().as_str()));
+fn shared_npm_origin() -> Result<&'static Url, ParseError> {
+    static ORIGIN: LazyLock<Result<Url, url::ParseError>> =
+        LazyLock::new(|| Url::parse(RegistryUrl::npmjs().as_str()));
     ORIGIN.as_ref().map_err(|&reason| ParseError::Url {
         url: RedactedUrl::from(RegistryUrl::npmjs().as_str()),
         reason,
@@ -218,6 +225,8 @@ impl fmt::Display for PackageId {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeSet;
+
     use rstest::rstest;
 
     use crate::package_name::{PackageName, PackageScope};
@@ -227,7 +236,7 @@ mod tests {
         let first = PackageName::try_from("@a/kit").unwrap();
         let same: PackageName = serde_json::from_str(r#""@a/kit""#).unwrap();
         let last = PackageName::try_from("kit").unwrap();
-        let keys = alloc::collections::BTreeSet::from([first.clone(), same, last]);
+        let keys = BTreeSet::from([first.clone(), same, last]);
         assert_eq!(keys.len(), 2);
         assert_eq!(keys.first(), Some(&first));
         assert_eq!(keys.get("@a/kit"), Some(&first));

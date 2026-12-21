@@ -9,22 +9,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::validated::{self, NonEmptyVec};
+use sofi_types::{
+    codegen::{RenameRule, TagGlob},
+    exports::PackagePath,
+    lint::Syntax,
+    validated::{self, NonEmptyVec},
+};
 
 use crate::{
-    codegen::{RenameRule, TagGlob},
     command::{
         Command,
         generate::libraries::{
-            Entry as LibraryEntryError, Error as LibrariesError, LibraryConfig, LibraryDirectory,
-            LibraryEntry, LibraryJobs, LibrarySource, Problem as LibraryProblem,
+            self, LibraryConfig, LibraryDirectory, LibraryEntry, LibraryJobs, LibrarySource,
         },
     },
     config::{Dependency, read_file},
     diagnostics,
-    elements::{FileFinding, LintRequest, LintTarget, MarkupSource, Syntax},
+    elements::{FileFinding, LintRequest, LintTarget, MarkupSource},
     error,
-    exports::PackagePath,
     file::{self, Cause, File, Paths},
     plan::{
         Plan, Project,
@@ -74,11 +76,11 @@ impl Command for Lint {
 
 fn lint_explicit_manifest(lint: Lint, project: Project<'_>) -> Plan<'_, Report> {
     project
-        .ready(lint) //                   pure:   the flags are the first value
-        .read() //                        effect: the files to check
+        .ready(lint) //                    pure:   the flags are the first value
+        .read() //                         effect: the files to check
         .try_map(lint_manifest_request) // pure:   Read<Lint> -> LintRequest
-        .lint() //                        effect: the generator checks them
-        .report() //                      pure:   Linted -> Report
+        .lint() //                         effect: the generator checks them
+        .report() //                       pure:   Linted -> Report
 }
 
 fn lint_from_config(lint: Lint, project: Project<'_>) -> Plan<'_, Report> {
@@ -114,7 +116,7 @@ pub enum Error {
     /// The config file or one of its library entries cannot be used.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Config(#[from] LibrariesError),
+    Config(#[from] libraries::Error),
     /// The config file has no custom element libraries to lint against.
     #[error("{} has no custom element libraries to lint against", path.display())]
     #[diagnostic(code(SOFI0705), help("{}", diagnostics::native_help(self)))]
@@ -170,7 +172,7 @@ impl LintConfig<LibrarySource> {
         let sources = parse_sources(files)?;
         let (path, text) = config_file.ok_or(file::Error::Missing { path: asked })?.into_text()?;
         let (dir, config) = read_file(&path, &text)
-            .map_err(|problems| error::Error::from(LibrariesError::Config { problems }))?;
+            .map_err(|problems| error::Error::from(libraries::Error::Config { problems }))?;
         let project =
             LintProject { config: LibraryConfig { path, dir, pins: config.pins }, sources };
         let entries = config
@@ -229,32 +231,40 @@ impl LintConfig<LibraryDirectory> {
     }
 }
 
-fn entry_errors(config_path: &Path, problems: NonEmptyVec<(String, LibraryProblem)>) -> Error {
+fn entry_errors(config_path: &Path, problems: NonEmptyVec<(String, libraries::Problem)>) -> Error {
     let problems = problems
         .into_iter()
-        .map(|(name, problem)| LibraryEntryError { path: config_path.to_path_buf(), name, problem })
+        .map(|(name, problem)| libraries::EntryError {
+            path: config_path.to_path_buf(),
+            name,
+            problem,
+        })
         .collect();
-    Error::Config(LibrariesError::Entries { problems })
+    Error::Config(libraries::Error::Entries { problems })
 }
 
 fn entry_target(
     entry: LibraryEntry<LibraryDirectory, LintSettings>,
     found: &BTreeMap<PathBuf, File>,
     config_dir: &Path,
-) -> Result<Option<LintTarget>, (String, LibraryProblem)> {
-    let dir = entry.state.map_err(|problem| (entry.name.clone(), problem))?;
-    let json = dir.package_json(&entry.name, found).map_err(|p| (entry.name.clone(), p))?;
+) -> Result<Option<LintTarget>, (String, libraries::Problem)> {
+    let library = entry.state.map_err(|problem| (entry.name.clone(), problem))?;
+    let json = library.package_json(&entry.name, found).map_err(|p| (entry.name.clone(), p))?;
     let settings = entry.settings;
-    let missing =
-        || (entry.name, LibraryProblem::NoCustomElements { path: dir.dir.join("package.json") });
+    let missing = || {
+        (
+            entry.name,
+            libraries::Problem::NoCustomElements { path: library.dir.join("package.json") },
+        )
+    };
     match json.get("customElements").and_then(serde_json::Value::as_str) {
         None if !settings.requires_custom_elements => Ok(None),
         Some(raw) => raw
             .parse::<PackagePath>()
-            .map(|ce_path| {
+            .map(|manifest| {
                 Some(LintTarget {
-                    manifest: ce_path.join_under(&dir.dir),
-                    types: settings.types.map(|t| config_dir.join(t)),
+                    manifest: manifest.join_under(&library.dir),
+                    types: settings.types.map(|types| config_dir.join(types)),
                     only: settings.only,
                     except: settings.except,
                     rename: settings.rename,
@@ -332,17 +342,27 @@ impl IntoReport for Linted {
 
 #[cfg(test)]
 mod tests {
-    use crate::command::lint::*;
+    use alloc::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use rstest::rstest;
+    use sofi_types::{
+        integrity::Integrity,
+        lint::{MarkupFinding, Syntax},
+        pin::Pin,
+    };
+
     use crate::{
+        TestResult,
         cli::{pending_requests, round_error, round_report, run},
-        elements::MarkupFinding,
+        command::lint::{Error, Lint},
+        diagnostics,
+        elements::{FileFinding, LintRequest, LintTarget, MarkupSource},
         event::Verbosity,
         exchange::{InCache, Request, Requests, Responses},
-        integrity::Integrity,
+        file::File,
+        report::{ExitStatus, Format},
     };
-    use rstest::rstest;
-
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
 
     #[test]
     fn no_libraries_reports_the_catalog_help_for_the_config_path() {
@@ -387,7 +407,7 @@ mod tests {
         }
     }
 
-    fn responses(read: File) -> Result<Responses, Box<dyn core::error::Error>> {
+    fn responses(read: File) -> TestResult<Responses> {
         let finding = FileFinding {
             file: "page.html".into(),
             finding: MarkupFinding::UnknownElement {
@@ -408,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn the_files_are_read_before_the_generator_is_asked() -> Fallible {
+    fn the_files_are_read_before_the_generator_is_asked() -> TestResult {
         let first = run(lint(Format::Text), &Responses::default(), Verbosity::Normal);
         assert_eq!(
             pending_requests(first),
@@ -438,7 +458,7 @@ mod tests {
     fn a_finding_is_reported_with_failure_status_in_either_format(
         #[case] format: Format,
         #[case] lines: &[&str],
-    ) -> Fallible {
+    ) -> TestResult {
         let report = round_report(run(lint(format), &responses(page())?, Verbosity::Normal))
             .ok_or("not done")?;
 
@@ -450,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_page_is_silent() -> Fallible {
+    fn a_clean_page_is_silent() -> TestResult {
         let answered = Responses {
             lint: [(page_lint_request(), Ok(Vec::new()))].into_iter().collect(),
             ..responses(page())?
@@ -465,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_cannot_be_read() -> Fallible {
+    fn a_missing_file_cannot_be_read() -> TestResult {
         let missing = File::Missing { path: "page.html".into() };
         let round = run(lint(Format::Text), &responses(missing)?, Verbosity::Normal);
 
@@ -481,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn lint_without_manifest_loads_libraries_from_sofi_toml() -> Fallible {
+    fn lint_without_manifest_loads_libraries_from_sofi_toml() -> TestResult {
         let toml = "[dependencies]\nmy-ui = { path = \"ui\", output = \"src/ui.rs\", rename = [\"sl-*=acme-*\"] }\nhtmx = \"^2.0.0\"\n[pins]\nhtmx = { version = \"2.0.0\", integrity = \"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
         let htmx_integrity: Integrity =
             "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
@@ -546,7 +566,7 @@ mod tests {
             pins: Some(
                 [(
                     "htmx".parse()?,
-                    crate::pin::Pin {
+                    Pin {
                         version: "2.0.0".parse()?,
                         integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
                             .parse()?,

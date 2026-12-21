@@ -3,6 +3,7 @@
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use core::{fmt, str::FromStr};
 use std::path::PathBuf;
 
 use crate::{
@@ -51,7 +52,7 @@ impl DataAttributeName {
     }
 }
 
-impl core::str::FromStr for DataAttributeName {
+impl FromStr for DataAttributeName {
     type Err = InvalidDataAttributeName;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
@@ -317,8 +318,8 @@ impl RenameRule {
     }
 }
 
-impl core::fmt::Display for RenameRule {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for RenameRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}={}", self.from, self.to)
     }
 }
@@ -372,7 +373,7 @@ impl RuleError {
     }
 }
 
-impl core::str::FromStr for RenameRule {
+impl FromStr for RenameRule {
     type Err = RuleError;
 
     fn from_str(rule: &str) -> Result<Self, RuleError> {
@@ -844,9 +845,17 @@ pub use crate::error::{Error, Errors, PlacementProblem, Source};
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use rstest::rstest;
 
-    use crate::codegen::*;
+    use crate::{
+        codegen::{
+            DataAttributeName, Diagnostic, GlobProblem, InvalidDataAttributeName, Member,
+            RenameProblem, RenameRule, RuleError, TagGlob, Unsupported, capitalised,
+        },
+        element::TagName,
+    };
 
     #[test]
     fn data_attribute_names_exclude_non_ascii_tag_characters() {
@@ -867,7 +876,7 @@ mod tests {
     #[case::upper_and_space("X Y", Err(GlobProblem::Character('X')))]
     #[case::space("sl button", Err(GlobProblem::Character(' ')))]
     #[case::quote("sl-\"", Err(GlobProblem::Character('"')))]
-    fn glob(#[case] text: &str, #[case] expected: Result<(), GlobProblem>) {
+    fn parses_tag_globs(#[case] text: &str, #[case] expected: Result<(), GlobProblem>) {
         assert_eq!(text.parse::<TagGlob>().map(|_| ()), expected);
     }
 
@@ -886,7 +895,7 @@ mod tests {
     #[case::unequal_back("sl-button=acme-*", Err(RuleError::Pair(RenameProblem::UnequalStars)))]
     #[case::question("sl-?utton=acme-button", Err(RuleError::Pair(RenameProblem::QuestionMark)))]
     #[case::question_to("sl-*=acme-?", Err(RuleError::Pair(RenameProblem::QuestionMark)))]
-    fn rule(#[case] text: &str, #[case] expected: Result<&str, RuleError>) {
+    fn parses_rename_rules(#[case] text: &str, #[case] expected: Result<&str, RuleError>) {
         let parsed = text.parse::<RenameRule>().map(|rule| rule.to_string());
         assert_eq!(parsed, expected.map(str::to_owned));
     }

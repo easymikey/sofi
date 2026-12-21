@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 pub use sofi_types::reconcile;
 
-use crate::{codegen::Errors, elements, file::CopyPair, package_name::PackageName};
+use sofi_types::{codegen::Errors, package_name::PackageName};
+
+use crate::{elements, file::CopyPair};
 
 /// Something a run says to the person that is not a failure; the shell draws
 /// it.
@@ -519,9 +521,14 @@ pub enum Format {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use rstest::rstest;
 
-    use crate::report::*;
+    use crate::{
+        file::CopyPair,
+        report::{Expected, FileChangeConflict, FileChanges, Format, Report},
+    };
 
     #[rstest]
     #[case::text(Format::Text, &["would write out/a.rs", "would remove out/b.rs", "would copy out/c.js", "done"])]

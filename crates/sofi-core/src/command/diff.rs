@@ -4,15 +4,12 @@
 
 use std::path::PathBuf;
 
+use sofi_types::{codegen::TagGlob, diff::Magnitude, package_name::PackageName};
+
 use crate::{
-    codegen::TagGlob,
     command::Command,
-    elements::{
-        self, Kept, Magnitude, Manifest, ManifestComparison, ManifestComparisons, Selection,
-    },
-    package_name::PackageName,
-    plan::answer::ComparedManifests,
-    plan::{Plan, Project},
+    elements::{self, Kept, Manifest, ManifestComparison, ManifestComparisons, Selection},
+    plan::{Plan, Project, answer::ComparedManifests},
     report::{ExitStatus, Format, IntoReport, Report},
 };
 
@@ -58,10 +55,10 @@ pub struct Diff {
 impl Command for Diff {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         project
-            .ready(self) //          pure:   the flags
-            .compare_manifests() //  effect: the changes from the old manifest to the new
-            .try_map(Changes::of) // pure:   ComparedManifests<Diff> -> Changes
-            .report() //             pure:   Changes -> Report
+            .ready(self) //                       pure:   the flags
+            .compare_manifests() //               effect: the changes from the old manifest to the new
+            .try_map(Changes::from_comparison) // pure:   ComparedManifests<Diff> -> Changes
+            .report() //                          pure:   Changes -> Report
     }
 
     fn format(&self) -> Format {
@@ -94,7 +91,7 @@ struct Changes {
 impl Changes {
     /// A side without elements is an empty side, not an error: an element may
     /// exist on the other side only. Two empty sides compare nothing.
-    fn of(compared: ComparedManifests<Diff>) -> Result<Self, Error> {
+    fn from_comparison(compared: ComparedManifests<Diff>) -> Result<Self, Error> {
         let (Diff { old, new, .. }, diffs) = compared.into_parts();
         let diffs = diffs
             .into_iter()
@@ -150,17 +147,24 @@ impl IntoReport for Changes {
 
 #[cfg(test)]
 mod tests {
-    use crate::command::diff::*;
-    use crate::{
-        cli::{pending_requests, round_error, round_report, run},
-        elements::{Change, InvalidTagName, ManifestDiff},
-        error::Error as Failure,
-        event::Verbosity,
-        exchange::{Requests, Responses},
-    };
     use rstest::rstest;
+    use sofi_types::{
+        diff::{Change, Magnitude},
+        element::InvalidTagName,
+    };
 
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
+    use crate::{
+        TestResult,
+        cli::{pending_requests, round_error, round_report, run},
+        command::diff::Diff,
+        elements::{
+            self, Kept, Manifest, ManifestComparison, ManifestComparisons, ManifestDiff, Selection,
+        },
+        error,
+        event::Verbosity,
+        exchange::{Request, Requests, Responses},
+        report::{ExitStatus, Format},
+    };
 
     fn diff(only: &[&str]) -> Diff {
         Diff {
@@ -189,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn the_selection_and_both_manifests_go_to_the_generator() -> Fallible {
+    fn the_selection_and_both_manifests_go_to_the_generator() -> TestResult {
         let round = run(diff(&["x-*"]), &Responses::default(), Verbosity::Normal);
         let (requests, _) = pending_requests(round).ok_or("no request")?;
         let expected = ManifestComparison {
@@ -197,7 +201,7 @@ mod tests {
             before: Box::new(Manifest::File("old.json".into())),
             selection: Box::new(Selection { only: vec!["x-*".parse()?], ..Selection::default() }),
         };
-        assert_eq!(requests, Requests::from([crate::Request::CompareManifests(expected)]));
+        assert_eq!(requests, Requests::from([Request::CompareManifests(expected)]));
         Ok(())
     }
 
@@ -219,7 +223,7 @@ mod tests {
         #[case] changes: &[(Magnitude, &str, &str)],
         #[case] lines: &[&str],
         #[case] status: ExitStatus,
-    ) -> Fallible {
+    ) -> TestResult {
         let changes = changes
             .iter()
             .map(|(magnitude, tag, message)| change(*magnitude, tag, message))
@@ -235,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_that_keeps_nothing_names_both_manifests_and_the_flags() -> Fallible {
+    fn a_selection_that_keeps_nothing_names_both_manifests_and_the_flags() -> TestResult {
         let responses =
             diff_responses(&diff(&["typo-*"]), &Ok(manifest_diff(Kept::Nothing, Vec::new())));
         let round = run(diff(&["typo-*"]), &responses, Verbosity::Normal);
@@ -248,12 +252,12 @@ mod tests {
     }
 
     #[test]
-    fn diff_propagates_the_manifest_error() -> Fallible {
+    fn diff_propagates_the_manifest_error() -> TestResult {
         let missing = elements::Error::NoElements { manifest: Manifest::File("old.json".into()) };
         let responses = diff_responses(&diff(&[]), &Err(missing));
         let round = run(diff(&[]), &responses, Verbosity::Normal);
         let error = round_error(round).ok_or("did not fail")?;
-        assert!(matches!(error, Failure::Command(_)), "{error:?}");
+        assert!(matches!(error, error::Error::Command(_)), "{error:?}");
         assert_eq!(error.to_string(), "old.json has no custom elements");
         Ok(())
     }

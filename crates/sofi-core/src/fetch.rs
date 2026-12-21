@@ -3,13 +3,18 @@
 
 use std::path::PathBuf;
 
-use crate::{
-    exchange::Registry,
-    file::Cause,
+use sofi_types::{
     integrity::Integrity,
     package_name::{PackageId, PackageName},
-    pin::PinDiff,
+    pin::{PinDiff, Pins},
     registry_url::RegistryUrl,
+};
+
+use crate::{
+    diagnostics,
+    file::Cause,
+    npmrc::{Registries, Registry},
+    registry::LegacyShasum,
 };
 
 /// Why the HTTP client rejected a registry certificate.
@@ -17,11 +22,11 @@ use crate::{
 pub enum CertificateError {
     /// The issuer is not trusted.
     #[error("certificate has an unknown issuer")]
-    #[diagnostic(code(SOFI0311), help("{}", crate::diagnostics::registry::ISSUER))]
+    #[diagnostic(code(SOFI0311), help("{}", diagnostics::registry::ISSUER))]
     UnknownIssuer,
     /// The certificate did not pass verification.
     #[error("certificate was rejected")]
-    #[diagnostic(code(SOFI0312), help("{}", crate::diagnostics::registry::CERTIFICATE))]
+    #[diagnostic(code(SOFI0312), help("{}", diagnostics::registry::CERTIFICATE))]
     Rejected,
 }
 
@@ -30,7 +35,7 @@ pub enum CertificateError {
 pub enum RegistryError {
     /// The registry could not be reached.
     #[error("{} did not answer for {name}", registry.as_str())]
-    #[diagnostic(code(SOFI0310), help("{}", crate::diagnostics::registry::NETWORK))]
+    #[diagnostic(code(SOFI0310), help("{}", diagnostics::registry::NETWORK))]
     NoAnswer {
         /// The package asked for.
         name: PackageName,
@@ -86,7 +91,7 @@ pub enum RegistryError {
     },
     /// The registry sent a packument that is not one.
     #[error("the packument of {name} from {} is not valid", registry.authority())]
-    #[diagnostic(code(SOFI0316), help("{}", crate::diagnostics::registry::PACKUMENT))]
+    #[diagnostic(code(SOFI0316), help("{}", diagnostics::registry::PACKUMENT))]
     NotPackument {
         /// The package asked for.
         name: PackageName,
@@ -96,10 +101,10 @@ pub enum RegistryError {
     /// The registry supplies only a legacy shasum for the pinned release.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    LegacyShasum(#[from] crate::registry::LegacyShasum),
+    LegacyShasum(#[from] LegacyShasum),
     /// The packument does not list the release.
     #[error("{} lists no version {} of {}", registry.authority(), id.version, id.name)]
-    #[diagnostic(code(SOFI0317), help("{}", crate::diagnostics::registry::VERSION))]
+    #[diagnostic(code(SOFI0317), help("{}", diagnostics::registry::VERSION))]
     NoVersion {
         /// The package release asked for.
         id: PackageId,
@@ -112,7 +117,7 @@ pub enum RegistryError {
     Mismatch,
     /// The tarball is not a readable archive.
     #[error("the tarball of {name} is not a readable archive")]
-    #[diagnostic(code(SOFI0320), help("{}", crate::diagnostics::registry::ARCHIVE))]
+    #[diagnostic(code(SOFI0320), help("{}", diagnostics::registry::ARCHIVE))]
     Archive {
         /// The package asked for.
         name: PackageName,
@@ -138,7 +143,7 @@ pub enum Error {
     },
     /// The cache could not take the unpacked package.
     #[error("cannot write {}", path.display())]
-    #[diagnostic(code(SOFI0321), help("{}", crate::diagnostics::registry::STORE))]
+    #[diagnostic(code(SOFI0321), help("{}", diagnostics::registry::STORE))]
     Store {
         /// Where the package belongs in the cache.
         path: PathBuf,
@@ -148,11 +153,11 @@ pub enum Error {
     },
     /// There is no cache directory to put the package in.
     #[error("there is no cache directory")]
-    #[diagnostic(code(SOFI0322), help("{}", crate::diagnostics::registry::CACHE))]
+    #[diagnostic(code(SOFI0322), help("{}", diagnostics::registry::CACHE))]
     NoCache,
     /// The tarball is not the one pinned.
     #[error("the registry changed the tarball of {0}")]
-    #[diagnostic(code(SOFI0323), help("{}", crate::diagnostics::registry::CHANGED))]
+    #[diagnostic(code(SOFI0323), help("{}", diagnostics::registry::CHANGED))]
     Changed(PackageId),
 }
 
@@ -231,6 +236,17 @@ pub struct Package {
     pub integrity: Integrity,
 }
 
+/// Turns the project's pins into fetch requests, using the registry route for each name.
+pub(crate) fn pinned_packages(pins: &Pins, registries: &Registries) -> Vec<Package> {
+    pins.iter()
+        .map(|(name, pin)| Package {
+            id: PackageId::from((name, pin)),
+            registry: registries.of(name),
+            integrity: pin.integrity.clone(),
+        })
+        .collect()
+}
+
 /// A value that can be followed by `.fetch()`.
 #[diagnostic::on_unimplemented(
     message = "`fetch` needs pinned packages: `{Self}` names none",
@@ -276,9 +292,20 @@ pub struct FetchOutcome {
 
 #[cfg(test)]
 mod tests {
-    use crate::fetch::*;
     use miette::Diagnostic as _;
     use rstest::rstest;
+    use sofi_types::{
+        package_name::PackageId,
+        pin::{Pin, PinDiff},
+        range::Version,
+        registry_url::RegistryUrl,
+    };
+
+    use crate::{
+        diagnostics, error,
+        fetch::{CertificateError, Error, RegistryError, TarballChangePolicy},
+        plan::ResolutionFailure,
+    };
 
     #[rstest]
     #[case::issuer(CertificateError::UnknownIssuer, "SOFI0311")]
@@ -287,28 +314,23 @@ mod tests {
         #[case] reason: CertificateError,
         #[case] code: &str,
     ) {
-        let id = PackageId {
-            name: "lit".parse().unwrap(),
-            version: crate::range::Version::parse("3.0.0").unwrap(),
-        };
+        let id =
+            PackageId { name: "lit".parse().unwrap(), version: Version::parse("3.0.0").unwrap() };
         let source = RegistryError::Certificate {
             name: id.name.clone(),
             registry: RegistryUrl::npmjs(),
             reason,
         };
-        let error = crate::error::Error::from(Error::Download { id, source });
+        let error = error::Error::from(Error::Download { id, source });
         assert_eq!(error.code().unwrap().to_string(), code);
         assert_eq!(error.diagnostic_source().unwrap().code().unwrap().to_string(), code);
-        assert_eq!(
-            error.help().unwrap().to_string(),
-            crate::diagnostics::lookup(code).unwrap().help
-        );
+        assert_eq!(error.help().unwrap().to_string(), diagnostics::lookup(code).unwrap().help);
     }
 
     #[test]
     fn refusing_a_repack_is_not_a_download_integrity_failure() {
-        let pin = |digest: &str| crate::pin::Pin {
-            version: crate::range::Version::parse("3.0.0").unwrap(),
+        let pin = |digest: &str| Pin {
+            version: Version::parse("3.0.0").unwrap(),
             integrity: digest.parse().unwrap(),
         };
         let change = PinDiff::Repacked {
@@ -323,7 +345,7 @@ mod tests {
 
     #[test]
     fn surviving_resolution_failure_keeps_the_private_scope_hint() {
-        let error = crate::plan::ResolutionFailure::from(RegistryError::NotFoundUnrouted {
+        let error = ResolutionFailure::from(RegistryError::NotFoundUnrouted {
             name: "@acme/ui".parse().unwrap(),
             registry: RegistryUrl::npmjs(),
         });

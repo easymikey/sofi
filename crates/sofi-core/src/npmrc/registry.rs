@@ -2,11 +2,10 @@
 
 use alloc::collections::BTreeMap;
 
-use crate::npmrc::Tokens;
-use crate::{
-    registry_url::{RegistryUrl, TarballUrl},
-    secret::Bearer,
-};
+use sofi_types::registry_url::{RegistryUrl, TarballUrl};
+
+use crate::npmrc::registry::CertificateVerification::{Relaxed, Required};
+use crate::{npmrc::Tokens, secret::Bearer};
 
 /// The registry a package is asked from, and the tokens of `.npmrc` a request
 /// to it may take.
@@ -48,13 +47,13 @@ impl Registry {
     /// ```
     #[must_use]
     pub const fn new(url: RegistryUrl, tokens: Tokens) -> Self {
-        Self { url, tokens, verification: CertificateVerification::Required }
+        Self { url, tokens, verification: Required }
     }
 
     /// Whether this registry requires TLS certificate verification.
     #[must_use]
     pub const fn strict_ssl(&self) -> bool {
-        matches!(self.verification, CertificateVerification::Required)
+        matches!(self.verification, Required)
     }
 
     /// Whether an HTTPS request may use this registry's certificate exception.
@@ -69,7 +68,6 @@ impl Registry {
     /// ```
     #[must_use]
     pub fn allows_unverified_https(&self, authority: &str, path: &str) -> bool {
-        use CertificateVerification::{Relaxed, Required};
         match &self.verification {
             Required => false,
             Relaxed { nested } => relaxed_https_path(&self.url, nested, authority, path),

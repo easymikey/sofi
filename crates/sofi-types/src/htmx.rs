@@ -136,7 +136,7 @@ const fn validate(value: &str) -> Result<(), InvalidHxSwap> {
     while let Some((name, rest)) = next_name(input) {
         let next = match name {
             b"swap" | b"settle" | b"show" | b"scroll" | b"transition" | b"ignoreTitle"
-            | b"focus-scroll" => after_modifier(rest),
+            | b"focus-scroll" => skip_modifier_value(rest),
             _ if matches!(rest, [b':', ..]) => Err(InvalidHxSwap::UnknownModifier),
             _ if first && is_style(name) => Ok(rest),
             _ if first => Err(InvalidHxSwap::UnknownStyle),
@@ -167,11 +167,11 @@ const fn is_style(name: &[u8]) -> bool {
     )
 }
 
-const fn after_modifier(input: &[u8]) -> Result<&[u8], InvalidHxSwap> {
+const fn skip_modifier_value(input: &[u8]) -> Result<&[u8], InvalidHxSwap> {
     let [b':', value @ ..] = input else { return Err(InvalidHxSwap::MissingModifierValue) };
     let mut tail = value;
     while let [_, rest @ ..] = tail
-        && whitespace(tail).is_none()
+        && strip_whitespace(tail).is_none()
     {
         tail = rest;
     }
@@ -182,7 +182,7 @@ const fn after_modifier(input: &[u8]) -> Result<&[u8], InvalidHxSwap> {
 }
 
 const fn next_name(mut input: &[u8]) -> Option<(&[u8], &[u8])> {
-    while let Some(rest) = whitespace(input) {
+    while let Some(rest) = strip_whitespace(input) {
         input = rest;
     }
     if input.is_empty() {
@@ -191,7 +191,7 @@ const fn next_name(mut input: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut tail = input;
     while let [byte, rest @ ..] = tail
         && *byte != b':'
-        && whitespace(tail).is_none()
+        && strip_whitespace(tail).is_none()
     {
         tail = rest;
     }
@@ -200,7 +200,7 @@ const fn next_name(mut input: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 // Match the UTF-8 encodings of Unicode White_Space because str::split_whitespace is not const.
-const fn whitespace(input: &[u8]) -> Option<&[u8]> {
+const fn strip_whitespace(input: &[u8]) -> Option<&[u8]> {
     match input {
         [b' ' | b'\t'..=b'\r', rest @ ..]
         | [0xc2, 0x85 | 0xa0, rest @ ..]
@@ -214,8 +214,9 @@ const fn whitespace(input: &[u8]) -> Option<&[u8]> {
 
 #[cfg(test)]
 mod tests {
-    use crate::htmx::{HxSwap, InvalidHxSwap};
     use rstest::rstest;
+
+    use crate::htmx::{HxSwap, InvalidHxSwap};
 
     #[rstest]
     #[case::text_content("textContent")]

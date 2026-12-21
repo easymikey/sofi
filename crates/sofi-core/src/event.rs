@@ -3,11 +3,15 @@
 
 use std::path::PathBuf;
 
-use crate::{
-    elements,
-    file::Dir,
+use sofi_types::{
     package_name::{PackageId, PackageName},
     registry_url::RegistryUrl,
+};
+
+use crate::{
+    elements::Manifest,
+    event::Verbosity::{Normal, Verbose},
+    file::Dir,
 };
 
 /// How much of what happens is told. A setting of the entry: `-q`, `-v`.
@@ -65,7 +69,7 @@ pub enum Event {
     Listing(Dir),
     /// A manifest is described.
     #[error("describing {0}")]
-    Describing(elements::Manifest),
+    Describing(Manifest),
     /// A packument is asked of a registry.
     #[error("looking up {name} from {}", registry.as_str())]
     LookingUp {
@@ -102,7 +106,6 @@ impl Event {
     /// ```
     #[must_use]
     pub const fn level(&self) -> Verbosity {
-        use Verbosity::{Normal, Verbose};
         match self {
             Self::LookingUp { .. }
             | Self::Auditing { .. }

@@ -1,25 +1,28 @@
 //! Read and edit TOML documents while preserving comments and layout.
 
 #[cfg(feature = "cli")]
-#[path = "registry_edit.rs"]
-mod registry_edit;
+mod scope;
 
-use sofi_types::validated::{self, NonEmptyVec, Validated};
 use std::path::{Path, PathBuf};
-use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
-#[cfg(feature = "cli")]
-use crate::config::{Config, ConfigEntries, checked_registry, validation};
-use crate::config::{ConfigLocation, DEPENDENCIES, Error, PINS, Problem, Source, default_output};
-use crate::{
+use sofi_types::{
     codegen::Backend,
     integrity::Integrity,
     package_name::PackageName,
     pin::{Pin, Pins},
     range::Version,
+    validated::{self, NonEmptyVec, Validated},
 };
 #[cfg(feature = "cli")]
-use crate::{npmrc::Registries, range::Range, registry_url::RegistryUrl};
+use sofi_types::{range::Range, registry_url::RegistryUrl};
+use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
+
+use crate::config::{ConfigLocation, DEPENDENCIES, Error, PINS, Problem, Source, default_output};
+#[cfg(feature = "cli")]
+use crate::{
+    config::{Config, ConfigEntries, checked_registry, validation},
+    npmrc::Registries,
+};
 
 const VENDOR: &str = "vendor";
 const VERSION: &str = "version";
@@ -119,7 +122,7 @@ impl ConfigDocument {
             path: path.to_path_buf(),
             source: Box::new(source),
         })?;
-        let location = ConfigLocation::of(path);
+        let location = ConfigLocation::from_path(path);
         validate_settings_path(doc.as_table(), location.settings_path(), path)?;
         let pins = parse_pins(&doc, location, path)?;
         Ok(Self { doc, pins, path: path.to_path_buf(), location })
@@ -159,8 +162,8 @@ impl ConfigDocument {
 
     /// A broken source is allowed here: add is about to replace it.
     #[cfg(feature = "cli")]
-    pub(crate) fn range_of(&self, name: &PackageName) -> Option<Range> {
-        match source_in(self.dependency(name.as_str())?).ok()? {
+    pub(crate) fn dependency_range(&self, name: &PackageName) -> Option<Range> {
+        match parse_source(self.dependency(name.as_str())?).ok()? {
             Source::Registry(range) => Some(range),
             Source::Path(_) => None,
         }
@@ -181,7 +184,7 @@ impl ConfigDocument {
     /// The problems of the entries that have no single source.
     pub fn dependencies(&self) -> Result<Vec<(String, Source)>, Vec<Problem>> {
         validated::collect(
-            self.entries(DEPENDENCIES).map(|(name, item)| source_of(&self.path, name, item)),
+            self.entries(DEPENDENCIES).map(|(name, item)| named_source(&self.path, name, item)),
         )
         .map_err(NonEmptyVec::into_vec)
     }
@@ -205,9 +208,12 @@ impl ConfigDocument {
     }
 
     #[cfg(feature = "cli")]
-    pub(crate) fn registry_of(&self, name: &PackageName) -> Result<Option<RegistryUrl>, Error> {
+    pub(crate) fn dependency_registry(
+        &self,
+        name: &PackageName,
+    ) -> Result<Option<RegistryUrl>, Error> {
         let entry = self.dependency(name.as_str());
-        let url = entry.map(|entry| text_of(entry, REGISTRY)).transpose()?.flatten();
+        let url = entry.map(|entry| string_field(entry, REGISTRY)).transpose()?.flatten();
         url.map(|url| checked_registry(name, url)).transpose()
     }
 
@@ -242,7 +248,7 @@ impl ConfigDocument {
         url: &RegistryUrl,
         no_strict_ssl: bool,
     ) -> Result<Self, Error> {
-        self.edit_settings(|settings| registry_edit::set_scope(settings, scope, url, no_strict_ssl))
+        self.edit_settings(|settings| scope::set_scope(settings, scope, url, no_strict_ssl))
     }
 
     /// The doc with the named registry updated, leaving other tables in place.
@@ -426,13 +432,16 @@ fn set_dependency(
         .or_insert_with(toml_edit::table)
         .as_table_like_mut()
         .ok_or_else(|| Error::DependenciesNotATable { path: path.to_owned() })?;
-    let state = entries.get(edit.name.as_str()).map(Entry::of).unwrap_or(Entry::Missing);
+    let state = entries
+        .get(edit.name.as_str())
+        .map(ExistingEntry::from_item)
+        .unwrap_or(ExistingEntry::Missing);
     if let Some(range) = bare_range(edit, &state) {
         drop(entries.insert(edit.name.as_str(), value(range)));
         return Ok(());
     }
-    let new_table = !matches!(state, Entry::Table);
-    if let Entry::Bare(range) = state {
+    let new_table = !matches!(state, ExistingEntry::Table);
+    if let ExistingEntry::Bare(range) = state {
         let table: InlineTable = [(VERSION, range)].into_iter().collect();
         drop(entries.insert(edit.name.as_str(), Item::Value(Value::InlineTable(table))));
     }
@@ -445,7 +454,7 @@ fn set_dependency(
 }
 
 /// What a `[dependencies]` entry is before an edit.
-enum Entry {
+enum ExistingEntry {
     /// No entry of that key.
     Missing,
     /// A bare range.
@@ -454,34 +463,36 @@ enum Entry {
     Table,
 }
 
-impl Entry {
+impl ExistingEntry {
     /// The entry an existing `item` is.
-    fn of(item: &Item) -> Self {
+    fn from_item(item: &Item) -> Self {
         item.as_str().map(|range| Self::Bare(range.to_owned())).unwrap_or(Self::Table)
     }
 }
 
 /// The bare range `edit` writes when it is a script whose entry is missing or
 /// already bare.
-fn bare_range(edit: &DependencyEdit, state: &Entry) -> Option<String> {
+fn bare_range(edit: &DependencyEdit, state: &ExistingEntry) -> Option<String> {
     match (&edit.kind, &edit.source, state) {
         (
             DependencyKind::Script,
             SourceEdit::Set(Source::Registry(range)),
-            Entry::Missing | Entry::Bare(_),
+            ExistingEntry::Missing | ExistingEntry::Bare(_),
         ) => Some(range.to_string()),
-        (DependencyKind::Script, SourceEdit::Set(_) | SourceEdit::Keep, Entry::Bare(range)) => {
-            Some(range.clone())
-        }
+        (
+            DependencyKind::Script,
+            SourceEdit::Set(_) | SourceEdit::Keep,
+            ExistingEntry::Bare(range),
+        ) => Some(range.clone()),
         (DependencyKind::Library { .. } | DependencyKind::BuildScript, ..)
-        | (DependencyKind::Script, _, Entry::Missing | Entry::Table) => None,
+        | (DependencyKind::Script, _, ExistingEntry::Missing | ExistingEntry::Table) => None,
     }
 }
 
 /// The key `name` and the source of the `[dependencies]` entry `item` of the
 /// config file `config`: a bare range, or the `path` and `version` of a table.
-fn source_of(config: &Path, name: &str, item: &Item) -> Validated<(String, Source), Problem> {
-    source_in(item).map(|source| (name.to_owned(), source)).map_err(|problem| {
+fn named_source(config: &Path, name: &str, item: &Item) -> Validated<(String, Source), Problem> {
+    parse_source(item).map(|source| (name.to_owned(), source)).map_err(|problem| {
         NonEmptyVec::from(Problem::Entry {
             path: config.to_path_buf(),
             name: name.to_owned(),
@@ -491,17 +502,17 @@ fn source_of(config: &Path, name: &str, item: &Item) -> Validated<(String, Sourc
 }
 
 /// The source of the entry `item`.
-fn source_in(item: &Item) -> Result<Source, Error> {
-    let path = text_of(item, PATH)?.map(str::to_owned);
+fn parse_source(item: &Item) -> Result<Source, Error> {
+    let path = string_field(item, PATH)?.map(str::to_owned);
     let version = match item.as_str() {
         Some(range) => Some(range),
-        None => text_of(item, VERSION)?,
+        None => string_field(item, VERSION)?,
     };
     Source::read(path, version)
 }
 
 /// The string under `key` in the table `item`; none when the key is missing.
-fn text_of<'a>(item: &'a Item, key: &'static str) -> Result<Option<&'a str>, Error> {
+fn string_field<'a>(item: &'a Item, key: &'static str) -> Result<Option<&'a str>, Error> {
     item.as_table_like()
         .and_then(|table| table.get(key))
         .map(|value| value.as_str().ok_or(Error::NotAString { key }))

@@ -1,11 +1,11 @@
 //! Edit a scope route while keeping registry names and endpoint TLS settings.
+use sofi_types::{package_name::PackageScope, registry_url::RegistryUrl};
 use toml_edit::{Array, Item, TableLike, Value, value};
 
-use crate::config::edit::{
-    DEPENDENCIES, Error, REGISTRY, RegistryUrl, SettingsTable, registry_table, registry_tables,
-    write_registry_url,
+use crate::config::{
+    DEPENDENCIES, Error,
+    edit::{REGISTRY, SettingsTable, registry_table, registry_tables, write_registry_url},
 };
-use crate::package_name::PackageScope;
 
 pub(in crate::config::edit) fn set_scope(
     SettingsTable { table: settings, path }: SettingsTable<'_>,

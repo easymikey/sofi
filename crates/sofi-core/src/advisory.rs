@@ -1,7 +1,9 @@
 //! Advisories as the pure side knows them: what a registry warns of one
 //! release, and how asking for it fails.
 
-use crate::{fetch::RegistryError, package_name::PackageId};
+use sofi_types::package_name::PackageId;
+
+use crate::fetch::RegistryError;
 
 /// Why the advisories of a release are not known.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
@@ -100,15 +102,18 @@ impl Advisory {
 
 #[cfg(test)]
 mod tests {
-    use crate::advisory::*;
     use miette::{Diagnostic as _, Severity};
+    use sofi_types::{package_name::PackageId, range::Version};
+
+    use crate::{
+        advisory::{Advisory, Error},
+        fetch::RegistryError,
+    };
 
     #[test]
     fn malformed_advisory_is_distinct_from_a_registry_warning() {
-        let id = PackageId {
-            name: "lit".parse().unwrap(),
-            version: crate::range::Version::parse("3.0.0").unwrap(),
-        };
+        let id =
+            PackageId { name: "lit".parse().unwrap(), version: Version::parse("3.0.0").unwrap() };
         let error = Advisory::parse(&id, "GHSA-1").unwrap_err();
         assert_eq!(error.code().unwrap().to_string(), "SOFI0410");
         let warnings = Advisory::parse(&id, "GHSA-1 Input validation").unwrap();
@@ -119,10 +124,8 @@ mod tests {
 
     #[test]
     fn lookup_keeps_request_specific_authorization_help() {
-        let id = PackageId {
-            name: "lit".parse().unwrap(),
-            version: crate::range::Version::parse("3.0.0").unwrap(),
-        };
+        let id =
+            PackageId { name: "lit".parse().unwrap(), version: Version::parse("3.0.0").unwrap() };
         let help = "check read permission for the audit endpoint";
         let source = RegistryError::Unauthorized {
             name: id.name.clone(),

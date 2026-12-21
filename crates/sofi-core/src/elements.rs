@@ -12,12 +12,14 @@ pub use sofi_types::{
     lint::{MarkupFinding, Syntax},
 };
 
-use crate::{
+use sofi_types::{
     codegen::{RenameRule, TagGlob},
-    file,
     integrity::Integrity,
     package_name::PackageId,
+    pin::Pins,
 };
+
+use crate::file;
 
 /// Why a manifest could not be described.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
@@ -166,7 +168,7 @@ pub struct LintRequest {
     /// The manifests and options the markup uses, in order.
     pub targets: Vec<LintTarget>,
     /// Pinned packages from the project config for resolving dependency types, if any.
-    pub pins: Option<crate::pin::Pins>,
+    pub pins: Option<Pins>,
     /// The files to check, in order.
     pub sources: Vec<MarkupSource>,
 }

@@ -1,6 +1,6 @@
 //! What changes for Rust users between the elements of two manifests.
 
-use std::fmt;
+use core::fmt;
 
 use crate::element::TagName;
 

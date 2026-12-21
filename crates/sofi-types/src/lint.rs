@@ -200,7 +200,10 @@ fn write_quoted(f: &mut fmt::Formatter<'_>, allowed: &[String]) -> fmt::Result {
 mod tests {
     use rstest::rstest;
 
-    use crate::lint::*;
+    use crate::{
+        element::TagName,
+        lint::{MarkupFinding, Syntax},
+    };
 
     fn tag() -> TagName {
         "sl-button".parse().unwrap()

@@ -2,15 +2,22 @@
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 use alloc::collections::BTreeSet;
-use core::str::FromStr;
+use core::{fmt, iter, str::FromStr};
 use std::{
     ffi::{OsStr, OsString},
     path::{Component, Path, PathBuf},
 };
 
+use serde::{
+    Deserialize, Deserializer,
+    de::{IgnoredAny, MapAccess, Visitor},
+};
+use serde_json::Value;
+
 use crate::{
     exports::{BROWSER, PackagePath, browser_export_keys, export_target, safe_url_path},
     package_name::PackageName,
+    paths,
     range::{ParseError, Range, Version},
 };
 
@@ -35,10 +42,10 @@ use crate::{
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dependencies(alloc::collections::BTreeMap<PackageName, Result<Range, ParseError>>);
 
-impl<'de> serde::Deserialize<'de> for Dependencies {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl<'de> Deserialize<'de> for Dependencies {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let range_texts: alloc::collections::BTreeMap<PackageName, String> =
-            serde::Deserialize::deserialize(deserializer)?;
+            Deserialize::deserialize(deserializer)?;
         Ok(range_texts.into_iter().map(|(name, text)| (name, text.parse())).collect())
     }
 }
@@ -96,7 +103,7 @@ pub struct NotPackageJson {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageJson {
     /// The package name.
@@ -109,16 +116,16 @@ pub struct PackageJson {
     #[serde(default)]
     pub files: Vec<String>,
     /// The path of the types entry (`types` or `typings`).
-    #[serde(default, alias = "typings", deserialize_with = "lenient_opt_string")]
+    #[serde(default, alias = "typings", deserialize_with = "deserialize_optional_string")]
     pub types: Option<String>,
     /// The `exports` map or entry target, if present.
     #[serde(default)]
-    pub exports: Option<serde_json::Value>,
+    pub exports: Option<Value>,
     /// The `module` entry string, if present and a string.
-    #[serde(default, deserialize_with = "lenient_opt_string")]
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub module: Option<String>,
     /// The `main` entry string, if present and a string.
-    #[serde(default, deserialize_with = "lenient_opt_string")]
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub main: Option<String>,
     /// The packages it needs at run time.
     #[serde(default)]
@@ -127,7 +134,7 @@ pub struct PackageJson {
     #[serde(default)]
     pub peer_dependencies: Dependencies,
     /// Keys of optional runtime dependencies (`optionalDependencies`).
-    #[serde(default, deserialize_with = "deserialize_keys")]
+    #[serde(default, deserialize_with = "deserialize_dependency_names")]
     pub optional_dependencies: BTreeSet<String>,
     /// Per-peer dependency metadata (`peerDependenciesMeta`).
     #[serde(default)]
@@ -135,54 +142,51 @@ pub struct PackageJson {
 }
 
 /// Per-peer dependency metadata in `peerDependenciesMeta`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 pub struct PeerDependencyMeta {
     /// Whether the peer dependency is marked optional.
     #[serde(default)]
     pub optional: bool,
 }
 
-struct DependencyKeys;
+struct DependencyNames;
 
-impl<'de> serde::de::Visitor<'de> for DependencyKeys {
+impl<'de> Visitor<'de> for DependencyNames {
     type Value = BTreeSet<String>;
 
-    fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a map")
     }
 
-    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-        core::iter::from_fn(|| map.next_entry::<String, serde::de::IgnoredAny>().transpose())
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        iter::from_fn(|| map.next_entry::<String, IgnoredAny>().transpose())
             .map(|entry| entry.map(|(key, _)| key))
             .collect()
     }
 }
 
-fn deserialize_keys<'de, D: serde::Deserializer<'de>>(
+fn deserialize_dependency_names<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeSet<String>, D::Error> {
-    deserializer.deserialize_map(DependencyKeys)
+    deserializer.deserialize_map(DependencyNames)
 }
 
-fn lenient_opt_string<'de, D: serde::Deserializer<'de>>(
+fn deserialize_optional_string<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
-    use serde::Deserialize as _;
-    Ok(Option::<serde_json::Value>::deserialize(deserializer)?.and_then(value_to_string))
+    Ok(Option::<Value>::deserialize(deserializer)?.and_then(string_if_present))
 }
 
-fn value_to_string(value: serde_json::Value) -> Option<String> {
+fn string_if_present(value: Value) -> Option<String> {
     match value {
-        serde_json::Value::String(text) => Some(text),
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::Array(_)
-        | serde_json::Value::Object(_) => None,
+        Value::String(text) => Some(text),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+            None
+        }
     }
 }
 
-fn entry_fallback(package: &PackageJson) -> Option<&str> {
+fn legacy_entry(package: &PackageJson) -> Option<&str> {
     [package.module.as_deref(), package.main.as_deref()]
         .into_iter()
         .flatten()
@@ -209,7 +213,7 @@ impl PackageJson {
             self.exports.as_ref().and_then(|exports| export_target(exports, ".", BROWSER));
         exported
             .as_deref()
-            .or_else(|| entry_fallback(self))
+            .or_else(|| legacy_entry(self))
             .unwrap_or("index.js")
             .trim_start_matches("./")
             .to_owned()
@@ -326,14 +330,14 @@ impl CaseFoldedPath {
     /// returns `None` if the normalized path is not valid UTF-8.
     #[must_use]
     pub fn from_path(path: &Path) -> Option<Self> {
-        let folded: PathBuf = crate::paths::normal(path).components().map(fold_component).collect();
+        let folded: PathBuf = paths::normal(path).components().map(fold_component).collect();
         folded.to_str().map(|text| Self(text.to_owned()))
     }
 
-    /// Whether `self` equals `root` or lies inside it under [`crate::paths::inside`].
+    /// Whether `self` equals `root` or lies inside it under [`paths::inside`].
     #[must_use]
     pub fn is_inside(&self, root: &Self) -> bool {
-        crate::paths::inside(Path::new(&self.0), Path::new(&root.0))
+        paths::inside(Path::new(&self.0), Path::new(&root.0))
     }
 }
 
@@ -410,11 +414,11 @@ fn to_package_path(file: &Path) -> Option<PackagePath> {
 }
 
 fn matches_asset(file: &Path, configured_assets: &[PathBuf]) -> bool {
-    configured_assets.iter().any(|asset| crate::paths::inside(file, asset))
+    configured_assets.iter().any(|asset| paths::inside(file, asset))
 }
 
 fn collect_subpath_exports(
-    exports: Option<&serde_json::Value>,
+    exports: Option<&Value>,
     url_files: &BTreeSet<String>,
 ) -> Vec<(String, PackagePath)> {
     let Some(exports) = exports.filter(|value| {
@@ -435,10 +439,18 @@ fn collect_subpath_exports(
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
     use insta::assert_debug_snapshot;
     use rstest::rstest;
 
-    use crate::package_json::*;
+    use crate::{
+        exports::PackagePath,
+        package_json::{
+            BrowserPackagePlan, CaseFoldedPath, PackageJson, is_browser_entry, shipped_browser_plan,
+        },
+    };
 
     #[test]
     fn optional_dependencies_keep_distinct_keys_and_skip_arbitrary_values() {

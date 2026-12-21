@@ -4,6 +4,11 @@
 //! [`Cli`] describes commands accepted by the library. [`binary_command`]
 //! also includes the offline diagnostic reader handled by the binary.
 
+mod parse;
+mod reference;
+
+pub use self::{parse::binary_command, reference::reference};
+
 // The flags of the commands the binary still runs itself: it names them here.
 pub use crate::command::{
     add::{Add, Spec},
@@ -23,23 +28,25 @@ pub use crate::command::{
     vendor::Vendor,
     why::Why,
 };
+
+#[cfg(test)]
+use alloc::collections::BTreeMap;
+use std::{ffi::OsStr, path::PathBuf};
+
 use clap::builder::{
     StringValueParser, TypedValueParser,
     styling::{AnsiColor, Styles},
 };
+use sofi_types::registry_url::RegistryUrl;
 
-mod parse;
-mod reference;
-
-pub use self::{parse::binary_command, reference::reference};
-
+#[cfg(test)]
+use crate::file::{self, File};
 use crate::{
     command::Command,
     error,
     event::{Event, Verbosity},
     exchange::{Requests, Responses},
     plan::Plan,
-    registry_url::RegistryUrl,
     report::{Format, Report},
 };
 
@@ -54,7 +61,7 @@ impl TypedValueParser for RegistryValueParser {
         &self,
         cmd: &clap::Command,
         arg: Option<&clap::Arg>,
-        value: &std::ffi::OsStr,
+        value: &OsStr,
     ) -> Result<RegistryUrl, clap::Error> {
         let text = StringValueParser::new().parse_ref(cmd, arg, value)?;
         let error = match RegistryUrl::try_from(text.as_str()) {
@@ -445,7 +452,7 @@ pub struct Man {
     pub command: Option<String>,
     /// Write the page of `sofi` and of every command into this directory, as `sofi.1` and `sofi-<command>.1`
     #[arg(long, conflicts_with = "command")]
-    pub dir: Option<std::path::PathBuf>,
+    pub dir: Option<PathBuf>,
 }
 
 /// The token that opens a project: only this module makes one, so no other
@@ -530,7 +537,7 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
     }
 }
 
-/// Plans `command` over `answers`, telling what `verbosity` shows.
+/// Plans `command` over `responses`, telling what `verbosity` shows.
 pub(crate) fn run<C: Command>(command: C, responses: &Responses, verbosity: Verbosity) -> Round {
     Plan::open(responses, verbosity, &Opening::new()).plan(command)
 }
@@ -556,12 +563,11 @@ pub(crate) fn round_error(round: Round) -> Option<error::Error> {
 /// The read answers of a project whose config is a `sofi.toml` alone: no `Cargo.toml` is beside it.
 #[cfg(test)]
 pub(crate) fn sofi_toml_only(
-    read: impl IntoIterator<Item = (std::path::PathBuf, Result<crate::file::File, crate::file::Error>)>,
-) -> alloc::collections::BTreeMap<std::path::PathBuf, Result<crate::file::File, crate::file::Error>>
-{
-    let missing = |path: std::path::PathBuf| {
+    read: impl IntoIterator<Item = (PathBuf, Result<File, file::Error>)>,
+) -> BTreeMap<PathBuf, Result<File, file::Error>> {
+    let missing = |path: PathBuf| {
         let sibling = path.with_file_name("Cargo.toml");
-        (sibling.clone(), Ok(crate::file::File::Missing { path: sibling }))
+        (sibling.clone(), Ok(File::Missing { path: sibling }))
     };
     read.into_iter()
         .flat_map(|(path, file)| {
@@ -582,11 +588,16 @@ pub(crate) fn pending_requests(round: Round) -> Option<(Requests, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use clap::{CommandFactory, Parser};
+    use sofi_types::codegen::Backend;
 
-    use crate::cli::*;
-
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
+    use crate::{
+        TestResult,
+        cli::{Cli, Subcommand, execute, pending_requests},
+        exchange::Responses,
+    };
 
     #[test]
     fn the_command_line_has_no_flag_twice() {
@@ -612,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_without_a_plan_is_left_to_the_caller() -> Fallible {
+    fn a_command_without_a_plan_is_left_to_the_caller() -> TestResult {
         let cli =
             Cli::try_parse_from(["sofi", "gen", "--output", "out.rs", "--manifest", "a.json"])?;
         assert!(execute(cli, &Responses::default()).is_none());
@@ -629,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn the_global_flags_come_before_or_after_the_command() -> Fallible {
+    fn the_global_flags_come_before_or_after_the_command() -> TestResult {
         let before = Cli::try_parse_from(["sofi", "-v", "remove", "kit"])?;
         let after = Cli::try_parse_from(["sofi", "remove", "kit", "-v"])?;
         assert!(before.verbose && after.verbose);
@@ -642,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn updating_a_parse_checks_flags_on_both_sides_of_the_command() -> Fallible {
+    fn updating_a_parse_checks_flags_on_both_sides_of_the_command() -> TestResult {
         let mut cli = Cli::try_parse_from(["sofi", "gen"])?; // mut: clap updates a parsed command in place
         let result = cli.try_update_from(["sofi", "-v", "generate", "--verbose"]);
         assert_eq!(result.unwrap_err().kind(), clap::error::ErrorKind::ArgumentConflict);
@@ -653,20 +664,20 @@ mod tests {
     }
 
     /// How many events the first round of `sofi <flag> remove kit` told.
-    fn event_count(flag: &str) -> Result<usize, Box<dyn core::error::Error>> {
+    fn event_count(flag: &str) -> TestResult<usize> {
         let cli = Cli::try_parse_from(["sofi", flag, "remove", "kit"])?;
         let round = execute(cli, &Responses::default()).ok_or("no plan")?;
         Ok(pending_requests(round).map(|(_, count)| count).unwrap_or(0))
     }
 
     #[test]
-    fn the_quiet_run_tells_less_than_the_verbose_one() -> Fallible {
+    fn the_quiet_run_tells_less_than_the_verbose_one() -> TestResult {
         assert_eq!((event_count("-q")?, event_count("-v")?), (0, 3));
         Ok(())
     }
 
     #[test]
-    fn add_accepts_short_output_flag() -> Fallible {
+    fn add_accepts_short_output_flag() -> TestResult {
         let cli = Cli::try_parse_from([
             "sofi",
             "add",
@@ -679,8 +690,8 @@ mod tests {
         assert!(matches!(
             cli.command,
             Subcommand::Add(ref add)
-                if add.backend == Some(crate::codegen::Backend::Maud)
-                    && add.output == Some(std::path::PathBuf::from("src/ui.rs"))
+                if add.backend == Some(Backend::Maud)
+                    && add.output == Some(PathBuf::from("src/ui.rs"))
         ));
         Ok(())
     }

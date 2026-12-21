@@ -1,26 +1,31 @@
 //! `sofi add`: a registry package and the pins of its tree, or a library
 //! folder, into `sofi.toml`, without touching the rest of the file.
 
-use crate::command::{init::build_script_hints, scaffold::edits};
 use std::path::{Path, PathBuf};
 
-use crate::{
+use sofi_types::{
     codegen::Backend,
-    command::{Command, PathLibraries, ProjectRoots, prune::pin_change_json},
-    config::{self, Config, ConfigDocument, DependencyEdit, DependencyKind, Source, SourceEdit},
-    error,
-    fetch::{FetchOutcome, FetchStatus, Package, PackageKind, Packages, TarballChangePolicy},
-    file::{self, File, Paths},
-    npmrc::Registries,
     package_json::{NotPackageJson, PackageJson},
-    package_name::{PackageId, PackageName},
+    package_name::PackageName,
     pin::{PinDiff, Pins},
+    range::{ParseError, Range},
+    registry_url::RegistryUrl,
+};
+
+use crate::{
+    cli::RegistryValueParser,
+    command::{
+        Command, PathLibraries, ProjectRoots, ResolutionPolicy, download_progress,
+        init::build_script_hints, prune::pin_change_json, resolve_project, scaffold::edits,
+    },
+    config::{self, Config, ConfigDocument, DependencyEdit, DependencyKind, Source, SourceEdit},
+    diagnostics, error,
+    fetch::{FetchOutcome, Package, PackageKind, Packages, TarballChangePolicy, pinned_packages},
+    file::{self, File, Paths},
     plan::{
         Plan, Project,
         answer::{Fetched, Read, Resolved},
     },
-    range::{ParseError, Range},
-    registry_url::RegistryUrl,
     report::{Expected, FileChanges, Format, IntoReport, Report, WritePolicy},
     resolve::{self, PreferredVersions, Requester, Requirement, Requirements},
 };
@@ -37,7 +42,7 @@ pub enum Spec {
 impl Spec {
     /// The package.json a spec may name, beside the config file in `config_dir`:
     /// a folder, or a bare name probed as one.
-    pub(crate) fn package_json(&self, config_dir: &Path) -> Option<PathBuf> {
+    pub(in crate::command) fn package_json(&self, config_dir: &Path) -> Option<PathBuf> {
         let directory = match self {
             Self::Path(dir) => dir.as_str(),
             Self::Registry(name, None) => name.as_str(),
@@ -50,7 +55,7 @@ impl Spec {
 /// A path when it starts like one, else `name@range` split at the last `@` that
 /// is not a scope's; the range is optional. A text without a range that is no
 /// package name, such as `libs/kit`, is a path too.
-pub(crate) fn parse_spec(text: &str) -> Result<Spec, ParseError> {
+pub(in crate::command) fn parse_spec(text: &str) -> Result<Spec, ParseError> {
     if text.starts_with(['.', '/', '~']) || (!text.starts_with('@') && text.contains(['/', '\\'])) {
         return Ok(Spec::Path(text.into()));
     }
@@ -85,7 +90,7 @@ pub struct Add {
     )]
     pub output: Option<PathBuf>,
     /// Registry of a scoped package, for example `https://npm.acme.dev/`; appends `@scope:registry=URL` to the .npmrc next to the config file, never a token
-    #[arg(long, value_name = "URL", value_parser = crate::cli::RegistryValueParser)]
+    #[arg(long, value_name = "URL", value_parser = RegistryValueParser)]
     pub registry: Option<RegistryUrl>,
     /// The config file to write; created when missing
     #[arg(long, value_name = "PATH", default_value = "sofi.toml")]
@@ -101,30 +106,30 @@ pub struct Add {
     pub cache: Option<PathBuf>,
     /// Optional `[vendor]` directory to write into `sofi.toml` (set by `sofi init --vendor`).
     #[arg(skip)]
-    pub(crate) vendor: Option<PathBuf>,
+    pub(in crate::command) vendor: Option<PathBuf>,
     /// What the command that runs this one says and writes once it is done.
     #[arg(skip)]
-    pub(crate) instructions: InitInstructions,
+    pub(in crate::command) instructions: InitInstructions,
 }
 
 /// What a command that runs `sofi add` says and writes after it, by what was added.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct InitInstructions {
+pub(in crate::command) struct InitInstructions {
     /// Lines for an added library.
-    pub(crate) library: Vec<String>,
+    pub(in crate::command) library: Vec<String>,
     /// Lines for an added script, which has no code to generate.
-    pub(crate) script: Vec<String>,
+    pub(in crate::command) script: Vec<String>,
     /// A file for an added library: its path and whole content.
-    pub(crate) build_script: Option<(PathBuf, Vec<u8>)>,
+    pub(in crate::command) build_script: Option<ProjectWrite>,
     /// Cargo manifest for the guarded scaffold edit.
-    pub(crate) cargo: Option<(PathBuf, String)>,
+    pub(in crate::command) cargo: Option<(PathBuf, String)>,
     /// Where the code of an added library is generated.
-    pub(crate) generation: GenerationMode,
+    pub(in crate::command) generation: GenerationMode,
 }
 
 /// Where the code of an added library is generated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum GenerationMode {
+pub(in crate::command) enum GenerationMode {
     /// By `sofi gen`, into the `output` of the entry.
     #[default]
     CommittedModule,
@@ -137,7 +142,7 @@ fn instructions_for_kind(
     edit: &DependencyEdit,
     backend: Backend,
     missing_manifest: bool,
-) -> (Vec<String>, Option<(PathBuf, Vec<u8>)>) {
+) -> (Vec<String>, Option<ProjectWrite>) {
     if matches!(edit.kind, DependencyKind::Script) {
         return (instructions.script, None);
     }
@@ -155,13 +160,13 @@ fn instructions_for_kind(
 
 impl Command for Add {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        crate::command::resolve_project(project, self, AddInputs::from_config)
-            .try_map(ResolvedAddition::from_resolution) //       pure:   the search -> the pins and the entry
-            .fetch() //                                          effect: tarballs into the cache
-            .try_map(PendingRegistryEdit::from_packages) //      pure:   what the cache says -> the config text
-            .read() //                                           effect: .npmrc, when --registry adds a line
-            .try_map(PendingRegistryEdit::with_registry_edit) // pure:   Read<PendingRegistryEdit> -> AddReport
-            .report() //                                         pure:   AddReport -> Report
+        resolve_project(project, self, Addition::from_config)
+            .try_map(ResolvedAddition::from_resolution) // pure:   the search -> the pins and the entry
+            .fetch() //                                    effect: tarballs into the cache
+            .try_map(PendingRoute::from_packages) //       pure:   what the cache says -> the config text
+            .read() //                                     effect: .npmrc, when --registry adds a line
+            .try_map(PendingRoute::apply_route) //         pure:   Read<PendingRoute> -> AdditionReport
+            .report() //                                   pure:   AdditionReport -> Report
     }
 
     fn format(&self) -> Format {
@@ -174,14 +179,14 @@ impl Command for Add {
 pub enum Error {
     /// `--registry` with a folder.
     #[error("--registry routes a registry package, not the path {dir}")]
-    #[diagnostic(code(SOFI0900), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0900), help("{}", diagnostics::native_help(self)))]
     RegistryWithPath {
         /// The folder.
         dir: String,
     },
     /// `--registry` with a package that has no scope to registry.
     #[error("--registry routes a scope, and {name} has none")]
-    #[diagnostic(code(SOFI0901), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0901), help("{}", diagnostics::native_help(self)))]
     NoScope {
         /// The package.
         name: PackageName,
@@ -213,14 +218,14 @@ pub enum Error {
     },
     /// A script given `--backend` or `--output`.
     #[error("{name} has no customElements so there is no Rust to generate")]
-    #[diagnostic(code(SOFI0903), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0903), help("{}", diagnostics::native_help(self)))]
     ScriptWithCode {
         /// The package.
         name: PackageName,
     },
     /// A script whose entry keeps the `output` of the library it was.
     #[error("{name} has no customElements so there is no Rust to generate")]
-    #[diagnostic(code(SOFI0904), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0904), help("{}", diagnostics::native_help(self)))]
     ScriptWithOutput {
         /// The package.
         name: PackageName,
@@ -293,7 +298,7 @@ enum NewDependency {
 
 impl NewDependency {
     /// The key of the `[dependencies]` entry.
-    fn key(&self) -> &PackageName {
+    fn name(&self) -> &PackageName {
         match self {
             Self::Registry { name, .. } | Self::Path { name, .. } => name,
         }
@@ -312,7 +317,7 @@ struct AddTarget {
 
 /// The target of `spec`; `library` is the package.json read beside the
 /// config file, when the spec may be a folder.
-fn target(
+fn select_target(
     spec: Spec,
     registry: Option<RegistryUrl>,
     library: Option<File>,
@@ -337,7 +342,7 @@ fn path_target(dir: String, file: Option<File>) -> Result<AddTarget, error::Erro
     let (path, text) = file.unwrap_or_else(missing).into_text()?;
     let package = package_json(&path, &text)?;
     let name = manifest_library_name(&path, &package)?.clone();
-    let roots = roots_of(&dir, &package)?;
+    let roots = package_requirements(&dir, &package)?;
     Ok(AddTarget {
         entry: NewDependency::Path { name, dir },
         route: RegistryRoute::Keep,
@@ -358,7 +363,7 @@ fn registry_target(
         Some(given) => {
             (given.clone(), Some(SourceEdit::Set(Source::Registry(given))), Some(name.clone()))
         }
-        None => match doc.range_of(&name) {
+        None => match doc.dependency_range(&name) {
             Some(configured) => (configured, Some(SourceEdit::Keep), None),
             None => (any_range(&name)?, None, None),
         },
@@ -374,7 +379,7 @@ fn registry_target(
 }
 
 /// The range that allows any version, asked of the root for `name`.
-pub(in crate::command) fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
+fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
     "*".parse::<Range>().map_err(|source| resolve::Error::Dependency {
         by: Requester::Project,
         dependency: name.to_string(),
@@ -404,7 +409,7 @@ pub(in crate::command) fn manifest_library_name<'a>(
 }
 
 /// What the library in `dir` depends on at run time, asked by the library.
-fn roots_of(dir: &str, package: &PackageJson) -> Result<Requirements, resolve::Error> {
+fn package_requirements(dir: &str, package: &PackageJson) -> Result<Requirements, resolve::Error> {
     let by = Requester::Library { path: PathBuf::from(dir) };
     package
         .required_dependencies()
@@ -427,13 +432,13 @@ pub(in crate::command) fn library_roots(
 ) -> Result<Requirements, error::Error> {
     let (path, text) = file.into_text()?;
     let package = package_json(&path, &text)?;
-    Ok(roots_of(dir, &package)?)
+    Ok(package_requirements(dir, &package)?)
 }
 
 /// What is added to which config file, and what the search starts from.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct AddInputs {
+struct Addition {
     doc: ConfigDocument,
     entry: NewDependency,
     route: RegistryRoute,
@@ -446,7 +451,7 @@ struct AddInputs {
     instructions: InitInstructions,
 }
 
-impl AddInputs {
+impl Addition {
     /// The config file and the folder read: what the spec is.
     fn from_config(read: Read<Add>) -> Result<ProjectRoots<Self, PathLibraries>, error::Error> {
         let (add, config_file, files, registries) = read.into_config_parts();
@@ -465,13 +470,13 @@ impl AddInputs {
             config_file.ok_or(file::Error::Missing { path: config })?.into_text_or_empty()?;
         let doc = ConfigDocument::parse(&path, &text)?;
         let AddTarget { entry, route, roots, package_to_update } =
-            target(spec, registry, files.into_iter().next(), &doc)?;
+            select_target(spec, registry, files.into_iter().next(), &doc)?;
         // The entry that is added is replaced whatever is wrong with it.
-        let key = entry.key();
+        let key = entry.name();
         let (libraries, remaining) =
-            PathLibraries::with_config(&doc, registries, Some(key.as_str()))?;
+            PathLibraries::for_resolution(&doc, registries, Some(key.as_str()))?;
         let retained = match &entry {
-            NewDependency::Registry { .. } => doc.registry_of(key)?,
+            NewDependency::Registry { .. } => doc.dependency_registry(key)?,
             NewDependency::Path { .. } => None,
         };
         let routed_config = match retained {
@@ -495,7 +500,7 @@ impl AddInputs {
     }
 }
 
-impl crate::command::RootPolicy for AddInputs {
+impl ResolutionPolicy for Addition {
     fn additional_requirements(&self) -> &[(PackageName, Requirement)] {
         &self.roots
     }
@@ -514,7 +519,7 @@ impl crate::command::RootPolicy for AddInputs {
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
 struct ResolvedAddition {
-    inputs: AddInputs,
+    inputs: Addition,
     npmrc: PathBuf,
     pins: Pins,
     source: SourceEdit,
@@ -525,8 +530,8 @@ struct ResolvedAddition {
 
 impl ResolvedAddition {
     /// The search done: every pin of the tree, and the entry that holds the package.
-    fn from_resolution(resolved: Resolved<ProjectRoots<AddInputs>>) -> Result<Self, error::Error> {
-        let (ProjectRoots { config, command_data: inputs, .. }, resolution) = resolved.into_parts();
+    fn from_resolution(resolved: Resolved<ProjectRoots<Addition>>) -> Result<Self, error::Error> {
+        let (ProjectRoots { config, policy: inputs, .. }, resolution) = resolved.into_parts();
         let pins = Pins::from(&resolution);
         let stored = inputs.doc.stored_pins();
         let changes: Vec<PinDiff> = stored
@@ -534,7 +539,7 @@ impl ResolvedAddition {
             .map(|change| inputs.tarball_change_policy.allow(change))
             .collect::<Result<_, _>>()?;
         let (source, path_dependency_line) = entry_source(&inputs.entry, &resolution)?;
-        let packages = packages(&pins, config.registries());
+        let packages = pinned_packages(&pins, config.registries());
         Ok(Self {
             inputs,
             npmrc: config.dir().join(".npmrc"),
@@ -554,7 +559,9 @@ fn entry_source(
 ) -> Result<(SourceEdit, Option<String>), error::Error> {
     match entry {
         NewDependency::Registry { source: Some(source), .. } => Ok((source.clone(), None)),
-        NewDependency::Registry { name, source: None } => Ok((caret(name, resolution)?, None)),
+        NewDependency::Registry { name, source: None } => {
+            Ok((caret_source(name, resolution)?, None))
+        }
         NewDependency::Path { name, dir } => {
             Ok((SourceEdit::Set(Source::Path(dir.clone())), Some(format!("+ {name} (path {dir})"))))
         }
@@ -562,7 +569,10 @@ fn entry_source(
 }
 
 /// `^` and the version picked for `name`.
-fn caret(name: &PackageName, resolution: &resolve::Resolution) -> Result<SourceEdit, error::Error> {
+fn caret_source(
+    name: &PackageName,
+    resolution: &resolve::Resolution,
+) -> Result<SourceEdit, error::Error> {
     let picked = resolution.get(name).ok_or_else(|| Error::Unpicked { name: name.clone() })?;
     let range = format!("^{}", picked.version).as_str().parse::<Range>().map_err(|source| {
         resolve::Error::Dependency { by: Requester::Project, dependency: name.to_string(), source }
@@ -583,10 +593,10 @@ impl Packages for ResolvedAddition {
 /// The config text to write, and what `.npmrc` needs.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct PendingRegistryEdit {
+struct PendingRoute {
     route: RegistryRoute,
     npmrc: PathBuf,
-    report: AddReport,
+    report: AdditionReport,
 }
 
 fn requested_generation(
@@ -613,15 +623,15 @@ fn scaffold_backend(
     Ok(backend.unwrap_or_default())
 }
 
-impl PendingRegistryEdit {
+impl PendingRoute {
     /// The packages are in the cache: what the added one is decides how its entry is written.
     fn from_packages(fetched: Fetched<ResolvedAddition>) -> Result<Self, error::Error> {
-        let progress = fetch_progress(&fetched, &fetched.value().pins);
+        let progress = download_progress(&fetched, &fetched.value().pins);
         let (kind, package) = package_kind(&fetched.value().inputs.entry, fetched.outcomes());
         let ResolvedAddition { inputs, npmrc, pins, source, changes, path_dependency_line, .. } =
             fetched.into_value();
-        let AddInputs { doc, entry, route, backend, output, vendor, instructions, .. } = inputs;
-        let name = entry.key().clone();
+        let Addition { doc, entry, route, backend, output, vendor, instructions, .. } = inputs;
+        let name = entry.name().clone();
         let has_output = doc.output_of(name.as_str()).is_some();
         let requested = requested_generation(
             instructions.generation,
@@ -656,11 +666,11 @@ impl PendingRegistryEdit {
         Ok(Self {
             route,
             npmrc,
-            report: AddReport {
+            report: AdditionReport {
                 config: config_edit,
                 cargo,
                 npmrc: None,
-                build_script: build_script.map(|(script_path, bytes)| (script_path, (bytes, None))),
+                build_script,
                 progress,
                 changes,
                 notes: path_dependency_line.into_iter().chain(script).chain(hints).collect(),
@@ -669,7 +679,7 @@ impl PendingRegistryEdit {
     }
 
     /// The config, and `.npmrc` with the scope's line at its end, unless it has the line.
-    fn with_registry_edit(read: Read<Self>) -> Result<AddReport, error::Error> {
+    fn apply_route(read: Read<Self>) -> Result<AdditionReport, error::Error> {
         let (edit, files) = read.into_parts();
         let npmrc = files
             .into_iter()
@@ -678,38 +688,38 @@ impl PendingRegistryEdit {
             .map(|(file, line)| append_route_if_missing(file, &line))
             .transpose()?
             .flatten();
-        Ok(AddReport { npmrc, ..edit.report })
+        Ok(AdditionReport { npmrc, ..edit.report })
     }
 }
 
 /// The files and messages to report after adding a package.
 #[derive(Debug)]
-struct AddReport {
+struct AdditionReport {
     config: (PathBuf, String),
     cargo: Option<(PathBuf, String)>,
-    npmrc: Option<FileWrite>,
-    build_script: Option<FileWrite>,
+    npmrc: Option<ProjectWrite>,
+    build_script: Option<ProjectWrite>,
     progress: Vec<String>,
     changes: Vec<PinDiff>,
     notes: Vec<String>,
 }
 
-fn add_manifest_edit(edits: FileChanges, (path, text): (PathBuf, String)) -> FileChanges {
+fn edit_manifest(edits: FileChanges, (path, text): (PathBuf, String)) -> FileChanges {
     edits.with_project_edit(path, text.into_bytes(), Expected::OriginalRead)
 }
 
 fn with_optional_guarded_write(
     changes: FileChanges,
-    file: Option<FileWrite>,
+    file: Option<ProjectWrite>,
     expected: Expected,
 ) -> FileChanges {
-    let Some((path, (bytes, _))) = file else {
+    let Some((path, bytes)) = file else {
         return changes;
     };
     changes.with_write(path, bytes, WritePolicy::guarded_project(expected, 1))
 }
 
-impl IntoReport for AddReport {
+impl IntoReport for AdditionReport {
     fn report(self, format: Format) -> Report {
         let Self {
             config: (path, text),
@@ -741,42 +751,11 @@ impl IntoReport for AddReport {
         };
         let changes =
             FileChanges::new().with_project_edit(path, text.into_bytes(), Expected::OriginalRead);
-        let changes = cargo.into_iter().fold(changes, add_manifest_edit);
+        let changes = cargo.into_iter().fold(changes, edit_manifest);
         let changes = with_optional_guarded_write(changes, npmrc, Expected::OriginalRead);
         let changes = with_optional_guarded_write(changes, build_script, Expected::Missing);
         Report { changes, lines, stderr, ..Report::default() }
     }
-}
-
-/// The packages to put into the cache: each pin, from the registry `registries` give it.
-pub(in crate::command) fn packages(pins: &Pins, registries: &Registries) -> Vec<Package> {
-    pins.iter()
-        .map(|pin| Package {
-            id: PackageId::from(pin),
-            registry: registries.of(pin.0),
-            integrity: pin.1.integrity.clone(),
-        })
-        .collect()
-}
-
-/// A line for each package downloaded, at the version `pins` has, then the
-/// summary of the install: how many were fetched or cached.
-pub(in crate::command) fn fetch_progress<T>(fetched: &Fetched<T>, pins: &Pins) -> Vec<String> {
-    let total = fetched.outcomes().len();
-    let downloaded: Vec<&PackageName> = fetched
-        .outcomes()
-        .iter()
-        .filter(|(_, package)| package.status == FetchStatus::Downloaded)
-        .map(|(name, _)| name)
-        .collect();
-    let summary = (total > 0).then(|| {
-        let cached = total.saturating_sub(downloaded.len());
-        format!("[pins]: {} fetched, {cached} already cached", downloaded.len())
-    });
-    let lines = downloaded
-        .iter()
-        .filter_map(|name| Some(format!("fetched {name} {}", pins.get(*name)?.version)));
-    lines.chain(summary).collect()
 }
 
 /// What the cache made of the added package; a folder is not installed, and
@@ -833,7 +812,7 @@ fn entry_kind(
 }
 
 /// `.npmrc` is read only when `--registry` adds a line to it.
-impl Paths for PendingRegistryEdit {
+impl Paths for PendingRoute {
     fn paths(&self) -> Vec<PathBuf> {
         match self.route {
             RegistryRoute::Keep => Vec::new(),
@@ -842,36 +821,43 @@ impl Paths for PendingRegistryEdit {
     }
 }
 
-/// A file to write: its path, its whole content, and its mode.
-type FileWrite = (PathBuf, (Vec<u8>, Option<u32>));
+/// Replacement contents of a guarded project file.
+type ProjectWrite = (PathBuf, Vec<u8>);
 
 /// `file` with `line` at its end, unless it has the line already.
-fn append_route_if_missing(file: File, line: &str) -> Result<Option<FileWrite>, file::Error> {
+fn append_route_if_missing(file: File, line: &str) -> Result<Option<ProjectWrite>, file::Error> {
     let (path, text) = file.into_text_or_empty()?;
     let separator = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
     let present = text.lines().any(|existing| existing.trim() == line);
-    Ok((!present).then(|| (path, (format!("{text}{separator}{line}\n").into_bytes(), None))))
+    Ok((!present).then(|| (path, format!("{text}{separator}{line}\n").into_bytes())))
 }
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
+    use core::str::from_utf8;
+    use std::path::PathBuf;
 
-    use crate::command::add::*;
+    use rstest::rstest;
+    use sofi_types::{
+        package_name::{PackageId, PackageName},
+        range::{ParseError, Version},
+        registry_url::RegistryUrl,
+    };
+
     use crate::{
+        TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::add::{Add, Error, InitInstructions, RegistryRoute, Spec, parse_spec},
         event::Verbosity,
-        exchange::{Registry, Request, Requests, Responses},
-        range::Version,
+        exchange::{Request, Requests, Responses},
+        fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
+        file::File,
+        npmrc::{Registry, Tokens},
+        report::{FileOp, Format, Report},
         secret::Text,
     };
 
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
-
-    use core::str::from_utf8;
-
     fn report_snapshot(report: &Report) -> String {
-        use crate::report::FileOp;
         let files = report
             .changes
             .ops()
@@ -908,8 +894,8 @@ mod tests {
 
     /// The answers of an empty project whose registry has `lit` 3.0.0, which
     /// the cache unpacked as `kind`.
-    fn responses(kind: PackageKind) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    fn responses(kind: PackageKind) -> TestResult<Responses> {
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let name = "lit".parse::<PackageName>()?;
         let package = Package {
             id: PackageId { name: name.clone(), version: Version::parse("3.0.0")? },
@@ -933,13 +919,13 @@ mod tests {
     #[case::home("~/ui-kit")]
     #[case::workspace("packages/@acme/ui-kit")]
     #[case::at_in_folder("packages/ui@next")]
-    fn local_spec_keeps_the_whole_path(#[case] path: &str) -> Fallible {
+    fn local_spec_keeps_the_whole_path(#[case] path: &str) -> TestResult {
         assert_eq!(parse_spec(path)?, Spec::Path(path.to_owned()));
         Ok(())
     }
 
     #[test]
-    fn a_scoped_package_can_still_request_a_range() -> Fallible {
+    fn a_scoped_package_can_still_request_a_range() -> TestResult {
         assert_eq!(
             parse_spec("@acme/ui@^3")?,
             Spec::Registry("@acme/ui".parse()?, Some("^3".parse()?))
@@ -948,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_asks_for_the_config_file_first() -> Fallible {
+    fn a_plan_asks_for_the_config_file_first() -> TestResult {
         let round = run(add("lit@^3", None)?, &Responses::default(), Verbosity::Normal);
         assert_eq!(
             pending_requests(round),
@@ -976,7 +962,7 @@ mod tests {
     fn an_added_package_is_pinned_and_written(
         #[case] kind: PackageKind,
         #[case] name: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let round = run(add("lit@^3", None)?, &responses(kind)?, Verbosity::Normal);
 
         let report = round_report(round).ok_or("not done")?;
@@ -1003,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn a_script_takes_no_code_flag() -> Fallible {
+    fn a_script_takes_no_code_flag() -> TestResult {
         let round = run(
             add("lit@^3", Some("src/lit.rs"))?,
             &responses(PackageKind::Script)?,
@@ -1028,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_flag_needs_a_scope() -> Fallible {
+    fn a_registry_flag_needs_a_scope() -> TestResult {
         let url = RegistryUrl::try_from("https://npm.acme.dev")?;
         let unscoped = RegistryRoute::new(&"lit".parse::<PackageName>()?, Some(url));
         assert_eq!(unscoped, Err(Error::NoScope { name: "lit".parse::<PackageName>()? }));

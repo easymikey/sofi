@@ -5,7 +5,9 @@ use core::fmt;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::package_name::PackageId;
+use sofi_types::package_name::PackageId;
+
+use crate::diagnostics;
 
 /// An IO failure as a value that can be compared: its kind, and the code of
 /// the operating system when it gave one. It prints as `std::io::Error` does,
@@ -67,14 +69,14 @@ pub enum Error {
     },
     /// The project file changed since the command read it.
     #[error("{} changed while sofi was preparing the edit", path.display())]
-    #[diagnostic(code(SOFI0102), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0102), help("{}", diagnostics::native_help(self)))]
     ConfigChanged {
         /// The project file that was going to be edited.
         path: PathBuf,
     },
     /// Another project edit owns the staging file beside the target.
     #[error("cannot edit the file while {} exists", lock.display())]
-    #[diagnostic(code(SOFI0103), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0103), help("{}", diagnostics::native_help(self)))]
     ConfigLocked {
         /// The staging file.
         lock: PathBuf,
@@ -113,7 +115,7 @@ pub enum Error {
     },
     /// The config is in a `sofi.toml` and in a `Cargo.toml`.
     #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]
-    #[diagnostic(code(SOFI0108), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0108), help("{}", diagnostics::native_help(self)))]
     BothConfigs {
         /// The `sofi.toml`.
         sofi_toml: PathBuf,

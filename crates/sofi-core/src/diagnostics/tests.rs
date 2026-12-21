@@ -1,4 +1,11 @@
-use crate::diagnostics::{entries, lookup};
+use rstest::rstest;
+use sofi_types::registry_url::RegistryUrl;
+
+use crate::{
+    config,
+    diagnostics::{SECTIONS, entries, lookup},
+    file,
+};
 
 // Keep every allocation forever. On retirement replace only the title with None.
 const ALLOCATIONS: &[(&str, Option<&str>)] = &[
@@ -191,7 +198,7 @@ const ALLOCATIONS: &[(&str, Option<&str>)] = &[
 
 #[test]
 fn allocations_are_unique_sorted_and_never_reused() {
-    assert!(crate::diagnostics::SECTIONS.iter().all(|section| !section.is_empty()));
+    assert!(SECTIONS.iter().all(|section| !section.is_empty()));
     assert!(ALLOCATIONS.iter().is_sorted_by(|a, b| a.0 < b.0));
     for &(code, title) in ALLOCATIONS {
         let digits = code.strip_prefix("SOFI").unwrap();
@@ -203,19 +210,19 @@ fn allocations_are_unique_sorted_and_never_reused() {
     assert_eq!(entries().map(|entry| entry.code).collect::<Vec<_>>(), active.collect::<Vec<_>>());
 }
 
-#[rstest::rstest]
-#[case::edit(crate::file::Error::ConfigChanged { path: "sofi.toml".into() })]
-#[case::lock(crate::file::Error::ConfigLocked { lock: "sofi.toml.lock".into() })]
-#[case::both(crate::file::Error::BothConfigs {
+#[rstest]
+#[case::edit(file::Error::ConfigChanged { path: "sofi.toml".into() })]
+#[case::lock(file::Error::ConfigLocked { lock: "sofi.toml.lock".into() })]
+#[case::both(file::Error::BothConfigs {
     sofi_toml: "sofi.toml".into(), cargo_toml: "Cargo.toml".into(),
 })]
-#[case::vendor(crate::config::Error::EmptyVendorDir)]
-#[case::missing(crate::config::Error::NoSource)]
-#[case::conflict(crate::config::Error::TwoSources)]
-#[case::registry(crate::config::Error::RegistryScope { name: "corp".into(), scope: "ui".into() })]
-#[case::scope(crate::config::Error::InvalidPackageScope)]
-#[case::tls(crate::config::Error::RegistryTlsConflict {
-    name: "corp".into(), url: crate::registry_url::RegistryUrl::npmjs(),
+#[case::vendor(config::Error::EmptyVendorDir)]
+#[case::missing(config::Error::NoSource)]
+#[case::conflict(config::Error::TwoSources)]
+#[case::registry(config::Error::RegistryScope { name: "corp".into(), scope: "ui".into() })]
+#[case::scope(config::Error::InvalidPackageScope)]
+#[case::tls(config::Error::RegistryTlsConflict {
+    name: "corp".into(), url: RegistryUrl::npmjs(),
 })]
 fn file_and_config_errors_keep_native_help(#[case] error: impl miette::Diagnostic) {
     let code = error.code().unwrap().to_string();

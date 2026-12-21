@@ -5,14 +5,20 @@ use alloc::collections::BTreeSet;
 use core::ops::ControlFlow;
 use std::path::PathBuf;
 
+use sofi_types::{
+    package_name::{PackageId, PackageName},
+    pin::{Pin, PinDiff, Pins},
+};
+
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots, add, diff, prune::pin_change_json},
+    command::{
+        Command, PathLibraries, ProjectRoots, ResolutionPolicy, diff, download_progress,
+        prune::pin_change_json, read_document, resolve_project,
+    },
     config::{Config, ConfigDocument, Section, displayed_value},
     elements::{Manifest, ManifestComparison, ManifestComparisons},
     error,
-    fetch::{self, Package, Packages, TarballChangePolicy},
-    package_name::{PackageId, PackageName},
-    pin::{Pin, PinDiff, Pins},
+    fetch::{self, Package, Packages, TarballChangePolicy, pinned_packages},
     plan::{
         Plan, Project,
         answer::{ComparedManifests, Fetched, Read, Resolved},
@@ -42,7 +48,7 @@ pub struct Update {
 
 impl Command for Update {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        crate::command::resolve_project(project, self, UpdateSelection::from_config)
+        resolve_project(project, self, UpdateSelection::from_config)
             .try_map(PinUpdate::from_resolution) //                 pure:   the search -> the new pins, and what moved
             .fetch() //                                             effect: tarballs into the cache
             .map(PinUpdate::with_fetch_progress) //                 pure:   Fetched<PinUpdate> -> PinUpdate
@@ -106,15 +112,15 @@ fn selected_packages(
 impl UpdateSelection {
     fn from_config(read: Read<Update>) -> Result<ProjectRoots<Self, PathLibraries>, error::Error> {
         let (Update { names, accept_tarball_change, .. }, _, doc, registries) =
-            crate::command::document(read)?;
+            read_document(read)?;
         let names = selected_packages(names, &doc)?;
-        let (libraries, config) = PathLibraries::with_config(&doc, registries, None)?;
+        let (libraries, config) = PathLibraries::for_resolution(&doc, registries, None)?;
         let selection = Self { doc, names, tarball_change_policy: accept_tarball_change.into() };
         Ok(ProjectRoots::new(config, libraries, selection))
     }
 }
 
-impl crate::command::RootPolicy for UpdateSelection {
+impl ResolutionPolicy for UpdateSelection {
     /// The pins outside the trees of the named packages, which are walked
     /// through the old pins; none when no package is named.
     fn preferred_versions_for_tree(
@@ -161,8 +167,7 @@ impl PinUpdate {
     fn from_resolution(
         resolved: Resolved<ProjectRoots<UpdateSelection>>,
     ) -> Result<Self, fetch::Error> {
-        let (ProjectRoots { command_data: selected, config, .. }, resolution) =
-            resolved.into_parts();
+        let (ProjectRoots { policy: selected, config, .. }, resolution) = resolved.into_parts();
         let pins = Pins::from(&resolution);
         let UpdateSelection { doc, tarball_change_policy, .. } = selected;
         let changes: Vec<PinDiff> = doc
@@ -170,7 +175,7 @@ impl PinUpdate {
             .diff(&pins)
             .map(|change| tarball_change_policy.allow(change))
             .collect::<Result<_, _>>()?;
-        let packages = add::packages(&pins, config.registries());
+        let packages = pinned_packages(&pins, config.registries());
         // No pin changed: no version moved either, and nothing is written.
         let updated_entries = changes
             .iter()
@@ -192,7 +197,7 @@ impl PinUpdate {
 
     /// The packages are in the cache: what was downloaded is said first.
     fn with_fetch_progress(fetched: Fetched<Self>) -> Self {
-        let progress = add::fetch_progress(&fetched, &fetched.value().pins);
+        let progress = download_progress(&fetched, &fetched.value().pins);
         Self { progress, ..fetched.into_value() }
     }
 }
@@ -267,25 +272,31 @@ impl IntoReport for ComparedManifests<PinUpdate> {
 
 #[cfg(test)]
 mod tests {
-    use crate::command::update::*;
-    use crate::elements::{self, ManifestDiff};
-    use crate::fetch::FetchStatus;
-    use crate::range::Version;
-    use crate::{
-        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
-        elements::{Change, InvalidTagName, Magnitude},
-        event::Verbosity,
-        exchange::{self, Registry, Requests, Responses},
-        fetch::{FetchOutcome, PackageKind},
-        file::File,
-        integrity::Integrity,
-        registry_url::RegistryUrl,
-        secret::Text,
-    };
-    use rstest::rstest;
     use std::path::Path;
 
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
+    use rstest::rstest;
+    use sofi_types::{
+        diff::{Change, Magnitude},
+        element::InvalidTagName,
+        integrity::Integrity,
+        package_name::{PackageId, PackageName},
+        range::Version,
+        registry_url::RegistryUrl,
+    };
+
+    use crate::{
+        TestResult,
+        cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::update::Update,
+        elements::{self, Manifest, ManifestComparison, ManifestDiff},
+        event::Verbosity,
+        exchange::{Request, Requests, Responses},
+        fetch::{FetchOutcome, FetchStatus, Package, PackageKind, TarballChangePolicy},
+        file::File,
+        npmrc::{Registry, Tokens},
+        report::{Format, Warning},
+        secret::Text,
+    };
 
     const CONFIG: &str = "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\" }\n\n[pins]\nlit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
     const LIT: &str = r#"{"versions":{"3.0.0":{"dist":{"tarball":"https://r/lit.tgz","integrity":"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}},"3.1.0":{"dist":{"tarball":"https://r/lit31.tgz","integrity":"sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}}}"#;
@@ -315,10 +326,10 @@ mod tests {
     }
 
     fn registry() -> Registry {
-        Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default())
+        Registry::new(RegistryUrl::npmjs(), Tokens::default())
     }
 
-    fn lit(version: &str, integrity: &str) -> Result<Package, Box<dyn core::error::Error>> {
+    fn lit(version: &str, integrity: &str) -> TestResult<Package> {
         Ok(Package {
             id: PackageId {
                 name: "lit".parse::<PackageName>()?,
@@ -329,14 +340,14 @@ mod tests {
         })
     }
 
-    fn cached(version: &str, integrity: &str) -> Result<Manifest, Box<dyn core::error::Error>> {
+    fn cached(version: &str, integrity: &str) -> TestResult<Manifest> {
         let id =
             PackageId { name: "lit".parse::<PackageName>()?, version: Version::parse(version)? };
         Ok(Manifest::Cached(Box::new((id, integrity.parse::<Integrity>()?))))
     }
 
     /// The manifest of lit 3.0.0 as the config pins it, and the one of 3.1.0.
-    fn lit_comparison() -> Result<ManifestComparison, Box<dyn core::error::Error>> {
+    fn lit_comparison() -> TestResult<ManifestComparison> {
         Ok(ManifestComparison {
             after: cached(
                 "3.1.0",
@@ -352,7 +363,7 @@ mod tests {
 
     /// The answers of a project that pins lit 3.0.0 under `^3`, whose registry
     /// has 3.0.0 and 3.1.0, and whose cache has both.
-    fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
+    fn responses(config: &str) -> TestResult<Responses> {
         let name = "lit".parse::<PackageName>()?;
         let outcome = FetchOutcome { status: FetchStatus::Cached, kind: PackageKind::Library };
         let entry = |package| ((package, TarballChangePolicy::Refuse), Ok(outcome));
@@ -383,9 +394,9 @@ mod tests {
             pending_requests(round),
             Some((
                 Requests::from([
-                    exchange::Request::Read("Cargo.toml".into()),
-                    exchange::Request::Read("sofi.toml".into()),
-                    exchange::Request::Npmrc("".into()),
+                    Request::Read("Cargo.toml".into()),
+                    Request::Read("sofi.toml".into()),
+                    Request::Npmrc("".into()),
                 ]),
                 0
             ))
@@ -404,7 +415,7 @@ mod tests {
         #[case] replacements: &[(&str, &str)],
         #[case] expected: &str,
         #[case] code: &str,
-    ) -> Fallible {
+    ) -> TestResult {
         let config =
             replacements.iter().fold(CONFIG.to_owned(), |text, (from, to)| text.replace(from, to));
         let round = run(update(names), &responses(&config)?, Verbosity::Normal);
@@ -417,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn a_config_file_that_is_not_there_is_refused() -> Fallible {
+    fn a_config_file_that_is_not_there_is_refused() -> TestResult {
         let missing = File::Missing { path: "sofi.toml".into() };
         let responses = Responses {
             read: sofi_toml_only([("sofi.toml".into(), Ok(missing))]),
@@ -438,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_that_fits_no_newer_version_writes_nothing() -> Fallible {
+    fn a_pin_that_fits_no_newer_version_writes_nothing() -> TestResult {
         let tight = CONFIG.replace("^3", "~3.0.0");
         let round = run(update(&[]), &responses(&tight)?, Verbosity::Normal);
 
@@ -450,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn an_updated_pin_is_written_and_its_element_changes_listed() -> Fallible {
+    fn an_updated_pin_is_written_and_its_element_changes_listed() -> TestResult {
         let changes = manifest_diff(&[
             (Magnitude::Major, "x-a", "attribute `size` removed"),
             (Magnitude::Minor, "x-b", "element added"),
@@ -481,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn elements_that_cannot_be_compared_are_a_warning_block_not_a_failure() -> Fallible {
+    fn elements_that_cannot_be_compared_are_a_warning_block_not_a_failure() -> TestResult {
         let none = Err(elements::Error::NoElements { manifest: Manifest::File("m.json".into()) });
         let manifest_diffs = [(lit_comparison()?, none)].into_iter().collect();
         let responses = Responses { manifest_diffs, ..responses(CONFIG)? };

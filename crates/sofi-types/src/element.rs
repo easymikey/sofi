@@ -166,7 +166,7 @@ impl From<TagName> for String {
 mod tests {
     use rstest::rstest;
 
-    use crate::element::*;
+    use crate::element::{TagName, is_attribute_name};
 
     #[rstest]
     #[case::braces_in_raw_name("data-{key}", true)]

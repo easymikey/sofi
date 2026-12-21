@@ -5,25 +5,35 @@ use alloc::{collections::BTreeMap, sync::Arc};
 use std::path::{Path, PathBuf};
 
 use rstest::rstest;
-
-use crate::plan::{Command, Plan, Project, Resolvable, answer::Read};
-use crate::{
-    cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
-    command::audit::Audit,
-    config::Config,
-    event::{Event, Verbosity},
-    exchange::{CacheKeys, PackumentMap, Registry, Request, Requests, Responses},
-    file::{File, Paths},
-    npmrc::Registries,
+use sofi_types::{
+    integrity::Integrity,
     package_name::{PackageId, PackageName},
-    range::Version,
+    pin::Pins,
+    range::{ParseError, Version},
     registry_url::RegistryUrl,
-    report::{FileChanges, Format, Report, Write},
+};
+
+use crate::{
+    TestResult,
+    advisory::AdvisoryRecord,
+    cli::{Round, pending_requests, round_error, round_report, run, sofi_toml_only},
+    command::{Command, audit::Audit, update::Update},
+    config::Config,
+    elements::{Manifest, ManifestComparison, ManifestComparisons},
+    error,
+    event::{Event, Verbosity},
+    exchange::{CacheKeys, PackumentMap, Request, Requests, Responses},
+    fetch::{self, FetchOutcome, FetchStatus, Package, PackageKind, Packages, RegistryError},
+    file::{Dir, Dirs, File, Paths},
+    npmrc::{Registries, Registry, Tokens},
+    plan::{
+        Plan, Project, Resolvable,
+        answer::{Read, Resolved},
+    },
+    report::{ExitStatus, FileChanges, Format, Report, Write},
     resolve::{PreferredVersions, Requirements},
     secret::Text,
 };
-
-type TestResult = Result<(), Box<dyn core::error::Error>>;
 
 struct ReplayTrace {
     report: Report,
@@ -131,8 +141,8 @@ impl Resolvable for Roots {
     }
 }
 
-fn pin_lines(resolved: crate::plan::answer::Resolved<Roots>) -> Report {
-    let pins = crate::pin::Pins::from(&resolved.into_parts().1);
+fn pin_lines(resolved: Resolved<Roots>) -> Report {
+    let pins = Pins::from(&resolved.into_parts().1);
     output_report(pins.into_iter().map(|(name, pin)| format!("{name} {}", pin.version)).collect())
 }
 
@@ -202,7 +212,7 @@ fn a_config_that_is_there_is_read_for_its_roots() {
 fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestResult {
     let routed = file("app/sofi.toml", CONFIG);
     let lit = "lit".parse::<PackageName>()?;
-    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
     let before = pending_requests(run(ListResolvedPins, &routed, Verbosity::Normal));
     assert_eq!(
         before.map(|(requests, _)| requests),
@@ -224,7 +234,7 @@ fn a_search_asks_for_one_packument_at_a_time_and_ends_with_the_pins() -> TestRes
 #[case::corrupt_then_recovered("{", LIT)]
 #[case::valid_then_corrupt(LIT, "{")]
 fn replay_uses_the_current_packument_text(#[case] first: &str, #[case] second: &str) {
-    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
     let project = file("app/sofi.toml", CONFIG);
     for text in [first, second] {
         let key = ("lit".parse().unwrap(), registry.clone());
@@ -233,7 +243,7 @@ fn replay_uses_the_current_packument_text(#[case] first: &str, #[case] second: &
         if text == LIT {
             assert_eq!(round_report(result).unwrap().lines, ["lit 3.0.0"]);
         } else {
-            assert!(matches!(round_error(result), Some(crate::error::Error::Packument(_))));
+            assert!(matches!(round_error(result), Some(error::Error::Packument(_))));
         }
     }
 }
@@ -254,7 +264,7 @@ fn packument_json(deps: &[(&str, &str)]) -> String {
     .to_string()
 }
 
-fn tree_packuments(registry: &Registry) -> Result<PackumentMap, Box<dyn core::error::Error>> {
+fn tree_packuments(registry: &Registry) -> TestResult<PackumentMap> {
     [
         ("root", packument_json(&[("dep-a", "^1"), ("dep-b", "^1"), ("dep-c", "^1")])),
         ("dep-a", packument_json(&[("leaf", "^1")])),
@@ -269,8 +279,8 @@ fn tree_packuments(registry: &Registry) -> Result<PackumentMap, Box<dyn core::er
     .collect()
 }
 
-fn tree_responses() -> Result<(Registry, Responses), Box<dyn core::error::Error>> {
-    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+fn tree_responses() -> TestResult<(Registry, Responses)> {
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
     let config = "[dependencies]\nroot = { version = \"^1\", output = \"root.rs\" }\n";
     let base = file("app/sofi.toml", config);
     let responses = Responses { packument: tree_packuments(&registry)?, ..base };
@@ -301,7 +311,7 @@ fn root_with_three_dependencies_resolves_all_three_in_one_wavefront_round() -> T
     let expected: Requests = ["dep-a", "dep-b", "dep-c"]
         .into_iter()
         .map(|name| Ok(Request::Packument { name: name.parse()?, registry: registry.clone() }))
-        .collect::<Result<_, crate::range::ParseError>>()?;
+        .collect::<Result<_, ParseError>>()?;
     assert_eq!(wave, expected);
     Ok(())
 }
@@ -309,13 +319,13 @@ fn root_with_three_dependencies_resolves_all_three_in_one_wavefront_round() -> T
 #[test]
 fn replay_shares_parsed_packuments_across_rounds() -> TestResult {
     let (registry, full) = tree_responses()?;
-    let pack = |name: &str| -> Result<_, Box<dyn core::error::Error>> {
+    let pack = |name: &str| -> TestResult<_> {
         let pkg = name.parse::<PackageName>()?;
         let val = full.packument.get(&(pkg.clone(), registry.clone())).cloned().ok_or("missing")?;
         Ok(((pkg, registry.clone()), val))
     };
 
-    let root = |responses: &Responses| -> Result<_, Box<dyn core::error::Error>> {
+    let root = |responses: &Responses| -> TestResult<_> {
         let response = responses
             .packument
             .get(&("root".parse()?, registry.clone()))
@@ -402,9 +412,7 @@ fn fulfil_from_pool(
     })
 }
 
-fn report_key(
-    report: Report,
-) -> (FileChanges, Vec<String>, Vec<String>, usize, crate::report::ExitStatus) {
+fn report_key(report: Report) -> (FileChanges, Vec<String>, Vec<String>, usize, ExitStatus) {
     (report.changes, report.lines, report.stderr, report.errors.len(), report.status)
 }
 
@@ -433,9 +441,9 @@ fn drive_round<C: Command>(
     pool: &Responses,
     batch_size: usize,
     state: DriveState,
-) -> Result<ReplayTrace, Box<dyn core::error::Error>> {
+) -> TestResult<ReplayTrace> {
     match run(make(), &state.responses, Verbosity::Verbose) {
-        crate::Round::Requests { requests, events } => drive_round(
+        Round::Requests { requests, events } => drive_round(
             make,
             pool,
             batch_size,
@@ -451,7 +459,7 @@ fn drive_round<C: Command>(
                 rounds: state.rounds + 1,
             },
         ),
-        crate::Round::Done { result, events, .. } => Ok(ReplayTrace {
+        Round::Done { result, events, .. } => Ok(ReplayTrace {
             streamed: check_and_append_events(&state.prev_events, &events, state.streamed, "final"),
             report: result?,
             events,
@@ -464,7 +472,7 @@ fn drive_command<C: Command>(
     make: impl Fn() -> C,
     pool: &Responses,
     batch_size: usize,
-) -> Result<ReplayTrace, Box<dyn core::error::Error>> {
+) -> TestResult<ReplayTrace> {
     let init = DriveState {
         responses: Responses::default(),
         prev_events: Vec::new(),
@@ -474,26 +482,23 @@ fn drive_command<C: Command>(
     drive_round(&make, pool, batch_size, init)
 }
 
-type AdvisoryEntry = (
-    (PackageId, Registry),
-    Result<Vec<crate::advisory::AdvisoryRecord>, crate::fetch::RegistryError>,
-);
+type AdvisoryEntry = ((PackageId, Registry), Result<Vec<AdvisoryRecord>, RegistryError>);
 
 fn advisory_entry(
     name: &str,
     v1: &Version,
     registry: &Registry,
-) -> Result<AdvisoryEntry, crate::range::ParseError> {
+) -> Result<AdvisoryEntry, ParseError> {
     let id = PackageId { name: name.parse()?, version: v1.clone() };
     let recs = if name == "dep-b" {
-        vec![crate::advisory::AdvisoryRecord { id: "GHSA-1".into(), title: "test".into() }]
+        vec![AdvisoryRecord { id: "GHSA-1".into(), title: "test".into() }]
     } else {
         Vec::new()
     };
     Ok(((id, registry.clone()), Ok(recs)))
 }
 
-fn audit_pool() -> Result<Responses, Box<dyn core::error::Error>> {
+fn audit_pool() -> TestResult<Responses> {
     let (registry, mut pool) = tree_responses()?;
     let config = "[dependencies]\nroot = \"^1\"\n";
     pool.read = sofi_toml_only([(
@@ -505,7 +510,7 @@ fn audit_pool() -> Result<Responses, Box<dyn core::error::Error>> {
     pool.advisories = ["root", "dep-a", "dep-b", "dep-c", "leaf"]
         .into_iter()
         .map(|name| advisory_entry(name, &v1, &registry))
-        .collect::<Result<_, crate::range::ParseError>>()?;
+        .collect::<Result<_, ParseError>>()?;
     Ok(pool)
 }
 
@@ -562,14 +567,14 @@ impl Paths for MultiBatch {
     }
 }
 
-impl crate::file::Dirs for MultiBatch {
-    fn dirs(&self) -> Vec<crate::file::Dir> {
-        vec![crate::file::Dir::Folder("dir-b".into()), crate::file::Dir::Folder("dir-a".into())]
+impl Dirs for MultiBatch {
+    fn dirs(&self) -> Vec<Dir> {
+        vec![Dir::Folder("dir-b".into()), Dir::Folder("dir-a".into())]
     }
 }
 
 impl CacheKeys for MultiBatch {
-    fn cache_keys(&self) -> Vec<crate::integrity::Integrity> {
+    fn cache_keys(&self) -> Vec<Integrity> {
         [
             "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
             "sha512-eQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
@@ -582,20 +587,20 @@ impl CacheKeys for MultiBatch {
 
 fn test_package(
     name: &str,
-    integrity: crate::integrity::Integrity,
+    integrity: Integrity,
     v1: Option<&Version>,
     reg: &Registry,
-) -> Option<crate::fetch::Package> {
-    Some(crate::fetch::Package {
+) -> Option<Package> {
+    Some(Package {
         id: PackageId { name: name.parse().ok()?, version: v1?.clone() },
         registry: reg.clone(),
         integrity,
     })
 }
 
-impl crate::fetch::Packages for MultiBatch {
-    fn packages(&self) -> Vec<crate::fetch::Package> {
-        let reg = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+impl Packages for MultiBatch {
+    fn packages(&self) -> Vec<Package> {
+        let reg = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let v1 = Version::parse("1.0.0").ok();
         let keys = self.cache_keys();
         ["pkg-a", "pkg-b"]
@@ -606,15 +611,13 @@ impl crate::fetch::Packages for MultiBatch {
     }
 }
 
-impl crate::elements::ManifestComparisons for MultiBatch {
-    fn comparisons(&self) -> Vec<crate::elements::ManifestComparison> {
+impl ManifestComparisons for MultiBatch {
+    fn comparisons(&self) -> Vec<ManifestComparison> {
         ["one", "two"]
             .into_iter()
-            .map(|name| crate::elements::ManifestComparison {
-                after: crate::elements::Manifest::File(format!("{name}-new.json").into()),
-                before: Box::new(crate::elements::Manifest::File(
-                    format!("{name}-old.json").into(),
-                )),
+            .map(|name| ManifestComparison {
+                after: Manifest::File(format!("{name}-new.json").into()),
+                before: Box::new(Manifest::File(format!("{name}-old.json").into())),
                 selection: Box::default(),
             })
             .collect()
@@ -695,7 +698,7 @@ fn read_all_keeps_config_disjoint_from_extra_paths_and_deduplicates_events() {
         report_output(BatchStep(BatchKind::Read), &responses),
         Some((vec!["true:3".to_owned()], 1))
     );
-    let crate::Round::Done { events, .. } =
+    let Round::Done { events, .. } =
         run(BatchStep(BatchKind::Read), &responses, Verbosity::Verbose)
     else {
         panic!("expected done");
@@ -721,7 +724,6 @@ fn only_downloads_before_the_first_failure_emit_events(
     #[case] verbosity: Verbosity,
     #[case] visible: bool,
 ) {
-    use crate::fetch::{Error, FetchOutcome, FetchStatus, PackageKind, Packages};
     let packages = MultiBatch.packages();
     let expected = visible.then(|| Event::Installed(packages[0].id.clone()));
     let fetched = FetchOutcome { status: FetchStatus::Downloaded, kind: PackageKind::Library };
@@ -729,12 +731,12 @@ fn only_downloads_before_the_first_failure_emit_events(
         .into_iter()
         .enumerate()
         .map(|(index, package)| {
-            let result = if index == failure { Err(Error::NoCache) } else { Ok(fetched) };
+            let result = if index == failure { Err(fetch::Error::NoCache) } else { Ok(fetched) };
             ((package, MultiBatch.tarball_change_policy()), result)
         })
         .collect();
     let responses = Responses { fetch, ..Responses::default() };
-    let crate::Round::Done { events, result: Err(_), .. } =
+    let Round::Done { events, result: Err(_), .. } =
         run(BatchStep(BatchKind::Fetch), &responses, verbosity)
     else {
         panic!("expected a fetch error")
@@ -744,7 +746,7 @@ fn only_downloads_before_the_first_failure_emit_events(
 
 #[test]
 fn update_tree_of_wave_batches_multiple_selected_packages() -> TestResult {
-    let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
     let config = "[dependencies]\ndep-a = \"^1\"\ndep-b = \"^1\"\n\n[pins]\ndep-a = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\ndep-b = { version = \"1.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" }\n";
     let responses = Responses {
         read: sofi_toml_only([(
@@ -758,7 +760,7 @@ fn update_tree_of_wave_batches_multiple_selected_packages() -> TestResult {
         npmrc: [("".into(), Ok(Text::new(String::new())))].into_iter().collect(),
         ..Responses::default()
     };
-    let cmd = crate::command::update::Update {
+    let cmd = Update {
         names: vec!["dep-a".into(), "dep-b".into()],
         config: "sofi.toml".into(),
         format: Format::Text,

@@ -10,7 +10,7 @@ use clap::{
     error::{ContextKind, ContextValue, ErrorKind},
 };
 
-use crate::cli::Cli;
+use crate::{cli::Cli, report::Format};
 
 /// Builds the binary's command tree, including `--color` and `explain` outside [`Cli`].
 ///
@@ -45,7 +45,7 @@ Exit status: 0 done, 2 unknown code or invalid arguments.")
         .arg(Arg::new("list").long("list").action(clap::ArgAction::SetTrue).help("List codes and titles"))
         .group(clap::ArgGroup::new("query").args(["code", "list"]).required(true))
         .arg(Arg::new("format").long("format").value_name("FORMAT")
-            .value_parser(clap::value_parser!(crate::cli::Format)).default_value("text").help("Output format"));
+            .value_parser(clap::value_parser!(Format)).default_value("text").help("Output format"));
     let color = Arg::new("color")
         .long("color")
         .global(true)

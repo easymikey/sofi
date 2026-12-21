@@ -2,6 +2,8 @@
 
 use core::{fmt, str::FromStr};
 
+use crate::integrity::Algorithm;
+
 #[cfg(feature = "config")]
 use crate::registry_url::RedactedUrl;
 
@@ -51,7 +53,7 @@ pub enum ParseError {
         /// The refused hash.
         text: String,
         /// The algorithm of the hash.
-        algorithm: crate::integrity::Algorithm,
+        algorithm: Algorithm,
         /// The bytes of the digest.
         found: usize,
     },
@@ -62,7 +64,7 @@ pub enum ParseError {
         /// The refused text.
         text: String,
         /// The strongest algorithm of the text.
-        algorithm: crate::integrity::Algorithm,
+        algorithm: Algorithm,
     },
     /// The text is not a URL.
     #[cfg(feature = "config")]
@@ -178,7 +180,7 @@ impl Range {
     }
 }
 
-// By text: two spellings of one range stay two asks in a conflict message.
+// By text: two spellings of one range stay two requirements in a conflict message.
 impl PartialEq for Range {
     fn eq(&self, other: &Self) -> bool {
         self.repr == other.repr
@@ -197,7 +199,7 @@ impl fmt::Display for Range {
 mod tests {
     use rstest::rstest;
 
-    use crate::range::*;
+    use crate::range::Range;
 
     #[rstest]
     fn a_range_is_what_npm_reads(#[values("^2", ">=1 <3 || 4.x", "*")] text: &str) {
