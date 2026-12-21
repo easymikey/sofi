@@ -145,7 +145,7 @@ fn value_setter(name: &Ident, ty: &Type, into: bool) -> Setter {
 pub(in crate::component) fn parse(
     params: &mut Parameters,
     index: usize,
-    arg: &FnArg,
+    arg: &mut FnArg,
 ) -> Result<Prop> {
     let FnArg::Typed(typed) = arg else {
         return Err(Error::new(arg.span(), "#[component] functions cannot take `self`"));
@@ -169,6 +169,7 @@ pub(in crate::component) fn parse(
     }
     let setter = special.unwrap_or_else(|| value_setter(&name, &ty, options.into));
     let (field, kind) = storage(index, &ty, setter, options.default);
+    typed.attrs.retain(|attr| !attr.path().is_ident("prop"));
     Ok(Prop { name, field, kind })
 }
 

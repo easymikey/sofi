@@ -89,6 +89,12 @@ mod mixed_fragment;
 /// #[component]
 /// const fn fixed() -> maud::Markup { maud::PreEscaped(String::new()) }
 /// ```
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// #[kitgen::component]
+/// fn notice(text: &str) -> maud::Markup { maud::Render::render(text) }
+/// Notice::new().text("Discarded");
+/// ```
 #[cfg(all(doctest, feature = "experimental-components"))]
 struct ComponentCompileFail;
 

@@ -6,9 +6,7 @@ use crate::local::{ident, pascal_case};
 use proc_macro2::TokenStream;
 use prop::{Kind, Parameters, Prop, Setter, named};
 use quote::{ToTokens, format_ident, quote};
-use syn::{
-    Error, FnArg, Ident, ItemFn, PatType, Result, ReturnType, Visibility, parse2, spanned::Spanned,
-};
+use syn::{Error, Ident, ItemFn, Result, ReturnType, Visibility, parse2, spanned::Spanned};
 
 fn check(item: &ItemFn) -> Result<()> {
     let sig = &item.sig;
@@ -43,7 +41,7 @@ struct Plan {
     set: Ident,
 }
 
-fn plan(item: &ItemFn) -> Result<Plan> {
+fn prepare(item: &mut ItemFn) -> Result<Plan> {
     let function = &item.sig.ident;
     let name =
         ident(&pascal_case(function.to_string().trim_start_matches("r#"), '_'), function.span())?;
@@ -51,7 +49,7 @@ fn plan(item: &ItemFn) -> Result<Plan> {
     params.props = item
         .sig
         .inputs
-        .iter()
+        .iter_mut()
         .enumerate()
         .map(|(index, arg)| prop::parse(&mut params, index, arg))
         .collect::<Result<_>>()?;
@@ -62,7 +60,7 @@ fn plan(item: &ItemFn) -> Result<Plan> {
         return Err(Error::new(other.name.span(), "prop conflicts with generated `class_if`"));
     }
     Ok(Plan {
-        vis: item.vis.clone(),
+        vis: core::mem::replace(&mut item.vis, Visibility::Inherited),
         unset: format_ident!("__{name}Unset"),
         set: format_ident!("__{name}Set"),
         name,
@@ -73,8 +71,9 @@ fn plan(item: &ItemFn) -> Result<Plan> {
 impl Plan {
     fn generics(&self, args: impl Iterator<Item = TokenStream>) -> Option<TokenStream> {
         let lifetime = self.params.borrows.then(|| quote!('a));
-        let items: Vec<_> = lifetime.into_iter().chain(args).collect();
-        (!items.is_empty()).then(|| quote!(<#(#items),*>))
+        let mut items = lifetime.into_iter().chain(args).peekable();
+        items.peek()?;
+        Some(quote!(<#(#items),*>))
     }
 
     fn required_setter(
@@ -254,6 +253,7 @@ impl Plan {
             #diagnostic
             #[doc = #doc]
             #(#docs)*
+            #[must_use = "render the component to produce markup"]
             #vis struct #name #declared { #(#fields,)* #lifetime }
             #[allow(dead_code, reason = "generated builder methods may go unused")]
             impl #new_impl #name #new_args {
@@ -334,17 +334,8 @@ pub(crate) fn expand(args: &TokenStream, input: TokenStream) -> Result<TokenStre
     if !args.is_empty() {
         return Err(Error::new(args.span(), "#[component] takes no arguments"));
     }
-    let item: ItemFn = parse2(input)?;
-    check(&item)?;
-    let plan = plan(&item)?;
-    let inputs = item.sig.inputs.into_iter().map(without_prop_attrs).collect();
-    let inner =
-        ItemFn { vis: Visibility::Inherited, sig: syn::Signature { inputs, ..item.sig }, ..item };
+    let mut inner: ItemFn = parse2(input)?;
+    check(&inner)?;
+    let plan = prepare(&mut inner)?;
     Ok(plan.expand(&inner))
-}
-
-fn without_prop_attrs(arg: FnArg) -> FnArg {
-    let FnArg::Typed(typed) = arg else { return arg };
-    let attrs = typed.attrs.into_iter().filter(|attr| !attr.path().is_ident("prop")).collect();
-    FnArg::Typed(PatType { attrs, ..typed })
 }
