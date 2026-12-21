@@ -30,6 +30,15 @@ pub fn component(
         .into()
 }
 
+#[cfg(feature = "experimental-components")]
+/// Derives a compile-time checked prop builder for a `#[component(props)]` struct; see `sofi::Props`.
+#[proc_macro_derive(Props, attributes(prop))]
+pub fn derive_props(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    component::expand_props_derive(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Checks the literal passed to `sofi::hx_swap!` before constructing the typed value.
 #[cfg(feature = "experimental-htmx")]
 #[proc_macro]

@@ -69,7 +69,7 @@ async fn notice() -> maud::Markup {
 | `build` | JavaScript bundling and embedded assets |
 | `axum` | `build` plus an Axum router for embedded assets |
 | `tooling` | Linting, diffs, editor data and unused component detection |
-| `experimental-components` | Local Maud components with `#[component]` and `kit-*` tags |
+| `experimental-components` | Local Maud components with `#[component]`, `#[derive(Props)]` and `kit-*` tags |
 | `experimental-htmx` | Compile-time checks for `hx-*` names and `hx-swap` values |
 
 Both experimental features include `maud-macro`. Their APIs may change.

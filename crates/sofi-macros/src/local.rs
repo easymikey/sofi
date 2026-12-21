@@ -1,6 +1,6 @@
 //! Rust names used by local components, resolved in the caller's scope.
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote_spanned};
+use quote::quote_spanned;
 use syn::{Error, Ident, Result, parse::ParseStream, token};
 
 use crate::attribute;
@@ -39,18 +39,37 @@ pub(crate) fn constructor(tag: &str, span: Span) -> Result<TokenStream> {
     Ok(quote_spanned! {span=> #module::#builder::new() })
 }
 
+fn unassigned_setter(input: ParseStream<'_>, base: &str, span: Span) -> Result<TokenStream> {
+    let has_q = input.peek(syn::Token![?]) && input.peek2(token::Bracket);
+    if has_q {
+        input.parse::<syn::Token![?]>()?;
+    }
+    if !has_q && !input.peek(token::Bracket) {
+        let method = ident(base, span)?;
+        return Ok(quote_spanned! {span=> .#method() });
+    }
+    let method = ident(&format!("{base}_if"), span)?;
+    let cond = attribute::bracket(input)?;
+    Ok(quote_spanned! {span=> .#method(#cond) })
+}
+
 pub(crate) fn prop_setter(
     input: ParseStream<'_>,
     prop: &str,
     span: Span,
     assigned: bool,
 ) -> Result<TokenStream> {
-    let method = ident(&prop.replace('-', "_"), span)?;
-    let argument = match (assigned, input.peek(token::Bracket)) {
-        (false, _) => TokenStream::new(),
-        (true, true) => attribute::bracket(input)?.into_token_stream(),
-        (true, false) => attribute::value(input)?,
-    };
+    let base = prop.replace('-', "_");
+    if !assigned {
+        return unassigned_setter(input, &base, span);
+    }
+    if input.peek(token::Bracket) {
+        let method = ident(&format!("{base}_opt"), span)?;
+        let opt = attribute::bracket(input)?;
+        return Ok(quote_spanned! {span=> .#method(#opt) });
+    }
+    let method = ident(&base, span)?;
+    let argument = attribute::value(input)?;
     Ok(quote_spanned! {span=> .#method(#argument) })
 }
 
