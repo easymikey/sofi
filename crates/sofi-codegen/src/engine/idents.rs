@@ -3,6 +3,7 @@
 use crate::engine::{
     Ident, Span, ToSnakeCase, ToUpperCamelCase, deunicode_with_tofu, format_ident,
 };
+use std::{borrow::Cow, collections::BTreeMap};
 
 /// The field name base for a slot: `<name>_slot` when an attribute or
 /// `children` already took `<name>`.
@@ -16,9 +17,9 @@ pub(crate) fn slot_base(taken: &Names, slot: &str) -> String {
 /// `snake_case`).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Names {
-    pub(in crate::engine) taken: crate::engine::Seen<String>,
-    /// The last count handed out per base, so repeats do not recount.
-    pub(in crate::engine) counts: std::collections::BTreeMap<String, usize>,
+    /// Stores the last count issued for each reserved spelling as a base.
+    /// Allocating `x_2` advances `x` to two, but starts `x_2` at one.
+    pub(in crate::engine) taken: BTreeMap<String, usize>,
 }
 
 impl Names {
@@ -30,14 +31,19 @@ impl Names {
 
     /// Marks `name` as taken in this scope; returns whether it was newly taken.
     pub(crate) fn reserve(&mut self, name: String) -> bool {
-        crate::engine::record(&mut self.taken, name)
+        let before = self.taken.len();
+        self.taken.entry(name).or_insert(1);
+        self.taken.len() != before
     }
 
     /// The names with `bases` taken in order (repeats get `2`, `3`).
     pub(crate) fn taking<'a>(bases: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut names = Self::default();
-        bases.into_iter().for_each(|base| drop(names.fresh(base)));
-        names
+        bases.into_iter().fold(Self::default(), Self::with_base)
+    }
+
+    fn with_base(mut self, base: &str) -> Self {
+        fresh_name(&mut self, base);
+        self
     }
 
     /// Runs `each` over `items` in order with these names carried through;
@@ -65,38 +71,33 @@ impl Names {
     /// `base`, or `base2`/`base_2`, … when taken; returns the name and takes
     /// it.
     pub(crate) fn fresh(&mut self, base: &str) -> String {
-        fresh_name(self, base)
+        fresh_name(self, base).into_owned()
     }
 
     /// Allocates a fresh field identifier from `base`.
     pub(crate) fn next(&mut self, base: &str) -> Ident {
-        field_ident(&self.fresh(base))
+        field_ident(&fresh_name(self, base))
     }
 }
 
-fn fresh_name(names: &mut Names, base: &str) -> String {
-    if !names.contains(base) {
+fn fresh_name<'a>(names: &mut Names, base: &'a str) -> Cow<'a, str> {
+    let Some(&last) = names.taken.get(base) else {
         names.reserve(base.to_owned());
-        record_count(&mut names.counts, base, 1);
-        return base.to_owned();
-    }
+        return Cow::Borrowed(base);
+    };
     let separator = count_separator(base);
-    let start = names.counts.get(base).copied().unwrap_or(1);
-    let (count, name) = (start + 1..=usize::MAX)
+    let Some((count, name)) = (last..=usize::MAX)
+        .skip(1)
         .map(|count| (count, format!("{base}{separator}{count}")))
         .find(|(_, candidate)| !names.contains(candidate))
-        .unwrap_or_else(|| (start, base.to_owned()));
-    names.reserve(name.clone());
-    record_count(&mut names.counts, base, count);
-    name
-}
-
-fn record_count(counts: &mut std::collections::BTreeMap<String, usize>, base: &str, count: usize) {
-    if let Some(entry) = counts.get_mut(base) {
+    else {
+        return Cow::Borrowed(base);
+    };
+    if let Some(entry) = names.taken.get_mut(base) {
         *entry = count;
-    } else {
-        counts.entry(base.to_owned()).or_insert(count);
     }
+    names.reserve(name.clone());
+    Cow::Owned(name)
 }
 
 /// What goes between `base` and the count of a repeat.
@@ -113,7 +114,7 @@ pub(in crate::engine) struct TypeNames(pub(in crate::engine) Names);
 
 impl TypeNames {
     pub(in crate::engine) fn fresh(&mut self, base: &str) -> Ident {
-        format_ident!("{}", self.0.fresh(base))
+        format_ident!("{}", fresh_name(&mut self.0, base))
     }
 }
 

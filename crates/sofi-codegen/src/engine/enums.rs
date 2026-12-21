@@ -149,14 +149,17 @@ fn literal_serde_impls(name: &Ident) -> TokenStream {
 
 /// The catch-all variant prefers `Other`, then `OtherValue` with a suffix if needed.
 pub(in crate::engine) fn other_variant(variants: &[Ident]) -> Ident {
-    if variants.iter().any(|v| v == "Other") {
-        let taken =
-            variants.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
-        let name = Names { taken, ..Names::default() }.fresh("OtherValue");
-        format_ident!("{name}")
-    } else {
-        format_ident!("Other")
+    if !variants.iter().any(|v| v == "Other") {
+        return format_ident!("Other");
     }
+    let name = variants
+        .iter()
+        .fold(Names::default(), |mut names, variant| {
+            names.reserve(variant.to_string());
+            names
+        })
+        .fresh("OtherValue");
+    format_ident!("{name}")
 }
 
 /// Variant names in member order; repeats numbered by [`Names`].
@@ -187,5 +190,17 @@ fn variant_base(member: &UnionMember) -> String {
         UnionMember::String => "String".to_owned(),
         UnionMember::Number => "Number".to_owned(),
         UnionMember::Boolean => "Boolean".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::other_variant;
+    use quote::format_ident;
+
+    #[test]
+    fn catch_all_uses_the_first_free_suffix_regardless_of_variant_order() {
+        let variants = ["Other", "OtherValue3", "OtherValue"].map(|name| format_ident!("{name}"));
+        assert_eq!(other_variant(&variants), "OtherValue2");
     }
 }
