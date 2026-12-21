@@ -95,6 +95,20 @@ mod mixed_fragment;
 /// fn notice(text: &str) -> maud::Markup { maud::Render::render(text) }
 /// Notice::new().text("Discarded");
 /// ```
+/// ```compile_fail
+/// #[derive(kitgen::Props)]
+/// enum BadProps { A }
+/// ```
+/// ```compile_fail
+/// #[derive(kitgen::Props)]
+/// struct GenericProps<T> { x: T }
+/// ```
+/// ```compile_fail
+/// #[derive(kitgen::Props)]
+/// struct ByRefProps<'a> { text: &'a str }
+/// #[kitgen::component(props)]
+/// fn bad(props: &ByRefProps<'_>) -> maud::Markup { maud::Render::render(props.text) }
+/// ```
 #[cfg(all(doctest, feature = "experimental-components"))]
 struct ComponentCompileFail;
 

@@ -77,8 +77,9 @@ A hyphenated tag that is not in the kit lowers to your own `maud::Render` builde
 | `title="x"`, `size=(expr)` | `.title("x")`, `.size(expr)` |
 | `data-*`, `aria-*`, `hx-*`, `style`, `role`, `slot`, `on…` | pass-through: `.attr("hx-post", v)`, `.attr_optional(name, opt)` for `=[opt]`, `.attr_flag(name, on)` for a bare name or `name[on]` |
 | any other name, e.g. `full-width=...` | `.full_width(...)` (kebab-case becomes snake_case) |
-| `name=[expr]` | `.name(expr)`, passed through (for example an `Option`) |
+| `name=[expr]` | `.name_opt(expr)` (passes an `Option<T>` directly) |
 | bare `solid`, `full-width` | `.solid()`, `.full_width()` (no arguments) |
+| `solid?[cond]`, `solid[cond]` | `.solid_if(cond)` (conditional runtime `bool`) |
 | `.foo`, `.foo[cond]` | `.class("foo")`, `.class_if("foo", cond)` |
 | `#id` | `.id("id")`; a second `#id` is an error |
 | `{ ... }` | `.children(maud::html! { ... })`; nested local and kit tags are lowered too |
@@ -104,9 +105,32 @@ pub fn notice(icon: &str, #[prop(default = 20)] size: u8, solid: bool, class: Op
 The function becomes a private inner `fn` (still unit-testable). The macro generates, with the function's visibility:
 
 - A struct named after the function in PascalCase (`notice_box` -> `NoticeBox`) and `Notice::new()`. All reference props (`&str`, `&[T]`, `Option<&str>`) share one generated lifetime `'a`. Generic functions are rejected.
-- One setter per argument, named like the argument and taking its type as written. For `Option<T>` the setter takes `T`. A `bool` prop has a zero-argument flag setter (`.solid()`) and nothing else. `children: Markup` gets `.children(impl maud::Render)`, which stores the rendered markup.
-- `class: Option<&str>` makes `.class("a")` append (calls are joined by a space). `id: Option<&str>` is an ordinary optional prop, so `.id("x")` replaces. Without those arguments there is no `.class()` or `.id()`, and the tag fails to compile.
+- One setter per argument, named like the argument and taking its type as written. For `Option<T>`, `.prop(val)` takes `T` (`prop=(val)`) and `.prop_opt(opt)` takes `Option<T>` (`prop=[opt]`). A `bool` prop has both a zero-argument flag setter (`.solid()`) and a conditional setter (`.solid_if(cond)` for `solid?[cond]` or `solid[cond]`). `children: Markup` gets `.children(impl maud::Render)`, which stores the rendered markup.
+- `class: Option<&str>` (or `Option<String>` on a `#[derive(Props)]` struct) makes `.class("a")` append (calls are joined by a space), with `.class_if("a", cond)` and `.class_opt(opt)`. `id: Option<&str>` is an ordinary optional prop, so `.id("x")` replaces. Without those arguments there is no `.class()` or `.id()`, and the tag fails to compile.
 - `impl maud::Render`, which calls the inner function with clones of the stored props, so props must be `Clone`.
+
+For larger components, group props into a `#[derive(sofi::Props)]` struct and pass it to `#[component(props)]` (or mark the parameter `#[props]`) instead of listing many positional arguments:
+
+```rust
+use maud::{Markup, html};
+use sofi::{Props, component};
+
+#[derive(Props)]
+pub struct LinkButtonProps<'a> {
+    pub href: &'a str,
+    pub label: Option<&'a str>,
+    pub external: bool,
+}
+
+#[component(props)]
+pub fn link_button(props: LinkButtonProps<'_>) -> Markup {
+    html! {
+        a href=(props.href) target=[props.external.then_some("_blank")] {
+            @if let Some(label) = props.label { (label) }
+        }
+    }
+}
+```
 
 Required props are checked when you build. A prop is **required** unless its type is `Option<_>` or `bool`, it is `children`, or it carries `#[prop(default)]` (uses `Default::default()`) or `#[prop(default = expr)]`. Other `#[prop(..)]` keys are an error. The struct has one marker parameter per required prop, and `Render` is implemented only once each is set, so a missing prop is the error ``kit-notice` is missing required prop `icon```. Setting a required prop twice is allowed (the last wins). A component with no required props is a plain struct. An unknown attribute, such as a typo, is rejected with rustc's "similar name" hint.
 

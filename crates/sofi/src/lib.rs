@@ -219,7 +219,9 @@ pub use sofi_macros::lower_maud;
 /// Turns a function into a local component for `maud_html!`.
 ///
 /// Generates a builder with one setter per argument and a `maud::Render` implementation.
-/// A prop is required unless it is `Option`, `bool`, `children` or has `#[prop(default)]`.
+/// For larger components, pair `#[component(props)]` (or a `#[props]` parameter) with a
+/// [`Props`] struct instead of positional arguments.
+/// A prop is required unless it is `Option<T>`, `bool`, `children` or has `#[prop(default)]`.
 /// Missing required props prevent rendering at compile time.
 ///
 /// # Examples
@@ -234,9 +236,44 @@ pub use sofi_macros::lower_maud;
 ///
 /// let notice = Notice::new().icon("lock").children(html! { "Private" });
 /// let output: Markup = notice.render();
+/// assert_eq!(output.into_string(), "<aside>lockPrivate</aside>");
 /// ```
 #[cfg(feature = "experimental-components")]
 pub use sofi_macros::component;
+
+/// Derives a compile-time checked prop builder for a `#[component(props)]` struct.
+///
+/// Supports the same field conventions as [`component`]: `Option<T>` (`prop=(val)` or
+/// `prop=[opt]`), `bool` (`prop` or `prop?[cond]`), `class: Option<&'a str>` or `Option<String>`,
+/// `children: Markup`, `attrs: sofi::components::Attrs`, `#[prop(default)]`,
+/// `#[prop(default = expr)]`, and `#[prop(into)]`.
+///
+/// # Examples
+///
+/// ```
+/// use maud::{Markup, Render, html};
+///
+/// #[derive(sofi::Props)]
+/// struct LinkButtonProps<'a> {
+///     href: &'a str,
+///     label: Option<&'a str>,
+///     external: bool,
+/// }
+///
+/// #[sofi::component(props)]
+/// fn link_button(props: LinkButtonProps<'_>) -> Markup {
+///     html! {
+///         a href=(props.href) target=[props.external.then_some("_blank")] {
+///             @if let Some(label) = props.label { (label) }
+///         }
+///     }
+/// }
+///
+/// let markup = LinkButton::new().href("/docs").label("Docs").external().render();
+/// assert_eq!(markup.into_string(), r#"<a href="/docs" target="_blank">Docs</a>"#);
+/// ```
+#[cfg(feature = "experimental-components")]
+pub use sofi_macros::Props;
 
 #[cfg(feature = "experimental-htmx")]
 #[doc(hidden)]

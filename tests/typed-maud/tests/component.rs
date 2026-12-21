@@ -5,7 +5,7 @@ use sofi_typed_maud_tests::ui;
 
 mod kit {
     use crate::kit;
-    use kitgen::{component, components::Attrs};
+    use kitgen::{Props, component, components::Attrs};
     use maud::{Markup, html};
 
     #[component]
@@ -51,6 +51,71 @@ mod kit {
     #[component]
     pub fn notice_box(text: &str) -> Markup {
         html! { i { (text) } }
+    }
+
+    #[derive(Props)]
+    pub struct LinkButtonProps<'a> {
+        pub href: &'a str,
+        pub label: Option<&'a str>,
+        #[prop(default = "outlined")]
+        pub variant: &'a str,
+        pub external: bool,
+        pub download: bool,
+        pub full_width: bool,
+        pub icon: Option<&'static str>,
+        pub title: Option<&'a str>,
+        pub class: Option<&'a str>,
+        pub children: Markup,
+        pub attrs: Attrs,
+    }
+
+    #[deny(clippy::too_many_arguments)]
+    #[component(props)]
+    pub fn link_button(props: LinkButtonProps<'_>) -> Markup {
+        props.attrs.apply(html! {
+            a href=(props.href)
+                class=[props.class]
+                data-variant=(props.variant)
+                target=[props.external.then_some("_blank")]
+                download?[props.download]
+                data-full?[props.full_width]
+                data-icon=[props.icon]
+                title=[props.title] {
+                @if let Some(label) = props.label { (label) }
+                (props.children)
+            }
+        })
+    }
+
+    #[derive(Props)]
+    pub struct OwnedPillProps {
+        #[prop(into)]
+        pub text: String,
+        pub active: bool,
+        pub class: Option<String>,
+    }
+
+    #[component]
+    pub fn owned_pill(#[props] OwnedPillProps { text, active, class }: OwnedPillProps) -> Markup {
+        html! { span class=[class] data-active?[active] { (text) } }
+    }
+
+    #[deny(clippy::too_many_arguments)]
+    #[component]
+    pub fn wide_positional(
+        a: &str,
+        b: Option<&str>,
+        c: bool,
+        d: Option<u8>,
+        #[prop(default = 1)] e: u8,
+        f: bool,
+        g: Option<&str>,
+        h: bool,
+        i: Option<u16>,
+    ) -> Markup {
+        html! {
+            div data-a=(a) data-b=[b] data-c?[c] data-d=[d] data-e=(e) data-f?[f] data-g=[g] data-h?[h] data-i=[i] {}
+        }
     }
 }
 
@@ -137,4 +202,50 @@ fn into_accepts_str_and_string() {
         html(kitgen::maud_html!(ui; kit-action label=(owned) kind="submit";)),
         r#"<button type="submit">b</button>"#
     );
+}
+
+#[test]
+fn props_struct_component_supports_flags_optional_brackets_attrs_and_children() {
+    let maybe_title = Some("Open docs");
+    let no_icon: Option<&'static str> = None;
+    let is_external = true;
+    let is_download = false;
+    let rendered = kitgen::maud_html!(ui;
+        kit-link-button
+            href="/docs"
+            label=[Some("Docs")]
+            external?[is_external]
+            download?[is_download]
+            full-width[true]
+            icon=[no_icon]
+            title=[maybe_title]
+            data-shortcut="o"
+            .cta .cta-primary[true] {
+            span { "->" }
+        }
+    );
+    assert_eq!(
+        html(rendered),
+        r#"<a data-shortcut="o" href="/docs" class="cta cta-primary" data-variant="outlined" target="_blank" data-full title="Open docs">Docs<span>-&gt;</span></a>"#
+    );
+}
+
+#[test]
+fn owned_props_struct_with_param_attr_and_destructuring() {
+    let active = false;
+    let rendered = kitgen::maud_html!(ui;
+        kit-owned-pill text="Beta" active?[active] .pill;
+    );
+    assert_eq!(html(rendered), r#"<span class="pill">Beta</span>"#);
+}
+
+#[test]
+fn many_positional_props_compile_under_deny_too_many_arguments_with_runtime_options() {
+    let b = Some("bee");
+    let d: Option<u8> = None;
+    let flag = true;
+    let rendered = kitgen::maud_html!(ui;
+        kit-wide-positional a="ok" b=[b] c?[flag] d=[d] f[!flag] h;
+    );
+    assert_eq!(html(rendered), r#"<div data-a="ok" data-b="bee" data-c data-e="1" data-h></div>"#);
 }
