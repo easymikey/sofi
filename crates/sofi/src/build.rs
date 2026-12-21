@@ -115,18 +115,18 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
     let mentions = project::mentions(&project)?;
     let state_path = safe_destination(&out, Path::new("sofi-fingerprint.txt"))?;
-    let mut previous: Option<State> = match crate::files::read::text_bytes(&state_path) {
+    let mut previous: Option<BundleState> = match crate::files::read::text_bytes(&state_path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         result => serde_json::from_slice(&result.map_err(|e| at(&state_path, e))?).ok(),
     };
-    let inputs = PlanInputs {
-        key: &fingerprint.key,
-        module: Path::new(&project.module),
+    let inputs = ReuseInputs {
+        fingerprint_key: &fingerprint.key,
+        bindings_module: Path::new(&project.module),
         mentions: &mentions,
-        outputs: artifact_state(previous.as_ref(), &out),
+        artifacts: artifact_state(previous.as_ref(), &out),
     };
-    if plan(previous.as_ref(), inputs) == Plan::Reuse {
-        let warning = previous.as_ref().and_then(|s| s.warning(&mentions));
+    if bundle_decision(previous.as_ref(), inputs) == BundleDecision::Reuse {
+        let warning = previous.as_ref().and_then(|state| state.warning(&mentions));
         return Ok(SyncResult { watches: fingerprint.watches, warning });
     }
     let generated = catalog::generate(&project, cache)?;
@@ -150,8 +150,12 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     }
     let outputs = emit::write(&out, &project, &generated, &js)?;
     let warning = selection_warning(selected.is_empty(), &generated.components, &mentions);
-    let state =
-        State { inputs: fingerprint.key, components: generated.components, selected, outputs };
+    let state = BundleState {
+        inputs: fingerprint.key,
+        components: generated.components,
+        selected,
+        outputs,
+    };
     previous
         .iter()
         .flat_map(|old| old.outputs.difference(&state.outputs))
@@ -162,14 +166,14 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
 }
 
 #[derive(Serialize, Deserialize)]
-struct State {
+struct BundleState {
     inputs: String,
     components: Vec<Component>,
     selected: BTreeSet<catalog::Selected>,
     outputs: BTreeSet<PathBuf>,
 }
 
-impl State {
+impl BundleState {
     fn warning(&self, mentions: &UsedMentions) -> Option<String> {
         selection_warning(self.selected.is_empty(), &self.components, mentions)
     }
@@ -181,37 +185,40 @@ enum ArtifactState {
     Incomplete,
 }
 
-fn artifact_state(previous: Option<&State>, out: &Path) -> ArtifactState {
-    let complete = previous.is_some_and(|s| {
-        s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| fs::is_file(&f)))
+fn artifact_state(previous: Option<&BundleState>, out: &Path) -> ArtifactState {
+    let complete = previous.is_some_and(|state| {
+        state
+            .outputs
+            .iter()
+            .all(|relative| safe_destination(out, relative).is_ok_and(|path| fs::is_file(&path)))
     });
     if complete { ArtifactState::Complete } else { ArtifactState::Incomplete }
 }
 
 #[derive(Clone, Copy)]
-struct PlanInputs<'a> {
-    key: &'a str,
-    module: &'a Path,
+struct ReuseInputs<'a> {
+    fingerprint_key: &'a str,
+    bindings_module: &'a Path,
     mentions: &'a UsedMentions,
-    outputs: ArtifactState,
+    artifacts: ArtifactState,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Plan {
+enum BundleDecision {
     Reuse,
     Rebuild,
 }
 
-fn plan(previous: Option<&State>, inputs: PlanInputs<'_>) -> Plan {
+fn bundle_decision(previous: Option<&BundleState>, inputs: ReuseInputs<'_>) -> BundleDecision {
     if previous.is_some_and(|state| {
-        state.inputs == inputs.key
-            && state.outputs.contains(inputs.module)
-            && inputs.outputs == ArtifactState::Complete
+        state.inputs == inputs.fingerprint_key
+            && state.outputs.contains(inputs.bindings_module)
+            && inputs.artifacts == ArtifactState::Complete
             && state.selected == catalog::select(&state.components, inputs.mentions)
     }) {
-        Plan::Reuse
+        BundleDecision::Reuse
     } else {
-        Plan::Rebuild
+        BundleDecision::Rebuild
     }
 }
 
@@ -286,7 +293,8 @@ fn cache_inputs(
 
 #[cfg(test)]
 mod cache_inputs_tests {
-    use crate::build::*;
+    use crate::build::cache_inputs;
+    use std::path::PathBuf;
 
     #[rstest::rstest]
     #[case(Some("XDG_CACHE_HOME"), &["XDG_CACHE_HOME"])]
@@ -306,8 +314,9 @@ mod cache_inputs_tests {
 
 #[cfg(test)]
 mod warning_tests {
-    use crate::build::*;
+    use crate::build::sync_project;
     use sofi_testkit::fixture;
+    use std::path::Path;
 
     #[test]
     fn no_selection_only_warns_about_markup_tags_on_cold_and_warm_builds() {
@@ -335,8 +344,21 @@ mod warning_tests {
 
 #[cfg(test)]
 mod plan_tests {
-    use crate::build::*;
+    use crate::{
+        Cache,
+        build::{
+            ArtifactState, BuildError, BundleDecision, BundleState, ReuseInputs, bundle_decision,
+            sync_used_bundle_to_out_dir, write_changed,
+        },
+        used::UsedMentions,
+    };
+    use sofi_fs as fs;
     use sofi_testkit::fixture;
+    use std::{
+        collections::BTreeSet,
+        io,
+        path::{Path, PathBuf},
+    };
 
     fn unpack_ui(dir: &Path) -> io::Result<()> {
         fixture::write(
@@ -440,33 +462,42 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
     #[test]
     fn reuse_requires_matching_inputs_selection_module_and_complete_outputs() {
         let mentions = UsedMentions::default();
-        let inputs = || PlanInputs {
-            key: "key",
-            module: Path::new("ui.rs"),
+        let inputs = || ReuseInputs {
+            fingerprint_key: "key",
+            bindings_module: Path::new("ui.rs"),
             mentions: &mentions,
-            outputs: ArtifactState::Complete,
+            artifacts: ArtifactState::Complete,
         };
-        let state = State {
+        let state = BundleState {
             inputs: "key".into(),
             components: Vec::new(),
             selected: BTreeSet::new(),
             outputs: [PathBuf::from("ui.rs")].into(),
         };
-        assert_eq!(plan(Some(&state), inputs()), Plan::Reuse);
-        assert_eq!(plan(None, inputs()), Plan::Rebuild);
-        assert_eq!(plan(Some(&state), PlanInputs { key: "other", ..inputs() }), Plan::Rebuild);
+        assert_eq!(bundle_decision(Some(&state), inputs()), BundleDecision::Reuse);
+        assert_eq!(bundle_decision(None, inputs()), BundleDecision::Rebuild);
         assert_eq!(
-            plan(Some(&state), PlanInputs { module: Path::new("other.rs"), ..inputs() }),
-            Plan::Rebuild
+            bundle_decision(Some(&state), ReuseInputs { fingerprint_key: "other", ..inputs() }),
+            BundleDecision::Rebuild
         );
         assert_eq!(
-            plan(Some(&state), PlanInputs { outputs: ArtifactState::Incomplete, ..inputs() }),
-            Plan::Rebuild
+            bundle_decision(
+                Some(&state),
+                ReuseInputs { bindings_module: Path::new("other.rs"), ..inputs() }
+            ),
+            BundleDecision::Rebuild
         );
-        let changed = State {
+        assert_eq!(
+            bundle_decision(
+                Some(&state),
+                ReuseInputs { artifacts: ArtifactState::Incomplete, ..inputs() }
+            ),
+            BundleDecision::Rebuild
+        );
+        let changed = BundleState {
             selected: serde_json::from_str(r#"[["x-button","kit/button.js"]]"#).unwrap(),
             ..state
         };
-        assert_eq!(plan(Some(&changed), inputs()), Plan::Rebuild);
+        assert_eq!(bundle_decision(Some(&changed), inputs()), BundleDecision::Rebuild);
     }
 }

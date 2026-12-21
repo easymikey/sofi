@@ -122,7 +122,7 @@ fn component_problem(component: Component<'_>) -> Option<PlacementProblem> {
 struct Placement {
     path: PathBuf,
     layout: Layout,
-    elements: Arc<dyn Describe>,
+    elements: Arc<dyn PlacementSource>,
 }
 
 /// What the path of a placement names.
@@ -137,7 +137,7 @@ enum Layout {
 
 /// A description of one generation, whatever its backend: what lets a plan
 /// mix backends.
-trait Describe: fmt::Debug + Send + Sync {
+trait PlacementSource: fmt::Debug + Send + Sync {
     fn manifest_path(&self) -> &Path;
     fn produce_source(
         &self,
@@ -145,7 +145,7 @@ trait Describe: fmt::Debug + Send + Sync {
     ) -> Result<GeneratedSource, Errors>;
 }
 
-impl<B: Backend + Default + 'static> Describe for Elements<B> {
+impl<B: Backend + Default + 'static> PlacementSource for Elements<B> {
     fn manifest_path(&self) -> &Path {
         &self.manifest
     }
@@ -323,14 +323,16 @@ impl Codegen {
         editor_data: bool,
     ) -> impl Iterator<Item = Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors>>
     {
-        let pending: Vec<_> = plans.into_iter().map(|plan| plan.prepare_standalone()).collect();
-        let mut formatter = Formatter::standalone(&pending);
-        pending.into_iter().map(move |plan| job_output(plan.finish(&mut formatter), editor_data))
+        let batches: Vec<_> = plans.into_iter().map(|plan| plan.prepare_standalone()).collect();
+        let mut formatter = RustFormatter::standalone(&batches);
+        batches
+            .into_iter()
+            .map(move |batch| batch_output(batch.render_files(&mut formatter), editor_data))
     }
 
     #[cfg(feature = "tooling")]
-    fn prepare_standalone(&self) -> PlacementResults<RustFile> {
-        self.prepare(
+    fn prepare_standalone(&self) -> PlacementBatch<RustFile> {
+        self.prepare_placements(
             #[cfg(feature = "pretty")]
             |_| Link::Mod,
         )
@@ -341,10 +343,10 @@ impl Codegen {
         format: HeaderFormat,
     ) -> Result<(CodegenOutput, Vec<GeneratedPlacement>), Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(format, |_| Link::Mod);
+        let batch = self.generate_placements(format, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements(format);
-        let (validation, placements, output) = build_output(results);
+        let batch = self.generate_placements(format);
+        let (validation, placements, output) = merge_placements(batch);
         validation.map(|()| (output, placements))
     }
 
@@ -360,10 +362,10 @@ impl Codegen {
     /// or removed.
     pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(HeaderFormat::Standalone, |_| Link::Mod);
+        let batch = self.generate_placements(HeaderFormat::Standalone, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements(HeaderFormat::Standalone);
-        let write_plan = results.plan_writes(Ok(root.as_ref()))?;
+        let batch = self.generate_placements(HeaderFormat::Standalone);
+        let write_plan = batch.plan_writes(Ok(root.as_ref()))?;
         write_plan.apply()?;
         Ok(write_plan.output)
     }
@@ -375,35 +377,35 @@ impl Codegen {
         &self,
         format: HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> PlacementResults {
-        let pending = self.prepare(
+    ) -> PlacementBatch {
+        let batch = self.prepare_placements(
             #[cfg(feature = "pretty")]
             link,
         );
-        let plans = std::slice::from_ref(&pending);
+        let batches = std::slice::from_ref(&batch);
         let mut formatter = match format {
-            HeaderFormat::Included => Formatter::InMemory,
-            HeaderFormat::Standalone => Formatter::standalone(plans),
+            HeaderFormat::Included => RustFormatter::InMemory,
+            HeaderFormat::Standalone => RustFormatter::standalone(batches),
         };
-        pending.finish(&mut formatter)
+        batch.render_files(&mut formatter)
     }
 
-    fn prepare(
+    fn prepare_placements(
         &self,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> PlacementResults<RustFile> {
-        let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
+    ) -> PlacementBatch<RustFile> {
+        let parsed: Vec<ParsedPlacement<'_>> = self
             .placements
             .iter()
             .map(|placement| (placement, parse_placement_path(&placement.path)))
             .collect();
-        let placement_errors = placement_errors(&checked);
-        let results = place_checked(
-            checked,
+        let placement_errors = placement_errors(&parsed);
+        let results = generate_at_valid_paths(
+            parsed,
             #[cfg(feature = "pretty")]
             link,
         );
-        PlacementResults {
+        PlacementBatch {
             manifests: self
                 .placements
                 .iter()
@@ -415,15 +417,17 @@ impl Codegen {
     }
 }
 
-fn place_checked(
-    checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
+type ParsedPlacement<'a> = (&'a Placement, Result<PlacementPath, PlacementProblem>);
+
+fn generate_at_valid_paths(
+    parsed: Vec<ParsedPlacement<'_>>,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Vec<Placed<RustFile>> {
-    checked
+) -> Vec<PlacementResult<RustFile>> {
+    parsed
         .into_iter()
         .filter_map(|(placement, path)| Some((placement, path.ok()?)))
         .map(|(placement, path)| {
-            placement.place_named(
+            placement.generate_with_manifest_context(
                 path,
                 #[cfg(feature = "pretty")]
                 link,
@@ -451,14 +455,14 @@ impl<const N: usize> From<[Codegen; N]> for Codegen {
 }
 
 /// Every placement of a plan after checking and generation.
-pub(crate) struct PlacementResults<T = String> {
+pub(crate) struct PlacementBatch<T = String> {
     /// The manifest of every placement, generated or not.
     pub(crate) manifests: Vec<PathBuf>,
     placement_errors: Vec<Error>,
-    results: Vec<Placed<T>>,
+    results: Vec<PlacementResult<T>>,
 }
 
-type Placed<T> = Result<(GeneratedPlacement, Vec<(PathBuf, T)>), Errors>;
+type PlacementResult<T> = Result<(GeneratedPlacement, Vec<(PathBuf, T)>), Errors>;
 
 #[cfg(feature = "tooling")]
 fn custom_data(placements: &[GeneratedPlacement]) -> crate::custom_data::CustomDataElements {
@@ -471,11 +475,11 @@ fn custom_data(placements: &[GeneratedPlacement]) -> crate::custom_data::CustomD
 }
 
 #[cfg(feature = "tooling")]
-fn job_output(
-    plan: PlacementResults,
+fn batch_output(
+    batch: PlacementBatch,
     editor_data: bool,
 ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
-    let (validation, placements, output) = build_output(plan);
+    let (validation, placements, output) = merge_placements(batch);
     validation?;
     let data = if editor_data {
         custom_data(&placements)
@@ -485,19 +489,19 @@ fn job_output(
     Ok((output, data))
 }
 
-enum Formatter {
+enum RustFormatter {
     InMemory,
     Formatted(std::vec::IntoIter<String>),
     Failed(Arc<std::io::Error>),
 }
 
-impl Formatter {
-    fn standalone(plans: &[PlacementResults<RustFile>]) -> Self {
-        let raw = plans
+impl RustFormatter {
+    fn standalone(batches: &[PlacementBatch<RustFile>]) -> Self {
+        let sources = batches
             .iter()
-            .flat_map(|plan| plan.results.iter().flatten())
+            .flat_map(|batch| batch.results.iter().flatten())
             .flat_map(|(_, files)| files.iter().map(|(_, file)| file.raw()));
-        match build_host::rustfmt_batch(raw) {
+        match build_host::rustfmt_batch(sources) {
             Ok(Some(files)) => Self::Formatted(files.into_iter()),
             Ok(None) => Self::InMemory,
             Err(error) => Self::Failed(Arc::new(error)),
@@ -516,7 +520,10 @@ impl Formatter {
     }
 }
 
-fn render_placement(result: Placed<RustFile>, formatter: &mut Formatter) -> Placed<String> {
+fn render_placement(
+    result: PlacementResult<RustFile>,
+    formatter: &mut RustFormatter,
+) -> PlacementResult<String> {
     let (placement, files) = result?;
     let files = files
         .into_iter()
@@ -526,11 +533,11 @@ fn render_placement(result: Placed<RustFile>, formatter: &mut Formatter) -> Plac
     Ok((placement, files))
 }
 
-impl PlacementResults<RustFile> {
-    fn finish(self, formatter: &mut Formatter) -> PlacementResults {
+impl PlacementBatch<RustFile> {
+    fn render_files(self, formatter: &mut RustFormatter) -> PlacementBatch {
         let results =
             self.results.into_iter().map(|result| render_placement(result, formatter)).collect();
-        PlacementResults {
+        PlacementBatch {
             manifests: self.manifests,
             placement_errors: self.placement_errors,
             results,
@@ -538,7 +545,7 @@ impl PlacementResults<RustFile> {
     }
 }
 
-impl PlacementResults {
+impl PlacementBatch {
     /// What brings the target under `root` to what the placements say, or
     /// every error together: of the placements, of generation, of `root`
     /// itself, of reading the target, and a file that exists without the
@@ -547,26 +554,26 @@ impl PlacementResults {
         self,
         root: Result<impl AsRef<Path>, Error>,
     ) -> Result<WritePlan, Errors> {
-        let (validation, placements, output) = build_output(self);
-        let outputs: Vec<_> = placements.iter().map(GeneratedPlacement::managed_output).collect();
-        let target = root
+        let (validation, placements, output) = merge_placements(self);
+        let managed: Vec<_> = placements.iter().map(GeneratedPlacement::managed_output).collect();
+        let reconciliation = root
             .map_err(Errors::from)
-            .and_then(|dir| WritePlan::plan(dir.as_ref(), placements, output, &outputs));
-        both(validation, target).map(|((), write_plan)| write_plan)
+            .and_then(|dir| WritePlan::reconcile(dir.as_ref(), placements, output, &managed));
+        both(validation, reconciliation).map(|((), write_plan)| write_plan)
     }
 }
 
 /// Keep successful placements for target validation even when others failed.
-fn build_output(
-    PlacementResults { results, placement_errors, .. }: PlacementResults,
+fn merge_placements(
+    PlacementBatch { results, placement_errors, .. }: PlacementBatch,
 ) -> (Result<(), Errors>, Vec<GeneratedPlacement>, CodegenOutput) {
-    let (placements, failed): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
-    let (placements, files): (Vec<_>, Vec<_>) = placements.into_iter().flatten().unzip();
-    let placements = deduplicate_diagnostics(placements);
+    let (successful, failed): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
+    let (generated, placement_files): (Vec<_>, Vec<_>) = successful.into_iter().flatten().unzip();
+    let placements = deduplicate_diagnostics(generated);
     let validation = both(check(placement_errors), all(failed)).map(|_| ());
     let (features, feature_errors) =
-        placements.iter().fold((FeatureTable::new(), Vec::new()), merge_one_feature_table);
-    let files = files.into_iter().flatten().collect();
+        placements.iter().fold((FeatureTable::new(), Vec::new()), merge_placement_features);
+    let files = placement_files.into_iter().flatten().collect();
     let diagnostics = placements
         .iter()
         .flat_map(|placement| {
@@ -641,26 +648,26 @@ pub(crate) struct WritePlan {
 
 impl WritePlan {
     /// Reads the target under `root` and reconciles `output` against it.
-    fn plan(
+    fn reconcile(
         root: &Path,
         placements: Vec<GeneratedPlacement>,
         output: CodegenOutput,
-        outputs: &[ManagedOutput],
+        managed_outputs: &[ManagedOutput],
     ) -> Result<Self, Errors> {
-        let dirs = placements.iter().filter_map(GeneratedPlacement::dir);
-        let disk = write::target_disk_entries(root, dirs, &output.files)?;
-        let conflicts = output
+        let module_dirs = placements.iter().filter_map(GeneratedPlacement::module_dir);
+        let disk = write::target_disk_entries(root, module_dirs, &output.files)?;
+        let foreign_file_conflicts = output
             .files
             .keys()
             .filter(|path| disk.get(*path) == Some(&write::Target::Foreign))
-            .map(|path| ForeignFileConflict::new(outputs, path))
+            .map(|path| ForeignFileConflict::new(managed_outputs, path))
             .map(|conflict| Error::Placement {
                 path: match conflict.output {
                     ManagedOutput::SingleFile(path) | ManagedOutput::ModuleDir(path) => path,
                 },
                 problem: PlacementProblem::NotGenerated(root.join(conflict.path)),
             });
-        check(conflicts.collect())?;
+        check(foreign_file_conflicts.collect())?;
         // A listed sibling may have disappeared before it could be read.
         let planned = |path: &Path| output.files.contains_key(path);
         let (write, remove) = disk
@@ -694,23 +701,23 @@ fn feature_conflict_error(path: &Path, conflict: FeatureConflict) -> Error {
     Error::Write { path: path.to_path_buf(), source: std::io::Error::other(conflict) }
 }
 
-fn merge_one_feature_table(
-    (acc, errs): (FeatureTable, Vec<Error>),
+fn merge_placement_features(
+    (features, errors): (FeatureTable, Vec<Error>),
     placement: &GeneratedPlacement,
 ) -> (FeatureTable, Vec<Error>) {
     let Some(incoming) = placement.feature_table().cloned() else {
-        return (acc, errs);
+        return (features, errors);
     };
-    match acc.clone().try_merge(incoming.clone()) {
-        Ok(merged) => (merged, errs),
+    match features.clone().try_merge(incoming.clone()) {
+        Ok(merged) => (merged, errors),
         Err(conflicts) => {
-            let next = FeatureTable::from_map(
-                incoming.into_map().into_iter().chain(acc.into_map()).collect(),
+            let combined = FeatureTable::from_map(
+                incoming.into_map().into_iter().chain(features.into_map()).collect(),
             );
-            let new_errs = conflicts
+            let feature_conflicts = conflicts
                 .into_iter()
                 .map(|conflict| feature_conflict_error(placement.path.as_path(), conflict));
-            (next, errs.into_iter().chain(new_errs).collect())
+            (combined, errors.into_iter().chain(feature_conflicts).collect())
         }
     }
 }
@@ -736,14 +743,14 @@ enum Destination {
 }
 
 impl Placement {
-    /// [`place`], each error naming the manifest.
-    fn place_named(
+    /// [`generate_at_path`], each error naming the manifest.
+    fn generate_with_manifest_context(
         &self,
         path: PlacementPath,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> Placed<RustFile> {
+    ) -> PlacementResult<RustFile> {
         let manifest = self.elements.manifest_path();
-        place(
+        generate_at_path(
             self,
             path,
             #[cfg(feature = "pretty")]
@@ -753,35 +760,37 @@ impl Placement {
     }
 }
 
-fn place(
+fn generate_at_path(
     placement: &Placement,
     path: PlacementPath,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Placed<RustFile> {
+) -> PlacementResult<RustFile> {
     #[cfg(feature = "pretty")]
-    let dir = match placement.layout {
+    let split_modules = match placement.layout {
         Layout::File => None,
         Layout::Modules(gating) => Some((path.slashed(), gating)),
     };
     let source = placement.elements.produce_source(
         #[cfg(feature = "pretty")]
-        dir.as_ref().map(|(dir, gating)| ModuleLayout { link: link(dir), gating: *gating }),
+        split_modules
+            .as_ref()
+            .map(|(dir, gating)| ModuleLayout { link: link(dir), gating: *gating }),
     )?;
     let output = source.output;
     let (destination, files) = match placement.layout {
         Layout::File => (Destination::File, vec![(path.0.clone(), output.root)]),
         #[cfg(feature = "pretty")]
         Layout::Modules(_) => {
-            let parent = path.as_path();
-            let root = (parent.join("mod.rs"), output.root);
-            let files = once(root)
-                .chain(output.files.into_iter().map(|(name, file)| (parent.join(name), file)))
+            let module_dir = path.as_path();
+            let mod_rs = (module_dir.join("mod.rs"), output.root);
+            let files = once(mod_rs)
+                .chain(output.files.into_iter().map(|(name, file)| (module_dir.join(name), file)))
                 .collect();
             let features = output.features.map(FeatureTable::from_map);
             (Destination::Modules { features }, files)
         }
     };
-    let placement = GeneratedPlacement {
+    let generated = GeneratedPlacement {
         manifest: placement.elements.manifest_path().to_path_buf(),
         path,
         destination,
@@ -791,7 +800,7 @@ fn place(
         #[cfg(feature = "tooling")]
         elements: source.elements,
     };
-    Ok((placement, files))
+    Ok((generated, files))
 }
 
 /// `error` naming `manifest`; a read or JSON error names its file already.
@@ -805,7 +814,7 @@ fn in_manifest(error: Error, manifest: &Path) -> Error {
 
 impl GeneratedPlacement {
     /// The relative module directory; none for a single file.
-    pub(crate) fn dir(&self) -> Option<PathBuf> {
+    pub(crate) fn module_dir(&self) -> Option<PathBuf> {
         match self.destination {
             Destination::File => None,
             #[cfg(feature = "pretty")]
@@ -867,19 +876,17 @@ impl GeneratedPlacement {
 
 /// Every bad path of the placements, and every placement that overlaps an
 /// earlier one.
-fn placement_errors(
-    checked: &[(&Placement, Result<PlacementPath, PlacementProblem>)],
-) -> Vec<Error> {
-    checked
+fn placement_errors(parsed: &[ParsedPlacement<'_>]) -> Vec<Error> {
+    parsed
         .iter()
         .enumerate()
-        .flat_map(|(at, (placement, parsed))| match parsed {
+        .flat_map(|(index, (placement, path_result))| match path_result {
             Err(problem) => {
                 vec![Error::Placement { path: placement.path.clone(), problem: problem.clone() }]
             }
-            Ok(path) => checked
+            Ok(path) => parsed
                 .iter()
-                .take(at)
+                .take(index)
                 .filter_map(|(_, other)| other.as_ref().ok())
                 .filter(|other| overlap(path.as_path(), other.as_path()))
                 .map(|other| Error::Placement {
@@ -928,7 +935,7 @@ struct CountingGenerator {
 }
 
 #[cfg(test)]
-impl Describe for CountingGenerator {
+impl PlacementSource for CountingGenerator {
     fn manifest_path(&self) -> &Path {
         self.inner.manifest_path()
     }
@@ -958,7 +965,27 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 mod tests {
     use sofi_testkit::fixture;
 
-    use crate::plan::placement::*;
+    use crate::{
+        Diagnostic, Elements, Errors,
+        plan::placement::{
+            BUTTON, Codegen, Destination, GeneratedPlacement, HeaderFormat, PlacementPath,
+            WritePlan, counted_placement, deduplicate_diagnostics,
+        },
+    };
+    #[cfg(feature = "pretty")]
+    use sofi_codegen::engine::Link;
+    use sofi_types::{codegen::CodegenOutput, reconcile::ManagedOutput};
+    #[cfg(feature = "pretty")]
+    use std::path::Path;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        iter::once,
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
     // Exercise placement and validation without starting a rustfmt process.
     fn generated(plan: &Codegen) -> Result<CodegenOutput, Errors> {
@@ -998,7 +1025,7 @@ mod tests {
             ..CodegenOutput::default()
         };
         let outputs = [ManagedOutput::SingleFile(path.clone())];
-        let plan = |output| WritePlan::plan(dir.path(), vec![], output, &outputs).unwrap();
+        let plan = |output| WritePlan::reconcile(dir.path(), vec![], output, &outputs).unwrap();
         let initial = plan(at_limit);
         initial.apply().unwrap();
         let same = plan(initial.output);
