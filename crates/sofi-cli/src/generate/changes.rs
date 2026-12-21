@@ -14,7 +14,7 @@ use sofi_core::{
 };
 use sofi_fs::OutputStatus;
 
-use super::job::{Job, JobOutput};
+use crate::generate::job::{Job, JobOutput};
 
 /// What `job` would change, or every problem with it.
 pub(crate) fn plan(job: &Job, mut generated: CodegenOutput) -> Result<CodegenChanges, Errors> {
@@ -146,9 +146,9 @@ fn list_rs(
 mod tests {
     use rstest::rstest;
 
-    use super::{
-        super::job::{CodegenSettings, JobInputs, Layout, codegen},
-        *,
+    use crate::generate::{
+        changes::*,
+        job::{CodegenSettings, JobInputs, Layout, codegen},
     };
 
     fn generated_output(file: &str) -> CodegenOutput {

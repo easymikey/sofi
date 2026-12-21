@@ -14,7 +14,7 @@ fn planned_file<'a>(output: &'a sofi::CodegenOutput, name: &str) -> Option<&'a s
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::maud_split::*;
 
     #[test]
     fn split_module_renders_like_one_file() {

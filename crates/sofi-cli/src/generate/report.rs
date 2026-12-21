@@ -21,7 +21,7 @@ mod tests {
 
     use sofi::{Error, PlacementProblem};
 
-    use super::{Format, render_errors};
+    use crate::generate::report::{Format, render_errors};
     use crate::render::GenerationError;
 
     #[test]

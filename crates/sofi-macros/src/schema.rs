@@ -11,7 +11,7 @@ use syn::{
     token,
 };
 
-pub(super) struct Attr {
+pub(crate) struct Attr {
     pub method: Ident,
     pub flag: bool,
 }
@@ -44,7 +44,7 @@ struct Element {
     attrs: Deferred<Attributes>,
 }
 
-pub(super) struct Resolved<'a> {
+pub(crate) struct Resolved<'a> {
     pub ty: &'a Ident,
     pub children: bool,
     globals: &'a Attributes,
@@ -53,13 +53,13 @@ pub(super) struct Resolved<'a> {
 }
 
 impl Resolved<'_> {
-    pub(super) fn setter(&self, key: &str) -> Option<&Attr> {
+    pub(crate) fn setter(&self, key: &str) -> Option<&Attr> {
         self.attrs
             .get(key)
             .or_else(|| self.globals.get(key).filter(|_| !self.excluded.contains(key)))
     }
 
-    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         let globals = self.globals.keys().filter(|key| self.inherits(key));
         self.attrs.keys().chain(globals).map(String::as_str)
     }
@@ -69,7 +69,7 @@ impl Resolved<'_> {
     }
 }
 
-pub(super) struct Kit {
+pub(crate) struct Kit {
     pub path: Path,
     globals: Deferred<Attributes>,
     tags: BTreeMap<String, Element>,
@@ -78,11 +78,11 @@ pub(super) struct Kit {
 }
 
 impl Kit {
-    pub(super) fn tag_names(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn tag_names(&self) -> impl Iterator<Item = &str> {
         self.tags.keys().map(String::as_str)
     }
 
-    pub(super) fn resolve_element(&self, tag: &str) -> Result<Option<Resolved<'_>>> {
+    pub(crate) fn resolve_element(&self, tag: &str) -> Result<Option<Resolved<'_>>> {
         self.tags.get(tag).map(|element| self.resolve(element)).transpose()
     }
 
@@ -97,12 +97,12 @@ impl Kit {
     }
 
     #[cfg(feature = "experimental-htmx")]
-    pub(super) fn data_names(&self) -> Result<Option<&Names>> {
+    pub(crate) fn data_names(&self) -> Result<Option<&Names>> {
         self.data.as_ref().map(|data| data.get(names)).transpose()
     }
 }
 
-pub(super) fn sequence<T, C: FromIterator<T>>(
+pub(crate) fn sequence<T, C: FromIterator<T>>(
     input: ParseStream<'_>,
     mut next: impl FnMut() -> Result<T>,
 ) -> Result<C> {
@@ -139,7 +139,7 @@ fn row(input: ParseStream<'_>) -> Result<(String, Element)> {
     ))
 }
 
-pub(super) fn parse_kit(input: ParseStream<'_>) -> Result<Kit> {
+pub(crate) fn parse_kit(input: ParseStream<'_>) -> Result<Kit> {
     let path = input.parse()?;
     input.parse::<Token![;]>()?;
     let rows;

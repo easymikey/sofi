@@ -207,7 +207,7 @@ fn create_temporary(target: &Path) -> io::Result<(File, PathBuf)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ErrorKind, StagedFile};
+    use crate::stage::{ErrorKind, StagedFile};
 
     #[test]
     fn stale_plan_does_not_replace_a_new_file() {

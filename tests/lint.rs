@@ -21,7 +21,7 @@ fn lines(source: &str, syntax: Syntax) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::lint::*;
     use crate::support::parsed;
 
     #[test]

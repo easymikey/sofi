@@ -108,7 +108,10 @@ impl Changes {
 
 /// A change as `--format json` prints it.
 /// The same element change record for `diff` and `update`.
-pub(super) fn change_json(change: &elements::Change, package: Option<&PackageName>) -> String {
+pub(in crate::command) fn change_json(
+    change: &elements::Change,
+    package: Option<&PackageName>,
+) -> String {
     #[derive(serde::Serialize)]
     struct Line<'a> {
         kind: &'static str,
@@ -147,7 +150,7 @@ impl IntoReport for Changes {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::diff::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run},
         elements::{Change, InvalidTagName, ManifestDiff},

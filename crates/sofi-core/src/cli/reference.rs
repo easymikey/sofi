@@ -6,7 +6,7 @@ use clap::{Arg, Command};
 
 /// The markdown of `docs/reference/cli.md`: one section per command, with its
 /// description, usage, arguments, options and examples, all read from the clap
-/// definitions of [`super::binary_command`]. It prints nothing and reads nothing.
+/// definitions of [`crate::cli::binary_command`]. It prints nothing and reads nothing.
 ///
 /// # Examples
 ///
@@ -17,7 +17,7 @@ use clap::{Arg, Command};
 /// ```
 #[must_use]
 pub fn reference() -> String {
-    let mut top = super::binary_command(); // mut: `build` takes `&mut self`
+    let mut top = crate::cli::binary_command(); // mut: `build` takes `&mut self`
     top.build();
     format!(
         "{}\n",

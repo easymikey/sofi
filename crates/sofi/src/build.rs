@@ -286,7 +286,7 @@ fn cache_inputs(
 
 #[cfg(test)]
 mod cache_inputs_tests {
-    use super::*;
+    use crate::build::*;
 
     #[rstest::rstest]
     #[case(Some("XDG_CACHE_HOME"), &["XDG_CACHE_HOME"])]
@@ -306,7 +306,7 @@ mod cache_inputs_tests {
 
 #[cfg(test)]
 mod warning_tests {
-    use super::*;
+    use crate::build::*;
     use sofi_testkit::fixture;
 
     #[test]
@@ -335,7 +335,7 @@ mod warning_tests {
 
 #[cfg(test)]
 mod plan_tests {
-    use super::*;
+    use crate::build::*;
     use sofi_testkit::fixture;
 
     fn unpack_ui(dir: &Path) -> io::Result<()> {

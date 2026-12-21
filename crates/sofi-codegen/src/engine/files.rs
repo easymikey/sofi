@@ -6,22 +6,22 @@ use quote::{ToTokens, format_ident};
 use sofi_types::element::TagName;
 use syn::parse_quote;
 
-use super::error::GenerationError;
-use super::{
-    FileContext, ModuleSource, Names, RustFile, VerifiedBodies, banner, field_base, field_ident,
-};
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 use crate::backend::{ComponentMemberRole, ComponentModulePlan};
+use crate::engine::error::GenerationError;
+use crate::engine::{
+    FileContext, ModuleSource, Names, RustFile, VerifiedBodies, banner, field_base, field_ident,
+};
 use crate::ir::Element;
 
 /// The files of a split module.
-pub(super) struct ModuleFiles {
+pub(in crate::engine) struct ModuleFiles {
     /// `mod.rs`: shared items and the element modules.
-    pub(super) shared: RustFile,
+    pub(in crate::engine) shared: RustFile,
     /// File name and text of each element module.
-    pub(super) files: Vec<(String, RustFile)>,
+    pub(in crate::engine) files: Vec<(String, RustFile)>,
     /// The Cargo feature dependencies when the modules are individually gated.
-    pub(super) features: Option<BTreeMap<String, Vec<String>>>,
+    pub(in crate::engine) features: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// Describes how `mod.rs` links and gates each element's file.
@@ -213,7 +213,7 @@ fn partition_items<T>(
 /// each element file holds its struct and the items only it references; `mod.rs`
 /// reaches the files as `layout` says. Each file gets the macro bodies of its
 /// own placeholders, so they keep their formatting.
-pub(super) fn split_with(
+pub(in crate::engine) fn split_with(
     module_source: ModuleSource,
     elements: &[Element],
     structs: &[String],
@@ -373,7 +373,7 @@ fn dependencies(
         .iter()
         .filter_map(|(key, names, _)| Some((key.as_deref()?, names)))
         .filter(|(key, _)| included(key))
-        .fold(BTreeMap::<_, super::Seen<_>>::new(), |mut deps, (key, names)| {
+        .fold(BTreeMap::<_, crate::engine::Seen<_>>::new(), |mut deps, (key, names)| {
             let refs = deps.entry(key).or_default();
             let local =
                 names.iter().map(String::as_str).filter(|&name| name != key && included(name));
@@ -385,9 +385,12 @@ fn dependencies(
         .collect()
 }
 
-fn add_references<'a>(refs: &mut super::Seen<&'a str>, names: impl Iterator<Item = &'a str>) {
+fn add_references<'a>(
+    refs: &mut crate::engine::Seen<&'a str>,
+    names: impl Iterator<Item = &'a str>,
+) {
     names.for_each(|name| {
-        super::record(refs, name);
+        crate::engine::record(refs, name);
     });
 }
 
@@ -542,18 +545,18 @@ fn closure<'a>(
     seen: BTreeSet<&'a str>,
     frontier: impl IntoIterator<Item = &'a str>,
 ) -> BTreeSet<&'a str> {
-    let mut visited: super::Seen<_> =
+    let mut visited: crate::engine::Seen<_> =
         seen.into_iter().enumerate().map(|(index, key)| (key, index)).collect();
     let first: BTreeSet<&'a str> = frontier
         .into_iter()
-        .filter(|name| allowed(name) && super::record(&mut visited, *name))
+        .filter(|name| allowed(name) && crate::engine::record(&mut visited, *name))
         .collect();
     drop(
         core::iter::successors(Some(first).filter(|f| !f.is_empty()), |current| {
             let next: BTreeSet<&'a str> = current
                 .iter()
                 .flat_map(|name| deps.get(name).into_iter().flatten().copied())
-                .filter(|name| allowed(name) && super::record(&mut visited, *name))
+                .filter(|name| allowed(name) && crate::engine::record(&mut visited, *name))
                 .collect();
             (!next.is_empty()).then_some(next)
         })
@@ -733,7 +736,7 @@ fn key(item: &syn::Item) -> Option<String> {
 /// struct does not tie the two. A macro body behind a placeholder in `item`
 /// counts as part of it.
 fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
-    let mut names = super::Seen::default();
+    let mut names = crate::engine::Seen::default();
     if let syn::Item::Enum(item) = item {
         item.variants
             .iter()
@@ -741,7 +744,7 @@ fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
     } else {
         collect_idents(item.to_token_stream(), &mut names);
     }
-    let in_bodies = names.keys().fold(super::Seen::default(), |mut refs, name| {
+    let in_bodies = names.keys().fold(crate::engine::Seen::default(), |mut refs, name| {
         collect_idents(bodies.tokens(name), &mut refs);
         refs
     });
@@ -750,12 +753,12 @@ fn refs(item: &syn::Item, bodies: &VerifiedBodies) -> BTreeSet<String> {
 
 /// Identifiers that are unqualified or follow `self::`.
 pub(crate) fn idents(tokens: TokenStream) -> BTreeSet<String> {
-    let mut names = super::Seen::default();
+    let mut names = crate::engine::Seen::default();
     collect_idents(tokens, &mut names);
     names.into_keys().collect()
 }
 
-fn collect_idents(tokens: TokenStream, names: &mut super::Seen<String>) {
+fn collect_idents(tokens: TokenStream, names: &mut crate::engine::Seen<String>) {
     tokens.into_iter().fold((0, false), |prefix, tree| tree_idents(prefix, tree, names));
 }
 
@@ -763,11 +766,11 @@ fn collect_idents(tokens: TokenStream, names: &mut super::Seen<String>) {
 fn tree_idents(
     (colons, after_self): (usize, bool),
     tree: TokenTree,
-    names: &mut super::Seen<String>,
+    names: &mut crate::engine::Seen<String>,
 ) -> (usize, bool) {
     match tree {
         TokenTree::Ident(ident) if colons < 2 || after_self => {
-            super::record(names, ident.to_string());
+            crate::engine::record(names, ident.to_string());
             (0, ident == "self")
         }
         TokenTree::Group(group) => {
@@ -786,7 +789,7 @@ mod tests {
     use quote::ToTokens as _;
     use syn::parse_quote;
 
-    use super::{Gating, Link, ModuleLayout, closure, partition_items, split_with};
+    use crate::engine::files::{Gating, Link, ModuleLayout, closure, partition_items, split_with};
     use crate::{
         backend::{ComponentMemberRole, ComponentModulePlan, RuntimeHelper},
         engine::{Bodies, ModuleSource},

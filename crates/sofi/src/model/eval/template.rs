@@ -1,8 +1,8 @@
 //! Template literal expansion, coarse patterns and concrete string matching.
 
-use super::expression::eval_ts_type;
-use super::ir::{EvalType, finite_number, make_union};
-use super::{EvalScope, EvalState};
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::ir::{EvalType, finite_number, make_union};
+use crate::model::eval::{EvalScope, EvalState};
 use oxc_ast::ast::{TSTemplateLiteralType, TemplateElement};
 
 const MAX_UNION_VARIANTS: usize = 4096;
@@ -16,12 +16,12 @@ enum HoleKind {
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) struct TemplatePattern {
+pub(in crate::model::eval) struct TemplatePattern {
     quasis: Vec<String>,
     holes: Vec<HoleKind>,
 }
 
-pub(super) fn eval_tpl_lit<'ar, 'a>(
+pub(in crate::model::eval) fn eval_tpl_lit<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     tpl: &'a TSTemplateLiteralType<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -184,7 +184,7 @@ impl From<TemplatePattern> for EvalType<'_> {
     }
 }
 
-pub(super) fn tpl_quasi_str<'a>(elem: &TemplateElement<'a>) -> &'a str {
+pub(in crate::model::eval) fn tpl_quasi_str<'a>(elem: &TemplateElement<'a>) -> &'a str {
     elem.value.cooked.as_ref().unwrap_or(&elem.value.raw).as_str()
 }
 
@@ -248,7 +248,7 @@ fn tpl_slot_strings<'s>(ty: &'s EvalType<'_>) -> Option<Vec<&'s str>> {
     }
 }
 
-pub(super) fn matches_concrete_pattern(text: &str, pat: &TemplatePattern) -> bool {
+pub(in crate::model::eval) fn matches_concrete_pattern(text: &str, pat: &TemplatePattern) -> bool {
     let Some((first, rest_quasis)) = pat.quasis.split_first() else {
         return false;
     };

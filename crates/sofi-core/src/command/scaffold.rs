@@ -1,12 +1,12 @@
 //! Guarded edits for the Cargo half of `init --build-rs`. Keep an existing dependency source.
-use super::init::Error;
 use crate::codegen::Backend;
+use crate::command::init::Error;
 use std::path::PathBuf;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
 type Edit = (PathBuf, String);
 
-pub(super) fn build_features(backend: Backend) -> impl Iterator<Item = &'static str> {
+pub(in crate::command) fn build_features(backend: Backend) -> impl Iterator<Item = &'static str> {
     core::iter::once("build").chain((backend != Backend::Html).then_some(backend.name()))
 }
 
@@ -45,7 +45,7 @@ fn ensure_feature(features: &mut Array, required: &str) {
 }
 
 /// The selected config can itself be the Cargo manifest. Return only one edit per file.
-pub(super) fn edits(
+pub(in crate::command) fn edits(
     config: Edit,
     manifest: Option<Edit>,
     backend: Backend,
@@ -63,7 +63,7 @@ pub(super) fn edits(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::scaffold::*;
     use miette::Diagnostic as _;
 
     #[rstest::rstest]

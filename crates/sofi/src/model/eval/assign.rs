@@ -1,21 +1,21 @@
 //! Three-valued structural assignability for `extends` and utility types.
 
-use super::ir::{
+use crate::model::Presence;
+use crate::model::eval::ir::{
     EvalObject, EvalTupleElem, EvalType, ObjectLayer, PropKey, TupleKind, object_is_empty,
 };
-use super::object::{lookup_object_prop, obj_keys};
-use super::template::matches_concrete_pattern;
-use super::{EvalState, tick_state};
-use crate::model::Presence;
+use crate::model::eval::object::{lookup_object_prop, obj_keys};
+use crate::model::eval::template::matches_concrete_pattern;
+use crate::model::eval::{EvalState, tick_state};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Extends {
+pub(in crate::model::eval) enum Extends {
     Always,
     Never,
     Unknown,
 }
 
-pub(super) fn eval_assignable<'a>(
+pub(in crate::model::eval) fn eval_assignable<'a>(
     lhs: &EvalType<'a>,
     rhs: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
@@ -255,7 +255,7 @@ const fn bool_unknown_or_never(same: bool) -> Extends {
     if same { Extends::Unknown } else { Extends::Never }
 }
 
-pub(super) const fn bool_extends(ok: bool) -> Extends {
+pub(in crate::model::eval) const fn bool_extends(ok: bool) -> Extends {
     if ok { Extends::Always } else { Extends::Never }
 }
 

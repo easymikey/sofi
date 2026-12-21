@@ -10,7 +10,7 @@ use std::{
 struct InvalidName;
 
 fn invalid_name(name: &str) -> clap::Error {
-    let name = super::safe_argument(name);
+    let name = crate::safe_argument(name);
     let mut failure = clap::Error::raw(
         clap::error::ErrorKind::Io,
         format!("cannot create {name:?}: {InvalidName}\n"),
@@ -24,7 +24,7 @@ fn invalid_name(name: &str) -> clap::Error {
     failure
 }
 
-pub(super) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
+pub(crate) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
     if !name.starts_with(|c: char| c.is_ascii_lowercase())
         || !name
             .bytes()

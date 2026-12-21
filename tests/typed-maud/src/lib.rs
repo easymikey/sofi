@@ -109,7 +109,7 @@ pub fn form() -> maud::Markup {
 
 #[cfg(test)]
 mod tests {
-    use super::{library, ui};
+    use crate::{library, ui};
     mod kit {
         include!(concat!(env!("OUT_DIR"), "/style_slot.rs"));
     }

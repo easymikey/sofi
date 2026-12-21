@@ -148,7 +148,7 @@ fn response_body(
 /// The tarball at `tarball` of `package`; it gets the `.npmrc` token whose key
 /// is the longest prefix of its URL, so no host without a key sees a token.
 /// A redirect goes without the token: ureq drops `Authorization` when it follows one.
-pub(super) fn download_tarball(
+pub(in crate::shell) fn download_tarball(
     http: &HttpPool,
     package: &fetch::Package,
     tarball: &TarballUrl,
@@ -266,7 +266,7 @@ mod tests {
     use sofi_core::{npmrc::Registries, secret::Text};
     use sofi_testkit::serve_once;
 
-    use super::*;
+    use crate::shell::http::*;
     use crate::shell::tiny;
 
     #[rstest]

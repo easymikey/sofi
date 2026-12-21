@@ -154,9 +154,9 @@ mod tests {
     #[cfg(unix)]
     use rstest::rstest;
 
-    use super::*;
     #[cfg(unix)]
     use crate::shell::chmod;
+    use crate::shell::listing::*;
 
     #[test]
     fn bundle_listing_enters_only_selected_documentation_and_test_paths() {

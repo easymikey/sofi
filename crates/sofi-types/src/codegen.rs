@@ -846,7 +846,7 @@ pub use crate::error::{Error, Errors, PlacementProblem, Source};
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::codegen::*;
 
     #[test]
     fn data_attribute_names_exclude_non_ascii_tag_characters() {

@@ -2,7 +2,7 @@
 use core::fmt::{self, Display};
 use sofi_types::element::TagName;
 
-pub(super) struct Rule<'a>(pub(super) &'a TagName);
+pub(crate) struct Rule<'a>(pub(crate) &'a TagName);
 
 impl Display for Rule<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -79,7 +79,7 @@ pub fn bundle_head(url: &str, tags: &[&TagName]) -> String {
     )
 }
 
-pub(super) fn fouc_guard(tags: &[&TagName]) -> Option<String> {
+pub(crate) fn fouc_guard(tags: &[&TagName]) -> Option<String> {
     (!tags.is_empty())
         .then(|| format!("<style>{}</style><script>{}</script>", FoucCss(tags), FoucGuardJs(tags)))
 }

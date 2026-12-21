@@ -20,7 +20,7 @@ fn why(dir: &Path, args: &[&str]) -> io::Result<Output> {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::why::*;
 
     #[rstest]
     #[case::text(&["lit"], "@acme/ui-kit > lit\n")]

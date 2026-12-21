@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
 #[cfg(feature = "cli")]
-use super::{Config, ConfigEntries, checked_registry, validation};
-use super::{ConfigLocation, DEPENDENCIES, Error, PINS, Problem, Source, default_output};
+use crate::config::{Config, ConfigEntries, checked_registry, validation};
+use crate::config::{ConfigLocation, DEPENDENCIES, Error, PINS, Problem, Source, default_output};
 use crate::{
     codegen::Backend,
     integrity::Integrity,
@@ -67,7 +67,7 @@ pub struct DependencyEdit {
 }
 
 /// The config file as written, comments and layout kept, for the commands
-/// that edit it; it reads the same keys as [`ConfigEntries`](super::ConfigEntries).
+/// that edit it; it reads the same keys as [`ConfigEntries`](crate::config::ConfigEntries).
 #[derive(Debug, Clone)]
 pub struct ConfigDocument {
     doc: DocumentMut,

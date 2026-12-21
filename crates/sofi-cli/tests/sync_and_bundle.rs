@@ -20,11 +20,11 @@ fn sofi_in_with_home(dir: &Path, home: &Path, args: &[&str]) -> TestResult<Outpu
         .output()?)
 }
 
-pub(super) fn fixture(name: &str) -> PathBuf {
+pub(crate) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
 }
 
-pub(super) fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
+pub(crate) fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
     std::fs::create_dir_all(dst)?;
     std::fs::read_dir(src)?.try_for_each(|entry| copy_entry(dst, &entry?))
 }
@@ -53,7 +53,7 @@ fn enable_lit_dep(kit: &Path) -> TestResult {
     Ok(())
 }
 
-pub(super) fn setup_cached_lit(project: &Path) -> TestResult<String> {
+pub(crate) fn setup_cached_lit(project: &Path) -> TestResult<String> {
     let integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz")?.parse::<Integrity>()?;
     let pkg = project.join("cache/npm").join(integrity.cache_path());
     std::fs::create_dir_all(&pkg)?;
@@ -65,7 +65,7 @@ pub(super) fn setup_cached_lit(project: &Path) -> TestResult<String> {
     Ok(integrity.to_string())
 }
 
-pub(super) fn find_bundle_file(vendor_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn find_bundle_file(vendor_dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(vendor_dir)
         .ok()?
         .flatten()
@@ -83,7 +83,7 @@ fn is_bundle_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::sync_and_bundle::*;
 
     #[cfg(unix)]
     #[rstest::rstest]

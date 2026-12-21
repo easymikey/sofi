@@ -1,19 +1,19 @@
 //! Indexed access and `keyof` across objects, arrays, tuples and unions.
 
-use super::expression::eval_ts_type;
-use super::ir::{
+use crate::model::Presence;
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::ir::{
     EvalObject, EvalTupleElem, EvalType, NumKey, ObjectLayer, PropKey, TupleKind, eval_key,
     make_union, number_literal, union_items,
 };
-use super::object::{lookup_object_prop, obj_keys};
-use super::template::TemplatePattern;
-use super::{EvalScope, EvalState, record_cutoff, tick_state};
-use crate::model::Presence;
+use crate::model::eval::object::{lookup_object_prop, obj_keys};
+use crate::model::eval::template::TemplatePattern;
+use crate::model::eval::{EvalScope, EvalState, record_cutoff, tick_state};
 use oxc_ast::ast::{TSIndexedAccessType, TSTypeOperator, TSTypeOperatorOperator};
 use oxc_ecmascript::ToUint32 as _;
 use std::collections::BTreeSet;
 
-pub(super) fn eval_indexed_access<'ar, 'a>(
+pub(in crate::model::eval) fn eval_indexed_access<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     access: &'a TSIndexedAccessType<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -105,7 +105,9 @@ fn index_object<'a>(
         .unwrap_or(EvalType::Unresolved)
 }
 
-pub(super) fn index_tuple_by_number<'a>(elems: &[EvalTupleElem<'a>]) -> EvalType<'a> {
+pub(in crate::model::eval) fn index_tuple_by_number<'a>(
+    elems: &[EvalTupleElem<'a>],
+) -> EvalType<'a> {
     let arms = elems.iter().map(tuple_elem_value);
     make_union(arms)
 }
@@ -147,7 +149,7 @@ fn tuple_length_type<'a>(elems: &[EvalTupleElem<'a>]) -> EvalType<'a> {
     i32::try_from(elems.len()).ok().map(f64::from).map(number_literal).unwrap_or(EvalType::Number)
 }
 
-pub(super) fn index_by_key<'a>(
+pub(in crate::model::eval) fn index_by_key<'a>(
     obj: &EvalType<'a>,
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
@@ -197,7 +199,7 @@ fn index_sig_broad_value<'a>(
     Some(value.eval(state))
 }
 
-pub(super) enum IndexKey<'s, 'a> {
+pub(in crate::model::eval) enum IndexKey<'s, 'a> {
     String(Option<&'s str>),
     Number(Option<&'s str>),
     Pattern(&'s TemplatePattern),
@@ -205,7 +207,7 @@ pub(super) enum IndexKey<'s, 'a> {
     Unsupported,
 }
 
-pub(super) fn index_key<'s, 'a>(ty: &'s EvalType<'a>) -> IndexKey<'s, 'a> {
+pub(in crate::model::eval) fn index_key<'s, 'a>(ty: &'s EvalType<'a>) -> IndexKey<'s, 'a> {
     match ty {
         EvalType::String => IndexKey::String(None),
         EvalType::Number => IndexKey::Number(None),
@@ -243,7 +245,7 @@ fn sig_key_matches_broad(sig_key: &EvalType<'_>, numeric_only: bool) -> bool {
     }
 }
 
-pub(super) fn eval_operator<'ar, 'a>(
+pub(in crate::model::eval) fn eval_operator<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     op: &'a TSTypeOperator<'a>,
     state: &mut EvalState<'ar, 'a>,

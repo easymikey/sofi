@@ -195,7 +195,7 @@ fn answer(path: &str, authorized: bool, base: &str, advisories: &str) -> (&'stat
 
 #[cfg(test)]
 mod tests {
-    use super::{ADVISORIES, answer};
+    use crate::support::{ADVISORIES, answer};
 
     #[test]
     fn scoped_packument_requires_encoded_slash() {

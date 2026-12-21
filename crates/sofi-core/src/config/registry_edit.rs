@@ -1,13 +1,13 @@
 //! Edit a scope route while keeping registry names and endpoint TLS settings.
 use toml_edit::{Array, Item, TableLike, Value, value};
 
-use super::{
+use crate::config::edit::{
     DEPENDENCIES, Error, REGISTRY, RegistryUrl, SettingsTable, registry_table, registry_tables,
     write_registry_url,
 };
 use crate::package_name::PackageScope;
 
-pub(super) fn set_scope(
+pub(in crate::config::edit) fn set_scope(
     SettingsTable { table: settings, path }: SettingsTable<'_>,
     scope: &str,
     url: &RegistryUrl,

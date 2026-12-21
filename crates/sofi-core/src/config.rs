@@ -750,7 +750,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::{Error as ConfigError, *};
+    use crate::config::{Error as ConfigError, *};
     use crate::{
         file::{self, File},
         integrity::Integrity,

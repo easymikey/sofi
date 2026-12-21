@@ -3,7 +3,7 @@ include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::bundle_assets::*;
 
     #[test]
     fn exports_the_css_vocabulary_for_consumers() {

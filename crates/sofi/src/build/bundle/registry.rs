@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::BundleError;
+use crate::build::bundle::BundleError;
 use crate::{
     PackageId, PackageName,
     packages::exports::{ResolverFs, is_relative_or_internal, split_bare},
@@ -43,8 +43,8 @@ impl RegisteredPackage {
 /// Maps package names (`@scope/pkg` or `pkg`) to their package directories on disk.
 #[derive(Debug, Clone)]
 pub struct PackageRegistry {
-    pub(super) by_name: BTreeMap<PackageName, RegisteredPackage>,
-    pub(super) locked_entries: Option<BTreeMap<String, PathBuf>>,
+    pub(in crate::build::bundle) by_name: BTreeMap<PackageName, RegisteredPackage>,
+    pub(in crate::build::bundle) locked_entries: Option<BTreeMap<String, PathBuf>>,
 }
 
 impl PackageRegistry {
@@ -61,7 +61,7 @@ impl PackageRegistry {
 
     /// Resolves a bare module specifier (e.g. `@shoelace-style/shoelace/dist/components/button/button.js`
     /// or `lit/decorators.js`) using the registered packages and `oxc_resolver`.
-    pub(super) fn resolve_bare(
+    pub(in crate::build::bundle) fn resolve_bare(
         &self,
         resolver: &BrowserResolver,
         specifier: &str,
@@ -70,7 +70,7 @@ impl PackageRegistry {
     }
 
     /// Resolves an import specifier encountered inside `importer_file`.
-    pub(super) fn resolve_from_file(
+    pub(in crate::build::bundle) fn resolve_from_file(
         &self,
         resolver: &BrowserResolver,
         importer_file: &Path,
@@ -79,7 +79,7 @@ impl PackageRegistry {
         resolve_from_file_in(&self.by_name, resolver, importer_file, specifier)
     }
 
-    pub(super) fn package_relative(
+    pub(in crate::build::bundle) fn package_relative(
         &self,
         route: Option<&PackageName>,
         file: &Path,
@@ -242,8 +242,8 @@ fn owning_package<'a>(
 
 type Resolver = ResolverGeneric<ResolverFs>;
 
-pub(super) struct BrowserResolver {
-    pub(super) oversized: std::sync::mpsc::Receiver<PathBuf>,
+pub(in crate::build::bundle) struct BrowserResolver {
+    pub(in crate::build::bundle) oversized: std::sync::mpsc::Receiver<PathBuf>,
     local: Resolver,
     aliases: Option<Resolver>,
 }
@@ -259,7 +259,7 @@ fn alias_root<'a>(name: &str, pkg: &'a RegisteredPackage) -> Option<&'a str> {
     .then_some(root)
 }
 
-pub(super) fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
+pub(in crate::build::bundle) fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
     let base = browser_resolver();
     let alias = registry
         .by_name
@@ -275,7 +275,7 @@ pub(super) fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
     BrowserResolver { aliases, ..base }
 }
 
-pub(super) fn browser_resolver() -> BrowserResolver {
+pub(in crate::build::bundle) fn browser_resolver() -> BrowserResolver {
     let (fs, oversized) = ResolverFs::reporting();
     let local = Resolver::new_with_file_system(
         fs,

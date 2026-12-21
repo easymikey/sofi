@@ -1,4 +1,4 @@
-use super::*;
+use crate::build::catalog::*;
 use crate::used::{SourceFile, SourceKind};
 
 fn mentions<'a>(tags: impl Iterator<Item = &'a TagName>) -> UsedMentions {

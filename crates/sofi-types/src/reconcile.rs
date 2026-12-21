@@ -441,7 +441,7 @@ fn is_immediate_rs_child(path: &Path, module_dirs: &BTreeSet<&Path>) -> bool {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::reconcile::*;
 
     fn generated_file(body: &str) -> String {
         format!("{GENERATED_HEADER} from a.json\n{body}")

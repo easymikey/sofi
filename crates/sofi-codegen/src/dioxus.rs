@@ -540,7 +540,7 @@ fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeS
 
 #[cfg(test)]
 mod tests {
-    use super::{TokenStream, rsx_body, rsx_literal};
+    use crate::dioxus::{TokenStream, rsx_body, rsx_literal};
     use quote::quote;
     use rstest::rstest;
 

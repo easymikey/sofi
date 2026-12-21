@@ -13,7 +13,7 @@ use sofi_core::{
 #[diagnostic(code(SOFI0002), help("run `sofi explain --list` to see the available codes"))]
 struct UnknownCode;
 
-pub(super) fn run(args: &clap::ArgMatches) -> ExitCode {
+pub(crate) fn run(args: &clap::ArgMatches) -> ExitCode {
     let format = args.get_one::<Format>("format").copied().unwrap_or(Format::Text);
     if args.get_flag("list") {
         let lines = diagnostics::entries().map(|entry| summary(entry, format));

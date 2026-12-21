@@ -7,7 +7,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::{quote, quote_spanned};
 use syn::{Error, Result, Token, braced, parse::ParseStream, spanned::Spanned, token};
 
-pub(super) enum Target<'a> {
+pub(crate) enum Target<'a> {
     Generated {
         tag: &'a str,
         schema: Resolved<'a>,
@@ -71,7 +71,7 @@ fn children(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> Result<To
     Ok(quote! { .#method(::maud::html! { #body }) })
 }
 
-pub(super) fn element(
+pub(crate) fn element(
     kit: &Kit,
     input: ParseStream<'_>,
     tag: &str,

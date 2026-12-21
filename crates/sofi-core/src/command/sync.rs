@@ -207,7 +207,7 @@ fn sync_report(generated: Generated<SyncGenerateStep>) -> Report {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::sync::*;
     use crate::{
         cli::{pending_requests, round_error, run, sofi_toml_only},
         event::Verbosity,

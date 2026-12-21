@@ -1,5 +1,5 @@
 //! Resolves only locked cache directories and explicitly configured local inputs.
-use super::{BuildError, OutputMode, invalid};
+use crate::build::{BuildError, OutputMode, invalid};
 use crate::{
     Cache, PackageId, PackageName, Pins,
     files::read::{scan_error, scan_metadata},
@@ -19,17 +19,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct Library {
+pub(in crate::build) struct Library {
     pub name: PackageName,
     pub manifest: PathBuf,
     pub settings: CodegenSettings,
     pub bundle: Option<String>,
 }
 
-pub(super) struct Project {
+pub(in crate::build) struct Project {
     root: PathBuf,
     pub entry_files: BTreeMap<String, PathBuf>,
-    pub packages: BTreeMap<PackageName, super::bundle::RegisteredPackage>,
+    pub packages: BTreeMap<PackageName, crate::build::bundle::RegisteredPackage>,
     pub cached: Vec<(PackageId, PathBuf)>,
     pub local: Vec<PathBuf>,
     pub libs: Vec<Library>,
@@ -45,13 +45,13 @@ pub(super) struct Project {
     pub data_attributes: Option<crate::plan::elements::DataAttributes>,
 }
 
-pub(super) struct Fingerprint {
+pub(in crate::build) struct Fingerprint {
     pub key: String,
     pub watches: BTreeSet<PathBuf>,
 }
 
 fn file_at(path: PathBuf) -> io::Result<File> {
-    match super::text_bytes(&path) {
+    match crate::build::text_bytes(&path) {
         Ok(bytes) => Ok(File::Found { path, bytes, mode: None }),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(File::Missing { path }),
         Err(err) => Err(err),
@@ -92,7 +92,7 @@ fn descend(root: &Path, path: PathBuf) -> io::Result<(Vec<PathBuf>, Option<PathB
     Ok((paths, None))
 }
 
-pub(super) fn load(
+pub(in crate::build) fn load(
     root: &Path,
     out: &Path,
     cache: Option<&Cache>,
@@ -163,7 +163,7 @@ pub(super) fn load(
         prefix,
         module,
         backend,
-        mode: super::output_mode(),
+        mode: crate::build::output_mode(),
         scan,
         #[cfg(feature = "maud")]
         data_attributes: config.build.data_attributes.take(),
@@ -180,7 +180,7 @@ pub(super) fn load(
     project.local = local.into_iter().flatten().collect();
     project.libs = libs.into_iter().flatten().collect();
     project.backend = head_backend(&project.libs, config.build.backend)?;
-    super::catalog::validate_backends(&project)?;
+    crate::build::catalog::validate_backends(&project)?;
     let (facts, additional) = collect_inputs(&project, out)?;
     let watches = watches.into_iter().chain(additional).collect();
     let inputs =
@@ -237,7 +237,8 @@ fn add(
     };
     let local = matches!(source, Source::Path(_)).then(|| root.clone());
     let package: PackageJson =
-        serde_json::from_slice(&super::text_bytes(&root.join("package.json"))?).map_err(invalid)?;
+        serde_json::from_slice(&crate::build::text_bytes(&root.join("package.json"))?)
+            .map_err(invalid)?;
     if package.name.as_ref() != Some(name) {
         return Err(invalid(format!("package.json at {} does not name {name}", root.display())));
     }
@@ -245,7 +246,7 @@ fn add(
     project
         .packages
         .entry(name.clone())
-        .or_insert_with(|| super::bundle::RegisteredPackage::resolved(&root, &package));
+        .or_insert_with(|| crate::build::bundle::RegisteredPackage::resolved(&root, &package));
     let id =
         package.version.as_ref().map(|v| format!("{name}@{v}")).unwrap_or_else(|| name.to_string());
     let cached_root = local.is_none().then(|| fs::canonicalize(&root)).transpose()?;
@@ -376,14 +377,14 @@ fn asset(project: &mut Project, dest: String, path: PathBuf) -> io::Result<()> {
 }
 
 // Cargo may relink a path build-dependency without changing its published version.
-pub(super) struct ToolIdentity {
+pub(in crate::build) struct ToolIdentity {
     executable: PathBuf,
     modified_nanos: u128,
     len: u64,
 }
 
 impl ToolIdentity {
-    pub(super) fn current() -> io::Result<Self> {
+    pub(in crate::build) fn current() -> io::Result<Self> {
         let executable = crate::build_host::executable()?;
         let metadata = fs::metadata(&executable)?;
         let modified =
@@ -427,7 +428,7 @@ fn collect_inputs(
             Ok(real)
         })
         .collect::<io::Result<_>>()?;
-    let mut index = super::digests::Index::load(out)?;
+    let mut index = crate::build::digests::Index::load(out)?;
     facts.iter_mut().try_for_each(|(path, content)| {
         index.hash(path, |p| fs::open(p)).map(|digest| *content = digest)
     })?;
@@ -472,7 +473,7 @@ fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
-pub(super) fn mentions(project: &Project) -> io::Result<UsedMentions> {
+pub(in crate::build) fn mentions(project: &Project) -> io::Result<UsedMentions> {
     if !project.scan.is_empty() {
         let files =
             crate::files::read::project_sources_with_scan(&project.root, None, &project.scan)?;
@@ -573,13 +574,16 @@ mod url_policy_tests {
     #[case::encoded("assets/%2e", (false, false))]
     #[case::control("main\n.js", (false, false))]
     fn asset_and_import_map_paths(#[case] path: &str, #[case] expected: (bool, bool)) {
-        assert_eq!((super::safe_url(path), sofi_types::exports::safe_url_path(path)), expected);
+        assert_eq!(
+            (crate::build::project::safe_url(path), sofi_types::exports::safe_url_path(path)),
+            expected
+        );
     }
 }
 
 #[cfg(test)]
 mod fingerprint_tests {
-    use super::*;
+    use crate::build::project::*;
     use sofi_testkit::fixture;
 
     #[cfg(unix)]

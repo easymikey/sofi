@@ -1,11 +1,11 @@
 //! Conditional distribution and `infer` matching, including template captures.
 
-use super::assign::{Extends, bool_extends, eval_assignable};
-use super::expression::eval_ts_type;
-use super::index::index_tuple_by_number;
-use super::ir::{EvalType, NumKey, eval_key, finite_number, make_union, union_items};
-use super::template::tpl_quasi_str;
-use super::{
+use crate::model::eval::assign::{Extends, bool_extends, eval_assignable};
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::index::index_tuple_by_number;
+use crate::model::eval::ir::{EvalType, NumKey, eval_key, finite_number, make_union, union_items};
+use crate::model::eval::template::tpl_quasi_str;
+use crate::model::eval::{
     BoundParam, EvalScope, EvalState, MAX_EVAL_STEPS, env_lookup, push_frame, record_cutoff,
     tick_state,
 };
@@ -16,7 +16,7 @@ use oxc_ast::ast::{
 };
 use oxc_syntax::number::ToJsString as _;
 
-pub(super) fn eval_conditional<'ar, 'a>(
+pub(in crate::model::eval) fn eval_conditional<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     cond: &'a TSConditionalType<'a>,
     state: &mut EvalState<'ar, 'a>,

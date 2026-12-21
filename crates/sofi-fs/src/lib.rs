@@ -357,7 +357,7 @@ pub fn file_type(entry: &DirEntry) -> io::Result<fs::FileType> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::*;
     #[test]
     fn oversized_text_stream_reads_only_one_extra_byte() {
         let mut bytes = &b"abcde"[..];

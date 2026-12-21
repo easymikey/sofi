@@ -1,6 +1,6 @@
 //! A disposable `OUT_DIR` index. The fingerprint uses only paths and content digests,
 //! never filesystem timestamps. Unknown metadata means read the file, not cache it.
-use super::{digest, safe_destination, write_changed};
+use crate::build::{digest, safe_destination, write_changed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sofi_fs as fs;
@@ -38,7 +38,7 @@ fn stamp(_: &fs::Metadata) -> Option<Stamp> {
 }
 
 #[derive(Default)]
-pub(super) struct Index {
+pub(in crate::build) struct Index {
     previous: BTreeMap<String, (Stamp, String)>,
     current: BTreeMap<String, (Stamp, String)>,
     certified_at: Option<u128>,
@@ -48,17 +48,17 @@ pub(super) struct Index {
 const NAME: &str = "sofi-local-digests-v1.json";
 
 impl Index {
-    pub(super) fn load(out: &Path) -> io::Result<Self> {
+    pub(in crate::build) fn load(out: &Path) -> io::Result<Self> {
         let path = safe_destination(out, Path::new(NAME))?;
         Ok(fs::open(path).map(read_index).unwrap_or_default())
     }
 
-    pub(super) fn save(&self, out: &Path) -> io::Result<()> {
+    pub(in crate::build) fn save(&self, out: &Path) -> io::Result<()> {
         let path = safe_destination(out, Path::new(NAME))?;
         save_index(&path, self)
     }
 
-    pub(super) fn hash(
+    pub(in crate::build) fn hash(
         &mut self,
         path: &Path,
         open: impl FnOnce(&Path) -> io::Result<fs::File>,

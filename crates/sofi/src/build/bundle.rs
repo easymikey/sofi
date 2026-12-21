@@ -6,20 +6,20 @@ mod registry;
 mod trace;
 
 pub use error::BundleError;
-pub(super) use link::bundle_entries;
+pub(in crate::build) use link::bundle_entries;
 pub use link::{BundledJs, bundle_esm};
 pub use registry::PackageRegistry;
-pub(super) use registry::{RegisteredPackage, preloaded};
+pub(in crate::build) use registry::{RegisteredPackage, preloaded};
 pub use trace::reachable_package_files;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use super::{
+    use crate::PackageId;
+    use crate::build::bundle::*;
+    use crate::build::bundle::{
         link::minify_esm,
         registry::{browser_resolver, canonicalize_or_keep},
     };
-    use crate::PackageId;
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;
     use oxc_span::SourceType;

@@ -36,7 +36,7 @@ fn loosen_ranges(dir: &Path) -> TestResult {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::update::*;
 
     /// A project that added `specs` (each asking `~1.0.0`, which pins 1.0.0).
     fn added(registry: &MiniRegistry, specs: &[&str]) -> AddRun {

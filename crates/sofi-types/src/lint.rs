@@ -200,7 +200,7 @@ fn write_quoted(f: &mut fmt::Formatter<'_>, allowed: &[String]) -> fmt::Result {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::lint::*;
 
     fn tag() -> TagName {
         "sl-button".parse().unwrap()

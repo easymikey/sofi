@@ -47,7 +47,7 @@ impl Command for Fetch {
 }
 
 /// The packages the `[pins]` of the config file name, each path library of it checked.
-pub(super) fn config_packages(
+pub(in crate::command) fn config_packages(
     project: Project<'_>,
     fetch: Fetch,
 ) -> Plan<'_, ProjectPackages, Loaded> {
@@ -61,7 +61,7 @@ pub(super) fn config_packages(
 
 /// The selected project file, not necessarily the path asked for on the command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum PackageSource {
+pub(in crate::command) enum PackageSource {
     Config(PathBuf),
     Manifest(PathBuf),
 }
@@ -69,13 +69,13 @@ pub(super) enum PackageSource {
 /// The packages and library folders to fetch or vendor and the file that selected them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-pub(super) struct ProjectPackages {
-    pub(super) source: PackageSource,
-    pub(super) libraries: Vec<PathBuf>,
-    pub(super) assets: config::Assets,
-    pub(super) bundles: config::Bundles,
-    pub(super) vendor: Option<config::VendorConfig>,
-    pub(super) pins: Pins,
+pub(in crate::command) struct ProjectPackages {
+    pub(in crate::command) source: PackageSource,
+    pub(in crate::command) libraries: Vec<PathBuf>,
+    pub(in crate::command) assets: config::Assets,
+    pub(in crate::command) bundles: config::Bundles,
+    pub(in crate::command) vendor: Option<config::VendorConfig>,
+    pub(in crate::command) pins: Pins,
     routes: Routes,
 }
 
@@ -92,7 +92,7 @@ impl ProjectPackages {
         }
     }
 
-    pub(super) fn config_dir(&self) -> Option<&Path> {
+    pub(in crate::command) fn config_dir(&self) -> Option<&Path> {
         match &self.source {
             PackageSource::Config(path) => path.parent(),
             PackageSource::Manifest(_) => None,
@@ -159,7 +159,7 @@ impl Paths for LibraryRequirements {
 /// the registries of the `.npmrc` in the folder.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-pub(super) struct Library {
+pub(in crate::command) struct Library {
     dir: PathBuf,
     roots: Requirements,
     registries: Registries,
@@ -188,7 +188,7 @@ impl Resolvable for Library {
 
 /// The package.json nearest `manifest`, its dependencies resolved through the
 /// registry as `sofi add` resolves a path library's: no lock of the library is read.
-pub(super) fn resolve_manifest_dependencies<'w>(
+pub(in crate::command) fn resolve_manifest_dependencies<'w>(
     project: Project<'w>,
     manifest: &Path,
 ) -> Plan<'w, Resolved<Library>, stage::Resolved> {
@@ -203,7 +203,7 @@ pub(super) fn resolve_manifest_dependencies<'w>(
 }
 
 /// The pins the search made for the library, as what `vendor` starts from.
-pub(super) fn packages_from_resolution(
+pub(in crate::command) fn packages_from_resolution(
     resolved: Resolved<Library>,
     manifest: PathBuf,
 ) -> ProjectPackages {
@@ -337,14 +337,14 @@ fn check_library(name: &str, bundle: bool, file: File) -> Result<(), Problem> {
 /// The packages to put into the cache, and the package.json they were asked by, if any.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-pub(super) struct FetchList {
+pub(in crate::command) struct FetchList {
     package_json_path: Option<PathBuf>,
     packages: Vec<Package>,
 }
 
 impl FetchList {
     /// The `.npmrc` read: each package with the registry that serves it.
-    pub(super) fn from_config(read: Read<ProjectPackages>) -> Self {
+    pub(in crate::command) fn from_config(read: Read<ProjectPackages>) -> Self {
         let (pinned, _, registries) = read.into_parts_with_registries();
         let packages = add::packages(&pinned.pins, &registries.with_routes(&pinned.routes));
         Self { package_json_path: None, packages }
@@ -385,7 +385,7 @@ impl Packages for FetchList {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::fetch::*;
     use crate::pin::Pin;
     use rstest::rstest;
 

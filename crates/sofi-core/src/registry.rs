@@ -313,8 +313,8 @@ fn shasum_only_version(version: Version, entry: &ClassifiedRelease) -> Option<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::range::ParseError;
+    use crate::registry::*;
 
     #[test]
     fn a_release_without_a_digest_is_left_out_and_latest_must_be_kept()

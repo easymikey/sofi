@@ -9,7 +9,7 @@ use alloc::{
 };
 use std::path::PathBuf;
 
-pub use super::libraries::GenerationJob;
+pub use crate::command::generate::libraries::GenerationJob;
 use crate::{
     codegen::{Diagnostic, Errors},
     report::Format,

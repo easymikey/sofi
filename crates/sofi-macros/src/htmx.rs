@@ -71,7 +71,7 @@ fn event(key: &str) -> bool {
 }
 
 /// Ordinary attributes leave their value for the caller's own grammar.
-pub(super) fn attribute(
+pub(crate) fn attribute(
     kit: &Kit,
     input: ParseStream<'_>,
     tokens: &TokenStream,
@@ -107,7 +107,7 @@ fn data_attribute(kit: &Kit, tokens: &TokenStream, name: &str) -> Result<()> {
     }
 }
 
-pub(super) struct SwapLiteral(LitStr);
+pub(crate) struct SwapLiteral(LitStr);
 
 impl TryFrom<LitStr> for SwapLiteral {
     type Error = Error;
@@ -134,7 +134,7 @@ impl ToTokens for SwapLiteral {
     }
 }
 
-pub(super) enum Swap {
+pub(crate) enum Swap {
     Required(TokenStream),
     Optional(TokenStream),
 }

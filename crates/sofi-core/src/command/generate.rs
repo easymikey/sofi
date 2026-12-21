@@ -177,7 +177,10 @@ pub(crate) fn generation_report(generated: Generated<GenerationPlan>) -> Report 
 }
 
 impl GenerationPlan {
-    pub(super) fn report(self, response: Result<CodegenResponse, Vec<String>>) -> Report {
+    pub(in crate::command) fn report(
+        self,
+        response: Result<CodegenResponse, Vec<String>>,
+    ) -> Report {
         match response {
             Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
             Ok(response) => self.run.report_response(response),
@@ -252,7 +255,10 @@ fn record_job(
 
 /// Merge jobs in order. A conflict permanently excludes its path, even if a
 /// later job agrees with an earlier one. Emit it once at the conflicting job.
-pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format: Format) -> Report {
+pub(in crate::command) fn combine_reports(
+    reports: impl IntoIterator<Item = Report>,
+    format: Format,
+) -> Report {
     let mut paths = BTreeMap::new();
     let mut jobs: Vec<_> =
         reports.into_iter().map(|report| record_job(&mut paths, report, format)).collect();
@@ -429,7 +435,7 @@ fn diff(path: &Path, old: &str, new: &str) -> String {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::command::generate::*;
 
     const RUN: RunOptions = RunOptions { check: false, features: false, format: Format::Text };
 

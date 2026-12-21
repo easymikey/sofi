@@ -70,7 +70,7 @@ pub mod for_maud {
     #[deny(dead_code)]
     pub mod include_after_item {
         /// A preceding item to prove `include!()` needs no inner crate/module attributes.
-        pub type PrecedingItem = super::button::SlButton;
+        pub type PrecedingItem = crate::for_maud::button::SlButton;
 
         include!(concat!(env!("OUT_DIR"), "/for_maud/shoelace.rs"));
     }
@@ -104,11 +104,11 @@ pub mod for_leptos {
 
     #[cfg(test)]
     mod tests {
-        use super::{button, raw};
+        use crate::for_leptos::{button, raw};
 
         #[test]
         fn nullable_values_bind_to_optional_signals() {
-            use super::binding_locals::components::{
+            use crate::for_leptos::binding_locals::components::{
                 XNullableTextProps, XOptionalFlagProps, XOptionalNumberProps,
             };
             use leptos::prelude::*;
@@ -133,7 +133,7 @@ pub mod for_leptos {
 
         #[test]
         fn json_helpers_preserve_attribute_props() {
-            use super::binding_locals::components::XInput;
+            use crate::for_leptos::binding_locals::components::XInput;
             use leptos::prelude::*;
             use std::collections::BTreeMap;
             Owner::new().with(|| {
@@ -180,7 +180,7 @@ pub mod for_dioxus {
 
     #[cfg(test)]
     mod tests {
-        use super::{property, raw, slot_and_property};
+        use crate::for_dioxus::{property, raw, slot_and_property};
 
         fn rendered_tag(app: fn() -> dioxus::prelude::Element) -> Option<&'static str> {
             use dioxus::core::{DynamicNode, TemplateNode};
@@ -200,8 +200,8 @@ pub mod for_dioxus {
 
         #[test]
         fn numeric_segments_render_the_manifest_tag() {
-            use super::binary_tag::components::SlButton as BinaryButton;
-            use super::dotted_tag::components::SlButton as DottedButton;
+            use crate::for_dioxus::binary_tag::components::SlButton as BinaryButton;
+            use crate::for_dioxus::dotted_tag::components::SlButton as DottedButton;
             use dioxus::prelude::*;
             assert_eq!(rendered_tag(|| rsx! { BinaryButton {} }), Some("x-0b2"));
             assert_eq!(rendered_tag(|| rsx! { DottedButton {} }), Some("x-1.2"));
@@ -209,28 +209,28 @@ pub mod for_dioxus {
 
         #[test]
         fn a_keyword_segment_renders_the_manifest_tag() {
-            use super::keyword_tag::components::SlButton;
+            use crate::for_dioxus::keyword_tag::components::SlButton;
             use dioxus::prelude::*;
             assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-box"));
         }
 
         #[test]
         fn decomposed_unicode_renders_the_original_codepoints() {
-            use super::unicode_tag::components::SlButton;
+            use crate::for_dioxus::unicode_tag::components::SlButton;
             use dioxus::prelude::*;
             assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-e\u{301}"));
         }
 
         #[test]
         fn a_tag_outside_rust_identifier_syntax_renders_verbatim() {
-            use super::emoji_tag::components::SlButton;
+            use crate::for_dioxus::emoji_tag::components::SlButton;
             use dioxus::prelude::*;
             assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-\u{1f600}"));
         }
 
         #[test]
         fn nullable_values_bind_to_optional_signals() {
-            use super::binding_locals::components::{
+            use crate::for_dioxus::binding_locals::components::{
                 XNullableText, XOptionalFlag, XOptionalNumber,
             };
             use dioxus::prelude::*;
@@ -249,7 +249,7 @@ pub mod for_dioxus {
 
         #[test]
         fn binding_locals_preserve_attribute_props() {
-            use super::binding_locals::components::XInput;
+            use crate::for_dioxus::binding_locals::components::XInput;
             use dioxus::core::{AttributeValue, Mutation};
             use dioxus::prelude::*;
             use std::collections::BTreeMap;
@@ -294,7 +294,7 @@ pub mod for_dioxus {
 
         #[test]
         fn stripped_names_resolve_alongside_their_framework_helpers() {
-            use super::stripped_helpers::components::{
+            use crate::for_dioxus::stripped_helpers::components::{
                 MountedEvent, UiListeners, UiSentProperties, UiSized,
             };
             use dioxus::prelude::*;
@@ -358,7 +358,7 @@ mod slot_entity_tests {
 
     #[test]
     fn setters_preserve_the_literal_slot_name() {
-        use super::for_html::slot_entities::XS;
+        use crate::for_html::slot_entities::XS;
 
         let element = XS::new().part_lt(XS::new());
         let markup = XS::new().part_lt_markup("text");
@@ -369,7 +369,7 @@ mod slot_entity_tests {
 
     #[test]
     fn slot_and_attribute_setters_named_this_use_their_argument() {
-        use super::for_html::slot_entities::{XA, XS};
+        use crate::for_html::slot_entities::{XA, XS};
 
         let child = XA::new().this("value");
         assert_ne!(child, XA::new());
@@ -379,7 +379,7 @@ mod slot_entity_tests {
     #[cfg(feature = "dioxus")]
     #[test]
     fn fields_preserve_the_literal_slot_name() {
-        use super::for_dioxus::slot_entities::{Slotted, XS};
+        use crate::for_dioxus::slot_entities::{Slotted, XS};
 
         let markup = XS { part_lt: Some(Slotted::Markup("text".into())), ..Default::default() };
         assert_eq!(slot_name(&markup.to_string()).as_deref(), Some("part&lt;"));

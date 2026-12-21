@@ -31,7 +31,7 @@ pub struct Why {
 
 impl Command for Why {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        super::resolve_project(project, self, Why::project_roots)
+        crate::command::resolve_project(project, self, Why::project_roots)
             .try_map(DependencyChains::of) //                    pure:   the search -> the chains to the package
             .report() //                                         pure:   DependencyChains -> Report
     }
@@ -75,14 +75,14 @@ struct WhyQuery {
     names: Vec<String>,
 }
 
-impl super::RootPolicy for WhyQuery {}
+impl crate::command::RootPolicy for WhyQuery {}
 
 impl Why {
     /// The config file read.
     fn project_roots(
         read: Read<Self>,
     ) -> Result<ProjectRoots<WhyQuery, PathLibraries>, error::Error> {
-        let (Why { package, .. }, _, doc, registries) = super::document(read)?;
+        let (Why { package, .. }, _, doc, registries) = crate::command::document(read)?;
         let (libraries, config) = PathLibraries::with_config(&doc, registries, None)?;
         Ok(ProjectRoots::new(
             config,
@@ -190,7 +190,7 @@ impl IntoReport for DependencyChains {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::why::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,

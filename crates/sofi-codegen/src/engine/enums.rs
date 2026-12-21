@@ -1,12 +1,12 @@
 //! Enums for literal unions and their variant names.
 
-use super::{
+use crate::engine::{
     Helper, Ident, Json, Names, TokenStream, UnionMember, docs, format_ident, pascal, quote,
 };
 
 /// The enum `name` of `members`; `Display` of a number member calls
 /// `js_number`, which goes to `json`.
-pub(super) fn union_enum(
+pub(in crate::engine) fn union_enum(
     name: &Ident,
     description: Option<&str>,
     members: &[UnionMember],
@@ -18,7 +18,7 @@ pub(super) fn union_enum(
 }
 
 /// The enum body using the variant names shared by its readers and writers.
-pub(super) fn named_union_enum(
+pub(in crate::engine) fn named_union_enum(
     name: &Ident,
     members: &[UnionMember],
     variants: &[Ident],
@@ -30,11 +30,11 @@ pub(super) fn named_union_enum(
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();
     if let Some(literals) = literals {
         let other = other_variant(variants);
-        let mut seen = super::Seen::default();
+        let mut seen = crate::engine::Seen::default();
         let parse_arms = literals
             .iter()
             .zip(variants)
-            .filter(|&(lit, _)| super::record(&mut seen, *lit))
+            .filter(|&(lit, _)| crate::engine::record(&mut seen, *lit))
             .map(|(lit, variant)| quote! { #lit => Self::#variant, });
         let serde_impls = json.serde.then(|| literal_serde_impls(name));
         return quote! {
@@ -147,7 +147,7 @@ fn literal_serde_impls(name: &Ident) -> TokenStream {
 }
 
 /// The catch-all variant prefers `Other`, then `OtherValue` with a suffix if needed.
-pub(super) fn other_variant(variants: &[Ident]) -> Ident {
+pub(in crate::engine) fn other_variant(variants: &[Ident]) -> Ident {
     if variants.iter().any(|v| v == "Other") {
         let taken =
             variants.iter().enumerate().map(|(index, name)| (name.to_string(), index)).collect();
@@ -159,7 +159,7 @@ pub(super) fn other_variant(variants: &[Ident]) -> Ident {
 }
 
 /// Variant names in member order; repeats numbered by [`Names`].
-pub(super) fn variants(members: &[UnionMember]) -> Vec<Ident> {
+pub(in crate::engine) fn variants(members: &[UnionMember]) -> Vec<Ident> {
     members
         .iter()
         .scan(Names::default(), |taken, member| {

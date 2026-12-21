@@ -100,7 +100,7 @@ impl Advisory {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::advisory::*;
     use miette::{Diagnostic as _, Severity};
 
     #[test]

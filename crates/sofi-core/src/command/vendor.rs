@@ -1095,7 +1095,7 @@ impl CopyPlan {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::vendor::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,

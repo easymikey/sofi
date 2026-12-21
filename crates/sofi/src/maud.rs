@@ -90,7 +90,7 @@ mod tests {
     #[cfg(feature = "tooling")]
     #[test]
     fn bundle_head_markup_emits_modulepreload_and_fouc_css() {
-        let generated = crate::Elements::<super::Maud>::from_manifest_json(
+        let generated = crate::Elements::<crate::maud::Maud>::from_manifest_json(
             r#"{"modules":[{"path":"kit.js","declarations":[
                 {"name":"XButton","customElement":true,"tagName":"x-button"},
                 {"name":"XDotV1","customElement":true,"tagName":"x.dot-v1"}

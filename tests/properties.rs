@@ -5,7 +5,7 @@ use properties::{Property, XProps};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::properties::*;
 
     #[test]
     fn generated_code_snapshot() {

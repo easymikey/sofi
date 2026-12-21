@@ -42,9 +42,46 @@ impl<'ast> Visit<'ast> for Suppressions {
     }
 }
 
-fn has_suppression(path: &Path) -> bool {
+fn parse_source(path: &Path) -> syn::File {
     let source = fixture::read_text(path).unwrap();
-    let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+// A quoted module belongs to the consumer, whose crate root we cannot name.
+// Visit Rust syntax, not the token streams passed to quote! or parse_quote!.
+#[derive(Default)]
+struct ParentPaths {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for ParentPaths {
+    fn visit_ident(&mut self, i: &'ast syn::Ident) {
+        self.found |= i == "super";
+    }
+
+    fn visit_macro(&mut self, i: &'ast syn::Macro) {
+        self.visit_path(&i.path);
+        visit_macro_arguments(self, i);
+    }
+}
+
+fn visit_macro_arguments(visitor: &mut ParentPaths, mac: &syn::Macro) {
+    if mac.path.segments.last().is_some_and(|s| s.ident == "quote" || s.ident == "parse_quote") {
+        return;
+    }
+    if let Ok(args) = mac.parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated) {
+        args.iter().for_each(|arg| visitor.visit_expr(arg));
+    }
+}
+
+fn has_parent_path(file: &syn::File) -> bool {
+    let mut paths = ParentPaths::default();
+    paths.visit_file(file);
+    paths.found
+}
+
+fn has_suppression(path: &Path) -> bool {
+    let file = parse_source(path);
     let mut suppressions = Suppressions(false);
     suppressions.visit_file(&file);
     suppressions.0
@@ -281,7 +318,7 @@ fn non_command_imports_command(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::architecture::*;
 
     fn rust_source(path: &Path) -> bool {
         path.extension().is_some_and(|ext| ext == "rs")
@@ -299,6 +336,43 @@ mod tests {
             .map(|path| path.strip_prefix(&repo).unwrap().to_owned())
             .collect();
         assert!(violations.is_empty(), "allow or expect attributes in {violations:#?}");
+    }
+
+    #[test]
+    fn workspace_paths_do_not_depend_on_parent_modules() {
+        let repo = root();
+        let excluded = [repo.join("tests/snapshots")];
+        let examples = fixture::entries(repo.join("examples"))
+            .unwrap()
+            .into_iter()
+            .filter(|dir| fixture::is_dir(dir).unwrap())
+            .flat_map(|dir| [dir.join("src"), dir.join("build.rs")])
+            .filter(|path| fixture::exists(path).unwrap());
+        let violations: BTreeSet<_> = [repo.join("crates"), repo.join("tests")]
+            .into_iter()
+            .chain(examples)
+            .flat_map(|dir| files(dir, &excluded, rust_source))
+            .filter(|path| has_parent_path(&parse_source(path)))
+            .map(|path| path.strip_prefix(&repo).unwrap().to_owned())
+            .collect();
+        assert!(violations.is_empty(), "use crate-relative paths in {violations:#?}");
+    }
+
+    #[rstest::rstest]
+    #[case("use super::job::Job;", true)]
+    #[case("use super::{job::Job, JobOutput};", true)]
+    #[case("pub(super) struct Job;", true)]
+    #[case("pub(in super::super) fn run() {}", true)]
+    #[case("fn run() { super::job::run(); }", true)]
+    #[case("fn run() { assert_eq!(super::value(), 0); }", true)]
+    #[case("use crate::generate::job::Job;", false)]
+    #[case("fn emit() { quote! { use super::*; } }", false)]
+    #[case("fn emit() { quote::quote!(super::value()); }", false)]
+    fn parent_path_check_distinguishes_source_from_generated_tokens(
+        #[case] source: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(has_parent_path(&syn::parse_file(source).unwrap()), expected);
     }
 
     #[test]

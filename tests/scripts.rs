@@ -31,7 +31,7 @@ impl Drop for OuterPage {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::scripts::*;
     use crate::support::parsed;
 
     /// The full output of these libraries is snapshotted in `real.rs` and compiled by

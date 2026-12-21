@@ -1,6 +1,6 @@
-use super::Entry;
+use crate::diagnostics::Entry;
 
-pub(super) static ENTRIES: &[Entry] = &[
+pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
     Entry {
         code: "SOFI0601",
         title: "Invalid generator package metadata",

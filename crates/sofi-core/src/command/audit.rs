@@ -26,7 +26,7 @@ pub struct Audit {
 
 impl Command for Audit {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        super::resolve_project(project, self, |read| ProjectRoots::load(read, drop))
+        crate::command::resolve_project(project, self, |read| ProjectRoots::load(read, drop))
             .audit() //                                          effect: advisories of every pin
             .report() //                                         pure:   Audited<Resolved<ProjectRoots>> -> Report
     }
@@ -65,7 +65,7 @@ impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::audit::*;
     use crate::{
         advisory::AdvisoryRecord,
         cli::{pending_requests, round_report, run, sofi_toml_only},

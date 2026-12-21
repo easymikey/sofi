@@ -5,7 +5,7 @@ use crate::Error;
 /// A check of the generator's own output that failed; [`Error::Internal`]
 /// boxes it as its source.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum GenerationError {
+pub(in crate::engine) enum GenerationError {
     /// The generated Rust does not parse.
     #[cfg(feature = "pretty")]
     #[error("cannot emit Rust")]
@@ -28,14 +28,14 @@ pub(super) enum GenerationError {
 }
 
 impl GenerationError {
-    pub(super) fn in_manifest(self, manifest: &str) -> Error {
+    pub(in crate::engine) fn in_manifest(self, manifest: &str) -> Error {
         Error::Internal { manifest: manifest.into(), source: Box::new(self) }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::GenerationError;
+    use crate::engine::error::GenerationError;
     use sofi_types::codegen::Errors;
 
     #[test]

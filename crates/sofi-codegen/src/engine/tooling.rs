@@ -24,7 +24,7 @@ pub fn builder_names(
     elements: &[Element],
     (loader, strip_prefix, meta): (Loader, Option<&str>, bool),
 ) -> Vec<String> {
-    super::element_struct_names(
+    crate::engine::element_struct_names(
         elements,
         backend,
         (loader == Loader::ImportMap, strip_prefix, meta),
@@ -42,7 +42,7 @@ pub fn builder_names(
 /// ```
 #[must_use]
 pub fn variant_base(tag: &TagName) -> String {
-    super::pascal(tag.as_str())
+    crate::engine::pascal(tag.as_str())
 }
 
 /// Returns the emitted Rust type spelling for a JavaScript setter.
@@ -55,7 +55,7 @@ pub fn variant_base(tag: &TagName) -> String {
 /// ```
 #[must_use]
 pub fn property_type(ty: &JsPropertyType) -> String {
-    super::property_type_of(ty).0.to_string().replace(" :: ", "::")
+    crate::engine::property_type_of(ty).0.to_string().replace(" :: ", "::")
 }
 
 /// Checks whether an SSR builder accepts `name` as a literal global attribute.
@@ -68,5 +68,5 @@ pub fn property_type(ty: &JsPropertyType) -> String {
 /// ```
 #[must_use]
 pub fn has_global_attribute(name: &str) -> bool {
-    super::global_attributes::has_global_attribute(name)
+    crate::engine::global_attributes::has_global_attribute(name)
 }

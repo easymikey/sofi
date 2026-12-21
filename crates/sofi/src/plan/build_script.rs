@@ -17,7 +17,7 @@ use sofi_codegen::engine::Link;
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
 /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
 /// build that cannot run.
-pub(super) fn run_in(
+pub(in crate::plan) fn run_in(
     plan: &Codegen,
     out: Result<PathBuf, Error>,
     stdout: &mut impl Write,
@@ -212,7 +212,7 @@ impl Write for FailingWriter {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::plan::build_script::*;
 
     #[test]
     fn a_failed_print_is_a_stdout_error() {

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use proc_macro2::{Delimiter, Ident, TokenTree};
 
-use super::{Deprecated, Element, Named, TokenStream, quote};
+use crate::engine::{Deprecated, Element, Named, TokenStream, quote};
 
 /// `#[doc]` attributes for the lines of `description`, none when absent. The
 /// text is manifest input: see `inert_markdown`.
@@ -40,7 +40,7 @@ pub(crate) fn code_text(text: &str) -> String {
 
 /// `text` for a generated doc line outside of code spans: one line, with
 /// `<`, `&` and `[` escaped.
-pub(super) fn prose_text(text: &str) -> String {
+pub(in crate::engine) fn prose_text(text: &str) -> String {
     escaped_line(&text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>())
 }
 
@@ -185,7 +185,7 @@ fn section_line<'a>((name, text): (&'a str, &'a str)) -> [&'a str; 6] {
 
 /// The element rustdoc: summary, description, then lists of its slots,
 /// events, CSS custom properties, CSS parts and methods.
-pub(super) fn element_docs(element: &Element) -> Option<TokenStream> {
+pub(in crate::engine) fn element_docs(element: &Element) -> Option<TokenStream> {
     let style = &element.style;
     let events = element.events.iter().map(|event| {
         let description = event.description.as_deref().unwrap_or_default();
@@ -234,7 +234,7 @@ fn marked(value: &Deprecated) -> bool {
 }
 
 /// `#[deprecated]` with an optional note as one line of inert markdown.
-pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream> {
+pub(in crate::engine) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream> {
     match deprecated.filter(|value| marked(value))? {
         Deprecated::Note(note) if note != "true" && !note.trim().is_empty() => {
             let note = note_line(note);
@@ -246,7 +246,7 @@ pub(super) fn deprecation(deprecated: Option<&Deprecated>) -> Option<TokenStream
 
 /// Whether `element` is deprecated or has a deprecated attribute: its impls
 /// use the marked items and carry `#[allow(deprecated)]`.
-pub(super) fn touches_deprecated(element: &Element) -> bool {
+pub(in crate::engine) fn touches_deprecated(element: &Element) -> bool {
     element.deprecated.as_ref().is_some_and(marked)
         || element.attributes.iter().any(|attr| attr.deprecated.as_ref().is_some_and(marked))
 }
@@ -257,7 +257,7 @@ fn ends_item(tree: &TokenTree) -> bool {
 }
 
 /// Writes `tokens` one top-level item per line without parsing with `syn`.
-pub(super) fn write_raw_items(
+pub(in crate::engine) fn write_raw_items(
     tokens: &TokenStream,
     f: &mut core::fmt::Formatter<'_>,
 ) -> core::fmt::Result {
@@ -270,7 +270,7 @@ pub(super) fn write_raw_items(
 
 /// Suppress warnings on generated items only. An impl of a marked type
 /// also needs `allow(deprecated)` before its `allow(dead_code)`.
-pub(super) fn allow_generated(tokens: TokenStream) -> TokenStream {
+pub(in crate::engine) fn allow_generated(tokens: TokenStream) -> TokenStream {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
     let marked: BTreeSet<String> =
         trees.split_inclusive(ends_item).filter_map(marked_type_name).collect();
@@ -430,14 +430,14 @@ fn annotate_item(slice: &[TokenTree], marked: &BTreeSet<String>) -> TokenStream 
 
 #[cfg(test)]
 mod tests {
-    use super::docs;
+    use crate::engine::docs::docs;
 
     #[test]
     fn only_the_innermost_label_can_form_a_web_link() {
         let prefix = "[".repeat(4096);
         let text = format!(r"{prefix}[é](https://a) \! \< \[ ``<&`[``");
         assert_eq!(
-            super::prose_text(&text),
+            crate::engine::docs::prose_text(&text),
             format!(r"{}[é](https://a) \! &lt; \[ ``<&`[``", r"\[".repeat(4096))
         );
     }

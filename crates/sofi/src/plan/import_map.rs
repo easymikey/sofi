@@ -35,7 +35,7 @@ impl LibraryImportMap<'_> {
 
     /// Resolves `specifier` using import map rules (exact match first,
     /// then longest trailing-`/` prefix match).
-    pub(super) fn resolve_url(&self, specifier: &str) -> Option<String> {
+    pub(in crate::plan) fn resolve_url(&self, specifier: &str) -> Option<String> {
         self.lookup(specifier).cloned().or_else(|| resolve_prefix(self, specifier))
     }
 
@@ -45,7 +45,7 @@ impl LibraryImportMap<'_> {
 
     /// Maps only `module_specifiers` to `bundle_url`: the bundle already
     /// holds every dependency, so the browser resolves just the entries.
-    pub(super) fn bundle<'a>(
+    pub(in crate::plan) fn bundle<'a>(
         bundle_url: &str,
         module_specifiers: impl Iterator<Item = &'a str>,
     ) -> Self {
@@ -259,7 +259,7 @@ mod tests {
     use sofi_types::import_base::ImportBaseProblem;
     use std::path::Path;
 
-    use super::*;
+    use crate::plan::import_map::*;
 
     /// The package.json and the other files of each package of a cache.
     fn packages() -> Vec<(&'static str, Value, &'static [&'static str])> {

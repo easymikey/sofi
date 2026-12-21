@@ -12,7 +12,7 @@ use sofi_core::{
     package_json::PackageJson,
 };
 
-use super::{in_cache, read_text};
+use crate::shell::{in_cache, read_text};
 
 /// Compares the selected elements of the two manifests as the generated Rust sees them.
 pub(crate) fn compare_manifests(
@@ -142,7 +142,7 @@ pub(crate) fn lint_markup(
 #[cfg(test)]
 mod tests {
 
-    use super::*;
+    use crate::shell::generation::*;
 
     #[test]
     fn each_tag_a_rename_breaks_is_its_own_reason() {

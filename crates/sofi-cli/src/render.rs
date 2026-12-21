@@ -392,8 +392,8 @@ mod tests {
     use miette::{Diagnostic, LabeledSpan, MietteDiagnostic, NamedSource, SourceSpan};
     use serde_json::{Value, json};
 
-    use super::{Format, GenerationError, render};
     use crate::generate::report::render_errors;
+    use crate::render::{Format, GenerationError, render};
 
     const INVALID_TOML: &str = "[package]\ntoken = 'private-marker' !";
 
@@ -404,8 +404,8 @@ mod tests {
         #[case] error: impl core::error::Error + 'static,
     ) {
         let expected = "TOML parse error at line 2, column 26";
-        assert_eq!(super::cause_message(&error), expected);
-        assert_eq!(super::cause_message(&Box::new(error)), expected);
+        assert_eq!(crate::render::cause_message(&error), expected);
+        assert_eq!(crate::render::cause_message(&Box::new(error)), expected);
     }
 
     #[rstest::rstest]
@@ -449,10 +449,11 @@ mod tests {
             path: "sofi.toml".into(),
             source: Box::new(source),
         });
-        let single = super::generation_report(&errors);
+        let single = crate::render::generation_report(&errors);
         assert_eq!(single.code().unwrap().to_string(), "SOFI0501");
         assert!(!format!("{single:?}").contains("private-marker"));
-        let combined = super::generation_report(&errors.combine(sofi::Error::OutDir.into()));
+        let combined =
+            crate::render::generation_report(&errors.combine(sofi::Error::OutDir.into()));
         assert_eq!(combined.code().unwrap().to_string(), "SOFI0959");
         let codes: Vec<_> =
             combined.related().unwrap().map(|item| item.code().unwrap().to_string()).collect();

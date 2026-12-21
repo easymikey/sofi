@@ -816,7 +816,7 @@ fn should_skip_source_dir(dir: &Path, skip: Option<&Path>) -> bool {
 #[cfg(test)]
 #[cfg(feature = "packages")]
 mod tests {
-    use super::*;
+    use crate::files::read::*;
     use crate::test_support::integrity;
     use sofi_testkit::fixture;
     use sofi_types::integrity::Integrity;
@@ -1018,7 +1018,8 @@ mod scan_tests {
         sofi_fs::create_dir_all(path.parent().unwrap()).unwrap();
         fixture::write(path, "").unwrap();
         let files =
-            super::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()]).unwrap();
+            crate::files::read::project_sources_with_scan(tmp.path(), None, &[pattern.to_owned()])
+                .unwrap();
         assert_eq!(!files.is_empty(), matched);
     }
 
@@ -1028,8 +1029,12 @@ mod scan_tests {
         let views = tmp.path().join("views/partials");
         sofi_fs::create_dir_all(&views).unwrap();
         fixture::write(views.join("card.hbs"), "<sl-card>").unwrap();
-        let files =
-            super::project_sources_with_scan(tmp.path(), None, &["views/**/*.hbs".into()]).unwrap();
+        let files = crate::files::read::project_sources_with_scan(
+            tmp.path(),
+            None,
+            &["views/**/*.hbs".into()],
+        )
+        .unwrap();
         assert_eq!(
             files,
             [crate::used::SourceFile {
@@ -1048,7 +1053,8 @@ mod scan_tests {
         let root = tmp.path().join("templates/app");
         sofi_fs::create_dir_all(&root).unwrap();
         fixture::write(root.join("README.md"), "<sl-example>").unwrap();
-        let files = super::project_sources_with_scan(&root, None, &[pattern.into()]).unwrap();
+        let files =
+            crate::files::read::project_sources_with_scan(&root, None, &[pattern.into()]).unwrap();
         assert_eq!(files, []);
     }
 
@@ -1089,8 +1095,12 @@ mod scan_tests {
         fixture::write(root.join("pages/vendor/sub/ignore.html"), "ignore").unwrap();
         fixture::write(root.join("pages/keep.html"), "keep").unwrap();
         let scan: Vec<_> = patterns.iter().map(|pattern| (*pattern).to_owned()).collect();
-        let files = super::project_sources_with_scan(&root, Some(Path::new("vendor-alias")), &scan)
-            .unwrap();
+        let files = crate::files::read::project_sources_with_scan(
+            &root,
+            Some(Path::new("vendor-alias")),
+            &scan,
+        )
+        .unwrap();
         assert_eq!(
             files,
             [crate::used::SourceFile {
@@ -1112,13 +1122,16 @@ mod scan_tests {
         fixture::write(root.join("src/b.rs"), "first").unwrap();
         fixture::write(root.join("src/a.txt"), "ignored").unwrap();
         fixture::write(root.join("outside.rs"), "ignored").unwrap();
-        let defaults = super::project_sources_with_scan(root, None, &[]).unwrap();
+        let defaults = crate::files::read::project_sources_with_scan(root, None, &[]).unwrap();
         assert_eq!(
             defaults.iter().map(|f| (f.kind, f.text.as_str())).collect::<Vec<_>>(),
             [(Rust, "first"), (Html, "middle"), (Rust, "last")]
         );
         let patterns = ["templates/**", "src/*.rs", "templates/z.rs"].map(String::from);
-        assert_eq!(super::project_sources_with_scan(root, None, &patterns).unwrap(), defaults);
+        assert_eq!(
+            crate::files::read::project_sources_with_scan(root, None, &patterns).unwrap(),
+            defaults
+        );
     }
 
     #[test]
@@ -1129,8 +1142,12 @@ mod scan_tests {
         let logo = dir.join("logo.png");
         fixture::write(&logo, [0xff, 0xfe]).unwrap();
         assert_eq!(
-            super::project_sources_with_scan(tmp.path(), None, &["templates/logo.png".into()])
-                .unwrap(),
+            crate::files::read::project_sources_with_scan(
+                tmp.path(),
+                None,
+                &["templates/logo.png".into()]
+            )
+            .unwrap(),
             []
         );
     }
@@ -1147,7 +1164,7 @@ mod scan_tests {
         let path = root.join("src/page.rs");
         fixture::write(&path, [0xff]).unwrap();
         let scan: Vec<_> = patterns.iter().copied().map(String::from).collect();
-        let err = super::project_sources_with_scan(root, None, &scan).unwrap_err();
+        let err = crate::files::read::project_sources_with_scan(root, None, &scan).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert!(err.to_string().contains(&path.display().to_string()));
         assert!(
@@ -1164,7 +1181,7 @@ mod scan_tests {
         let root = tmp.path();
         fixture::write(root.join("blocked"), "").unwrap();
         let scan = [pattern.to_owned()];
-        let err = super::project_sources_with_scan(root, None, &scan).unwrap_err();
+        let err = crate::files::read::project_sources_with_scan(root, None, &scan).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NotADirectory);
         assert!(err.to_string().contains(&root.join(failed).display().to_string()));
         assert!(
@@ -1189,7 +1206,8 @@ mod scan_tests {
         let path = tmp.path().join("page.html");
         fixture::sparse(&path, 64 * 1024 * 1024 + 1).unwrap();
         let err =
-            super::project_sources_with_scan(tmp.path(), None, &["*.html".into()]).unwrap_err();
+            crate::files::read::project_sources_with_scan(tmp.path(), None, &["*.html".into()])
+                .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
         assert!(err.to_string().contains(&path.display().to_string()));
         assert!(UsedMentions::scan_project(tmp.path(), None).matches("x-tag", "XTag", "Tag"));

@@ -387,7 +387,7 @@ fn is_doc_comment(source: &str, token: &proc_macro2::TokenTree) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::lint::*;
 
     type ExpectedAttr<'a> = (&'a str, Option<&'a str>);
     type ExpectedTag<'a> = (&'a str, &'a [ExpectedAttr<'a>]);

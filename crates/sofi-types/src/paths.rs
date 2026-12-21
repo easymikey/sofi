@@ -104,7 +104,7 @@ fn folded(path: &Path) -> PathBuf {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::paths::*;
 
     #[rstest]
     #[case::plain("a/b", "a/b")]

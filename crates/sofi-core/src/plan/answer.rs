@@ -1,6 +1,6 @@
 //! The answers of the shell: [`Resolved`], [`Audited`], [`Read`],
 //! [`Listed`], [`Fetched`] and [`ComparedManifests`]. Their fields are private to the
-//! parent module, and only the effect steps of [`Plan`](super::Plan) build
+//! parent module, and only the effect steps of [`Plan`](crate::plan::Plan) build
 //! them: a value of one of these types is proof that the effect ran. Their
 //! accessors share four names, and each answer has only those a command or a
 //! test calls: `value()` (the value the effect was asked for), a getter named
@@ -22,14 +22,14 @@ use crate::{
 };
 
 /// A value and what the search found: what `.resolve()` answered. Only
-/// [`Plan::resolve`](super::Plan::resolve) and
-/// [`Plan::try_resolve`](super::Plan::try_resolve) make one, and a failed
+/// [`Plan::resolve`](crate::plan::Plan::resolve) and
+/// [`Plan::try_resolve`](crate::plan::Plan::try_resolve) make one, and a failed
 /// search never does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a finished search does nothing until a pure step reads what it found"]
 pub struct Resolved<T> {
-    pub(super) value: T,
-    pub(super) resolution: Resolution,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) resolution: Resolution,
 }
 
 impl<T> Resolved<T> {
@@ -45,8 +45,8 @@ impl<T> Resolved<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "advisories do nothing until a pure step reads them"]
 pub struct Audited<T> {
-    pub(super) value: T,
-    pub(super) advisories: Vec<Advisory>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) advisories: Vec<Advisory>,
 }
 
 impl<T> Audited<T> {
@@ -66,10 +66,10 @@ impl<T> Audited<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "files that were read do nothing until a pure step uses them"]
 pub struct Read<T> {
-    pub(super) value: T,
-    pub(super) config: Option<File>,
-    pub(super) files: Vec<File>,
-    pub(super) registries: Registries,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) config: Option<File>,
+    pub(in crate::plan) files: Vec<File>,
+    pub(in crate::plan) registries: Registries,
 }
 
 impl<T> Read<T> {
@@ -98,8 +98,8 @@ impl<T> Read<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "a listing does nothing until a pure step uses it"]
 pub struct Listed<T> {
-    pub(super) value: T,
-    pub(super) dirs: Vec<(Dir, PathBuf, Vec<PathBuf>)>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) dirs: Vec<(Dir, PathBuf, Vec<PathBuf>)>,
 }
 
 impl<T> Listed<T> {
@@ -119,8 +119,8 @@ impl<T> Listed<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "copy checks do nothing until a pure step uses them"]
 pub struct CheckedCopies<T> {
-    pub(super) value: T,
-    pub(super) statuses: Vec<CopyStatus>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) statuses: Vec<CopyStatus>,
 }
 
 impl<T> CheckedCopies<T> {
@@ -136,8 +136,8 @@ impl<T> CheckedCopies<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "the cache state does nothing until a pure step uses it"]
 pub struct Cached<T> {
-    pub(super) value: T,
-    pub(super) found: Vec<InCache>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) found: Vec<InCache>,
 }
 
 impl<T> Cached<T> {
@@ -152,8 +152,8 @@ impl<T> Cached<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "fetched packages are not reported until a pure step ends the plan"]
 pub struct Fetched<T> {
-    pub(super) value: T,
-    pub(super) outcomes: Vec<(PackageName, FetchOutcome)>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) outcomes: Vec<(PackageName, FetchOutcome)>,
 }
 
 impl<T> Fetched<T> {
@@ -178,8 +178,8 @@ impl<T> Fetched<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "manifest diffs do nothing until a pure step uses them"]
 pub struct ComparedManifests<T> {
-    pub(super) value: T,
-    pub(super) diffs: Vec<Result<ManifestDiff, Error>>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) diffs: Vec<Result<ManifestDiff, Error>>,
 }
 
 /// A value and what the generator planned for its jobs: what `.generate()`
@@ -187,8 +187,8 @@ pub struct ComparedManifests<T> {
 #[derive(Debug, Clone)]
 #[must_use = "the generator's response does nothing until a pure step reports it"]
 pub struct Generated<T> {
-    pub(super) value: T,
-    pub(super) response: Result<CodegenResponse, Vec<String>>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) response: Result<CodegenResponse, Vec<String>>,
 }
 
 impl<T> Generated<T> {
@@ -202,8 +202,8 @@ impl<T> Generated<T> {
 #[derive(Debug, Clone)]
 #[must_use = "the vendor response does nothing until a pure step reads it"]
 pub struct Vendored<T> {
-    pub(super) value: T,
-    pub(super) response: Option<Result<VendorOutcome, Vec<String>>>,
+    pub(in crate::plan) value: T,
+    pub(in crate::plan) response: Option<Result<VendorOutcome, Vec<String>>>,
 }
 
 impl<T> Vendored<T> {
@@ -217,7 +217,7 @@ impl<T> Vendored<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "lint findings do nothing until a pure step uses them"]
 pub struct Linted {
-    pub(super) findings: Vec<FileFinding>,
+    pub(in crate::plan) findings: Vec<FileFinding>,
 }
 
 impl Linted {

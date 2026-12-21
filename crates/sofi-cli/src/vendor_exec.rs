@@ -569,7 +569,7 @@ fn is_bundle_filename(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::vendor_exec::*;
     use std::error::Error as _;
 
     #[test]

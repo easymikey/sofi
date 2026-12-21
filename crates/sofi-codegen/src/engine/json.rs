@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use quote::TokenStreamExt as _;
 
-use super::{
+use crate::engine::{
     BackendOutput, Field, Helper, Ident, Interop, JsonShape, Names, Presence, TokenStream,
     TypeNames, UnionMember, code_text, enums::named_union_enum, field_base, field_ident,
     format_ident, other_variant, pascal, quote, variants,
@@ -13,7 +13,7 @@ use super::{
 /// The number formatter attributes and JSON share: shortest round-trip
 /// digits, exponent form outside `1e-6..1e21` with a signed exponent, `-0` as
 /// `0`, `NaN` and `Infinity` like JS `String(n)`.
-pub(super) fn js_number() -> TokenStream {
+pub(in crate::engine) fn js_number() -> TokenStream {
     // These tokens run in standalone consumers, without Oxc or dragonbox_ecma.
     quote! {
         fn js_number(value: f64) -> String {
@@ -46,7 +46,7 @@ pub(super) fn js_number() -> TokenStream {
 }
 
 /// The JSON string writer JSON-valued attributes share.
-pub(super) fn write_json_str() -> TokenStream {
+pub(in crate::engine) fn write_json_str() -> TokenStream {
     quote! {
         fn write_json_str(out: &mut String, value: &str) {
             out.push('"');
@@ -88,14 +88,14 @@ type Aliases<T> = BTreeMap<String, BTreeMap<Vec<T>, Ident>>;
 
 /// Borrowed definition of a named TypeScript type.
 #[derive(Clone, Copy)]
-pub(super) enum AliasRef<'a> {
+pub(in crate::engine) enum AliasRef<'a> {
     Members(&'a [UnionMember]),
     Object(&'a [Field]),
 }
 
 /// Methods generated per type, deduplicated by `(type_name, MethodKind)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum MethodKind {
+pub(in crate::engine) enum MethodKind {
     WriteJson,
     FromJs,
     FromEvent,
@@ -103,30 +103,30 @@ pub(super) enum MethodKind {
 
 /// Type names in the file and the types JSON-valued attributes need, each
 /// emitted once.
-pub(super) struct Json {
+pub(in crate::engine) struct Json {
     items: TokenStream,
-    pub(super) taken: TypeNames,
+    pub(in crate::engine) taken: TypeNames,
     unions: Aliases<UnionMember>,
     objects: Aliases<Field>,
     /// Named enums already emitted.
-    pub(super) emitted_enums: super::Seen<String>,
+    pub(in crate::engine) emitted_enums: crate::engine::Seen<String>,
     /// Generated type methods already emitted, including JSON writers and client readers.
-    pub(super) emitted_methods: super::Seen<(String, MethodKind)>,
+    pub(in crate::engine) emitted_methods: crate::engine::Seen<(String, MethodKind)>,
     /// The runtime helpers the emitted code calls.
-    pub(super) helpers: std::collections::BTreeSet<Helper>,
+    pub(in crate::engine) helpers: std::collections::BTreeSet<Helper>,
     /// With client readers, types get `from_js` and event details
     /// `from_event`.
-    pub(super) interop: Interop,
+    pub(in crate::engine) interop: Interop,
     /// Emit manual `serde::Serialize` and `serde::Deserialize` impls on literal-union enums.
-    pub(super) serde: bool,
+    pub(in crate::engine) serde: bool,
 }
 
 impl Json {
-    pub(super) fn require(&mut self, helper: Helper) {
+    pub(in crate::engine) fn require(&mut self, helper: Helper) {
         self.helpers = &self.helpers | &std::collections::BTreeSet::from([helper]);
     }
 
-    pub(super) fn new(interop: Interop, serde: bool) -> Self {
+    pub(in crate::engine) fn new(interop: Interop, serde: bool) -> Self {
         let taken = Names::taking([
             "String",
             "Option",
@@ -149,20 +149,20 @@ impl Json {
             taken: TypeNames(taken),
             unions: BTreeMap::new(),
             objects: BTreeMap::new(),
-            emitted_enums: super::Seen::default(),
-            emitted_methods: super::Seen::default(),
+            emitted_enums: crate::engine::Seen::default(),
+            emitted_methods: crate::engine::Seen::default(),
             helpers: std::collections::BTreeSet::new(),
             interop,
             serde,
         }
     }
 
-    pub(super) fn claim_method(&mut self, name: String, kind: MethodKind) -> bool {
-        super::record(&mut self.emitted_methods, (name, kind))
+    pub(in crate::engine) fn claim_method(&mut self, name: String, kind: MethodKind) -> bool {
+        crate::engine::record(&mut self.emitted_methods, (name, kind))
     }
 
     /// Place generated types before the port's own items, sharing runtime helpers.
-    pub(super) fn finish(self, port: BackendOutput) -> BackendOutput {
+    pub(in crate::engine) fn finish(self, port: BackendOutput) -> BackendOutput {
         BackendOutput {
             items: core::iter::once(self.items).chain(port.items).collect(),
             helpers: &self.helpers | &port.helpers,
@@ -171,13 +171,13 @@ impl Json {
     }
 
     /// Emit directly into the file's type section in discovery order.
-    pub(super) fn add(&mut self, item: TokenStream) {
+    pub(in crate::engine) fn add(&mut self, item: TokenStream) {
         self.items.append_all([item]);
     }
 
     /// The Rust type for `shape`; types it needs are named after `base` and
     /// get `write_json`.
-    pub(super) fn ty(&mut self, shape: &JsonShape, base: &str) -> TokenStream {
+    pub(in crate::engine) fn ty(&mut self, shape: &JsonShape, base: &str) -> TokenStream {
         typed(&mut Types { json: self, writer: JsonWriter::Included }, shape, base).0
     }
 }
@@ -185,21 +185,25 @@ impl Json {
 /// Whether the types a shape needs get `write_json`: attribute values are
 /// written as JSON, event details are only read.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum JsonWriter {
+pub(in crate::engine) enum JsonWriter {
     Included,
     Omitted,
 }
 
 /// Type generation for a JSON shape, including a writer when requested.
-pub(super) struct Types<'a> {
-    pub(super) json: &'a mut Json,
-    pub(super) writer: JsonWriter,
+pub(in crate::engine) struct Types<'a> {
+    pub(in crate::engine) json: &'a mut Json,
+    pub(in crate::engine) writer: JsonWriter,
 }
 
 /// The Rust name for the declared type `name` with `definition`, and
 /// whether it is new: identical definitions share one name, different
 /// ones under the same name get `2`, `3`.
-pub(super) fn alias(json: &mut Json, name: &str, definition: AliasRef<'_>) -> (Ident, bool) {
+pub(in crate::engine) fn alias(
+    json: &mut Json,
+    name: &str,
+    definition: AliasRef<'_>,
+) -> (Ident, bool) {
     match definition {
         AliasRef::Members(members) => intern(&mut json.unions, &mut json.taken, name, members),
         AliasRef::Object(fields) => intern(&mut json.objects, &mut json.taken, name, fields),
@@ -221,7 +225,11 @@ fn intern<T: Ord + Clone>(
 }
 
 /// Checks the names that would change if an event used its full base.
-pub(super) fn detail_name_taken(taken: &TypeNames, shape: &JsonShape, base: &str) -> bool {
+pub(in crate::engine) fn detail_name_taken(
+    taken: &TypeNames,
+    shape: &JsonShape,
+    base: &str,
+) -> bool {
     let base_taken = || taken.0.taken.contains_key(base);
     let child_taken = |inner: &JsonShape, suffix: &str| {
         detail_name_taken(taken, inner, &format!("{base}{suffix}"))
@@ -253,7 +261,7 @@ pub(super) fn detail_name_taken(taken: &TypeNames, shape: &JsonShape, base: &str
 /// The Rust type for `shape`, as [`Json::ty`], and an expression reading
 /// it from the `&JsValue` `value`, valid in a body returning `Option`
 /// (`?` gives up on another shape).
-pub(super) fn typed(
+pub(in crate::engine) fn typed(
     types: &mut Types<'_>,
     shape: &JsonShape,
     base: &str,
@@ -323,7 +331,7 @@ fn union_items(
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
     let names = std::cell::LazyCell::new(|| variants(members));
-    if super::record(&mut types.json.emitted_enums, id.to_string()) {
+    if crate::engine::record(&mut types.json.emitted_enums, id.to_string()) {
         let item = named_union_enum(id, members, &names, types.json);
         types.json.add(item);
     }
@@ -668,7 +676,7 @@ fn other_arm(json: &mut Json, variants: &[Ident], members: &[UnionMember]) -> To
 }
 
 /// Statements appending the reference `value` of `shape` as JSON to `out`.
-pub(super) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenStream {
+pub(in crate::engine) fn write(json: &mut Json, shape: &JsonShape, value: &Ident) -> TokenStream {
     match shape {
         JsonShape::String => {
             json.require(Helper::WriteJsonStr);
@@ -769,7 +777,7 @@ fn write_tuple(json: &mut Json, items: &[(JsonShape, Presence)], value: &Ident) 
 
 /// `value` as a JSON string literal.
 /// `pub fn from_js` on the type `id`, `body` reading `value`.
-pub(super) fn from_js(id: &Ident, body: &TokenStream) -> TokenStream {
+pub(in crate::engine) fn from_js(id: &Ident, body: &TokenStream) -> TokenStream {
     quote! {
         impl #id {
             /// Reads a JS value; `None` when it has another shape.
@@ -782,13 +790,17 @@ pub(super) fn from_js(id: &Ident, body: &TokenStream) -> TokenStream {
 }
 
 /// [`typed`]'s read of a type of the file.
-pub(super) fn read_own(id: &Ident) -> TokenStream {
+pub(in crate::engine) fn read_own(id: &Ident) -> TokenStream {
     quote! { #id::from_js(value)? }
 }
 
 /// `read` of the value `source`, or of `Some` of it when optional: `None`
 /// for undefined or null.
-pub(super) fn read_at(source: &TokenStream, read: &TokenStream, presence: Presence) -> TokenStream {
+pub(in crate::engine) fn read_at(
+    source: &TokenStream,
+    read: &TokenStream,
+    presence: Presence,
+) -> TokenStream {
     match presence {
         Presence::Optional => quote! {
             {
@@ -801,13 +813,13 @@ pub(super) fn read_at(source: &TokenStream, read: &TokenStream, presence: Presen
 }
 
 /// Where an array element iterator comes from when decoding `Vec<_>`.
-pub(super) enum ArraySource {
+pub(in crate::engine) enum ArraySource {
     DirectValue,
     Iter(TokenStream),
 }
 
 /// The `Vec` read item by item with `read` from `source`.
-pub(super) fn read_array(source: ArraySource, read: &TokenStream) -> TokenStream {
+pub(in crate::engine) fn read_array(source: ArraySource, read: &TokenStream) -> TokenStream {
     let items = match source {
         ArraySource::DirectValue => {
             quote! { wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?.iter() }
@@ -826,7 +838,7 @@ pub(super) fn read_array(source: ArraySource, read: &TokenStream) -> TokenStream
 }
 
 /// `read` as an `Option`: its `?` dropped, or wrapped in `Some`.
-pub(super) fn some(read: &TokenStream) -> TokenStream {
+pub(in crate::engine) fn some(read: &TokenStream) -> TokenStream {
     let tokens: Vec<proc_macro2::TokenTree> = read.clone().into_iter().collect();
     match tokens.split_last() {
         Some((proc_macro2::TokenTree::Punct(p), init)) if p.as_char() == '?' => {
@@ -893,7 +905,7 @@ fn union_from_js(
 }
 
 /// `value` as a JSON string literal.
-pub(super) fn json_string(value: &str) -> String {
+pub(in crate::engine) fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
@@ -902,7 +914,7 @@ pub(super) fn json_string(value: &str) -> String {
 mod tests {
     use rstest::rstest;
 
-    use super::{
+    use crate::engine::json::{
         Field, Interop, Json, JsonShape, JsonWriter, Presence, Types, UnionMember, named_union,
     };
 
@@ -956,7 +968,7 @@ mod tests {
 
     #[test]
     fn types_precede_port_items_and_shared_helpers_are_emitted_once() {
-        use super::{BackendOutput, Helper, TokenStream, quote};
+        use crate::engine::json::{BackendOutput, Helper, TokenStream, quote};
 
         let mut json = Json::new(Interop::ServerOnly, false);
         json.add(quote! { struct First; });

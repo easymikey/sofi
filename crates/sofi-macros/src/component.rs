@@ -2,7 +2,7 @@
 //! `Set<T>` after its setter runs. Only a complete builder implements `Render`.
 mod prop;
 
-use super::local::{ident, pascal_case};
+use crate::local::{ident, pascal_case};
 use proc_macro2::TokenStream;
 use prop::{Kind, Parameters, Prop, Setter, named};
 use quote::{ToTokens, format_ident, quote};

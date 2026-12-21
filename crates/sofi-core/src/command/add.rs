@@ -1,7 +1,7 @@
 //! `sofi add`: a registry package and the pins of its tree, or a library
 //! folder, into `sofi.toml`, without touching the rest of the file.
 
-use super::{init::build_script_hints, scaffold::edits};
+use crate::command::{init::build_script_hints, scaffold::edits};
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -155,7 +155,7 @@ fn instructions_for_kind(
 
 impl Command for Add {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        super::resolve_project(project, self, AddInputs::from_config)
+        crate::command::resolve_project(project, self, AddInputs::from_config)
             .try_map(ResolvedAddition::from_resolution) //       pure:   the search -> the pins and the entry
             .fetch() //                                          effect: tarballs into the cache
             .try_map(PendingRegistryEdit::from_packages) //      pure:   what the cache says -> the config text
@@ -374,7 +374,7 @@ fn registry_target(
 }
 
 /// The range that allows any version, asked of the root for `name`.
-pub(super) fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
+pub(in crate::command) fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
     "*".parse::<Range>().map_err(|source| resolve::Error::Dependency {
         by: Requester::Project,
         dependency: name.to_string(),
@@ -383,7 +383,7 @@ pub(super) fn any_range(name: &PackageName) -> Result<Range, resolve::Error> {
 }
 
 /// The package.json `text` of `path` as a library's.
-pub(super) fn package_json(path: &Path, text: &str) -> Result<PackageJson, Error> {
+pub(in crate::command) fn package_json(path: &Path, text: &str) -> Result<PackageJson, Error> {
     text.parse().map_err(|NotPackageJson { source }| Error::NotJson {
         path: path.to_owned(),
         line: source.line(),
@@ -392,7 +392,7 @@ pub(super) fn package_json(path: &Path, text: &str) -> Result<PackageJson, Error
 }
 
 /// The `name` of a typed library, which must have `customElements` too.
-pub(super) fn manifest_library_name<'a>(
+pub(in crate::command) fn manifest_library_name<'a>(
     path: &Path,
     package: &'a PackageJson,
 ) -> Result<&'a PackageName, Error> {
@@ -421,7 +421,10 @@ fn roots_of(dir: &str, package: &PackageJson) -> Result<Requirements, resolve::E
 }
 
 /// The requirements of the library in `dir`, whose package.json is `file`.
-pub(super) fn library_roots(dir: &str, file: File) -> Result<Requirements, error::Error> {
+pub(in crate::command) fn library_roots(
+    dir: &str,
+    file: File,
+) -> Result<Requirements, error::Error> {
     let (path, text) = file.into_text()?;
     let package = package_json(&path, &text)?;
     Ok(roots_of(dir, &package)?)
@@ -492,7 +495,7 @@ impl AddInputs {
     }
 }
 
-impl super::RootPolicy for AddInputs {
+impl crate::command::RootPolicy for AddInputs {
     fn additional_requirements(&self) -> &[(PackageName, Requirement)] {
         &self.roots
     }
@@ -746,7 +749,7 @@ impl IntoReport for AddReport {
 }
 
 /// The packages to put into the cache: each pin, from the registry `registries` give it.
-pub(super) fn packages(pins: &Pins, registries: &Registries) -> Vec<Package> {
+pub(in crate::command) fn packages(pins: &Pins, registries: &Registries) -> Vec<Package> {
     pins.iter()
         .map(|pin| Package {
             id: PackageId::from(pin),
@@ -758,7 +761,7 @@ pub(super) fn packages(pins: &Pins, registries: &Registries) -> Vec<Package> {
 
 /// A line for each package downloaded, at the version `pins` has, then the
 /// summary of the install: how many were fetched or cached.
-pub(super) fn fetch_progress<T>(fetched: &Fetched<T>, pins: &Pins) -> Vec<String> {
+pub(in crate::command) fn fetch_progress<T>(fetched: &Fetched<T>, pins: &Pins) -> Vec<String> {
     let total = fetched.outcomes().len();
     let downloaded: Vec<&PackageName> = fetched
         .outcomes()
@@ -854,7 +857,7 @@ fn append_route_if_missing(file: File, line: &str) -> Result<Option<FileWrite>, 
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::command::add::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,

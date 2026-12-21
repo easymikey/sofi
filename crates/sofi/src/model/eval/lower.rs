@@ -1,17 +1,17 @@
 //! Lower evaluated values to host types, JSON shapes and certainty.
 
-use super::index::{IndexKey, index_key};
-use super::ir::{
+use crate::model::eval::index::{IndexKey, index_key};
+use crate::model::eval::ir::{
     EvalObject, EvalTupleElem, EvalType, ObjectLayer, TupleKind, flatten_eval_union, make_union,
 };
-use super::object::{contains_index_sig, obj_props};
-use super::{EvalState, MAX_EVAL_DEPTH};
+use crate::model::eval::object::{contains_index_sig, obj_props};
+use crate::model::eval::{EvalState, MAX_EVAL_DEPTH};
 use crate::model::{
     Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
     UnionMember, ValueKind, ValueType,
 };
 
-pub(super) fn to_type_analysis<'a>(
+pub(in crate::model::eval) fn to_type_analysis<'a>(
     value: EvalType<'a>,
     fallback: impl FnOnce() -> String,
     alias_hint: impl FnOnce() -> Option<String>,
@@ -173,7 +173,7 @@ fn lower_eval_union<'a>(
 }
 
 #[derive(Debug)]
-pub(super) struct NotUnionMember;
+pub(in crate::model::eval) struct NotUnionMember;
 
 impl TryFrom<EvalType<'_>> for UnionMember {
     type Error = NotUnionMember;

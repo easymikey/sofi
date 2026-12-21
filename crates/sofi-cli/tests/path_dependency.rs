@@ -73,7 +73,7 @@ fn project_with_library(package_json: &str) -> TestResult<tempfile::TempDir> {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::path_dependency::*;
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {

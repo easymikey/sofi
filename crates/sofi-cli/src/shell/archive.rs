@@ -13,7 +13,7 @@ use sofi_core::{
     integrity::{Algorithm, Integrity},
 };
 
-use super::{chmod, download_error};
+use crate::shell::{chmod, download_error};
 
 /// The most a tarball may unpack to, so a small gzip bomb cannot fill the disk.
 const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
@@ -23,7 +23,7 @@ const MAX_ENTRIES: usize = 100_000;
 
 /// Derive the cache key and verify the download from the same pin. A complete
 /// cache hit needs neither the registry lookup nor the download.
-pub(super) fn store(
+pub(in crate::shell) fn store(
     cache: &Cache,
     package: &fetch::Package,
     download: impl FnOnce() -> Result<Vec<u8>, fetch::Error>,
@@ -109,7 +109,7 @@ mod tests {
     use rstest::rstest;
     use sofi_core::exchange::{InCache, PackumentMap};
 
-    use super::*;
+    use crate::shell::archive::*;
     use crate::shell::{HttpPool, TINY_INTEGRITY, chain, fetch, in_cache, tiny};
 
     /// A package tarball whose `integrity` is the sha512 of its bytes.

@@ -18,7 +18,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::registry::*;
 
     fn sofi(project: &Path, args: &[&str]) -> io::Result<Output> {
         Command::new(env!("CARGO_BIN_EXE_sofi"))

@@ -20,9 +20,9 @@ use sofi_types::{
     pin::Pins,
 };
 
-#[cfg(feature = "packages")]
-use super::Cache;
 use crate::Error;
+#[cfg(feature = "packages")]
+use crate::packages::Cache;
 use crate::{
     Diagnostic,
     manifest::declarations::{
@@ -797,7 +797,7 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Err
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::packages::exports::*;
     #[cfg(feature = "packages")]
     use crate::test_support::integrity;
     use crate::{manifest::declarations::DeclarationSource, model::ValueKind};

@@ -282,7 +282,7 @@ mod tests {
 
     use clap::ValueEnum as _;
 
-    use super::{
+    use crate::generate::job::{
         CodegenSettings, DirectoryLayout, Error as JobError, Job, JobInputs, JobOutput, Layout,
         codegen,
     };
@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn prepare(inputs: JobInputs) -> Result<Job, Vec<JobError>> {
-        Job::prepare(inputs, |manifest| super::super::module_name(manifest, None))
+        Job::prepare(inputs, |manifest| crate::generate::module_name(manifest, None))
     }
 
     #[test]

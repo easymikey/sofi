@@ -521,7 +521,7 @@ pub enum Format {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::report::*;
 
     #[rstest]
     #[case::text(Format::Text, &["would write out/a.rs", "would remove out/b.rs", "would copy out/c.js", "done"])]

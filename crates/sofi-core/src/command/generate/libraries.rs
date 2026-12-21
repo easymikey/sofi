@@ -11,7 +11,7 @@ use std::{
 
 use sofi_types::validated::{self, NonEmptyVec};
 
-use super::Generate;
+use crate::command::generate::Generate;
 use crate::{
     codegen::{CodegenSettings, Layout},
     config::{Section, Source, read_file},
@@ -776,7 +776,7 @@ fn listed(jobs: Vec<GenerationJob>) -> Report {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::generate::libraries::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         codegen::{Backend, Diagnostic, Loader},

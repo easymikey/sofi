@@ -1,20 +1,20 @@
 //! The children/slot content type and the HTML content enum.
 
-use super::{Content, Element, Ident, Setters, Slot, TokenStream, TypeNames, quote};
+use crate::engine::{Content, Element, Ident, Setters, Slot, TokenStream, TypeNames, quote};
 
 /// The type of children and slots in element structs, as [`Content`] and the
 /// content enum's name resolve it.
-pub(super) struct ElementContent {
-    pub(super) ty: TokenStream,
+pub(in crate::engine) struct ElementContent {
+    pub(in crate::engine) ty: TokenStream,
     /// Parameter type accepted by `children` and `<slot>_markup` setters.
-    pub(super) param: TokenStream,
+    pub(in crate::engine) param: TokenStream,
     /// Statements writing the reference `value` to the formatter `f`.
-    pub(super) write: TokenStream,
+    pub(in crate::engine) write: TokenStream,
     /// Converts the setter argument identifier into `ty`.
-    pub(super) convert: fn(&Ident) -> TokenStream,
+    pub(in crate::engine) convert: fn(&Ident) -> TokenStream,
     /// Writes escaped HTML into the destination buffer.
-    pub(super) to_html: fn(&Ident, &TokenStream, &TokenStream) -> TokenStream,
-    pub(super) comparable: bool,
+    pub(in crate::engine) to_html: fn(&Ident, &TokenStream, &TokenStream) -> TokenStream,
+    pub(in crate::engine) comparable: bool,
 }
 
 fn convert_into(arg: &Ident) -> TokenStream {
@@ -31,7 +31,7 @@ fn foreign_to_html(arg: &Ident, _ty: &TokenStream, buf: &TokenStream) -> TokenSt
 }
 
 /// Resolves slot content and reserves `Html` only when an element needs it.
-pub(super) fn element_content(
+pub(in crate::engine) fn element_content(
     content: Content,
     elements: &[Element],
     taken: &mut TypeNames,
@@ -71,7 +71,7 @@ pub(super) fn element_content(
 
 /// Element content for the non-maud backends: text escaped by default, raw
 /// markup only when asked for; with `setters` the marker trait is out of the docs.
-pub(super) fn html_enum(
+pub(in crate::engine) fn html_enum(
     name: &Ident,
     marker: &Ident,
     structs: &[Ident],
@@ -158,15 +158,15 @@ pub(super) fn html_enum(
 
 /// The names of the generated enum a named slot holds, of the trait the
 /// element structs implement and of the trait a slot setter takes.
-pub(super) struct SlotTypes {
-    pub(super) slotted: Ident,
-    pub(super) element: Ident,
-    pub(super) into: Ident,
-    pub(super) setters: Setters,
+pub(in crate::engine) struct SlotTypes {
+    pub(in crate::engine) slotted: Ident,
+    pub(in crate::engine) element: Ident,
+    pub(in crate::engine) into: Ident,
+    pub(in crate::engine) setters: Setters,
 }
 
 /// The names for a file whose elements have named slots.
-pub(super) fn slot_types(
+pub(in crate::engine) fn slot_types(
     elements: &[Element],
     taken: &mut TypeNames,
     setters: Setters,
@@ -184,7 +184,9 @@ pub(super) fn slot_types(
 
 /// The enum a named slot holds, the trait of the element structs and the trait
 /// of what a slot setter takes; with `setters` they are out of the docs.
-pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTypes) -> TokenStream {
+pub(in crate::engine) fn slot_items(
+    SlotTypes { slotted, element, into, setters }: &SlotTypes,
+) -> TokenStream {
     let hidden = setters.hidden();
     quote! {
         /// What a named slot holds: a generated element, written with `slot`
@@ -267,7 +269,7 @@ pub(super) fn slot_items(SlotTypes { slotted, element, into, setters }: &SlotTyp
 }
 
 /// Element renderers also escape formatted values, not just string slices.
-pub(super) fn write_escaped() -> TokenStream {
+pub(in crate::engine) fn write_escaped() -> TokenStream {
     let writer = crate::escaping();
     quote! {
         #writer

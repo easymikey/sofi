@@ -34,7 +34,7 @@ fn ui_kit() -> PathBuf {
 #[cfg(test)]
 mod tests {
 
-    use super::*;
+    use crate::npm::init::*;
 
     #[test]
     fn init_with_every_flag_and_no_terminal_does_what_sofi_add_does() {

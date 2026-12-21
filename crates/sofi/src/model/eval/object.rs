@@ -1,14 +1,16 @@
 //! Build literal and mapped layers and evaluate their properties on demand.
 
-use super::expression::eval_ts_type;
-use super::index::{IndexKey, index_key};
-use super::ir::{
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::index::{IndexKey, index_key};
+use crate::model::eval::ir::{
     AstField, EvalObject, EvalType, FieldBody, LayerCtx, LazyValue, MappedGroup, NotLiteralKey,
     ObjectLayer, PropKey, flatten_eval_union, make_union, object_with_index_sig, prop_key_numeric,
     prop_key_string, union_items,
 };
-use super::template::matches_concrete_pattern;
-use super::{BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, push_frame, span_pair};
+use crate::model::eval::template::matches_concrete_pattern;
+use crate::model::eval::{
+    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, push_frame, span_pair,
+};
 use crate::model::typescript::unparen;
 use oxc_ast::ast::{
     PropertyKey, TSIndexSignature, TSMappedType, TSMappedTypeModifierOperator, TSPropertySignature,
@@ -19,7 +21,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::number::ToJsString as _;
 use std::rc::Rc;
 
-pub(super) fn eval_members<'ar, 'a>(
+pub(in crate::model::eval) fn eval_members<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     members: &'a [TSSignature<'a>],
     span_id: (u32, u32),
@@ -67,7 +69,7 @@ fn ast_prop_sig<'a>(prop: &'a TSPropertySignature<'a>) -> Option<AstField<'a>> {
     Some(AstField { key, optional: prop.optional, body: FieldBody::Type(body) })
 }
 
-pub(super) fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey> {
+pub(in crate::model::eval) fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey> {
     if let PropertyKey::NumericLiteral(n) = key {
         return n.value.is_finite().then(|| prop_key_numeric(n.value.to_js_string()));
     }
@@ -77,7 +79,7 @@ pub(super) fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey>
     None
 }
 
-pub(super) fn eval_mapped<'ar, 'a>(
+pub(in crate::model::eval) fn eval_mapped<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     mapped: &'a TSMappedType<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -264,7 +266,7 @@ fn group_mapped_entries(entries: Vec<Vec<(PropKey, bool, EvalType<'_>)>>) -> Vec
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-pub(super) fn obj_keys(obj: &EvalObject<'_>) -> Vec<PropKey> {
+pub(in crate::model::eval) fn obj_keys(obj: &EvalObject<'_>) -> Vec<PropKey> {
     obj.layers
         .iter()
         .flat_map(layer_keys)
@@ -284,11 +286,11 @@ fn layer_keys(layer: &ObjectLayer<'_>) -> Vec<PropKey> {
     }
 }
 
-pub(super) fn contains_index_sig(obj: &EvalObject<'_>) -> bool {
+pub(in crate::model::eval) fn contains_index_sig(obj: &EvalObject<'_>) -> bool {
     obj.layers.iter().any(|layer| matches!(layer, ObjectLayer::IndexSig { .. }))
 }
 
-pub(super) fn obj_props<'a>(
+pub(in crate::model::eval) fn obj_props<'a>(
     obj: &EvalObject<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Vec<(PropKey, bool, EvalType<'a>)> {
@@ -323,7 +325,7 @@ fn key_matches_index_sig(prop: &PropKey, sig_key: &EvalType<'_>) -> bool {
     }
 }
 
-pub(super) fn lookup_object_prop<'a>(
+pub(in crate::model::eval) fn lookup_object_prop<'a>(
     obj: &EvalObject<'a>,
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
@@ -414,11 +416,11 @@ fn eval_in_layer<'a>(
 }
 
 impl<'a> LazyValue<'a> {
-    pub(super) fn new(scope: EvalScope<'_, '_, 'a>, body: &'a TSType<'a>) -> Self {
+    pub(in crate::model::eval) fn new(scope: EvalScope<'_, '_, 'a>, body: &'a TSType<'a>) -> Self {
         Self { ctx: LayerCtx::capture(scope, span_pair(body.span())), body }
     }
 
-    pub(super) fn eval(&self, state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
+    pub(in crate::model::eval) fn eval(&self, state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
         eval_in_layer(&self.ctx, self.ctx.env.as_ref(), self.body, state)
     }
 }

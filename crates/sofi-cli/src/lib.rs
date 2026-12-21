@@ -1050,7 +1050,7 @@ fn report_write(path: PathBuf, verbosity: Verbosity) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::*;
     use sofi_core::exchange::{CodegenChanges, CodegenResponse, RunOptions};
 
     #[test]

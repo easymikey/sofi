@@ -368,7 +368,7 @@ pub(crate) use sofi_core::config::rust_name;
 
 #[cfg(test)]
 mod tests {
-    use super::module_name;
+    use crate::generate::module_name;
     use rstest::rstest;
     use std::path::Path;
 
@@ -383,8 +383,8 @@ mod tests {
         let direct = root.join("real/output.rs");
         let through_alias = root.join("absent/../alias/../output.rs");
         assert_eq!(
-            super::resolved_output(&through_alias).unwrap(),
-            super::resolved_output(&direct).unwrap()
+            crate::generate::resolved_output(&through_alias).unwrap(),
+            crate::generate::resolved_output(&direct).unwrap()
         );
     }
 
@@ -396,7 +396,7 @@ mod tests {
         let link_b = std::fs::canonicalize(temp.path()).unwrap().join("alias-b");
         std::os::unix::fs::symlink("missing", &link_a).unwrap();
         std::os::unix::fs::symlink("missing", &link_b).unwrap();
-        let errors = super::check_custom_data_outputs(
+        let errors = crate::generate::check_custom_data_outputs(
             std::iter::empty(),
             Some(&link_a.join("editor.json")),
             Some(&link_b.join("css.json")),
@@ -407,11 +407,11 @@ mod tests {
         assert_eq!(
             errors,
             [
-                super::JobError::OutputLink {
+                crate::generate::JobError::OutputLink {
                     path: link_a,
                     cause: sofi_core::file::Cause::NOT_FOUND
                 },
-                super::JobError::OutputLink {
+                crate::generate::JobError::OutputLink {
                     path: link_b,
                     cause: sofi_core::file::Cause::NOT_FOUND
                 },

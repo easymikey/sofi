@@ -15,7 +15,7 @@ use quote::{format_ident, quote};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use syn::ext::IdentExt as _;
 
-use super::error::GenerationError;
+use crate::engine::error::GenerationError;
 
 /// Macro bodies by placeholder. A component names its body by the struct it
 /// belongs to and a role, the macro it goes into: the placeholder of the
@@ -62,7 +62,10 @@ impl Bodies {
     /// Returns [`GenerationError`] when two bodies share a placeholder, when a doc, a
     /// string or a body contains one, when a body's placeholder is not exactly
     /// one identifier of `tokens` or a placeholder identifier has no body.
-    pub(super) fn verify(self, tokens: &TokenStream) -> Result<VerifiedBodies, GenerationError> {
+    pub(in crate::engine) fn verify(
+        self,
+        tokens: &TokenStream,
+    ) -> Result<VerifiedBodies, GenerationError> {
         verify_bodies(&self.entries, self.first_duplicate, tokens)?;
         Ok(VerifiedBodies { entries: self.entries })
     }
@@ -70,7 +73,7 @@ impl Bodies {
 
 /// Bodies verified against the unsplit module's tokens.
 #[derive(Debug)]
-pub(super) struct VerifiedBodies {
+pub(in crate::engine) struct VerifiedBodies {
     entries: BTreeMap<String, String>,
 }
 
@@ -78,14 +81,14 @@ impl VerifiedBodies {
     /// `code`, the printed module or a file of it, with each
     /// `{ placeholder }` replaced by its body, indented one level deeper than
     /// the placeholder's line. A placeholder `code` lacks is skipped.
-    pub(super) fn apply<'a>(&'a self, code: &'a str) -> impl fmt::Display + 'a {
+    pub(in crate::engine) fn apply<'a>(&'a self, code: &'a str) -> impl fmt::Display + 'a {
         fmt::from_fn(move |f| write_bodies(f, &self.entries, code))
     }
 
     /// The tokens of the body behind `placeholder`; none for any other name,
     /// or for a body that does not lex.
     #[cfg(any(test, feature = "pretty"))]
-    pub(super) fn tokens(&self, placeholder: &str) -> TokenStream {
+    pub(in crate::engine) fn tokens(&self, placeholder: &str) -> TokenStream {
         placeholder
             .starts_with(PREFIX)
             .then(|| self.entries.get(placeholder))
@@ -557,7 +560,7 @@ mod tests {
     use proc_macro2::Span;
     use rstest::rstest;
 
-    use super::*;
+    use crate::engine::pretty::*;
 
     #[test]
     fn deeply_nested_groups_resume_siblings_in_source_order() {

@@ -197,7 +197,7 @@ impl fmt::Display for Range {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::range::*;
 
     #[rstest]
     fn a_range_is_what_npm_reads(#[values("^2", ">=1 <3 || 4.x", "*")] text: &str) {

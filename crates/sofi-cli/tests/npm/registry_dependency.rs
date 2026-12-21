@@ -72,7 +72,7 @@ fn project(registry: Option<&MiniRegistry>, pins: &str) -> TestResult<tempfile::
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::registry_dependency::*;
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {

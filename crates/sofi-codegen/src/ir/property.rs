@@ -1,6 +1,6 @@
 //! Describes the public JavaScript fields of an element.
 
-use super::{HostValue, Nullish, ValueType};
+use crate::ir::{HostValue, Nullish, ValueType};
 
 /// Distinguishes property-only fields from those also exposed as attributes.
 ///
@@ -172,7 +172,7 @@ pub enum Access {
 
 #[cfg(test)]
 mod tests {
-    use super::{Access, AttributeReflection, JsPropertyType, Property};
+    use crate::ir::property::{Access, AttributeReflection, JsPropertyType, Property};
     use crate::ir::{HostKind, HostValue, Nullish, ValueKind, ValueType};
 
     #[test]

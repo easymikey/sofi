@@ -5,7 +5,7 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{TSType, TSTypeName};
 use sofi_types::element::{InvalidTagName, TagName};
 
-use super::{
+use crate::model::{
     Access, Attribute, AttributeReflection, CssCustomProperty, Detail, Element, Event, HostKind,
     HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath, Named, Nullish, Property,
     Slot, SlotKey, Style, ValueKind, ValueType,
@@ -57,7 +57,7 @@ fn checked_slots(tag: &TagName, slots: Vec<&cem::Slot>) -> (Vec<Slot>, Vec<crate
 
 /// The dependencies of `declaration` that are tags; the others become
 /// diagnostics.
-pub(super) fn parsed_dependencies(
+pub(in crate::model) fn parsed_dependencies(
     tag: &TagName,
     declaration: &cem::Declaration,
 ) -> (Vec<TagName>, Vec<crate::Diagnostic>) {
@@ -211,7 +211,7 @@ fn candidate_element(
 
 /// Attributes, properties, events, methods and slots collected along the
 /// inheritance walk; the first of each name wins.
-pub(super) struct Members<'m> {
+pub(in crate::model) struct Members<'m> {
     attributes: Vec<DeclaredAttribute<'m>>,
     properties: Vec<(&'m str, &'m str, &'m cem::Member)>,
     events: Vec<Event>,
@@ -266,7 +266,7 @@ struct EvalEnv<'ar, 'a> {
 }
 
 /// Declarations by `(module path, name)` and by name alone.
-pub(super) struct DeclarationIndex<'ar, 'a, 'm> {
+pub(in crate::model) struct DeclarationIndex<'ar, 'a, 'm> {
     by_path: std::collections::BTreeMap<(&'m str, &'m str), ModuleDeclaration<'m>>,
     by_name: std::collections::BTreeMap<&'m str, ModuleDeclaration<'m>>,
     eval_env: EvalEnv<'ar, 'a>,
@@ -684,11 +684,11 @@ fn custom_event_argument<'a>(member: &'a TSType<'a>) -> Option<&'a TSType<'a>> {
     }
 }
 
-pub(super) fn first_line(description: Option<&str>) -> String {
+pub(in crate::model) fn first_line(description: Option<&str>) -> String {
     description.and_then(|text| text.split(['\r', '\n']).next()).unwrap_or("").trim().to_owned()
 }
 
-pub(super) fn slot(tag: &TagName, slot: &cem::Slot) -> Result<Slot, crate::Diagnostic> {
+pub(in crate::model) fn slot(tag: &TagName, slot: &cem::Slot) -> Result<Slot, crate::Diagnostic> {
     if slot.name.is_empty() {
         Ok(Slot::Default)
     } else {
@@ -700,7 +700,7 @@ pub(super) fn slot(tag: &TagName, slot: &cem::Slot) -> Result<Slot, crate::Diagn
 }
 
 /// `description` followed by the manifest's deprecation, if any.
-pub(super) fn noted(
+pub(in crate::model) fn noted(
     description: Option<&String>,
     deprecated: Option<&Deprecated>,
 ) -> Option<String> {
@@ -717,7 +717,7 @@ pub(super) fn noted(
 
 #[cfg(test)]
 mod tests {
-    use super::super::ValueKind;
+    use crate::model::ValueKind;
 
     #[test]
     fn inherits_members_and_parents() {
@@ -745,8 +745,10 @@ mod tests {
             ]}
         ]}"#;
         let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json).ok();
-        let elements =
-            manifest.as_ref().map(|manifest| super::elements(manifest, None).0).unwrap_or_default();
+        let elements = manifest
+            .as_ref()
+            .map(|manifest| crate::model::from_manifest::elements(manifest, None).0)
+            .unwrap_or_default();
         assert_eq!(elements.len(), 1);
         let element = &elements.first().map(|e| &e.attributes);
         let names: Vec<_> = element
@@ -770,8 +772,8 @@ mod tests {
              "attributes": [{"name": "common", "type": {"text": "number"}}, {"name": "shared"}]},
             {"name": "Direct", "attributes": [{"name": "direct"}, {"name": "common", "type": {"text": "boolean"}}]}
         ]}]}"#;
-        let manifest = serde_json::from_str::<super::Manifest>(json).unwrap();
-        let (elements, _) = super::elements(&manifest, None);
+        let manifest = serde_json::from_str::<crate::model::from_manifest::Manifest>(json).unwrap();
+        let (elements, _) = crate::model::from_manifest::elements(&manifest, None);
         let attributes = &elements.first().unwrap().attributes;
         let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
         assert_eq!(names, ["base", "common", "shared", "direct"]);
@@ -797,8 +799,9 @@ mod tests {
             {{"name":"C8192","attributes":[{{"name":"inherited"}}]}}
         ]}}]}}"#
         );
-        let manifest = serde_json::from_str::<super::Manifest>(&source).unwrap();
-        let (elements, _) = super::elements(&manifest, None);
+        let manifest =
+            serde_json::from_str::<crate::model::from_manifest::Manifest>(&source).unwrap();
+        let (elements, _) = crate::model::from_manifest::elements(&manifest, None);
         let attributes = &elements.first().unwrap().attributes;
         let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
         assert_eq!(names, ["inherited", "tail"]);
@@ -817,8 +820,10 @@ mod tests {
              "superclass": {"name": "B", "module": "a.js"}}
         ]}]}"#;
         let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json).ok();
-        let elements =
-            manifest.as_ref().map(|manifest| super::elements(manifest, None).0).unwrap_or_default();
+        let elements = manifest
+            .as_ref()
+            .map(|manifest| crate::model::from_manifest::elements(manifest, None).0)
+            .unwrap_or_default();
         let names: Vec<_> = elements
             .first()
             .iter()
@@ -830,7 +835,7 @@ mod tests {
     /// The slots of the first element of `json`, as their debug text.
     fn slots_of(json: &str) -> Result<Vec<String>, serde_json::Error> {
         let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json)?;
-        Ok(super::elements(&manifest, None)
+        Ok(crate::model::from_manifest::elements(&manifest, None)
             .0
             .first()
             .iter()
@@ -890,7 +895,7 @@ mod tests {
             ]}}]}}]}}"#
         );
         let manifest: crate::manifest::cem::Manifest = serde_json::from_str(&json).unwrap();
-        let (elements, diagnostics) = super::elements(&manifest, None);
+        let (elements, diagnostics) = crate::model::from_manifest::elements(&manifest, None);
         assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
         let el = &elements[0];
         let props: Vec<_> = el.properties.iter().map(|p| p.name.as_str()).collect();
@@ -902,7 +907,7 @@ mod tests {
             assert!(
                 el.reflected_properties
                     .iter()
-                    .all(|p| p.effective_access() == super::Access::ReadOnly)
+                    .all(|p| p.effective_access() == crate::model::from_manifest::Access::ReadOnly)
             );
         } else {
             assert_eq!(attrs, expected_attrs);

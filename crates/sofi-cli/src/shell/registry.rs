@@ -9,7 +9,7 @@ use sofi_core::{
     registry_url::TarballUrl,
 };
 
-use super::{
+use crate::shell::{
     HttpPool, archive, download_error, fetch_packument, http::download_tarball, read_text,
 };
 
@@ -90,7 +90,7 @@ mod tests {
     #[cfg(unix)]
     use rstest::rstest;
 
-    use super::*;
+    use crate::shell::registry::*;
     use crate::shell::{TINY_INTEGRITY, tiny};
 
     #[cfg(unix)]

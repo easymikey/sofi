@@ -14,7 +14,7 @@ use syn::{
     visit::Visit,
 };
 
-use super::{files, root};
+use crate::architecture::{files, root};
 
 fn arguments(meta: &Meta) -> Punctuated<Meta, Token![,]> {
     meta.require_list().unwrap().parse_args_with(Punctuated::parse_terminated).unwrap()
@@ -278,7 +278,7 @@ fn unregistered<'a>(coverage: &'a Coverage, active: &BTreeSet<String>) -> Vec<(&
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::architecture::diagnostics::*;
 
     #[test]
     fn producers_cover_the_explain_catalog() {

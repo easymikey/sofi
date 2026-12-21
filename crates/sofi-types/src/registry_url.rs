@@ -353,7 +353,7 @@ impl TarballUrl {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::registry_url::*;
 
     #[rstest]
     #[case("https://npm.acme.dev/private/", "https://npm.acme.dev/private")]

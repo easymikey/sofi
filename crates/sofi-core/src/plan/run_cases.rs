@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rstest::rstest;
 
-use super::{Command, Plan, Project, Resolvable, answer::Read};
+use crate::plan::{Command, Plan, Project, Resolvable, answer::Read};
 use crate::{
     cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
     command::audit::Audit,
@@ -131,7 +131,7 @@ impl Resolvable for Roots {
     }
 }
 
-fn pin_lines(resolved: super::answer::Resolved<Roots>) -> Report {
+fn pin_lines(resolved: crate::plan::answer::Resolved<Roots>) -> Report {
     let pins = crate::pin::Pins::from(&resolved.into_parts().1);
     output_report(pins.into_iter().map(|(name, pin)| format!("{name} {}", pin.version)).collect())
 }

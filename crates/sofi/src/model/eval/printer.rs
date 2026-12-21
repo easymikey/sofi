@@ -1,6 +1,6 @@
 //! Render source types with capture-avoiding substitution.
 
-use super::{EnvFrame, EvalScope, env_lookup};
+use crate::model::eval::{EnvFrame, EvalScope, env_lookup};
 use crate::model::typescript::parse_type_in_arena;
 use crate::model::value_type::write_separated;
 use core::fmt::{self, Write as _};
@@ -16,7 +16,10 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// Copy source spelling except at free type references identified by Oxc.
-pub(super) fn format_ts_type(ty: &TSType<'_>, scope: EvalScope<'_, '_, '_>) -> String {
+pub(in crate::model::eval) fn format_ts_type(
+    ty: &TSType<'_>,
+    scope: EvalScope<'_, '_, '_>,
+) -> String {
     let mut output = String::with_capacity(ty.span().source_text(scope.ctx.source).len());
     let () = write_ts_type(&mut output, ty, scope).unwrap_or(());
     output
@@ -47,7 +50,7 @@ fn write_ts_type(
     printer.output.write_str(tail)
 }
 
-pub(super) fn format_union_arms<'a>(
+pub(in crate::model::eval) fn format_union_arms<'a>(
     arms: &[&'a TSType<'a>],
     scope: EvalScope<'_, '_, 'a>,
 ) -> String {

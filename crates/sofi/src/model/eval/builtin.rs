@@ -1,14 +1,14 @@
 //! Built-in utility types and string transformations.
 
-use super::assign::{Extends, eval_assignable};
-use super::expression::eval_ts_type;
-use super::ir::{
+use crate::model::eval::assign::{Extends, eval_assignable};
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::ir::{
     ComputedField, EvalObject, EvalType, LazyValue, PropKey, flatten_eval_union, make_union,
     object_with_index_sig, union_items,
 };
-use super::object::{contains_index_sig, lookup_object_prop, obj_keys, obj_props};
-use super::references::stamp_alias_name;
-use super::{EvalScope, EvalState};
+use crate::model::eval::object::{contains_index_sig, lookup_object_prop, obj_keys, obj_props};
+use crate::model::eval::references::stamp_alias_name;
+use crate::model::eval::{EvalScope, EvalState};
 use oxc_ast::ast::TSType;
 use std::collections::BTreeSet;
 
@@ -30,7 +30,7 @@ fn referrer_policy<'a>() -> EvalType<'a> {
     stamp_alias_name(make_union(members), "ReferrerPolicy", &[])
 }
 
-pub(super) fn eval_builtin_type<'ar, 'a>(
+pub(in crate::model::eval) fn eval_builtin_type<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     name: &str,
     raw_args: &'a [TSType<'a>],

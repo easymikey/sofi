@@ -1,5 +1,5 @@
 //! Materializes the module and its compile-time-known asset table.
-use super::{
+use crate::build::{
     bundle::BundledJs, catalog::Generated, project::Project, safe_destination, write_changed,
 };
 use sofi_codegen::{Head, HeadMarkup, engine::bundle_source};
@@ -20,10 +20,10 @@ fn head_markup(backend: Backend) -> HeadMarkup {
 }
 
 fn asset_bytes(name: &str, path: &Path, styles: &BTreeSet<&str>) -> io::Result<Vec<u8>> {
-    if styles.contains(name) { super::text_bytes(path) } else { fs::read(path) }
+    if styles.contains(name) { crate::build::text_bytes(path) } else { fs::read(path) }
 }
 
-pub(super) fn write(
+pub(in crate::build) fn write(
     out: &Path,
     project: &Project,
     generated: &Generated,
@@ -41,17 +41,18 @@ pub(super) fn write(
         .map(|(name, source)| {
             let bytes = asset_bytes(name, source, &style_names)?;
             write_changed(&safe_destination(out, &asset_dir.join(name))?, &bytes)?;
-            let asset = (name.as_str(), format!("\"{}\"", super::digest(&bytes)));
+            let asset = (name.as_str(), format!("\"{}\"", crate::build::digest(&bytes)));
             let style = style_names
                 .contains(name.as_str())
                 .then(|| String::from_utf8(bytes))
                 .transpose()
-                .map_err(super::invalid)?;
+                .map_err(crate::build::invalid)?;
             Ok((asset, style))
         })
         .collect::<io::Result<_>>()?;
     let styles = styles.into_iter().flatten().collect::<Vec<_>>();
-    let tags: Vec<_> = generated.components.iter().map(super::catalog::Component::tag).collect();
+    let tags: Vec<_> =
+        generated.components.iter().map(crate::build::catalog::Component::tag).collect();
     let code = bundle_source(
         &generated.modules,
         &styles,
@@ -64,7 +65,7 @@ pub(super) fn write(
         },
         (&assets, &filename),
     )
-    .map_err(super::invalid)?;
+    .map_err(crate::build::invalid)?;
     write_changed(&safe_destination(out, Path::new(&project.module))?, code.as_bytes())?;
     Ok(project
         .assets
@@ -76,7 +77,7 @@ pub(super) fn write(
 
 #[cfg(test)]
 mod tests {
-    use super::{Backend, Head, bundle_source, head_markup};
+    use crate::build::emit::{Backend, Head, bundle_source, head_markup};
     use sofi_codegen::OutputMode;
 
     #[rstest::rstest]

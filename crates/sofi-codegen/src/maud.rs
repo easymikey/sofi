@@ -213,7 +213,7 @@ fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
 mod tests {
     #[test]
     fn bundle_head_markup_omits_style_when_no_elements() {
-        let generated = super::bundle_head("/assets/bundle.abc.js", &[]).to_string();
+        let generated = crate::maud::bundle_head("/assets/bundle.abc.js", &[]).to_string();
         assert!(generated.contains("modulepreload"));
         assert!(!generated.contains("style"));
         assert!(!generated.contains("whenDefined"));

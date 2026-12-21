@@ -5,12 +5,12 @@ use css_tokenize::Token;
 const MAX_DEPTH: usize = 64;
 
 #[derive(Default)]
-pub(super) struct Vocabulary {
-    pub(super) tokens: Seen<String>,
-    pub(super) themes: Seen<(String, String)>,
+pub(in crate::engine::css) struct Vocabulary {
+    pub(in crate::engine::css) tokens: Seen<String>,
+    pub(in crate::engine::css) themes: Seen<(String, String)>,
 }
 
-pub(super) fn parse(sheets: &[String]) -> Vocabulary {
+pub(in crate::engine::css) fn parse(sheets: &[String]) -> Vocabulary {
     sheets.iter().map(String::as_str).fold(Vocabulary::default(), read_sheet)
 }
 
@@ -134,7 +134,7 @@ fn theme_name(class: &str) -> Option<&str> {
 }
 
 /// These identifiers already start with `--`, so leading digits need no special case.
-pub(super) fn css_identifier(name: &str) -> String {
+pub(in crate::engine::css) fn css_identifier(name: &str) -> String {
     if name.chars().all(ident_char) {
         return name.to_owned();
     }

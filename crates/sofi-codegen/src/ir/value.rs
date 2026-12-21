@@ -415,7 +415,7 @@ impl UnionMember {
 
 #[cfg(test)]
 mod tests {
-    use super::{AttributeFormat, UnionMember, ValueKind};
+    use crate::ir::value::{AttributeFormat, UnionMember, ValueKind};
 
     #[test]
     fn flags_and_unknown_types_write_as_flag_and_text() {

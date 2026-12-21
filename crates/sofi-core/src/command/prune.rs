@@ -30,7 +30,7 @@ pub struct Prune {
 
 impl Command for Prune {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        super::resolve_project(project, self, |read| ProjectRoots::load(read, identity))
+        crate::command::resolve_project(project, self, |read| ProjectRoots::load(read, identity))
             .map(prune_pins) //                                  pure:   the search -> the pins it still needs
             .report() //                                         pure:   PruneResult -> Report
     }
@@ -88,7 +88,7 @@ impl Line<'_> {
 }
 
 /// Renders a pin change as a JSON record.
-pub(super) fn pin_change_json(change: &PinDiff) -> String {
+pub(in crate::command) fn pin_change_json(change: &PinDiff) -> String {
     let line = match change {
         PinDiff::Added(name, pin) => Line::Added { name: name.as_str(), version: &pin.version },
         PinDiff::Removed(name, pin) => Line::Pruned { name: name.as_str(), version: &pin.version },
@@ -103,7 +103,7 @@ pub(super) fn pin_change_json(change: &PinDiff) -> String {
 }
 
 /// Renders the same dropped pin result for `prune` and `remove`.
-pub(super) fn pruned_line(format: Format, (name, pin): (&PackageName, &Pin)) -> String {
+pub(in crate::command) fn pruned_line(format: Format, (name, pin): (&PackageName, &Pin)) -> String {
     match format {
         Format::Text => format!("- {name} {}", pin.version),
         Format::Json => Line::Pruned { name: name.as_str(), version: &pin.version }.json(),
@@ -130,7 +130,7 @@ impl IntoReport for PruneResult {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::prune::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,

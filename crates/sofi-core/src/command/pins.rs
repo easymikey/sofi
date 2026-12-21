@@ -54,7 +54,7 @@ struct PinListing {
 impl PinListing {
     /// The config file read: its pins, and nothing else of it.
     fn of(read: Read<Pins>) -> Result<Self, error::Error> {
-        let (_, _, doc, _) = super::document(read)?;
+        let (_, _, doc, _) = crate::command::document(read)?;
         let versions = doc.stored_pins().versions();
         Ok(Self { versions })
     }
@@ -78,7 +78,7 @@ impl IntoReport for PinListing {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::pins::*;
     use crate::report::ExitStatus;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},

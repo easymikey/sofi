@@ -19,7 +19,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::npm::script::*;
 
     #[test]
     fn a_script_dependency_is_pinned_skipped_by_gen_and_vendored() {

@@ -104,7 +104,7 @@ struct Removal {
 
 impl Removal {
     fn of(read: Read<Remove>) -> Result<(Self, Remaining), error::Error> {
-        let (Remove { name, .. }, _, doc, registries) = super::document(read)?;
+        let (Remove { name, .. }, _, doc, registries) = crate::command::document(read)?;
         require_entry(&name, &doc)?;
         let output = doc.output_of(&name);
         let doc = doc.without_dependency(&name)?;
@@ -299,7 +299,7 @@ mod tests {
     use rstest::rstest;
     use std::path::Path;
 
-    use super::*;
+    use crate::command::remove::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,

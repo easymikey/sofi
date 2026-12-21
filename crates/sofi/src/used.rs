@@ -241,7 +241,7 @@ fn collect_literal(literal: proc_macro2::Literal, mentions: &mut Scan) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::used::*;
 
     #[rstest::rstest]
     #[case::nested_raw_and_unicode(

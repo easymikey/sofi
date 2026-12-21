@@ -76,7 +76,7 @@ pub struct Elements<B> {
 /// [`Elements`] for the dependency-free HTML backend.
 pub mod html {
     /// Generates the dependency-free HTML port.
-    pub type Elements = super::Elements<crate::Html>;
+    pub type Elements = crate::plan::elements::Elements<crate::Html>;
 
     /// Writes `$OUT_DIR/elements.rs` for the `custom-elements.json` at
     /// `manifest` with the HTML port, and prints the cargo lines.
@@ -849,7 +849,7 @@ fn module_imports<'a>(
     let specifiers =
         || selected.elements.iter().chain(&selected.dependencies).map(|el| el.module.as_str());
     let map = match bundle_url {
-        Some(url) => super::import_map::LibraryImportMap::bundle(url, specifiers()),
+        Some(url) => crate::plan::import_map::LibraryImportMap::bundle(url, specifiers()),
         None => selected
             .package_json
             .as_ref()
@@ -1107,7 +1107,7 @@ fn dependency_elements<'a>(
 mod tests {
     use rstest::rstest;
 
-    use super::{Rename, Rules, SelectionGlobs, first_by_tag};
+    use crate::plan::elements::{Rename, Rules, SelectionGlobs, first_by_tag};
     use crate::{Diagnostic, RenameRule, TagGlob, TagName};
 
     #[test]
@@ -1159,7 +1159,7 @@ mod tests {
         .into_iter()
         .chain((0..extra).map(|i| element(&format!("x-{i}"), &[])))
         .collect::<Vec<_>>();
-        let (found, missing) = super::dependency_elements(kept.iter(), &others);
+        let (found, missing) = crate::plan::elements::dependency_elements(kept.iter(), &others);
         assert_eq!(found.iter().map(|e| e.tag.as_str()).collect::<Vec<_>>(), ["x-a", "x-b", "x-c"]);
         assert_eq!(
             missing.iter().map(|(p, d)| (p.as_str(), d.as_str())).collect::<Vec<_>>(),
@@ -1174,7 +1174,8 @@ mod tests {
             .zip((2..=8192).chain([0]))
             .map(|(i, next)| element(&format!("x-{i}"), &[&format!("x-{next}")]))
             .collect();
-        let (found, missing) = super::dependency_elements(std::iter::once(&root), &others);
+        let (found, missing) =
+            crate::plan::elements::dependency_elements(std::iter::once(&root), &others);
         assert_eq!(found.len(), others.len());
         assert_eq!(missing, []);
     }

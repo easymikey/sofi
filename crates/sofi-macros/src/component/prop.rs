@@ -10,7 +10,7 @@ use syn::{
 };
 
 #[derive(Default)]
-pub(super) struct Parameters {
+pub(in crate::component) struct Parameters {
     pub props: Vec<Prop>,
     pub markers: Vec<Ident>,
     pub borrows: bool,
@@ -32,7 +32,7 @@ fn option_inner(ty: &Type) -> Option<&Type> {
     Some(inner)
 }
 
-pub(super) fn named(ty: &Type, name: &str) -> bool {
+pub(in crate::component) fn named(ty: &Type, name: &str) -> bool {
     matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == name))
 }
 
@@ -40,18 +40,18 @@ fn is_str_ref(ty: &Type) -> bool {
     matches!(ty, Type::Reference(reference) if reference.mutability.is_none() && named(&reference.elem, "str"))
 }
 
-pub(super) enum Kind {
+pub(in crate::component) enum Kind {
     Required { marker: Ident, setter: Setter },
     Defaulted { initial: TokenStream, setter: Setter },
 }
 
-pub(super) struct Prop {
+pub(in crate::component) struct Prop {
     pub name: Ident,
     pub field: TokenStream,
     pub kind: Kind,
 }
 
-pub(super) enum Setter {
+pub(in crate::component) enum Setter {
     Children,
     Flag,
     Class,
@@ -142,7 +142,11 @@ fn value_setter(name: &Ident, ty: &Type, into: bool) -> Setter {
     Setter::Value { arg, conversion }
 }
 
-pub(super) fn parse(params: &mut Parameters, index: usize, arg: &FnArg) -> Result<Prop> {
+pub(in crate::component) fn parse(
+    params: &mut Parameters,
+    index: usize,
+    arg: &FnArg,
+) -> Result<Prop> {
     let FnArg::Typed(typed) = arg else {
         return Err(Error::new(arg.span(), "#[component] functions cannot take `self`"));
     };

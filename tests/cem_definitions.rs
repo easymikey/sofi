@@ -48,7 +48,7 @@ mod tests {
             .unwrap()
             .items
             .iter()
-            .find_map(super::tag_enum)
+            .find_map(crate::cem_definitions::tag_enum)
             .expect("generated Tag enum")
             .variants
             .iter()

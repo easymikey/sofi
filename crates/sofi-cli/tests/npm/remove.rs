@@ -28,7 +28,7 @@ mod tests {
     use rstest::rstest;
     use serde_json::Value;
 
-    use super::*;
+    use crate::npm::remove::*;
 
     #[test]
     fn removing_preserves_a_locked_config_and_succeeds_on_retry() {

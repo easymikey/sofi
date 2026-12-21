@@ -342,7 +342,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::{Cause, Error};
+    use crate::file::{Cause, Error};
 
     #[rstest]
     #[case::os(io::Error::from_raw_os_error(2))]

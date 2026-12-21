@@ -8,12 +8,12 @@ use sofi_core::{
     validated::{self, NonEmptyVec},
 };
 
-use super::{
+use crate::error::{Error as JobError, Nested};
+use crate::generate::{
     VerifiedOutputs, changes, check_custom_data_outputs, custom_data_files,
     job::{Job, JobInputs},
     overlaps, read_module_name, report,
 };
-use crate::error::{Error as JobError, Nested};
 
 /// What the generator makes of the jobs of `request`, reading dependency types from `cache`;
 /// the lines of every problem of the shell's own when the jobs cannot be run.
@@ -146,7 +146,7 @@ mod tests {
 
     use sofi_core::codegen::{Backend, CodegenSettings, Layout};
 
-    use super::*;
+    use crate::generate::configured::*;
 
     /// A configured library whose package.json points to `custom_elements`.
     fn library(name: &str, lib: &str, custom_elements: &str) -> GenerationJob {

@@ -214,7 +214,7 @@ const fn whitespace(input: &[u8]) -> Option<&[u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HxSwap, InvalidHxSwap};
+    use crate::htmx::{HxSwap, InvalidHxSwap};
     use rstest::rstest;
 
     #[rstest]

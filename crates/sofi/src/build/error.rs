@@ -51,7 +51,7 @@ pub enum BuildError {
     },
     /// Browser entry resolution or JavaScript bundling failed.
     #[error("cannot bundle browser modules: {0}")]
-    Bundle(#[from] super::bundle::BundleError),
+    Bundle(#[from] crate::build::bundle::BundleError),
     /// Invalid requested configuration or inputs.
     #[error("{0}")]
     InvalidInput(String),
@@ -190,7 +190,7 @@ fn cause_ref<'a, T: StdError + 'static>(cause: &'a (dyn StdError + 'static)) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::BuildError;
+    use crate::build::error::BuildError;
     use crate::{Error, Errors};
     use sofi_testkit::fixture;
 
@@ -227,7 +227,7 @@ mod tests {
         let config = root.path().join("sofi.toml");
         fixture::write(&config, "[dependencies]\nkit = 'private-value").unwrap();
         let error =
-            super::super::sync_used_bundle_to_out_dir(root.path(), &root.path().join("out"), None)
+            crate::build::sync_used_bundle_to_out_dir(root.path(), &root.path().join("out"), None)
                 .unwrap_err();
         assert!(!error.to_string().contains("private-value"));
         let output = format!("{error:?}");

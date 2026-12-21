@@ -159,7 +159,7 @@ fn assert_public_aliases(dir: &Path, map: &serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::npm::manifest::*;
 
     #[test]
     fn gen_and_vendor_agree_on_public_dependency_aliases() {

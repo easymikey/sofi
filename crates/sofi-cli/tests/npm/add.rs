@@ -71,7 +71,7 @@ fn app_beside_library(
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::add::*;
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn lines(dir: &Path) -> Vec<String> {

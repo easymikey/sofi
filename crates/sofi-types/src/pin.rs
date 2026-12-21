@@ -228,7 +228,7 @@ impl fmt::Display for PinDiff {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::pin::*;
 
     fn pin(version: &str, integrity: &str) -> Pin {
         Pin { version: Version::parse(version).unwrap(), integrity: integrity.parse().unwrap() }

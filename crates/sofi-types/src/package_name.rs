@@ -219,7 +219,7 @@ impl fmt::Display for PackageId {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::package_name::*;
 
     #[test]
     fn parsed_and_deserialized_names_share_string_key_order() {

@@ -13,12 +13,12 @@ use syn::{
     parse::ParseStream, token,
 };
 
-pub(super) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
+pub(crate) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
     let kit = parse_kit(input)?;
     let body = body(&kit, input)?;
     Ok(quote! { ::maud::html! { #body } })
 }
-pub(super) fn body(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+pub(crate) fn body(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     sequence(input, || one(Context::Markup(kit), input))
 }
 
@@ -183,7 +183,7 @@ fn arm(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let comma = input.parse::<Option<Token![,]>>()?;
     Ok(quote! { #pat #guard #arrow #body #comma })
 }
-pub(super) fn attr_directive(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+pub(crate) fn attr_directive(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) && input.peek2(Token![let]) {
         return Err(input.error("`@let` is not an attribute value expression"));
     }
@@ -212,7 +212,7 @@ fn attr_value(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::parse::*;
 
     #[test]
     fn local_setters_override_exclusions_without_affecting_other_tags() {

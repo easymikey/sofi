@@ -136,7 +136,7 @@ fn run_rustfmt(code: &str) -> io::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOUNDARY, RustfmtError, rustfmt_batch, split_files};
+    use crate::build_host::{BOUNDARY, RustfmtError, rustfmt_batch, split_files};
 
     fn has_exit_diagnostic(error: &std::io::Error) -> bool {
         match error.get_ref().and_then(|cause| cause.downcast_ref::<RustfmtError>()) {

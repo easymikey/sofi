@@ -584,7 +584,7 @@ pub(crate) fn pending_requests(round: Round) -> Option<(Requests, usize)> {
 mod tests {
     use clap::{CommandFactory, Parser};
 
-    use super::*;
+    use crate::cli::*;
 
     type Fallible = Result<(), Box<dyn core::error::Error>>;
 

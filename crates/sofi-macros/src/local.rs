@@ -11,7 +11,7 @@ struct InvalidIdentifier<'a> {
     source: Error,
 }
 
-pub(super) fn pascal_case(segments: &str, separator: char) -> String {
+pub(crate) fn pascal_case(segments: &str, separator: char) -> String {
     segments
         .split(separator)
         .flat_map(|segment| {
@@ -20,14 +20,14 @@ pub(super) fn pascal_case(segments: &str, separator: char) -> String {
         .collect()
 }
 
-pub(super) fn ident(text: &str, span: Span) -> Result<Ident> {
+pub(crate) fn ident(text: &str, span: Span) -> Result<Ident> {
     let mut name = parse_str::<Ident>(text)
         .map_err(|source| Error::new(span, InvalidIdentifier { text, source }))?;
     name.set_span(span);
     Ok(name)
 }
 
-pub(super) fn constructor(tag: &str, tokens: &TokenStream) -> Result<TokenStream> {
+pub(crate) fn constructor(tag: &str, tokens: &TokenStream) -> Result<TokenStream> {
     let span = tokens.span();
     let (module, component) =
         tag.split_once('-').ok_or_else(|| Error::new(span, "expected a hyphenated tag"))?;
@@ -36,7 +36,7 @@ pub(super) fn constructor(tag: &str, tokens: &TokenStream) -> Result<TokenStream
     Ok(quote_spanned! {span=> #module::#ty::new() })
 }
 
-pub(super) fn setter(
+pub(crate) fn setter(
     input: syn::parse::ParseStream<'_>,
     key: &str,
     span: Span,
@@ -53,7 +53,7 @@ pub(super) fn setter(
 
 #[cfg(test)]
 mod tests {
-    use super::pascal_case;
+    use crate::local::pascal_case;
 
     #[test]
     fn tag_and_function_names_agree() {

@@ -5,8 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::BundleError;
-use super::registry::{BrowserResolver, PackageRegistry, canonicalize_or_keep, registry_resolver};
+use crate::build::bundle::BundleError;
+use crate::build::bundle::registry::{
+    BrowserResolver, PackageRegistry, canonicalize_or_keep, registry_resolver,
+};
 use crate::{
     PackageName,
     packages::exports::{is_relative_or_internal, split_bare},
@@ -46,19 +48,19 @@ pub fn reachable_package_files(
         .collect())
 }
 
-pub(super) struct ParsedModule<'a> {
-    pub(super) path: PathBuf,
-    pub(super) source: &'a str,
-    pub(super) analysis: ModuleAnalysis<'a>,
-    pub(super) deps: BTreeMap<String, usize>,
+pub(in crate::build::bundle) struct ParsedModule<'a> {
+    pub(in crate::build::bundle) path: PathBuf,
+    pub(in crate::build::bundle) source: &'a str,
+    pub(in crate::build::bundle) analysis: ModuleAnalysis<'a>,
+    pub(in crate::build::bundle) deps: BTreeMap<String, usize>,
 }
 
-pub(super) struct ModuleGraph<'a> {
-    pub(super) modules: Vec<ParsedModule<'a>>,
-    pub(super) entries: Vec<usize>,
+pub(in crate::build::bundle) struct ModuleGraph<'a> {
+    pub(in crate::build::bundle) modules: Vec<ParsedModule<'a>>,
+    pub(in crate::build::bundle) entries: Vec<usize>,
 }
 
-pub(super) fn trace_graph<'a, 's>(
+pub(in crate::build::bundle) fn trace_graph<'a, 's>(
     arena: &'a Allocator,
     registry: &PackageRegistry,
     entry_specifiers: impl Iterator<Item = &'s str>,
@@ -180,12 +182,12 @@ fn visit_module_path<'r>(
 }
 
 #[derive(Default)]
-pub(super) struct ModuleAnalysis<'a> {
-    pub(super) syntax: Option<&'a Program<'a>>,
-    pub(super) parse_error: Option<String>,
-    pub(super) wrapper: bool,
-    pub(super) requires: Vec<(Span, String)>,
-    pub(super) imports: Vec<(Option<Span>, String)>,
+pub(in crate::build::bundle) struct ModuleAnalysis<'a> {
+    pub(in crate::build::bundle) syntax: Option<&'a Program<'a>>,
+    pub(in crate::build::bundle) parse_error: Option<String>,
+    pub(in crate::build::bundle) wrapper: bool,
+    pub(in crate::build::bundle) requires: Vec<(Span, String)>,
+    pub(in crate::build::bundle) imports: Vec<(Option<Span>, String)>,
 }
 
 fn analyze_module<'a>(

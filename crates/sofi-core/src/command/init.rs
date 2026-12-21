@@ -273,7 +273,7 @@ impl GenerationSetup {
     }
 }
 
-pub(super) fn build_script_hints(
+pub(in crate::command) fn build_script_hints(
     steps: Vec<String>,
     name: &str,
     backend: Backend,
@@ -303,7 +303,7 @@ fn typed_binding_hint(name: &str) -> String {
 }
 
 fn missing_manifest_hint(backend: Backend, version: &str) -> String {
-    let features = super::scaffold::build_features(backend).collect::<toml_edit::Array>();
+    let features = crate::command::scaffold::build_features(backend).collect::<toml_edit::Array>();
     format!(
         "When creating Cargo.toml, add to [build-dependencies]: sofi = {{ version = \"{version}\", features = {features} }}"
     )
@@ -390,7 +390,7 @@ where
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::command::init::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
         event::Verbosity,

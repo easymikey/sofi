@@ -438,7 +438,7 @@ mod tests {
     use insta::assert_debug_snapshot;
     use rstest::rstest;
 
-    use super::*;
+    use crate::package_json::*;
 
     #[test]
     fn optional_dependencies_keep_distinct_keys_and_skip_arbitrary_values() {

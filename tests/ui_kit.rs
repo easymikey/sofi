@@ -42,7 +42,7 @@ fn unresolved(manifest: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::ui_kit::*;
 
     #[test]
     fn no_node_modules_exists_above_the_library() {

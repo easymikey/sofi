@@ -78,7 +78,7 @@ const WEBAWESOME_PACKAGE: Option<&str> = Some("fixtures/webawesome");
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::real::*;
 
     #[rstest]
     #[case::lion("lion", LION, LION_PACKAGE)]

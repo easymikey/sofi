@@ -178,7 +178,7 @@ impl IntoReport for VersionReport {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::outdated::*;
     use crate::report::ExitStatus;
     use crate::{
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},

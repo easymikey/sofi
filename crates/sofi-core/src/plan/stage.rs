@@ -1,5 +1,5 @@
 //! Where a plan is in the order of effects. Every stage is a type without
-//! values: it is written only as the second argument of [`Plan`](super::Plan).
+//! values: it is written only as the second argument of [`Plan`](crate::plan::Plan).
 
 use core::marker::PhantomData;
 
@@ -181,7 +181,7 @@ pub trait Settled: Stage + marks::Settled {}
 
 #[cfg(test)]
 mod tests {
-    use super::{EFFECTS, ORDER};
+    use crate::plan::stage::{EFFECTS, ORDER};
 
     #[test]
     fn the_order_every_diagnostic_shows_is_the_effects_as_they_are_declared() {

@@ -45,7 +45,7 @@ fn prune(dir: &Path, args: &[&str]) -> io::Result<Output> {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::prune::*;
 
     #[rstest]
     #[case::drops_the_pin_and_keeps_the_rest(&[], "- lit 3.3.1\n", TIDY)]

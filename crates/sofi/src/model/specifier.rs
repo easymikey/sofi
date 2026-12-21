@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::{Element, Module, ModuleSpecifier};
+use crate::model::{Element, Module, ModuleSpecifier};
 use sofi_types::exports::{BROWSER, reverse_export};
 
 /// `elements` with each module path turned into an import specifier: the
@@ -83,7 +83,7 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
-    use super::with_specifiers;
+    use crate::model::specifier::with_specifiers;
     use crate::model::{Element, Module, ModulePath};
 
     fn element_with_path(path: &str) -> Element {

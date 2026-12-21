@@ -47,8 +47,8 @@ pub(crate) fn all<T, E: Into<Errors>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, Errors, all};
     use crate::TagName;
+    use crate::error::{Error, Errors, all};
 
     fn bad(text: &str) -> Result<(), Errors> {
         let renamed = |tag| Error::RenamedTag {

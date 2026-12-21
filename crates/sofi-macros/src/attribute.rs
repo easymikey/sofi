@@ -15,7 +15,7 @@ use syn::{
     token,
 };
 
-pub(super) struct Name {
+pub(crate) struct Name {
     pub text: String,
     pub tokens: TokenStream,
 }
@@ -57,7 +57,7 @@ fn name_tail(input: ParseStream<'_>) -> Result<TokenStream> {
     let part = fragment(input).then(|| input.parse::<TokenTree>()).transpose()?;
     Ok(quote! { #sep #part })
 }
-pub(super) fn bracket(input: ParseStream<'_>) -> Result<Expr> {
+pub(crate) fn bracket(input: ParseStream<'_>) -> Result<Expr> {
     let inner;
     bracketed!(inner in input);
     inner.parse()
@@ -74,7 +74,7 @@ fn raw(key: &str) -> bool {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
-pub(super) fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> String {
     const LIMIT: usize = 2;
     let length = name.chars().count();
     candidates
@@ -144,7 +144,7 @@ struct Named<'a> {
     assigned: bool,
 }
 
-pub(super) fn lower(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+pub(crate) fn lower(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![.]) || input.peek(Token![#]) {
         return input.parse().map(|attr| shorthand(target, attr));
     }
@@ -286,7 +286,7 @@ fn typed_bracket(input: ParseStream<'_>, has_value: bool, flag: bool) -> Result<
         }
     })
 }
-pub(super) fn value(input: ParseStream<'_>) -> Result<TokenStream> {
+pub(crate) fn value(input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) {
         let buf = Ident::new("__sofi_attr", Span::mixed_site());
         let stmts = parse::attr_directive(&buf, input)?;

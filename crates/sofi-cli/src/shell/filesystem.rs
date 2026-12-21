@@ -281,9 +281,9 @@ pub(crate) fn npmrc_beside(dir: &Path) -> Result<Text, FileError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     #[cfg(unix)]
     use crate::shell::chain;
+    use crate::shell::filesystem::*;
 
     #[test]
     fn two_writers_that_read_a_missing_config_preserve_the_first_creation() {

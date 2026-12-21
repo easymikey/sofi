@@ -23,8 +23,8 @@ fn chains(errors: Errors) -> Vec<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::support::parsed;
+    use crate::texts::*;
 
     #[test]
     fn a_selection_that_keeps_no_element_is_an_error() {

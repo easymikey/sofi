@@ -332,7 +332,7 @@ impl IntoReport for Linted {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::lint::*;
     use crate::{
         cli::{pending_requests, round_error, round_report, run},
         elements::MarkupFinding,

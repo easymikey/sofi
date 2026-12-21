@@ -308,7 +308,7 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
 #[cfg(test)]
 #[cfg(feature = "packages")]
 mod tests {
-    use super::*;
+    use crate::packages::*;
     use crate::test_support::integrity;
     use sofi_testkit::fixture;
 

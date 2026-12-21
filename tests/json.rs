@@ -9,7 +9,7 @@ fn generated() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::json::*;
 
     #[test]
     fn generated_code_snapshot() {

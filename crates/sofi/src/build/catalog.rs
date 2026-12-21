@@ -1,5 +1,5 @@
 //! The persisted selection index uses names assigned by codegen, including collisions and prefixes.
-use super::{
+use crate::build::{
     BuildError,
     project::{Library, Project},
 };
@@ -9,7 +9,7 @@ use sofi_core::codegen::Backend;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Component {
+pub(in crate::build) struct Component {
     tag: TagName,
     original: TagName,
     builder: Option<String>,
@@ -19,7 +19,7 @@ pub(super) struct Component {
 }
 
 impl Component {
-    pub(super) fn tag(&self) -> &TagName {
+    pub(in crate::build) fn tag(&self) -> &TagName {
         &self.tag
     }
 }
@@ -28,13 +28,13 @@ impl Component {
 struct EntrySpecifier(String);
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-pub(super) struct Selected {
+pub(in crate::build) struct Selected {
     tag: TagName,
     module: EntrySpecifier,
 }
 
 impl Selected {
-    pub(super) fn module(&self) -> &str {
+    pub(in crate::build) fn module(&self) -> &str {
         &self.module.0
     }
 }
@@ -46,12 +46,12 @@ impl Serialize for Selected {
     }
 }
 
-pub(super) struct Generated {
+pub(in crate::build) struct Generated {
     pub components: Vec<Component>,
     pub modules: BTreeMap<String, String>,
 }
 
-pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
+pub(in crate::build) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
     let mut tags: crate::Seen<_> =
         rows.iter().filter(|row| mentioned(row, mentions)).map(|row| &row.tag).collect();
     if tags.is_empty() {
@@ -84,7 +84,10 @@ fn dependencies<'a>(
     matching.flat_map(|row| &row.dependencies)
 }
 
-pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Option<String> {
+pub(in crate::build) fn unknown_warning(
+    rows: &[Component],
+    mentions: &UsedMentions,
+) -> Option<String> {
     let known: BTreeSet<_> =
         rows.iter().flat_map(|row| [row.tag.as_str(), row.original.as_str()]).collect();
     let unknown = mentions
@@ -136,13 +139,16 @@ fn missing_backend_feature(name: &str) -> BuildError {
 }
 
 // A previous build may have had generators that are unavailable in this one.
-pub(super) fn validate_backends(project: &Project) -> Result<(), BuildError> {
+pub(in crate::build) fn validate_backends(project: &Project) -> Result<(), BuildError> {
     std::iter::once(project.backend)
         .chain(project.libs.iter().map(|lib| lib.settings.backend))
         .try_for_each(|backend| generator(backend).map(|_| ()))
 }
 
-pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Generated, BuildError> {
+pub(in crate::build) fn generate(
+    project: &Project,
+    cache: Option<&Cache>,
+) -> Result<Generated, BuildError> {
     let mut modules = BTreeMap::new();
     let rows = project
         .libs
@@ -180,9 +186,10 @@ fn library<B: crate::Backend + Default>(
     project: &Project,
     cache: Option<&Cache>,
 ) -> Result<(Vec<Component>, String), BuildError> {
-    let elements = super::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
-        .pins(project.pins.clone())
-        .cache(cache.cloned());
+    let elements =
+        crate::build::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
+            .pins(project.pins.clone())
+            .cache(cache.cloned());
     elements
         .bundle_source(
             #[cfg(feature = "maud")]
@@ -225,7 +232,7 @@ mod tests;
 
 #[cfg(test)]
 mod selection_tests {
-    use super::*;
+    use crate::build::catalog::*;
     use crate::used::{SourceFile, SourceKind};
 
     #[test]

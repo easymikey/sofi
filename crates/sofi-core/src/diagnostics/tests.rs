@@ -1,4 +1,4 @@
-use super::{entries, lookup};
+use crate::diagnostics::{entries, lookup};
 
 // Keep every allocation forever. On retirement replace only the title with None.
 const ALLOCATIONS: &[(&str, Option<&str>)] = &[
@@ -191,7 +191,7 @@ const ALLOCATIONS: &[(&str, Option<&str>)] = &[
 
 #[test]
 fn allocations_are_unique_sorted_and_never_reused() {
-    assert!(super::SECTIONS.iter().all(|section| !section.is_empty()));
+    assert!(crate::diagnostics::SECTIONS.iter().all(|section| !section.is_empty()));
     assert!(ALLOCATIONS.iter().is_sorted_by(|a, b| a.0 < b.0));
     for &(code, title) in ALLOCATIONS {
         let digits = code.strip_prefix("SOFI").unwrap();

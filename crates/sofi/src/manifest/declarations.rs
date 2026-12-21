@@ -1054,7 +1054,7 @@ fn enum_member<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::manifest::declarations::*;
     use crate::model::ValueKind;
     #[cfg(feature = "packages")]
     use crate::packages::{Cache, exports::DeclarationSources};

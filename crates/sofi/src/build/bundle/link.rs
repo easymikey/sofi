@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
-use super::{
+use crate::build::bundle::{
     BundleError,
     registry::PackageRegistry,
     trace::{ModuleGraph, ParsedModule, trace_graph},
@@ -104,7 +104,7 @@ fn fold_browser_define<'a>(visitor: &mut BrowserDefines<'a>, expr: &mut Expressi
     }
 }
 
-pub(super) fn minify_esm(source: &str) -> Result<String, BundleError> {
+pub(in crate::build::bundle) fn minify_esm(source: &str) -> Result<String, BundleError> {
     let allocator = Allocator::default();
     let mut ret = Parser::new(&allocator, source, SourceType::mjs()).parse();
     if let Some(err) = ret.diagnostics.first() {

@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use super::Deprecated;
+use crate::manifest::Deprecated;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Manifest {
@@ -297,9 +297,11 @@ mod tests {
 
     #[test]
     fn typed_entries_reject_positional_fields_and_duplicate_types() {
-        serde_json::from_str::<super::Member>("[]").unwrap_err();
-        serde_json::from_str::<super::Attribute>(r#"{"name":"x","type":null,"type":null}"#)
-            .unwrap_err();
+        serde_json::from_str::<crate::manifest::cem::Member>("[]").unwrap_err();
+        serde_json::from_str::<crate::manifest::cem::Attribute>(
+            r#"{"name":"x","type":null,"type":null}"#,
+        )
+        .unwrap_err();
     }
 
     #[rstest::rstest]
@@ -312,14 +314,15 @@ mod tests {
         #[case] fields: &str,
         #[case] expected: &str,
     ) {
-        let member: super::Member = serde_json::from_str(&format!(
+        let member: crate::manifest::cem::Member = serde_json::from_str(&format!(
             r#"{{"type":{{"text":"Alias"}},"extra":{{"type":1}},{fields}}}"#
         ))
         .unwrap();
         let ty = member.ty.unwrap();
         assert_eq!(ty.text, "Alias");
         assert_eq!(ty.fallback.as_deref(), Some(expected));
-        let event: super::Event = serde_json::from_str(&format!("{{{fields}}}")).unwrap();
+        let event: crate::manifest::cem::Event =
+            serde_json::from_str(&format!("{{{fields}}}")).unwrap();
         assert_eq!(event.ty.unwrap().text, expected);
     }
 
@@ -330,7 +333,7 @@ mod tests {
             {"name": "A", "customElement": true, "tagName": "x-a",
              "attributes": [{"name": "size", "type": {"text": "Size"},
                 "parsedType": {"text": "'s' | 'm'"}}]}]}]}"#;
-        let manifest = serde_json::from_str::<super::Manifest>(json).ok();
+        let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json).ok();
         let elements = manifest
             .as_ref()
             .map(|manifest| crate::model::elements(manifest, None).0)
@@ -341,9 +344,12 @@ mod tests {
 
     #[test]
     fn deprecation_preserves_string_notes_but_ignores_null_and_rejects_numbers() {
-        let entry = serde_json::from_str::<super::Member>;
+        let entry = serde_json::from_str::<crate::manifest::cem::Member>;
         let note = entry(r#"{"deprecated":"false"}"#).unwrap();
-        assert_eq!(note.deprecated, Some(super::Deprecated::Note("false".to_owned())));
+        assert_eq!(
+            note.deprecated,
+            Some(crate::manifest::cem::Deprecated::Note("false".to_owned()))
+        );
         assert_eq!(entry(r#"{"deprecated":null}"#).unwrap().deprecated, None);
         entry(r#"{"deprecated":1}"#).unwrap_err();
     }
@@ -367,22 +373,37 @@ mod tests {
                 {"kind": "experimental", "name": "E"}
             ]
         }]}"#;
-        let manifest: super::Manifest = serde_json::from_str(json).unwrap();
+        let manifest: crate::manifest::cem::Manifest = serde_json::from_str(json).unwrap();
         let module = &manifest.modules[0];
         let decl = &module.declarations[0];
         assert!(decl.deprecated.is_none());
-        assert_eq!(decl.members[0].kind, super::MemberKind::Field);
-        assert_eq!(decl.members[0].privacy, Some(super::Privacy::Public));
-        assert!(matches!(decl.members[0].deprecated, Some(super::Deprecated::Flag(true))));
-        assert_eq!(decl.members[1].kind, super::MemberKind::Method);
-        assert_eq!(decl.members[1].privacy, Some(super::Privacy::Protected));
-        assert!(matches!(decl.members[1].deprecated, Some(super::Deprecated::Note(_))));
-        assert_eq!(decl.members[2].kind, super::MemberKind::Other("accessor".to_owned()));
-        assert_eq!(decl.members[2].privacy, Some(super::Privacy::Private));
+        assert_eq!(decl.members[0].kind, crate::manifest::cem::MemberKind::Field);
+        assert_eq!(decl.members[0].privacy, Some(crate::manifest::cem::Privacy::Public));
+        assert!(matches!(
+            decl.members[0].deprecated,
+            Some(crate::manifest::cem::Deprecated::Flag(true))
+        ));
+        assert_eq!(decl.members[1].kind, crate::manifest::cem::MemberKind::Method);
+        assert_eq!(decl.members[1].privacy, Some(crate::manifest::cem::Privacy::Protected));
+        assert!(matches!(
+            decl.members[1].deprecated,
+            Some(crate::manifest::cem::Deprecated::Note(_))
+        ));
+        assert_eq!(
+            decl.members[2].kind,
+            crate::manifest::cem::MemberKind::Other("accessor".to_owned())
+        );
+        assert_eq!(decl.members[2].privacy, Some(crate::manifest::cem::Privacy::Private));
         assert!(decl.members[2].deprecated.is_none());
-        assert_eq!(decl.members[3].privacy, Some(super::Privacy::Other));
-        assert_eq!(module.exports[0].kind, super::ExportKind::CustomElementDefinition);
-        assert_eq!(module.exports[1].kind, super::ExportKind::Js);
-        assert_eq!(module.exports[2].kind, super::ExportKind::Other("experimental".to_owned()));
+        assert_eq!(decl.members[3].privacy, Some(crate::manifest::cem::Privacy::Other));
+        assert_eq!(
+            module.exports[0].kind,
+            crate::manifest::cem::ExportKind::CustomElementDefinition
+        );
+        assert_eq!(module.exports[1].kind, crate::manifest::cem::ExportKind::Js);
+        assert_eq!(
+            module.exports[2].kind,
+            crate::manifest::cem::ExportKind::Other("experimental".to_owned())
+        );
     }
 }

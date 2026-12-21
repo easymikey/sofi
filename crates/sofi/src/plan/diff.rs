@@ -349,8 +349,8 @@ pub fn diff<'a>(
 #[cfg(test)]
 mod tests {
 
-    use super::*;
     use crate::html;
+    use crate::plan::diff::*;
 
     #[test]
     fn diff_against_no_module_adds_or_removes_every_element() {

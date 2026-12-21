@@ -42,7 +42,7 @@ pub struct Update {
 
 impl Command for Update {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        super::resolve_project(project, self, UpdateSelection::from_config)
+        crate::command::resolve_project(project, self, UpdateSelection::from_config)
             .try_map(PinUpdate::from_resolution) //                 pure:   the search -> the new pins, and what moved
             .fetch() //                                             effect: tarballs into the cache
             .map(PinUpdate::with_fetch_progress) //                 pure:   Fetched<PinUpdate> -> PinUpdate
@@ -106,7 +106,7 @@ fn selected_packages(
 impl UpdateSelection {
     fn from_config(read: Read<Update>) -> Result<ProjectRoots<Self, PathLibraries>, error::Error> {
         let (Update { names, accept_tarball_change, .. }, _, doc, registries) =
-            super::document(read)?;
+            crate::command::document(read)?;
         let names = selected_packages(names, &doc)?;
         let (libraries, config) = PathLibraries::with_config(&doc, registries, None)?;
         let selection = Self { doc, names, tarball_change_policy: accept_tarball_change.into() };
@@ -114,7 +114,7 @@ impl UpdateSelection {
     }
 }
 
-impl super::RootPolicy for UpdateSelection {
+impl crate::command::RootPolicy for UpdateSelection {
     /// The pins outside the trees of the named packages, which are walked
     /// through the old pins; none when no package is named.
     fn preferred_versions_for_tree(
@@ -267,7 +267,7 @@ impl IntoReport for ComparedManifests<PinUpdate> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::command::update::*;
     use crate::elements::{self, ManifestDiff};
     use crate::fetch::FetchStatus;
     use crate::range::Version;

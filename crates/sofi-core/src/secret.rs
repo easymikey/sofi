@@ -109,7 +109,7 @@ impl fmt::Display for Bearer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::secret::*;
 
     #[test]
     fn a_token_never_prints() {

@@ -1,11 +1,11 @@
 //! The global attributes table and the `Globals` helper code.
 
-use super::{
+use crate::engine::{
     Element, Helper, Ident, Names, Setters, TokenStream, field_ident, quote, touches_deprecated,
 };
 
 /// HTML global attributes for client backends, in output order after the element's own ones.
-pub(super) const GLOBALS: [(&str, Global); 11] = [
+pub(in crate::engine) const GLOBALS: [(&str, Global); 11] = [
     ("id", Global::Text),
     ("class", Global::Text),
     ("style", Global::Text),
@@ -46,7 +46,7 @@ const SSR_GLOBALS: [(&str, Global); 22] = [
 ];
 
 #[derive(Clone, Copy)]
-pub(super) enum Global {
+pub(in crate::engine) enum Global {
     Text,
     Int,
     Flag,
@@ -69,23 +69,23 @@ fn setter_names<'a>(
 
 /// Names an inherent setter would shadow as a trait method or builder helper;
 /// no field takes them, so no setter does.
-pub(super) const RESERVED_METHODS: [&str; 7] =
+pub(in crate::engine) const RESERVED_METHODS: [&str; 7] =
     ["new", "default", "clone", "into", "to_string", "add_class", "map_if"];
 
 /// Names reserved on SSR element structs for streaming and global attributes.
-pub(super) const SSR_RESERVED_METHODS: [&str; 8] =
+pub(in crate::engine) const SSR_RESERVED_METHODS: [&str; 8] =
     ["new", "default", "clone", "into", "to_string", "add_class", "map_if", "attr"];
 
 /// What [`globals`] gives an element struct.
-pub(super) struct Globals {
+pub(in crate::engine) struct Globals {
     /// The fields.
-    pub(super) fields: Vec<TokenStream>,
+    pub(in crate::engine) fields: Vec<TokenStream>,
     /// `Display` writes.
-    pub(super) renders: TokenStream,
+    pub(in crate::engine) renders: TokenStream,
     /// The `__sofi_globals!` invocation that adds the setters.
-    pub(super) setters: TokenStream,
+    pub(in crate::engine) setters: TokenStream,
     /// The field of the global `slot` attribute, when the element has no own one.
-    pub(super) slot: Option<Ident>,
+    pub(in crate::engine) slot: Option<Ident>,
 }
 
 /// The field doc of the global attribute `name` of `kind`.
@@ -98,12 +98,12 @@ fn global_doc(kind: Global, name: &str) -> String {
 }
 
 /// Inputs to [`globals`].
-pub(super) struct GlobalsInput<'a> {
-    pub(super) element: &'a Element,
-    pub(super) owner: &'a Ident,
-    pub(super) taken: Names,
-    pub(super) setters: Setters,
-    pub(super) own_class: Option<Ident>,
+pub(in crate::engine) struct GlobalsInput<'a> {
+    pub(in crate::engine) element: &'a Element,
+    pub(in crate::engine) owner: &'a Ident,
+    pub(in crate::engine) taken: Names,
+    pub(in crate::engine) setters: Setters,
+    pub(in crate::engine) own_class: Option<Ident>,
 }
 
 fn global_field_doc(setters: Setters, kind: Global, name: &str) -> Option<TokenStream> {
@@ -115,7 +115,7 @@ fn global_field_doc(setters: Setters, kind: Global, name: &str) -> Option<TokenS
 
 /// Fields (of visibility `vis`), `Display` writes and setters for the global
 /// attributes `element` does not already have as its own; `owner` is its struct.
-pub(super) fn globals(
+pub(in crate::engine) fn globals(
     GlobalsInput { element, owner, taken, setters, own_class }: GlobalsInput<'_>,
     helpers: &mut std::collections::BTreeSet<Helper>,
 ) -> Globals {
@@ -191,14 +191,14 @@ pub(super) fn globals(
     }
 }
 
-pub(super) struct SsrGlobals {
-    pub(super) setters: TokenStream,
+pub(in crate::engine) struct SsrGlobals {
+    pub(in crate::engine) setters: TokenStream,
     #[cfg(feature = "maud")]
-    pub(super) schema: TokenStream,
+    pub(in crate::engine) schema: TokenStream,
 }
 
 /// `__sofi_globals!` invocation for SSR `ElementBuf` elements.
-pub(super) fn ssr_globals_call(
+pub(in crate::engine) fn ssr_globals_call(
     element: &Element,
     owner: &Ident,
     opt_str: &Ident,
@@ -256,7 +256,7 @@ fn ssr_schema_field((name, kind): (&str, Global)) -> TokenStream {
 /// global attributes, delegating to `self.0` (`ElementBuf`).
 ///
 /// With `deprecated`, a call may lead with attributes for its `impl`.
-pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
+pub(in crate::engine) fn globals_macro(deprecated: bool) -> TokenStream {
     let (lead, attrs) = if deprecated {
         (Some(quote! { $(#[$attr:meta])* }), Some(quote! { $(#[$attr])* }))
     } else {
@@ -335,7 +335,7 @@ pub(super) fn globals_macro(deprecated: bool) -> TokenStream {
 }
 
 /// Optional-friendly string and numeric adapter traits emitted once per SSR module.
-pub(super) fn opt_traits(opt_str: &Ident, opt_num: Option<&Ident>) -> TokenStream {
+pub(in crate::engine) fn opt_traits(opt_str: &Ident, opt_num: Option<&Ident>) -> TokenStream {
     let num = opt_num.map(opt_num_tokens);
     quote! {
         #[doc(hidden)]
@@ -430,7 +430,7 @@ fn num_impl(opt_num: &Ident, name: &str, cast: bool) -> TokenStream {
 }
 
 /// Standalone `ElementBuf` helper emitted once per generated SSR module.
-pub(super) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream {
+pub(in crate::engine) fn element_buf(buf_name: &Ident, has_js_number: bool) -> TokenStream {
     let set_num = has_js_number.then(|| {
         quote! {
             fn set_num(&mut self, name: &'static str, val: f64) {
@@ -568,7 +568,7 @@ fn element_buf_slots_and_write() -> TokenStream {
 
 /// `write_texts` and `write_pairs`, which element `Display` impls call for
 /// global attributes.
-pub(super) fn write_globals() -> TokenStream {
+pub(in crate::engine) fn write_globals() -> TokenStream {
     let name_guard = sofi_types::attribute_name_guard!(quote);
     quote! {
         /// Writes ` name="value"` for each set value, the value escaped.

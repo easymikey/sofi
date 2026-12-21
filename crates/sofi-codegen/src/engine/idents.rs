@@ -1,6 +1,8 @@
 //! Name allocation and Rust identifier helpers.
 
-use super::{Ident, Span, ToSnakeCase, ToUpperCamelCase, deunicode_with_tofu, format_ident};
+use crate::engine::{
+    Ident, Span, ToSnakeCase, ToUpperCamelCase, deunicode_with_tofu, format_ident,
+};
 
 /// The field name base for a slot: `<name>_slot` when an attribute or
 /// `children` already took `<name>`.
@@ -14,9 +16,9 @@ pub(crate) fn slot_base(taken: &Names, slot: &str) -> String {
 /// `snake_case`).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Names {
-    pub(super) taken: super::Seen<String>,
+    pub(in crate::engine) taken: crate::engine::Seen<String>,
     /// The last count handed out per base, so repeats do not recount.
-    pub(super) counts: std::collections::BTreeMap<String, usize>,
+    pub(in crate::engine) counts: std::collections::BTreeMap<String, usize>,
 }
 
 impl Names {
@@ -28,7 +30,7 @@ impl Names {
 
     /// Marks `name` as taken in this scope; returns whether it was newly taken.
     pub(crate) fn reserve(&mut self, name: String) -> bool {
-        super::record(&mut self.taken, name)
+        crate::engine::record(&mut self.taken, name)
     }
 
     /// The names with `bases` taken in order (repeats get `2`, `3`).
@@ -107,10 +109,10 @@ fn count_separator(base: &str) -> &'static str {
 }
 
 /// [`Names`] for types; std prelude names the generated code uses are taken.
-pub(super) struct TypeNames(pub(super) Names);
+pub(in crate::engine) struct TypeNames(pub(in crate::engine) Names);
 
 impl TypeNames {
-    pub(super) fn fresh(&mut self, base: &str) -> Ident {
+    pub(in crate::engine) fn fresh(&mut self, base: &str) -> Ident {
         format_ident!("{}", self.0.fresh(base))
     }
 }
@@ -162,7 +164,7 @@ pub(crate) fn pascal(raw: &str) -> String {
 mod tests {
     use rstest::rstest;
 
-    use super::{Names, field_base, pascal};
+    use crate::engine::idents::{Names, field_base, pascal};
 
     #[rstest]
     #[case::ordinary("some-name", "some_name", "SomeName")]
@@ -201,8 +203,8 @@ mod tests {
         assert!(!names.reserve("size".to_owned()));
         assert!(names.contains("size"));
         assert_eq!(names.fresh("size"), "size_2");
-        assert_eq!(super::slot_base(&names, "size"), "size_slot");
-        assert_eq!(super::slot_base(&names, "other"), "other");
+        assert_eq!(crate::engine::idents::slot_base(&names, "size"), "size_slot");
+        assert_eq!(crate::engine::idents::slot_base(&names, "other"), "other");
         assert_eq!(names.fresh("Size"), "Size");
         assert_eq!(names.fresh("Size"), "Size2");
         assert_eq!(names.fresh("V1"), "V1");

@@ -237,7 +237,7 @@ fn run_eval_single<'ar, 'a>(
 }
 
 fn format_fallback<'a>(ty: &'a TSType<'a>, scope: EvalScope<'_, '_, 'a>) -> String {
-    let top_arms = super::typescript::union_members(ty);
+    let top_arms = crate::model::typescript::union_members(ty);
     let non_nullish: Vec<_> = top_arms.iter().copied().filter(|arm| !is_ast_nullish(arm)).collect();
     if non_nullish.len() == top_arms.len() {
         format_ts_type(ty, scope)
@@ -266,18 +266,18 @@ mod tests {
         use std::path::Path;
 
         let mut links = String::new();
-        (1..super::MAX_EVAL_DEPTH)
+        (1..crate::model::eval::MAX_EVAL_DEPTH)
             .try_for_each(|i| write!(links, "type Link{i} = Link{};", i + 1))
             .unwrap();
         let source = format!(
             "{links} type Link{}<T = Leaf> = T; type Leaf = string;",
-            super::MAX_EVAL_DEPTH
+            crate::model::eval::MAX_EVAL_DEPTH
         );
         let defs = declarations::parse(&source, |_| declarations::Resolution::Nowhere(None));
         let package =
             Declarations::new(Path::new("").into(), [("a.d.ts".into(), defs)].into(), None, None);
         let scope = TypeLookup::new(&package, Path::new("a.d.ts"), &[]);
-        let expr = format!("[Link1, Link{}][1]", super::MAX_EVAL_DEPTH);
+        let expr = format!("[Link1, Link{}][1]", crate::model::eval::MAX_EVAL_DEPTH);
         assert_eq!(parse_in(&expr, Some(&scope)).kind, ValueKind::String);
     }
 
@@ -289,17 +289,17 @@ mod tests {
         #[case] tail: &str,
         #[case] expected: usize,
     ) {
-        let allocator = super::Allocator::default();
+        let allocator = crate::model::eval::Allocator::default();
         let expr = format!("`{}${{{tail}}}`", "${boolean}".repeat(slots));
-        let (ast, source) = super::parse_type_in_arena(&allocator, &expr).unwrap();
-        let (ctx, env, mut state) = super::make_root_eval(None, source, None);
-        let scope = super::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
-        let result = super::eval_ts_type(scope, ast, &mut state);
+        let (ast, source) = crate::model::eval::parse_type_in_arena(&allocator, &expr).unwrap();
+        let (ctx, env, mut state) = crate::model::eval::make_root_eval(None, source, None);
+        let scope = crate::model::eval::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
+        let result = crate::model::eval::eval_ts_type(scope, ast, &mut state);
         if expected == 1 {
-            assert!(matches!(result, super::EvalType::TemplatePattern(_)));
+            assert!(matches!(result, crate::model::eval::EvalType::TemplatePattern(_)));
         } else {
             assert!(
-                matches!(result, super::EvalType::Union(union) if union.items.len() == expected)
+                matches!(result, crate::model::eval::EvalType::Union(union) if union.items.len() == expected)
             );
         }
     }
@@ -309,32 +309,36 @@ mod tests {
     #[case::early_exit("string", None)]
     fn deep_union_hint(#[case] text: &str, #[case] expected: Option<&str>) {
         use oxc_allocator::CloneIn;
-        let allocator = super::Allocator::default();
-        let (leaf, source) = super::parse_type_in_arena(&allocator, text).unwrap();
-        let (pair, _) = super::parse_type_in_arena(&allocator, "never | null").unwrap();
+        let allocator = crate::model::eval::Allocator::default();
+        let (leaf, source) = crate::model::eval::parse_type_in_arena(&allocator, text).unwrap();
+        let (pair, _) =
+            crate::model::eval::parse_type_in_arena(&allocator, "never | null").unwrap();
         // Construct the tree iteratively to exercise the hint walk independently of parser limits.
         let tree = (0..16_384).fold(leaf.clone_in(&allocator), |inner, _| {
-            let super::TSType::TSUnionType(mut union) = pair.clone_in(&allocator) else { panic!() };
+            let crate::model::eval::TSType::TSUnionType(mut union) = pair.clone_in(&allocator)
+            else {
+                panic!()
+            };
             union.types[0] = inner;
-            super::TSType::TSUnionType(union)
+            crate::model::eval::TSType::TSUnionType(union)
         });
-        let (ctx, env, _) = super::make_root_eval(None, source, None);
-        let scope = super::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
-        assert_eq!(super::single_nested_ref_hint(scope, &tree).as_deref(), expected);
+        let (ctx, env, _) = crate::model::eval::make_root_eval(None, source, None);
+        let scope = crate::model::eval::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
+        assert_eq!(crate::model::eval::single_nested_ref_hint(scope, &tree).as_deref(), expected);
     }
 
     #[test]
     fn template_backtracking_stops_at_the_evaluation_budget() {
-        let allocator = super::Allocator::default();
+        let allocator = crate::model::eval::Allocator::default();
         let expr = "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' extends \
             `${infer A}a${infer B}a${infer C}a${infer D}a${infer E}a${infer F}c` ? 'yes' : 'no'";
-        let (ast, source) = super::parse_type_in_arena(&allocator, expr).unwrap();
-        let (ctx, env, mut state) = super::make_root_eval(None, source, None);
-        let scope = super::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
-        let result = super::eval_ts_type(scope, ast, &mut state);
-        assert!(matches!(result, super::EvalType::Cutoff));
+        let (ast, source) = crate::model::eval::parse_type_in_arena(&allocator, expr).unwrap();
+        let (ctx, env, mut state) = crate::model::eval::make_root_eval(None, source, None);
+        let scope = crate::model::eval::EvalScope { ctx: &ctx, env: env.as_ref(), chain: None };
+        let result = crate::model::eval::eval_ts_type(scope, ast, &mut state);
+        assert!(matches!(result, crate::model::eval::EvalType::Cutoff));
         // At most one rejected match tick and one rejected branch tick.
-        assert!(state.steps <= super::MAX_EVAL_STEPS + 2);
+        assert!(state.steps <= crate::model::eval::MAX_EVAL_STEPS + 2);
     }
 
     #[rstest::rstest]

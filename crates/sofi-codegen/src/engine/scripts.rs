@@ -1,10 +1,10 @@
 //! Projects the prepared elements onto the script generator's inputs.
 
-use super::{Element, Ident, Names, PreparedModule, TokenStream, format_ident, pascal};
 use crate::Script;
+use crate::engine::{Element, Ident, Names, PreparedModule, TokenStream, format_ident, pascal};
 
 /// The renderer and the build catalog must refer to the same allocated variants.
-pub(super) fn items(
+pub(in crate::engine) fn items(
     input: &PreparedModule<'_>,
     structs: &[Ident],
     tag: Option<&Ident>,
@@ -33,7 +33,7 @@ pub(super) fn items(
 
 /// The variant of each row: its manifest name in `UpperCamelCase`, numbered
 /// when two rows share one.
-pub(super) fn variants<'a>(rows: impl Iterator<Item = &'a Element>) -> Vec<Ident> {
+pub(in crate::engine) fn variants<'a>(rows: impl Iterator<Item = &'a Element>) -> Vec<Ident> {
     rows.scan(Names::default(), |taken, row| {
         Some(format_ident!("{}", taken.fresh(&pascal(row.manifest_tag.as_str()))))
     })

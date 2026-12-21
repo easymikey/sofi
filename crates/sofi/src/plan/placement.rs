@@ -22,9 +22,9 @@ use sofi_types::{
     reconcile::{FeatureConflict, FeatureTable, ForeignFileConflict, ManagedOutput},
 };
 
-use super::elements::GeneratedSource;
 #[cfg(feature = "tooling")]
 use crate::model;
+use crate::plan::elements::GeneratedSource;
 use crate::{
     Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem, build_host,
     error::{GenerationError, all, both, check},
@@ -56,7 +56,7 @@ use crate::{
 #[must_use]
 pub struct Codegen {
     placements: Vec<Placement>,
-    pub(super) warnings: Warnings,
+    pub(in crate::plan) warnings: Warnings,
 }
 
 /// Whether a generated file is written as a standalone Rust module (`mod x;`)
@@ -71,7 +71,7 @@ pub(crate) enum HeaderFormat {
 
 /// Suppression wins when plans combine; the default is the identity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Warnings {
+pub(in crate::plan) enum Warnings {
     #[default]
     Emit,
     Suppress,
@@ -241,7 +241,11 @@ impl Codegen {
     /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
     /// is not set, as outside a build script, together with the rest.
     pub fn run(&self) -> Result<(), Errors> {
-        super::build_script::run_in(self, build_host::out_dir(), &mut build_host::cargo_output())
+        crate::plan::build_script::run_in(
+            self,
+            build_host::out_dir(),
+            &mut build_host::cargo_output(),
+        )
     }
 
     /// The files, `[features]` table, diagnostics and inputs of every placement
@@ -954,7 +958,7 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 mod tests {
     use sofi_testkit::fixture;
 
-    use super::*;
+    use crate::plan::placement::*;
 
     // Exercise placement and validation without starting a rustfmt process.
     fn generated(plan: &Codegen) -> Result<CodegenOutput, Errors> {

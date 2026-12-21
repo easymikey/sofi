@@ -12,7 +12,7 @@ use sofi_types::{
     validated::{self, NonEmptyVec, Validated},
 };
 
-use super::{
+use crate::config::{
     AssetPath, Assets, BuildConfig, Bundles, ConfigEntries, ConfigLocation, Dependency, Error,
     LibraryGeneration, LibraryOptions, Problem, Source, VendorConfig, checked_registry,
 };
@@ -120,7 +120,7 @@ pub(crate) fn read_validated(
 
 // Only a TOML error needs the original text again: DocumentMut no longer carries spans.
 #[cfg(feature = "cli")]
-pub(super) fn read_document(
+pub(in crate::config) fn read_document(
     path: &Path,
     location: ConfigLocation,
     doc: &toml_edit::DocumentMut,

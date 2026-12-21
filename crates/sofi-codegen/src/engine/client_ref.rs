@@ -3,7 +3,7 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
-use super::{
+use crate::engine::{
     Element, Json, JsonWriter, Names, Types, code_text, deprecation, docs, field_base,
     host_property_type, pascal, some, typed,
 };
@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Emits one DOM handle per client component and the invocation helper they share.
-pub(super) fn handles(codes: &[ElementCode<'_>], json: &mut Json) -> TokenStream {
+pub(in crate::engine) fn handles(codes: &[ElementCode<'_>], json: &mut Json) -> TokenStream {
     let invoke = codes.iter().any(|code| code.ref_name.is_some() && !code.element.methods.is_empty()).then(|| quote! {
         fn __sofi_call_method(
             element: &web_sys::Element,
@@ -120,7 +120,7 @@ fn value_decoder(base: &str, kind: &ValueKind, json: &mut Json, mismatch: &str) 
             quote! { decode(&value).ok_or_else(|| js_sys::TypeError::new(#mismatch).into()) };
         return ValueDecoder { ty, decoder, body };
     }
-    let (ty, _) = super::property_type(kind);
+    let (ty, _) = crate::engine::property_type(kind);
     ValueDecoder {
         ty,
         decoder: TokenStream::new(),

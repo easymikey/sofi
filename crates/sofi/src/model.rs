@@ -80,7 +80,7 @@ mod tests {
         false,
     )]
     fn type_certainty_predicates_and_identity(
-        #[case] lattice: super::TypeCertainty,
+        #[case] lattice: crate::model::TypeCertainty,
         #[case] only_nullish: bool,
         #[case] permits_fallback: bool,
         #[case] strictly_concrete: bool,
@@ -88,15 +88,15 @@ mod tests {
         assert_eq!(lattice.is_only_nullish(), only_nullish);
         assert_eq!(lattice.permits_fallback(), permits_fallback);
         assert_eq!(lattice.is_strictly_concrete(), strictly_concrete);
-        assert_eq!(super::TypeCertainty::NULLISH.join(lattice), lattice);
-        assert_eq!(lattice.join(super::TypeCertainty::NULLISH), lattice);
+        assert_eq!(crate::model::TypeCertainty::NULLISH.join(lattice), lattice);
+        assert_eq!(lattice.join(crate::model::TypeCertainty::NULLISH), lattice);
         assert_eq!(lattice.join(lattice), lattice);
     }
 
     fn pair_laws(
-        basis: &[super::TypeCertainty],
-        a: super::TypeCertainty,
-        b: super::TypeCertainty,
+        basis: &[crate::model::TypeCertainty],
+        a: crate::model::TypeCertainty,
+        b: crate::model::TypeCertainty,
     ) -> bool {
         a.join(b) == b.join(a) && basis.iter().all(|&c| a.join(b).join(c) == a.join(b.join(c)))
     }
@@ -104,11 +104,11 @@ mod tests {
     #[test]
     fn type_certainty_join_is_commutative_and_associative() {
         let basis = [
-            super::TypeCertainty::NULLISH,
-            super::TypeCertainty::CONCRETE,
-            super::TypeCertainty::UNRESOLVED,
-            super::TypeCertainty::OPAQUE_OR_ANY,
-            super::TypeCertainty::CONCRETE.join(super::TypeCertainty::UNRESOLVED),
+            crate::model::TypeCertainty::NULLISH,
+            crate::model::TypeCertainty::CONCRETE,
+            crate::model::TypeCertainty::UNRESOLVED,
+            crate::model::TypeCertainty::OPAQUE_OR_ANY,
+            crate::model::TypeCertainty::CONCRETE.join(crate::model::TypeCertainty::UNRESOLVED),
         ];
         assert!(basis.iter().all(|&a| basis.iter().all(|&b| pair_laws(&basis, a, b))));
     }

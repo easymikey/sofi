@@ -276,7 +276,7 @@ pub struct FetchOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::fetch::*;
     use miette::Diagnostic as _;
     use rstest::rstest;
 

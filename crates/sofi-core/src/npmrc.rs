@@ -401,7 +401,7 @@ mod tests {
     use miette::Diagnostic as _;
     use rstest::rstest;
 
-    use super::*;
+    use crate::npmrc::*;
     use crate::registry_url::TarballUrl;
 
     type TestResult = Result<(), Box<dyn core::error::Error>>;

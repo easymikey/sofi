@@ -8,7 +8,7 @@ use button::{Html, SlButton, SlButtonVariant};
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::setters::*;
 
     #[test]
     fn setters_chain_into_markup() {

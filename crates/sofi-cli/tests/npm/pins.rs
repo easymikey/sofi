@@ -20,7 +20,7 @@ fn pins(dir: &Path, args: &[&str]) -> io::Result<Output> {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::pins::*;
 
     #[rstest]
     #[case::text(&[], "@acme/icons 1.2.0\n@acme/ui-kit 1.1.0\nlit 3.3.1\n")]

@@ -629,7 +629,7 @@ fn dependency_requirements(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::resolve::*;
     use crate::{integrity::Integrity, registry_url::TarballUrl};
     use data_encoding::BASE64;
     use rstest::rstest;

@@ -179,7 +179,7 @@ pub fn collect<T, E>(results: impl IntoIterator<Item = Validated<T, E>>) -> Vali
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::validated::*;
 
     #[test]
     fn vector_conversion_requires_a_head_and_preserves_order() {

@@ -1,28 +1,28 @@
 //! Resolve names, imports and type queries, binding and caching alias instances.
 
-use super::builtin::eval_builtin_type;
-use super::expression::{enum_object, eval_array, eval_const_expr, eval_ts_type};
-use super::index::index_by_key;
-use super::ir::{
-    EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
-    prop_key_string,
-};
-#[cfg(test)]
-use super::lower::to_type_analysis;
-use super::object::eval_members;
-use super::printer::format_ts_type;
-#[cfg(test)]
-use super::root_eval_ctx;
-use super::{
-    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, MAX_EVAL_DEPTH, env_lookup, push_frame,
-    record_cutoff, span_pair,
-};
 use crate::manifest::declarations::{
     ArenaDeclarations, ArenaTarget, Declarations, Namespace, TargetQuery,
 };
 #[cfg(test)]
 use crate::manifest::declarations::{Chain, LookupOutcome, ResolvedType};
 use crate::model::HostValue;
+use crate::model::eval::builtin::eval_builtin_type;
+use crate::model::eval::expression::{enum_object, eval_array, eval_const_expr, eval_ts_type};
+use crate::model::eval::index::index_by_key;
+use crate::model::eval::ir::{
+    EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
+    prop_key_string,
+};
+#[cfg(test)]
+use crate::model::eval::lower::to_type_analysis;
+use crate::model::eval::object::eval_members;
+use crate::model::eval::printer::format_ts_type;
+#[cfg(test)]
+use crate::model::eval::root_eval_ctx;
+use crate::model::eval::{
+    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, MAX_EVAL_DEPTH, env_lookup, push_frame,
+    record_cutoff, span_pair,
+};
 #[cfg(test)]
 use crate::model::typescript::TypeLookup;
 use crate::model::typescript::{local_reference_module, type_arguments, unparen};
@@ -55,7 +55,7 @@ fn merge_packages<'a>(
     set.into_iter().collect()
 }
 
-pub(super) fn single_named_ref_hint<'a>(
+pub(in crate::model::eval) fn single_named_ref_hint<'a>(
     scope: EvalScope<'_, '_, 'a>,
     arms: &[&'a TSType<'a>],
 ) -> Option<String> {
@@ -65,7 +65,7 @@ pub(super) fn single_named_ref_hint<'a>(
     named_ref_hint(scope, reference)
 }
 
-pub(super) fn single_nested_ref_hint<'a>(
+pub(in crate::model::eval) fn single_nested_ref_hint<'a>(
     scope: EvalScope<'_, '_, 'a>,
     ty: &'a TSType<'a>,
 ) -> Option<String> {
@@ -223,7 +223,7 @@ fn instance_name(name: &str, arguments: &[String]) -> String {
 }
 
 #[derive(Debug)]
-pub(super) struct EvalChain<'a> {
+pub(in crate::model::eval) struct EvalChain<'a> {
     file: &'a Path,
     binding: EvalBinding<'a>,
     arg_keys: Vec<String>,
@@ -231,7 +231,7 @@ pub(super) struct EvalChain<'a> {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct AliasCacheKey<'a> {
+pub(in crate::model::eval) struct AliasCacheKey<'a> {
     file: &'a Path,
     name: &'a str,
     arg_keys: Vec<String>,
@@ -262,7 +262,7 @@ fn chain_hits_cycle(
         .any(|(depth, node)| depth >= MAX_SELF_RECURSION || node.arg_keys == arg_keys)
 }
 
-pub(super) fn eval_type_ref<'ar, 'a>(
+pub(in crate::model::eval) fn eval_type_ref<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     reference: &'a TSTypeReference<'a>,
     full_ty: &'a TSType<'a>,
@@ -312,7 +312,7 @@ fn eval_declared_or_builtin<'ar, 'a>(
     eval_builtin_type(scope, name, raw_args, state)
 }
 
-pub(super) fn package_fallback<'a>(ctx: &EvalCtx<'_, 'a>) -> Option<&'a Path> {
+pub(in crate::model::eval) fn package_fallback<'a>(ctx: &EvalCtx<'_, 'a>) -> Option<&'a Path> {
     let decls = ctx.declarations?;
     let entry = decls.package_entry()?;
     ctx.file.is_none_or(|file| file != entry && decls.is_package_own(file)).then_some(entry)
@@ -492,7 +492,7 @@ fn eval_call_args<'ar, 'a>(
         .collect()
 }
 
-pub(super) fn stamp_alias_name<'a>(
+pub(in crate::model::eval) fn stamp_alias_name<'a>(
     mut val: EvalType<'a>,
     name: &str,
     arg_texts: &[String],
@@ -589,7 +589,7 @@ fn next_param_value<'ar, 'a>(
     })
 }
 
-pub(super) fn eval_type_query<'ar, 'a>(
+pub(in crate::model::eval) fn eval_type_query<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     query: &'a TSTypeQuery<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -686,7 +686,7 @@ enum ValueBody<'a> {
     Expr(&'a Expression<'a>),
 }
 
-pub(super) fn eval_import_common<'ar, 'a>(
+pub(in crate::model::eval) fn eval_import_common<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     imp: &'a TSImportType<'a>,
     is_value: bool,

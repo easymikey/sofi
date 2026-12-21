@@ -5,7 +5,7 @@ use crate::ir::CssCustomProperty;
 /// `XxxStyle`: one setter per custom property of `element`, collecting
 /// `--name: value;` declarations for the `style` attribute. A repeated setter
 /// replaces its declaration; `From<XxxStyle> for String` feeds `.style(..)`.
-pub(super) fn style_builder(
+pub(in crate::engine) fn style_builder(
     tag: &str,
     element: &Ident,
     properties: &[CssCustomProperty],
@@ -120,22 +120,26 @@ fn selector(enum_name: &Ident, selector: Option<(&str, &str)>) -> Option<TokenSt
     })
 }
 
-use super::{
+use crate::engine::{
     Deprecated, Element, Ident, Named, Names, TokenStream, TypeNames, code_text, deprecation, docs,
     field_base, field_ident, format_ident, pascal, quote,
 };
 
 /// Generated type names for the style lists, `None` when no element has
 /// entries of that kind.
-pub(super) struct StyleTypes {
-    pub(super) slot: Option<Ident>,
-    pub(super) part: Option<Ident>,
-    pub(super) css_property: Option<Ident>,
-    pub(super) state: Option<Ident>,
-    pub(super) meta: bool,
+pub(in crate::engine) struct StyleTypes {
+    pub(in crate::engine) slot: Option<Ident>,
+    pub(in crate::engine) part: Option<Ident>,
+    pub(in crate::engine) css_property: Option<Ident>,
+    pub(in crate::engine) state: Option<Ident>,
+    pub(in crate::engine) meta: bool,
 }
 
-pub(super) fn style_types(elements: &[Element], taken: &mut TypeNames, meta: bool) -> StyleTypes {
+pub(in crate::engine) fn style_types(
+    elements: &[Element],
+    taken: &mut TypeNames,
+    meta: bool,
+) -> StyleTypes {
     if !meta {
         return StyleTypes { slot: None, part: None, css_property: None, state: None, meta: false };
     }
@@ -154,7 +158,7 @@ pub(super) fn style_types(elements: &[Element], taken: &mut TypeNames, meta: boo
 }
 
 impl StyleTypes {
-    pub(super) fn structs(&self) -> TokenStream {
+    pub(in crate::engine) fn structs(&self) -> TokenStream {
         let none = quote! {};
         let slot = named_struct(self.slot.as_ref(), " A slot; `\"\"` is the default one.", &none);
         let part = named_struct(self.part.as_ref(), " A CSS shadow part.", &none);
@@ -273,7 +277,7 @@ fn property_entries(id: Option<&Ident>, properties: &[CssCustomProperty]) -> Tok
 /// `SLOTS`, `PARTS`, `CSS_PROPERTIES`, `STATES` of `element` and the enums of
 /// the last three (when `meta` is enabled), plus the `*Style` CSS builder;
 /// nothing for an empty list.
-pub(super) fn style(
+pub(in crate::engine) fn style(
     element: &Element,
     name: &Ident,
     types: &StyleTypes,
@@ -372,13 +376,19 @@ pub(super) fn style(
 
 /// Scans `--<token-name>:` custom property declarations from `css_files` and
 /// emits `pub mod tokens { pub const ...: &str = "var(--...)"; }`.
-pub(super) fn tokens_module(css_files: &[String], strip_prefix: Option<&str>) -> TokenStream {
+pub(in crate::engine) fn tokens_module(
+    css_files: &[String],
+    strip_prefix: Option<&str>,
+) -> TokenStream {
     token_declarations(&sheet::parse(css_files).tokens, |token| {
         token_const_name(token, strip_prefix)
     })
 }
 
-fn token_declarations(tokens: &super::Seen<String>, name: impl Fn(&str) -> String) -> TokenStream {
+fn token_declarations(
+    tokens: &crate::engine::Seen<String>,
+    name: impl Fn(&str) -> String,
+) -> TokenStream {
     if tokens.is_empty() {
         return TokenStream::new();
     }
@@ -440,20 +450,20 @@ fn token_const_name(token: &str, strip_prefix: Option<&str>) -> String {
 }
 
 /// Style names and their deprecations, in manifest order.
-pub(super) type StyleNames<'a> = Vec<(&'a str, Option<&'a Deprecated>)>;
+pub(in crate::engine) type StyleNames<'a> = Vec<(&'a str, Option<&'a Deprecated>)>;
 
-pub(super) fn names(list: &[Named]) -> StyleNames<'_> {
+pub(in crate::engine) fn names(list: &[Named]) -> StyleNames<'_> {
     list.iter().map(|item| (item.name.as_str(), item.deprecated.as_ref())).collect()
 }
 
-pub(super) fn optional(value: Option<&str>) -> TokenStream {
+pub(in crate::engine) fn optional(value: Option<&str>) -> TokenStream {
     value.map(|value| quote! { Some(#value) }).unwrap_or_else(|| quote! { None })
 }
 
 /// An enum documented by `doc`, one variant per name, each with its attribute
 /// (a deprecation or a doc); `as_str`, documented by `as_str_doc`, gives the
 /// name back.
-pub(super) fn name_enum(
+pub(in crate::engine) fn name_enum(
     enum_name: &Ident,
     doc: &str,
     as_str_doc: &str,
@@ -504,7 +514,7 @@ fn enum_values<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::engine::css::*;
 
     #[test]
     fn style_builder_reserves_private_set_helper_and_delegates_setters() {

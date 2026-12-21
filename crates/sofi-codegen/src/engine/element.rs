@@ -1,13 +1,13 @@
 //! Element codes, the element struct, its properties, events and setters.
 
-use super::{
+use crate::engine::{
     Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event, Globals,
     Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS, SSR_RESERVED_METHODS,
     Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, ValueKind, code_text, deprecation,
     docs, element_docs, field_base, field_ident, format_ident, from_event, globals, pascal,
     prose_text, quote, slot_base, ssr_globals_call, typed, union_enum, write,
 };
-use super::{
+use crate::engine::{
     css::name_enum,
     json::{MethodKind, detail_name_taken},
 };
@@ -28,7 +28,7 @@ impl ElementFields<'_> {
             .map(|((attribute, ident), ty)| FieldCode { ident, ty, attribute })
     }
 
-    pub(super) fn code<'a>(&'a self, ref_name: Option<&'a Ident>) -> ElementCode<'a> {
+    pub(in crate::engine) fn code<'a>(&'a self, ref_name: Option<&'a Ident>) -> ElementCode<'a> {
         ElementCode {
             element: self.element,
             struct_name: self.struct_name,
@@ -46,7 +46,7 @@ impl ElementFields<'_> {
 }
 
 /// The `Property` type, named `name`.
-pub(super) fn property_struct(name: &Ident) -> TokenStream {
+pub(in crate::engine) fn property_struct(name: &Ident) -> TokenStream {
     quote! {
         /// A public JS property without an attribute; server render does
         /// not set it.
@@ -61,7 +61,11 @@ pub(super) fn property_struct(name: &Ident) -> TokenStream {
 }
 
 /// `PROPERTIES` of `element`, nothing when it has none.
-pub(super) fn properties(element: &Element, name: &Ident, property: &Ident) -> TokenStream {
+pub(in crate::engine) fn properties(
+    element: &Element,
+    name: &Ident,
+    property: &Ident,
+) -> TokenStream {
     if element.properties.is_empty() {
         return TokenStream::new();
     }
@@ -79,7 +83,7 @@ pub(super) fn properties(element: &Element, name: &Ident, property: &Ident) -> T
 }
 
 /// The `Event` type, named `name`.
-pub(super) fn event_struct(name: &Ident) -> TokenStream {
+pub(in crate::engine) fn event_struct(name: &Ident) -> TokenStream {
     quote! {
         /// An event the element fires.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +99,7 @@ pub(super) fn event_struct(name: &Ident) -> TokenStream {
 
 /// `EVENTS` (when `event` is `Some`), the event name enum and the detail types
 /// of `element`, nothing when it has no events.
-pub(super) fn events(
+pub(in crate::engine) fn events(
     element: &Element,
     name: &Ident,
     targets: (Option<&Ident>, Option<&Ident>),
@@ -160,7 +164,7 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
         json.add(from_event(&ty, &read, shape, &base));
     }
     let ty = ty.to_string().replace(' ', "");
-    let doc = if matches!(shape, super::JsonShape::Tuple(_)) {
+    let doc = if matches!(shape, crate::engine::JsonShape::Tuple(_)) {
         format!(" Detail: `{ty}`.")
     } else {
         format!(" Detail: [`{ty}`].")
@@ -171,19 +175,19 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
 /// An element with its Rust names: its struct and the enum of each
 /// attribute that has one; `slotted` is set when named slots take elements.
 #[derive(Clone, Copy)]
-pub(super) struct NamedElement<'a> {
-    pub(super) element: &'a Element,
-    pub(super) name: &'a Ident,
-    pub(super) enums: &'a [Option<Ident>],
-    pub(super) slotted: Option<&'a SlotTypes>,
-    pub(super) tag: Option<(&'a Ident, &'a Ident)>,
-    pub(super) buf: Option<&'a Ident>,
-    pub(super) opt_str: Option<&'a Ident>,
-    pub(super) opt_num: Option<&'a Ident>,
-    pub(super) event_enum: Option<&'a Ident>,
+pub(in crate::engine) struct NamedElement<'a> {
+    pub(in crate::engine) element: &'a Element,
+    pub(in crate::engine) name: &'a Ident,
+    pub(in crate::engine) enums: &'a [Option<Ident>],
+    pub(in crate::engine) slotted: Option<&'a SlotTypes>,
+    pub(in crate::engine) tag: Option<(&'a Ident, &'a Ident)>,
+    pub(in crate::engine) buf: Option<&'a Ident>,
+    pub(in crate::engine) opt_str: Option<&'a Ident>,
+    pub(in crate::engine) opt_num: Option<&'a Ident>,
+    pub(in crate::engine) event_enum: Option<&'a Ident>,
 }
 
-pub(super) fn element<'a>(
+pub(in crate::engine) fn element<'a>(
     input: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
@@ -307,7 +311,7 @@ fn element_client<'a>(
         children_parts(view.children, content, &vis);
     let (taken, (slot_fields, slot_renders, slot_setters)) =
         slots_code(element, reserved_names, content, slotted);
-    let globals_input = super::global_attributes::GlobalsInput {
+    let globals_input = crate::engine::global_attributes::GlobalsInput {
         element,
         owner: name,
         taken,
@@ -815,7 +819,7 @@ fn slotted_parts(
 
 /// What [`element`] leaves for ports: the field names and Rust types of the
 /// attributes, the names taken before the slots and whether it has children.
-pub(super) struct ElementFields<'a> {
+pub(in crate::engine) struct ElementFields<'a> {
     element: &'a Element,
     struct_name: &'a Ident,
     field_idents: Vec<Ident>,
@@ -830,7 +834,11 @@ pub(super) struct ElementFields<'a> {
 /// The setter of `attribute`, whose field is `field` and whose type without
 /// `Option` is `base`: a `bool` flag takes its value, anything else is set
 /// through `Into`.
-pub(super) fn setter(attribute: &Attribute, field: &Ident, base: &TokenStream) -> TokenStream {
+pub(in crate::engine) fn setter(
+    attribute: &Attribute,
+    field: &Ident,
+    base: &TokenStream,
+) -> TokenStream {
     let doc = docs(attribute.description.as_deref());
     let deprecated = deprecation(attribute.deprecated.as_ref());
     let (ty, init) = if attribute.ty.kind == ValueKind::Boolean {
@@ -879,7 +887,7 @@ fn attribute_type(
 
 /// The field `name` for `attribute` of type `base` (without `Option`) with
 /// setter visibility `setters`, and `base`.
-pub(super) fn field(
+pub(in crate::engine) fn field(
     attribute: &Attribute,
     name: &Ident,
     base: TokenStream,
@@ -925,7 +933,7 @@ pub(super) fn field(
     (quote! { #field_docs #deprecated #vis #name: #full, }, base)
 }
 
-pub(super) fn render_attribute(
+pub(in crate::engine) fn render_attribute(
     attribute: &Attribute,
     field: &Ident,
     json: &mut Json,
@@ -960,7 +968,7 @@ pub(super) fn render_attribute(
 /// The element struct names; a backend first takes the names it reserves for
 /// each element (client backends: `XProps`, which `#[component] fn X` defines
 /// next to the component).
-pub(super) fn struct_names(
+pub(in crate::engine) fn struct_names(
     elements: &[Element],
     backend: &dyn Erased,
     taken: &mut TypeNames,

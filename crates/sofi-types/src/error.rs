@@ -374,7 +374,7 @@ mod tests {
     use rstest::rstest;
     use serde::de::Error as _;
 
-    use super::{Error, Errors, PlacementProblem};
+    use crate::error::{Error, Errors, PlacementProblem};
     use crate::{element::TagName, reconcile::FeatureConflict};
 
     fn io() -> std::io::Error {

@@ -14,7 +14,7 @@ fn button(id: &str) -> shoelace::SlButton {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::maud_backend::*;
 
     #[rstest]
     #[case::button("button", "button")]

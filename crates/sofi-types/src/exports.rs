@@ -305,7 +305,7 @@ pub fn browser_entry(package_json: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::exports::*;
 
     #[test]
     fn empty_module_does_not_hide_main() {

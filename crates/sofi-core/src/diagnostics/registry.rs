@@ -1,4 +1,4 @@
-use super::Entry;
+use crate::diagnostics::Entry;
 
 pub(crate) const NETWORK: &str = "check the network and run again";
 pub(crate) const ISSUER: &str = "check the certificate chain; for a corporate registry, check your organization's CA in the system certificate store";
@@ -12,7 +12,7 @@ pub(crate) const STORE: &str = "check that the cache directory is writable and t
 pub(crate) const CACHE: &str = "set XDG_CACHE_HOME or HOME";
 pub(crate) const CHANGED: &str = "check it, then run again with --accept-tarball-change";
 
-pub(super) static ENTRIES: &[Entry] = &[
+pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
     Entry {
         code: "SOFI0300",
         title: "Missing .npmrc variable",

@@ -1,4 +1,4 @@
-use super::*;
+use crate::build::digests::*;
 use sofi_testkit::fixture;
 
 fn measure(out: &Path, files: &[std::path::PathBuf]) -> io::Result<(Vec<String>, usize)> {

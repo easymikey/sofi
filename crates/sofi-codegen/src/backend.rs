@@ -200,7 +200,7 @@ pub trait Backend: sealed::Sealed + Send + Sync + fmt::Debug {}
 impl<B: Generator + Send + Sync + fmt::Debug> Backend for B {}
 
 mod sealed {
-    use super::{
+    use crate::backend::{
         BackendOutput, Content, Element, Generator, Ident, Interop, ModuleCode, Scripts, Setters,
         TokenStream, Unsupported,
     };
@@ -214,19 +214,19 @@ mod sealed {
     /// Keeps private generator types out of the public marker's interface.
     #[derive(Debug)]
     pub struct Hooks<B> {
-        pub(super) name: &'static str,
-        pub(super) note: &'static str,
-        pub(super) interop: Interop,
-        pub(super) scripts: Scripts,
-        pub(super) setters: Setters,
-        pub(super) reserved_suffixes: &'static [&'static str],
-        pub(super) reserved_fields: &'static [&'static str],
-        pub(super) reserved_prelude_types: &'static [&'static str],
-        pub(super) reserved_component_types: fn(&B, &[Element]) -> Vec<&'static str>,
-        pub(super) content: fn(&B) -> Content,
-        pub(super) unsupported: fn(&B, &Element) -> Vec<Unsupported>,
-        pub(super) element_items: fn(&B, &Ident) -> TokenStream,
-        pub(super) module_items: fn(&B, &ModuleCode<'_>) -> BackendOutput,
+        pub(in crate::backend) name: &'static str,
+        pub(in crate::backend) note: &'static str,
+        pub(in crate::backend) interop: Interop,
+        pub(in crate::backend) scripts: Scripts,
+        pub(in crate::backend) setters: Setters,
+        pub(in crate::backend) reserved_suffixes: &'static [&'static str],
+        pub(in crate::backend) reserved_fields: &'static [&'static str],
+        pub(in crate::backend) reserved_prelude_types: &'static [&'static str],
+        pub(in crate::backend) reserved_component_types: fn(&B, &[Element]) -> Vec<&'static str>,
+        pub(in crate::backend) content: fn(&B) -> Content,
+        pub(in crate::backend) unsupported: fn(&B, &Element) -> Vec<Unsupported>,
+        pub(in crate::backend) element_items: fn(&B, &Ident) -> TokenStream,
+        pub(in crate::backend) module_items: fn(&B, &ModuleCode<'_>) -> BackendOutput,
     }
 
     impl<B: Generator> Sealed for B {
@@ -843,7 +843,7 @@ pub(crate) fn json_value_expression(shape: &JsonShape, value: &Ident) -> Backend
 mod tests {
     use proc_macro2::Span;
 
-    use super::*;
+    use crate::backend::*;
 
     fn helpers(shape: &JsonShape) -> BTreeSet<Helper> {
         json_value_expression(shape, &Ident::new("value", Span::call_site())).helpers

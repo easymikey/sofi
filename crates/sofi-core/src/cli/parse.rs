@@ -10,12 +10,12 @@ use clap::{
     error::{ContextKind, ContextValue, ErrorKind},
 };
 
-use super::Cli;
+use crate::cli::Cli;
 
 /// Builds the binary's command tree, including `explain` outside [`Cli`].
 ///
 /// Build a fresh tree for each parse: global flag checks track occurrences
-/// across subcommands. Use [`Cli`] directly for calls to [`super::execute`].
+/// across subcommands. Use [`Cli`] directly for calls to [`crate::cli::execute`].
 ///
 /// # Examples
 ///
@@ -44,7 +44,7 @@ Exit status: 0 done, 2 unknown code or invalid arguments.")
         .arg(Arg::new("list").long("list").action(clap::ArgAction::SetTrue).help("List codes and titles"))
         .group(clap::ArgGroup::new("query").args(["code", "list"]).required(true))
         .arg(Arg::new("format").long("format").value_name("FORMAT")
-            .value_parser(clap::value_parser!(super::Format)).default_value("text").help("Output format"));
+            .value_parser(clap::value_parser!(crate::cli::Format)).default_value("text").help("Output format"));
     check_global_flags(Cli::command().subcommand(explain))
 }
 

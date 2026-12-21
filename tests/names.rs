@@ -23,7 +23,7 @@ fn generated(manifest: &str, types: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::names::*;
 
     #[test]
     fn generated_code_snapshot() {

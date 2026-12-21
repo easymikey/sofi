@@ -117,7 +117,7 @@ fn after_attribute(tail: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::Attrs;
+    use crate::components::Attrs;
     use maud::PreEscaped;
 
     #[test]

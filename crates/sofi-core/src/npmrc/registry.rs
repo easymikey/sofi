@@ -2,7 +2,7 @@
 
 use alloc::collections::BTreeMap;
 
-use super::Tokens;
+use crate::npmrc::Tokens;
 use crate::{
     registry_url::{RegistryUrl, TarballUrl},
     secret::Bearer,
@@ -28,11 +28,11 @@ pub struct Registry {
     pub url: RegistryUrl,
     /// Every token of `.npmrc`: a tarball may sit under another path than the registry.
     pub tokens: Tokens,
-    pub(super) verification: CertificateVerification,
+    pub(in crate::npmrc) verification: CertificateVerification,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum CertificateVerification {
+pub(in crate::npmrc) enum CertificateVerification {
     Required,
     Relaxed { nested: BTreeMap<String, bool> },
 }

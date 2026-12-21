@@ -97,7 +97,7 @@ fn diff(extra: &[&OsStr]) -> io::Result<Output> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::cli::*;
 
     /// The stdout of `sofi` run with `args`.
     fn help(args: &[&str]) -> String {

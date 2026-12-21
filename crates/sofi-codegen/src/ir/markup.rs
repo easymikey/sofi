@@ -4,7 +4,7 @@ use core::{borrow::Borrow, fmt, ops::Deref, str::FromStr};
 
 use sofi_types::element::is_attribute_name;
 
-use super::{Deprecated, ValueType};
+use crate::ir::{Deprecated, ValueType};
 
 /// Validates an attribute or named slot for direct use in markup.
 ///
@@ -220,7 +220,7 @@ impl Slot {
 
 #[cfg(test)]
 mod tests {
-    use super::{InvalidMarkupName, MarkupName, Slot};
+    use crate::ir::markup::{InvalidMarkupName, MarkupName, Slot};
 
     #[test]
     fn markup_names_reject_macro_delimiters() {

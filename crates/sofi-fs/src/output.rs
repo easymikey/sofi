@@ -221,7 +221,7 @@ fn generated(file: &mut File, header: &str, mut record: impl FnMut(&[u8])) -> io
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::output::*;
 
     #[test]
     fn comparison_reports_read_errors_instead_of_a_mismatch() {

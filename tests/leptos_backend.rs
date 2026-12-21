@@ -4,7 +4,7 @@ use sofi::{Diagnostic, GeneratedModule};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::leptos_backend::*;
     use crate::support::parsed;
 
     /// Snapshot name, fixture name.
