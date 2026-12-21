@@ -67,7 +67,7 @@ pub struct DependencyEdit {
 }
 
 /// The config file as written, comments and layout kept, for the commands
-/// that edit it; it reads the same keys as [`ConfigEntries`].
+/// that edit it; it reads the same keys as [`crate::config::ConfigEntries`].
 #[derive(Debug, Clone)]
 pub struct ConfigDocument {
     doc: DocumentMut,
