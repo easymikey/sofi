@@ -1,5 +1,4 @@
-//! Where a plan is run: `execute` opens the one project, plans a command over
-//! the answers the shell has brought, and says what the shell does next.
+//! CLI parsing and command planning.
 //!
 //! [`Cli`] describes commands accepted by the library. [`binary_command`]
 //! also includes the offline diagnostic reader handled by the binary.

@@ -1,4 +1,4 @@
-//! The subset of the Custom Elements Manifest schema that sofi reads.
+//! Supported Custom Elements Manifest fields.
 
 use serde::Deserialize;
 

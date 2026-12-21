@@ -27,7 +27,7 @@ sl-button:not(:defined) { visibility: hidden; }
 
 ## Typed Maud templates
 
-Enable `maud` on the build dependency to generate the kit's schema. Enable `maud-macro` only on the normal dependency to expand `sofi::bind_maud!`, the resulting `html!` wrapper and `sofi::maud_html!`. With default features disabled, `maud-macro` alone adds no target dependencies. Keep `maud` under its own name.
+Enable `maud` in `build.rs` to generate the schema and `maud-macro` in the app to check templates. Keep the `maud` crate under its own name.
 
 ```toml
 [dependencies]
@@ -38,7 +38,7 @@ sofi = { version = "0.5", default-features = false, features = ["maud-macro"] }
 sofi = { version = "0.5", default-features = false, features = ["maud"] }
 ```
 
-Both experimental features below enable `maud-macro`. To use both, list `experimental-components` and `experimental-htmx` together on the same `[dependencies]` entry.
+Both `experimental-components` and `experimental-htmx` include `maud-macro`. For unreleased features, use the same Sofi checkout for both dependencies, as in the [Lit and htmx example](../../examples/lit-htmx/Cargo.toml).
 
 For a single manifest, call `sofi::maud::build` in `build.rs`, then bind the module that includes the generated file:
 
@@ -51,7 +51,18 @@ mod kit {
 
 For a [Cargo bundle](cargo-bundle.md), bind a generated library rather than the shared bundle itself. For instance, the starter binds `crate::ui::lib_starter_kit` inside `mod ui`. Each wrapper selects one kit and is visible within the crate. Without a wrapper, use `sofi::maud_html!(crate::ui::lib_starter_kit; starter-notice { "Ready" })`.
 
-Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Sofi rejects unknown attributes and near misses (unknown tags within edit distance 2 of a kit tag). Other unknown hyphenated tags require [local components](#local-components-experimental). Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
+Import `kit::html` instead of `maud::html` to check templates at compile time. Plain `maud::html!` skips schema checks. To mix kits, embed `(other::html! { ... })`.
+
+Use the generated tag name and the manifest's attribute names:
+
+- `(expr)` passes a typed value, including a generated enum variant.
+- A bare flag sets `true`. `disabled=[condition]` calls a boolean setter.
+- `tabindex=(3)`, `title=[maybe_title]` and `inert[enabled]` use typed global setters.
+- `.base.active[enabled]` combines static and conditional classes.
+
+Sofi rejects unknown attributes and misspelled tags within edit distance 2 of a kit tag. Other unknown hyphenated tags require [local components](#local-components-experimental).
+
+Without a setter, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. HTML escaping does not validate URLs, JavaScript or CSS.
 
 ### Local components (experimental)
 

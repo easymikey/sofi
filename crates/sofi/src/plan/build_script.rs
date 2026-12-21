@@ -1,4 +1,4 @@
-//! The cargo side: `OUT_DIR`, and what a build script tells cargo.
+//! Cargo build script directives and `OUT_DIR` paths.
 use std::{
     collections::BTreeSet,
     io::Write,

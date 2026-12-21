@@ -1,6 +1,7 @@
-//! The leptos backend of sofi: [`Leptos`] adds a `components` module with
-//! one `#[component]` per element, wrapping the custom element for client-side
-//! rendering. The optional `on_ref` callback receives the mounted element's typed handle.
+//! Client-side Leptos components.
+//!
+//! [`Leptos`] emits one `#[component]` per element in the `components` module.
+//! The optional `on_ref` callback receives the mounted element's typed handle.
 //! Named slots are `ViewFn` props, so a closure can be passed.
 //!
 //! Attributes and properties are `Option<Signal<T>>` props: `into` takes a

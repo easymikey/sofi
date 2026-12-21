@@ -1,4 +1,4 @@
-//! Generates Rust bindings for custom elements, their scripts and embedded assets.
+//! Rust bindings, browser scripts and embedded assets for custom elements.
 //!
 //! The `sofi` build-script library reads manifests, resolves types and imports,
 //! and writes files. This crate emits Rust in memory, without opening assets

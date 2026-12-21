@@ -1,5 +1,4 @@
-//! The `Module::Path` to `Module::Specifier` transition, once the package's
-//! `package.json` is known.
+//! Module specifier resolution from `package.json`.
 
 use serde_json::Value;
 

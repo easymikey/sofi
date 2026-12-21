@@ -1,6 +1,4 @@
-//! `.npmrc`, as npm and pnpm read it: which registry serves a package and
-//! which token that registry gets. The text and the variables come in as
-//! values; reading them is the world's job.
+//! Registry routing and authentication from `.npmrc` and environment values.
 
 mod registry;
 

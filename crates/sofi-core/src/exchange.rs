@@ -1,6 +1,6 @@
-//! What a plan cannot go on without ([`Request`]) and what the shell brought
-//! back ([`Responses`]). The plan only asks the answers; the shell, which
-//! reaches files and sockets, fills them one need at a time and plans again.
+//! Shell requests and responses.
+//!
+//! The shell fulfills each [`Request`] and reruns the plan with the updated [`Responses`].
 
 pub use crate::command::generate::{
     RunOptions,

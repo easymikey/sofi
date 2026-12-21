@@ -1,4 +1,4 @@
-//! The digest of a tarball.
+//! Tarball integrity digests.
 
 use alloc::collections::BTreeSet;
 use core::{fmt, str::FromStr};

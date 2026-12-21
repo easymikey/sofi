@@ -1,4 +1,4 @@
-//! The pins of the config file and what changed between two sets.
+//! Pinned package versions and changes between pin sets.
 
 use alloc::collections::{BTreeSet, btree_map};
 use core::{borrow::Borrow, fmt};

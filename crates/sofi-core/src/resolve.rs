@@ -1,7 +1,7 @@
-//! Version resolution: from root requirements (`name`, npm range) to one exact
-//! version per package of the whole dependency tree, as the pins to write.
-//! Pure: packuments the search has not been given stop it with
-//! `ControlFlow::Continue(missing)`, and the caller adds them and asks again; `Break` carries the result.
+//! Dependency resolution with one pinned version per package.
+//!
+//! `ControlFlow::Continue(missing)` requests more registry metadata. Retry with the updated
+//! metadata until `Break` returns the result.
 
 use alloc::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},

@@ -1,4 +1,6 @@
-//! The Askama backend of sofi: [`Askama`] adds `askama::filters::HtmlSafe`
+//! Askama bindings for server-rendered HTML.
+//!
+//! [`Askama`] implements `askama::filters::HtmlSafe`
 //! and `askama::FastWritable` for each generated element, `Html`, and
 //! `script_tags_markup` / `head_markup` / `render_page_markup`.
 //!

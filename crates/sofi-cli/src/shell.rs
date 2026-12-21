@@ -1,6 +1,4 @@
-//! The side of the dependency commands that touches the world: files, the
-//! environment, the network and the cache directory. It performs the requests
-//! the core's plans make.
+//! Filesystem, environment, network and cache access for dependency commands.
 
 mod archive;
 pub(crate) mod commit;

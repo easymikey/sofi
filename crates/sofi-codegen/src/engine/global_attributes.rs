@@ -1,4 +1,4 @@
-//! The global attributes table and the `Globals` helper code.
+//! Global attribute definitions and `Globals` emission.
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};

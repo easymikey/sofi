@@ -1,4 +1,4 @@
-//! Describes the prepared elements shared by the renderers.
+//! Prepared elements shared by the renderers.
 //!
 //! Build one [`Element`] per selected tag. Supply inherited members in their
 //! final order, keeping the first occurrence of each name, and resolve imports

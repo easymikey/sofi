@@ -1,5 +1,6 @@
-//! Text that must not be shown. A token prints as `<token>`; the pure side
-//! never needs its text, so only the world calls [`Bearer::expose`].
+//! Redacted registry credentials.
+//!
+//! Tokens print as `<token>`. Only the shell needs [`Bearer::expose`].
 
 use alloc::collections::BTreeMap;
 use core::fmt;

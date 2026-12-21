@@ -1,4 +1,4 @@
-//! Shares filesystem operations between Sofi's build scripts and CLI.
+//! Filesystem operations shared by build scripts and the CLI.
 //!
 //! Use [`read_text_bytes`] for bounded inputs. Compare managed outputs with
 //! [`compare_output`] or capture an [`OutputSnapshot`] with [`snapshot_output`]

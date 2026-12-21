@@ -1,4 +1,4 @@
-//! The tag of a custom element, parsed once.
+//! Parsed custom element tags.
 
 /// Emit the same guard as Rust here and as tokens in standalone generated modules.
 ///

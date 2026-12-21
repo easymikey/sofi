@@ -1,5 +1,4 @@
-//! The settings of the generated code, shared by the command line, the config
-//! file and the generator.
+//! Code generation settings shared by the CLI, configuration and generator.
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 use alloc::collections::{BTreeMap, BTreeSet};

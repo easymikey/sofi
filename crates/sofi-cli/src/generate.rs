@@ -1,5 +1,4 @@
-//! `sofi gen`: write or check the Rust modules of each job, and the editor
-//! custom data.
+//! Rust bindings and editor data for `sofi gen`.
 
 pub(crate) mod changes;
 pub(crate) mod configured;

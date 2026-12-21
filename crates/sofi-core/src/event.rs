@@ -1,5 +1,4 @@
-//! What the shell tells while it works: progress as values, filtered by the
-//! verbosity the command line sets.
+//! Progress events and verbosity filtering.
 
 use std::path::PathBuf;
 

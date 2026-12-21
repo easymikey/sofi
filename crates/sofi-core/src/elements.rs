@@ -1,7 +1,6 @@
-//! Custom elements as the pure side sees them. Describing a manifest is one
-//! opaque effect: the world calls the generator, which reads the manifest,
-//! `package.json` and `.d.ts` files itself. What comes back is a value, and
-//! everything after it is pure.
+//! Manifest descriptions for command planning.
+//!
+//! The generator reads the manifest, `package.json` and TypeScript declarations in a single request.
 
 use core::fmt;
 use std::path::PathBuf;

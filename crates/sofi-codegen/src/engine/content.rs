@@ -1,4 +1,4 @@
-//! The children/slot content type and the HTML content enum.
+//! Child and slot content types for generated HTML.
 
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;

@@ -1,5 +1,4 @@
-//! What a plan wants done and said. The last step of every command turns its
-//! value into a [`Report`]; the shell applies it.
+//! Command results, diagnostics and file changes for the shell to apply.
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},

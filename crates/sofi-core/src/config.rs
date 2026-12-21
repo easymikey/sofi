@@ -1,8 +1,6 @@
-//! The config file `sofi.toml` as text: the values it shares with the command
-//! line, its `[dependencies]` and `[pins]` read from text, and edited as a
-//! [`ConfigDocument`] by the commands that write it. Reading and writing the file
-//! are the binary's. The same keys may sit in the `[package.metadata.sofi]`
-//! table of a `Cargo.toml`.
+//! Configuration parsing and edits for `sofi.toml` and `[package.metadata.sofi]`.
+//!
+//! [`ConfigDocument`] preserves the source text across edits. The CLI handles file I/O.
 
 mod edit;
 mod validation;

@@ -1,4 +1,4 @@
-//! What a command is to the plan: a value that plans itself over a project.
+//! Command plans for a project.
 
 pub(crate) mod add;
 pub(crate) mod audit;

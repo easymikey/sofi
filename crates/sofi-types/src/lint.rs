@@ -1,4 +1,4 @@
-//! The markup a linter reads and the mistakes it finds in it.
+//! Markup inputs and lint findings.
 
 use core::fmt;
 use std::path::Path;

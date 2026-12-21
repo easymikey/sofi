@@ -1,6 +1,6 @@
-//! The reading half of the imperative shell, all of it. A [`Plan`] is a run in flight: the shell,
-//! the value reached (or the error that stopped it), and the [`stage`] it is
-//! at, a type that only says which effects may come next.
+//! Typed command plans.
+//!
+//! The [`stage`] of a [`Plan`] determines which effects can run next.
 //!
 //! - pure steps take a function of the command: [`Plan::ready`], [`Plan::map`],
 //!   [`Plan::try_map`], [`Plan::and_then`], and [`Plan::report`], which ends every plan;

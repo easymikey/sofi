@@ -1,5 +1,4 @@
-//! The packument of a package, as the resolver reads it: what a registry
-//! knows about one package, already parsed.
+//! Package metadata for dependency resolution.
 
 use alloc::{
     borrow::Cow,

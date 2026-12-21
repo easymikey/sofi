@@ -1,9 +1,14 @@
 # Getting started
 
-Use Rust 1.96 or later to install the CLI with `cargo install sofi-cli`. Then create a Rust binary crate with `maud`.
+Render a Shoelace button with Maud. Requires Rust 1.96 or later.
+
+## Set up the project
 
 ```sh
-cargo new demo && cd demo && cargo add maud@0.27
+cargo install --locked sofi-cli
+cargo new demo
+cd demo
+cargo add maud@0.27
 ```
 
 Add Shoelace with the Maud backend, generate `src/shoelace.rs`, and vendor the JavaScript:
@@ -14,7 +19,9 @@ sofi gen
 sofi vendor static/vendor
 ```
 
-Replace `src/main.rs` to put the import map before the module scripts and render `SlButton`:
+## Render a button
+
+Replace `src/main.rs` with the following code. The import map must precede the module scripts.
 
 ```rust
 mod shoelace;
@@ -50,4 +57,6 @@ cargo run > page.html
 
 `page.html` contains `<sl-button variant="primary">Save</sl-button>` along with the import map and module script for `@shoelace-style/shoelace`.
 
-To load the custom element in a browser, serve `page.html` over HTTP and mount `static/vendor` at `/vendor` on the same origin. See the [Maud + htmx example](../examples/lit-htmx/README.md) for a complete Axum server.
+## Load the component in a browser
+
+Serve `page.html` over HTTP and mount `static/vendor` at `/vendor` on the same origin. See the [Maud and htmx example](../examples/lit-htmx/README.md) for a working Axum server.

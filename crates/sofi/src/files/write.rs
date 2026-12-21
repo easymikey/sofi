@@ -1,6 +1,4 @@
-//! The shell: every write of the files sofi touches, and the read of the target
-//! they replace. The pure core gets text in and gives text out; see
-//! `plan::placement` for what this module carries out.
+//! File writes and stale output checks for placement plans.
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::ErrorKind,

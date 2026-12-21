@@ -1,5 +1,4 @@
-//! What a run fails with: one enum over the shared modules' errors, and the
-//! bound a plan step's error must meet.
+//! Command errors and error bounds for plan steps.
 
 use miette::Diagnostic;
 

@@ -1,4 +1,4 @@
-//! What changes for Rust users between the elements of two manifests.
+//! Changes to Rust bindings between two manifests.
 
 use std::collections::{BTreeMap, BTreeSet};
 

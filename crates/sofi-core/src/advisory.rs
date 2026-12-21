@@ -1,5 +1,4 @@
-//! Advisories as the pure side knows them: what a registry warns of one
-//! release, and how asking for it fails.
+//! Registry advisories for package releases.
 
 use sofi_types::package_name::PackageId;
 

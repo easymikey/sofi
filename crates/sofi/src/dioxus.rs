@@ -1,5 +1,4 @@
-//! The dioxus backend of sofi: [`Dioxus`] adds Dioxus components
-//! wrapping the custom elements (web renderer).
+//! Custom element components for the Dioxus web renderer.
 //!
 //! `rsx!` in Dioxus 0.7 has no listener for arbitrary custom-element
 //! events, so each event is an `on_<event>` prop attached in `onmounted`

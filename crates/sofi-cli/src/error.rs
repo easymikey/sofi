@@ -1,4 +1,4 @@
-//! The error of a generation job and of the dependency commands that share it.
+//! Generation and dependency command errors.
 use std::path::PathBuf;
 
 use sofi_core::{

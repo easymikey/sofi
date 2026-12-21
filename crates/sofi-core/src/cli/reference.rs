@@ -1,4 +1,4 @@
-//! The reference page of the command line, rendered from the clap definitions.
+//! CLI reference generated from clap definitions.
 
 use alloc::collections::BTreeMap;
 

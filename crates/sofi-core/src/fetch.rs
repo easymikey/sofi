@@ -1,5 +1,4 @@
-//! Fetching: what a value wants in the cache, what the world unpacked, and
-//! how asking a registry fails.
+//! Package cache requests, unpacked files and fetch errors.
 
 use std::path::PathBuf;
 

@@ -1,4 +1,4 @@
-//! Files as values: what a value wants read or listed, and what came back.
+//! File and directory queries and their results.
 
 use core::fmt;
 #[cfg(feature = "cli")]

@@ -1,5 +1,6 @@
-//! The maud backend of sofi: [`Maud`] adds `maud::Render` for each
-//! generated element and `script_tags_markup`.
+//! Maud bindings and typed templates.
+//!
+//! [`Maud`] generates `maud::Render` implementations and `script_tags_markup`.
 //!
 //! A build script needs `sofi` with the `maud` feature as a build-dependency:
 //!

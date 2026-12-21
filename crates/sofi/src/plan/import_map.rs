@@ -1,5 +1,4 @@
-//! The import map a browser needs to load the library's modules and the
-//! packages they import, without a bundler.
+//! Browser import maps for unbundled libraries and their dependencies.
 
 use std::{collections::BTreeMap, path::PathBuf};
 

@@ -1,4 +1,4 @@
-//! Emits Rust from selected, resolved custom elements.
+//! Rust emission for selected, resolved custom elements.
 //!
 //! [`PreparedModule::emit`] takes all inputs in memory. It returns [`Generated`]
 //! files that the caller can render immediately or pass through an external

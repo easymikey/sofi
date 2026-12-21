@@ -1,5 +1,6 @@
-//! The pure part of the sofi binary: everything except the real world. No
-//! code here reads a file, the environment or the clock, or prints.
+//! Pure command planning for the Sofi CLI.
+//!
+//! The shell handles filesystem access, environment variables, time and output.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
 #[cfg(feature = "config")]
