@@ -3,7 +3,7 @@ mod tests {
     //! The same renames through [`sofi::html::Elements`] on the fixture
     //! files.
 
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::error::Error as StdError;
 
     use rstest::rstest;

@@ -818,7 +818,7 @@ fn should_skip_source_dir(dir: &Path, skip: Option<&Path>) -> bool {
 mod tests {
     use crate::files::read::*;
     use crate::test_support::integrity;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use sofi_types::integrity::Integrity;
 
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
@@ -992,7 +992,7 @@ mod tests {
 #[cfg(test)]
 #[cfg(feature = "tooling")]
 mod scan_tests {
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::path::Path;
 
     use crate::used::UsedMentions;

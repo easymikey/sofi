@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use sofi::html::Elements;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     /// The generated module of a library of `files` (name and text) whose
     /// manifest is `manifest`.

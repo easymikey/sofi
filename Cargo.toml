@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tests", "tests/compile", "tests/typed-maud"]
+members = ["crates/*", "tests", "tests/common", "tests/compile", "tests/typed-maud"]
 
 [workspace.package]
 edition = "2024"
@@ -50,6 +50,7 @@ sofi-codegen = { path = "crates/sofi-codegen", version = "0.1.0", default-featur
 sofi-core = { path = "crates/sofi-core", version = "0.5.0", default-features = false }
 sofi-fs = { path = "crates/sofi-fs", version = "0.1.0" }
 sofi-macros = { path = "crates/sofi-macros", version = "0.5.0" }
+sofi-test-common = { path = "tests/common" }
 sofi-types = { path = "crates/sofi-types", version = "0.5.0", default-features = false }
 strsim = "0.11"
 syn = { version = "3", default-features = false, features = ["parsing", "printing"] }

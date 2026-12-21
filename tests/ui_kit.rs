@@ -1,4 +1,4 @@
-use sofi_testkit::fixture;
+use sofi_test_common::fixture;
 use std::path::{Path, PathBuf};
 
 use sofi::html::Elements;

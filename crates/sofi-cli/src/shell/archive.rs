@@ -353,7 +353,7 @@ mod tests {
         let bytes = tarball(&[("package/index.js", None, b"export {}")]).unwrap();
         let sri = format!("sha512-{}", BASE64.encode(&Sha512::digest(&bytes)));
         let integrity = sri.parse().unwrap();
-        let registry = sofi_testkit::serve_registry(move |base, path, _| match path {
+        let registry = sofi_test_common::serve_registry(move |base, path, _| match path {
             "/tiny" => (
                 "200 OK",
                 serde_json::json!({"versions": {"1.0.0": {"dist": {

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use sofi_compile_tests::for_html::css;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     use css::{CssProperty, Part, Slot, State, XCss, XCssCssProperty, XCssPart, XCssState};
 

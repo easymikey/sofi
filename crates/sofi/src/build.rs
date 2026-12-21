@@ -315,7 +315,7 @@ mod cache_inputs_tests {
 #[cfg(test)]
 mod warning_tests {
     use crate::build::sync_project;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::path::Path;
 
     #[test]
@@ -353,7 +353,7 @@ mod plan_tests {
         used::UsedMentions,
     };
     use sofi_fs as fs;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::{
         collections::BTreeSet,
         io,

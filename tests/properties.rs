@@ -1,5 +1,5 @@
 use sofi_compile_tests::for_html::properties;
-use sofi_testkit::fixture;
+use sofi_test_common::fixture;
 
 use properties::{Property, XProps};
 

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_testkit::fixture;
+use sofi_test_common::fixture;
 use syn::{Meta, Token, ext::IdentExt, punctuated::Punctuated, visit::Visit};
 use toml_edit::DocumentMut;
 
@@ -110,6 +110,15 @@ fn check_workspace(metadata: &serde_json::Value) {
         .iter()
         .map(|pkg| (pkg["name"].as_str().unwrap(), pkg))
         .collect();
+    let fixtures_dev_only =
+        |dep: &serde_json::Value| dep["name"] != "sofi-test-common" || dep["kind"] == "dev";
+    for (name, package) in &workspace {
+        let dependencies = package["dependencies"].as_array();
+        assert!(
+            dependencies.is_some_and(|deps| deps.iter().all(fixtures_dev_only)),
+            "{name} uses sofi-test-common outside tests"
+        );
+    }
     let filesystem = workspace["sofi-fs"]["dependencies"].as_array().unwrap();
     assert!(filesystem.iter().all(|dep| matches!(dep["name"].as_str(), Some("sha2" | "tempfile"))));
     for name in ["sofi-types", "sofi-core", "sofi-macros", "sofi-codegen"] {
@@ -180,16 +189,16 @@ const CLI_METHODS: &[&str] = &[
     "std::env::current_exe",
     "std::thread::scope",
 ];
-const TESTKIT_METHODS: &[&str] = &["std::thread::spawn", "std::env::current_exe"];
-const TESTKIT_TYPES: &[&str] =
+const TEST_COMMON_METHODS: &[&str] = &["std::thread::spawn", "std::env::current_exe"];
+const TEST_COMMON_TYPES: &[&str] =
     &["std::net::TcpListener", "std::net::TcpStream", "std::time::Instant"];
 
 fn permitted_omission(shell: &str, key: &str, path: &str) -> bool {
     let filesystem = FILESYSTEM_METHODS.contains(&path);
     let shared = filesystem || SHELL_METHODS.contains(&path);
     match (shell, key) {
-        ("sofi-testkit", "disallowed-types") => TESTKIT_TYPES.contains(&path),
-        ("sofi-testkit", "disallowed-methods") => shared || TESTKIT_METHODS.contains(&path),
+        ("sofi-test-common", "disallowed-types") => TEST_COMMON_TYPES.contains(&path),
+        ("sofi-test-common", "disallowed-methods") => shared || TEST_COMMON_METHODS.contains(&path),
         ("sofi-cli", "disallowed-methods") => shared || CLI_METHODS.contains(&path),
         ("sofi-fs", "disallowed-methods") => filesystem,
         ("sofi", "disallowed-methods") => BUILD_HOST_METHODS.contains(&path),
@@ -305,7 +314,10 @@ fn check_config(root_config: &DocumentMut, repo: &Path, path: &Path) {
         assert!(text.parse::<DocumentMut>().unwrap().is_empty(), "{}", relative.display());
         return;
     }
-    let shell = ["sofi", "sofi-cli", "sofi-fs", "sofi-testkit"]
+    if relative == Path::new("tests/common/clippy.toml") {
+        return check_shell_config(root_config, "sofi-test-common", &text);
+    }
+    let shell = ["sofi", "sofi-cli", "sofi-fs"]
         .into_iter()
         .find(|name| relative == Path::new("crates").join(name).join("clippy.toml"))
         .unwrap_or_else(|| panic!("unexpected Clippy config {}", relative.display()));
@@ -418,8 +430,8 @@ mod tests {
             .chain(SHELL_METHODS)
             .chain(BUILD_HOST_METHODS)
             .chain(CLI_METHODS)
-            .chain(TESTKIT_METHODS);
-        let types = TESTKIT_TYPES.iter().copied().chain([
+            .chain(TEST_COMMON_METHODS);
+        let types = TEST_COMMON_TYPES.iter().copied().chain([
             "std::time::SystemTime",
             "std::sync::Mutex",
             "std::cell::RefCell",

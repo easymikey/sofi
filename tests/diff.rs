@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use sofi::GeneratedModule;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     /// The elements of a manifest with one `x-a` element declaring `slots`.
     fn with_slots(slots: &str) -> GeneratedModule {

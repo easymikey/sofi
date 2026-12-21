@@ -4269,7 +4269,7 @@ dependencies = [
  "sofi-core",
  "sofi-fs",
  "sofi-macros",
- "sofi-testkit",
+ "sofi-test-common",
  "sofi-types",
  "strsim",
  "syn 3.0.9",
@@ -4297,7 +4297,7 @@ dependencies = [
  "sofi",
  "sofi-core",
  "sofi-fs",
- "sofi-testkit",
+ "sofi-test-common",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -4384,7 +4384,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sofi-testkit"
+name = "sofi-test-common"
 version = "0.0.0"
 
 [[package]]
@@ -4399,7 +4399,7 @@ dependencies = [
  "serde_json",
  "sofi",
  "sofi-compile-tests",
- "sofi-testkit",
+ "sofi-test-common",
  "syn 3.0.9",
  "tempfile",
  "toml_edit",

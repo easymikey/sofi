@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn cargo_watches_missing_sources_and_rejects_an_incomplete_rescan() {
-        use sofi_testkit::fixture::{read_text, write};
+        use sofi_test_common::fixture::{read_text, write};
 
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -103,7 +103,7 @@ mod tests {
         assert!(watches.contains(&project.join("pages")));
         assert!(watches.contains(&project.join("extra.rs")));
         let page = project.join("pages/card.rs");
-        sofi_testkit::fixture::create_dir(project.join("pages")).unwrap();
+        sofi_test_common::fixture::create_dir(project.join("pages")).unwrap();
         write(&page, b"Card::new();\xff").unwrap();
         let error = sync(root, &out, None).unwrap_err();
         assert!(error.to_string().contains(&page.display().to_string()), "{error}");

@@ -584,7 +584,7 @@ mod url_policy_tests {
 #[cfg(test)]
 mod fingerprint_tests {
     use crate::build::project::*;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     #[cfg(unix)]
     #[rstest::rstest]

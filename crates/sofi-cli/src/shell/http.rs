@@ -271,7 +271,7 @@ mod tests {
         registry_url::TarballUrl,
         secret::Text,
     };
-    use sofi_testkit::serve_once;
+    use sofi_test_common::serve_once;
 
     use crate::shell::{
         http::{

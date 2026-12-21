@@ -21,7 +21,7 @@ fn with_path_context<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
 ///
 /// # Examples
 /// ```no_run
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// fixture::write("invalid.txt", [0xff])?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -37,7 +37,7 @@ pub fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()
 ///
 /// # Examples
 /// ```
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// assert!(fixture::read_text("Cargo.toml")?.contains("[package]"));
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -53,7 +53,7 @@ pub fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
 ///
 /// # Examples
 /// ```
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// assert!(!fixture::read_bytes("Cargo.toml")?.is_empty());
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -82,7 +82,7 @@ pub fn entries(dir: impl AsRef<Path>) -> io::Result<Vec<PathBuf>> {
 ///
 /// # Examples
 /// ```
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// assert!(fixture::is_dir(std::path::Path::new("src"))?);
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -97,7 +97,7 @@ pub fn is_dir(path: &Path) -> io::Result<bool> {
 ///
 /// # Examples
 /// ```
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// assert!(fixture::canonicalize(".")?.is_absolute());
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -113,7 +113,7 @@ pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
 ///
 /// # Examples
 /// ```no_run
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// fixture::create_dir("project/src/generated")?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -132,7 +132,7 @@ pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
 ///
 /// # Examples
 /// ```no_run
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// fixture::copy("Cargo.toml", "project/Cargo.toml")?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -149,7 +149,7 @@ pub fn copy(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Resu
 ///
 /// # Examples
 /// ```no_run
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// fixture::symlink("missing.rs", "broken.rs")?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -176,7 +176,7 @@ pub fn redirect(path: &Path, target: &Path) -> io::Result<()> {
 ///
 /// # Examples
 /// ```
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// assert!(fixture::exists("Cargo.toml")?);
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -191,7 +191,7 @@ pub fn exists(path: impl AsRef<Path>) -> io::Result<bool> {
 ///
 /// # Examples
 /// ```
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// assert!(fixture::is_file("Cargo.toml")?);
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -216,7 +216,7 @@ pub fn remove_conflict(path: impl AsRef<Path>) -> io::Result<()> {
 ///
 /// # Examples
 /// ```no_run
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// fixture::sparse(std::path::Path::new("oversized.js"), 64 * 1024 * 1024 + 1)?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -231,7 +231,7 @@ pub fn sparse(path: &Path, len: u64) -> io::Result<()> {
 ///
 /// # Examples
 /// ```no_run
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// let file = std::fs::File::open("private.rs")?;
 /// fixture::chmod(&file, 0o600)?;
 /// # Ok::<(), std::io::Error>(())
@@ -251,7 +251,7 @@ pub fn chmod(file: &fs::File, mode: u32) -> io::Result<()> {
 ///
 /// # Examples
 /// ```no_run
-/// # use sofi_testkit::fixture;
+/// # use sofi_test_common::fixture;
 /// fixture::set_modified(std::path::Path::new("old.rs"), std::time::Duration::from_secs(60))?;
 /// # Ok::<(), std::io::Error>(())
 /// ```

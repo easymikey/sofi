@@ -2,7 +2,7 @@ use generated::{
     scripts_acme, scripts_dialog, scripts_material, scripts_shoelace, scripts_webawesome,
 };
 use sofi::{Diagnostic, html::Elements};
-use sofi_testkit::fixture;
+use sofi_test_common::fixture;
 
 use sofi_compile_tests::for_html as generated;
 

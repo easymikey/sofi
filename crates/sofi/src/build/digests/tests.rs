@@ -1,5 +1,5 @@
 use crate::build::digests::*;
-use sofi_testkit::fixture;
+use sofi_test_common::fixture;
 
 fn measure(out: &Path, files: &[std::path::PathBuf]) -> io::Result<(Vec<String>, usize)> {
     let mut index = Index::load(out)?;

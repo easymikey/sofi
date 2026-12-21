@@ -1,6 +1,6 @@
 use sofi_compile_tests::for_html::button;
 use sofi_compile_tests::for_html::reserved;
-use sofi_testkit::fixture;
+use sofi_test_common::fixture;
 
 use button::{Html, SlButton, SlButtonVariant};
 

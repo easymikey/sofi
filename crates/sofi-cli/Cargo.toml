@@ -56,7 +56,7 @@ ureq.workspace = true
 data-encoding.workspace = true
 maud = "=0.27.0"
 rstest.workspace = true
-sofi-testkit = { path = "../sofi-testkit" }
+sofi-test-common.workspace = true
 
 [lints]
 workspace = true

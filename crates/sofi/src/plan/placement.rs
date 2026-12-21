@@ -963,7 +963,7 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 
 #[cfg(test)]
 mod tests {
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     use crate::{
         Diagnostic, Elements, Errors,

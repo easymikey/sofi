@@ -2,7 +2,7 @@
 mod tests {
     use rstest::rstest;
     use sofi::{CodegenOutput, Errors};
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     #[cfg(feature = "dioxus")]
     type Dioxus = fn(&'static str, sofi::dioxus::Elements) -> sofi::dioxus::Codegen;

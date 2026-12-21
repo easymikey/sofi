@@ -164,7 +164,7 @@ fn place(root: &Path, staged: &StagedFile) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use crate::files::write::*;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
         place(root, &stage_file_under(root, path, bytes, OutputSnapshot::Missing)?)

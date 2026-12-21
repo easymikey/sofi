@@ -24,7 +24,7 @@ mod tests {
     use oxc_parser::Parser;
     use oxc_span::SourceType;
     use sha2::{Digest as _, Sha256};
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::{
         collections::{BTreeMap, BTreeSet},
         fmt::Write as _,

@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn used_keeps_components_on_incomplete_scan() {
-        use sofi_testkit::fixture::{create_dir, read_text, write};
+        use sofi_test_common::fixture::{create_dir, read_text, write};
 
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

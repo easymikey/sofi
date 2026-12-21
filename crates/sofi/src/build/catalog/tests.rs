@@ -130,7 +130,7 @@ fn incomplete_rust_does_not_prune_components(#[case] source: &str) {
 #[case("dioxus", cfg!(feature = "dioxus"))]
 #[case("leptos", cfg!(feature = "leptos"))]
 fn backend_selection_explains_missing_build_features(#[case] name: &str, #[case] enabled: bool) {
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::path::Path;
 
     let tmp = tempfile::tempdir().unwrap();

@@ -310,7 +310,7 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
 mod tests {
     use crate::packages::*;
     use crate::test_support::integrity;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     /// The cache root when the environment holds `vars`.
     fn root(vars: &[(&str, &str)]) -> Option<PathBuf> {

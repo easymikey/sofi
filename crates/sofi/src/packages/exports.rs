@@ -803,7 +803,7 @@ mod tests {
     use crate::{manifest::declarations::DeclarationSource, model::ValueKind};
     use rstest::rstest;
     #[cfg(feature = "packages")]
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     #[cfg(feature = "packages")]
     use sofi_types::pin::Pin;
 

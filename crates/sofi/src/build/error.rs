@@ -192,7 +192,7 @@ fn cause_ref<'a, T: StdError + 'static>(cause: &'a (dyn StdError + 'static)) -> 
 mod tests {
     use crate::build::error::BuildError;
     use crate::{Error, Errors};
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     #[test]
     fn build_script_reports_generator_codes_in_source_order_without_changing_display() {

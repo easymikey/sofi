@@ -14,8 +14,9 @@ The workspace layers flow in one direction:
 - `sofi`: the `build.rs` facade. It parses manifests, resolves imports, prepares modules and places the generated files. Its private `build_host` module handles environment access, Cargo output and `rustfmt`.
 - `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
 - `sofi-fs`: bounded input reads, managed output checks and snapshots, staged writes and Cargo watch paths. Publish it before `sofi` and `sofi-cli`.
-- `sofi-testkit`: unpublished test fixtures, including the local HTTP server. Use `sofi_testkit::fixture` for on-disk fixtures in unit and integration tests.
 - `sofi-cli`: thin I/O shell around `sofi-core`.
+
+The unpublished [`sofi-test-common`](tests/common) crate provides shared fixtures, including the local HTTP server. Add it only as a dev-dependency. Use `sofi_test_common::fixture` for on-disk fixtures in unit and integration tests.
 
 [Architecture tests](tests/architecture.rs) check the core's workspace dependencies, reject lint suppressions in handwritten sources and compare shell Clippy settings against the root policy.
 
