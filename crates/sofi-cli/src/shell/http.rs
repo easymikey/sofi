@@ -260,14 +260,24 @@ fn request_error(name: &PackageName, registry: &Registry, error: &ureq::Error) -
 
 #[cfg(test)]
 mod tests {
-    use std::{io, path::Path};
+    use std::{
+        io::{self, ErrorKind},
+        path::Path,
+    };
 
     use rstest::rstest;
-    use sofi_core::{npmrc::Registries, secret::Text};
+    use sofi_core::{
+        fetch::{self, RegistryError},
+        npmrc::Registries,
+        registry_url::TarballUrl,
+        secret::Text,
+    };
     use sofi_testkit::serve_once;
 
-    use crate::shell::http::*;
-    use crate::shell::tiny;
+    use crate::shell::{
+        http::{HttpPool, advisories, allows_unverified_https, download_tarball, response_body},
+        tiny,
+    };
 
     #[rstest]
     #[case("https://packages.example:8443/npm/@acme%2fui", true)]
