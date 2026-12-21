@@ -1,0 +1,29 @@
+[package]
+name = "sofi-fs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+authors.workspace = true
+keywords = ["custom-elements", "web-components", "codegen"]
+categories = ["development-tools"]
+description = "Checked file reads, output snapshots, staging and Cargo watches for Sofi"
+include = ["src/**/*.rs", "Cargo.toml", "/LICENSE-APACHE", "/LICENSE-MIT"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+packages = ["dep:tempfile"]
+
+[dependencies]
+sha2.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

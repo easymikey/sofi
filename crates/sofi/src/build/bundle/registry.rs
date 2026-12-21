@@ -5,13 +5,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::BundleError;
-use crate::{
-    PackageId, PackageName,
-    packages::exports::{ResolverFs, is_relative_or_internal, split_bare},
-};
+use crate::build::bundle::error::BundleError;
+use crate::packages::exports::{ResolverFs, is_relative_or_internal, split_bare};
 use oxc_resolver::{EnforceExtension, ResolveOptions, ResolverGeneric};
+use serde_json::Value;
 use sofi_core::exports::{BROWSER, browser_entry, export_target};
+use sofi_types::package_name::{PackageId, PackageName};
 
 /// A resolved ESM package directory (canonicalized when available on disk).
 #[derive(Debug, Clone)]
@@ -20,7 +19,7 @@ pub(in crate::build) struct RegisteredPackage {
     pub(crate) canonical: PathBuf,
     name: Option<String>,
     entry: String,
-    exports: Option<serde_json::Value>,
+    exports: Option<Value>,
     native_exports: bool,
 }
 
@@ -43,8 +42,8 @@ impl RegisteredPackage {
 /// Maps package names (`@scope/pkg` or `pkg`) to their package directories on disk.
 #[derive(Debug, Clone)]
 pub struct PackageRegistry {
-    pub(super) by_name: BTreeMap<PackageName, RegisteredPackage>,
-    pub(super) locked_entries: Option<BTreeMap<String, PathBuf>>,
+    pub(in crate::build::bundle) by_name: BTreeMap<PackageName, RegisteredPackage>,
+    pub(in crate::build::bundle) locked_entries: Option<BTreeMap<String, PathBuf>>,
 }
 
 impl PackageRegistry {
@@ -61,7 +60,7 @@ impl PackageRegistry {
 
     /// Resolves a bare module specifier (e.g. `@shoelace-style/shoelace/dist/components/button/button.js`
     /// or `lit/decorators.js`) using the registered packages and `oxc_resolver`.
-    pub(super) fn resolve_bare(
+    pub(in crate::build::bundle) fn resolve_bare(
         &self,
         resolver: &BrowserResolver,
         specifier: &str,
@@ -70,7 +69,7 @@ impl PackageRegistry {
     }
 
     /// Resolves an import specifier encountered inside `importer_file`.
-    pub(super) fn resolve_from_file(
+    pub(in crate::build::bundle) fn resolve_from_file(
         &self,
         resolver: &BrowserResolver,
         importer_file: &Path,
@@ -79,7 +78,7 @@ impl PackageRegistry {
         resolve_from_file_in(&self.by_name, resolver, importer_file, specifier)
     }
 
-    pub(super) fn package_relative(
+    pub(in crate::build::bundle) fn package_relative(
         &self,
         route: Option<&PackageName>,
         file: &Path,
@@ -242,8 +241,8 @@ fn owning_package<'a>(
 
 type Resolver = ResolverGeneric<ResolverFs>;
 
-pub(super) struct BrowserResolver {
-    pub(super) oversized: std::sync::mpsc::Receiver<PathBuf>,
+pub(in crate::build::bundle) struct BrowserResolver {
+    pub(in crate::build::bundle) oversized: std::sync::mpsc::Receiver<PathBuf>,
     local: Resolver,
     aliases: Option<Resolver>,
 }
@@ -259,7 +258,7 @@ fn alias_root<'a>(name: &str, pkg: &'a RegisteredPackage) -> Option<&'a str> {
     .then_some(root)
 }
 
-pub(super) fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
+pub(in crate::build::bundle) fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
     let base = browser_resolver();
     let alias = registry
         .by_name
@@ -275,7 +274,7 @@ pub(super) fn registry_resolver(registry: &PackageRegistry) -> BrowserResolver {
     BrowserResolver { aliases, ..base }
 }
 
-pub(super) fn browser_resolver() -> BrowserResolver {
+pub(in crate::build::bundle) fn browser_resolver() -> BrowserResolver {
     let (fs, oversized) = ResolverFs::reporting();
     let local = Resolver::new_with_file_system(
         fs,
@@ -308,23 +307,23 @@ fn read_package_dir(root: &Path) -> Result<Option<RegisteredPackage>, BundleErro
 
 fn load_package_dir(root: &Path) -> Result<RegisteredPackage, BundleError> {
     let path = root.join("package.json");
-    let read = crate::files::read::text_bytes(&path)
+    let read = sofi_fs::read_text_bytes(&path)
         .map_err(|source| BundleError::Io { path: path.clone(), source })?;
-    let mut json: serde_json::Value = serde_json::from_slice(&read)
+    let mut json: Value = serde_json::from_slice(&read)
         .map_err(|source| BundleError::PackageManifest { path, source })?;
     Ok(RegisteredPackage {
         root: root.into(),
         canonical: canonicalize_or_keep(root),
-        name: json.get("name").and_then(serde_json::Value::as_str).map(str::to_owned),
+        name: json.get("name").and_then(Value::as_str).map(str::to_owned),
         entry: browser_entry(&json),
         native_exports: json.get("exports").is_some_and(native_exports),
-        exports: json.get_mut("exports").map(serde_json::Value::take),
+        exports: json.get_mut("exports").map(Value::take),
     })
 }
 
 // Keep legacy folder mappings, arrays and encoded targets on sofi's rules.
 // Oxc 11.25 also continues to the next condition after a nested null.
-fn native_exports(value: &serde_json::Value) -> bool {
+fn native_exports(value: &Value) -> bool {
     let Some(map) = value.as_object() else { return false };
     map.iter().all(|(key, target)| {
         (key == "." || key.starts_with("./"))
@@ -336,8 +335,7 @@ fn native_exports(value: &serde_json::Value) -> bool {
     })
 }
 
-fn native_target(value: &serde_json::Value) -> bool {
-    use serde_json::Value;
+fn native_target(value: &Value) -> bool {
     match value {
         Value::String(path) => {
             sofi_types::exports::is_package_target(path) && !path.contains(['%', '?', '#', '\\'])
@@ -378,5 +376,5 @@ fn is_external_url(specifier: &str) -> bool {
 /// Returns the canonical path if present, or the supplied path otherwise.
 #[must_use]
 pub(crate) fn canonicalize_or_keep(path: &Path) -> PathBuf {
-    sofi_io::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    sofi_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

@@ -1,7 +1,6 @@
-//! Custom elements as the pure side sees them. Describing a manifest is one
-//! opaque effect: the world calls the generator, which reads the manifest,
-//! `package.json` and `.d.ts` files itself. What comes back is a value, and
-//! everything after it is pure.
+//! Manifest descriptions for command planning.
+//!
+//! The generator reads the manifest, `package.json` and TypeScript declarations in a single request.
 
 use core::fmt;
 use std::path::PathBuf;
@@ -12,12 +11,14 @@ pub use sofi_types::{
     lint::{MarkupFinding, Syntax},
 };
 
-use crate::{
+use sofi_types::{
     codegen::{RenameRule, TagGlob},
-    file,
     integrity::Integrity,
     package_name::PackageId,
+    pin::Pins,
 };
+
+use crate::file;
 
 /// Why a manifest could not be described.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
@@ -166,7 +167,7 @@ pub struct LintRequest {
     /// The manifests and options the markup uses, in order.
     pub targets: Vec<LintTarget>,
     /// Pinned packages from the project config for resolving dependency types, if any.
-    pub pins: Option<crate::pin::Pins>,
+    pub pins: Option<Pins>,
     /// The files to check, in order.
     pub sources: Vec<MarkupSource>,
 }

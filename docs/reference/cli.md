@@ -35,6 +35,10 @@ Usage: sofi [OPTIONS] <COMMAND>
 
 **Options**
 
+- `--color <WHEN>`: Control color in human-readable output on stderr. In `auto` mode, use color only on a terminal when `CI` and `NO_COLOR` are unset and `TERM` is not `dumb`. Use `always` to override these checks. JSON output never uses color. Default: `auto`.
+  - `auto`:
+  - `always`:
+  - `never`:
 - `-q, --quiet`: Print warnings and results only
 - `-v, --verbose`: Print every file read and every request made
 
@@ -672,6 +676,10 @@ Usage: sofi registry [OPTIONS] <COMMAND>
 
 **Options**
 
+- `--color <WHEN>`: Control color in human-readable output on stderr. In `auto` mode, use color only on a terminal when `CI` and `NO_COLOR` are unset and `TERM` is not `dumb`. Use `always` to override these checks. JSON output never uses color. Default: `auto`.
+  - `auto`:
+  - `always`:
+  - `never`:
 - `-q, --quiet`: Print warnings and results only
 - `-v, --verbose`: Print every file read and every request made
 

@@ -2,7 +2,7 @@
 mod tests {
     use sofi::{Diagnostic, html::Elements};
     #[cfg(unix)]
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     /// The diagnostics of generating from the manifest at `path`.
     fn manifest_diagnostics(path: impl AsRef<std::path::Path>) -> Vec<Diagnostic> {

@@ -7,13 +7,14 @@ use oxc_ast::ast::{Statement, TSType, TSTypeOperatorOperator};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
-use super::{Nullish, TypeCertainty, ValueKind, ValueType, eval};
 #[cfg(test)]
 use crate::manifest::declarations::DeclarationSource;
 use crate::manifest::{
     cem,
     declarations::{self, ArenaDeclarations},
 };
+use crate::model::{TypeCertainty, eval};
+use sofi_codegen::ir::{Nullish, ValueKind, ValueType};
 
 /// Combined single-pass analysis result: modelled value type and expansion lattice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,11 +26,11 @@ pub(crate) struct TypeAnalysis {
 }
 
 /// Result of analyzing a manifest `TypeText` (and at most once its fallback).
-pub(super) struct TypedAnalysis<'a> {
-    pub(super) declared_ast: Option<(&'a TSType<'a>, &'a str)>,
-    pub(super) effective: ValueType,
-    pub(super) only_nullish: Option<Nullish>,
-    pub(super) required_value: bool,
+pub(in crate::model) struct TypedAnalysis<'a> {
+    pub(in crate::model) declared_ast: Option<(&'a TSType<'a>, &'a str)>,
+    pub(in crate::model) effective: ValueType,
+    pub(in crate::model) only_nullish: Option<Nullish>,
+    pub(in crate::model) required_value: bool,
 }
 
 /// Where type names are looked up: a declaration file of the package and the
@@ -72,42 +73,42 @@ impl<'p> TypeLookup<'p> {
     /// Also resolves type names in the declaration file defining `name`, when
     /// `self.file` re-exports `name` from a chunk that keeps field types private.
     /// Bind generic defaults from the same class used to find the declaration.
-    pub(super) fn for_declaration(self, name: &'p str) -> Self {
+    pub(in crate::model) fn for_declaration(self, name: &'p str) -> Self {
         let declaration_file = self.declarations.declaration_file(&self.file, name);
         Self { declaration_file, class_name: Some(name), ..self }
     }
 
     /// This scope, also finding names declared anywhere in the package.
-    pub(super) fn in_package(self) -> Self {
+    pub(in crate::model) fn in_package(self) -> Self {
         Self { range: LookupRange::Package, ..self }
     }
 
-    pub(super) fn file(&self) -> &Path {
+    pub(in crate::model) fn file(&self) -> &Path {
         &self.file
     }
 
-    pub(super) fn declaration_file(&self) -> Option<&Path> {
+    pub(in crate::model) fn declaration_file(&self) -> Option<&Path> {
         self.declaration_file.as_deref()
     }
 
-    pub(super) fn references(&self) -> &'p [cem::Reference] {
+    pub(in crate::model) fn references(&self) -> &'p [cem::Reference] {
         self.references
     }
 
-    pub(super) fn is_package_range(&self) -> bool {
+    pub(in crate::model) fn is_package_range(&self) -> bool {
         self.range == LookupRange::Package
     }
 
-    pub(super) fn class_name(&self) -> Option<&str> {
+    pub(in crate::model) fn class_name(&self) -> Option<&str> {
         self.class_name
     }
 
     /// The file whose public exports a local manifest reference names.
-    pub(super) fn referenced_file(&self, name: &str) -> Option<PathBuf> {
+    pub(in crate::model) fn referenced_file(&self, name: &str) -> Option<PathBuf> {
         local_reference_module(self.references, name).map(|module| self.declarations.entry(module))
     }
 
-    pub(super) fn declares(&self, name: &str) -> bool {
+    pub(in crate::model) fn declares(&self, name: &str) -> bool {
         self.referenced_file(name)
             .map(|file| self.declarations.declares_exported(&file, name, None))
             .unwrap_or_else(|| self.declares_local(name))
@@ -130,7 +131,7 @@ impl<'p> TypeLookup<'p> {
 }
 
 // A local reference without a module shadows later entries of the same name.
-pub(super) fn local_reference_module<'a>(
+pub(in crate::model) fn local_reference_module<'a>(
     refs: &'a [cem::Reference],
     name: &str,
 ) -> Option<&'a str> {
@@ -138,7 +139,7 @@ pub(super) fn local_reference_module<'a>(
 }
 
 /// Unwraps parentheses and `readonly` type operators.
-pub(super) fn unparen<'a>(ty: &'a TSType<'a>) -> &'a TSType<'a> {
+pub(in crate::model) fn unparen<'a>(ty: &'a TSType<'a>) -> &'a TSType<'a> {
     let mut inner = ty.without_parenthesized();
     while let TSType::TSTypeOperatorType(op) = inner
         && op.operator == TSTypeOperatorOperator::Readonly
@@ -175,7 +176,7 @@ fn parse_alias_in_arena<'a>(allocator: &'a Allocator, source: &'a str) -> Option
     Some(inner)
 }
 
-pub(super) fn unparsed_analysis(text: &str) -> TypeAnalysis {
+pub(in crate::model) fn unparsed_analysis(text: &str) -> TypeAnalysis {
     let trimmed = text.trim();
     let lattice =
         if trimmed.is_empty() { TypeCertainty::UNRESOLVED } else { TypeCertainty::OPAQUE_OR_ANY };
@@ -202,7 +203,7 @@ pub(crate) fn parse_in(text: &str, scope: Option<&TypeLookup<'_>>) -> ValueType 
 }
 
 /// Single-pass analysis of a manifest `TypeText` (and at most once its fallback) in `allocator`.
-pub(super) fn parse_typed_analysis_in<'a>(
+pub(in crate::model) fn parse_typed_analysis_in<'a>(
     allocator: &'a Allocator,
     arena: Option<&ArenaDeclarations<'a>>,
     ty: &cem::TypeText,
@@ -261,12 +262,12 @@ fn is_required_value(
 }
 
 /// The members of union `ty`, or `ty` itself when it is not a union.
-pub(super) fn union_members<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
+pub(in crate::model) fn union_members<'a>(ty: &'a TSType<'a>) -> Vec<&'a TSType<'a>> {
     let ty = unparen(ty);
     if let TSType::TSUnionType(union) = ty { union.types.iter().collect() } else { vec![ty] }
 }
 
-pub(super) fn type_arguments<'a>(
+pub(in crate::model) fn type_arguments<'a>(
     reference: &'a oxc_ast::ast::TSTypeReference<'a>,
 ) -> &'a [TSType<'a>] {
     reference.type_arguments.as_deref().map(|args| args.params.as_slice()).unwrap_or_default()
@@ -283,10 +284,11 @@ mod tests {
             cem,
             declarations::{self, DeclarationSource, Declarations},
         },
-        model::{Nullish, TypeLookup, ValueKind},
+        model::typescript::TypeLookup,
     };
 
-    use super::parse_typed_analysis_in;
+    use crate::model::typescript::parse_typed_analysis_in;
+    use sofi_codegen::ir::{Nullish, ValueKind};
 
     #[rstest::rstest]
     #[case::first_local_wins(Some("first.js"), ValueKind::Number)]
@@ -311,7 +313,7 @@ mod tests {
                 package: external.map(str::to_owned),
             });
         let scope = TypeLookup::new(&package, Path::new("root.d.ts"), &refs);
-        assert_eq!(super::parse_in("Choice", Some(&scope)).kind, expected);
+        assert_eq!(crate::model::typescript::parse_in("Choice", Some(&scope)).kind, expected);
     }
 
     #[rstest::rstest]

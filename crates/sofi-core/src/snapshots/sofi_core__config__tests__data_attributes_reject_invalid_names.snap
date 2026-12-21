@@ -1,0 +1,10 @@
+---
+source: crates/sofi-core/src/config.rs
+assertion_line: 786
+expression: "messages.join(\"\\n\")"
+---
+invalid build.data-attributes entry `id`; expected a name like `data-id`
+invalid build.data-attributes entry `data-`; expected a name like `data-id`
+invalid build.data-attributes entry `data-*`; expected a name like `data-id`
+invalid build.data-attributes entry `data-ID`; expected a name like `data-id`
+invalid build.data-attributes entry `data-bad name`; expected a name like `data-id`

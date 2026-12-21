@@ -1,5 +1,4 @@
-//! What a run fails with: one enum over the shared modules' errors, and the
-//! bound a plan step's error must meet.
+//! Command errors and error bounds for plan steps.
 
 use miette::Diagnostic;
 
@@ -110,10 +109,10 @@ impl Error {
     /// ```
     #[must_use]
     pub fn separately(self) -> Vec<Box<dyn Diagnostic + Send + Sync>> {
-        use command::lint::Error::Config as LintConfig;
         match self {
             Self::Command(
-                command::Error::Generate(error) | command::Error::Lint(LintConfig(error)),
+                command::Error::Generate(error)
+                | command::Error::Lint(command::lint::Error::Config(error)),
             ) => error.separately(),
             other @ (Self::File(_)
             | Self::Config { .. }

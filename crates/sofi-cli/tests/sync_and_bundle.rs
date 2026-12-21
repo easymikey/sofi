@@ -5,7 +5,7 @@ use std::{
 
 use sofi_core::integrity::Integrity;
 
-use crate::support::{TestResult, stderr, stdout};
+use crate::support::TestResult;
 
 fn sofi_in(dir: &Path, args: &[&str]) -> TestResult<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).current_dir(dir).output()?)
@@ -20,11 +20,11 @@ fn sofi_in_with_home(dir: &Path, home: &Path, args: &[&str]) -> TestResult<Outpu
         .output()?)
 }
 
-pub(super) fn fixture(name: &str) -> PathBuf {
+pub(crate) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
 }
 
-pub(super) fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
+pub(crate) fn copy_dir_all(src: &Path, dst: &Path) -> TestResult {
     std::fs::create_dir_all(dst)?;
     std::fs::read_dir(src)?.try_for_each(|entry| copy_entry(dst, &entry?))
 }
@@ -53,7 +53,7 @@ fn enable_lit_dep(kit: &Path) -> TestResult {
     Ok(())
 }
 
-pub(super) fn setup_cached_lit(project: &Path) -> TestResult<String> {
+pub(crate) fn setup_cached_lit(project: &Path) -> TestResult<String> {
     let integrity = crate::support::tarball_integrity("lit/lit-3.3.1.tgz")?.parse::<Integrity>()?;
     let pkg = project.join("cache/npm").join(integrity.cache_path());
     std::fs::create_dir_all(&pkg)?;
@@ -65,7 +65,7 @@ pub(super) fn setup_cached_lit(project: &Path) -> TestResult<String> {
     Ok(integrity.to_string())
 }
 
-pub(super) fn find_bundle_file(vendor_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn find_bundle_file(vendor_dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(vendor_dir)
         .ok()?
         .flatten()
@@ -83,7 +83,21 @@ fn is_bundle_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::support::{stderr, stdout};
+    use crate::sync_and_bundle::{
+        copy_dir_all, enable_lit_dep, find_bundle_file, fixture, setup_cached_lit, sofi_in,
+        sofi_in_with_home,
+    };
+    use sofi_core::integrity::Integrity;
+    use sofi_test_common::fixture::{create_dir, read_text, write};
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
+    use std::process::Output;
+    use std::{
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
     #[cfg(unix)]
     #[rstest::rstest]
@@ -111,6 +125,28 @@ mod tests {
                 .unwrap();
         assert!(result.status.success(), "{}", stderr(&result));
         let dist = project.join("vendor/@acme/kit@1.0.0/dist");
+        assert!(dist.join("button.js").is_file());
+        assert!(!dist.join("unused.js").exists());
+    }
+
+    #[test]
+    fn vendor_used_selects_modules_from_cargo_metadata_without_sofi_toml() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package.metadata.sofi.dependencies]\n\
+             '@acme/kit' = { path = 'kit', output = 'src/ui.rs', backend = 'maud', strip-prefix = 'x-' }\n\
+             [package.metadata.sofi.vendor]\ndir = 'public'\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() { Button::new(); }").unwrap();
+
+        let result = sofi_in(dir, &["vendor", "--used", "--cache", "cache"]).unwrap();
+        assert!(result.status.success(), "{}", stderr(&result));
+        let dist = dir.join("public/@acme/kit@1.0.0/dist");
         assert!(dist.join("button.js").is_file());
         assert!(!dist.join("unused.js").exists());
     }
@@ -195,7 +231,6 @@ mod tests {
 
     #[cfg(unix)]
     fn assert_executable_source_vendors_as_0644(dir: &Path, kit: &Path, cache: &Path) {
-        use std::os::unix::fs::PermissionsExt as _;
         let source = kit.join("dist/button.js");
         std::fs::set_permissions(source, std::fs::Permissions::from_mode(0o755)).unwrap();
         let sync_out = sync_used(dir, cache, &[]);
@@ -205,6 +240,28 @@ mod tests {
         assert_eq!(mode, 0o644);
         let check_out = sync_used(dir, cache, &["--check"]);
         assert!(check_out.status.success(), "{}", stderr(&check_out));
+    }
+
+    #[test]
+    fn used_keeps_components_on_incomplete_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &root.join("kit")).unwrap();
+        write(
+            root.join("sofi.toml"),
+            "[vendor]\ndir = 'public/vendor'\n[dependencies]\n'@acme/kit' = { path = 'kit', output = 'src/ui.rs' }\n",
+        )
+        .unwrap();
+        create_dir(root.join("src")).unwrap();
+        write(root.join("src/main.rs"), "use ui::XButton;").unwrap();
+        write(root.join("src/page.rs"), b"use ui::XCard;\n\xff").unwrap();
+
+        let sync = sofi_in(root, &["sync", "--used", "--offline", "--cache", "cache"]).unwrap();
+        assert!(sync.status.success(), "{}", stderr(&sync));
+        let bindings = read_text(root.join("src/ui.rs")).unwrap();
+        assert!(bindings.contains("pub struct XCard"));
+        assert!(bindings.contains("pub struct XUnused"));
+        assert!(root.join("public/vendor/@acme/kit@1.0.0/dist/card.js").is_file());
     }
 
     #[test]

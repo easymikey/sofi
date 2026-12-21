@@ -10,7 +10,7 @@ use std::{
 struct InvalidName;
 
 fn invalid_name(name: &str) -> clap::Error {
-    let name = super::safe_argument(name);
+    let name = crate::safe_argument(name);
     let mut failure = clap::Error::raw(
         clap::error::ErrorKind::Io,
         format!("cannot create {name:?}: {InvalidName}\n"),
@@ -24,7 +24,7 @@ fn invalid_name(name: &str) -> clap::Error {
     failure
 }
 
-pub(super) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
+pub(crate) fn run(name: &str, quiet: bool) -> Result<Vec<u8>, clap::Error> {
     if !name.starts_with(|c: char| c.is_ascii_lowercase())
         || !name
             .bytes()
@@ -53,7 +53,7 @@ fn create(name: &str) -> io::Result<()> {
     fs::create_dir(root.join("kit"))?;
     let manifest = include_str!("../starter/Cargo.toml.in")
         .replace("APP_NAME", name)
-        .replace("SOFI_VERSION", env!("CARGO_PKG_VERSION"));
+        .replace("SOFI_VERSION", sofi::VERSION);
     let files: &[(&str, &[u8])] = &[
         ("Cargo.toml", manifest.as_bytes()),
         (".gitignore", b"/target\n"),

@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::path::Path;
 
     use sofi::Codegen;

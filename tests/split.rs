@@ -40,7 +40,7 @@ mod client_refs {
     use std::path::Path;
 
     use sofi::leptos::{Codegen, Elements};
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     #[test]
     fn a_body_placeholder_in_the_manifest_name_stays_in_the_banner() {

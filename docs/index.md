@@ -1,12 +1,14 @@
 # sofi documentation
 
-- [Getting started](getting-started.md) — Generate Maud bindings for Shoelace, vendor the JS, and render a button.
+[Getting started](getting-started.md): render a Shoelace button with Maud.
 
 ## Guides
 
-- [Packages and vendoring](guides/packages.md) — Registry routes, credentials, corporate certificates, local folders, and bundles.
-- [Backends and build.rs](guides/backends.md) — HTML, Maud, Leptos, Dioxus, SSR vs client, `build.rs`, and lints.
-- [Runnable examples](../examples/) — Full projects including [Maud + htmx](../examples/lit-htmx/README.md).
+- [Install packages and serve JavaScript](guides/packages.md)
+- [Choose a backend and generate bindings](guides/backends.md)
+- [Use typed Maud templates](guides/backends.md#typed-maud-templates)
+- [Run the Maud and htmx app](../examples/lit-htmx/README.md)
+- [Browse all examples](../examples/)
 
 ## Reference
 

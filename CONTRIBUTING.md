@@ -9,11 +9,14 @@ To report a bug, use the [bug report template](.github/ISSUE_TEMPLATE/bug_report
 The workspace layers flow in one direction:
 
 - `sofi-types`: internal shared types.
-- `sofi`: the `build.rs` codegen library.
+- `sofi-macros`: procedural macros for typed Maud templates, local components and HTMX.
+- `sofi-codegen`: the prepared element model, sealed backends and pure Rust emitters. `PreparedModule::emit` takes resolved inputs and returns generated files in memory. Script registration and embedded asset helpers also work without the `engine` feature. Publish it after `sofi-types` and before `sofi`.
+- `sofi`: the `build.rs` facade. It parses manifests, resolves imports, prepares modules and places the generated files. Its private `build_host` module handles environment access, Cargo output and `rustfmt`.
 - `sofi-core`: pure CLI core using `core` and `alloc`, with no filesystem, network, clock, or terminal crates.
-- `sofi-io`: filesystem, environment and process adapters for `sofi` and `sofi-cli`. Publish it before those crates.
-- `sofi-testkit`: unpublished test fixtures, including the local HTTP server. Use `sofi_testkit::fixture` for on-disk fixtures in unit and integration tests.
+- `sofi-fs`: bounded input reads, managed output checks and snapshots, staged writes and Cargo watch paths. Publish it before `sofi` and `sofi-cli`.
 - `sofi-cli`: thin I/O shell around `sofi-core`.
+
+The unpublished [`sofi-test-common`](tests/common) crate provides shared fixtures, including the local HTTP server. Add it only as a dev-dependency. Use `sofi_test_common::fixture` for on-disk fixtures in unit and integration tests.
 
 [Architecture tests](tests/architecture.rs) check the core's workspace dependencies, reject lint suppressions in handwritten sources and compare shell Clippy settings against the root policy.
 
@@ -53,6 +56,8 @@ just check
 - `cargo test -p sofi-compile-tests --features maud --locked` compiles generated bindings in a consumer crate (replace `maud` with `leptos` or `dioxus` to check another backend).
 - Follow the [Lit example](examples/lit/README.md) for a browser smoke check.
 
+To speed up clean builds, this workspace uses Cargo's default `opt-level = 0` for build scripts and procedural macros in the dev and test profiles. If you repeatedly regenerate the full kits in `sofi-compile-tests`, set `CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL=2` locally to trade a slower first build for faster regeneration.
+
 When updating outputs or CLI definitions:
 
 - Review `insta` snapshot diffs carefully, and set `INSTA_UPDATE=always` only when updating snapshots intentionally.
@@ -68,8 +73,10 @@ Pull requests squash-merge into `main` using the pull request title. Write [Conv
 
 ## Code
 
+- Name modules for their responsibility and types for the concepts they represent. Check how a name reads at the call site before adding a prefix or alias.
+- Import items explicitly at module scope, including in tests. Use `crate::` for internal paths, not `super::` or `use crate::module::*`. Paths emitted for consumers follow the consumer's module layout.
 - Keep nesting shallow (depth 2) and functions to at most 4 parameters (`excessive-nesting-threshold` and `too-many-arguments-threshold` in [clippy.toml](clippy.toml)).
-- Suppress lints only with `#[expect(lint, reason = "..")]`, never with `#[allow]`.
+- Keep handwritten sources free of `#[allow]` and `#[expect]`. Shell Clippy configurations may omit only the system calls listed for them in the architecture tests.
 - Document every public item with rustdoc: a one-line summary, `# Errors` on functions returning `Result`, and `# Examples` using `?`.
 
 ## Docs
@@ -80,9 +87,17 @@ Pull requests squash-merge into `main` using the pull request title. Write [Conv
 
 ## Changelog
 
-For a user-visible change, add an entry under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) in the same commit:
+For a user-visible change, add an entry under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) in the same commit:
 
 - Group entries under `Breaking`, `Features`, or `Fixes` using `- **scope:** summary`.
 - Include migration steps in `Breaking` entries.
+
+## Preparing a crate release
+
+Each published crate owns its version in its `Cargo.toml`. Workspace dependencies use compatible version requirements, not exact pins. For a release spanning all packages, publish `sofi-types` first, then `sofi-codegen`, `sofi-core` and `sofi-macros` in any order. Independent `sofi-fs` must also precede `sofi`. Publish `sofi` before `sofi-cli`. Before tagging each consumer, check that its dependency requirements exclude versions missing required features or APIs. In particular, the original `v0.5.0` packages do not provide the new feature split or `sofi::VERSION`. Mark unpublished workspace members with both `publish = false` and `package.metadata.release.release = false`.
+
+1. Run `just release-check` on `main`. Preview one version change with `just release sofi-cli patch`, replacing the package and level as needed. This runs the version step of the pinned cargo-release without writing files.
+2. Move only that crate's notes out of `Unreleased` into a dated section named for its tag, `<package>-v<version>`. Commit the changelog separately. The old `v<version>` tags cover the whole workspace.
+3. From a clean `main`, `just release sofi-cli patch execute` asks for confirmation before updating the selected version, workspace dependency requirements and lockfile. It creates a local commit and a package-specific tag. It may read the registry index but never publishes or pushes.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in sofi is dual-licensed under the [Apache License, Version 2.0](LICENSE-APACHE) and [MIT License](LICENSE-MIT), without additional terms or conditions.

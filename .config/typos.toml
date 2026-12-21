@@ -3,5 +3,7 @@ extend-exclude = ["tests/fixtures/", "tests/generated/", "tests/snapshots/", "cr
 
 [default.extend-words]
 buton = "buton"
+targt = "targt"
+psot = "psot"
 varient = "varient"
 sise = "sise"

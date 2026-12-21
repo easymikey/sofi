@@ -1,9 +1,10 @@
-//! The digest of a tarball.
+//! Tarball integrity digests.
 
+use alloc::collections::BTreeSet;
 use core::{fmt, str::FromStr};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::path::PathBuf;
 
-use data_encoding::BASE64;
+use data_encoding::{BASE64, HEXLOWER};
 
 use crate::range::ParseError;
 
@@ -28,7 +29,7 @@ pub enum Algorithm {
 }
 
 impl Algorithm {
-    fn named(name: &str) -> Option<Self> {
+    fn from_name(name: &str) -> Option<Self> {
         match name {
             "sha256" => Some(Self::Sha256),
             "sha384" => Some(Self::Sha384),
@@ -108,9 +109,6 @@ impl FromStr for Integrity {
     }
 }
 
-/// A hash of one SRI token: its algorithm and digest.
-type Hash = (Algorithm, Box<[u8]>);
-
 impl fmt::Display for Integrity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}-{}", self.algorithm, BASE64.encode(&self.digest))
@@ -121,21 +119,19 @@ impl Integrity {
     /// The hash of one SRI token, `<algorithm>-<base64>` with optional `?options`;
     /// none when the algorithm is unknown or weaker than sha256, or the base64
     /// is not one.
-    fn parse_token(token: &str) -> Result<Option<Hash>, ParseError> {
+    fn parse_token(token: &str) -> Result<Option<Self>, ParseError> {
         Self::decode_token(token)
-            .map(|(algorithm, digest)| Self::check_digest_length(token, algorithm, digest))
+            .map(|(algorithm, digest)| Self::from_digest(token, algorithm, digest))
             .transpose()
     }
 
     /// The hash of `token` when `digest` is as long as `algorithm` makes it.
-    fn check_digest_length(
-        token: &str,
-        algorithm: Algorithm,
-        digest: Vec<u8>,
-    ) -> Result<Hash, ParseError> {
+    fn from_digest(token: &str, algorithm: Algorithm, digest: Vec<u8>) -> Result<Self, ParseError> {
         let found = digest.len();
-        let wrong = ParseError::IntegrityLength { text: token.to_owned(), algorithm, found };
-        (algorithm.digest_len() == found).then(|| (algorithm, digest.into())).ok_or(wrong)
+        let error = ParseError::IntegrityLength { text: token.to_owned(), algorithm, found };
+        (algorithm.digest_len() == found)
+            .then(|| Self { algorithm, digest: digest.into() })
+            .ok_or(error)
     }
 
     /// The algorithm and the decoded digest of one SRI token, of whatever length.
@@ -147,16 +143,21 @@ impl Integrity {
             .split_once('-')
             .filter(|(_, digest)| !digest.trim_end_matches('=').contains('='))?;
         let digest = BASE64.decode(base64.as_bytes()).ok().filter(|bytes| !bytes.is_empty())?;
-        Some((Algorithm::named(name)?, digest))
+        Some((Algorithm::from_name(name)?, digest))
     }
 
     /// The one hash of the strongest algorithm of `hashes`, the SRI string `text`;
     /// an error without any hash or with two different ones of that algorithm.
-    fn strongest(hashes: Vec<Hash>, text: &str) -> Result<Self, ParseError> {
-        let algorithm = (hashes.iter().map(|(algorithm, _)| *algorithm).max())
+    fn strongest(hashes: Vec<Self>, text: &str) -> Result<Self, ParseError> {
+        let algorithm = hashes
+            .iter()
+            .map(Self::algorithm)
+            .max()
             .ok_or_else(|| ParseError::Integrity { text: text.to_owned() })?;
-        let digests = (hashes.into_iter())
-            .filter_map(|(found, digest)| (found == algorithm).then_some(digest))
+        let digests = hashes
+            .into_iter()
+            .filter(|hash| hash.algorithm == algorithm)
+            .map(|hash| hash.digest)
             .collect::<BTreeSet<_>>();
         match <[_; 1]>::try_from(digests.into_iter().collect::<Vec<_>>()) {
             Ok([digest]) => Ok(Self { algorithm, digest }),
@@ -214,7 +215,7 @@ impl Integrity {
     /// ```
     #[must_use]
     pub fn cache_path(&self) -> PathBuf {
-        let hex = data_encoding::HEXLOWER.encode(&self.digest);
+        let hex = HEXLOWER.encode(&self.digest);
         PathBuf::from(self.algorithm.to_string()).join(hex)
     }
 }
@@ -223,7 +224,10 @@ impl Integrity {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::{
+        integrity::{Algorithm, Integrity},
+        range::ParseError,
+    };
 
     #[rstest]
     #[case::sha512(

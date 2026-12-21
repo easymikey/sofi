@@ -1,0 +1,11 @@
+error: invalid hx-swap value `outerHtml`; use one of innerHTML, outerHTML, textContent, beforebegin, afterbegin, beforeend, afterend, delete, none with optional modifiers (swap:, settle:, show:, scroll:, transition:, ignoreTitle:, focus-scroll:)
+ --> tests/ui_htmx/native.rs:2:72
+  |
+2 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; form hx-swap="outerHtml" {});
+  |                                                                        ^^^^^^^^^^^
+
+error: unknown htmx attribute `hx-targt`; did you mean `hx-target`?
+ --> tests/ui_htmx/native.rs:3:61
+  |
+3 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; a hx-targt="#list" {});
+  |                                                             ^^^^^^^^

@@ -13,30 +13,31 @@
 
 </div>
 
-sofi generates typed Rust bindings from a Custom Elements Manifest (`custom-elements.json`).
+sofi generates typed Rust bindings for web components from a Custom Elements Manifest (`custom-elements.json`).
 
-## Features
+Use HTML, Maud, Askama, Leptos or Dioxus. Regenerate bindings from [`build.rs`](docs/guides/backends.md#regenerate-from-buildrs) or use [`sofi sync`](docs/reference/cli.md#sofi-sync) to update bindings and JavaScript together. No Node.js required.
 
-- 🧩 **Typed web components.** Generate bindings for HTML, Maud, Askama, Leptos, or Dioxus. Server-rendered output stays small: reflection metadata is opt-in.
-- 🔄 **Automatic regeneration.** Regenerate bindings from `build.rs` when the manifest changes.
-- 📦 **Local JavaScript.** Pin packages from [multiple npm registries](docs/guides/packages.md#configure-npm-registries) or use a local folder. Vendor the JavaScript and load it with the generated import map.
-- 🌲 **One command, only what you use.** `sofi sync` fetches, scans your sources for the components you render, vendors or bundles just their JavaScript, and regenerates the bindings. No Node needed.
-- 🔍 **Markup and upgrade checks.** Lint HTML and Maud against the manifest and preview changes before updating a library.
+## Installation
 
-## Quick start
-
-With Rust 1.96 or later, install the CLI from crates.io and scaffold a typed Axum + Maud + htmx app:
+Requires Rust 1.96 or later.
 
 ```sh
 cargo install --locked sofi-cli
-sofi new my-app
-cd my-app
-cargo run
 ```
 
-For an existing project, follow the [manifest and package walkthrough](docs/getting-started.md).
+## Usage
 
-Open <http://127.0.0.1:3000> and click **Request a notice**. The server renders a `starter-notice` fragment; htmx swaps it into the page. In the generated app, the binding targets the kit inside the bundle, not the shared bundle module:
+Generate HTML bindings from a local manifest:
+
+```sh
+sofi gen --manifest custom-elements.json -o src/ui.rs
+```
+
+To use a package instead, [add a component library](docs/getting-started.md) from [npm or a local directory](docs/guides/packages.md).
+
+## Maud and htmx
+
+The [Axum starter](docs/reference/cli.md#sofi-new) renders a notice on the server. htmx inserts it into the page.
 
 <!-- starter-example -->
 ```rust
@@ -52,31 +53,30 @@ async fn notice() -> maud::Markup {
 }
 ```
 
-The starter enables only `maud-macro` on the normal Sofi dependency. Its build dependency uses `maud` to generate the kit schema and `axum` for `ui::assets_router()`. Maud's own `axum` feature lets handlers return markup. It calls `(ui::bundle_head_markup())` once in the page head. Cargo builds and embeds the local kit and htmx; no npm, CDN or `sofi fetch` is needed. Run `cargo test` to check the routes. Use `sofi init` for an existing app. See [typed Maud templates](docs/guides/backends.md#typed-maud-templates) for other kit layouts.
-
-For direct manifest codegen, see [build.rs regeneration](docs/guides/backends.md#regenerate-from-buildrs). For CLI-driven vendoring and bundling, see the [`sofi sync` reference](docs/reference/cli.md#sofi-sync).
-
 ## Feature flags
 
-The `sofi` library crate exposes these feature flags:
+| Feature | Enables |
+| --- | --- |
+| `default` | `pretty` and `packages`, both of which include `codegen` |
+| `codegen` | HTML builders, import maps and script tags |
+| `maud` | Generate Maud bindings and schemas in `build.rs` |
+| `maud-macro` | Expand `bind_maud!` and `maud_html!` in the app |
+| `askama` | Askama `FastWritable` and `HtmlSafe` implementations |
+| `leptos` | Typed `view!` components, signals and events |
+| `dioxus` | Typed `rsx!` components, signals and events |
+| `pretty` | Formatted Rust, `Codegen::modules` and `Codegen::features` |
+| `packages` | Package and `sofi.toml` loading |
+| `build` | JavaScript bundling and embedded assets |
+| `axum` | `build` plus an Axum router for embedded assets |
+| `tooling` | Linting, diffs, editor data and unused component detection |
+| `experimental-components` | Local Maud components with `#[component]` and `kit-*` tags |
+| `experimental-htmx` | Compile-time checks for `hx-*` names and `hx-swap` values |
 
-| Feature     | Enables                                                                              |
-| ----------- | ------------------------------------------------------------------------------------ |
-| _(default)_ | HTML element builders (`Display`, `import_map`, `script_tags`), `pretty`, `packages`. |
-| `maud`      | Build-time Maud bindings, markup helpers and typed schema generation. |
-| `maud-macro` | Template expansion only. Disable default features on the normal dependency to keep the generator out of the application. |
-| `askama`    | Askama `FastWritable` and `HtmlSafe` implementations.                                |
-| `leptos`    | Typed `view!` components, reactive signal bindings, and custom event callbacks.      |
-| `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |
-| `pretty`    | Formatted generated code (`syn`, `prettyplease`). Turn it off in `build.rs` for faster builds. |
-| `packages`  | Reading packages and `sofi.toml` (`toml_edit`, `tempfile`).                          |
-| `build`     | Cargo-native used bundling and embedded assets. HTML is built in; enable other backends by name. |
-| `axum`      | `build`, plus a generated Axum 0.8 router serving those assets from the binary.       |
-| `tooling`   | Lint, diff, editor data, and used-component pruning for the CLI.                     |
+Both experimental features include `maud-macro`. Their APIs may change.
 
 ## Examples
 
-- [Maud and htmx](examples/lit-htmx/README.md) appends a server-rendered card when you click **Add card**.
+- [Local Maud components and htmx](examples/lit-htmx/README.md)
 - [All examples](examples/)
 
 ## Contributing

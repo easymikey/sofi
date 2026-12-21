@@ -1,85 +1,124 @@
 //! Walk source packages and vendor outputs with distinct selection and symlink rules.
 
 use std::{
+    fs::{self, DirEntry},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
-use sofi_core::file::{Cause, Error as FileError};
+use sofi_core::file::{self, Cause};
 
 /// Lists package files, including explicitly selected bundles in test or documentation folders.
-pub(crate) fn list_package_files(
-    dir: &Path,
-    out: Option<&Path>,
-    selected: Option<&[PathBuf]>,
-) -> Result<Vec<PathBuf>, FileError> {
-    if selected.is_some()
-        && std::fs::symlink_metadata(dir)
-            .map_err(|error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) })?
+pub(crate) fn package_files(
+    package_root: &Path,
+    vendor_root: Option<&Path>,
+    selected_paths: Option<&[PathBuf]>,
+) -> Result<Vec<PathBuf>, file::Error> {
+    if selected_paths.is_some()
+        && fs::symlink_metadata(package_root)
+            .map_err(|error| file::Error::Read {
+                path: package_root.to_owned(),
+                cause: Cause::from(&error),
+            })?
             .is_symlink()
     {
         return Ok(Vec::new());
     }
-    let selected = selected.map(|paths| paths.iter().map(|p| dir.join(p)).collect::<Vec<_>>());
-    walk(dir, |entry| entry_files(entry, out, selected.as_deref()))
-        .map(|files| relative(dir, &files))
+    let excluded_output = vendor_root
+        .map(|output| output_within_package(package_root, output))
+        .transpose()?
+        .flatten();
+    let selected_files = selected_paths
+        .map(|paths| paths.iter().map(|path| package_root.join(path)).collect::<Vec<_>>());
+    walk(package_root, |entry| {
+        visit_package_entry(entry, excluded_output.as_deref(), selected_files.as_deref())
+    })
+    .map(|files| relative_paths(package_root, &files))
 }
 
-fn relative(dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+// Resolve aliases once, then compare entries using the same paths the directory walk emits.
+fn output_within_package(
+    package_root: &Path,
+    vendor_root: &Path,
+) -> Result<Option<PathBuf>, file::Error> {
+    let output = match fs::canonicalize(vendor_root) {
+        Ok(real) => real,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(file::Error::Read {
+                path: vendor_root.to_owned(),
+                cause: Cause::from(&error),
+            });
+        }
+    };
+    let root = fs::canonicalize(package_root).map_err(|error| file::Error::Read {
+        path: package_root.to_owned(),
+        cause: Cause::from(&error),
+    })?;
+    Ok(output.strip_prefix(root).ok().map(|relative| package_root.join(relative)))
+}
+
+fn relative_paths(dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     files.iter().filter_map(|file| file.strip_prefix(dir).ok()).map(Path::to_path_buf).collect()
 }
 
-/// Lists every file in the vendor output under `dir`, including hidden files and source-excluded names.
-pub(crate) fn list_vendored_files(dir: &Path, out: &Path) -> Result<Vec<PathBuf>, FileError> {
-    if vendor_dir_exists(dir, out)? {
-        walk(dir, vendored_entry_files).map(|files| relative(dir, &files))
+/// Lists every file in the vendor output under `destination`, including hidden files and source-excluded names.
+pub(crate) fn vendored_files(
+    destination: &Path,
+    vendor_root: &Path,
+) -> Result<Vec<PathBuf>, file::Error> {
+    if vendor_dir_exists(destination, vendor_root)? {
+        walk(destination, visit_vendored_entry).map(|files| relative_paths(destination, &files))
     } else {
         Ok(Vec::new())
     }
 }
 
 /// Checks the output path from its root down so even a dangling scope link is reported.
-fn vendor_dir_exists(dir: &Path, out: &Path) -> Result<bool, FileError> {
-    if dir != out
+fn vendor_dir_exists(destination: &Path, vendor_root: &Path) -> Result<bool, file::Error> {
+    if destination != vendor_root
         && let Some(parent) =
-            dir.parent().filter(|p| !p.as_os_str().is_empty() && p.starts_with(out))
-        && !vendor_dir_exists(parent, out)?
+            destination.parent().filter(|p| !p.as_os_str().is_empty() && p.starts_with(vendor_root))
+        && !vendor_dir_exists(parent, vendor_root)?
     {
         return Ok(false);
     }
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) if meta.is_symlink() => Err(FileError::Symlink { link: dir.to_owned() }),
+    match fs::symlink_metadata(destination) {
+        Ok(meta) if meta.is_symlink() => Err(file::Error::Symlink { link: destination.to_owned() }),
         Ok(meta) if meta.is_dir() => Ok(true),
-        Ok(_) => {
-            Err(FileError::Read { path: dir.to_owned(), cause: ErrorKind::NotADirectory.into() })
-        }
+        Ok(_) => Err(file::Error::Read {
+            path: destination.to_owned(),
+            cause: ErrorKind::NotADirectory.into(),
+        }),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) }),
+        Err(error) => {
+            Err(file::Error::Read { path: destination.to_owned(), cause: Cause::from(&error) })
+        }
     }
 }
 
-fn vendored_entry_files(entry: &std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError> {
+fn visit_vendored_entry(entry: &DirEntry) -> Result<Vec<PathBuf>, file::Error> {
     let path = entry.path();
     let kind = entry
         .file_type()
-        .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) })?;
+        .map_err(|error| file::Error::Read { path: path.clone(), cause: Cause::from(&error) })?;
     if kind.is_dir() {
-        walk(&path, vendored_entry_files)
+        walk(&path, visit_vendored_entry)
     } else if kind.is_file() {
         Ok(vec![path])
     } else if kind.is_symlink() {
-        Err(FileError::Symlink { link: path })
+        Err(file::Error::Symlink { link: path })
     } else {
-        Err(FileError::Read { path, cause: ErrorKind::InvalidData.into() })
+        Err(file::Error::Read { path, cause: ErrorKind::InvalidData.into() })
     }
 }
 
-enum FlatStep<I, E> {
+enum ItemsOrError<I, E> {
     Items(I),
     Error(Option<E>),
 }
 
-impl<T, I: Iterator<Item = T>, E> Iterator for FlatStep<I, E> {
+impl<T, I: Iterator<Item = T>, E> Iterator for ItemsOrError<I, E> {
     type Item = Result<T, E>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -93,43 +132,40 @@ impl<T, I: Iterator<Item = T>, E> Iterator for FlatStep<I, E> {
 /// The files under `dir`, each with `dir` in front.
 fn walk(
     dir: &Path,
-    files: impl Fn(&std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError>,
-) -> Result<Vec<PathBuf>, FileError> {
+    visit: impl Fn(&DirEntry) -> Result<Vec<PathBuf>, file::Error>,
+) -> Result<Vec<PathBuf>, file::Error> {
     let unreadable =
-        |error: io::Error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) };
-    std::fs::read_dir(dir)
+        |error: io::Error| file::Error::Read { path: dir.to_owned(), cause: Cause::from(&error) };
+    fs::read_dir(dir)
         .map_err(unreadable)?
-        .flat_map(|entry| match entry.map_err(unreadable).and_then(|entry| files(&entry)) {
-            Ok(paths) => FlatStep::Items(paths.into_iter()),
-            Err(error) => FlatStep::Error(Some(error)),
+        .flat_map(|result| match result.map_err(unreadable).and_then(|entry| visit(&entry)) {
+            Ok(paths) => ItemsOrError::Items(paths.into_iter()),
+            Err(error) => ItemsOrError::Error(Some(error)),
         })
         .collect()
 }
 
 /// The files of one directory `entry`: itself, or those under it.
-fn entry_files(
-    entry: &std::fs::DirEntry,
-    out: Option<&Path>,
+fn visit_package_entry(
+    entry: &DirEntry,
+    excluded_output: Option<&Path>,
     selected: Option<&[PathBuf]>,
-) -> Result<Vec<PathBuf>, FileError> {
+) -> Result<Vec<PathBuf>, file::Error> {
     let path = entry.path();
     if selected.is_some_and(|files| !files.iter().any(|file| file.starts_with(&path))) {
         return Ok(Vec::new());
     }
     let kind = entry
         .file_type()
-        .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) })?;
+        .map_err(|error| file::Error::Read { path: path.clone(), cause: Cause::from(&error) })?;
     let name = entry.file_name();
     if selected.is_none() && !sofi_core::package_json::ordinary_package_name(&name, kind.is_dir()) {
         return Ok(Vec::new());
     }
-    let skipped = selected
+    let skip_subtree = selected
         .is_some_and(|files| name.eq_ignore_ascii_case("node_modules") || files.contains(&path));
-    if kind.is_dir()
-        && !skipped
-        && !out.is_some_and(|out| std::fs::canonicalize(&path).is_ok_and(|real| real == out))
-    {
-        walk(&path, |child| entry_files(child, out, selected))
+    if kind.is_dir() && !skip_subtree && excluded_output != Some(path.as_path()) {
+        walk(&path, |child| visit_package_entry(child, excluded_output, selected))
     } else if kind.is_file() && selected.is_none_or(|files| files.contains(&path)) {
         Ok(vec![path])
     } else {
@@ -139,12 +175,18 @@ fn entry_files(
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::PathBuf};
+    #[cfg(unix)]
+    use std::{io::ErrorKind, path::Path};
+
     #[cfg(unix)]
     use rstest::rstest;
-
-    use super::*;
     #[cfg(unix)]
-    use crate::shell::chmod;
+    use sofi_core::file::{self, Cause};
+
+    #[cfg(unix)]
+    use crate::shell::filesystem::chmod;
+    use crate::shell::listing::{package_files, vendored_files};
 
     #[test]
     fn bundle_listing_enters_only_selected_documentation_and_test_paths() {
@@ -153,19 +195,19 @@ mod tests {
         let bundle = PathBuf::from("docs/tests/ui.min.js");
         let map = PathBuf::from("docs/tests/ui.min.js.map");
         let nested = PathBuf::from("docs/node_modules/other/ui.min.js");
-        std::fs::create_dir_all(dir.join("docs/tests")).unwrap();
-        std::fs::create_dir_all(dir.join("docs/node_modules/other")).unwrap();
-        std::fs::write(dir.join(&bundle), []).unwrap();
-        std::fs::write(dir.join(&map), []).unwrap();
-        std::fs::write(dir.join(&nested), []).unwrap();
-        assert_eq!(list_package_files(dir, None, None).unwrap(), Vec::<PathBuf>::new());
+        fs::create_dir_all(dir.join("docs/tests")).unwrap();
+        fs::create_dir_all(dir.join("docs/node_modules/other")).unwrap();
+        fs::write(dir.join(&bundle), []).unwrap();
+        fs::write(dir.join(&map), []).unwrap();
+        fs::write(dir.join(&nested), []).unwrap();
+        assert_eq!(package_files(dir, None, None).unwrap(), Vec::<PathBuf>::new());
         assert_eq!(
-            list_package_files(dir, None, Some(&[bundle.clone(), nested])).unwrap(),
+            package_files(dir, None, Some(&[bundle.clone(), nested])).unwrap(),
             core::slice::from_ref(&bundle)
         );
         let selected = [bundle, map];
         let found: std::collections::BTreeSet<_> =
-            list_package_files(dir, None, Some(&selected)).unwrap().into_iter().collect();
+            package_files(dir, None, Some(&selected)).unwrap().into_iter().collect();
         assert_eq!(found, selected.into_iter().collect());
     }
 
@@ -176,13 +218,13 @@ mod tests {
         let dir = temp.path();
         let outside = tempfile::tempdir().unwrap();
         let bundle = PathBuf::from("ui.min.js");
-        std::fs::write(outside.path().join(&bundle), []).unwrap();
+        fs::write(outside.path().join(&bundle), []).unwrap();
         std::os::unix::fs::symlink(outside.path().join(&bundle), dir.join(&bundle)).unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.join("docs")).unwrap();
         let selected = [bundle.clone(), Path::new("docs").join(&bundle)];
-        assert_eq!(list_package_files(dir, None, Some(&selected)).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(package_files(dir, None, Some(&selected)).unwrap(), Vec::<PathBuf>::new());
         assert_eq!(
-            list_package_files(&dir.join("docs"), None, Some(&[bundle])).unwrap(),
+            package_files(&dir.join("docs"), None, Some(&[bundle])).unwrap(),
             Vec::<PathBuf>::new()
         );
     }
@@ -191,10 +233,10 @@ mod tests {
     fn vendored_listing_includes_hidden_files_and_source_exclusions_relative_to_the_package() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("pkg@1");
-        assert_eq!(list_vendored_files(&dir, temp.path()).unwrap(), Vec::<PathBuf>::new());
-        std::fs::create_dir_all(dir.join("docs")).unwrap();
-        std::fs::write(dir.join("docs/.stale"), []).unwrap();
-        assert_eq!(list_vendored_files(&dir, temp.path()).unwrap(), [PathBuf::from("docs/.stale")]);
+        assert_eq!(vendored_files(&dir, temp.path()).unwrap(), Vec::<PathBuf>::new());
+        fs::create_dir_all(dir.join("docs")).unwrap();
+        fs::write(dir.join("docs/.stale"), []).unwrap();
+        assert_eq!(vendored_files(&dir, temp.path()).unwrap(), [PathBuf::from("docs/.stale")]);
     }
 
     #[cfg(unix)]
@@ -202,13 +244,13 @@ mod tests {
     fn vendored_listing_preserves_the_read_error_of_an_inaccessible_directory() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("private");
-        std::fs::create_dir(&path).unwrap();
+        fs::create_dir(&path).unwrap();
         chmod(&path, 0).unwrap();
         // A privileged process may still have access.
-        let expected = std::fs::read_dir(&path)
+        let expected = fs::read_dir(&path)
             .map(|_| Vec::new())
-            .map_err(|error| FileError::Read { path: path.clone(), cause: Cause::from(&error) });
-        let files = list_vendored_files(temp.path(), temp.path());
+            .map_err(|error| file::Error::Read { path: path.clone(), cause: Cause::from(&error) });
+        let files = vendored_files(temp.path(), temp.path());
         chmod(&path, 0o700).unwrap();
         assert_eq!(files, expected);
     }
@@ -223,12 +265,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let link = temp.path().join(link);
         let outside = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
         let out = temp.path().join("vendor");
         assert_eq!(
-            list_vendored_files(&out.join("@scope/pkg@1"), &out),
-            Err(FileError::Symlink { link })
+            vendored_files(&out.join("@scope/pkg@1"), &out),
+            Err(file::Error::Symlink { link })
         );
     }
 
@@ -238,7 +280,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let link = temp.path().join("bundle.min.js");
         std::os::unix::fs::symlink("missing", &link).unwrap();
-        assert_eq!(list_vendored_files(temp.path(), temp.path()), Err(FileError::Symlink { link }));
+        assert_eq!(vendored_files(temp.path(), temp.path()), Err(file::Error::Symlink { link }));
     }
 
     #[cfg(unix)]
@@ -248,8 +290,8 @@ mod tests {
         let path = temp.path().join("socket");
         let _socket = std::os::unix::net::UnixDatagram::bind(&path).unwrap();
         assert_eq!(
-            list_vendored_files(temp.path(), temp.path()),
-            Err(FileError::Read { path, cause: ErrorKind::InvalidData.into() })
+            vendored_files(temp.path(), temp.path()),
+            Err(file::Error::Read { path, cause: ErrorKind::InvalidData.into() })
         );
     }
 }

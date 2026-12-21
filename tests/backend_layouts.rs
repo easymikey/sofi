@@ -2,21 +2,14 @@
 mod tests {
     use rstest::rstest;
     use sofi::{CodegenOutput, Errors};
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
-    #[cfg(feature = "dioxus")]
-    type Dioxus = fn(&'static str, sofi::dioxus::Elements) -> sofi::dioxus::Codegen;
-    #[cfg(feature = "leptos")]
-    type Leptos = fn(&'static str, sofi::leptos::Elements) -> sofi::leptos::Codegen;
+    use crate::support::Layout;
 
-    #[cfg(feature = "dioxus")]
-    fn dioxus(layout: Dioxus) -> Result<CodegenOutput, Errors> {
-        layout("elements", sofi::dioxus::Elements::new("fixtures/button.json")).output()
-    }
-
-    #[cfg(feature = "leptos")]
-    fn leptos(layout: Leptos) -> Result<CodegenOutput, Errors> {
-        layout("elements", sofi::leptos::Elements::new("fixtures/button.json")).output()
+    fn button_output<B: sofi::Backend + Default>(
+        layout: Layout<sofi::Elements<B>>,
+    ) -> Result<CodegenOutput, Errors> {
+        layout("elements", sofi::Elements::new("fixtures/button.json")).output()
     }
 
     #[cfg(feature = "dioxus")]
@@ -24,8 +17,8 @@ mod tests {
     #[case::file(sofi::dioxus::Codegen::file)]
     #[case::modules(sofi::dioxus::Codegen::modules)]
     #[case::features(sofi::dioxus::Codegen::features)]
-    fn dioxus_generates_in_every_layout(#[case] layout: Dioxus) {
-        dioxus(layout).unwrap();
+    fn dioxus_generates_in_every_layout(#[case] layout: Layout<sofi::dioxus::Elements>) {
+        button_output(layout).unwrap();
     }
 
     #[cfg(feature = "leptos")]
@@ -33,13 +26,13 @@ mod tests {
     #[case::file(sofi::leptos::Codegen::file)]
     #[case::modules(sofi::leptos::Codegen::modules)]
     #[case::features(sofi::leptos::Codegen::features)]
-    fn leptos_generates_in_every_layout(#[case] layout: Leptos) {
-        leptos(layout).unwrap();
+    fn leptos_generates_in_every_layout(#[case] layout: Layout<sofi::leptos::Elements>) {
+        button_output(layout).unwrap();
     }
 
     #[rstest]
-    #[cfg_attr(feature = "dioxus", case::dioxus(dioxus(sofi::dioxus::Codegen::features)))]
-    #[cfg_attr(feature = "leptos", case::leptos(leptos(sofi::leptos::Codegen::features)))]
+    #[cfg_attr(feature = "dioxus", case::dioxus(button_output::<sofi::dioxus::Dioxus>(sofi::dioxus::Codegen::features)))]
+    #[cfg_attr(feature = "leptos", case::leptos(button_output::<sofi::leptos::Leptos>(sofi::leptos::Codegen::features)))]
     fn each_component_is_behind_its_tag(#[case] output: Result<CodegenOutput, Errors>) {
         let mod_rs = output
             .unwrap()

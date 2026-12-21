@@ -1,7 +1,7 @@
 mod declarations;
 mod property_diff;
 
-use crate::support::{TestResult, stderr, stdout};
+use crate::support::{TestResult, stdout};
 use std::{
     ffi::OsStr,
     io,
@@ -97,8 +97,22 @@ fn diff(extra: &[&OsStr]) -> io::Result<Output> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use crate::cli::{
+        KIT_IN_METADATA, KIT_ONLY, bin, class, copy_dir, diff, fetch_in, fixture, gen_config,
+        generate, has, library, stdout_records,
+    };
+    use crate::support::{stderr, stdout};
+    use clap::Parser as _;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt as _;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::{
+        ffi::OsStr,
+        io,
+        path::Path,
+        process::{Command, Output},
+    };
     /// The stdout of `sofi` run with `args`.
     fn help(args: &[&str]) -> String {
         String::from_utf8(bin().args(args).output().unwrap().stdout).unwrap()
@@ -554,8 +568,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn standalone_jobs_share_one_formatter_and_only_fall_back_when_missing() {
-        use std::os::unix::fs::PermissionsExt;
-
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         library(dir, "a", &fixture("button.json")).unwrap();
@@ -1578,8 +1590,6 @@ mod tests {
     #[case::before_help(&["-q", "gen", "-q", "--help"], "--quiet")]
     #[case::missing_required_name(&["-v", "remove", "-v"], "--verbose")]
     fn repeated_global_flags_fail_before_io(#[case] args: &[&str], #[case] flag: &str) {
-        use clap::Parser as _;
-
         let args = args.iter().copied().chain(["--config", "missing.toml"]);
         let error = sofi_core::Cli::try_parse_from(core::iter::once("sofi").chain(args.clone()))
             .unwrap_err();
@@ -1598,8 +1608,6 @@ mod tests {
         #[case] args: &[&str],
         #[case] text: &str,
     ) {
-        use clap::Parser as _;
-
         let error =
             sofi_core::Cli::try_parse_from(core::iter::once("sofi").chain(args.iter().copied()))
                 .unwrap_err();
@@ -1630,10 +1638,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_global_flag_preserves_non_utf8_arguments() {
-        use std::os::unix::ffi::OsStrExt as _;
-
-        use clap::Parser as _;
-
         let value = OsStr::from_bytes(b"ui-\xff");
         let path =
             [OsStr::new("sofi"), "-q".as_ref(), "fetch".as_ref(), "--manifest".as_ref(), value];

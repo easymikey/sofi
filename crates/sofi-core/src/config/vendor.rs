@@ -4,7 +4,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use core::str::FromStr;
 use std::path::{Component, Path, PathBuf};
 
-use crate::package_name::PackageName;
+use sofi_types::package_name::PackageName;
 
 /// A path inside a package that `sofi vendor` copies as it is: relative to
 /// the package root, without a `..`.

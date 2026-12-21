@@ -17,13 +17,12 @@ default = ["cli"]
 config = [
     "dep:miette",
     "dep:serde",
-    "dep:serde_json",
     "dep:sofi-types",
     "dep:thiserror",
     "dep:toml_edit",
     "sofi-types/config",
 ]
-cli = ["config", "dep:clap", "dep:clap_complete", "dep:similar", "sofi-types/cli"]
+cli = ["config", "dep:clap", "dep:clap_complete", "dep:serde_json", "dep:similar", "sofi-types/cli"]
 
 # No dependency here can reach a file, a socket or a terminal.
 [dependencies]

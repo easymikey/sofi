@@ -5,7 +5,8 @@ mod tests {
         support::TestResult,
         sync_and_bundle::{copy_dir_all, find_bundle_file, fixture, setup_cached_lit},
     };
-    use sofi::{Cache, build::sync_used_bundle_to_out_dir as sync};
+    use sofi::{Cache, build::sync_used_bundle_to_out_dir};
+    use sofi_test_common::fixture::{read_text, write};
     use std::{fs, path::Path};
 
     fn write_project(root: &Path) -> TestResult {
@@ -22,7 +23,7 @@ mod tests {
     fn repair(root: &Path, out: &Path, path: &Path) {
         let original = fs::read(path).unwrap();
         fs::remove_file(path).unwrap();
-        drop(sync(root, out, None).unwrap());
+        drop(sync_used_bundle_to_out_dir(root, out, None).unwrap());
         assert_eq!(fs::read(path).unwrap(), original);
     }
     #[test]
@@ -33,14 +34,16 @@ mod tests {
         let out = root.join("out");
         // Cargo metadata takes precedence even if an old standalone config remains.
         fs::write(root.join("sofi.toml"), "invalid").unwrap();
-        let overlaps = sync(root, &root.join("src/target"), None).unwrap_err();
+        let overlaps =
+            sync_used_bundle_to_out_dir(root, &root.join("src/target"), None).unwrap_err();
         assert!(overlaps.to_string().contains("overlaps OUT_DIR"));
         let assets = out.join("sofi-assets");
-        let watches = sync(root, &out, None).unwrap();
+        let watches = sync_used_bundle_to_out_dir(root, &out, None).unwrap();
+        let project = fs::canonicalize(root).unwrap();
         assert!(
-            ["src", "Cargo.toml", "sofi.toml"]
+            ["src", "templates", "Cargo.toml", "sofi.toml"]
                 .iter()
-                .all(|path| watches.contains(&fs::canonicalize(root.join(path)).unwrap()))
+                .all(|path| watches.contains(&project.join(path)))
         );
         assert!(watches.iter().all(|p| !p.starts_with(&out)));
         let js = find_bundle_file(&assets).unwrap();
@@ -54,14 +57,14 @@ mod tests {
         repair(root, &out, &js);
         fs::write(root.join("kit/dist/theme.css"), ":root { --updated: 1 }").unwrap();
         fs::write(root.join("kit/dist/shared.js"), "console.log('changed-dependency');").unwrap();
-        drop(sync(root, &out, None).unwrap());
+        drop(sync_used_bundle_to_out_dir(root, &out, None).unwrap());
         assert_eq!(fs::read_to_string(css).unwrap(), ":root { --updated: 1 }");
         let changed = find_bundle_file(&assets).unwrap();
         assert_ne!(changed, js);
         assert!(!js.exists());
         assert!(fs::read_to_string(changed).unwrap().contains("changed-dependency"));
         fs::remove_file(root.join("src/fragment.rs")).unwrap();
-        drop(sync(root, &out, None).unwrap());
+        drop(sync_used_bundle_to_out_dir(root, &out, None).unwrap());
         assert_eq!(fs::read(find_bundle_file(&assets).unwrap()).unwrap(), b"");
     }
 
@@ -78,10 +81,32 @@ mod tests {
         let fingerprint = out.join("sofi-fingerprint.txt");
         block(&fingerprint);
         let kind = fs::symlink_metadata(&fingerprint).unwrap().file_type();
-        let error = sync(root, &out, None).unwrap_err();
+        let error = sync_used_bundle_to_out_dir(root, &out, None).unwrap_err();
         assert!(error.to_string().contains("sofi-fingerprint.txt"), "{error}");
         assert_eq!(fs::symlink_metadata(&fingerprint).unwrap().file_type(), kind);
         assert!(!out.join("bindings.rs").exists());
+    }
+
+    #[test]
+    fn cargo_watches_missing_sources_and_rejects_an_incomplete_rescan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_project(root).unwrap();
+        let out = root.join("out");
+        let cargo = root.join("Cargo.toml");
+        let config = read_text(&cargo).unwrap();
+        let scan = "[package.metadata.sofi.vendor]\ndir = 'vendor'\nscan = ['pages/**/*.rs', 'extra.rs']\n";
+        write(&cargo, [config.as_str(), scan].concat()).unwrap();
+
+        let watches = sync_used_bundle_to_out_dir(root, &out, None).unwrap();
+        let project = fs::canonicalize(root).unwrap();
+        assert!(watches.contains(&project.join("pages")));
+        assert!(watches.contains(&project.join("extra.rs")));
+        let page = project.join("pages/card.rs");
+        sofi_test_common::fixture::create_dir(project.join("pages")).unwrap();
+        write(&page, b"Card::new();\xff").unwrap();
+        let error = sync_used_bundle_to_out_dir(root, &out, None).unwrap_err();
+        assert!(error.to_string().contains(&page.display().to_string()), "{error}");
     }
 
     #[test]
@@ -94,17 +119,17 @@ mod tests {
         fs::write(templates.join("logo.png"), [0xff]).unwrap();
         fs::write(templates.join("font.woff2"), "<x-card>").unwrap();
         let out = root.join("out");
-        drop(sync(root, &out, None).unwrap());
+        drop(sync_used_bundle_to_out_dir(root, &out, None).unwrap());
         let bundle = find_bundle_file(&out.join("sofi-assets")).unwrap();
         assert!(!fs::read_to_string(bundle).unwrap().contains("x-card"));
         fs::write(templates.join("page.j2"), "<x-card>").unwrap();
-        drop(sync(root, &out, None).unwrap());
+        drop(sync_used_bundle_to_out_dir(root, &out, None).unwrap());
         let updated = find_bundle_file(&out.join("sofi-assets")).unwrap();
         assert!(fs::read_to_string(updated).unwrap().contains("x-card"));
     }
 
     fn input_key(root: &Path, out: &Path) -> String {
-        drop(sync(root, out, None).unwrap());
+        drop(sync_used_bundle_to_out_dir(root, out, None).unwrap());
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(out.join("sofi-fingerprint.txt")).unwrap()).unwrap();
         state.get("inputs").unwrap().as_str().unwrap().to_owned()
@@ -136,9 +161,12 @@ mod tests {
         write_project(root).unwrap();
         let out = root.join("out");
         fs::write(root.join("kit/dist/button.js"), "export const = ;").unwrap();
-        assert!(matches!(sync(root, &out, None), Err(sofi::build::BuildError::Bundle(_))));
+        assert!(matches!(
+            sync_used_bundle_to_out_dir(root, &out, None),
+            Err(sofi::build::BuildError::Bundle(_))
+        ));
         fs::write(root.join("Cargo.toml"), "[").unwrap();
-        let err = sync(root, &out, None).unwrap_err();
+        let err = sync_used_bundle_to_out_dir(root, &out, None).unwrap_err();
         assert!(matches!(err, sofi::build::BuildError::ConfigFile(_)));
         assert!(std::error::Error::source(&err).is_some());
     }
@@ -160,7 +188,7 @@ mod tests {
             ),
         ).unwrap();
         let cache = Cache::new(root.join("cache"));
-        let _watches = sync(root, &root.join("out"), Some(&cache)).unwrap();
+        let _watches = sync_used_bundle_to_out_dir(root, &root.join("out"), Some(&cache)).unwrap();
         let package = cache.package(&integrity.parse().unwrap());
         (cache, package)
     }
@@ -185,7 +213,7 @@ mod tests {
             fs::remove_file(link).unwrap();
         }
         std::os::unix::fs::symlink(target, link).unwrap();
-        assert!(matches!(sync(root, &root.join("out"), Some(&cache)),
+        assert!(matches!(sync_used_bundle_to_out_dir(root, &root.join("out"), Some(&cache)),
             Err(sofi::build::BuildError::MissingPackage(id)) if id.to_string() == "lit@3.3.1"));
     }
 
@@ -195,7 +223,7 @@ mod tests {
         let root = tmp.path();
         let (cache, package) = warm_project(root);
         fs::remove_dir_all(package.path()).unwrap();
-        let error = sync(root, &root.join("out"), Some(&cache)).unwrap_err();
+        let error = sync_used_bundle_to_out_dir(root, &root.join("out"), Some(&cache)).unwrap_err();
         assert!(
             matches!(&error, sofi::build::BuildError::MissingPackage(id) if id.to_string() == "lit@3.3.1")
         );

@@ -43,8 +43,60 @@
 //! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
 //! assert_eq!(kitgen::maud_html!(kit; ui-button {}).into_string(), "<ui-button></ui-button>");
 //! ```
+//! ```compile_fail
+//! // A near miss of a generated tag stays a typo (`did you mean `ui-button`?`), not a local component.
+//! mod kit { include!(concat!(env!("OUT_DIR"), "/ui.rs")); }
+//! let _ = kitgen::maud_html!(kit; ui-buton {});
+//! ```
+#[cfg(feature = "used-bundle")]
+#[allow(clippy::enum_variant_names, reason = "generated Tag variants share their manifest prefix")]
+pub mod bindings {
+    include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
+}
 #[cfg(all(test, feature = "used-bundle"))]
 mod mixed_fragment;
+
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// fn generic<T>(a: u8) -> maud::Markup { maud::html! {} }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// struct S;
+/// impl S {
+///     #[component]
+///     fn with_self(&self) -> maud::Markup { maud::html! {} }
+/// }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// fn wrong_return(a: u8) -> String { String::new() }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// fn pattern((a, b): (u8, u8)) -> maud::Markup { maud::html! {} }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// async fn later() -> maud::Markup { maud::html! {} }
+/// ```
+/// ```compile_fail
+/// use kitgen::component;
+/// #[component]
+/// const fn fixed() -> maud::Markup { maud::PreEscaped(String::new()) }
+/// ```
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// #[kitgen::component]
+/// fn notice(text: &str) -> maud::Markup { maud::Render::render(text) }
+/// Notice::new().text("Discarded");
+/// ```
+#[cfg(all(doctest, feature = "experimental-components"))]
+struct ComponentCompileFail;
 
 /// Full Shoelace fixture.
 pub mod library {
@@ -63,7 +115,7 @@ pub fn form() -> maud::Markup {
 
 #[cfg(test)]
 mod tests {
-    use super::{library, ui};
+    use crate::{library, ui};
     mod kit {
         include!(concat!(env!("OUT_DIR"), "/style_slot.rs"));
     }
@@ -203,6 +255,86 @@ mod tests {
         }
         let markup = kitgen::maud_html!(reserved; x-tabs new="new" to-string="text" {});
         assert_eq!(markup.0, r#"<x-tabs new="new" to-string="text"></x-tabs>"#);
+    }
+    #[cfg(feature = "experimental-components")]
+    #[test]
+    fn local_components_lower_to_render_builders() {
+        mod kit {
+            use maud::{Markup, Render, html};
+            #[derive(Default)]
+            pub struct Card {
+                title: Option<String>,
+                size: Option<u8>,
+                solid: bool,
+                classes: Vec<&'static str>,
+                id: Option<&'static str>,
+                body: Markup,
+            }
+            impl Card {
+                pub fn new() -> Self {
+                    Self::default()
+                }
+                pub fn title(self, title: impl Into<String>) -> Self {
+                    Self { title: Some(title.into()), ..self }
+                }
+                pub fn size(self, size: u8) -> Self {
+                    Self { size: Some(size), ..self }
+                }
+                pub fn solid(self) -> Self {
+                    Self { solid: true, ..self }
+                }
+                // Raw attributes are forwarded here; this fixture keeps the aria label as its title.
+                pub fn attr_optional(self, name: &str, value: Option<&str>) -> Self {
+                    assert_eq!(name, "aria-label");
+                    Self { title: value.map(str::to_owned).or(self.title), ..self }
+                }
+                pub fn class(self, class: &'static str) -> Self {
+                    Self { classes: self.classes.into_iter().chain([class]).collect(), ..self }
+                }
+                pub fn id(self, id: &'static str) -> Self {
+                    Self { id: Some(id), ..self }
+                }
+                pub fn children(self, body: Markup) -> Self {
+                    Self { body, ..self }
+                }
+            }
+            impl Render for Card {
+                fn render(&self) -> Markup {
+                    html! {
+                        section id=[self.id] class=(self.classes.join(" "))
+                            title=[self.title.as_deref()] data-size=[self.size] data-solid=(self.solid) {
+                            (self.body)
+                        }
+                    }
+                }
+            }
+            pub struct DangerButton;
+            impl DangerButton {
+                pub fn new() -> Self {
+                    Self
+                }
+            }
+            impl Render for DangerButton {
+                fn render(&self) -> Markup {
+                    html! { b { "!" } }
+                }
+            }
+        }
+        let actual = ui::html! {
+            kit-card title="x" size=(3) solid .a .b #main aria-label=[Some("label")] {
+                kit-danger-button;
+                ui-button { "Go" }
+                kit-card {}
+            }
+        };
+        let expected = maud::html! {
+            section id="main" class="a b" title="label" data-size="3" data-solid="true" {
+                b { "!" }
+                ui-button { "Go" }
+                section class="" data-solid="false" {}
+            }
+        };
+        assert_eq!(actual.0, expected.0);
     }
     #[test]
     fn composes_components_without_naming_builders() {

@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{KIT, MiniRegistry, TestResult, stderr};
+use crate::support::{KIT, MiniRegistry, TestResult};
 
 fn ui_kit() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui-kit")
@@ -72,7 +72,9 @@ fn project(registry: Option<&MiniRegistry>, pins: &str) -> TestResult<tempfile::
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::registry_dependency::{pins_of, pins_text, project, sofi, ui_kit};
+    use crate::support::{KIT, MiniRegistry, stderr};
+    use std::{path::Path, process::Command};
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {

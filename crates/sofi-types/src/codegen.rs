@@ -1,8 +1,8 @@
-//! The settings of the generated code, shared by the command line, the config
-//! file and the generator.
+//! Code generation settings shared by the CLI, configuration and generator.
 #![deny(clippy::std_instead_of_core, clippy::std_instead_of_alloc, clippy::alloc_instead_of_core)]
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use core::{fmt, str::FromStr};
 use std::path::PathBuf;
 
 use crate::{
@@ -10,6 +10,79 @@ use crate::{
     import_base::ImportBase,
     package_name::PackageId,
 };
+
+/// Names an exact `data-*` attribute allowed by a typed Maud template.
+///
+/// The `data-` prefix must be followed by one or more lowercase ASCII letters,
+/// digits, hyphens, underscores, periods or colons.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
+/// # fn main() -> Result<(), InvalidDataAttributeName> {
+/// let name: DataAttributeName = "data-row-id".parse()?;
+/// assert_eq!(name.as_str(), "data-row-id");
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct DataAttributeName(Box<str>);
+
+impl_str_newtype!(@str_traits DataAttributeName);
+
+impl DataAttributeName {
+    /// Returns the full spelling, including the `data-` prefix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
+    /// # fn main() -> Result<(), InvalidDataAttributeName> {
+    /// let name = DataAttributeName::try_from("data-v2:row_id".to_owned())?;
+    /// assert_eq!(name.as_str(), "data-v2:row_id");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for DataAttributeName {
+    type Err = InvalidDataAttributeName;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::try_from(name.to_owned())
+    }
+}
+
+impl TryFrom<String> for DataAttributeName {
+    type Error = InvalidDataAttributeName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        let allowed = |c: char| c == ':' || (c.is_ascii() && is_tag_char(c));
+        match name.strip_prefix("data-") {
+            Some(rest) if !rest.is_empty() && rest.chars().all(allowed) => Ok(Self(name.into())),
+            Some(_) | None => Err(InvalidDataAttributeName(name)),
+        }
+    }
+}
+
+/// Reports a spelling that cannot be used as a [`DataAttributeName`].
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
+/// let wildcard: Result<DataAttributeName, InvalidDataAttributeName> = "data-*".parse();
+/// assert!(wildcard.is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid build.data-attributes entry `{0}`; expected a name like `data-id`")]
+pub struct InvalidDataAttributeName(String);
 
 /// A glob of custom element tags: `*` stands for any run of characters, `?`
 /// for one, and every other character is one a tag can have.
@@ -244,8 +317,8 @@ impl RenameRule {
     }
 }
 
-impl core::fmt::Display for RenameRule {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for RenameRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}={}", self.from, self.to)
     }
 }
@@ -299,7 +372,7 @@ impl RuleError {
     }
 }
 
-impl core::str::FromStr for RenameRule {
+impl FromStr for RenameRule {
     type Err = RuleError;
 
     fn from_str(rule: &str) -> Result<Self, RuleError> {
@@ -771,9 +844,23 @@ pub use crate::error::{Error, Errors, PlacementProblem, Source};
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use rstest::rstest;
 
-    use super::*;
+    use crate::{
+        codegen::{
+            DataAttributeName, Diagnostic, GlobProblem, InvalidDataAttributeName, Member,
+            RenameProblem, RenameRule, RuleError, TagGlob, Unsupported, capitalised,
+        },
+        element::TagName,
+    };
+
+    #[test]
+    fn data_attribute_names_exclude_non_ascii_tag_characters() {
+        let name = "data-café";
+        assert_eq!(name.parse::<DataAttributeName>(), Err(InvalidDataAttributeName(name.into())));
+    }
 
     #[rstest]
     #[case::prefix("sl-*", Ok(()))]
@@ -788,7 +875,7 @@ mod tests {
     #[case::upper_and_space("X Y", Err(GlobProblem::Character('X')))]
     #[case::space("sl button", Err(GlobProblem::Character(' ')))]
     #[case::quote("sl-\"", Err(GlobProblem::Character('"')))]
-    fn glob(#[case] text: &str, #[case] expected: Result<(), GlobProblem>) {
+    fn parses_tag_globs(#[case] text: &str, #[case] expected: Result<(), GlobProblem>) {
         assert_eq!(text.parse::<TagGlob>().map(|_| ()), expected);
     }
 
@@ -807,7 +894,7 @@ mod tests {
     #[case::unequal_back("sl-button=acme-*", Err(RuleError::Pair(RenameProblem::UnequalStars)))]
     #[case::question("sl-?utton=acme-button", Err(RuleError::Pair(RenameProblem::QuestionMark)))]
     #[case::question_to("sl-*=acme-?", Err(RuleError::Pair(RenameProblem::QuestionMark)))]
-    fn rule(#[case] text: &str, #[case] expected: Result<&str, RuleError>) {
+    fn parses_rename_rules(#[case] text: &str, #[case] expected: Result<&str, RuleError>) {
         let parsed = text.parse::<RenameRule>().map(|rule| rule.to_string());
         assert_eq!(parsed, expected.map(str::to_owned));
     }

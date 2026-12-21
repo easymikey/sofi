@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use sofi_types::lint::{MarkupFinding, Syntax};
 
-use crate::{GeneratedModule, model};
+use crate::GeneratedModule;
+use sofi_codegen::ir::{Element, Slot, ValueKind};
 
 /// Checks HTML and maud markup against the elements and tags of a [`GeneratedModule`].
 ///
@@ -70,13 +71,13 @@ struct ElementSchema {
 }
 
 /// What markup may use of `element`, under its tag.
-fn element_schema(element: &model::Element) -> (String, ElementSchema) {
+fn element_schema(element: &Element) -> (String, ElementSchema) {
     let attributes = element
         .attributes
         .iter()
         .map(|attribute| (attribute.name.to_string(), literals(&attribute.ty.kind)))
         .collect();
-    let default = element.slots.iter().any(|s| matches!(s, model::Slot::Default));
+    let default = element.slots.iter().any(|s| matches!(s, Slot::Default));
     let slots = element
         .style
         .slots
@@ -156,13 +157,13 @@ fn attribute_finding(
 }
 
 /// The literals a closed union allows; `None` for any other type.
-fn literals(kind: &model::ValueKind) -> Option<Vec<String>> {
+fn literals(kind: &ValueKind) -> Option<Vec<String>> {
     kind.union_members()?.iter().map(|member| member.literal_text().map(str::to_owned)).collect()
 }
 
 /// Attributes every HTML element accepts.
 fn is_global_attribute(name: &str) -> bool {
-    crate::codegen::has_global_attribute(name)
+    sofi_codegen::engine::tooling::has_global_attribute(name)
         || matches!(
             name,
             "is" | "nonce" | "accesskey" | "inputmode" | "enterkeyhint" | "autocapitalize"
@@ -374,8 +375,8 @@ fn html_attribute(cursor: Cursor<'_>) -> (Option<Attribute>, Cursor<'_>) {
     (Some((name, Some(value.to_owned()))), cursor)
 }
 
-mod maud_invocations;
-pub(crate) use maud_invocations::{Event, maud_tags, walk};
+pub(crate) mod maud_invocations;
+use maud_invocations::maud_tags;
 
 // Rust expands documentation comments to synthetic #[doc = "..."] tokens sharing
 // the original comment span. An explicit doc attribute is ordinary Rust syntax.
@@ -387,7 +388,9 @@ fn is_doc_comment(source: &str, token: &proc_macro2::TokenTree) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::lint::{Linter, html_tags, maud_invocations::maud_tags};
+    use crate::plan::elements::html;
+    use sofi_types::lint::{MarkupFinding, Syntax};
 
     type ExpectedAttr<'a> = (&'a str, Option<&'a str>);
     type ExpectedTag<'a> = (&'a str, &'a [ExpectedAttr<'a>]);
@@ -423,8 +426,7 @@ mod tests {
         #[case] syntax: Syntax,
         #[case] expected: &[usize],
     ) {
-        let generated =
-            crate::html::Elements::new("../../tests/fixtures/button.json").generate().unwrap();
+        let generated = html::Elements::new("../../tests/fixtures/button.json").generate().unwrap();
         let findings = Linter::new(&generated).check(source, syntax);
         assert_eq!(findings.iter().map(MarkupFinding::line).collect::<Vec<_>>(), expected);
     }

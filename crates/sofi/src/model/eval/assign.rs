@@ -1,21 +1,21 @@
 //! Three-valued structural assignability for `extends` and utility types.
 
-use super::ir::{
+use crate::model::eval::ir::{
     EvalObject, EvalTupleElem, EvalType, ObjectLayer, PropKey, TupleKind, object_is_empty,
 };
-use super::object::{lookup_object_prop, obj_keys};
-use super::template::matches_concrete_pattern;
-use super::{EvalState, tick_state};
-use crate::model::Presence;
+use crate::model::eval::object;
+use crate::model::eval::template;
+use crate::model::eval::{EvalState, tick_state};
+use sofi_codegen::ir::Presence;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Extends {
+pub(in crate::model::eval) enum Extends {
     Always,
     Never,
     Unknown,
 }
 
-pub(super) fn eval_assignable<'a>(
+pub(in crate::model::eval) fn eval_assignable<'a>(
     lhs: &EvalType<'a>,
     rhs: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
@@ -113,8 +113,9 @@ fn assignable_to_object<'a>(
     let EvalType::Object(src) = lhs else {
         return Extends::Never;
     };
-    let checks =
-        obj_keys(target).into_iter().map(|k| check_object_field_assignable(src, target, &k, state));
+    let checks = object::keys(target)
+        .into_iter()
+        .map(|k| check_object_field_assignable(src, target, &k, state));
     combine_conjunction(checks)
 }
 
@@ -124,10 +125,10 @@ fn check_object_field_assignable<'a>(
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    let Some((target_ty, target_opt)) = lookup_object_prop(target, key, state) else {
+    let Some((target_ty, target_opt)) = object::lookup(target, key, state) else {
         return Extends::Unknown;
     };
-    let Some((src_ty, src_opt)) = lookup_object_prop(src, key, state) else {
+    let Some((src_ty, src_opt)) = object::lookup(src, key, state) else {
         return bool_extends(target_opt);
     };
     if src_opt && !target_opt {
@@ -155,7 +156,7 @@ fn assignable_obj_to_map<'a>(
     any_value: bool,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    let keys = obj_keys(obj);
+    let keys = object::keys(obj);
     let key_checks = combine_conjunction(
         keys.iter().map(|k| eval_assignable(&EvalType::from(k), target_key, state)),
     );
@@ -198,7 +199,7 @@ fn check_map_value<'a>(
     target_val: &EvalType<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Extends {
-    lookup_object_prop(obj, k, state)
+    object::lookup(obj, k, state)
         .map(|(v, _)| eval_assignable(&v, target_val, state))
         .unwrap_or(Extends::Unknown)
 }
@@ -234,7 +235,7 @@ fn assignable_scalar_or_composite<'a>(
             bool_extends(a == b)
         }
         (EvalType::StringLit { value, .. }, EvalType::TemplatePattern(pat)) => {
-            bool_extends(matches_concrete_pattern(value, pat))
+            bool_extends(template::matches(value, pat))
         }
         (EvalType::NumberLit { key: a, .. }, EvalType::NumberLit { key: b, .. }) => {
             bool_extends(a == b)
@@ -255,7 +256,7 @@ const fn bool_unknown_or_never(same: bool) -> Extends {
     if same { Extends::Unknown } else { Extends::Never }
 }
 
-pub(super) const fn bool_extends(ok: bool) -> Extends {
+pub(in crate::model::eval) const fn bool_extends(ok: bool) -> Extends {
     if ok { Extends::Always } else { Extends::Never }
 }
 

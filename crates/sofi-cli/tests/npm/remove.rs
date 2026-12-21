@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{ICONS, KIT, MiniRegistry, TestResult, stderr, stdout};
+use crate::support::TestResult;
 
 /// `sofi remove <args>` in `dir` with an empty home.
 fn remove(dir: &Path, args: &[&str]) -> io::Result<Output> {
@@ -27,8 +27,13 @@ fn value(dir: &Path, pointer: &str) -> TestResult<Option<String>> {
 mod tests {
     use rstest::rstest;
     use serde_json::Value;
+    #[cfg(unix)]
+    use std::io::Write as _;
 
-    use super::*;
+    use crate::npm::remove::{remove, value};
+    use crate::support::{ICONS, KIT, MiniRegistry, stderr, stdout};
+    #[cfg(unix)]
+    use std::{path::Path, process::Command};
 
     #[test]
     fn removing_preserves_a_locked_config_and_succeeds_on_retry() {
@@ -78,8 +83,6 @@ mod tests {
 
     #[cfg(unix)]
     fn edit_while_reading_manifest(pipe: &Path, config: &Path, edited: &str) {
-        use std::io::Write as _;
-
         let mut manifest = std::fs::OpenOptions::new().write(true).open(pipe).unwrap();
         std::fs::write(config, edited).unwrap();
         manifest.write_all(br#"{"name":"keep"}"#).unwrap();

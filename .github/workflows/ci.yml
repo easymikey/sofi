@@ -3,10 +3,10 @@ name: ci
 on:
   push:
     branches: [main]
-    paths: ["**", "!docs/**", "!**.md", "README.md"]
+    paths: ["**", "!docs/**", "!**.md", "README.md", "GLOSSARY.md", "docs/reference/cli.md", "docs/diagnostics/**"]
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    paths: ["**", "!docs/**", "!**.md", "README.md"]
+    paths: ["**", "!docs/**", "!**.md", "README.md", "GLOSSARY.md", "docs/reference/cli.md", "docs/diagnostics/**"]
   workflow_dispatch:
 
 permissions:

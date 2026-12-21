@@ -1,4 +1,4 @@
-//! Gather inputs and carry out a plan's effects through `sofi_io`.
+//! Gather inputs and carry out a plan's effects through `sofi_fs`.
 pub(crate) mod read;
 pub(crate) mod write;
 

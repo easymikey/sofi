@@ -1,17 +1,17 @@
 //! Lower evaluated values to host types, JSON shapes and certainty.
 
-use super::index::{IndexKey, index_key};
-use super::ir::{
+use crate::model::eval::index::{IndexKey, index_key};
+use crate::model::eval::ir::{
     EvalObject, EvalTupleElem, EvalType, ObjectLayer, TupleKind, flatten_eval_union, make_union,
 };
-use super::object::{contains_index_sig, obj_props};
-use super::{EvalState, MAX_EVAL_DEPTH};
-use crate::model::{
-    Field, HostKind, HostValue, JsonShape, Nullish, Presence, TypeAnalysis, TypeCertainty,
-    UnionMember, ValueKind, ValueType,
+use crate::model::eval::object;
+use crate::model::eval::{EvalState, MAX_EVAL_DEPTH};
+use crate::model::{TypeCertainty, typescript::TypeAnalysis};
+use sofi_codegen::ir::{
+    Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
 };
 
-pub(super) fn to_type_analysis<'a>(
+pub(in crate::model::eval) fn to_type_analysis<'a>(
     value: EvalType<'a>,
     fallback: impl FnOnce() -> String,
     alias_hint: impl FnOnce() -> Option<String>,
@@ -173,7 +173,7 @@ fn lower_eval_union<'a>(
 }
 
 #[derive(Debug)]
-pub(super) struct NotUnionMember;
+pub(in crate::model::eval) struct NotUnionMember;
 
 impl TryFrom<EvalType<'_>> for UnionMember {
     type Error = NotUnionMember;
@@ -259,16 +259,14 @@ fn tuple_to_shape<'a>(
     elems: &[EvalTupleElem<'a>],
     state: &mut EvalState<'_, 'a>,
 ) -> Option<JsonShape> {
-    use TupleKind::{Fixed, Rest};
-
     match elems {
         [] => None,
-        [EvalTupleElem { kind: Rest, ty }] => {
+        [EvalTupleElem { kind: TupleKind::Rest, ty }] => {
             Some(JsonShape::Array(Box::new(eval_to_shape(ty, state)?)))
         }
         [
-            EvalTupleElem { kind: Fixed(Presence::Required), ty: first },
-            EvalTupleElem { kind: Rest, ty: rest },
+            EvalTupleElem { kind: TupleKind::Fixed(Presence::Required), ty: first },
+            EvalTupleElem { kind: TupleKind::Rest, ty: rest },
         ] => Some(JsonShape::Rest {
             first: Box::new(eval_to_shape(first, state)?),
             rest: Box::new(eval_to_shape(rest, state)?),
@@ -304,11 +302,11 @@ fn object_to_shape<'a>(obj: &EvalObject<'a>, state: &mut EvalState<'_, 'a>) -> O
         let val = value.eval(state);
         return Some(JsonShape::Map(Box::new(eval_to_shape(&val, state)?)));
     }
-    if contains_index_sig(obj) {
+    if object::has_index_signature(obj) {
         return None;
     }
     // Partition in place: the original property buffer retains only dropped callbacks.
-    let mut props = obj_props(obj, state);
+    let mut props = object::properties(obj, state);
     let fields = props
         .extract_if(.., |(_, _, val)| !is_callback_prop(val))
         .map(|(key, opt, val)| object_field(key.name, opt, val, state))

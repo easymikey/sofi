@@ -52,9 +52,10 @@ deny = [
     { crate = "indicatif", reason = "sofi uses plain stderr event lines" },
     { crate = "ratatui", reason = "sofi uses no TUI libraries" },
     { crate = "rustyline", reason = "sofi reads no terminal input" },
-    { crate = "duct", reason = "sofi never spawns external processes in production" },
-    { crate = "xshell", reason = "sofi never spawns external processes in production" },
-    { crate = "subprocess", reason = "sofi never spawns external processes in production" },
+    { crate = "duct", reason = "the build host invokes rustfmt directly" },
+    { crate = "xshell", reason = "the build host invokes rustfmt directly" },
+    { crate = "subprocess", reason = "the build host invokes rustfmt directly" },
+    { crate = "sofi-fs", wrappers = ["sofi-cli", "sofi"], reason = "only the CLI and build library access the filesystem" },
     # The build adapter and CLI share the pure config reader. Neither library may depend on the CLI.
     { crate = "sofi", wrappers = ["sofi-cli"], reason = "sofi-core never depends on codegen" },
     { crate = "sofi-core", wrappers = ["sofi-cli", "sofi"], reason = "only the CLI and the optional build adapter read shared project configuration" },

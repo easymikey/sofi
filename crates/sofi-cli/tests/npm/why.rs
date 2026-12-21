@@ -4,8 +4,6 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{ICONS, KIT, MiniRegistry, stderr, stdout};
-
 /// `sofi why <args>` in `dir` with an empty home.
 fn why(dir: &Path, args: &[&str]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
@@ -20,7 +18,9 @@ fn why(dir: &Path, args: &[&str]) -> io::Result<Output> {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::why::why;
+    use crate::support::{ICONS, KIT, MiniRegistry, stderr, stdout};
+    use std::{io, path::Path};
 
     #[rstest]
     #[case::text(&["lit"], "@acme/ui-kit > lit\n")]

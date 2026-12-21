@@ -1,7 +1,5 @@
 use std::process::{Command, Output};
 
-use crate::support::MiniRegistry;
-
 /// `sofi <args>` in `dir` with the cache `dir/cache` and an empty home.
 fn sofi(dir: &std::path::Path, args: &[&str]) -> std::io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
@@ -19,7 +17,8 @@ fn text(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::npm::script::{sofi, text};
+    use crate::support::MiniRegistry;
 
     #[test]
     fn a_script_dependency_is_pinned_skipped_by_gen_and_vendored() {

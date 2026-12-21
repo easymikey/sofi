@@ -1,160 +1,41 @@
 //! Walk markup positions only; syn consumes Rust headers and match patterns.
-use crate::lower;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use syn::{
-    Expr, Ident, Lit, LitStr, Pat, Path, Result, Stmt, Token, braced, bracketed,
-    ext::IdentExt,
-    parenthesized,
-    parse::{ParseStream, Parser},
-    token,
+    Expr, Ident, Lit, LitStr, Pat, Result, Stmt, Token, braced, ext::IdentExt, parenthesized,
+    parse::ParseStream, token,
 };
 
-#[derive(Clone)]
-pub(super) struct Attr {
-    pub(super) method: Ident,
-    pub(super) flag: bool,
-}
+#[cfg(feature = "experimental-htmx")]
+use crate::htmx;
+use crate::{
+    attribute, lower,
+    schema::{self, Kit, sequence},
+};
 
-pub(super) struct Element {
-    pub(super) ty: Ident,
-    pub(super) children: bool,
-    attrs: Attributes,
-    excluded: BTreeSet<String>,
-}
-impl Element {
-    pub(super) fn setter<'a>(&'a self, globals: &'a Attributes, key: &str) -> Option<&'a Attr> {
-        self.attrs.get(key).or_else(|| globals.get(key).filter(|_| !self.excluded.contains(key)))
-    }
-
-    pub(super) fn names<'a>(&'a self, globals: &'a Attributes) -> impl Iterator<Item = &'a String> {
-        self.attrs.keys().chain(
-            globals
-                .keys()
-                .filter(|name| !self.excluded.contains(*name) && !self.attrs.contains_key(*name)),
-        )
-    }
-}
-struct RawElement {
-    ty: Ident,
-    children: bool,
-    excluded: TokenStream,
-    attrs: TokenStream,
-}
-pub(super) struct Kit {
-    pub(super) path: Path,
-    globals_raw: TokenStream,
-    globals: Option<Attributes>,
-    raw_tags: BTreeMap<String, RawElement>,
-    parsed_tags: BTreeMap<String, Element>,
-}
-impl Kit {
-    pub(super) fn tag_names(&self) -> impl Iterator<Item = &String> {
-        self.raw_tags.keys()
-    }
-
-    pub(super) fn resolve_element(&mut self, tag: &str) -> Result<Option<(&Attributes, &Element)>> {
-        resolve_in(self, tag)
-    }
-}
-
-fn resolve_in<'a>(kit: &'a mut Kit, tag: &str) -> Result<Option<(&'a Attributes, &'a Element)>> {
-    let Some(raw) = kit.raw_tags.get(tag) else {
-        return Ok(None);
-    };
-    if kit.globals.is_none() {
-        kit.globals = Some(parse_attributes.parse2(kit.globals_raw.clone())?);
-    }
-    if let Entry::Vacant(slot) = kit.parsed_tags.entry(tag.to_owned()) {
-        slot.insert(parse_raw_element(raw)?);
-    }
-    Ok(kit.globals.as_ref().zip(kit.parsed_tags.get(tag)))
-}
-fn sequence<T, C: FromIterator<T>>(
-    input: ParseStream<'_>,
-    mut next: impl FnMut() -> Result<T>,
-) -> Result<C> {
-    std::iter::from_fn(|| (!input.is_empty()).then(&mut next)).collect()
-}
-pub(super) type Attributes = BTreeMap<String, Attr>;
-fn parse_attributes(input: ParseStream<'_>) -> Result<Attributes> {
-    sequence(input, || {
-        Ok((
-            input.parse::<LitStr>()?.value(),
-            Attr {
-                method: input.call(Ident::parse_any)?,
-                flag: input.parse::<syn::LitBool>()?.value,
-            },
-        ))
-    })
-}
-fn parse_excluded(input: ParseStream<'_>) -> Result<BTreeSet<String>> {
-    sequence(input, || input.parse::<LitStr>().map(|s| s.value()))
-}
-fn row_stub(input: ParseStream<'_>) -> Result<(String, RawElement)> {
-    let name = input.parse::<LitStr>()?.value();
-    let ty = input.call(Ident::parse_any)?;
-    let children = input.parse::<syn::LitBool>()?.value;
-    let excluded_buf;
-    bracketed!(excluded_buf in input);
-    let excluded = excluded_buf.parse::<TokenStream>()?;
-    let attrs_buf;
-    braced!(attrs_buf in input);
-    let attrs = attrs_buf.parse::<TokenStream>()?;
-    Ok((name, RawElement { ty, children, excluded, attrs }))
-}
-fn parse_raw_element(raw: &RawElement) -> Result<Element> {
-    Ok(Element {
-        ty: raw.ty.clone(),
-        children: raw.children,
-        attrs: parse_attributes.parse2(raw.attrs.clone())?,
-        excluded: parse_excluded.parse2(raw.excluded.clone())?,
-    })
-}
-fn parse_kit(input: ParseStream<'_>) -> Result<Kit> {
-    let path = input.parse()?;
-    input.parse::<Token![;]>()?;
-    let rows;
-    bracketed!(rows in input);
-    let globals_buf;
-    braced!(globals_buf in rows);
-    let globals_raw = globals_buf.parse::<TokenStream>()?;
-    rows.parse::<Token![;]>()?;
-    let raw_tags = sequence(&rows, || row_stub(&rows))?;
-    Ok(Kit { path, globals_raw, globals: None, raw_tags, parsed_tags: BTreeMap::new() })
-}
-pub(super) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
-    let mut kit = parse_kit(input)?;
-    let body = body(&mut kit, input)?;
+pub(crate) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
+    let kit = schema::parse(input)?;
+    let body = body(&kit, input)?;
     Ok(quote! { ::maud::html! { #body } })
 }
-pub(super) fn body(kit: &mut Kit, input: ParseStream<'_>) -> Result<TokenStream> {
-    sequence(input, || one(Context::Markup(kit), input))
+pub(crate) fn body(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    sequence(input, || node(Context::Markup(kit), input))
 }
 
+#[derive(Clone, Copy)]
 enum Context<'a> {
-    Markup(&'a mut Kit),
+    Markup(&'a Kit),
     NativeAttribute,
     BuilderAttribute(&'a Ident),
 }
-impl Context<'_> {
-    fn reborrow(&mut self) -> Context<'_> {
-        match self {
-            Self::Markup(kit) => Context::Markup(kit),
-            Self::NativeAttribute => Context::NativeAttribute,
-            Self::BuilderAttribute(buf) => Context::BuilderAttribute(buf),
-        }
-    }
-}
 
-fn block(mut context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn block(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let inner;
     braced!(inner in input);
-    let markup: TokenStream = sequence(&inner, || one(context.reborrow(), &inner))?;
+    let markup: TokenStream = sequence(&inner, || node(context, &inner))?;
     Ok(quote! { { #markup } })
 }
-fn one(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn node(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) {
         return directive(context, input);
     }
@@ -167,27 +48,27 @@ fn one(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
         Context::NativeAttribute => Ok(input.parse::<TokenTree>()?.into_token_stream()),
     }
 }
-fn markup(kit: &mut Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+fn markup(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Ident::peek_any) {
-        return named(kit, input);
+        return named_element(kit, input);
     }
     if input.peek(Token![.]) || input.peek(Token![#]) {
-        return native(kit, input, &TokenStream::new());
+        return native_element(kit, input, &TokenStream::new());
     }
     Ok(input.parse::<TokenTree>()?.into_token_stream())
 }
-fn named(kit: &mut Kit, input: ParseStream<'_>) -> Result<TokenStream> {
-    let (tag, tokens) = lower::name(input)?;
-    if tag.contains('-') {
-        lower::element(kit, input, &tag, &tokens)
+fn named_element(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    let tag: attribute::Name = input.parse()?;
+    if tag.text.contains('-') {
+        lower::element(kit, input, &tag)
     } else {
-        native(kit, input, &tokens)
+        native_element(kit, input, &tag.tokens)
     }
 }
-fn native(kit: &mut Kit, input: ParseStream<'_>, tag: &TokenStream) -> Result<TokenStream> {
+fn native_element(kit: &Kit, input: ParseStream<'_>, tag: &TokenStream) -> Result<TokenStream> {
     let attrs: TokenStream = std::iter::from_fn(|| {
         (!input.is_empty() && !input.peek(Token![;]) && !input.peek(token::Brace))
-            .then(|| native_attr(input))
+            .then(|| native_attr(kit, input))
     })
     .collect::<Result<_>>()?;
     let end = if input.peek(token::Brace) {
@@ -197,30 +78,48 @@ fn native(kit: &mut Kit, input: ParseStream<'_>, tag: &TokenStream) -> Result<To
     };
     Ok(quote! { #tag #attrs #end })
 }
-fn native_attr(input: ParseStream<'_>) -> Result<TokenStream> {
+fn native_attr(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    #[cfg(not(feature = "experimental-htmx"))]
+    let _: &Kit = kit;
+    #[cfg(feature = "experimental-htmx")]
+    if input.peek(Ident::peek_any) || input.peek(LitStr) {
+        return checked_attribute(kit, input);
+    }
     // Groups and directive bodies in attribute values are not element positions.
     let value_follows = input.peek(Token![=]) || input.peek(Token![.]) || input.peek(Token![#]);
     let first = input.parse::<TokenTree>()?;
     if !value_follows || input.is_empty() {
         return Ok(first.into_token_stream());
     }
-    let value = one(Context::NativeAttribute, input)?;
+    #[cfg(feature = "experimental-htmx")]
+    if !matches!(&first, TokenTree::Punct(p) if p.as_char() == '=') && input.peek(Ident::peek_any) {
+        // A hyphenated class or id is one name, not a series of attributes.
+        let name = input.parse::<attribute::Name>()?.tokens;
+        return Ok(quote! { #first #name });
+    }
+    let value = node(Context::NativeAttribute, input)?;
     Ok(quote! { #first #value })
 }
-fn directive(mut context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
-    let at = marker(&context, input)?;
+#[cfg(feature = "experimental-htmx")]
+fn checked_attribute(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    let attribute::Name { text: key, tokens } = input.parse()?;
+    let swap = htmx::attribute(kit, input, &tokens, &key)?;
+    Ok(quote! { #tokens #swap })
+}
+fn directive(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+    let at = marker(context, input)?;
     if input.peek(Token![let]) {
         let stmt = input.parse::<Stmt>()?;
         return Ok(quote! { #at #stmt });
     }
-    let mut tokens = branch(context.reborrow(), input, at)?;
-    while input.peek(Token![@]) && input.peek2(Token![else]) {
-        let next = marker(&context, input)?;
-        branch(context.reborrow(), input, next)?.to_tokens(&mut tokens);
-    }
-    Ok(tokens)
+    let first = branch(context, input, at.as_ref())?;
+    let rest = std::iter::from_fn(|| {
+        (input.peek(Token![@]) && input.peek2(Token![else]))
+            .then(|| marker(context, input).and_then(|next| branch(context, input, next.as_ref())))
+    });
+    std::iter::once(Ok(first)).chain(rest).collect()
 }
-fn marker(context: &Context<'_>, input: ParseStream<'_>) -> Result<Option<Token![@]>> {
+fn marker(context: Context<'_>, input: ParseStream<'_>) -> Result<Option<Token![@]>> {
     let at = input.parse::<Token![@]>()?;
     // Native Maud keeps `@`; builder values lower to ordinary Rust statements.
     Ok(match context {
@@ -231,7 +130,7 @@ fn marker(context: &Context<'_>, input: ParseStream<'_>) -> Result<Option<Token!
 fn branch(
     context: Context<'_>,
     input: ParseStream<'_>,
-    at: Option<Token![@]>,
+    at: Option<&Token![@]>,
 ) -> Result<TokenStream> {
     let otherwise = input.parse::<Option<Token![else]>>()?;
     let is_match = input.peek(Token![match]);
@@ -258,10 +157,10 @@ fn header(input: ParseStream<'_>) -> Result<TokenStream> {
     let expr = Expr::parse_without_eager_brace(input)?;
     Ok(quote! { #kw #binding #expr })
 }
-fn match_body(mut context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn match_body(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let arms;
     braced!(arms in input);
-    let markup: TokenStream = sequence(&arms, || arm(context.reborrow(), &arms))?;
+    let markup: TokenStream = sequence(&arms, || arm(context, &arms))?;
     Ok(quote! { { #markup } })
 }
 fn arm(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
@@ -275,7 +174,7 @@ fn arm(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     };
     let arrow = input.parse::<Token![=>]>()?;
     let is_builder = matches!(context, Context::BuilderAttribute(_));
-    let body = one(context, input)?;
+    let body = node(context, input)?;
     let body = if is_builder {
         quote! { { #body } }
     } else {
@@ -284,7 +183,7 @@ fn arm(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let comma = input.parse::<Option<Token![,]>>()?;
     Ok(quote! { #pat #guard #arrow #body #comma })
 }
-pub(super) fn attr_directive(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
+pub(crate) fn attr_directive(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) && input.peek2(Token![let]) {
         return Err(input.error("`@let` is not an attribute value expression"));
     }
@@ -302,8 +201,8 @@ fn attr_value(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
         return Ok(write_fmt(buf, inner.parse::<Expr>()?));
     }
     if input.peek(LitStr) {
-        let s: LitStr = input.parse()?;
-        return Ok(quote! { #buf.push_str(#s); });
+        let literal: LitStr = input.parse()?;
+        return Ok(quote! { #buf.push_str(#literal); });
     }
     if input.peek(Lit) {
         return Ok(write_fmt(buf, input.parse::<Lit>()?));
@@ -313,7 +212,10 @@ fn attr_value(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use quote::quote;
+    use syn::parse::Parser;
+
+    use crate::{parse::template, schema};
 
     #[test]
     fn local_setters_override_exclusions_without_affecting_other_tags() {
@@ -406,7 +308,7 @@ mod tests {
         } };
         assert_eq!(lowered.to_string(), expected.to_string());
 
-        let mut parsed = parse_kit
+        let parsed = schema::parse
             .parse2(quote! {
                 kit; [{ "title" title false };
                     "x-card" Card true [] { "variant" variant false }
@@ -414,17 +316,10 @@ mod tests {
                 ]
             })
             .unwrap();
-        assert!(parsed.globals.is_none());
-        assert!(parsed.parsed_tags.is_empty());
-
-        let first = parsed.resolve_element("x-card").unwrap().unwrap().1.ty.clone();
-        assert_eq!(first, "Card");
-        assert!(parsed.globals.is_some());
-        assert_eq!(parsed.parsed_tags.len(), 1);
-
-        let second = parsed.resolve_element("x-card").unwrap().unwrap().1.ty.clone();
-        assert_eq!(second, "Card");
-        assert_eq!(parsed.parsed_tags.len(), 1);
+        let first = parsed.element("x-card").unwrap().unwrap();
+        let second = parsed.element("x-card").unwrap().unwrap();
+        assert!(core::ptr::eq(first.setter("variant").unwrap(), second.setter("variant").unwrap()));
+        assert!(core::ptr::eq(first.setter("title").unwrap(), second.setter("title").unwrap()));
     }
 
     #[test]

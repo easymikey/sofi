@@ -1,5 +1,4 @@
-//! What a plan wants done and said. The last step of every command turns its
-//! value into a [`Report`]; the shell applies it.
+//! Command results, diagnostics and file changes for the shell to apply.
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -9,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 pub use sofi_types::reconcile;
 
-use crate::{codegen::Errors, elements, file::CopyPair, package_name::PackageName};
+use sofi_types::{codegen::Errors, package_name::PackageName};
+
+use crate::{elements, file::CopyPair};
 
 /// Something a run says to the person that is not a failure; the shell draws
 /// it.
@@ -105,8 +106,14 @@ pub enum WritePolicy {
         /// Publication ordering role (`mod.rs` publishes last).
         role: FileRole,
     },
-    /// A project-owned file (`sofi.toml`, `.npmrc`, `build.rs`) committed with
-    /// compare-and-swap against its original read snapshot.
+    /// A managed Rust output checked against the file observed by reconciliation.
+    Reconciled {
+        /// Boundary directory below which symbolic links are rejected.
+        guard_root: PathBuf,
+        /// Previous generated text, or `None` when the name must still be free.
+        original: Option<String>,
+    },
+    /// A project-owned file (`sofi.toml`, `.npmrc`, `build.rs`) rechecked against its original read.
     GuardedProject {
         /// Precondition checked against the original read before committing.
         expected: Expected,
@@ -133,7 +140,7 @@ impl WritePolicy {
     pub const fn mode(&self) -> Option<u32> {
         match self {
             Self::Generated { mode, .. } => *mode,
-            Self::GuardedProject { .. } => None,
+            Self::Reconciled { .. } | Self::GuardedProject { .. } => None,
         }
     }
 }
@@ -161,6 +168,8 @@ pub enum FileOp {
     Remove {
         /// Boundary directory under which symlink components are rejected before removal.
         guard_root: PathBuf,
+        /// Previous generated text for a reconciled file, absent for other removals.
+        original: Option<String>,
     },
 }
 
@@ -305,7 +314,8 @@ impl FileChanges {
         self.with_entry(pair.to, FileOp::Copy { from: pair.from, guard_root, mode })
     }
 
-    /// Schedules a generated write at `path` guarded under `guard_root`.
+    /// Schedules a generated write with a path guard but no prior contents to check.
+    /// Reconciled Rust outputs use [`WritePolicy::Reconciled`] instead.
     #[must_use]
     pub fn with_generated_write(
         self,
@@ -317,13 +327,13 @@ impl FileChanges {
         self.with_write(path, bytes, WritePolicy::generated(guard_root, None, role))
     }
 
-    /// Schedules removal of `path` guarded under `guard_root`.
+    /// Schedules removal of `path` guarded under `guard_root` without a content snapshot.
     #[must_use]
     pub fn with_generated_remove(self, path: PathBuf, guard_root: PathBuf) -> Self {
-        self.with_entry(path, FileOp::Remove { guard_root })
+        self.with_entry(path, FileOp::Remove { guard_root, original: None })
     }
 
-    /// Schedules a project compare-and-swap edit at `path` with `order: 0`.
+    /// Schedules a guarded project edit at `path` with `order: 0`.
     #[must_use]
     pub fn with_project_edit(self, path: PathBuf, bytes: Vec<u8>, expected: Expected) -> Self {
         self.with_write(path, bytes, WritePolicy::guarded_project(expected, 0))
@@ -510,9 +520,14 @@ pub enum Format {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use rstest::rstest;
 
-    use super::*;
+    use crate::{
+        file::CopyPair,
+        report::{Expected, FileChangeConflict, FileChanges, Format, Report},
+    };
 
     #[rstest]
     #[case::text(Format::Text, &["would write out/a.rs", "would remove out/b.rs", "would copy out/c.js", "done"])]

@@ -1,11 +1,13 @@
-//! Files as values: what a value wants read or listed, and what came back.
+//! File and directory queries and their results.
 
 use core::fmt;
 #[cfg(feature = "cli")]
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::package_name::PackageId;
+use sofi_types::package_name::PackageId;
+
+use crate::diagnostics;
 
 /// An IO failure as a value that can be compared: its kind, and the code of
 /// the operating system when it gave one. It prints as `std::io::Error` does,
@@ -67,14 +69,14 @@ pub enum Error {
     },
     /// The project file changed since the command read it.
     #[error("{} changed while sofi was preparing the edit", path.display())]
-    #[diagnostic(code(SOFI0102), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0102), help("{}", diagnostics::native_help(self)))]
     ConfigChanged {
         /// The project file that was going to be edited.
         path: PathBuf,
     },
     /// Another project edit owns the staging file beside the target.
     #[error("cannot edit the file while {} exists", lock.display())]
-    #[diagnostic(code(SOFI0103), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0103), help("{}", diagnostics::native_help(self)))]
     ConfigLocked {
         /// The staging file.
         lock: PathBuf,
@@ -113,7 +115,7 @@ pub enum Error {
     },
     /// The config is in a `sofi.toml` and in a `Cargo.toml`.
     #[error("the config is in both {} and {}", sofi_toml.display(), cargo_toml.display())]
-    #[diagnostic(code(SOFI0108), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0108), help("{}", diagnostics::native_help(self)))]
     BothConfigs {
         /// The `sofi.toml`.
         sofi_toml: PathBuf,
@@ -201,7 +203,10 @@ impl File {
 ///
 /// ```
 /// # use sofi_core::file::Dir;
-/// let dir = Dir::VendorDestination("vendor/widget@1.0.0".into());
+/// let dir = Dir::VendorDestination {
+///     root: "vendor/widget@1.0.0".into(),
+///     out: "vendor".into(),
+/// };
 /// assert_eq!(dir.to_string(), "vendor/widget@1.0.0");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -210,22 +215,31 @@ pub enum Dir {
     Cached(PackageId),
     /// A folder of the project.
     Folder(PathBuf),
-    /// The explicitly selected regular files of a bundled package.
-    Bundle {
+    /// A package tree, excluding the resolved vendor output directory.
+    VendorSource {
         /// The package directory.
         root: PathBuf,
-        /// The package-relative bundle and any configured source map.
-        files: Vec<PathBuf>,
+        /// The output directory to skip when nested under the package.
+        out: PathBuf,
+        /// Only the bundle and source map when configured, otherwise all ordinary files.
+        files: Option<Vec<PathBuf>>,
     },
     /// An optional vendor output tree whose entries must all be directories or regular files.
-    VendorDestination(PathBuf),
+    VendorDestination {
+        /// The package's destination directory.
+        root: PathBuf,
+        /// The output directory where symlink checks start.
+        out: PathBuf,
+    },
 }
 
 impl fmt::Display for Dir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let dir = match self {
             Self::Cached(id) => return write!(f, "{id}"),
-            Self::Folder(root) | Self::VendorDestination(root) | Self::Bundle { root, .. } => root,
+            Self::Folder(root)
+            | Self::VendorDestination { root, .. }
+            | Self::VendorSource { root, .. } => root,
         };
         dir.display().fmt(f)
     }
@@ -330,7 +344,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::{Cause, Error};
+    use crate::file::{Cause, Error};
 
     #[rstest]
     #[case::os(io::Error::from_raw_os_error(2))]

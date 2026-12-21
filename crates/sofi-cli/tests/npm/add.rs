@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{KIT, MiniRegistry, TestResult, cached_dir, stderr, stdout};
+use crate::support::TestResult;
 
 /// `sofi <command> <args>` in `dir` with the cache `dir/cache` and an empty
 /// home.
@@ -71,7 +71,9 @@ fn app_beside_library(
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::add::{app_beside_library, project, sofi, value};
+    use crate::support::{KIT, MiniRegistry, cached_dir, stderr, stdout};
+    use std::{path::Path, process::Command};
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn lines(dir: &Path) -> Vec<String> {

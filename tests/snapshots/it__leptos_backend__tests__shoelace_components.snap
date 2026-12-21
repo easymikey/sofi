@@ -1,6 +1,6 @@
 ---
 source: tests/leptos_backend.rs
-expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error| error)"
+expression: components
 ---
 
     use super::*;
@@ -2155,9 +2155,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                     .map(|signal| {
                                         let value = signal.get();
                                         let value = &value;
-                                        let out = &mut String::new();
-                                        value.write_json(out);
-                                        Some(out.clone())
+                                        Some({
+                                            let mut text = String::new();
+                                            {
+                                                let out = &mut text;
+                                                value.write_json(out);
+                                            }
+                                            text
+                                        })
                                     })
                             },
                         ),
@@ -7332,9 +7337,14 @@ expression: "both.map(|(one, _)| one.unwrap_or_default()).unwrap_or_else(|error|
                                     .map(|signal| {
                                         let value = signal.get();
                                         let value = &value;
-                                        let out = &mut String::new();
-                                        value.write_json(out);
-                                        Some(out.clone())
+                                        Some({
+                                            let mut text = String::new();
+                                            {
+                                                let out = &mut text;
+                                                value.write_json(out);
+                                            }
+                                            text
+                                        })
                                     })
                             },
                         ),

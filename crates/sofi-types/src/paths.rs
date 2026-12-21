@@ -26,7 +26,7 @@ pub fn normal(path: &Path) -> PathBuf {
         .rev()
         .map(Some)
         .chain([None])
-        .scan(0_usize, |pending, part| Some(step(pending, part)))
+        .scan(0_usize, |pending, part| Some(cancel_parent(pending, part)))
         .flat_map(|(part, parents)| core::iter::repeat_n(Component::ParentDir, parents).chain(part))
         .collect();
     // Appending to a verbatim Windows path re-normalizes the entire buffer.
@@ -37,7 +37,10 @@ pub fn normal(path: &Path) -> PathBuf {
     reversed.into_iter().rev().collect()
 }
 
-fn step<'a>(pending: &mut usize, part: Option<Component<'a>>) -> (Option<Component<'a>>, usize) {
+fn cancel_parent<'a>(
+    pending: &mut usize,
+    part: Option<Component<'a>>,
+) -> (Option<Component<'a>>, usize) {
     match part {
         Some(Component::ParentDir) => {
             *pending = pending.saturating_add(1);
@@ -67,7 +70,7 @@ fn step<'a>(pending: &mut usize, part: Option<Component<'a>>) -> (Option<Compone
 /// ```
 #[must_use]
 pub fn inside(path: &Path, root: &Path) -> bool {
-    folded(path).starts_with(folded(root))
+    case_folded(path).starts_with(case_folded(root))
 }
 
 /// Whether one of `a` and `b` is the other or inside it, as [`inside`] says.
@@ -88,7 +91,7 @@ pub fn overlap(a: &Path, b: &Path) -> bool {
 
 /// The normal form of `path`, each component lower-cased; a component that is
 /// not UTF-8 stays as it is.
-fn folded(path: &Path) -> PathBuf {
+fn case_folded(path: &Path) -> PathBuf {
     normal(path)
         .components()
         .map(|part| {
@@ -102,9 +105,13 @@ fn folded(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
     use rstest::rstest;
 
-    use super::*;
+    use crate::paths::{normal, overlap};
 
     #[rstest]
     #[case::plain("a/b", "a/b")]
@@ -136,8 +143,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn normal_preserves_non_utf8_components() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
-
         let name = Path::new(OsStr::from_bytes(b"dir-\xff"));
         assert_eq!(normal(&name.join("out/../src")), name.join("src"));
     }

@@ -1,5 +1,16 @@
-use super::*;
-use crate::used::{SourceFile, SourceKind};
+use crate::build::catalog::{
+    Component, EntrySpecifier, Selected, catalog, select, unknown_warning,
+};
+use crate::{
+    build::error::BuildError,
+    plan::elements::Elements,
+    used::{SourceFile, SourceKind, UsedMentions},
+};
+use sofi_codegen::Html;
+use sofi_test_common::fixture;
+use sofi_types::{codegen::Loader, element::TagName};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 fn mentions<'a>(tags: impl Iterator<Item = &'a TagName>) -> UsedMentions {
     let files: Vec<_> =
@@ -13,6 +24,52 @@ fn persisted_selection_remains_a_tag_then_module_pair() {
     let selected: Selected = serde_json::from_value(pair.clone()).unwrap();
     assert_eq!(selected.module(), "pkg/panel.js");
     assert_eq!(serde_json::to_value(selected).unwrap(), pair);
+}
+
+#[rstest::rstest]
+#[case::scripts(Loader::ImportMap, None, ["panel.js", "icon.js"])]
+#[case::prebundled(Loader::Bundle, Some("kit"), ["kit", "kit"])]
+fn generated_names_select_the_same_modules_after_renaming(
+    #[case] loader: Loader,
+    #[case] bundle: Option<&str>,
+    #[case] expected: [&str; 2],
+) {
+    // Both tags normalize to XCardPanel, but only the second builder loses its prefix.
+    let generated = Elements::<Html>::from_manifest_json(
+        r#"{"modules":[
+            {"path":"other.js","declarations":[
+                {"name":"Other","customElement":true,"tagName":"x_card-panel"}]},
+            {"path":"panel.js","declarations":[
+                {"name":"Panel","customElement":true,"tagName":"x-card-panel","dependencies":["x-icon"]}]},
+            {"path":"icon.js","declarations":[
+                {"name":"Icon","customElement":true,"tagName":"x-icon"}]}
+        ]}"#,
+    )
+    .except(["x-icon".parse().unwrap()])
+    .strip_prefix("x-")
+    .rename(["x-*=ui-*".parse().unwrap()])
+    .loader(loader)
+    .bundle_source(
+        #[cfg(feature = "maud")]
+        None,
+    )
+    .unwrap();
+    let (rows, _) = catalog(generated, bundle);
+    let selection = |text: &str| {
+        let mentions =
+            UsedMentions::scan(&[SourceFile { kind: SourceKind::Rust, text: text.to_owned() }]);
+        select(&rows, &mentions)
+    };
+    let selected = selection("CardPanel::new()");
+    let [panel, icon] = expected;
+    assert_eq!(
+        selected.iter().map(|row| (row.tag.as_str(), row.module())).collect::<BTreeSet<_>>(),
+        BTreeSet::from([("ui-card-panel", panel), ("ui-icon", icon)])
+    );
+    assert_eq!(selection("Tag::XCardPanel2"), selected);
+    assert_eq!(selection(r#""x-card-panel""#), selected);
+    assert_eq!(selection(r#""ui-card-panel""#), selected);
+    assert_eq!(selection("Tag::XIcon"), BTreeSet::new());
 }
 
 fn cyclic_catalog(chain: &[TagName], extra: &TagName) -> Vec<Component> {
@@ -84,9 +141,6 @@ fn incomplete_rust_does_not_prune_components(#[case] source: &str) {
 #[case("dioxus", cfg!(feature = "dioxus"))]
 #[case("leptos", cfg!(feature = "leptos"))]
 fn backend_selection_explains_missing_build_features(#[case] name: &str, #[case] enabled: bool) {
-    use sofi_testkit::fixture;
-    use std::path::Path;
-
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let out = root.join("out");

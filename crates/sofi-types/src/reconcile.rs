@@ -151,7 +151,7 @@ impl FeatureTable {
     ///
     /// Returns every Cargo feature key whose dependency list differs between `self` and `other`.
     pub fn try_merge(self, other: Self) -> Validated<Self, FeatureConflict> {
-        match NonEmptyVec::try_from_iter(collect_feature_conflicts(&self.0, &other.0)) {
+        match NonEmptyVec::try_from_iter(feature_conflicts(&self, &other)) {
             None => Ok(Self(self.0.into_iter().chain(other.0).collect())),
             Some(conflicts) => Err(conflicts),
         }
@@ -164,31 +164,19 @@ impl fmt::Display for FeatureTable {
     }
 }
 
-fn collect_feature_conflicts(
-    existing_map: &BTreeMap<String, Vec<String>>,
-    incoming_map: &BTreeMap<String, Vec<String>>,
-) -> Vec<FeatureConflict> {
-    existing_map
+fn feature_conflicts(existing: &FeatureTable, incoming: &FeatureTable) -> Vec<FeatureConflict> {
+    existing
+        .0
         .iter()
         .filter_map(|(feature, existing)| {
-            incoming_map
-                .get(feature)
-                .filter(|incoming| *incoming != existing)
-                .map(|incoming| make_feature_conflict(feature, existing, incoming))
+            let incoming = incoming.0.get(feature)?;
+            (incoming != existing).then(|| FeatureConflict {
+                feature: feature.clone(),
+                existing: existing.clone(),
+                incoming: incoming.clone(),
+            })
         })
         .collect()
-}
-
-fn make_feature_conflict(
-    feature: &str,
-    existing: &[String],
-    incoming: &[String],
-) -> FeatureConflict {
-    FeatureConflict {
-        feature: feature.to_owned(),
-        existing: existing.to_vec(),
-        incoming: incoming.to_vec(),
-    }
 }
 
 fn write_feature_table(
@@ -240,7 +228,7 @@ impl ForeignFileConflict {
     /// ```
     #[must_use]
     pub fn new(outputs: &[ManagedOutput], path: &Path) -> Self {
-        Self { output: output_for(outputs, path), path: path.to_path_buf() }
+        Self { output: managed_output_for(outputs, path), path: path.to_path_buf() }
     }
 }
 
@@ -358,7 +346,7 @@ pub fn reconcile(
     {
         return Err(conflicts);
     }
-    Ok(file_plan(want, disk, DiskEntry::as_utf8))
+    Ok(plan_changes(want, disk, DiskEntry::as_utf8))
 }
 
 impl ReconcileInput<'_> {
@@ -377,11 +365,11 @@ impl ReconcileInput<'_> {
     /// ```
     #[must_use]
     pub fn compare_text(self, disk: &BTreeMap<PathBuf, String>) -> ReconcilePlan {
-        file_plan(self, disk, |text| Some(text.as_str()))
+        plan_changes(self, disk, |text| Some(text.as_str()))
     }
 }
 
-fn file_plan<T>(
+fn plan_changes<T>(
     want: ReconcileInput<'_>,
     disk: &BTreeMap<PathBuf, T>,
     text: fn(&T) -> Option<&str>,
@@ -389,7 +377,7 @@ fn file_plan<T>(
     let writes = want
         .files
         .iter()
-        .filter_map(|(path, new)| diff_entry(path, new, disk.get(path).and_then(text)))
+        .filter_map(|(path, new)| changed_file(path, new, disk.get(path).and_then(text)))
         .collect();
     let module_dirs: BTreeSet<_> =
         want.outputs.iter().filter_map(ManagedOutput::module_dir).collect();
@@ -408,21 +396,21 @@ fn file_plan<T>(
     ReconcilePlan { writes, removes, kept }
 }
 
-fn diff_entry(path: &Path, new: &str, old: Option<&str>) -> Option<(PathBuf, FileDiff)> {
+fn changed_file(path: &Path, new: &str, old: Option<&str>) -> Option<(PathBuf, FileDiff)> {
     (old != Some(new)).then(|| {
         (path.to_path_buf(), FileDiff { old: old.map(str::to_owned), new: new.to_owned() })
     })
 }
 
-fn output_for(outputs: &[ManagedOutput], path: &Path) -> ManagedOutput {
+fn managed_output_for(outputs: &[ManagedOutput], path: &Path) -> ManagedOutput {
     outputs
         .iter()
-        .find(|output| output_owns(output, path))
+        .find(|output| owns_path(output, path))
         .cloned()
         .unwrap_or_else(|| ManagedOutput::SingleFile(path.to_path_buf()))
 }
 
-fn output_owns(output: &ManagedOutput, path: &Path) -> bool {
+fn owns_path(output: &ManagedOutput, path: &Path) -> bool {
     match output {
         ManagedOutput::SingleFile(file) => file == path,
         ManagedOutput::ModuleDir(dir) => {
@@ -439,9 +427,15 @@ fn is_immediate_rs_child(path: &Path, module_dirs: &BTreeSet<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+
     use rstest::rstest;
 
-    use super::*;
+    use crate::reconcile::{
+        DiskEntry, FeatureConflict, FeatureTable, ForeignFileConflict, GENERATED_HEADER,
+        ManagedOutput, ReconcileInput, ReconcilePlan, is_immediate_rs_child, reconcile,
+    };
 
     fn generated_file(body: &str) -> String {
         format!("{GENERATED_HEADER} from a.json\n{body}")

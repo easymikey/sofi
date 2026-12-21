@@ -4247,12 +4247,8 @@ dependencies = [
 name = "sofi"
 version = "0.5.0"
 dependencies = [
- "css-tokenize",
  "data-encoding",
- "deunicode",
- "heck",
  "maud",
- "mime_guess",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -4264,18 +4260,16 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "oxc_syntax",
- "prettyplease",
  "proc-macro2",
- "quote",
  "rstest",
  "serde",
  "serde_json",
  "sha2",
- "sofi-compile-tests",
+ "sofi-codegen",
  "sofi-core",
- "sofi-io",
+ "sofi-fs",
  "sofi-macros",
- "sofi-testkit",
+ "sofi-test-common",
  "sofi-types",
  "strsim",
  "syn 3.0.9",
@@ -4302,13 +4296,31 @@ dependencies = [
  "sha2",
  "sofi",
  "sofi-core",
- "sofi-io",
- "sofi-testkit",
+ "sofi-fs",
+ "sofi-test-common",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit",
  "ureq",
+]
+
+[[package]]
+name = "sofi-codegen"
+version = "0.1.0"
+dependencies = [
+ "css-tokenize",
+ "deunicode",
+ "heck",
+ "mime_guess",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "rstest",
+ "serde_json",
+ "sofi-types",
+ "syn 3.0.9",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4352,9 +4364,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "sofi-io"
-version = "0.5.0"
+name = "sofi-fs"
+version = "0.1.0"
 dependencies = [
+ "sha2",
  "tempfile",
 ]
 
@@ -4367,10 +4380,11 @@ dependencies = [
  "sofi-types",
  "strsim",
  "syn 3.0.9",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "sofi-testkit"
+name = "sofi-test-common"
 version = "0.0.0"
 
 [[package]]
@@ -4385,7 +4399,7 @@ dependencies = [
  "serde_json",
  "sofi",
  "sofi-compile-tests",
- "sofi-testkit",
+ "sofi-test-common",
  "syn 3.0.9",
  "tempfile",
  "toml_edit",
@@ -4401,6 +4415,7 @@ dependencies = [
  "quote",
  "serde_json",
  "sofi",
+ "trybuild",
 ]
 
 [[package]]

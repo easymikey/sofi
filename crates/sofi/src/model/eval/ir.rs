@@ -1,13 +1,17 @@
 //! Evaluated types, structural keys and union and intersection normalization.
 
-use super::template::{TemplatePattern, matches_concrete_pattern};
-use super::{EnvFrame, EvalChain, EvalScope};
+use crate::model::eval::template::{self, TemplatePattern};
+use crate::model::eval::{EnvFrame, EvalScope, references::EvalChain};
 use crate::model::value_type::write_separated;
-use crate::model::{HostKind, HostValue, Presence, UnionMember};
 use core::fmt::{self, Write as _};
 use oxc_ast::ast::TSType;
 use oxc_ecmascript::StringToNumber as _;
 use oxc_syntax::number::ToJsString as _;
+use sofi_codegen::ir::{
+    HostKind,
+    HostKind::{Date, Element, Opaque},
+    HostValue, Presence, UnionMember,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -15,9 +19,9 @@ use std::rc::Rc;
 const MAX_KEY_DEPTH: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) struct NumKey(pub(super) u64);
+pub(in crate::model::eval) struct NumKey(pub(in crate::model::eval) u64);
 
-pub(super) fn number_literal<'a>(value: f64) -> EvalType<'a> {
+pub(in crate::model::eval) fn number_literal<'a>(value: f64) -> EvalType<'a> {
     if !value.is_finite() {
         return EvalType::Unknown;
     }
@@ -34,21 +38,21 @@ impl From<f64> for NumKey {
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) struct PropKey {
-    pub(super) name: String,
-    pub(super) is_numeric: bool,
+pub(in crate::model::eval) struct PropKey {
+    pub(in crate::model::eval) name: String,
+    pub(in crate::model::eval) is_numeric: bool,
 }
 
-pub(super) fn prop_key_string(name: String) -> PropKey {
+pub(in crate::model::eval) fn prop_key_string(name: String) -> PropKey {
     PropKey { name, is_numeric: false }
 }
 
-pub(super) fn prop_key_numeric(name: String) -> PropKey {
+pub(in crate::model::eval) fn prop_key_numeric(name: String) -> PropKey {
     PropKey { name, is_numeric: true }
 }
 
 #[derive(Debug)]
-pub(super) struct NotLiteralKey;
+pub(in crate::model::eval) struct NotLiteralKey;
 
 impl TryFrom<&EvalType<'_>> for PropKey {
     type Error = NotLiteralKey;
@@ -93,34 +97,34 @@ impl From<&PropKey> for EvalType<'_> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum FieldBody<'a> {
+pub(in crate::model::eval) enum FieldBody<'a> {
     Type(&'a TSType<'a>),
     Method,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct AstField<'a> {
-    pub(super) key: PropKey,
-    pub(super) optional: bool,
-    pub(super) body: FieldBody<'a>,
+pub(in crate::model::eval) struct AstField<'a> {
+    pub(in crate::model::eval) key: PropKey,
+    pub(in crate::model::eval) optional: bool,
+    pub(in crate::model::eval) body: FieldBody<'a>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct ComputedField<'a> {
-    pub(super) key: PropKey,
-    pub(super) optional: bool,
-    pub(super) value: EvalType<'a>,
+pub(in crate::model::eval) struct ComputedField<'a> {
+    pub(in crate::model::eval) key: PropKey,
+    pub(in crate::model::eval) optional: bool,
+    pub(in crate::model::eval) value: EvalType<'a>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct MappedGroup<'a> {
-    pub(super) key: PropKey,
-    pub(super) optional: bool,
-    pub(super) inputs: Vec<EvalType<'a>>,
+pub(in crate::model::eval) struct MappedGroup<'a> {
+    pub(in crate::model::eval) key: PropKey,
+    pub(in crate::model::eval) optional: bool,
+    pub(in crate::model::eval) inputs: Vec<EvalType<'a>>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum ObjectLayer<'a> {
+pub(in crate::model::eval) enum ObjectLayer<'a> {
     Literal {
         ctx: LayerCtx<'a>,
         fields: Vec<AstField<'a>>,
@@ -144,17 +148,20 @@ pub(super) enum ObjectLayer<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct LayerCtx<'a> {
+pub(in crate::model::eval) struct LayerCtx<'a> {
     span_id: (u32, u32),
-    pub(super) chain: Option<Rc<EvalChain<'a>>>,
-    pub(super) file: Option<&'a Path>,
-    pub(super) source: &'a str,
-    pub(super) env: Option<Rc<EnvFrame<'a>>>,
-    pub(super) packages: Vec<&'a Path>,
+    pub(in crate::model::eval) chain: Option<Rc<EvalChain<'a>>>,
+    pub(in crate::model::eval) file: Option<&'a Path>,
+    pub(in crate::model::eval) source: &'a str,
+    pub(in crate::model::eval) env: Option<Rc<EnvFrame<'a>>>,
+    pub(in crate::model::eval) packages: Vec<&'a Path>,
 }
 
 impl<'a> LayerCtx<'a> {
-    pub(super) fn capture(scope: EvalScope<'_, '_, 'a>, span_id: (u32, u32)) -> Self {
+    pub(in crate::model::eval) fn capture(
+        scope: EvalScope<'_, '_, 'a>,
+        span_id: (u32, u32),
+    ) -> Self {
         Self {
             span_id,
             chain: scope.chain.cloned(),
@@ -167,18 +174,18 @@ impl<'a> LayerCtx<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct LazyValue<'a> {
-    pub(super) ctx: LayerCtx<'a>,
-    pub(super) body: &'a TSType<'a>,
+pub(in crate::model::eval) struct LazyValue<'a> {
+    pub(in crate::model::eval) ctx: LayerCtx<'a>,
+    pub(in crate::model::eval) body: &'a TSType<'a>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct EvalObject<'a> {
-    pub(super) name: Option<String>,
-    pub(super) layers: Vec<ObjectLayer<'a>>,
+pub(in crate::model::eval) struct EvalObject<'a> {
+    pub(in crate::model::eval) name: Option<String>,
+    pub(in crate::model::eval) layers: Vec<ObjectLayer<'a>>,
 }
 
-pub(super) fn object_is_empty(obj: &EvalObject<'_>) -> bool {
+pub(in crate::model::eval) fn object_is_empty(obj: &EvalObject<'_>) -> bool {
     obj.layers.iter().all(layer_is_empty)
 }
 
@@ -194,7 +201,10 @@ impl<'a> FromIterator<ComputedField<'a>> for EvalObject<'a> {
     }
 }
 
-pub(super) fn object_with_index_sig<'a>(key: EvalType<'a>, value: LazyValue<'a>) -> EvalObject<'a> {
+pub(in crate::model::eval) fn object_with_index_sig<'a>(
+    key: EvalType<'a>,
+    value: LazyValue<'a>,
+) -> EvalObject<'a> {
     EvalObject { name: None, layers: vec![ObjectLayer::IndexSig { key: Box::new(key), value }] }
 }
 
@@ -208,25 +218,25 @@ fn layer_is_empty(layer: &ObjectLayer<'_>) -> bool {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct EvalTupleElem<'a> {
-    pub(super) ty: EvalType<'a>,
-    pub(super) kind: TupleKind,
+pub(in crate::model::eval) struct EvalTupleElem<'a> {
+    pub(in crate::model::eval) ty: EvalType<'a>,
+    pub(in crate::model::eval) kind: TupleKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TupleKind {
+pub(in crate::model::eval) enum TupleKind {
     Fixed(Presence),
     Rest,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct EvalUnion<'a> {
-    pub(super) name: Option<String>,
-    pub(super) items: Vec<EvalType<'a>>,
+pub(in crate::model::eval) struct EvalUnion<'a> {
+    pub(in crate::model::eval) name: Option<String>,
+    pub(in crate::model::eval) items: Vec<EvalType<'a>>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum EvalType<'a> {
+pub(in crate::model::eval) enum EvalType<'a> {
     Never,
     Null,
     Undefined,
@@ -252,7 +262,7 @@ pub(super) enum EvalType<'a> {
     Object(EvalObject<'a>),
 }
 
-pub(super) fn finite_number(text: &str) -> Option<f64> {
+pub(in crate::model::eval) fn finite_number(text: &str) -> Option<f64> {
     // TS excludes the empty template capture even though Number("") is zero.
     // Oxc 0.152 also accepts a leading '+' after a radix prefix via from_str_radix.
     if text.is_empty()
@@ -266,7 +276,7 @@ pub(super) fn finite_number(text: &str) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-pub(super) fn eval_key(ty: &EvalType<'_>) -> String {
+pub(in crate::model::eval) fn eval_key(ty: &EvalType<'_>) -> String {
     let mut out = String::new();
     let () = write_eval_key(&mut out, ty, 0).unwrap_or(());
     out
@@ -397,7 +407,7 @@ fn write_group_key(out: &mut String, group: &MappedGroup<'_>, depth: usize) -> f
     out.write_char(']')
 }
 
-pub(super) fn flatten_eval_union(ty: EvalType<'_>) -> Vec<EvalType<'_>> {
+pub(in crate::model::eval) fn flatten_eval_union(ty: EvalType<'_>) -> Vec<EvalType<'_>> {
     // make_union is the only constructor and flattens its inputs.
     if let EvalType::Union(u) = ty {
         u.items
@@ -408,13 +418,15 @@ pub(super) fn flatten_eval_union(ty: EvalType<'_>) -> Vec<EvalType<'_>> {
     }
 }
 
-pub(super) fn union_items(ty: EvalType<'_>) -> impl Iterator<Item = EvalType<'_>> {
+pub(in crate::model::eval) fn union_items(ty: EvalType<'_>) -> impl Iterator<Item = EvalType<'_>> {
     let (single, arms) =
         if let EvalType::Union(union) = ty { (None, union.items) } else { (Some(ty), Vec::new()) };
     single.into_iter().chain(arms).filter(|item| !matches!(item, EvalType::Never))
 }
 
-pub(super) fn make_union<'a>(items: impl IntoIterator<Item = EvalType<'a>>) -> EvalType<'a> {
+pub(in crate::model::eval) fn make_union<'a>(
+    items: impl IntoIterator<Item = EvalType<'a>>,
+) -> EvalType<'a> {
     let mut items = items.into_iter().flat_map(union_items);
     let Some(first) = items.next() else { return EvalType::Never };
     let Some(second) = items.next() else { return first };
@@ -434,7 +446,9 @@ pub(super) fn make_union<'a>(items: impl IntoIterator<Item = EvalType<'a>>) -> E
     }
 }
 
-pub(super) fn make_intersection<'a>(items: impl IntoIterator<Item = EvalType<'a>>) -> EvalType<'a> {
+pub(in crate::model::eval) fn make_intersection<'a>(
+    items: impl IntoIterator<Item = EvalType<'a>>,
+) -> EvalType<'a> {
     items.into_iter().reduce(intersect_two).unwrap_or(EvalType::Unknown)
 }
 
@@ -477,7 +491,7 @@ fn intersect_scalars<'a>(left: EvalType<'a>, right: EvalType<'a>) -> EvalType<'a
         }
         (EvalType::StringLit { value, label }, EvalType::TemplatePattern(p))
         | (EvalType::TemplatePattern(p), EvalType::StringLit { value, label })
-            if matches_concrete_pattern(&value, &p) =>
+            if template::matches(&value, &p) =>
         {
             EvalType::StringLit { value, label }
         }
@@ -502,7 +516,7 @@ fn intersect_scalars<'a>(left: EvalType<'a>, right: EvalType<'a>) -> EvalType<'a
     }
 }
 
-pub(super) fn from_union_members<'a>(
+pub(in crate::model::eval) fn from_union_members<'a>(
     members: Vec<UnionMember>,
     name: Option<String>,
 ) -> EvalType<'a> {
@@ -530,10 +544,8 @@ impl From<UnionMember> for EvalType<'_> {
 
 impl From<HostValue> for EvalType<'_> {
     fn from(host: HostValue) -> Self {
-        use HostKind::{Date, Element, Function, Opaque};
-
         match host.kind {
-            Function => Self::Function(host.text),
+            HostKind::Function => Self::Function(host.text),
             Date | Element | Opaque => Self::Host(host.kind, host.text),
         }
     }

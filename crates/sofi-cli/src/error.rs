@@ -1,7 +1,13 @@
-//! The error of a generation job and of the dependency commands that share it.
+//! Generation and dependency command errors.
 use std::path::PathBuf;
 
-use sofi_core::{config as config_file, file};
+use sofi_core::{
+    config::{
+        self,
+        Problem::{Entry, File},
+    },
+    file,
+};
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error(transparent)]
@@ -24,7 +30,7 @@ pub(crate) enum Error {
     /// A problem of the config file's text.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Config(#[from] config_file::Error),
+    Config(#[from] config::Error),
     /// A problem of the job the command-line flags give.
     #[error("cannot generate from the flags given")]
     #[diagnostic(forward(problem))]
@@ -163,18 +169,17 @@ pub(crate) enum Error {
 #[diagnostic(transparent)]
 pub(crate) struct Nested<E: std::error::Error + miette::Diagnostic + 'static>(pub(crate) Box<E>);
 
-impl From<config_file::Problem> for Error {
-    fn from(problem: config_file::Problem) -> Self {
-        use config_file::Problem::{Entry as At, File};
+impl From<config::Problem> for Error {
+    fn from(problem: config::Problem) -> Self {
         match problem {
             File(error) => error.into(),
-            At { path, name, cause } => Self::Entry { path, name, problem: cause.into() },
+            Entry { path, name, cause } => Self::Entry { path, name, problem: cause.into() },
         }
     }
 }
 
-impl From<config_file::Error> for Nested<Error> {
-    fn from(error: config_file::Error) -> Self {
+impl From<config::Error> for Nested<Error> {
+    fn from(error: config::Error) -> Self {
         Self(Box::new(error.into()))
     }
 }

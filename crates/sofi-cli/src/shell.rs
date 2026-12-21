@@ -1,24 +1,21 @@
-//! The side of the dependency commands that touches the world: files, the
-//! environment, the network and the cache directory. It performs the requests
-//! the core's plans make.
+//! Filesystem, environment, network and cache access for dependency commands.
 
 mod archive;
-mod filesystem;
-mod generation;
-mod http;
-mod listing;
-mod registry;
+pub(crate) mod commit;
+pub(crate) mod filesystem;
+pub(crate) mod generation;
+pub(crate) mod http;
+pub(crate) mod listing;
+pub(crate) mod registry;
 
 use sofi_core::fetch::{self, RegistryError};
 
-pub(crate) use filesystem::{
-    check_copy, check_copy_as, check_project_edit, chmod, npmrc_beside, output_matches, read_file,
-    read_text, replace_project_file,
+#[cfg(test)]
+use sofi_core::{
+    npmrc::Registries,
+    package_name::{PackageId, PackageName},
+    secret::Text,
 };
-pub(crate) use generation::{compare_manifests, lint_markup};
-pub(crate) use http::{HttpPool, advisories, fetch_packument};
-pub(crate) use listing::{list_package_files, list_vendored_files};
-pub(crate) use registry::{fetch, in_cache};
 
 /// `package` could not be put into the cache because of `source`.
 fn download_error(package: &fetch::Package, source: RegistryError) -> fetch::Error {
@@ -31,12 +28,6 @@ const TINY_INTEGRITY: &str = "sha512-7ThNhg4gUCTAuGM7jg15U0fXNM8vaueI+ubaBtyoPbI
 #[cfg(test)]
 /// `registry=…` and `tokens` of an `.npmrc` for the package `tiny`.
 fn tiny(npmrc: &str) -> fetch::Package {
-    use sofi_core::{
-        npmrc::Registries,
-        package_name::{PackageId, PackageName},
-        secret::Text,
-    };
-
     let name = "tiny".parse::<PackageName>().unwrap();
     fetch::Package {
         registry: Registries::read(&Text::new(npmrc.to_owned())).unwrap().of(&name),

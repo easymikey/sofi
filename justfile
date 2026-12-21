@@ -74,12 +74,12 @@ _maud-runtime graph=(shell(target + ' maud-macro')):
 
 _maud-build graph=(shell(target + ' axum,maud')):
     {{ assert(graph !~ '(?m)^(clap|clap_builder|clap_complete|clap_derive|similar|prettyplease) ', 'unexpected CLI or formatting dependency') }}
-    {{ assert(graph !~ '(?m)^sofi .*\b(askama|dioxus|leptos|maud-macro|pretty)\b', 'unexpected Sofi backend, macro or formatter') }}
+    {{ assert(graph !~ '(?m)^sofi(_codegen)? .*\b(askama|dioxus|leptos|maud-macro|pretty)\b', 'unexpected Sofi backend, macro or formatter') }}
     {{ assert(graph !~ '(?m)^sofi_(core|types) .*\bcli\b', 'unexpected CLI feature') }}
     {{ assert(graph !~ '(?m)^syn .*\bfull\b', 'unexpected syn/full on the target') }}
 
 _maud-tests graph=(shell(tree + ' -p sofi-tests --features maud --edges normal,dev,build')):
-    {{ assert(graph !~ '(?m)^(askama |sofi(_compile_tests)? .*\baskama\b)', 'Maud tests pulled in Askama') }}
+    {{ assert(graph !~ '(?m)^(askama |sofi(_codegen|_compile_tests)? .*\baskama\b)', 'Maud tests pulled in Askama') }}
 
 # check unused dependencies, licenses, bans, and sources
 deps:
@@ -100,7 +100,9 @@ release-check: doc
     cargo bin cargo-deny --config .config/deny.toml check advisories licenses sources
     just _production-bans
 
-# bump, commit and tag locally; asks [y/N]
+# preview one crate's version; execute bumps, commits and tags locally after confirmation
 [private]
-release level:
-    cargo bin cargo-release {{ level }} --workspace --exclude sofi-tests --exclude sofi-compile-tests --exclude sofi-typed-maud-tests --execute --no-push --no-publish
+release package level mode="preview":
+    {{ assert(package =~ '^[a-zA-Z0-9_-]+$', 'expected one package name') }}
+    {{ assert(mode =~ '^(preview|execute)$', 'expected preview or execute') }}
+    cargo bin cargo-release {{ if mode == 'execute' { '--execute --no-push --no-publish' } else { 'version' } }} --package={{quote(package)}} -- {{quote(level)}}

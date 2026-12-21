@@ -3,7 +3,17 @@ include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use axum::http::{
+        Request, StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH},
+    };
+    use sha2::{Digest as _, Sha256};
+    use tower::ServiceExt as _;
+
+    use crate::bundle_assets::{
+        ASSETS, ASSETS_DIR, BUNDLE_BYTES, BUNDLE_FILENAME, Theme, assets_router,
+        bundle_head_markup, lib_notice_kit, tokens,
+    };
 
     #[test]
     fn exports_the_css_vocabulary_for_consumers() {
@@ -69,10 +79,6 @@ mod tests {
     #[tokio::test]
     async fn stable_assets_revalidate_their_bytes_and_return_no_body_on_a_match()
     -> Result<(), Box<dyn std::error::Error>> {
-        use axum::http::{
-            Request, StatusCode,
-            header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH},
-        };
         let url = "/vendor/@acme/kit@1.0.0/dist/theme.css";
         let css = include_bytes!("../../fixtures/sync-kit/dist/theme.css");
         let tag = etag(css);
@@ -103,7 +109,6 @@ mod tests {
     }
 
     fn etag(bytes: &[u8]) -> String {
-        use sha2::{Digest as _, Sha256};
         format!("\"{:x}\"", Sha256::digest(bytes))
     }
 
@@ -111,10 +116,6 @@ mod tests {
         response: axum::response::Response,
         tag: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        use axum::http::{
-            StatusCode,
-            header::{CACHE_CONTROL, ETAG},
-        };
         assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(
             response.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
@@ -147,19 +148,18 @@ mod tests {
             let reconnect = axum::body::to_bytes(next.into_body(), 256).await?;
             check_bytes(&event, &reconnect);
         } else {
-            assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
         }
         Ok(())
     }
 
     async fn get(url: &str) -> Result<axum::response::Response, Box<dyn std::error::Error>> {
-        send(axum::http::Request::get(url)).await
+        send(Request::get(url)).await
     }
 
     async fn send(
         request: axum::http::request::Builder,
     ) -> Result<axum::response::Response, Box<dyn std::error::Error>> {
-        use tower::ServiceExt as _;
         let request = request.body(axum::body::Body::empty())?;
         Ok(axum::Router::new().merge(assets_router()).oneshot(request).await?)
     }
@@ -169,8 +169,7 @@ mod tests {
     }
 
     fn check_headers(response: &axum::response::Response, mime: &str, cache: &str) {
-        use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()), Some(mime));
         assert_eq!(
             response.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),

@@ -1,4 +1,4 @@
-//! The markup a linter reads and the mistakes it finds in it.
+//! Markup inputs and lint findings.
 
 use core::fmt;
 use std::path::Path;
@@ -200,7 +200,10 @@ fn write_quoted(f: &mut fmt::Formatter<'_>, allowed: &[String]) -> fmt::Result {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::{
+        element::TagName,
+        lint::{MarkupFinding, Syntax},
+    };
 
     fn tag() -> TagName {
         "sl-button".parse().unwrap()

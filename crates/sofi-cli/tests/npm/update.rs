@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::support::{AddRun, KIT, MiniRegistry, TestResult, cached_dir, stderr, stdout};
+use crate::support::TestResult;
 
 /// `sofi update <args>` in `dir` with the cache `dir/cache` and an empty home.
 fn update(dir: &Path, args: &[&str]) -> io::Result<Output> {
@@ -36,7 +36,9 @@ fn loosen_ranges(dir: &Path) -> TestResult {
 mod tests {
     use rstest::rstest;
 
-    use super::*;
+    use crate::npm::update::{loosen_ranges, update, value};
+    use crate::support::{AddRun, KIT, MiniRegistry, cached_dir, stderr, stdout};
+    use std::path::Path;
 
     /// A project that added `specs` (each asking `~1.0.0`, which pins 1.0.0).
     fn added(registry: &MiniRegistry, specs: &[&str]) -> AddRun {

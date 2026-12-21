@@ -13,17 +13,17 @@ use sofi_core::{
     integrity::{Algorithm, Integrity},
 };
 
-use super::{chmod, download_error};
+use crate::shell::{download_error, filesystem::chmod};
 
 /// The most a tarball may unpack to, so a small gzip bomb cannot fill the disk.
-const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The most entries a tarball may have, so a small gzip of empty files cannot fill the inodes.
 const MAX_ENTRIES: usize = 100_000;
 
 /// Derive the cache key and verify the download from the same pin. A complete
 /// cache hit needs neither the registry lookup nor the download.
-pub(super) fn store(
+pub(in crate::shell) fn store(
     cache: &Cache,
     package: &fetch::Package,
     download: impl FnOnce() -> Result<Vec<u8>, fetch::Error>,
@@ -37,7 +37,7 @@ pub(super) fn store(
     matches_integrity(&bytes, integrity)
         .then_some(())
         .ok_or_else(|| download_error(package, RegistryError::Mismatch))?;
-    dir.store(|into| unpack(&bytes, into, MAX_UNPACKED, MAX_ENTRIES))
+    dir.store(|destination| unpack(&bytes, destination, MAX_UNPACKED_BYTES, MAX_ENTRIES))
         .map_err(|error| unpack_error(package, dir.path(), &error))?;
     Ok((dir, fetch::FetchStatus::Downloaded))
 }
@@ -66,28 +66,29 @@ fn matches_integrity(bytes: &[u8], integrity: &Integrity) -> bool {
     }
 }
 
-/// Writes the files of the `.tgz` `bytes` into `into`, without their leading
-/// `package/`. Only regular files are written: no link can point out of `into`.
-/// A stream that unpacks to more than `limit` bytes is cut short and fails, and
-/// so does one of more than `entries` entries.
-fn unpack(bytes: &[u8], into: &Path, limit: u64, entries: usize) -> io::Result<()> {
-    std::fs::create_dir_all(into)?;
-    tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(limit))
+/// Extracts regular files below `destination`, stripping their leading `package/`.
+/// Limits the decompressed byte count and the number of entries independently.
+fn unpack(bytes: &[u8], destination: &Path, max_bytes: u64, max_entries: usize) -> io::Result<()> {
+    std::fs::create_dir_all(destination)?;
+    tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(max_bytes))
         .entries()?
         .enumerate()
-        .try_for_each(|(at, entry)| {
-            extract((at < entries).then_some(entry).ok_or(ErrorKind::InvalidData)??, into)
+        .try_for_each(|(index, entry)| {
+            extract(
+                (index < max_entries).then_some(entry).ok_or(ErrorKind::InvalidData)??,
+                destination,
+            )
         })
 }
 
-/// Writes `entry` under `into` when it is a regular file with a safe path, as
+/// Writes `entry` under `destination` when it is a regular file with a safe path, as
 /// 0o755 when the entry has an execute bit and 0o644 otherwise, as npm does.
 // `mut` because tar's `unpack` takes `&mut self`.
-fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> {
+fn extract(mut entry: tar::Entry<'_, impl Read>, destination: &Path) -> io::Result<()> {
     let path: PathBuf = entry.path()?.components().skip(1).collect();
     let safe = !path.as_os_str().is_empty()
         && path.components().all(|part| matches!(part, Component::Normal(_)));
-    let target = into.join(&path);
+    let target = destination.join(&path);
     if safe && entry.header().entry_type().is_file() {
         let mode = match entry.header().mode()? & 0o111 {
             0 => 0o644,
@@ -106,11 +107,29 @@ fn extract(mut entry: tar::Entry<'_, impl Read>, into: &Path) -> io::Result<()> 
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
-    use sofi_core::exchange::{InCache, PackumentMap};
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::{
+        io::{self, ErrorKind},
+        path::Path,
+    };
 
-    use super::*;
-    use crate::shell::{HttpPool, TINY_INTEGRITY, chain, fetch, in_cache, tiny};
+    use data_encoding::BASE64;
+    use rstest::rstest;
+    use sha2::{Digest as _, Sha512};
+    use sofi::Cache;
+    use sofi_core::{
+        exchange::{InCache, PackumentMap},
+        fetch::{self, RegistryError},
+    };
+
+    use crate::shell::archive::{MAX_ENTRIES, MAX_UNPACKED_BYTES, store, unpack, unpack_error};
+    use crate::shell::{
+        TINY_INTEGRITY, chain,
+        http::HttpPool,
+        registry::{self, in_cache},
+        tiny,
+    };
 
     /// A package tarball whose `integrity` is the sha512 of its bytes.
     const TINY: &[u8] = include_bytes!("../../tests/fixtures/tiny-1.0.0.tgz");
@@ -225,7 +244,7 @@ mod tests {
         .unwrap();
 
         // when it is unpacked
-        unpack(&bytes, &into, MAX_UNPACKED, MAX_ENTRIES).unwrap();
+        unpack(&bytes, &into, MAX_UNPACKED_BYTES, MAX_ENTRIES).unwrap();
 
         // then only the plain file lands, and only inside the package
         assert!(!tmp.path().join("x.js").exists());
@@ -258,7 +277,8 @@ mod tests {
         ])
         .unwrap();
 
-        let error = unpack(&bytes, &tmp.path().join("many@1.0.0"), MAX_UNPACKED, 2).unwrap_err();
+        let error =
+            unpack(&bytes, &tmp.path().join("many@1.0.0"), MAX_UNPACKED_BYTES, 2).unwrap_err();
 
         assert!(matches!(
             unpack_error(&package, tmp.path(), &error),
@@ -271,7 +291,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bytes = tarball(&[("package/a.js", None, b"a"), ("package/b.js", None, b"b")]).unwrap();
 
-        unpack(&bytes, &tmp.path().join("two@1.0.0"), MAX_UNPACKED, 2).unwrap();
+        unpack(&bytes, &tmp.path().join("two@1.0.0"), MAX_UNPACKED_BYTES, 2).unwrap();
 
         assert!(tmp.path().join("two@1.0.0/b.js").is_file());
     }
@@ -288,7 +308,6 @@ mod tests {
         #[case] entry: u32,
         #[case] kept: u32,
     ) {
-        use std::os::unix::fs::PermissionsExt as _;
         let tmp = tempfile::tempdir().unwrap();
         let header = raw_header(tar::Header::new_gnu(), ("package/a.js", None, b"x")).unwrap();
         let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -300,7 +319,7 @@ mod tests {
             .unwrap();
         let into = tmp.path().join("modes@1.0.0");
 
-        unpack(&bytes, &into, MAX_UNPACKED, MAX_ENTRIES).unwrap();
+        unpack(&bytes, &into, MAX_UNPACKED_BYTES, MAX_ENTRIES).unwrap();
 
         let mode = std::fs::metadata(into.join("a.js")).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, kept);
@@ -334,14 +353,12 @@ mod tests {
 
     #[test]
     fn fetch_rejects_a_verified_tarball_without_a_manifest() {
-        use data_encoding::BASE64;
-
         let tmp = tempfile::tempdir().unwrap();
         let cache = Cache::new(tmp.path());
         let bytes = tarball(&[("package/index.js", None, b"export {}")]).unwrap();
         let sri = format!("sha512-{}", BASE64.encode(&Sha512::digest(&bytes)));
         let integrity = sri.parse().unwrap();
-        let registry = sofi_testkit::serve_registry(move |base, path, _| match path {
+        let registry = sofi_test_common::serve_registry(move |base, path, _| match path {
             "/tiny" => (
                 "200 OK",
                 serde_json::json!({"versions": {"1.0.0": {"dist": {
@@ -355,7 +372,8 @@ mod tests {
         })
         .unwrap();
         let package = fetch::Package { integrity, ..tiny(&format!("registry={registry}")) };
-        let result = fetch(&HttpPool::new(), Some(&cache), &package, &PackumentMap::new());
+        let result =
+            registry::fetch(&HttpPool::new(), Some(&cache), &package, &PackumentMap::new());
         assert!(
             matches!(
                 result,
@@ -376,7 +394,7 @@ mod tests {
         let dir = Cache::new(tmp.path()).package(&package.integrity);
 
         // when they are unpacked into it
-        let unpacks = |into: &Path| unpack(b"not a tarball", into, MAX_UNPACKED, MAX_ENTRIES);
+        let unpacks = |into: &Path| unpack(b"not a tarball", into, MAX_UNPACKED_BYTES, MAX_ENTRIES);
         let error = dir.store(unpacks).unwrap_err();
 
         // then the failure is the archive's, not the cache's

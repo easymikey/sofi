@@ -2,11 +2,13 @@
 
 use alloc::{collections::BTreeMap, vec::IntoIter};
 use core::{
-    error::Error as CoreError,
-    fmt,
+    error, fmt,
     iter::{Chain, Once, once, successors},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     element::TagName,
@@ -14,7 +16,7 @@ use crate::{
 };
 
 /// A foreign error kept as the source of an [`Error`] without naming its type.
-pub type Source = Box<dyn CoreError + Send + Sync>;
+pub type Source = Box<dyn error::Error + Send + Sync>;
 
 /// Everything that can stop a `sofi gen` run.
 #[derive(Debug, thiserror::Error)]
@@ -26,7 +28,7 @@ pub enum Error {
         /// The path of the file.
         path: PathBuf,
         /// Why reading failed.
-        source: std::io::Error,
+        source: io::Error,
     },
     /// The `sofi.toml` the generator reads its pins from is not valid TOML
     /// or has a pin that does not parse.
@@ -52,7 +54,7 @@ pub enum Error {
         /// The output path.
         path: PathBuf,
         /// Why writing failed.
-        source: std::io::Error,
+        source: io::Error,
     },
     /// A generated file is, or sits under, a symbolic link, which sofi does not write through.
     #[error("{} is a symbolic link; sofi does not write through it", link.display())]
@@ -62,7 +64,7 @@ pub enum Error {
     },
     /// The build script output could not be printed.
     #[error("cannot write to stdout")]
-    Stdout(#[source] std::io::Error),
+    Stdout(#[source] io::Error),
     /// The manifest is not valid JSON of the expected shape.
     #[error("cannot parse the manifest {}", path.display())]
     Json {
@@ -161,7 +163,7 @@ impl Error {
             Self::Read { .. } => "SOFI0500",
             Self::Pins { .. } => "SOFI0501",
             Self::BothConfigs { .. } => "SOFI0502",
-            Self::Write { source, .. } => write_code(source),
+            Self::Write { source, .. } => write_error_code(source),
             Self::Symlink { .. } => "SOFI0504",
             Self::Stdout(_) => "SOFI0505",
             Self::Json { .. } => "SOFI0506",
@@ -200,7 +202,7 @@ impl Error {
 }
 
 // Feature table merges carry the typed conflict through io::Error::other.
-fn write_code(source: &std::io::Error) -> &'static str {
+fn write_error_code(source: &io::Error) -> &'static str {
     match source.get_ref() {
         Some(error) if error.is::<FeatureConflict>() => FeatureConflict::DIAGNOSTIC_CODE,
         _ => "SOFI0503",
@@ -256,7 +258,7 @@ impl PlacementProblem {
 /// `fn main() -> Result<(), Errors>` prints readably.
 #[must_use]
 #[derive(thiserror::Error)]
-#[error("{}", list(.first, .rest))]
+#[error("{}", format_errors(.first, .rest))]
 pub struct Errors {
     first: Error,
     rest: Vec<Error>,
@@ -328,8 +330,8 @@ impl IntoIterator for Errors {
 }
 
 /// `error` and its sources, joined by `: `.
-fn chain(error: &Error) -> String {
-    let first: &(dyn CoreError + 'static) = error;
+fn format_chain(error: &Error) -> String {
+    let first: &(dyn error::Error + 'static) = error;
     successors(Some(first), |cause| (*cause).source())
         .map(ToString::to_string)
         .collect::<Vec<_>>()
@@ -337,7 +339,7 @@ fn chain(error: &Error) -> String {
 }
 
 /// `lines` deduplicated in first-seen order.
-fn distinct(lines: impl Iterator<Item = String>) -> Vec<String> {
+fn distinct_lines(lines: impl Iterator<Item = String>) -> Vec<String> {
     let seen = lines.enumerate().fold(BTreeMap::new(), |mut seen, (seq, line)| {
         seen.entry(line).or_insert(seq);
         seen
@@ -351,8 +353,8 @@ fn distinct(lines: impl Iterator<Item = String>) -> Vec<String> {
 /// `first` and `rest` as one line for a single error, else as a count and an
 /// indented line per error; each line holds the error with its sources, and an
 /// identical line comes once.
-fn list(first: &Error, rest: &[Error]) -> String {
-    let lines = distinct(once(first).chain(rest).map(chain));
+fn format_errors(first: &Error, rest: &[Error]) -> String {
+    let lines = distinct_lines(once(first).chain(rest).map(format_chain));
     let [line] = lines.as_slice() else {
         let header = format!("{} errors:", lines.len());
         return once(header.as_str())
@@ -374,8 +376,11 @@ mod tests {
     use rstest::rstest;
     use serde::de::Error as _;
 
-    use super::{Error, Errors, PlacementProblem};
-    use crate::{element::TagName, reconcile::FeatureConflict};
+    use crate::{
+        element::TagName,
+        error::{Error, Errors, PlacementProblem},
+        reconcile::FeatureConflict,
+    };
 
     fn io() -> std::io::Error {
         std::io::Error::other("x")

@@ -1,16 +1,18 @@
-//! Renders CLI diagnostics. In JSON mode, each record includes a `kind` and
-//! the nearest available help. In text mode, terminal stderr gets ANSI
-//! colour unless `NO_COLOR` is set.
+//! Renders CLI diagnostics. JSON records include a `kind` and the nearest
+//! available help. Only text diagnostics use the stderr color policy.
 
 use core::error::Error;
 use core::fmt;
 use core::iter::successors;
+use core::num::NonZeroUsize;
 
 use miette::{Diagnostic, GraphicalReportHandler, GraphicalTheme, Severity, SourceCode};
 use serde_json::{Value, json};
 use sofi_core::diagnostics;
 
-pub(crate) use sofi_core::report::Format;
+use sofi_core::report::Format;
+
+use crate::color::ColorChoice;
 
 /// Keep the generator's display and source chain intact while exposing its typed code.
 #[derive(Debug, thiserror::Error)]
@@ -53,16 +55,19 @@ impl SourceCode for GenerationError<'_> {
 }
 
 /// A diagnostic as it appears in text mode.
-struct TextDiagnostic<'a>(&'a dyn Diagnostic);
+struct TextDiagnostic<'a> {
+    error: &'a dyn Diagnostic,
+    color: ColorChoice,
+}
 
 impl fmt::Display for TextDiagnostic<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        GraphicalReportHandler::new_themed(theme())
+        GraphicalReportHandler::new_themed(theme(self.color))
             .with_urls(false)
             .with_wrap_lines(false)
             // Neighbouring configuration lines may contain credentials.
             .with_context_lines(0)
-            .render_report(f, &TextNode::new(self.0))
+            .render_report(f, &TextNode::new(self.error))
     }
 }
 
@@ -184,8 +189,6 @@ fn cause_ref<'a, T: Error + 'static>(source: &'a (dyn Error + 'static)) -> Optio
 // toml_edit exposes byte spans but only prints line and column. Never pass its
 // source excerpt, key path or rejected value to either CLI renderer.
 fn toml_location(source: &(dyn Error + 'static)) -> Option<String> {
-    use core::num::NonZeroUsize;
-
     let span = match cause_ref::<toml_edit::de::Error>(source) {
         Some(error) => error.span(),
         None => cause_ref::<toml_edit::TomlError>(source)?.span(),
@@ -277,13 +280,8 @@ fn related_chain(error: &dyn Diagnostic) -> impl Iterator<Item = &dyn Diagnostic
     successors(Some(error), |node| node.diagnostic_source()).flat_map(own_related)
 }
 
-fn theme() -> GraphicalTheme {
-    use std::io::IsTerminal as _;
-    if !cfg!(test) && std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
-        GraphicalTheme::unicode()
-    } else {
-        GraphicalTheme::unicode_nocolor()
-    }
+fn theme(color: ColorChoice) -> GraphicalTheme {
+    if color.use_color() { GraphicalTheme::unicode() } else { GraphicalTheme::unicode_nocolor() }
 }
 
 enum Cause<'a> {
@@ -302,11 +300,24 @@ fn diagnostic_causes(error: &dyn Diagnostic) -> impl Iterator<Item = Cause<'_>> 
     .skip(1)
 }
 
-/// Renders a graphical report in text mode or one compact record in JSON mode.
+/// Renders a diagnostic with automatic stderr color detection.
 pub(crate) fn render(error: &dyn Diagnostic, format: Format) -> Vec<String> {
+    let message = render_with_color(error, format, ColorChoice::auto());
     match format {
-        Format::Text => TextDiagnostic(error).to_string().lines().map(str::to_owned).collect(),
-        Format::Json => vec![json_report(error, None, true).to_string()],
+        Format::Text => message.lines().map(str::to_owned).collect(),
+        Format::Json => vec![message],
+    }
+}
+
+/// Renders a graphical report in text mode or one compact record in JSON mode.
+pub(crate) fn render_with_color(
+    error: &dyn Diagnostic,
+    format: Format,
+    color: ColorChoice,
+) -> String {
+    match format {
+        Format::Text => TextDiagnostic { error, color }.to_string(),
+        Format::Json => json_report(error, None, true).to_string(),
     }
 }
 
@@ -391,9 +402,16 @@ fn filename(error: &dyn Diagnostic, source: &dyn SourceCode) -> String {
 mod tests {
     use miette::{Diagnostic, LabeledSpan, MietteDiagnostic, NamedSource, SourceSpan};
     use serde_json::{Value, json};
+    use sofi_core::{
+        config::{self, ConfigDocument},
+        fetch,
+        package_name::PackageId,
+        report::Format,
+    };
 
-    use super::{Format, GenerationError, render};
+    use crate::color::ColorChoice;
     use crate::generate::report::render_errors;
+    use crate::render::{GenerationError, render, render_with_color};
 
     const INVALID_TOML: &str = "[package]\ntoken = 'private-marker' !";
 
@@ -404,8 +422,8 @@ mod tests {
         #[case] error: impl core::error::Error + 'static,
     ) {
         let expected = "TOML parse error at line 2, column 26";
-        assert_eq!(super::cause_message(&error), expected);
-        assert_eq!(super::cause_message(&Box::new(error)), expected);
+        assert_eq!(crate::render::cause_message(&error), expected);
+        assert_eq!(crate::render::cause_message(&Box::new(error)), expected);
     }
 
     #[rstest::rstest]
@@ -413,8 +431,7 @@ mod tests {
         #[values(Format::Text, Format::Json)] format: Format,
     ) {
         let text = "[dependencies]\nui = { backend = 'private-marker' }";
-        let problems =
-            sofi_core::config::read_file(std::path::Path::new("sofi.toml"), text).unwrap_err();
+        let problems = config::read_file(std::path::Path::new("sofi.toml"), text).unwrap_err();
         let error = sofi_core::error::Error::from(problems);
         let report = render(&error, format).join("\n");
         assert!(report.contains("line 2, column 18"), "{report}");
@@ -423,13 +440,11 @@ mod tests {
 
     #[test]
     fn a_spanless_pin_error_keeps_its_api_context_but_only_shows_a_safe_fallback() {
-        use sofi_core::config::{ConfigDocument, Error as ConfigError};
-
         let input = "[pins]\nprivate-marker = {}";
         let error = ConfigDocument::parse(std::path::Path::new("sofi.toml"), input).unwrap_err();
         assert!(matches!(
             &error,
-            ConfigError::Toml { source, .. }
+            config::Error::Toml { source, .. }
                 if source.span().is_none()
                     && source.message() == "pin private-marker is missing string field `version`"
         ));
@@ -449,10 +464,11 @@ mod tests {
             path: "sofi.toml".into(),
             source: Box::new(source),
         });
-        let single = super::generation_report(&errors);
+        let single = crate::render::generation_report(&errors);
         assert_eq!(single.code().unwrap().to_string(), "SOFI0501");
         assert!(!format!("{single:?}").contains("private-marker"));
-        let combined = super::generation_report(&errors.combine(sofi::Error::OutDir.into()));
+        let combined =
+            crate::render::generation_report(&errors.combine(sofi::Error::OutDir.into()));
         assert_eq!(combined.code().unwrap().to_string(), "SOFI0959");
         let codes: Vec<_> =
             combined.related().unwrap().map(|item| item.code().unwrap().to_string()).collect();
@@ -471,8 +487,7 @@ mod tests {
     #[test]
     fn forwarding_an_aggregate_preserves_distinct_siblings_without_repeating_them() {
         let config = "[dependencies]\na = {}\nb = {}";
-        let problems =
-            sofi_core::config::read_file(std::path::Path::new("sofi.toml"), config).unwrap_err();
+        let problems = config::read_file(std::path::Path::new("sofi.toml"), config).unwrap_err();
         let error = ProjectFailure { source: problems.into() };
         let text = render(&error, Format::Text).join("\n");
         assert_eq!(text.matches("SOFI0221").count(), 1, "{text}");
@@ -486,8 +501,6 @@ mod tests {
 
     #[test]
     fn a_download_reports_forwarded_help_once_and_keeps_the_cause() {
-        use sofi_core::{fetch, package_name::PackageId};
-
         let id = PackageId { name: "kit".parse().unwrap(), version: "1.0.0".parse().unwrap() };
         let help = "check read permission on packages.example";
         let source = fetch::RegistryError::Unauthorized {
@@ -584,6 +597,20 @@ mod tests {
             [
                 r#"{"message":"cannot download @acme/ui 1.0.0","severity":"error","causes":["connection refused"],"help":"check the network","labels":[],"related":[],"kind":"error"}"#
             ]
+        );
+    }
+
+    #[test]
+    fn color_overrides_affect_only_text_diagnostics() {
+        let error = MietteDiagnostic::new("bad arguments").with_code("SOFI0001");
+        let always = render_with_color(&error, Format::Text, ColorChoice::Always);
+        let never = render_with_color(&error, Format::Text, ColorChoice::Never);
+        assert!(always.contains("\x1b["), "{always:?}");
+        assert!(!never.contains('\x1b'), "{never:?}");
+        assert!(never.contains("bad arguments"));
+        assert_eq!(
+            render_with_color(&error, Format::Json, ColorChoice::Always),
+            render_with_color(&error, Format::Json, ColorChoice::Never)
         );
     }
 

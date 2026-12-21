@@ -16,6 +16,17 @@ mod tests {
     }
 
     #[test]
+    fn both_starter_dependencies_use_the_linked_sofi_version() {
+        let parent = tempfile::tempdir().unwrap();
+        let output = new(parent.path(), "demo-app");
+        assert!(output.status.success(), "{}", stderr(&output));
+        let manifest = fs::read_to_string(parent.path().join("demo-app/Cargo.toml")).unwrap();
+        let doc = manifest.parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(doc["dependencies"]["sofi"]["version"].as_str(), Some(sofi::VERSION));
+        assert_eq!(doc["build-dependencies"]["sofi"]["version"].as_str(), Some(sofi::VERSION));
+    }
+
+    #[test]
     fn refuses_existing_destinations_and_paths() {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path();

@@ -2,7 +2,7 @@
 mod tests {
     use rstest::rstest;
     use sofi::{Diagnostic, Input, Member, html::Elements};
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     /// The diagnostics of generating from `exports/{manifest}`.
     fn manifest_diagnostics(manifest: &str) -> Vec<Diagnostic> {

@@ -1,10 +1,11 @@
-use rstest::rstest;
-use sofi::leptos::{Elements, Leptos};
-use sofi::{Diagnostic, GeneratedModule};
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use rstest::rstest;
+    use sofi::{
+        Diagnostic, GeneratedModule,
+        leptos::{Elements, Leptos},
+    };
+
     use crate::support::parsed;
 
     /// Snapshot name, fixture name.

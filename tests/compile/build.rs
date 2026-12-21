@@ -26,7 +26,7 @@ enum BuildError {
 const TESTS: &str = "..";
 
 /// One manifest generated into one file or one module directory.
-struct Case {
+struct BindingFixture {
     /// The module name, and the file or directory name under the backend directory.
     name: &'static str,
     /// The manifest, below [`TESTS`].
@@ -50,7 +50,7 @@ enum Layout {
     Features,
 }
 
-impl Case {
+impl BindingFixture {
     const fn new(name: &'static str, manifest: &'static str) -> Self {
         Self {
             name,
@@ -73,8 +73,8 @@ impl Case {
         Self { layout: Layout::Features, ..self }
     }
 
-    const fn types(self, dir: &'static str) -> Self {
-        Self { types: Some(dir), ..self }
+    const fn types(self, declaration_dir: &'static str) -> Self {
+        Self { types: Some(declaration_dir), ..self }
     }
 
     const fn only(self, glob: &'static str) -> Self {
@@ -98,7 +98,10 @@ impl Case {
         Self { serde: true, ..self }
     }
 
-    fn codegen<B: Backend + Default + 'static>(&self, dir: &str) -> Result<Codegen, BuildError> {
+    fn codegen<B: Backend + Default + 'static>(
+        &self,
+        output_dir: &str,
+    ) -> Result<Codegen, BuildError> {
         let elements = Elements::<B>::new(format!("{TESTS}/{}", self.manifest))
             .strip_prefix(self.strip_prefix)
             .meta(self.meta)
@@ -115,136 +118,120 @@ impl Case {
             rule.parse::<RenameRule>().map(|rule| elements.rename([rule]))
         })?;
         Ok(match self.layout {
-            Layout::File => Codegen::file(format!("{dir}/{}.rs", self.name), elements),
-            Layout::Modules => Codegen::modules(format!("{dir}/{}", self.name), elements),
-            Layout::Features => Codegen::features(format!("{dir}/{}", self.name), elements),
+            Layout::File => Codegen::file(format!("{output_dir}/{}.rs", self.name), elements),
+            Layout::Modules => Codegen::modules(format!("{output_dir}/{}", self.name), elements),
+            Layout::Features => Codegen::features(format!("{output_dir}/{}", self.name), elements),
         })
     }
 }
 
-fn plan<B: Backend + Default + 'static>(dir: &str, cases: &[Case]) -> Result<Codegen, BuildError> {
-    cases.iter().map(|case| case.codegen::<B>(dir)).collect()
+fn generate_fixtures<B: Backend + Default + 'static>(
+    output_dir: &str,
+    fixtures: &[BindingFixture],
+) -> Result<Codegen, BuildError> {
+    fixtures.iter().map(|fixture| fixture.codegen::<B>(output_dir)).collect()
 }
 
 /// The HTML fixtures need no framework. Only the full kits are optional.
-const HTML: &[Case] = &[
-    Case::new("bare", "fixtures/bare.json"),
-    Case::new("button", "fixtures/button.json"),
-    Case::new("button_serde", "fixtures/button.json").serde(),
-    Case::new("details_features", "fixtures/details.json").features(),
-    Case::new("details_split", "fixtures/details.json").modules(),
-    Case::new("colliding_features", "fixtures/colliding-tags.json").features(),
-    Case::new("colliding_modules", "fixtures/colliding-tags.json").modules(),
-    Case::new("css", "fixtures/css.json").meta(),
-    Case::new("deprecated", "fixtures/deprecated.json"),
-    Case::new("escaping", "fixtures/escaping.json"),
-    Case::new("events", "fixtures/events.json").types("fixtures/events").meta(),
-    Case::new("json", "fixtures/json.json"),
-    Case::new("keyword_features", "fixtures/keyword-tags.json").features(),
-    Case::new("keyword_modules", "fixtures/keyword-tags.json").modules(),
+const HTML: &[BindingFixture] = &[
+    BindingFixture::new("bare", "fixtures/bare.json"),
+    BindingFixture::new("button", "fixtures/button.json"),
+    BindingFixture::new("button_serde", "fixtures/button.json").serde(),
+    BindingFixture::new("details_features", "fixtures/details.json").features(),
+    BindingFixture::new("details_split", "fixtures/details.json").modules(),
+    BindingFixture::new("colliding_features", "fixtures/colliding-tags.json").features(),
+    BindingFixture::new("colliding_modules", "fixtures/colliding-tags.json").modules(),
+    BindingFixture::new("css", "fixtures/css.json").meta(),
+    BindingFixture::new("deprecated", "fixtures/deprecated.json"),
+    BindingFixture::new("escaping", "fixtures/escaping.json"),
+    BindingFixture::new("events", "fixtures/events.json").types("fixtures/events").meta(),
+    BindingFixture::new("json", "fixtures/json.json"),
+    BindingFixture::new("keyword_features", "fixtures/keyword-tags.json").features(),
+    BindingFixture::new("keyword_modules", "fixtures/keyword-tags.json").modules(),
     #[cfg(feature = "real-kits")]
-    Case::new("lion", "fixtures/lion-0.26.0.json").types("fixtures/lion/dist-types"),
+    BindingFixture::new("lion", "fixtures/lion-0.26.0.json").types("fixtures/lion/dist-types"),
     #[cfg(feature = "real-kits")]
-    Case::new("material_web", "fixtures/material-web-2.5.0.json"),
-    Case::new("names", "fixtures/names.json").types("fixtures/names"),
-    Case::new("properties", "fixtures/properties.json").meta(),
-    Case::new("reserved", "fixtures/reserved.json"),
-    Case::new("slot_entities", "fixtures/slot-entities.json"),
-    Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
+    BindingFixture::new("material_web", "fixtures/material-web-2.5.0.json"),
+    BindingFixture::new("names", "fixtures/names.json").types("fixtures/names"),
+    BindingFixture::new("properties", "fixtures/properties.json").meta(),
+    BindingFixture::new("reserved", "fixtures/reserved.json"),
+    BindingFixture::new("slot_entities", "fixtures/slot-entities.json"),
+    BindingFixture::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
     #[cfg(feature = "real-kits")]
-    Case::new("scripts_acme", "fixtures/scripts/shoelace/custom-elements.json")
+    BindingFixture::new("scripts_acme", "fixtures/scripts/shoelace/custom-elements.json")
         .rename("sl-*=acme-*"),
-    Case::new("scripts_dialog", "fixtures/scripts/shoelace/custom-elements.json").only("sl-dialog"),
+    BindingFixture::new("scripts_dialog", "fixtures/scripts/shoelace/custom-elements.json")
+        .only("sl-dialog"),
     #[cfg(feature = "real-kits")]
-    Case::new("scripts_material", "fixtures/scripts/material/custom-elements.json"),
+    BindingFixture::new("scripts_material", "fixtures/scripts/material/custom-elements.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("scripts_shoelace", "fixtures/scripts/shoelace/custom-elements.json"),
+    BindingFixture::new("scripts_shoelace", "fixtures/scripts/shoelace/custom-elements.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("scripts_webawesome", "fixtures/scripts/webawesome/custom-elements.json"),
+    BindingFixture::new("scripts_webawesome", "fixtures/scripts/webawesome/custom-elements.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("shoelace", "fixtures/shoelace-2.20.1.json").meta(),
+    BindingFixture::new("shoelace", "fixtures/shoelace-2.20.1.json").meta(),
     #[cfg(feature = "real-kits")]
-    Case::new("webawesome", "fixtures/webawesome-3.14.0.json").types("fixtures/webawesome"),
+    BindingFixture::new("webawesome", "fixtures/webawesome-3.14.0.json")
+        .types("fixtures/webawesome"),
 ];
 
 #[cfg(feature = "maud")]
-const MAUD: &[Case] = &[
-    Case::new("button", "fixtures/button.json"),
-    Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
-    Case::new("deprecated", "fixtures/deprecated.json"),
+const MAUD: &[BindingFixture] = &[
+    BindingFixture::new("button", "fixtures/button.json"),
+    BindingFixture::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
+    BindingFixture::new("deprecated", "fixtures/deprecated.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
+    BindingFixture::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
+    BindingFixture::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
 ];
 
 #[cfg(feature = "askama")]
-const ASKAMA: &[Case] = &[
-    Case::new("button", "fixtures/button.json"),
+const ASKAMA: &[BindingFixture] = &[
+    BindingFixture::new("button", "fixtures/button.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
+    BindingFixture::new("shoelace", "fixtures/shoelace-2.20.1.json"),
 ];
 
-#[cfg(feature = "leptos")]
-const LEPTOS: &[Case] = &[
-    Case::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
-    Case::new("dotted_tag", "fixtures/button.json").rename("sl-button=x-1.2"),
-    Case::new("unicode_tag", "fixtures/button.json").rename("sl-button=x-e\u{301}"),
-    Case::new("emoji_tag", "fixtures/button.json").rename("sl-button=x-\u{1f600}"),
-    Case::new("binding_locals", "fixtures/binding-locals.json"),
-    Case::new("brace_names", "fixtures/brace-names.json"),
-    Case::new("button", "fixtures/button.json"),
-    Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
-    Case::new("clash", "fixtures/clash.json"),
-    Case::new("details", "fixtures/details.json"),
-    Case::new("details_features", "fixtures/details.json").features(),
-    Case::new("plain", "fixtures/plain.json"),
-    Case::new("raw", "fixtures/raw.json"),
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+const CLIENT: &[BindingFixture] = &[
+    BindingFixture::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
+    BindingFixture::new("dotted_tag", "fixtures/button.json").rename("sl-button=x-1.2"),
+    BindingFixture::new("keyword_tag", "fixtures/button.json").rename("sl-button=x-box"),
+    BindingFixture::new("unicode_tag", "fixtures/button.json").rename("sl-button=x-e\u{301}"),
+    BindingFixture::new("emoji_tag", "fixtures/button.json").rename("sl-button=x-\u{1f600}"),
+    BindingFixture::new("binding_locals", "fixtures/binding-locals.json"),
+    BindingFixture::new("brace_names", "fixtures/brace-names.json"),
+    BindingFixture::new("button", "fixtures/button.json"),
+    BindingFixture::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
+    BindingFixture::new("clash", "fixtures/clash.json"),
+    BindingFixture::new("details", "fixtures/details.json"),
+    BindingFixture::new("details_features", "fixtures/details.json").features(),
+    BindingFixture::new("plain", "fixtures/plain.json"),
+    BindingFixture::new("property", "fixtures/property.json"),
+    BindingFixture::new("raw", "fixtures/raw.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
+    BindingFixture::new("shoelace", "fixtures/shoelace-2.20.1.json"),
     #[cfg(feature = "real-kits")]
-    Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
-];
-
-#[cfg(feature = "dioxus")]
-const DIOXUS: &[Case] = &[
-    Case::new("binary_tag", "fixtures/button.json").rename("sl-button=x-0b2"),
-    Case::new("dotted_tag", "fixtures/button.json").rename("sl-button=x-1.2"),
-    Case::new("keyword_tag", "fixtures/button.json").rename("sl-button=x-box"),
-    Case::new("unicode_tag", "fixtures/button.json").rename("sl-button=x-e\u{301}"),
-    Case::new("emoji_tag", "fixtures/button.json").rename("sl-button=x-\u{1f600}"),
-    Case::new("binding_locals", "fixtures/binding-locals.json"),
-    Case::new("brace_names", "fixtures/brace-names.json"),
-    Case::new("button", "fixtures/button.json"),
-    Case::new("button_acme", "fixtures/button.json").rename("sl-*=acme-*"),
-    Case::new("clash", "fixtures/clash.json"),
-    Case::new("details", "fixtures/details.json"),
-    Case::new("details_features", "fixtures/details.json").features(),
-    Case::new("plain", "fixtures/plain.json"),
-    Case::new("property", "fixtures/property.json"),
-    Case::new("raw", "fixtures/raw.json"),
-    #[cfg(feature = "real-kits")]
-    Case::new("shoelace", "fixtures/shoelace-2.20.1.json"),
-    #[cfg(feature = "real-kits")]
-    Case::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
-    Case::new("slot_entities", "fixtures/slot-entities.json"),
-    Case::new("slot_and_property", "fixtures/slot-and-property.json"),
-    Case::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
+    BindingFixture::new("shoelace_split", "fixtures/shoelace-2.20.1.json").modules(),
+    BindingFixture::new("slot_entities", "fixtures/slot-entities.json"),
+    BindingFixture::new("slot_and_property", "fixtures/slot-and-property.json"),
+    BindingFixture::new("stripped_helpers", "fixtures/stripped-helpers.json").strip_prefix("ui-"),
 ];
 
 fn main() -> Result<(), BuildError> {
     #[cfg(feature = "bundle-assets")]
     sofi::build::sync_used_bundle()?;
     [
-        plan::<Html>("for_html", HTML)?,
+        generate_fixtures::<Html>("for_html", HTML)?,
         #[cfg(feature = "maud")]
-        plan::<sofi::maud::Maud>("for_maud", MAUD)?,
+        generate_fixtures::<sofi::maud::Maud>("for_maud", MAUD)?,
         #[cfg(feature = "askama")]
-        plan::<sofi::askama::Askama>("for_askama", ASKAMA)?,
+        generate_fixtures::<sofi::askama::Askama>("for_askama", ASKAMA)?,
         #[cfg(feature = "leptos")]
-        plan::<sofi::leptos::Leptos>("for_leptos", LEPTOS)?,
+        generate_fixtures::<sofi::leptos::Leptos>("for_leptos", CLIENT)?,
         #[cfg(feature = "dioxus")]
-        plan::<sofi::dioxus::Dioxus>("for_dioxus", DIOXUS)?,
+        generate_fixtures::<sofi::dioxus::Dioxus>("for_dioxus", CLIENT)?,
     ]
     .into_iter()
     .collect::<Codegen>()

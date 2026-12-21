@@ -1,11 +1,11 @@
 //! Conditional distribution and `infer` matching, including template captures.
 
-use super::assign::{Extends, bool_extends, eval_assignable};
-use super::expression::eval_ts_type;
-use super::index::index_tuple_by_number;
-use super::ir::{EvalType, NumKey, eval_key, finite_number, make_union, union_items};
-use super::template::tpl_quasi_str;
-use super::{
+use crate::model::eval::assign::{Extends, bool_extends, eval_assignable};
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::index::index_tuple_by_number;
+use crate::model::eval::ir::{EvalType, NumKey, eval_key, finite_number, make_union, union_items};
+use crate::model::eval::template;
+use crate::model::eval::{
     BoundParam, EvalScope, EvalState, MAX_EVAL_STEPS, env_lookup, push_frame, record_cutoff,
     tick_state,
 };
@@ -16,7 +16,7 @@ use oxc_ast::ast::{
 };
 use oxc_syntax::number::ToJsString as _;
 
-pub(super) fn eval_conditional<'ar, 'a>(
+pub(in crate::model::eval) fn eval_conditional<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     cond: &'a TSConditionalType<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -206,51 +206,51 @@ struct InferMatch<'s, 'ar, 'a> {
 }
 
 fn match_infer_pattern<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+    matcher: &mut InferMatch<'_, '_, 'a>,
     lhs: &EvalType<'a>,
     rhs_ast: &'a TSType<'a>,
 ) -> Extends {
     let unwrapped = unparen(rhs_ast);
     if let TSType::TSInferType(infer) = unwrapped {
-        return match_single_infer(m, lhs, infer);
+        return match_single_infer(matcher, lhs, infer);
     }
-    if let TSType::TSTemplateLiteralType(tpl) = unwrapped {
-        return match_tpl_infer(m, lhs, tpl);
+    if let TSType::TSTemplateLiteralType(literal) = unwrapped {
+        return infer_template(matcher, lhs, literal);
     }
     if let TSType::TSArrayType(arr) = unwrapped {
-        return match_array_infer(m, lhs, &arr.element_type);
+        return match_array_infer(matcher, lhs, &arr.element_type);
     }
     if let TSType::TSTypeReference(reference) = unwrapped {
-        return match_ref_infer(m, lhs, reference);
+        return match_ref_infer(matcher, lhs, reference);
     }
-    let rhs = eval_ts_type(m.scope, rhs_ast, m.state);
-    eval_assignable(lhs, &rhs, m.state)
+    let rhs = eval_ts_type(matcher.scope, rhs_ast, matcher.state);
+    eval_assignable(lhs, &rhs, matcher.state)
 }
 
 fn match_array_infer<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+    matcher: &mut InferMatch<'_, '_, 'a>,
     lhs: &EvalType<'a>,
     elem_ast: &'a TSType<'a>,
 ) -> Extends {
     if let EvalType::Array(elem) = lhs {
-        match_infer_pattern(m, elem, elem_ast)
+        match_infer_pattern(matcher, elem, elem_ast)
     } else if let EvalType::Tuple(elems) = lhs {
-        match_infer_pattern(m, &index_tuple_by_number(elems), elem_ast)
+        match_infer_pattern(matcher, &index_tuple_by_number(elems), elem_ast)
     } else {
         Extends::Never
     }
 }
 
 fn match_single_infer<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+    matcher: &mut InferMatch<'_, '_, 'a>,
     lhs: &EvalType<'a>,
     infer: &'a TSInferType<'a>,
 ) -> Extends {
-    let verdict = check_infer_constraint(m, lhs, infer.type_parameter.constraint.as_ref());
+    let verdict = check_infer_constraint(matcher, lhs, infer.type_parameter.constraint.as_ref());
     if verdict != Extends::Always {
         return verdict;
     }
-    m.bindings = vec![Some((
+    matcher.bindings = vec![Some((
         infer.type_parameter.name.name.as_str().to_owned(),
         BoundParam { val: lhs.clone(), text: String::new() },
     ))];
@@ -258,19 +258,19 @@ fn match_single_infer<'a>(
 }
 
 fn check_infer_constraint<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+    matcher: &mut InferMatch<'_, '_, 'a>,
     lhs: &EvalType<'a>,
     constraint: Option<&'a TSType<'a>>,
 ) -> Extends {
     let Some(constraint) = constraint else {
         return Extends::Always;
     };
-    let c = eval_ts_type(m.scope, constraint, m.state);
-    eval_assignable(lhs, &c, m.state)
+    let c = eval_ts_type(matcher.scope, constraint, matcher.state);
+    eval_assignable(lhs, &c, matcher.state)
 }
 
 fn match_ref_infer<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+    matcher: &mut InferMatch<'_, '_, 'a>,
     lhs: &EvalType<'a>,
     reference: &'a TSTypeReference<'a>,
 ) -> Extends {
@@ -278,20 +278,20 @@ fn match_ref_infer<'a>(
     if let (TSTypeName::IdentifierReference(id), [elem]) = (&reference.type_name, args)
         && matches!(id.name.as_str(), "Array" | "ReadonlyArray")
     {
-        return match_array_infer(m, lhs, elem);
+        return match_array_infer(matcher, lhs, elem);
     }
     Extends::Unknown
 }
 
-fn match_tpl_infer<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+fn infer_template<'a>(
+    matcher: &mut InferMatch<'_, '_, 'a>,
     lhs: &EvalType<'a>,
-    tpl: &'a TSTemplateLiteralType<'a>,
+    literal: &'a TSTemplateLiteralType<'a>,
 ) -> Extends {
     if let EvalType::StringLit { value, .. } = lhs {
         // Every successful path visits every hole, overwriting captures from failed splits.
-        m.bindings = vec![None; tpl.types.len()];
-        bool_extends(match_tpl_str(m, value, tpl, 0))
+        matcher.bindings = vec![None; literal.types.len()];
+        bool_extends(match_template(matcher, value, literal, 0))
     } else if matches!(lhs, EvalType::Any | EvalType::Unresolved | EvalType::Cutoff) {
         Extends::Unknown
     } else {
@@ -299,71 +299,75 @@ fn match_tpl_infer<'a>(
     }
 }
 
-fn match_tpl_str<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+fn match_template<'a>(
+    matcher: &mut InferMatch<'_, '_, 'a>,
     input: &str,
-    tpl: &'a TSTemplateLiteralType<'a>,
-    idx: usize,
+    literal: &'a TSTemplateLiteralType<'a>,
+    index: usize,
 ) -> bool {
-    if !tick_state(m.state) {
+    if !tick_state(matcher.state) {
         return false;
     }
-    let Some(quasi) = tpl.quasis.get(idx).map(tpl_quasi_str) else {
+    let Some(quasi) = literal.quasis.get(index).map(template::quasi_text) else {
         return input.is_empty();
     };
     let Some(rest) = input.strip_prefix(quasi) else {
         return false;
     };
-    match_tpl_hole(m, rest, tpl, idx)
+    match_hole(matcher, rest, literal, index)
 }
 
-fn match_tpl_hole<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
+fn match_hole<'a>(
+    matcher: &mut InferMatch<'_, '_, 'a>,
     rest: &str,
-    tpl: &'a TSTemplateLiteralType<'a>,
-    idx: usize,
+    literal: &'a TSTemplateLiteralType<'a>,
+    index: usize,
 ) -> bool {
-    let Some(hole) = tpl.types.get(idx) else {
+    let Some(hole) = literal.types.get(index) else {
         return rest.is_empty();
     };
-    let next_quasi = tpl.quasis.get(idx + 1).map(tpl_quasi_str).unwrap_or_default();
-    if idx + 1 >= tpl.types.len() && next_quasi.is_empty() {
-        return capture_hole(m, rest, hole, idx);
+    let next_quasi = literal.quasis.get(index + 1).map(template::quasi_text).unwrap_or_default();
+    if index + 1 >= literal.types.len() && next_quasi.is_empty() {
+        return capture_hole(matcher, rest, hole, index);
     }
-    if idx + 1 >= tpl.types.len() {
-        return rest.strip_suffix(next_quasi).is_some_and(|head| capture_hole(m, head, hole, idx));
+    if index + 1 >= literal.types.len() {
+        return rest
+            .strip_suffix(next_quasi)
+            .is_some_and(|head| capture_hole(matcher, head, hole, index));
     }
     rest.match_indices(next_quasi)
         .find_map(|(pos, _)| {
             let head = rest.get(..pos).unwrap_or_default();
             let tail = rest.get(pos..).unwrap_or_default();
-            let matched = capture_hole(m, head, hole, idx) && match_tpl_str(m, tail, tpl, idx + 1);
-            (matched || m.state.steps >= MAX_EVAL_STEPS).then_some(matched)
+            let success = capture_hole(matcher, head, hole, index)
+                && match_template(matcher, tail, literal, index + 1);
+            (success || matcher.state.steps >= MAX_EVAL_STEPS).then_some(success)
         })
         .unwrap_or(false)
 }
 
 fn capture_hole<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
-    sub: &str,
+    matcher: &mut InferMatch<'_, '_, 'a>,
+    capture: &str,
     hole: &'a TSType<'a>,
-    idx: usize,
+    index: usize,
 ) -> bool {
-    if !tick_state(m.state) {
+    if !tick_state(matcher.state) {
         return false;
     }
     let TSType::TSInferType(infer) = unparen(hole) else {
-        let hole_ty = eval_ts_type(m.scope, hole, m.state);
+        let hole_ty = eval_ts_type(matcher.scope, hole, matcher.state);
         return eval_assignable(
-            &EvalType::StringLit { value: sub.to_owned(), label: None },
+            &EvalType::StringLit { value: capture.to_owned(), label: None },
             &hole_ty,
-            m.state,
+            matcher.state,
         ) == Extends::Always;
     };
-    let Some(val) = coerce_inferred_str(m, sub, infer.type_parameter.constraint.as_ref()) else {
+    let Some(val) = coerce_inferred_str(matcher, capture, infer.type_parameter.constraint.as_ref())
+    else {
         return false;
     };
-    let Some(slot) = m.bindings.get_mut(idx) else {
+    let Some(slot) = matcher.bindings.get_mut(index) else {
         return false;
     };
     *slot = Some((
@@ -373,11 +377,11 @@ fn capture_hole<'a>(
     true
 }
 
-fn inferred_number<'a>(sub: &str) -> Option<EvalType<'a>> {
-    let n = finite_number(sub)?;
+fn inferred_number<'a>(capture: &str) -> Option<EvalType<'a>> {
+    let n = finite_number(capture)?;
     // TypeScript only infers a literal when it round-trips through Number.
     let text = n.to_js_string();
-    Some(if text == sub {
+    Some(if text == capture {
         EvalType::NumberLit { text, key: NumKey::from(n), label: None }
     } else {
         EvalType::Number
@@ -385,18 +389,18 @@ fn inferred_number<'a>(sub: &str) -> Option<EvalType<'a>> {
 }
 
 fn coerce_inferred_str<'a>(
-    m: &mut InferMatch<'_, '_, 'a>,
-    sub: &str,
+    matcher: &mut InferMatch<'_, '_, 'a>,
+    capture: &str,
     constraint: Option<&'a TSType<'a>>,
 ) -> Option<EvalType<'a>> {
     let Some(c_ast) = constraint else {
-        return Some(EvalType::StringLit { value: sub.to_owned(), label: None });
+        return Some(EvalType::StringLit { value: capture.to_owned(), label: None });
     };
-    let c_ty = eval_ts_type(m.scope, c_ast, m.state);
+    let c_ty = eval_ts_type(matcher.scope, c_ast, matcher.state);
     let candidate = if matches!(c_ty, EvalType::Number) {
-        inferred_number(sub)?
+        inferred_number(capture)?
     } else {
-        EvalType::StringLit { value: sub.to_owned(), label: None }
+        EvalType::StringLit { value: capture.to_owned(), label: None }
     };
-    (eval_assignable(&candidate, &c_ty, m.state) == Extends::Always).then_some(candidate)
+    (eval_assignable(&candidate, &c_ty, matcher.state) == Extends::Always).then_some(candidate)
 }

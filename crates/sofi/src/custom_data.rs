@@ -1,6 +1,7 @@
 //! What editors show for the elements of a generated module: VS Code custom
 //! data and the like.
-use crate::{GeneratedModule, model};
+use crate::GeneratedModule;
+use sofi_codegen::ir::{Element, Named, UnionMember};
 
 /// What editors show for one element: VS Code custom data and the like.
 #[derive(Debug, serde::Serialize)]
@@ -69,15 +70,13 @@ pub struct CustomDataElements(pub Vec<CustomDataElement>);
 
 impl From<&GeneratedModule> for CustomDataElements {
     fn from(generated: &GeneratedModule) -> Self {
-        Self(custom_data_elements(generated.elements()).collect())
+        Self(elements(generated.elements()).collect())
     }
 }
 
 /// The custom data for the selected elements.
-pub(crate) fn custom_data_elements(
-    elements: &[model::Element],
-) -> impl Iterator<Item = CustomDataElement> {
-    let names = |list: &[model::Named]| {
+pub(crate) fn elements(elements: &[Element]) -> impl Iterator<Item = CustomDataElement> {
+    let names = |list: &[Named]| {
         list.iter()
             .map(|item| CustomDataName {
                 name: item.name.clone(),
@@ -99,7 +98,7 @@ pub(crate) fn custom_data_elements(
                     .union_members()
                     .unwrap_or_default()
                     .iter()
-                    .filter_map(model::UnionMember::literal_text)
+                    .filter_map(UnionMember::literal_text)
                     .map(str::to_owned)
                     .collect(),
             })
@@ -109,7 +108,7 @@ pub(crate) fn custom_data_elements(
             .css_custom_properties
             .iter()
             .map(|item| CustomDataName {
-                name: item.name.clone(),
+                name: item.name().to_owned(),
                 description: item.description.clone(),
             })
             .collect(),

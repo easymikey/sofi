@@ -1,11 +1,11 @@
-//! `sofi audit`: what the registries warn of the packages the config
-//! resolves to.
+//! `sofi audit`: registry advisories for resolved dependencies.
 
 use std::path::PathBuf;
 
 use crate::{
     advisory::Advisory,
-    command::{Command, ProjectRoots},
+    command::{Command, ProjectRoots, resolve_project},
+    diagnostics,
     plan::{
         Plan, Project,
         answer::{Audited, Resolved},
@@ -26,7 +26,7 @@ pub struct Audit {
 
 impl Command for Audit {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        super::resolve_project(project, self, |read| ProjectRoots::load(read, drop))
+        resolve_project(project, self, |read| ProjectRoots::from_config(read, drop))
             .audit() //                                          effect: advisories of every pin
             .report() //                                         pure:   Audited<Resolved<ProjectRoots>> -> Report
     }
@@ -49,7 +49,7 @@ impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
                 "id": id,
                 "title": title,
                 "code": code,
-                "help": crate::diagnostics::help(code),
+                "help": diagnostics::help(code),
             })
             .to_string(),
         };
@@ -65,20 +65,27 @@ impl IntoReport for Audited<Resolved<ProjectRoots<()>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        advisory::AdvisoryRecord,
-        cli::{pending_requests, round_report, run, sofi_toml_only},
-        event::Verbosity,
-        exchange::{Registry, Request, Requests, Responses},
-        file::{self, File},
+    use std::path::PathBuf;
+
+    use sofi_types::{
         package_name::{PackageId, PackageName},
         range::Version,
         registry_url::RegistryUrl,
-        secret::Text,
     };
 
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
+    use crate::{
+        TestResult,
+        advisory::AdvisoryRecord,
+        cli::{pending_requests, round_report, run, sofi_toml_only},
+        command::audit::Audit,
+        diagnostics,
+        event::Verbosity,
+        exchange::{Request, Requests, Responses},
+        file::{self, File},
+        npmrc::{Registry, Tokens},
+        report::{ExitStatus, Format, Report},
+        secret::Text,
+    };
 
     const CONFIG: &str = "[dependencies]
 kit = { version = \"^1\", output = \"kit.rs\" }
@@ -102,8 +109,8 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     /// The responses of a project whose only entry is the folder `ui`, which
     /// asks for a `lit` at 3.0.0 with an advisory.
-    fn library_responses() -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    fn library_responses() -> TestResult<Responses> {
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let packument = serde_json::json!({
             "versions": { "3.0.0": { "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" } } }
         })
@@ -122,10 +129,10 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     /// The responses of a project with a `kit` at 1.0.0, whose registry says `advisories`.
-    fn responses(advisories: &[(&str, &str)]) -> Result<Responses, Box<dyn core::error::Error>> {
+    fn responses(advisories: &[(&str, &str)]) -> TestResult<Responses> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: CONFIG.as_bytes().to_vec(), mode: None };
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let packument = serde_json::json!({
             "versions": { "1.0.0": { "dist": { "tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" } } }
         })
@@ -152,10 +159,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         Audit { config: "sofi.toml".into(), format }
     }
 
-    fn report(
-        advisories: &[(&str, &str)],
-        format: Format,
-    ) -> Result<Report, Box<dyn core::error::Error>> {
+    fn report(advisories: &[(&str, &str)], format: Format) -> TestResult<Report> {
         let round = run(audit(format), &responses(advisories)?, Verbosity::Normal);
         Ok(round_report(round).ok_or("not done")?)
     }
@@ -177,7 +181,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn an_advisory_is_a_line_and_drift_in_either_format() -> Fallible {
+    fn an_advisory_is_a_line_and_drift_in_either_format() -> TestResult {
         let text = report(&[("GHSA-1", "prototype pollution")], Format::Text)?;
         let json = report(&[("GHSA-1", "prototype pollution")], Format::Json)?;
 
@@ -189,7 +193,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
             record,
             serde_json::json!({
                 "kind":"advisory", "name":"kit", "version":"1.0.0", "id":"GHSA-1",
-                "title":"prototype pollution", "code":"SOFI0411", "help":crate::diagnostics::help("SOFI0411"),
+                "title":"prototype pollution", "code":"SOFI0411", "help":diagnostics::help("SOFI0411"),
             })
         );
         assert!(json.changes.is_empty());
@@ -197,7 +201,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn the_dependencies_of_a_path_library_are_audited() -> Fallible {
+    fn the_dependencies_of_a_path_library_are_audited() -> TestResult {
         let round = run(audit(Format::Text), &library_responses()?, Verbosity::Normal);
 
         let report = round_report(round).ok_or("not done")?;
@@ -207,7 +211,7 @@ lit = { version = \"3.0.0\", integrity = \"sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn no_advisory_is_clean_and_silent() -> Fallible {
+    fn no_advisory_is_clean_and_silent() -> TestResult {
         let report = report(&[], Format::Text)?;
 
         assert_eq!(report.lines, [""; 0]);

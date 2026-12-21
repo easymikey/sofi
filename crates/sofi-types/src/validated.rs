@@ -179,7 +179,9 @@ pub fn collect<T, E>(results: impl IntoIterator<Item = Validated<T, E>>) -> Vali
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use alloc::rc::Rc;
+
+    use crate::validated::{NonEmptyVec, Validated, collect, zip};
 
     #[test]
     fn vector_conversion_requires_a_head_and_preserves_order() {
@@ -217,8 +219,6 @@ mod tests {
 
     #[test]
     fn drops_successes_as_it_drains_mixed_results_after_failure() {
-        use alloc::rc::Rc;
-
         let value = Rc::new(());
         let results =
             (0..6).inspect(|&i| assert!(i < 2 || Rc::strong_count(&value) == 1)).map(|i| match i {

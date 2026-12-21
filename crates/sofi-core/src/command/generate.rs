@@ -5,20 +5,24 @@ pub(crate) mod libraries;
 pub(crate) mod work;
 
 use alloc::{
+    borrow::Cow,
     collections::{BTreeMap, btree_map::Entry},
     sync::Arc,
 };
 use std::path::{Path, PathBuf};
 
-pub(crate) use libraries::Error;
-use work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Generations};
+use sofi_types::codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob};
 
 use crate::{
-    codegen::{Backend, Diagnostic, Errors, Layout, Loader, RenameRule, TagGlob},
-    command::Command,
+    command::{
+        Command,
+        generate::work::{
+            CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, Generations,
+        },
+    },
     diagnostics,
     plan::{Plan, Project, answer::Generated},
-    report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report},
+    report::{ExitStatus, FileChangeConflict, FileChanges, FileOp, Format, Report, WritePolicy},
 };
 
 /// Writes the Rust modules of each job, and the custom data files.
@@ -123,9 +127,9 @@ pub struct RunOptions {
 
 /// The jobs, asked of the generator, and how to report what it says.
 #[derive(Debug)]
-pub(crate) struct GenerationPlan {
-    pub(crate) request: CodegenRequest,
-    pub(crate) run: RunOptions,
+pub(in crate::command) struct GenerationPlan {
+    pub(in crate::command) request: CodegenRequest,
+    pub(in crate::command) run: RunOptions,
 }
 
 impl Generations for GenerationPlan {
@@ -170,13 +174,16 @@ impl Command for Generate {
 }
 
 /// The report of what the generator answered.
-pub(crate) fn generation_report(generated: Generated<GenerationPlan>) -> Report {
+fn generation_report(generated: Generated<GenerationPlan>) -> Report {
     let (generation, response) = generated.into_parts();
     generation.report(response)
 }
 
 impl GenerationPlan {
-    pub(super) fn report(self, response: Result<CodegenResponse, Vec<String>>) -> Report {
+    pub(in crate::command) fn report(
+        self,
+        response: Result<CodegenResponse, Vec<String>>,
+    ) -> Report {
         match response {
             Err(lines) => Report { stderr: lines, status: ExitStatus::Error, ..Report::default() },
             Ok(response) => self.run.report_response(response),
@@ -251,7 +258,10 @@ fn record_job(
 
 /// Merge jobs in order. A conflict permanently excludes its path, even if a
 /// later job agrees with an earlier one. Emit it once at the conflicting job.
-pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format: Format) -> Report {
+pub(in crate::command) fn combine_reports(
+    reports: impl IntoIterator<Item = Report>,
+    format: Format,
+) -> Report {
     let mut paths = BTreeMap::new();
     let mut jobs: Vec<_> =
         reports.into_iter().map(|report| record_job(&mut paths, report, format)).collect();
@@ -265,22 +275,29 @@ pub(super) fn combine_reports(reports: impl IntoIterator<Item = Report>, format:
     }
 }
 
-fn file_changes(run: RunOptions, changes: &CodegenChanges) -> FileChanges {
+fn file_changes(run: RunOptions, changes: Cow<'_, CodegenChanges>) -> FileChanges {
     if run.check {
         return FileChanges::new();
     }
-    let after_writes = changes.write.iter().fold(FileChanges::new(), |plan, (path, (_, new))| {
-        plan.with_generated_write(path.clone(), new.as_bytes().to_vec(), Some(changes.root.clone()))
+    let CodegenChanges { root, write, remove, .. } = changes.into_owned();
+    let writes = write.into_iter().map(|(path, (original, new))| {
+        let policy = WritePolicy::Reconciled { guard_root: root.clone(), original };
+        (path, FileOp::Write { bytes: new.into_bytes(), policy })
     });
-    changes.remove.keys().fold(after_writes, |plan, path| {
-        plan.with_generated_remove(path.clone(), changes.root.clone())
-    })
+    let removals = remove.into_iter().map(|(path, old)| {
+        (path, FileOp::Remove { guard_root: root.clone(), original: Some(old) })
+    });
+    writes.chain(removals).collect()
 }
 
 impl RunOptions {
     /// What one job's `changes` write and say: under `--check` nothing is done
     /// and the changes are drift.
     pub fn report(self, changes: &CodegenChanges) -> Report {
+        self.job_report(Cow::Borrowed(changes))
+    }
+
+    fn job_report(self, changes: Cow<'_, CodegenChanges>) -> Report {
         let drift = !changes.write.is_empty() || !changes.remove.is_empty();
         let status = match (self.check, drift) {
             (true, true) => ExitStatus::Failure,
@@ -292,7 +309,7 @@ impl RunOptions {
             (true, Format::Text) => changes.features_table().into_iter().collect(),
             (false, _) | (true, Format::Json) => Vec::new(),
         };
-        let messages = change_lines(self, changes);
+        let messages = change_lines(self, &changes);
         let (lines, stderr) = match self.format {
             Format::Json => (table.into_iter().chain(messages).collect(), Vec::new()),
             Format::Text => (table, messages),
@@ -309,7 +326,7 @@ impl RunOptions {
             Err(errors) => error_report(errors),
         };
         let job_reports = jobs.into_iter().map(|job| match job {
-            Ok(changes) => self.report(&changes),
+            Ok(changes) => self.job_report(Cow::Owned(changes)),
             Err(errors) => error_report(errors),
         });
         combine_reports(job_reports.chain([custom_data_report]), self.format)
@@ -419,9 +436,22 @@ fn diff(path: &Path, old: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
+    use alloc::sync::Arc;
+    use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
 
-    use super::*;
+    use rstest::rstest;
+    use sofi_types::codegen::{self, Diagnostic, Errors};
+
+    use crate::{
+        command::generate::{
+            RunOptions, combine_reports, error_report,
+            work::{CodegenChanges, CodegenResponse},
+        },
+        diagnostics,
+        report::{ExitStatus, Expected, FileOp, FileRole, Format, Report, WritePolicy},
+    };
 
     const RUN: RunOptions = RunOptions { check: false, features: false, format: Format::Text };
 
@@ -494,10 +524,7 @@ mod tests {
     #[test]
     fn a_failed_job_does_not_keep_the_others_from_being_written() {
         let report = combine_reports(
-            [
-                error_report(Arc::new(Errors::from(crate::codegen::Error::OutDir))),
-                RUN.report(&written()),
-            ],
+            [error_report(Arc::new(Errors::from(codegen::Error::OutDir))), RUN.report(&written())],
             Format::Text,
         );
 
@@ -508,8 +535,6 @@ mod tests {
 
     #[test]
     fn root_empty_output_and_parent_custom_data_keep_independent_guard_roots() {
-        use crate::report::{FileRole, WritePolicy};
-
         let response = CodegenResponse {
             jobs: vec![Ok(CodegenChanges {
                 root: PathBuf::new(),
@@ -525,7 +550,7 @@ mod tests {
             report.changes.get(Path::new("ui.rs")),
             Some(&FileOp::Write {
                 bytes: b"pub fn ui() {}\n".to_vec(),
-                policy: WritePolicy::generated(Some(PathBuf::new()), None, FileRole::Ordinary),
+                policy: WritePolicy::Reconciled { guard_root: PathBuf::new(), original: None },
             })
         );
         assert_eq!(
@@ -551,8 +576,6 @@ mod tests {
 
     #[test]
     fn merge_reports_preserves_guarded_project_and_rejects_path_collisions() {
-        use crate::report::{Expected, WritePolicy};
-
         let project_report = Report::config_edit("sofi.toml".into(), "[pins]\n".into());
         let first_gen = RUN.report(&CodegenChanges {
             root: "out".into(),
@@ -659,8 +682,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn json_omits_only_the_file_with_a_non_utf8_path() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-
         let changes = CodegenChanges {
             keep: [PathBuf::from(OsStr::from_bytes(b"\xff")), "ok.rs".into()].into(),
             ..CodegenChanges::default()

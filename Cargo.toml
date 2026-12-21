@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tests", "tests/compile", "tests/typed-maud"]
+members = ["crates/*", "tests", "tests/common", "tests/compile", "tests/typed-maud"]
 
 [workspace.package]
 edition = "2024"
@@ -45,11 +45,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.10"
 similar = "2.7"
-sofi = { path = "crates/sofi", version = "=0.5.0", default-features = false }
-sofi-core = { path = "crates/sofi-core", version = "=0.5.0", default-features = false }
-sofi-io = { path = "crates/sofi-io", version = "=0.5.0" }
-sofi-macros = { path = "crates/sofi-macros", version = "=0.5.0" }
-sofi-types = { path = "crates/sofi-types", version = "=0.5.0", default-features = false }
+sofi = { path = "crates/sofi", version = "0.5.0", default-features = false }
+sofi-codegen = { path = "crates/sofi-codegen", version = "0.1.0", default-features = false }
+sofi-core = { path = "crates/sofi-core", version = "0.5.0", default-features = false }
+sofi-fs = { path = "crates/sofi-fs", version = "0.1.0" }
+sofi-macros = { path = "crates/sofi-macros", version = "0.5.0" }
+sofi-test-common = { path = "tests/common" }
+sofi-types = { path = "crates/sofi-types", version = "0.5.0", default-features = false }
 strsim = "0.11"
 syn = { version = "3", default-features = false, features = ["parsing", "printing"] }
 tar = { version = "0.4", default-features = false }
@@ -207,9 +209,9 @@ unnecessary_wraps = "deny"
 unused_self = "deny"
 
 [workspace.metadata.release]
-shared-version = true
-tag-name = "v{{version}}"
-pre-release-commit-message = "chore: release"
+shared-version = false
+tag-name = "{{crate_name}}-v{{version}}"
+pre-release-commit-message = "chore({{crate_name}}): release {{version}}"
 allow-branch = ["main"]
 push = false
 publish = false
@@ -225,6 +227,3 @@ cargo-hack = { version = "0.6.46", locked = true }
 cargo-release = { version = "1.1.7", locked = true }
 committed = { version = "1.1.12", locked = true }
 cargo-sort = { version = "2.1.4", locked = true }
-
-[profile.dev.build-override]
-opt-level = 2

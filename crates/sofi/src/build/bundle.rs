@@ -1,30 +1,29 @@
 //! Built-in zero-Node ESM dependency tracer and Oxc bundler (`--used` and `--bundle`).
 
 mod error;
-mod link;
-mod registry;
+pub(in crate::build) mod link;
+pub(in crate::build) mod registry;
 mod trace;
 
 pub use error::BundleError;
-pub(super) use link::bundle_entries;
 pub use link::{BundledJs, bundle_esm};
 pub use registry::PackageRegistry;
-pub(super) use registry::{RegisteredPackage, preloaded};
 pub use trace::reachable_package_files;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use super::{
-        link::minify_esm,
-        registry::{browser_resolver, canonicalize_or_keep},
+    use crate::build::bundle::{
+        error::BundleError,
+        link::{BundledJs, bundle_esm, minify_esm},
+        registry::{PackageRegistry, browser_resolver, canonicalize_or_keep, preloaded},
+        trace::reachable_package_files,
     };
-    use crate::PackageId;
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;
     use oxc_span::SourceType;
     use sha2::{Digest as _, Sha256};
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
+    use sofi_types::package_name::PackageId;
     use std::{
         collections::{BTreeMap, BTreeSet},
         fmt::Write as _,
@@ -123,8 +122,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let pkg_a = tmp.path().join("kit");
         let pkg_b = tmp.path().join("lit");
-        sofi_io::create_dir_all(pkg_a.join("dist")).unwrap();
-        sofi_io::create_dir_all(pkg_b.join("sub")).unwrap();
+        sofi_fs::create_dir_all(pkg_a.join("dist")).unwrap();
+        sofi_fs::create_dir_all(pkg_b.join("sub")).unwrap();
 
         fixture::write(
             pkg_a.join("package.json"),
@@ -486,7 +485,7 @@ mod tests {
         let outside = tmp.path().join("outside.js");
         fixture::write(&outside, "export const SECRET = 1;").unwrap();
         let pkg = tmp.path().join("pkg");
-        sofi_io::create_dir_all(&pkg).unwrap();
+        sofi_fs::create_dir_all(&pkg).unwrap();
         fixture::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./index.js":"./index.js"}}"#,
@@ -513,7 +512,7 @@ mod tests {
     fn anonymous_default_export_asi_and_cyclic_function_exports_bundle_cleanly() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = tmp.path().join("pkg");
-        sofi_io::create_dir_all(&pkg).unwrap();
+        sofi_fs::create_dir_all(&pkg).unwrap();
         fixture::write(
             pkg.join("package.json"),
             r#"{"name":"ui","version":"1.0.0","exports":{"./a.js":"./a.js","./b.js":"./b.js"}}"#,

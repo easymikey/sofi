@@ -7,7 +7,7 @@ use std::{
 
 use sofi_core::integrity::Integrity;
 
-use crate::support::{MiniRegistry, TestResult, stderr, stdout, tarball_integrity};
+use crate::support::{MiniRegistry, TestResult};
 
 /// The files under `dir`, relative and sorted.
 fn listed(dir: &Path) -> io::Result<Vec<String>> {
@@ -159,7 +159,15 @@ fn assert_public_aliases(dir: &Path, map: &serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::npm::manifest::{
+        alias_project, assert_public_aliases, cache_lit, contents, fetch, library, listed,
+        run_with_cache, vendor, vendor_from,
+    };
+    use crate::support::{MiniRegistry, stderr, stdout, tarball_integrity};
+    use sofi_core::integrity::Integrity;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     #[test]
     fn gen_and_vendor_agree_on_public_dependency_aliases() {
@@ -287,8 +295,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn vendor_gives_a_copied_file_the_mode_of_its_source() {
-        use std::os::unix::fs::PermissionsExt;
-
         // given a library with an executable script and no dependencies
         let registry = MiniRegistry::start(None).unwrap();
         let tmp = library(&registry, "").unwrap();

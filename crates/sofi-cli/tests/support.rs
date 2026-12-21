@@ -149,7 +149,7 @@ fn serve_registry(
     advisories: &'static str,
     sender: mpsc::Sender<Option<String>>,
 ) -> io::Result<String> {
-    sofi_testkit::serve_registry(move |base, path, authorization| {
+    sofi_test_common::serve_registry(move |base, path, authorization| {
         // Record before replying, so a client that has its answer has been counted.
         drop(sender.send(authorization.map(str::to_owned)));
         let bearer = authorization.and_then(|value| value.strip_prefix("Bearer "));
@@ -195,7 +195,7 @@ fn answer(path: &str, authorized: bool, base: &str, advisories: &str) -> (&'stat
 
 #[cfg(test)]
 mod tests {
-    use super::{ADVISORIES, answer};
+    use crate::support::{ADVISORIES, answer};
 
     #[test]
     fn scoped_packument_requires_encoded_slash() {

@@ -46,7 +46,7 @@ async fn main() -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{app, ui};
+    use crate::{app, ui};
     use axum::{
         body::{Body, to_bytes},
         http::{Request, StatusCode},

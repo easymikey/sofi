@@ -1,13 +1,16 @@
-//! `sofi why`: the entries of `[dependencies]` that pull a package in.
+//! `sofi why`: direct dependencies that bring a package into the project.
 
 use alloc::collections::{BTreeMap, VecDeque, btree_map};
 use std::path::PathBuf;
 
+use sofi_types::package_name::PackageName;
+
 use crate::{
-    command::{Command, PathLibraries, ProjectRoots},
+    command::{
+        Command, PathLibraries, ProjectRoots, ResolutionPolicy, read_document, resolve_project,
+    },
     config::{Section, displayed_value},
-    error,
-    package_name::PackageName,
+    diagnostics, error,
     plan::{
         Plan, Project,
         answer::{Read, Resolved},
@@ -31,9 +34,9 @@ pub struct Why {
 
 impl Command for Why {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        super::resolve_project(project, self, Why::project_roots)
-            .try_map(DependencyChains::of) //                    pure:   the search -> the chains to the package
-            .report() //                                         pure:   DependencyChains -> Report
+        resolve_project(project, self, Why::project_roots)
+            .try_map(DependencyChains::from_resolution) // pure:   the search -> the chains to the package
+            .report() //                                   pure:   DependencyChains -> Report
     }
 
     fn format(&self) -> Format {
@@ -57,7 +60,7 @@ pub enum Error {
     },
     /// The config file has no entry at all.
     #[error("nothing in {} of {} needs {}", Section::Dependencies.in_file(path), path.display(), displayed_value(.package))]
-    #[diagnostic(code(SOFI0907), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0907), help("{}", diagnostics::native_help(self)))]
     NoEntries {
         /// The name asked for.
         package: String,
@@ -69,31 +72,31 @@ pub enum Error {
 /// The package to explain and the config entries named in diagnostics.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct WhyQuery {
+struct ChainQuery {
     package: String,
     path: PathBuf,
-    names: Vec<String>,
+    entries: Vec<String>,
 }
 
-impl super::RootPolicy for WhyQuery {}
+impl ResolutionPolicy for ChainQuery {}
 
 impl Why {
     /// The config file read.
     fn project_roots(
         read: Read<Self>,
-    ) -> Result<ProjectRoots<WhyQuery, PathLibraries>, error::Error> {
-        let (Why { package, .. }, _, doc, registries) = super::document(read)?;
-        let (libraries, config) = PathLibraries::with_config(&doc, registries, None)?;
+    ) -> Result<ProjectRoots<ChainQuery, PathLibraries>, error::Error> {
+        let (Why { package, .. }, _, doc, registries) = read_document(read)?;
+        let (libraries, config) = PathLibraries::for_resolution(&doc, registries, None)?;
         Ok(ProjectRoots::new(
             config,
             libraries,
-            WhyQuery { package, path: doc.path().to_owned(), names: doc.names() },
+            ChainQuery { package, path: doc.path().to_owned(), entries: doc.names() },
         ))
     }
 }
 
 /// The shortest chain from this entry to `package`, if one exists.
-fn entry_chain(
+fn shortest_chain(
     prefix: Option<&str>,
     roots: &[(PackageName, Requirement)],
     package: &str,
@@ -151,18 +154,16 @@ struct DependencyChains {
 impl DependencyChains {
     /// The chain from each entry that reaches the package, or an error naming
     /// the entries when none does.
-    fn of(resolved: Resolved<ProjectRoots<WhyQuery>>) -> Result<Self, error::Error> {
-        let (ProjectRoots { config, libraries, command_data }, resolution) = resolved.into_parts();
-        let WhyQuery { package, path, names: entries } = command_data;
+    fn from_resolution(resolved: Resolved<ProjectRoots<ChainQuery>>) -> Result<Self, error::Error> {
+        let (ProjectRoots { config, libraries, policy }, resolution) = resolved.into_parts();
+        let ChainQuery { package, path, entries } = policy;
         let registry_roots =
             config.requirements().iter().map(|root| (None, core::slice::from_ref(root)));
-        let library_roots = libraries
-            .requirements_by_library
-            .iter()
-            .map(|(key, roots)| (Some(key.as_str()), roots.as_slice()));
+        let library_roots =
+            libraries.by_entry.iter().map(|(key, roots)| (Some(key.as_str()), roots.as_slice()));
         let chains: Vec<_> = registry_roots
             .chain(library_roots)
-            .filter_map(|(prefix, roots)| entry_chain(prefix, roots, &package, &resolution))
+            .filter_map(|(prefix, roots)| shortest_chain(prefix, roots, &package, &resolution))
             .collect();
         match (chains.is_empty(), entries.is_empty()) {
             (false, _) => Ok(Self { package, chains }),
@@ -190,18 +191,25 @@ impl IntoReport for DependencyChains {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use alloc::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use miette::Diagnostic as _;
+    use rstest::rstest;
+    use sofi_types::{package_name::PackageName, range::ParseError, registry_url::RegistryUrl};
+
     use crate::{
+        TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::why::{Error, Why},
+        error,
         event::Verbosity,
-        exchange::{Registry, Request, Requests, Responses},
+        exchange::{Request, Requests, Responses},
         file::{self, File},
-        registry_url::RegistryUrl,
+        npmrc::{Registry, Tokens},
+        report::Format,
         secret::Text,
     };
-    use rstest::rstest;
-
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
 
     /// `kit` asks for `icons`, `icons` for `kit` again; `lit` for nothing; the
     /// folder `ui` asks for `icons`.
@@ -226,13 +234,13 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         )
     }
 
-    fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    fn responses(config: &str) -> TestResult<Responses> {
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [("kit", KIT), ("icons", ICONS), ("lit", LIT)]
             .into_iter()
             .map(|(name, text)| Ok((key(name)?, Ok(text.into()))))
-            .collect::<Result<_, crate::range::ParseError>>()?;
+            .collect::<Result<_, ParseError>>()?;
         // A library folder is read by the path the config gives, beside the config file.
         Ok(Responses {
             read: sofi_toml_only([found("sofi.toml", config), found("ui/package.json", UI)]),
@@ -242,11 +250,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         })
     }
 
-    fn lines(
-        package: &str,
-        format: Format,
-        config: &str,
-    ) -> Result<Vec<String>, Box<dyn core::error::Error>> {
+    fn lines(package: &str, format: Format, config: &str) -> TestResult<Vec<String>> {
         let round = run(why(package, format), &responses(config)?, Verbosity::Normal);
         Ok(round_report(round).ok_or("not done")?.lines)
     }
@@ -284,7 +288,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         #[case] package: &str,
         #[case] format: Format,
         #[case] expected: &[&str],
-    ) -> Fallible {
+    ) -> TestResult {
         assert_eq!(lines(package, format, CONFIG)?, expected);
         Ok(())
     }
@@ -309,7 +313,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         #[case] package: &str,
         #[case] config: &str,
         #[case] expected: &[&str],
-    ) -> Fallible {
+    ) -> TestResult {
         let round = run(why(package, Format::Text), &responses(config)?, Verbosity::Normal);
 
         let error = round_error(round).ok_or("did not fail")?;
@@ -334,7 +338,6 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         "run sofi add <package> to add a library", "SOFI0907"
     )]
     fn a_refusal_has_a_help(#[case] error: Error, #[case] help: &str, #[case] code: &str) {
-        use miette::Diagnostic as _;
         let failure = error::Error::from(error);
         assert!(failure.code().is_none());
         let cause = failure.diagnostic_source().unwrap();
@@ -363,8 +366,8 @@ ui = { path = \"ui\", output = \"ui.rs\" }
     fn shortest_chain_preserves_order(
         #[case] roots: &[(&str, &str)],
         #[case] expected: &str,
-    ) -> Fallible {
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+    ) -> TestResult {
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument = [
             ("root", dep_packument(roots)),
@@ -377,7 +380,7 @@ ui = { path = \"ui\", output = \"ui.rs\" }
         ]
         .into_iter()
         .map(|(name, text)| Ok((key(name)?, Ok(text.as_str().into()))))
-        .collect::<Result<_, crate::range::ParseError>>()?;
+        .collect::<Result<_, ParseError>>()?;
         let config = r#"[dependencies]
 root = "^1"
 ui = { path = "ui", output = "ui.rs" }

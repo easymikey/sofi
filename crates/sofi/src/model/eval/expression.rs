@@ -1,23 +1,23 @@
 //! TypeScript AST dispatch and constant expression evaluation.
 
-use super::conditional::eval_conditional;
-use super::index::{eval_indexed_access, eval_operator};
-use super::ir::{
+use crate::model::eval::conditional::eval_conditional;
+use crate::model::eval::index::{eval_indexed_access, eval_operator};
+use crate::model::eval::ir::{
     ComputedField, EvalObject, EvalTupleElem, EvalType, TupleKind, make_intersection, make_union,
     number_literal, prop_key_string,
 };
-use super::object::{eval_mapped, eval_members, prop_key};
-use super::printer::format_ts_type;
-use super::references::{eval_import_common, eval_type_query, eval_type_ref};
-use super::template::{eval_tpl_lit, tpl_quasi_str};
-use super::{EvalScope, EvalState, record_cutoff, span_pair, tick_state};
+use crate::model::eval::object::{eval_mapped, eval_members, prop_key};
+use crate::model::eval::printer::format_ts_type;
+use crate::model::eval::references::{eval_import_common, eval_type_query, eval_type_ref};
+use crate::model::eval::template;
+use crate::model::eval::{EvalScope, EvalState, record_cutoff, span_pair, tick_state};
 use crate::model::typescript::unparen;
-use crate::model::{HostKind, Presence, UnionMember};
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ObjectPropertyKind, TSLiteral, TSTupleElement, TSType,
 };
+use sofi_codegen::ir::{HostKind, Presence, UnionMember};
 
-pub(super) fn eval_ts_type<'ar, 'a>(
+pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     ty: &'a TSType<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -37,7 +37,7 @@ pub(super) fn eval_ts_type<'ar, 'a>(
         TSType::TSSymbolKeyword(_) => EvalType::Symbol,
         TSType::TSObjectKeyword(_) => EvalType::ObjectKeyword,
         TSType::TSLiteralType(lit) => eval_lit(&lit.literal),
-        TSType::TSTemplateLiteralType(tpl) => eval_tpl_lit(scope, tpl, state),
+        TSType::TSTemplateLiteralType(literal) => template::evaluate(scope, literal, state),
         TSType::TSArrayType(arr) => eval_array(scope, &arr.element_type, ty, state),
         TSType::TSTupleType(tuple) => eval_tuple(scope, &tuple.element_types, state),
         TSType::TSTypeLiteral(lit) => {
@@ -82,17 +82,18 @@ fn eval_lit<'a>(lit: &TSLiteral<'a>) -> EvalType<'a> {
         TSLiteral::BigIntLiteral(bi) => {
             EvalType::StringLit { value: bi.value.as_str().to_owned(), label: None }
         }
-        TSLiteral::TemplateLiteral(tpl) => {
-            let value = tpl.quasis.first().map(tpl_quasi_str).unwrap_or_default().to_owned();
+        TSLiteral::TemplateLiteral(literal) => {
+            let value =
+                literal.quasis.first().map(template::quasi_text).unwrap_or_default().to_owned();
             EvalType::StringLit { value, label: None }
         }
-        TSLiteral::UnaryExpression(u) => {
-            crate::numbers::unary(u).map(number_literal).unwrap_or(EvalType::Unknown)
+        TSLiteral::UnaryExpression(unary) => {
+            crate::numbers::unary_literal(unary).map(number_literal).unwrap_or(EvalType::Unknown)
         }
     }
 }
 
-pub(super) fn eval_array<'ar, 'a>(
+pub(in crate::model::eval) fn eval_array<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     elem_ty: &'a TSType<'a>,
     array_ty: &'a TSType<'a>,
@@ -147,7 +148,7 @@ fn tuple_rest(ty: EvalType<'_>) -> Vec<EvalTupleElem<'_>> {
     vec![EvalTupleElem { ty, kind: TupleKind::Rest }]
 }
 
-pub(super) fn eval_const_expr<'ar, 'a>(
+pub(in crate::model::eval) fn eval_const_expr<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     expr: &'a Expression<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -165,7 +166,7 @@ pub(super) fn eval_const_expr<'ar, 'a>(
         Expression::BooleanLiteral(b) => EvalType::BooleanLit(b.value),
         Expression::NullLiteral(_) => EvalType::Null,
         Expression::UnaryExpression(_) | Expression::BinaryExpression(_) => {
-            crate::numbers::constant(expr, |_| None)
+            crate::numbers::evaluate(expr, |_| None)
                 .map(number_literal)
                 .unwrap_or(EvalType::Unresolved)
         }
@@ -257,7 +258,7 @@ fn eval_const_obj_prop<'ar, 'a>(
     Some(ComputedField { key, optional: false, value })
 }
 
-pub(super) fn enum_object<'a>(members: Vec<UnionMember>) -> EvalType<'a> {
+pub(in crate::model::eval) fn enum_object<'a>(members: Vec<UnionMember>) -> EvalType<'a> {
     EvalType::Object(
         members.into_iter().map(EvalType::from).filter_map(enum_member_field).collect(),
     )

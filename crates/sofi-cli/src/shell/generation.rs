@@ -8,11 +8,11 @@ use sofi_core::{
         self, FileFinding, Kept, LintRequest, Manifest, ManifestComparison, ManifestDiff, Selection,
     },
     exchange::InCache,
-    file::{Cause, Error as FileError},
+    file::{self, Cause},
     package_json::PackageJson,
 };
 
-use super::{in_cache, read_text};
+use crate::shell::{filesystem::read_text, registry::in_cache};
 
 /// Compares the selected elements of the two manifests as the generated Rust sees them.
 pub(crate) fn compare_manifests(
@@ -30,30 +30,30 @@ pub(crate) fn compare_manifests(
 /// needs for it: a file is its own path; a cached manifest is found through
 /// the `customElements` of its package.json, in the cache only when it holds
 /// the directory the integrity `manifest` names.
-fn resolve_manifest<'c>(
-    cache: Option<&'c Cache>,
+fn resolve_manifest<'cache>(
+    cache: Option<&'cache Cache>,
     manifest: &Manifest,
-) -> Result<(PathBuf, Option<&'c Cache>), elements::Error> {
+) -> Result<(PathBuf, Option<&'cache Cache>), elements::Error> {
     let unreadable = |source| elements::Error::Unreadable { manifest: manifest.clone(), source };
     let (id, integrity) = match manifest {
         Manifest::File(path) => return Ok((path.clone(), None)),
         Manifest::Cached(release) => (&release.0, &release.1),
     };
-    let uncached = || unreadable(FileError::Uncached(id.clone()));
-    let cache = cache.ok_or_else(uncached)?;
-    let InCache::Dir(library) = in_cache(Some(cache), integrity) else {
+    let uncached = || unreadable(file::Error::Uncached(id.clone()));
+    let package_cache = cache.ok_or_else(uncached)?;
+    let InCache::Dir(package_dir) = in_cache(Some(package_cache), integrity) else {
         return Err(uncached());
     };
-    let package_json = library.join("package.json");
+    let package_json = package_dir.join("package.json");
     let text = read_text(&package_json).map_err(|error| {
-        unreadable(FileError::Read { path: package_json.clone(), cause: Cause::from(&error) })
+        unreadable(file::Error::Read { path: package_json.clone(), cause: Cause::from(&error) })
     })?;
     let path = serde_json::from_str::<PackageJson>(&text)
         .ok()
         .and_then(|package| package.custom_elements_target())
-        .map(|target| target.join_under(&library))
+        .map(|target| target.join_under(&package_dir))
         .ok_or_else(|| elements::Error::NoElements { manifest: manifest.clone() })?;
-    Ok((path, Some(cache)))
+    Ok((path, Some(package_cache)))
 }
 
 /// Generates the selected elements of one manifest. An empty selection returns `None`.
@@ -62,14 +62,15 @@ fn generate_selection(
     manifest: &Manifest,
     selection: &Selection,
 ) -> Result<Option<sofi::GeneratedModule>, elements::Error> {
-    let (path, cache) = resolve_manifest(cache, manifest)?;
-    let elements = sofi::html::Elements::new(&path)
+    let (path, manifest_cache) = resolve_manifest(cache, manifest)?;
+    let selected = sofi::html::Elements::new(&path)
         .only(selection.only.iter().cloned())
         .except(selection.except.iter().cloned());
-    let elements = selection.types.iter().fold(elements, sofi::Elements::types);
-    let elements =
-        cache.into_iter().fold(elements, |elements, cache| elements.cache(cache.clone()));
-    let empties = |error: &sofi::Error| {
+    let typed = selection.types.iter().fold(selected, sofi::Elements::types);
+    let elements = manifest_cache
+        .into_iter()
+        .fold(typed, |builder, package_cache| builder.cache(package_cache.clone()));
+    let is_empty_selection = |error: &sofi::Error| {
         matches!(error, sofi::Error::NothingSelected { .. } | sofi::Error::NoElements { .. })
     };
     elements.generate().map(Some).or_else(|errors| {
@@ -77,7 +78,7 @@ fn generate_selection(
         let reasons = errors.iter().map(error_chain).collect();
         errors
             .iter()
-            .all(empties)
+            .all(is_empty_selection)
             .then_some(None)
             .ok_or_else(|| elements::Error::Generator { manifest: manifest.clone(), reasons })
     })
@@ -141,8 +142,11 @@ pub(crate) fn lint_markup(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
 
-    use super::*;
+    use sofi_core::elements::{self, LintRequest};
+
+    use crate::shell::generation::lint_markup;
 
     #[test]
     fn each_tag_a_rename_breaks_is_its_own_reason() {

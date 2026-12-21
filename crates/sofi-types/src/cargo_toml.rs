@@ -1,4 +1,4 @@
-//! The way to the config in a `Cargo.toml`: its `[package.metadata.sofi]` table.
+//! Sofi configuration in `[package.metadata.sofi]`.
 
 /// A `Cargo.toml` read for its `[package.metadata.sofi]` table alone, as a
 /// `T`; the rest of the file is the business of cargo.

@@ -11,13 +11,11 @@ use std::{
 use oxc_resolver::{FileSystem, FileSystemOs};
 #[cfg(feature = "packages")]
 use serde::{Deserialize, de::IgnoredAny};
-#[cfg(all(test, feature = "packages"))]
-use sofi_types::package_name::PackageName;
 #[cfg(feature = "packages")]
 use sofi_types::{cargo_toml::CargoToml, integrity::Integrity, pin::Pins};
 
 #[cfg(feature = "packages")]
-use crate::Error;
+use sofi_types::codegen::Error;
 
 pub(crate) mod exports;
 #[cfg(test)]
@@ -70,7 +68,7 @@ impl Cache {
     /// ```
     #[must_use]
     pub fn user() -> Option<Self> {
-        Self::from_env(env_path)
+        Self::from_env(crate::build_host::env_path)
     }
 
     pub(crate) fn from_env(var: impl FnMut(&'static str) -> Option<PathBuf>) -> Option<Self> {
@@ -99,12 +97,6 @@ impl Cache {
     pub(crate) fn npm(&self) -> PathBuf {
         self.root.join("npm")
     }
-}
-
-/// The non-empty environment variable `name`, as a path.
-#[cfg(feature = "packages")]
-pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
-    sofi_io::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 /// The root of the user's cache with the environment given as a function.
@@ -212,7 +204,7 @@ impl PackageDir {
     /// let tmp = tempfile::tempdir()?;
     /// let tiny = sofi::Cache::new(tmp.path()).package(&"sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==".parse::<Integrity>()?);
     /// # fn unpack(dir:&std::path::Path) -> std::io::Result<()> {
-    /// #     sofi_io::replace(&dir.join("package.json"), b"{}")
+    /// #     sofi_fs::replace(&dir.join("package.json"), b"{}")
     /// # }
     /// tiny.store(unpack)?;
     /// assert!(tiny.exists());
@@ -225,15 +217,15 @@ impl PackageDir {
 
     fn place(&self, unpack: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let parent = self.path().parent().ok_or(io::ErrorKind::InvalidInput)?;
-        sofi_io::create_dir_all(parent)?;
+        sofi_fs::create_dir_all(parent)?;
         Self::require_dir(&FileSystemOs, parent)?;
-        let staging = sofi_io::staging_dir(parent)?;
+        let staging = sofi_fs::staging_dir(parent)?;
         unpack(staging.path())?;
         match Self::check_at(&FileSystemOs, staging.path()) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Self::invalid_manifest()),
             result => result,
         }?;
-        sofi_io::rename(staging.path(), self.path())?;
+        sofi_fs::rename(staging.path(), self.path())?;
         drop(staging.keep());
         Ok(())
     }
@@ -251,7 +243,7 @@ struct PinsOnly {
 /// The bytes of the file `path`; none when there is no such file.
 #[cfg(feature = "packages")]
 fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, Error> {
-    match crate::files::read::text_bytes(path) {
+    match sofi_fs::read_text_bytes(path) {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::Read { path: path.to_path_buf(), source }),
         Ok(bytes) => Ok(Some(bytes)),
@@ -314,9 +306,15 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
 #[cfg(test)]
 #[cfg(feature = "packages")]
 mod tests {
-    use super::*;
+    use crate::packages::{Cache, PackageDir, sofi_toml_pins, user_root};
     use crate::test_support::integrity;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
+    use sofi_types::codegen::Error;
+    use sofi_types::{integrity::Integrity, package_name::PackageName};
+    use std::{
+        io,
+        path::{Path, PathBuf},
+    };
 
     /// The cache root when the environment holds `vars`.
     fn root(vars: &[(&str, &str)]) -> Option<PathBuf> {
@@ -414,7 +412,7 @@ mod tests {
     fn cache_links_require_a_regular_manifest() {
         let tmp = tempfile::tempdir().unwrap();
         let package = Cache::new(tmp.path()).package(&integrity(b"tiny"));
-        sofi_io::create_dir_all(package.path()).unwrap();
+        sofi_fs::create_dir_all(package.path()).unwrap();
         assert!(!package.exists());
         fixture::create_dir(package.path().join("package.json")).unwrap();
         assert!(!package.exists());
@@ -430,7 +428,7 @@ mod tests {
         fixture::create_dir(cache.npm()).unwrap();
         fixture::symlink(outside.path(), package.path().parent().unwrap()).unwrap();
         assert!(package.store(|dir| fixture::write(dir.join("package.json"), "{}")).is_err());
-        assert_eq!(sofi_io::read_dir(outside.path()).unwrap().count(), 0);
+        assert_eq!(sofi_fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     #[rstest::rstest]
@@ -448,8 +446,8 @@ mod tests {
             manifest(&dir.join("package.json"))
         });
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::InvalidData);
-        assert!(!sofi_io::exists(tiny.path()));
-        assert_eq!(sofi_io::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 0);
+        assert!(!sofi_fs::exists(tiny.path()));
+        assert_eq!(sofi_fs::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 0);
 
         tiny.store(|dir| fixture::write(dir.join("package.json"), "{}")).unwrap();
         assert!(tiny.exists());
@@ -461,7 +459,7 @@ mod tests {
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
         tiny.store(|_| tiny.store(|dir| fixture::write(dir.join("package.json"), "{}"))).unwrap();
         assert_eq!(fixture::read_text(tiny.path().join("package.json")).unwrap(), "{}");
-        assert_eq!(sofi_io::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(sofi_fs::read_dir(tiny.path().parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]
@@ -470,9 +468,9 @@ mod tests {
         let tiny = Cache::new(tmp.path()).package(&integrity(b"tiny"));
         let failed = tiny.store(writes_then_fails);
         assert!(failed.is_err());
-        assert!(!sofi_io::exists(tiny.path()));
+        assert!(!sofi_fs::exists(tiny.path()));
         let beside = tiny.path().parent().unwrap();
-        assert_eq!(sofi_io::read_dir(beside).unwrap().count(), 0);
+        assert_eq!(sofi_fs::read_dir(beside).unwrap().count(), 0);
     }
 
     fn write_both(outer: &Path, second: &PackageDir) -> io::Result<()> {

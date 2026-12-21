@@ -1,15 +1,20 @@
 //! The persisted selection index uses names assigned by codegen, including collisions and prefixes.
-use super::{
-    BuildError,
+use crate::build::{
+    error::BuildError,
     project::{Library, Project},
 };
-use crate::{Cache, Elements, TagName, used::UsedMentions};
+use crate::{
+    packages::Cache,
+    plan::elements::{BundleSource, Elements},
+    used::UsedMentions,
+};
 use serde::{Deserialize, Serialize};
 use sofi_core::codegen::Backend;
+use sofi_types::element::TagName;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Component {
+pub(in crate::build) struct Component {
     tag: TagName,
     original: TagName,
     builder: Option<String>,
@@ -19,8 +24,8 @@ pub(super) struct Component {
 }
 
 impl Component {
-    pub(super) fn tag(&self) -> &str {
-        self.tag.as_str()
+    pub(in crate::build) fn tag(&self) -> &TagName {
+        &self.tag
     }
 }
 
@@ -28,13 +33,13 @@ impl Component {
 struct EntrySpecifier(String);
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-pub(super) struct Selected {
+pub(in crate::build) struct Selected {
     tag: TagName,
     module: EntrySpecifier,
 }
 
 impl Selected {
-    pub(super) fn module(&self) -> &str {
+    pub(in crate::build) fn module(&self) -> &str {
         &self.module.0
     }
 }
@@ -46,12 +51,12 @@ impl Serialize for Selected {
     }
 }
 
-pub(super) struct Generated {
+pub(in crate::build) struct Bindings {
     pub components: Vec<Component>,
     pub modules: BTreeMap<String, String>,
 }
 
-pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
+pub(in crate::build) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Selected> {
     let mut tags: crate::Seen<_> =
         rows.iter().filter(|row| mentioned(row, mentions)).map(|row| &row.tag).collect();
     if tags.is_empty() {
@@ -69,8 +74,8 @@ pub(super) fn select(rows: &[Component], mentions: &UsedMentions) -> BTreeSet<Se
             .collect();
     }
     rows.iter()
-        .filter(|r| tags.contains(&r.tag))
-        .map(|r| Selected { tag: r.tag.clone(), module: r.module.clone() })
+        .filter(|row| tags.contains(&row.tag))
+        .map(|row| Selected { tag: row.tag.clone(), module: row.module.clone() })
         .collect()
 }
 
@@ -84,7 +89,10 @@ fn dependencies<'a>(
     matching.flat_map(|row| &row.dependencies)
 }
 
-pub(super) fn unknown_warning(rows: &[Component], mentions: &UsedMentions) -> Option<String> {
+pub(in crate::build) fn unknown_warning(
+    rows: &[Component],
+    mentions: &UsedMentions,
+) -> Option<String> {
     let known: BTreeSet<_> =
         rows.iter().flat_map(|row| [row.tag.as_str(), row.original.as_str()]).collect();
     let unknown = mentions
@@ -108,21 +116,21 @@ type Generator =
 
 fn generator(backend: Backend) -> Result<Generator, BuildError> {
     let generate: Option<Generator> = match backend {
-        Backend::Html => Some(library::<crate::Html>),
+        Backend::Html => Some(library::<sofi_codegen::Html>),
         #[cfg(feature = "maud")]
-        Backend::Maud => Some(library::<crate::maud::TypedMaud>),
+        Backend::Maud => Some(library::<sofi_codegen::TypedMaud>),
         #[cfg(not(feature = "maud"))]
         Backend::Maud => None,
         #[cfg(feature = "askama")]
-        Backend::Askama => Some(library::<crate::askama::Askama>),
+        Backend::Askama => Some(library::<sofi_codegen::Askama>),
         #[cfg(not(feature = "askama"))]
         Backend::Askama => None,
         #[cfg(feature = "leptos")]
-        Backend::Leptos => Some(library::<crate::leptos::Leptos>),
+        Backend::Leptos => Some(library::<sofi_codegen::Leptos>),
         #[cfg(not(feature = "leptos"))]
         Backend::Leptos => None,
         #[cfg(feature = "dioxus")]
-        Backend::Dioxus => Some(library::<crate::dioxus::Dioxus>),
+        Backend::Dioxus => Some(library::<sofi_codegen::Dioxus>),
         #[cfg(not(feature = "dioxus"))]
         Backend::Dioxus => None,
     };
@@ -136,13 +144,16 @@ fn missing_backend_feature(name: &str) -> BuildError {
 }
 
 // A previous build may have had generators that are unavailable in this one.
-pub(super) fn validate_backends(project: &Project) -> Result<(), BuildError> {
+pub(in crate::build) fn validate_backends(project: &Project) -> Result<(), BuildError> {
     std::iter::once(project.backend)
         .chain(project.libs.iter().map(|lib| lib.settings.backend))
         .try_for_each(|backend| generator(backend).map(|_| ()))
 }
 
-pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Generated, BuildError> {
+pub(in crate::build) fn generate(
+    project: &Project,
+    cache: Option<&Cache>,
+) -> Result<Bindings, BuildError> {
     let mut modules = BTreeMap::new();
     let rows = project
         .libs
@@ -156,7 +167,7 @@ pub(super) fn generate(project: &Project, cache: Option<&Cache>) -> Result<Gener
             Ok::<_, BuildError>(rows)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Generated { modules, components: rows.into_iter().flatten().collect() })
+    Ok(Bindings { modules, components: rows.into_iter().flatten().collect() })
 }
 
 fn add_module(
@@ -175,38 +186,50 @@ fn add_module(
     }
 }
 
-fn library<B: crate::Backend + Default>(
+fn library<B: sofi_codegen::Backend + Default>(
     lib: &Library,
     project: &Project,
     cache: Option<&Cache>,
 ) -> Result<(Vec<Component>, String), BuildError> {
-    let elements = super::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
-        .pins(project.pins.clone())
-        .cache(cache.cloned());
-    let generated = elements.bundle_source().map_err(|source| BuildError::Codegen {
-        manifest: lib.manifest.clone(),
-        source: Box::new(source),
-    })?;
-    let variants = crate::codegen::scripts::element_variants(&generated.elements);
+    let elements =
+        crate::build::configured_elements(Elements::<B>::new(&lib.manifest), &lib.settings)
+            .pins(project.pins.clone())
+            .cache(cache.cloned());
+    elements
+        .bundle_source(
+            #[cfg(feature = "maud")]
+            project.data_attributes.as_ref(),
+        )
+        .map(|generated| catalog(generated, lib.bundle.as_deref()))
+        .map_err(|source| BuildError::Codegen {
+            manifest: lib.manifest.clone(),
+            source: Box::new(source),
+        })
+}
+
+fn catalog(generated: BundleSource, bundle: Option<&str>) -> (Vec<Component>, String) {
     let rows = generated
         .elements
-        .iter()
-        .zip(generated.structs)
-        .zip(variants)
-        .map(|((el, name), variant)| (el, Some(name), variant.to_string()))
-        .chain(generated.dependencies.iter().map(|el| (el, None, String::new())))
-        .map(|(el, builder, variant)| Component {
-            tag: el.tag.clone(),
-            original: el.manifest_tag.clone(),
-            builder,
-            variant,
-            module: EntrySpecifier(
-                lib.bundle.clone().unwrap_or_else(|| el.module.as_str().to_owned()),
-            ),
-            dependencies: el.dependency_tags.clone(),
+        .into_iter()
+        .zip(generated.names.into_iter().map(Some))
+        .chain(generated.dependencies.into_iter().map(|element| (element, None)))
+        .map(|(element, names)| {
+            // Persist dependency-only rows with no builder and the legacy empty variant.
+            let (builder, variant) =
+                names.map(|(builder, variant)| (Some(builder), variant)).unwrap_or_default();
+            Component {
+                tag: element.tag,
+                original: element.manifest_tag,
+                builder,
+                variant,
+                module: EntrySpecifier(
+                    bundle.unwrap_or_else(|| element.module.as_str()).to_owned(),
+                ),
+                dependencies: element.dependency_tags,
+            }
         })
         .collect();
-    Ok((rows, generated.module_source.code()))
+    (rows, generated.code)
 }
 
 #[cfg(test)]
@@ -214,8 +237,9 @@ mod tests;
 
 #[cfg(test)]
 mod selection_tests {
-    use super::*;
-    use crate::used::{SourceFile, SourceKind};
+    use crate::build::catalog::{Component, EntrySpecifier, Selected, select};
+    use crate::used::{SourceFile, SourceKind, UsedMentions};
+    use std::collections::BTreeSet;
 
     #[test]
     fn duplicate_tags_contribute_all_modules_and_dependencies() {

@@ -7,24 +7,21 @@ mod emit;
 mod error;
 pub use error::BuildError;
 mod project;
-mod render;
 
-use crate::{Cache, used::UsedMentions};
+use crate::{
+    build_host, files::write::link_under, packages::Cache, plan::elements::Elements,
+    used::UsedMentions,
+};
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use sofi_io as fs;
+use sofi_codegen::{Backend, OutputMode};
+use sofi_fs::is_file;
 use std::{
     collections::BTreeSet,
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
-
-#[derive(Clone, Copy, Debug)]
-enum OutputMode {
-    Plain,
-    Axum,
-}
 
 const fn output_mode() -> OutputMode {
     if cfg!(feature = "axum") { OutputMode::Axum } else { OutputMode::Plain }
@@ -38,10 +35,10 @@ const fn output_mode() -> OutputMode {
 /// let settings = Default::default();
 /// let _plan = sofi::build::configured_elements(sofi::html::Elements::new("elements.json"), &settings);
 /// ```
-pub fn configured_elements<B: crate::Backend + Default>(
-    elements: crate::Elements<B>,
+pub fn configured_elements<B: Backend + Default>(
+    elements: Elements<B>,
     settings: &sofi_core::codegen::CodegenSettings,
-) -> crate::Elements<B> {
+) -> Elements<B> {
     let elements = elements
         .only(settings.only.iter().cloned())
         .except(settings.except.iter().cloned())
@@ -50,9 +47,9 @@ pub fn configured_elements<B: crate::Backend + Default>(
         .serde(settings.serde)
         .loader(settings.loader)
         .import_base(settings.import_base.clone());
-    let elements = settings.types.iter().fold(elements, crate::Elements::types);
-    let elements = settings.tokens.iter().fold(elements, crate::Elements::tokens_from);
-    settings.strip_prefix.iter().fold(elements, crate::Elements::strip_prefix)
+    let elements = settings.types.iter().fold(elements, Elements::types);
+    let elements = settings.tokens.iter().fold(elements, Elements::tokens_from);
+    settings.strip_prefix.iter().fold(elements, Elements::strip_prefix)
 }
 
 /// Builds the project's used JS bundle, embedded assets and bindings under Cargo's `OUT_DIR`.
@@ -67,11 +64,11 @@ pub fn configured_elements<B: crate::Backend + Default>(
 /// }
 /// ```
 pub fn sync_used_bundle() -> Result<(), BuildError> {
-    let root = crate::packages::env_path("CARGO_MANIFEST_DIR")
+    let root = build_host::env_path("CARGO_MANIFEST_DIR")
         .ok_or(BuildError::Environment("CARGO_MANIFEST_DIR"))?;
-    let out = crate::packages::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
-    let mut cargo = sofi_io::stdout().lock();
-    let (cache, inputs) = cache_inputs(crate::packages::env_path);
+    let out = build_host::env_path("OUT_DIR").ok_or(BuildError::Environment("OUT_DIR"))?;
+    let mut cargo = build_host::cargo_output();
+    let (cache, inputs) = cache_inputs(build_host::env_path);
     inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;
     if let Some(warning) = result.warning {
@@ -114,31 +111,31 @@ struct SyncResult {
 
 fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncResult, BuildError> {
     let at = |path: &Path, source| BuildError::Path { path: path.into(), source };
-    fs::create_dir_all(out).map_err(|e| at(out, e))?;
-    let out = fs::canonicalize(out).map_err(|e| at(out, e))?;
-    let root = fs::canonicalize(root).map_err(|e| at(root, e))?;
+    sofi_fs::create_dir_all(out).map_err(|e| at(out, e))?;
+    let out = sofi_fs::canonicalize(out).map_err(|e| at(out, e))?;
+    let root = sofi_fs::canonicalize(root).map_err(|e| at(root, e))?;
     let (mut project, fingerprint) =
         project::load(&root, &out, cache, &project::ToolIdentity::current()?)?;
     let mentions = project::mentions(&project)?;
     let state_path = safe_destination(&out, Path::new("sofi-fingerprint.txt"))?;
-    let mut previous: Option<State> = match crate::files::read::text_bytes(&state_path) {
+    let mut previous: Option<BundleState> = match sofi_fs::read_text_bytes(&state_path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         result => serde_json::from_slice(&result.map_err(|e| at(&state_path, e))?).ok(),
     };
-    let inputs = PlanInputs {
-        key: &fingerprint.key,
-        module: Path::new(&project.module),
+    let inputs = ReuseInputs {
+        fingerprint_key: &fingerprint.key,
+        bindings_module: Path::new(&project.module),
         mentions: &mentions,
-        outputs: artifact_state(previous.as_ref(), &out),
+        artifacts: artifact_state(previous.as_ref(), &out),
     };
-    if plan(previous.as_ref(), inputs) == Plan::Reuse {
-        let warning = previous.as_ref().and_then(|s| s.warning(&mentions));
+    if bundle_decision(previous.as_ref(), inputs) == BundleDecision::Reuse {
+        let warning = previous.as_ref().and_then(|state| state.warning(&mentions));
         return Ok(SyncResult { watches: fingerprint.watches, warning });
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
     let js = {
-        let registry = bundle::preloaded(
+        let registry = bundle::registry::preloaded(
             std::mem::take(&mut project.cached),
             std::mem::take(&mut project.packages),
             std::mem::take(&mut project.entry_files),
@@ -147,7 +144,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         let mut entries: Vec<_> = selected.iter().map(catalog::Selected::module).collect();
         entries.sort_unstable();
         entries.dedup();
-        bundle::bundle_entries(&registry, entries.into_iter())?
+        bundle::link::bundle_entries(&registry, entries.into_iter())?
     };
     // A failed publish must not leave the old fingerprint certifying partly replaced files.
     if let Some(old) = &mut previous {
@@ -156,8 +153,12 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
     }
     let outputs = emit::write(&out, &project, &generated, &js)?;
     let warning = selection_warning(selected.is_empty(), &generated.components, &mentions);
-    let state =
-        State { inputs: fingerprint.key, components: generated.components, selected, outputs };
+    let state = BundleState {
+        inputs: fingerprint.key,
+        components: generated.components,
+        selected,
+        outputs,
+    };
     previous
         .iter()
         .flat_map(|old| old.outputs.difference(&state.outputs))
@@ -168,14 +169,14 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
 }
 
 #[derive(Serialize, Deserialize)]
-struct State {
+struct BundleState {
     inputs: String,
     components: Vec<Component>,
     selected: BTreeSet<catalog::Selected>,
     outputs: BTreeSet<PathBuf>,
 }
 
-impl State {
+impl BundleState {
     fn warning(&self, mentions: &UsedMentions) -> Option<String> {
         selection_warning(self.selected.is_empty(), &self.components, mentions)
     }
@@ -187,37 +188,40 @@ enum ArtifactState {
     Incomplete,
 }
 
-fn artifact_state(previous: Option<&State>, out: &Path) -> ArtifactState {
-    let complete = previous.is_some_and(|s| {
-        s.outputs.iter().all(|p| safe_destination(out, p).is_ok_and(|f| fs::is_file(&f)))
+fn artifact_state(previous: Option<&BundleState>, out: &Path) -> ArtifactState {
+    let complete = previous.is_some_and(|state| {
+        state
+            .outputs
+            .iter()
+            .all(|relative| safe_destination(out, relative).is_ok_and(|path| is_file(&path)))
     });
     if complete { ArtifactState::Complete } else { ArtifactState::Incomplete }
 }
 
 #[derive(Clone, Copy)]
-struct PlanInputs<'a> {
-    key: &'a str,
-    module: &'a Path,
+struct ReuseInputs<'a> {
+    fingerprint_key: &'a str,
+    bindings_module: &'a Path,
     mentions: &'a UsedMentions,
-    outputs: ArtifactState,
+    artifacts: ArtifactState,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Plan {
+enum BundleDecision {
     Reuse,
     Rebuild,
 }
 
-fn plan(previous: Option<&State>, inputs: PlanInputs<'_>) -> Plan {
+fn bundle_decision(previous: Option<&BundleState>, inputs: ReuseInputs<'_>) -> BundleDecision {
     if previous.is_some_and(|state| {
-        state.inputs == inputs.key
-            && state.outputs.contains(inputs.module)
-            && inputs.outputs == ArtifactState::Complete
+        state.inputs == inputs.fingerprint_key
+            && state.outputs.contains(inputs.bindings_module)
+            && inputs.artifacts == ArtifactState::Complete
             && state.selected == catalog::select(&state.components, inputs.mentions)
     }) {
-        Plan::Reuse
+        BundleDecision::Reuse
     } else {
-        Plan::Rebuild
+        BundleDecision::Rebuild
     }
 }
 
@@ -231,15 +235,15 @@ fn selection_warning(
 
 fn remove_stale(out: &Path, path: &Path) -> io::Result<()> {
     let dest = safe_destination(out, path)?;
-    if fs::is_file(&dest) {
-        fs::remove_file(dest)?;
+    if is_file(&dest) {
+        sofi_fs::remove_file(dest)?;
     }
     Ok(())
 }
 
 fn safe_destination(out: &Path, path: &Path) -> io::Result<PathBuf> {
     let destination = out.join(path);
-    if crate::link_under(out, &destination)?.is_some() {
+    if link_under(out, &destination)?.is_some() {
         return Err(invalid(format!("output is a symlink: {}", destination.display())));
     }
     Ok(destination)
@@ -260,14 +264,14 @@ fn at_path(path: &Path, err: &io::Error) -> io::Error {
 }
 
 fn text_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    crate::files::read::text_bytes(path).map_err(|err| at_path(path, &err))
+    sofi_fs::read_text_bytes(path).map_err(|err| at_path(path, &err))
 }
 
 fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    match fs::unchanged(path, bytes) {
+    match sofi_fs::unchanged(path, bytes) {
         Ok(true) => Ok(()),
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        Ok(false) | Err(_) => fs::replace(path, bytes),
+        Ok(false) | Err(_) => sofi_fs::replace(path, bytes),
     }
 }
 
@@ -292,7 +296,8 @@ fn cache_inputs(
 
 #[cfg(test)]
 mod cache_inputs_tests {
-    use super::*;
+    use crate::build::cache_inputs;
+    use std::path::PathBuf;
 
     #[rstest::rstest]
     #[case(Some("XDG_CACHE_HOME"), &["XDG_CACHE_HOME"])]
@@ -312,8 +317,9 @@ mod cache_inputs_tests {
 
 #[cfg(test)]
 mod warning_tests {
-    use super::*;
-    use sofi_testkit::fixture;
+    use crate::build::sync_project;
+    use sofi_test_common::fixture;
+    use std::path::Path;
 
     #[test]
     fn no_selection_only_warns_about_markup_tags_on_cold_and_warm_builds() {
@@ -341,8 +347,22 @@ mod warning_tests {
 
 #[cfg(test)]
 mod plan_tests {
-    use super::*;
-    use sofi_testkit::fixture;
+    #[cfg(unix)]
+    use crate::build::write_changed;
+    use crate::{
+        build::{
+            ArtifactState, BuildError, BundleDecision, BundleState, ReuseInputs, bundle_decision,
+            sync_used_bundle_to_out_dir,
+        },
+        packages::Cache,
+        used::UsedMentions,
+    };
+    use sofi_test_common::fixture;
+    use std::{
+        collections::BTreeSet,
+        io,
+        path::{Path, PathBuf},
+    };
 
     fn unpack_ui(dir: &Path) -> io::Result<()> {
         fixture::write(
@@ -416,19 +436,19 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
         fixture::write(&config, original).unwrap();
         fixture::write(&source, "original").unwrap();
         let watches = sync().unwrap();
-        assert_eq!(fs::read(&published).unwrap(), b"original");
+        assert_eq!(sofi_fs::read(&published).unwrap(), b"original");
 
         // Fail after replacing the asset, leaving every original output present.
         fixture::create_dir(out.join("blocked.rs")).unwrap();
         fixture::write(&config, format!("{original}[build]\nmodule='blocked.rs'\n")).unwrap();
         fixture::write(&source, "replacement").unwrap();
         assert!(matches!(sync(), Err(BuildError::Io(_))));
-        assert_eq!(fs::read(&published).unwrap(), b"replacement");
+        assert_eq!(sofi_fs::read(&published).unwrap(), b"replacement");
 
         fixture::write(config, original).unwrap();
         fixture::write(source, "original").unwrap();
         assert_eq!(sync().unwrap(), watches);
-        assert_eq!(fs::read(published).unwrap(), b"original");
+        assert_eq!(sofi_fs::read(published).unwrap(), b"original");
     }
 
     #[cfg(unix)]
@@ -437,42 +457,51 @@ base = {{ version = "1.0.0", integrity = "{base}" }}
         let tmp = tempfile::tempdir().unwrap();
         let output = tmp.path().join("ui.rs");
         fixture::symlink("ui.rs", &output).unwrap();
-        let error = fs::open(&output).unwrap_err();
+        let error = sofi_fs::open(&output).unwrap_err();
         let failed = write_changed(&output, b"new").unwrap_err();
         assert_eq!(failed.raw_os_error(), error.raw_os_error());
-        assert!(fs::is_symlink(&output));
+        assert!(sofi_fs::is_symlink(&output));
     }
 
     #[test]
     fn reuse_requires_matching_inputs_selection_module_and_complete_outputs() {
         let mentions = UsedMentions::default();
-        let inputs = || PlanInputs {
-            key: "key",
-            module: Path::new("ui.rs"),
+        let inputs = || ReuseInputs {
+            fingerprint_key: "key",
+            bindings_module: Path::new("ui.rs"),
             mentions: &mentions,
-            outputs: ArtifactState::Complete,
+            artifacts: ArtifactState::Complete,
         };
-        let state = State {
+        let state = BundleState {
             inputs: "key".into(),
             components: Vec::new(),
             selected: BTreeSet::new(),
             outputs: [PathBuf::from("ui.rs")].into(),
         };
-        assert_eq!(plan(Some(&state), inputs()), Plan::Reuse);
-        assert_eq!(plan(None, inputs()), Plan::Rebuild);
-        assert_eq!(plan(Some(&state), PlanInputs { key: "other", ..inputs() }), Plan::Rebuild);
+        assert_eq!(bundle_decision(Some(&state), inputs()), BundleDecision::Reuse);
+        assert_eq!(bundle_decision(None, inputs()), BundleDecision::Rebuild);
         assert_eq!(
-            plan(Some(&state), PlanInputs { module: Path::new("other.rs"), ..inputs() }),
-            Plan::Rebuild
+            bundle_decision(Some(&state), ReuseInputs { fingerprint_key: "other", ..inputs() }),
+            BundleDecision::Rebuild
         );
         assert_eq!(
-            plan(Some(&state), PlanInputs { outputs: ArtifactState::Incomplete, ..inputs() }),
-            Plan::Rebuild
+            bundle_decision(
+                Some(&state),
+                ReuseInputs { bindings_module: Path::new("other.rs"), ..inputs() }
+            ),
+            BundleDecision::Rebuild
         );
-        let changed = State {
+        assert_eq!(
+            bundle_decision(
+                Some(&state),
+                ReuseInputs { artifacts: ArtifactState::Incomplete, ..inputs() }
+            ),
+            BundleDecision::Rebuild
+        );
+        let changed = BundleState {
             selected: serde_json::from_str(r#"[["x-button","kit/button.js"]]"#).unwrap(),
             ..state
         };
-        assert_eq!(plan(Some(&changed), inputs()), Plan::Rebuild);
+        assert_eq!(bundle_decision(Some(&changed), inputs()), BundleDecision::Rebuild);
     }
 }

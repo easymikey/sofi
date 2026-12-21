@@ -4,6 +4,8 @@
 use alloc::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+use serde_json::Value;
+
 /// The text is not a valid `exports` subpath (`"."` or `"./..."`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not an export subpath")]
@@ -122,22 +124,18 @@ fn has_safe_relative_segments(rest: &str) -> bool {
 /// The path `exports` gives `subpath` (`.` or `./sub`); an object of
 /// conditions gives its first key that is one of `conditions`.
 #[must_use]
-pub fn export_target(
-    exports: &serde_json::Value,
-    subpath: &str,
-    conditions: &[&str],
-) -> Option<String> {
+pub fn export_target(exports: &Value, subpath: &str, conditions: &[&str]) -> Option<String> {
     let map = exports.as_object().filter(|map| map.keys().any(|key| key.starts_with('.')));
     map.map(|map| {
         // An exact key decides alone: Node does not try patterns after it.
         map.get(subpath)
-            .map(|found| condition_target(found, None, conditions))
+            .map(|found| resolve_conditions(found, None, conditions))
             .unwrap_or_else(|| pattern_target(map, subpath, conditions))
     })
     .unwrap_or_else(|| {
         (subpath == ".")
             .then_some(exports)
-            .and_then(|whole| condition_target(whole, None, conditions))
+            .and_then(|whole| resolve_conditions(whole, None, conditions))
     })
     .and_then(ExportTarget::path)
 }
@@ -149,17 +147,13 @@ pub const BROWSER: &[&str] = &["browser", "import", "default"];
 /// `file` (`./dir/file.js`): the first concrete candidate that resolves
 /// back to `file` under [`export_target`], after exact and pattern precedence.
 #[must_use]
-pub fn reverse_export(
-    exports: &serde_json::Value,
-    file: &str,
-    conditions: &[&str],
-) -> Option<String> {
+pub fn reverse_export(exports: &Value, file: &str, conditions: &[&str]) -> Option<String> {
     exports
         .as_object()?
         .iter()
         .filter(|(key, _)| key.as_str() == "." || key.starts_with("./"))
         .find_map(|(key, target)| {
-            let target = condition_target(target, None, conditions)?.path()?;
+            let target = resolve_conditions(target, None, conditions)?.path()?;
             let candidate = subpath_of(key, &target, file)?;
             (!candidate.contains('*')
                 && export_target(exports, &candidate, conditions).as_deref() == Some(file))
@@ -182,15 +176,12 @@ fn subpath_of(key: &str, target: &str, file: &str) -> Option<String> {
 
 /// Exact browser subpaths and wildcard subpaths inferred from shipped files.
 #[must_use]
-pub fn browser_export_keys(
-    exports: &serde_json::Value,
-    files: &BTreeSet<String>,
-) -> BTreeSet<String> {
+pub fn browser_export_keys(exports: &Value, files: &BTreeSet<String>) -> BTreeSet<String> {
     let entries =
         exports.as_object().into_iter().flatten().filter(|(key, _)| key.starts_with("./"));
     let exact = entries.clone().filter(|(key, _)| !key.contains('*')).map(|(key, _)| key.clone());
     let patterns = entries.filter(|(key, _)| key.contains('*')).filter_map(|(key, value)| {
-        let target = condition_target(value, None, BROWSER)?.path()?;
+        let target = resolve_conditions(value, None, BROWSER)?.path()?;
         (target != *key && target.contains('*')).then_some((key, target))
     });
     exact
@@ -203,7 +194,7 @@ pub fn browser_export_keys(
 /// The target of the `exports` key with one `*` that matches `subpath` with
 /// the longest prefix, then the longest key.
 fn pattern_target(
-    map: &serde_json::Map<String, serde_json::Value>,
+    map: &serde_json::Map<String, Value>,
     subpath: &str,
     conditions: &[&str],
 ) -> Option<ExportTarget> {
@@ -214,7 +205,7 @@ fn pattern_target(
             (!suffix.contains('*')).then_some(((prefix.len(), key.len()), captured, target))
         })
         .max_by_key(|(rank, ..)| *rank)
-        .and_then(|(_, captured, target)| condition_target(target, Some(captured), conditions))
+        .and_then(|(_, captured, target)| resolve_conditions(target, Some(captured), conditions))
 }
 
 /// What a target of `exports` gives, when it gives anything.
@@ -237,12 +228,11 @@ impl ExportTarget {
 /// a path. A string is a path when it is inside the package; an array gives
 /// its first path and an empty one `null`; an object gives its first key that
 /// is one of `conditions`. `captured` replaces each `*` of a pattern's target.
-fn condition_target(
-    target: &serde_json::Value,
+fn resolve_conditions(
+    target: &Value,
     captured: Option<&str>,
     conditions: &[&str],
 ) -> Option<ExportTarget> {
-    use serde_json::Value;
     match target {
         Value::String(path) => {
             let path =
@@ -251,13 +241,13 @@ fn condition_target(
         }
         Value::Array(targets) if targets.is_empty() => Some(ExportTarget::Null),
         Value::Array(targets) => targets.iter().find_map(|item| {
-            condition_target(item, captured, conditions)
+            resolve_conditions(item, captured, conditions)
                 .filter(|found| matches!(found, ExportTarget::Path(_)))
         }),
         Value::Object(object) => object
             .iter()
             .filter(|(name, _)| conditions.contains(&name.as_str()))
-            .find_map(|(_, found)| condition_target(found, captured, conditions)),
+            .find_map(|(_, found)| resolve_conditions(found, captured, conditions)),
         Value::Null => Some(ExportTarget::Null),
         Value::Bool(_) | Value::Number(_) => None,
     }
@@ -291,7 +281,7 @@ pub fn safe_url_path(path: &str) -> bool {
 /// The file of the package that its bare name loads in a browser: `exports`
 /// for `.`, else `module`, `main`, `index.js`.
 #[must_use]
-pub fn browser_entry(package_json: &serde_json::Value) -> String {
+pub fn browser_entry(package_json: &Value) -> String {
     let exported =
         package_json.get("exports").and_then(|exports| export_target(exports, ".", BROWSER));
     let fallback = || {
@@ -305,7 +295,11 @@ pub fn browser_entry(package_json: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::Path;
+
+    use crate::exports::{
+        BROWSER, ExportSubpath, PackagePath, browser_entry, export_target, reverse_export,
+    };
 
     #[test]
     fn empty_module_does_not_hide_main() {

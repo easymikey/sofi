@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use sofi_types::integrity::Integrity;
+
 use crate::{
     command::{
         Command,
@@ -13,14 +15,14 @@ use crate::{
         },
         vendor::{self, VendorPlans, VendorRequest},
     },
+    diagnostics,
     exchange::CacheKeys,
-    integrity::Integrity,
     plan::{
         Plan, Project,
         answer::{Cached, Generated, Vendored},
         stage,
     },
-    report::{ExitStatus, Format, Report},
+    report::{ExitStatus, FileChanges, Format, Report},
 };
 
 /// Fetches packages, runs `--used` tree-shaking, vendors or bundles JS assets, and generates Rust bindings.
@@ -59,7 +61,7 @@ pub struct SyncAssets {
 pub enum Error {
     /// `--bundle` requires `[vendor]` with `dir` in `sofi.toml`.
     #[error("`--bundle` requires `[vendor]` with `dir` configured in sofi.toml")]
-    #[diagnostic(code(SOFI0809), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0809), help("{}", diagnostics::native_help(self)))]
     MissingVendor,
     /// Vendor step failure during sync.
     #[error(transparent)]
@@ -85,39 +87,39 @@ fn plan_sync(flags: Sync, project: Project<'_>) -> Plan<'_, Report> {
     finish_sync_plan(generation_jobs_at(fetched.map(|_| jobs)), flags)
 }
 
-struct PendingSyncPins {
+struct SyncInputs {
     planned: PlannedJobs,
     flags: Sync,
 }
 
-impl CacheKeys for PendingSyncPins {
+impl CacheKeys for SyncInputs {
     fn cache_keys(&self) -> Vec<Integrity> {
         self.planned
             .vendor
             .iter()
-            .flat_map(|_| self.planned.pins.iter().map(|pin| pin.1.integrity.clone()))
+            .flat_map(|_| self.planned.pins.iter().map(|(_, pin)| pin.integrity.clone()))
             .collect()
     }
 }
 
-struct SyncVendorStep {
+struct PendingVendor {
     planned: PlannedJobs,
     flags: Sync,
     vendor_request: Option<VendorRequest>,
 }
 
-impl VendorPlans for SyncVendorStep {
+impl VendorPlans for PendingVendor {
     fn vendor_request(&self) -> Option<VendorRequest> {
         self.vendor_request.clone()
     }
 }
 
-struct SyncGenerateStep {
+struct PendingGeneration {
     vendor_report: Report,
     generation: GenerationPlan,
 }
 
-impl Generations for SyncGenerateStep {
+impl Generations for PendingGeneration {
     fn request(&self) -> CodegenRequest {
         self.generation.request()
     }
@@ -127,7 +129,7 @@ fn finish_sync_plan<S: stage::Settled + stage::BeforeGenerator + stage::Stage<Se
     plan: Plan<'_, PlannedJobs, S>,
     flags: Sync,
 ) -> Plan<'_, Report> {
-    plan.map(move |planned| PendingSyncPins { planned, flags })
+    plan.map(move |planned| SyncInputs { planned, flags })
         .cached()
         .try_map(prepare_vendor_step)
         .vendor()
@@ -137,11 +139,11 @@ fn finish_sync_plan<S: stage::Settled + stage::BeforeGenerator + stage::Stage<Se
         .report()
 }
 
-fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep, Error> {
-    let (PendingSyncPins { planned, flags }, found) = cached.into_parts();
+fn prepare_vendor_step(cached: Cached<SyncInputs>) -> Result<PendingVendor, Error> {
+    let (SyncInputs { planned, flags }, found) = cached.into_parts();
     let Some(vendor) = &planned.vendor else {
         return (!flags.assets.bundle)
-            .then_some(SyncVendorStep { planned, flags, vendor_request: None })
+            .then_some(PendingVendor { planned, flags, vendor_request: None })
             .ok_or(Error::MissingVendor);
     };
     let packages = vendor::collect_cached_packages(&planned.pins, found)?;
@@ -149,7 +151,7 @@ fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep
     let url_prefix = vendor
         .url_prefix
         .as_ref()
-        .map(|b| b.as_str().to_owned())
+        .map(|base| base.as_str().to_owned())
         .unwrap_or_else(|| "/vendor".to_owned());
     let used = flags.assets.used || vendor.used;
     let bundle = flags.assets.bundle || vendor.bundle;
@@ -168,15 +170,15 @@ fn prepare_vendor_step(cached: Cached<PendingSyncPins>) -> Result<SyncVendorStep
         scan: vendor.scan.clone(),
         bundles: planned.bundles.clone(),
     };
-    Ok(SyncVendorStep { planned, flags, vendor_request: Some(vendor_request) })
+    Ok(PendingVendor { planned, flags, vendor_request: Some(vendor_request) })
 }
 
-fn prepare_generate_step(vendored: Vendored<SyncVendorStep>) -> SyncGenerateStep {
-    let (SyncVendorStep { planned, flags, vendor_request }, response) = vendored.into_parts();
-    let vendor_dir = vendor_request.as_ref().map(|req| req.dir.as_path());
+fn prepare_generate_step(vendored: Vendored<PendingVendor>) -> PendingGeneration {
+    let (PendingVendor { planned, flags, vendor_request }, response) = vendored.into_parts();
+    let vendor_dir = vendor_request.as_ref().map(|request| request.dir.as_path());
     let bundle_url = response
         .as_ref()
-        .and_then(|res| res.as_ref().ok())
+        .and_then(|result| result.as_ref().ok())
         .and_then(|outcome| outcome.bundle_url.clone());
     let vendor_report = vendor::outcome_report(vendor_dir, response);
     let generation = GenerationPlan {
@@ -192,30 +194,34 @@ fn prepare_generate_step(vendored: Vendored<SyncVendorStep>) -> SyncGenerateStep
         },
         run: RunOptions { check: flags.check, features: false, format: Format::Text },
     };
-    SyncGenerateStep { vendor_report, generation }
+    PendingGeneration { vendor_report, generation }
 }
 
-fn sync_report(generated: Generated<SyncGenerateStep>) -> Report {
-    let (SyncGenerateStep { vendor_report, generation }, gen_response) = generated.into_parts();
-    let gen_report = generation.report(gen_response);
-    let mut report = generate::combine_reports([vendor_report, gen_report], Format::Text);
+fn sync_report(generated: Generated<PendingGeneration>) -> Report {
+    let (PendingGeneration { vendor_report, generation }, response) = generated.into_parts();
+    let generation_report = generation.report(response);
+    let mut report = generate::combine_reports([vendor_report, generation_report], Format::Text);
     if report.status == ExitStatus::Error {
-        report.changes = crate::report::FileChanges::new();
+        report.changes = FileChanges::new();
     }
     report
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::PathBuf;
+
+    use rstest::{fixture, rstest};
+    use sofi_types::integrity::Integrity;
+
     use crate::{
         cli::{pending_requests, round_error, run, sofi_toml_only},
+        command::sync::{Error, Sync, SyncAssets},
         event::Verbosity,
-        exchange::{Request, Requests, Responses},
+        exchange::{InCache, Request, Requests, Responses},
         file::File,
         secret::Text,
     };
-    use rstest::{fixture, rstest};
 
     const DIGEST: &str = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
 
@@ -285,10 +291,8 @@ dir = "vendor"
         let digest: Integrity = DIGEST.parse().unwrap();
         assert_eq!(requests, Some(Requests::from([Request::Cached(digest.clone())])));
 
-        let absent = Responses {
-            cached: [(digest, crate::exchange::InCache::Absent)].into_iter().collect(),
-            ..answers
-        };
+        let absent =
+            Responses { cached: [(digest, InCache::Absent)].into_iter().collect(), ..answers };
         let offline_err = round_error(run(offline, &absent, Verbosity::Normal))
             .expect("uncached package should fail offline");
         assert!(offline_err.to_string().contains("cannot generate"), "{offline_err}");

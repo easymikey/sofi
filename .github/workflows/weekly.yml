@@ -33,7 +33,7 @@ jobs:
       - name: check pairs of library features
         env:
           RUSTFLAGS: -D warnings
-        run: cargo hack check -p sofi -p sofi-types -p sofi-core --feature-powerset --depth 2 --locked
+        run: cargo hack check -p sofi -p sofi-types -p sofi-core -p sofi-codegen -p sofi-macros --feature-powerset --depth 2 --locked
       - name: lint and test generated Rust 2024 code
         run: |
           sed -i 's/^edition = "2021"$/edition = "2024"/' tests/compile/Cargo.toml

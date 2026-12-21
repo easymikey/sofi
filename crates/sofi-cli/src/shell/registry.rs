@@ -9,8 +9,10 @@ use sofi_core::{
     registry_url::TarballUrl,
 };
 
-use super::{
-    HttpPool, archive, download_error, fetch_packument, http::download_tarball, read_text,
+use crate::shell::{
+    archive, download_error,
+    filesystem::read_text,
+    http::{HttpPool, download_tarball, fetch_packument},
 };
 
 /// Only a complete, non-symlinked package counts as a cache hit.
@@ -44,7 +46,7 @@ pub(crate) fn fetch(
 }
 
 /// Reuses a parsed answer or fetches one for a pinned package.
-fn cached_or_fetched_packument(
+fn reuse_or_fetch_packument(
     http: &HttpPool,
     package: &fetch::Package,
     packuments: &PackumentMap,
@@ -57,7 +59,7 @@ fn cached_or_fetched_packument(
         .map_err(|err| download_error(package, err))
 }
 
-/// Where the tarball of `package` is served: the cached packument or the registry says.
+/// Resolves the pinned release’s tarball URL from a previous response or the registry.
 fn resolve_tarball_url(
     http: &HttpPool,
     package: &fetch::Package,
@@ -65,7 +67,7 @@ fn resolve_tarball_url(
 ) -> Result<TarballUrl, fetch::Error> {
     let registry = &package.registry.url;
     let packument =
-        cached_or_fetched_packument(http, package, packuments)?.parsed().map_err(|_| {
+        reuse_or_fetch_packument(http, package, packuments)?.parsed().map_err(|_| {
             download_error(
                 package,
                 RegistryError::NotPackument {
@@ -90,8 +92,15 @@ mod tests {
     #[cfg(unix)]
     use rstest::rstest;
 
-    use super::*;
-    use crate::shell::{TINY_INTEGRITY, tiny};
+    #[cfg(unix)]
+    use sofi::Cache;
+    #[cfg(unix)]
+    use sofi_core::{exchange::InCache, integrity::Integrity};
+    use sofi_core::{exchange::PackumentMap, registry_url::TarballUrl};
+
+    #[cfg(unix)]
+    use crate::shell::registry::in_cache;
+    use crate::shell::{TINY_INTEGRITY, http::HttpPool, registry::resolve_tarball_url, tiny};
 
     #[cfg(unix)]
     #[rstest]

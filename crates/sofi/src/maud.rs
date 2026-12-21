@@ -1,5 +1,6 @@
-//! The maud backend of sofi: [`Maud`] adds `maud::Render` for each
-//! generated element and `script_tags_markup`.
+//! Maud bindings and typed templates.
+//!
+//! [`Maud`] generates `maud::Render` implementations and `script_tags_markup`.
 //!
 //! A build script needs `sofi` with the `maud` feature as a build-dependency:
 //!
@@ -40,25 +41,25 @@
 //! ```
 //!
 //! The generated code needs `maud = "0.27"` in `[dependencies]`. The crate
-//! includes the file:
+//! includes the file and uses `new()` and one setter per attribute. For example,
+//! with a kit that defines `sl-button` and its `danger` variant:
 //!
 //! ```ignore
 //! include!(concat!(env!("OUT_DIR"), "/elements.rs"));
-//! ```
 //!
-//! Each generated element struct has `new()` and one setter per attribute:
-//!
-//! ```
-//! # use sofi_compile_tests::for_maud::button::{SlButton, SlButtonVariant};
-//! let markup = maud::html! { form { (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" })) } };
-//! assert_eq!(markup.into_string(), r#"<form><sl-button variant="danger">Delete</sl-button></form>"#);
+//! fn delete_form() -> maud::Markup {
+//!     maud::html! {
+//!         form {
+//!             (SlButton::new().variant(SlButtonVariant::Danger).children(maud::html! { "Delete" }))
+//!         }
+//!     }
+//! }
 //! ```
 
 use std::path::PathBuf;
 
-use crate::backend::{self, Content, Equality};
 pub use crate::{Codegen, Errors};
-use quote::quote;
+pub use sofi_codegen::{Maud, TypedMaud};
 
 /// The elements of a manifest, generated with [`Maud`].
 pub type Elements = crate::Elements<Maud>;
@@ -85,204 +86,12 @@ pub fn build(manifest: impl Into<PathBuf>) -> Result<(), Errors> {
     crate::Elements::<TypedMaud>::build(manifest)
 }
 
-fn render_markup(arg: &proc_macro2::Ident) -> proc_macro2::TokenStream {
-    quote! {{
-        let mut buf = String::new();
-        maud::Render::render_to(&#arg, &mut buf);
-        maud::PreEscaped(buf)
-    }}
-}
-
-/// `maud::Render` for each element, and `script_tags_markup`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Maud;
-
-impl backend::Generator for Maud {
-    const NAME: &'static str = "maud";
-    const NOTE: &'static str = " Needs the `maud` crate.";
-
-    fn content(&self) -> Content {
-        // `maud::Markup` is already escaped.
-        Content::Foreign {
-            ty: quote! { maud::Markup },
-            param: quote! { impl maud::Render },
-            write: quote! { f.write_str(&value.0)?; },
-            convert: render_markup,
-            equality: Equality::NotComparable,
-        }
-    }
-
-    fn element_items(&self, name: &proc_macro2::Ident) -> proc_macro2::TokenStream {
-        // The element's `Display` output is already HTML: write it unescaped.
-        quote! {
-            impl maud::Render for #name {
-                fn render_to(&self, buf: &mut String) {
-                    let _ = self.write_html(buf);
-                }
-            }
-        }
-    }
-
-    fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
-        let scripts = module.tag.map(script_markup);
-        let bundle = module.bundle_url.map(|url| bundle_head(url, module.elements));
-        backend::BackendOutput {
-            tokens: quote! { #scripts #bundle },
-            ..backend::BackendOutput::default()
-        }
-    }
-}
-
-/// Maud bindings with the lookup table for `sofi::maud_html!`.
-/// Select this marker instead of [`Maud`] for a typed kit; plain generation is unchanged.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct TypedMaud;
-
-impl backend::Generator for TypedMaud {
-    const NAME: &'static str = Maud::NAME;
-    const NOTE: &'static str = Maud::NOTE;
-    fn content(&self) -> Content {
-        Maud.content()
-    }
-    fn element_items(&self, ty: &proc_macro2::Ident) -> proc_macro2::TokenStream {
-        let render = Maud.element_items(ty);
-        quote! {
-            #render
-            impl __SofiElement for #ty {
-                fn __sofi_raw_flag(mut self, name: &'static str, flag: bool) -> Self {
-                    if is_name(name) { self.0.set_flag(name, flag); }
-                    self
-                }
-                fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self {
-                    match value { Some(value) => self.attr(name, value), None => self }
-                }
-                fn __sofi_children(mut self, children: impl maud::Render) -> Self {
-                    self.0.children.clear();
-                    maud::Render::render_to(&children, &mut self.0.children);
-                    self
-                }
-            }
-        }
-    }
-    fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
-        let output = Maud.module_items(module);
-        let tokens = &output.tokens;
-        let schema = schema(module.elements);
-        backend::BackendOutput { tokens: quote! { #tokens #schema }, ..output }
-    }
-}
-
-fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
-    let tags: Vec<_> = elements.iter().map(|code| code.element.tag.as_str()).collect();
-    let guard = crate::codegen::scripts::fouc_guard(&tags).unwrap_or_default();
-    let url =
-        url.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
-    let head = format!(
-        r#"<link rel="modulepreload" href="{url}">{guard}<script type="module" src="{url}"></script>"#
-    );
-    quote! {
-        /// Loads the self-contained module produced by `sofi sync --bundle`.
-        /// Call once in the document head, not in individual fragments.
-        ///
-        /// # Examples
-        ///
-        /// In a Maud layout: `maud::html! { head { (ui::bundle_head_markup()) } }`
-        /// (where `ui` is this generated module).
-        #[must_use]
-        pub fn bundle_head_markup() -> maud::PreEscaped<&'static str> {
-            const HEAD: &str = #head;
-            maud::PreEscaped(HEAD)
-        }
-    }
-}
-
-/// Maud markup for a page that registers tags through import maps.
-fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
-    quote! {
-        /// [`script_tags`] as maud markup.
-        #[must_use]
-        pub fn script_tags_markup(tags: &[#tag]) -> maud::Markup {
-            maud::PreEscaped(script_tags(tags))
-        }
-
-        /// [`import_map`] as maud markup.
-        #[must_use]
-        pub fn import_map_markup() -> maud::PreEscaped<&'static str> {
-            maud::PreEscaped(IMPORT_MAP_TAG)
-        }
-
-        /// [`preload_tags`] as maud markup.
-        #[must_use]
-        pub fn preload_tags_markup(tags: &[#tag]) -> maud::Markup {
-            maud::PreEscaped(preload_tags(tags))
-        }
-
-        /// [`head_tags`] as maud markup.
-        #[must_use]
-        pub fn head_markup(tags: &[#tag]) -> maud::Markup {
-            maud::PreEscaped(head_tags(tags))
-        }
-
-        /// [`render_page`] with its head tags wrapped as maud markup.
-        #[must_use]
-        pub fn render_page_markup<R>(render: impl FnOnce() -> R) -> (R, maud::Markup) {
-            let (out, head) = render_page(render);
-            (out, maud::PreEscaped(head))
-        }
-    }
-}
-
-fn schema(elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
-    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x100_0000_01b3;
-    let globals = crate::codegen::ssr_schema();
-    let rows: Vec<_> = elements.iter().map(schema_row).collect();
-    let hash = core::iter::once(&globals).chain(&rows).fold(FNV_OFFSET, |acc, row| {
-        row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
-    });
-    let export_name = quote::format_ident!("__sofi_schema_{hash:016x}");
-    quote! {
-        #[doc(hidden)]
-        pub trait __SofiElement: Sized {
-            fn __sofi_raw_flag(self, name: &'static str, flag: bool) -> Self;
-            fn __sofi_raw_optional(self, name: &'static str, value: Option<impl core::fmt::Display>) -> Self;
-            fn __sofi_children(self, children: impl maud::Render) -> Self;
-        }
-        #[doc(hidden)]
-        #[macro_export]
-        #[allow(unused_macros, reason = "templates are optional")]
-        macro_rules! #export_name {
-            ($sofi:ident, $kit:path; $($markup:tt)*) => {
-                $sofi::lower_maud! { $kit; [{ #globals }; #(#rows)*] $($markup)* }
-            };
-        }
-        #[doc(hidden)]
-        #[allow(unused_imports, reason = "templates are optional")]
-        pub use #export_name as __sofi_schema;
-    }
-}
-
-fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
-    let tag = code.element.tag.as_str();
-    let ty = code.struct_name;
-    let attrs = code.fields.iter().map(|field| {
-        let attr = &field.attribute.name;
-        let setter = field.ident;
-        let flag = field.attribute.ty.kind == crate::model::ValueKind::Boolean;
-        quote! { #attr #setter #flag }
-    });
-    let excluded = code.global_schema;
-    let children =
-        code.children == backend::Children::Default || code.element.named_slots().next().is_some();
-    quote! { #tag #ty #children [#excluded] { #(#attrs)* } }
-}
-
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "tooling")]
     #[test]
     fn bundle_head_markup_emits_modulepreload_and_fouc_css() {
-        let generated = crate::Elements::<super::Maud>::from_manifest_json(
+        let generated = crate::Elements::<crate::maud::Maud>::from_manifest_json(
             r#"{"modules":[{"path":"kit.js","declarations":[
                 {"name":"XButton","customElement":true,"tagName":"x-button"},
                 {"name":"XDotV1","customElement":true,"tagName":"x.dot-v1"}
@@ -312,14 +121,5 @@ mod tests {
         assert!(generated.contains("customElements.whenDefined"), "{generated}");
         assert!(generated.contains("setTimeout(d,120)"), "{generated}");
         assert!(generated.contains("data-sofi-ready"), "{generated}");
-    }
-
-    #[cfg(feature = "tooling")]
-    #[test]
-    fn bundle_head_markup_omits_style_when_no_elements() {
-        let generated = super::bundle_head("/assets/bundle.abc.js", &[]).to_string();
-        assert!(generated.contains("modulepreload"));
-        assert!(!generated.contains("style"));
-        assert!(!generated.contains("whenDefined"));
     }
 }

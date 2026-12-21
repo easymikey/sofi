@@ -4,7 +4,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use crate::support::{KIT, MiniRegistry, TestResult, stderr, stdout};
+use crate::support::TestResult;
 
 /// `sofi <command> <args>` in `dir` with the cache `dir/cache`, an empty home
 /// and no terminal on stdin.
@@ -34,7 +34,8 @@ fn ui_kit() -> PathBuf {
 #[cfg(test)]
 mod tests {
 
-    use super::*;
+    use crate::npm::init::{project, sofi, ui_kit};
+    use crate::support::{KIT, MiniRegistry, stderr, stdout};
 
     #[test]
     fn init_with_every_flag_and_no_terminal_does_what_sofi_add_does() {
@@ -168,6 +169,7 @@ mod tests {
         let manifest = std::fs::read_to_string(cargo).unwrap();
         assert!(manifest.contains("# preserve me"));
         let parsed: toml_edit::DocumentMut = manifest.parse().unwrap();
+        assert_eq!(parsed["build-dependencies"]["sofi"]["version"].as_str(), Some(sofi::VERSION));
         assert_eq!(build_features(&parsed), ["build", "maud"]);
         let transcript = format!("{}{}", stdout(&output), stderr(&output));
         assert!(transcript.contains(r#"default-features = false, features = ["maud-macro"]"#));
@@ -244,7 +246,9 @@ mod tests {
             std::fs::read_to_string(project.path().join("build.rs")).unwrap(),
             "fn main() {}\n"
         );
-        assert!(stdout(&output).contains(features));
+        let lines = stdout(&output);
+        let suggestion = lines.lines().find(|line| line.contains(features)).unwrap();
+        assert!(suggestion.contains(sofi::VERSION), "{suggestion}");
         assert!(stdout(&output).contains("sofi::build::sync_used_bundle("), "{}", stdout(&output));
     }
 }

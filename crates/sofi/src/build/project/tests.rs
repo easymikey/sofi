@@ -1,4 +1,4 @@
-use super::safe_url;
+use crate::build::project::safe_url;
 
 #[test]
 fn embedded_characters_preserve_exactly_the_url_alphabet() {

@@ -1,5 +1,4 @@
-//! The packument of a package, as the resolver reads it: what a registry
-//! knows about one package, already parsed.
+//! Package metadata for dependency resolution.
 
 use alloc::{
     borrow::Cow,
@@ -10,8 +9,7 @@ use core::str::FromStr;
 
 use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
-
-use crate::{
+use sofi_types::{
     integrity::Integrity,
     package_json::Dependencies,
     package_name::{PackageId, PackageName},
@@ -19,12 +17,14 @@ use crate::{
     registry_url::{RegistryUrl, TarballUrl},
 };
 
+use crate::diagnostics;
+
 /// Why what a registry sent is not a packument.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum Error {
     /// The text is not the JSON of a packument.
     #[error("the answer of {} about {name} is not a packument", registry.as_str())]
-    #[diagnostic(code(SOFI0316), help("{}", crate::diagnostics::registry::PACKUMENT))]
+    #[diagnostic(code(SOFI0316), help("{}", diagnostics::registry::PACKUMENT))]
     Packument {
         /// The package asked for.
         name: PackageName,
@@ -92,7 +92,7 @@ impl Packument {
 /// A release is published, but has no supported digest for its pin.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 #[error("{0} is published with only a legacy shasum")]
-#[diagnostic(code(SOFI0318), help("{}", crate::diagnostics::registry::SHASUM))]
+#[diagnostic(code(SOFI0318), help("{}", diagnostics::registry::SHASUM))]
 pub struct LegacyShasum(pub PackageId);
 
 /// One version of a package.
@@ -142,8 +142,8 @@ struct RawDistTags<'a> {
 }
 
 /// Classification of one valid-version entry in `versions`.
-enum ClassifiedRelease {
-    Verified(Arc<Release>),
+enum ReleaseStatus {
+    Usable(Arc<Release>),
     ShasumOnly,
     Unusable,
 }
@@ -181,94 +181,96 @@ struct RawPeerMeta {
     optional: bool,
 }
 
-enum DistKind {
-    Verified(TarballUrl, Integrity),
+enum Distribution {
+    Usable(TarballUrl, Integrity),
     ShasumOnly,
     Unusable,
 }
 
-fn classify_dist(dist: DistProbe<'_>) -> DistKind {
+fn classify_distribution(dist: DistProbe<'_>) -> Distribution {
     let has_shasum = dist.shasum.is_some_and(|raw| raw.get().starts_with('"'));
     if has_shasum && dist.integrity.is_none() {
-        return DistKind::ShasumOnly;
+        return Distribution::ShasumOnly;
     }
     let tarball = dist.tarball.and_then(|url| TarballUrl::try_from(&*url).ok());
     let integrity = dist.integrity.and_then(|digest| digest.parse::<Integrity>().ok());
     match (tarball, integrity) {
-        (Some(tarball), Some(integrity)) => DistKind::Verified(tarball, integrity),
-        (None, _) | (_, None) => DistKind::Unusable,
+        (Some(tarball), Some(integrity)) => Distribution::Usable(tarball, integrity),
+        (None, _) | (_, None) => Distribution::Unusable,
     }
 }
 
-fn parse_raw_map<'de, V: serde::Deserialize<'de>>(
-    raw: Option<&'de RawValue>,
+fn parse_dependency_map<'de, V: serde::Deserialize<'de>>(
+    field: Option<&'de RawValue>,
 ) -> Result<BTreeMap<Cow<'de, str>, V>, serde_json::Error> {
-    match raw {
-        Some(raw) => Ok(serde_json::from_str::<Option<BTreeMap<Cow<'de, str>, V>>>(raw.get())?
+    match field {
+        Some(json) => Ok(serde_json::from_str::<Option<BTreeMap<Cow<'de, str>, V>>>(json.get())?
             .unwrap_or_default()),
         None => Ok(BTreeMap::new()),
     }
 }
 
-fn classify_release(raw: &RawValue) -> Result<ClassifiedRelease, serde_json::Error> {
-    let Some(probe) = serde_json::from_str::<Option<RawRelease<'_>>>(raw.get())? else {
-        return Ok(ClassifiedRelease::Unusable);
+fn classify_release(release_json: &RawValue) -> Result<ReleaseStatus, serde_json::Error> {
+    let Some(raw) = serde_json::from_str::<Option<RawRelease<'_>>>(release_json.get())? else {
+        return Ok(ReleaseStatus::Unusable);
     };
-    let (tarball, integrity) = match probe.dist.map(classify_dist) {
-        Some(DistKind::Verified(tarball, integrity)) => (tarball, integrity),
-        Some(DistKind::ShasumOnly) => return Ok(ClassifiedRelease::ShasumOnly),
-        Some(DistKind::Unusable) | None => return Ok(ClassifiedRelease::Unusable),
+    let (tarball, integrity) = match raw.dist.map(classify_distribution) {
+        Some(Distribution::Usable(tarball, integrity)) => (tarball, integrity),
+        Some(Distribution::ShasumOnly) => return Ok(ReleaseStatus::ShasumOnly),
+        Some(Distribution::Unusable) | None => return Ok(ReleaseStatus::Unusable),
     };
-    let dependencies = parse_raw_map::<Cow<'_, str>>(probe.dependencies)?;
-    let peer_dependencies = parse_raw_map::<Cow<'_, str>>(probe.peer_dependencies)?;
-    let optional_dependencies = parse_raw_map::<IgnoredAny>(probe.optional_dependencies)?;
-    let peer_dependencies_meta = parse_raw_map::<RawPeerMeta>(probe.peer_dependencies_meta)?;
-    let required = required_entries(
-        dependencies,
-        peer_dependencies,
+    let runtime_ranges = parse_dependency_map::<Cow<'_, str>>(raw.dependencies)?;
+    let peer_ranges = parse_dependency_map::<Cow<'_, str>>(raw.peer_dependencies)?;
+    let optional_dependencies = parse_dependency_map::<IgnoredAny>(raw.optional_dependencies)?;
+    let peer_dependencies_meta = parse_dependency_map::<RawPeerMeta>(raw.peer_dependencies_meta)?;
+    let required_ranges = merge_required_ranges(
+        runtime_ranges,
+        peer_ranges,
         |name| optional_dependencies.contains_key(name),
         |name| peer_dependencies_meta.get(name).is_some_and(|meta| meta.optional),
     );
-    let parsed = required
+    let dependencies = required_ranges
         .into_iter()
         .map(|(name, range)| Some((name.parse::<PackageName>().ok()?, range.parse())))
         .collect::<Option<Dependencies>>();
-    Ok(parsed
-        .map(|deps| Arc::new(Release { dependencies: deps, tarball, integrity }))
-        .map(ClassifiedRelease::Verified)
-        .unwrap_or(ClassifiedRelease::Unusable))
+    Ok(dependencies
+        .map(|dependencies| Arc::new(Release { dependencies, tarball, integrity }))
+        .map(ReleaseStatus::Usable)
+        .unwrap_or(ReleaseStatus::Unusable))
 }
 
 /// Runtime dependencies take precedence over peers with the same name.
-fn required_entries<K: Ord, V>(
-    runtime: impl IntoIterator<Item = (K, V)>,
-    peers: impl IntoIterator<Item = (K, V)>,
-    optional: impl Fn(&K) -> bool,
-    optional_peer: impl Fn(&K) -> bool,
+fn merge_required_ranges<K: Ord, V>(
+    runtime_ranges: impl IntoIterator<Item = (K, V)>,
+    peer_ranges: impl IntoIterator<Item = (K, V)>,
+    is_optional: impl Fn(&K) -> bool,
+    is_optional_peer: impl Fn(&K) -> bool,
 ) -> BTreeMap<K, V> {
-    peers
+    peer_ranges
         .into_iter()
-        .filter(|(name, _)| !optional_peer(name))
-        .chain(runtime)
-        .filter(|(name, _)| !optional(name))
+        .filter(|(name, _)| !is_optional_peer(name))
+        .chain(runtime_ranges)
+        .filter(|(name, _)| !is_optional(name))
         .collect()
 }
 
-/// Required runtime ranges from a local or cached package.json.
-pub(crate) fn required_dependencies(json: &serde_json::Value) -> BTreeMap<&str, &str> {
-    let entries = |field: &str| {
-        json.get(field)
+/// Selects required runtime and peer ranges from a local or cached `package.json`.
+pub(crate) fn required_dependencies(package_json: &serde_json::Value) -> BTreeMap<&str, &str> {
+    let ranges_for = |field: &str| {
+        package_json
+            .get(field)
             .and_then(serde_json::Value::as_object)
             .into_iter()
             .flatten()
             .filter_map(|(name, range)| Some((name.as_str(), range.as_str()?)))
     };
-    required_entries(
-        entries("dependencies"),
-        entries("peerDependencies"),
-        |name| json["optionalDependencies"].get(*name).is_some(),
+    merge_required_ranges(
+        ranges_for("dependencies"),
+        ranges_for("peerDependencies"),
+        |name| package_json["optionalDependencies"].get(*name).is_some(),
         |name| {
-            json.get("peerDependenciesMeta")
+            package_json
+                .get("peerDependenciesMeta")
                 .and_then(|meta| meta.get(*name)?.get("optional")?.as_bool())
                 == Some(true)
         },
@@ -285,10 +287,10 @@ impl FromStr for Packument {
         let classified = raw
             .versions
             .into_iter()
-            .filter_map(|(key, value)| Version::parse(&key).ok().map(|v| (v, value)))
-            .map(|(version, value)| Ok((version, classify_release(value)?)))
+            .filter_map(|(key, json)| Version::parse(&key).ok().map(|version| (version, json)))
+            .map(|(version, release_json)| Ok((version, classify_release(release_json)?)))
             .collect::<Result<Vec<_>, serde_json::Error>>()?;
-        let releases = classified.iter().filter_map(verified_release).collect();
+        let releases = classified.iter().filter_map(usable_release).collect();
         let shasum_only = classified
             .into_iter()
             .filter_map(|(version, entry)| shasum_only_version(version, &entry))
@@ -298,23 +300,36 @@ impl FromStr for Packument {
     }
 }
 
-fn verified_release(
-    (version, entry): &(Version, ClassifiedRelease),
-) -> Option<(Version, Arc<Release>)> {
+fn usable_release((version, entry): &(Version, ReleaseStatus)) -> Option<(Version, Arc<Release>)> {
     match entry {
-        ClassifiedRelease::Verified(release) => Some((version.clone(), Arc::clone(release))),
-        ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => None,
+        ReleaseStatus::Usable(release) => Some((version.clone(), Arc::clone(release))),
+        ReleaseStatus::ShasumOnly | ReleaseStatus::Unusable => None,
     }
 }
 
-fn shasum_only_version(version: Version, entry: &ClassifiedRelease) -> Option<Version> {
-    matches!(entry, ClassifiedRelease::ShasumOnly).then_some(version)
+fn shasum_only_version(version: Version, entry: &ReleaseStatus) -> Option<Version> {
+    matches!(entry, ReleaseStatus::ShasumOnly).then_some(version)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::range::ParseError;
+    use alloc::{
+        collections::{BTreeMap, BTreeSet},
+        sync::Arc,
+    };
+
+    use serde_json::value::RawValue;
+    use sofi_types::{
+        package_json::{Dependencies, PackageJson},
+        package_name::PackageName,
+        range::{ParseError, Version},
+        registry_url::TarballUrl,
+    };
+
+    use crate::{
+        TestResult,
+        registry::{Packument, Release, ReleaseStatus, classify_release, required_dependencies},
+    };
 
     #[test]
     fn a_release_without_a_digest_is_left_out_and_latest_must_be_kept()
@@ -351,8 +366,6 @@ mod tests {
         assert_eq!("not json".parse::<Packument>().err().map(|_| ()), Some(()));
     }
 
-    type TestResult = Result<(), Box<dyn core::error::Error>>;
-
     #[test]
     fn path_and_registry_metadata_select_the_same_required_ranges() -> TestResult {
         let metadata = serde_json::json!({
@@ -362,20 +375,20 @@ mod tests {
             "peerDependenciesMeta": {"both": {"optional": true}, "missing": {"optional": true}},
             "dist": {"tarball": "https://r/x.tgz", "integrity": "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}
         });
-        let path = required_dependencies(&metadata);
-        assert_eq!(path, BTreeMap::from([("both", "^2"), ("peer", "^4")]));
+        let local_ranges = required_dependencies(&metadata);
+        assert_eq!(local_ranges, BTreeMap::from([("both", "^2"), ("peer", "^4")]));
         let text = metadata.to_string();
         let raw = serde_json::from_str::<&RawValue>(&text)?;
         let release = match classify_release(raw)? {
-            ClassifiedRelease::Verified(release) => Ok(release),
-            ClassifiedRelease::ShasumOnly | ClassifiedRelease::Unusable => Err("missing release"),
+            ReleaseStatus::Usable(release) => Ok(release),
+            ReleaseStatus::ShasumOnly | ReleaseStatus::Unusable => Err("missing release"),
         }?;
-        let expected = path
+        let expected = local_ranges
             .into_iter()
             .map(|(name, range)| Ok((name.parse()?, range.parse())))
             .collect::<Result<Dependencies, ParseError>>()?;
         assert_eq!(release.dependencies, expected);
-        let pkg: crate::package_json::PackageJson = text.parse()?;
+        let pkg: PackageJson = text.parse()?;
         let pkg_deps = pkg
             .required_dependencies()
             .into_iter()

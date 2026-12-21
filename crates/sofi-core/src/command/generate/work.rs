@@ -9,11 +9,9 @@ use alloc::{
 };
 use std::path::PathBuf;
 
-pub use super::libraries::GenerationJob;
-use crate::{
-    codegen::{Diagnostic, Errors},
-    report::Format,
-};
+use sofi_types::codegen::{Diagnostic, Errors};
+
+use crate::{command::generate::libraries::GenerationJob, report::Format};
 
 /// The custom data files a run writes, each from the elements of every job.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]

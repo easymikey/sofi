@@ -1,14 +1,11 @@
-use sofi_compile_tests::for_html::button;
-use sofi_compile_tests::for_html::reserved;
-use sofi_testkit::fixture;
-
-use button::{Html, SlButton, SlButtonVariant};
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-
-    use super::*;
+    use sofi_compile_tests::for_html::{
+        button::{Html, SlButton, SlButtonVariant},
+        reserved,
+    };
+    use sofi_test_common::fixture;
 
     #[test]
     fn setters_chain_into_markup() {

@@ -1,0 +1,26 @@
+error: invalid hx-swap value `innerHtml`; use one of innerHTML, outerHTML, textContent, beforebegin, afterbegin, beforeend, afterend, delete, none with optional modifiers (swap:, settle:, show:, scroll:, transition:, ignoreTitle:, focus-scroll:)
+  --> tests/ui_htmx/raw_swap.rs:14:79
+   |
+14 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice hx-swap=("innerHtml"););
+   |                                                                               ^^^^^^^^^^^
+
+error: attribute `hx-swap` requires a value
+  --> tests/ui_htmx/raw_swap.rs:15:69
+   |
+15 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-swap;);
+   |                                                                     ^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui_htmx/raw_swap.rs:12:78
+   |
+12 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; ui-button hx-swap=(swap););
+   |                                                                              ^^^^ expected `HxSwap`, found `String`
+
+error[E0308]: mismatched types
+  --> tests/ui_htmx/raw_swap.rs:13:79
+   |
+13 |     let _ = kitgen::maud_html!(sofi_typed_maud_tests::ui; kit-notice hx-swap=[optional];);
+   |                                                                               ^^^^^^^^ expected `Option<HxSwap>`, found `Option<&str>`
+   |
+   = note: expected enum `Option<HxSwap>`
+              found enum `Option<&str>`

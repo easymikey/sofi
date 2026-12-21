@@ -5,7 +5,7 @@ fn tag_enum(item: &syn::Item) -> Option<&syn::ItemEnum> {
 
 #[cfg(test)]
 mod tests {
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
     use std::path::Path;
 
     use quote::{ToTokens, quote};
@@ -48,7 +48,7 @@ mod tests {
             .unwrap()
             .items
             .iter()
-            .find_map(super::tag_enum)
+            .find_map(crate::cem_definitions::tag_enum)
             .expect("generated Tag enum")
             .variants
             .iter()

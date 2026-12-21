@@ -1,9 +1,10 @@
 #[cfg(test)]
 mod tests {
-    use generated::escaping::{XA, XALoose, XAMode};
     use sofi::html::Elements;
-
-    use sofi_compile_tests::for_html as generated;
+    use sofi_compile_tests::for_html::{
+        button::{SlButton, Slottable},
+        escaping::{XA, XALoose, XAMode},
+    };
 
     #[test]
     fn generated_code_snapshot() {
@@ -20,8 +21,6 @@ mod tests {
     )]
     #[case::angle_brackets_and_entity("é<>&lt;", "é&lt;&gt;&amp;lt;")]
     fn slot_html_escapes_attribute_value(#[case] slot: &str, #[case] escaped: &str) {
-        use generated::button::{SlButton, Slottable};
-
         let plain = SlButton::new().to_string();
         let (start, rest) = plain.split_at_checked(SlButton::OPEN).unwrap();
         assert_eq!(SlButton::new().slot_html(slot), format!(r#"{start} slot="{escaped}"{rest}"#));

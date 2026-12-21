@@ -13,23 +13,19 @@ use oxc_resolver::FileMetadata;
 use oxc_resolver::{
     FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions, ResolverGeneric,
 };
-#[cfg(test)]
-use sofi_types::exports::is_package_target;
+use sofi_types::paths::normal;
 use sofi_types::{
     exports::{BROWSER, reverse_export},
     pin::Pins,
 };
 
-#[cfg(feature = "packages")]
-use super::Cache;
-use crate::Error;
-use crate::{
-    Diagnostic,
-    manifest::declarations::{
-        self, ArenaModule, DeclarationFile, Declarations, LoadedDeclarations, Resolution,
-        UncachedPackage,
-    },
+use crate::manifest::declarations::{
+    self, ArenaModule, DeclarationFile, Declarations, LoadedDeclarations, Resolution,
+    UncachedPackage,
 };
+#[cfg(feature = "packages")]
+use crate::packages::Cache;
+use sofi_types::codegen::{Diagnostic, Error};
 
 /// Use the same filesystem for Oxc probes, boundary checks and declaration reads.
 pub(crate) trait PackageFs: FileSystem + Clone + 'static {
@@ -65,7 +61,7 @@ fn report_oversize(sender: &mpsc::SyncSender<PathBuf>, path: &Path, err: &io::Er
 
 impl PackageFs for ResolverFs {
     fn is_file(&self, path: &Path) -> bool {
-        sofi_io::is_file(path)
+        sofi_fs::is_file(path)
     }
 }
 
@@ -75,7 +71,7 @@ impl FileSystem for ResolverFs {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        crate::files::read::text_bytes(path).inspect_err(|err| report_oversize(&self.0, path, err))
+        sofi_fs::read_text_bytes(path).inspect_err(|err| report_oversize(&self.0, path, err))
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
@@ -106,7 +102,6 @@ pub(crate) struct VirtualPackageFs(Arc<BTreeMap<PathBuf, String>>);
 #[cfg(test)]
 impl VirtualPackageFs {
     pub(crate) fn from_files<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
-        use sofi_types::paths::normal;
         let files = files
             .into_iter()
             .map(|(path, text)| (normal(Path::new(path)), text.to_owned()))
@@ -118,7 +113,7 @@ impl VirtualPackageFs {
 #[cfg(test)]
 impl PackageFs for VirtualPackageFs {
     fn is_file(&self, path: &Path) -> bool {
-        self.0.contains_key(&sofi_types::paths::normal(path))
+        self.0.contains_key(&normal(path))
     }
 }
 
@@ -133,14 +128,11 @@ impl FileSystem for VirtualPackageFs {
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        self.0
-            .get(&sofi_types::paths::normal(path))
-            .cloned()
-            .ok_or_else(|| io::ErrorKind::NotFound.into())
+        self.0.get(&normal(path)).cloned().ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        let norm = sofi_types::paths::normal(path);
+        let norm = normal(path);
         let is_file = self.0.contains_key(&norm);
         let is_dir =
             !is_file && (norm == Path::new("/") || self.0.keys().any(|f| f.starts_with(&norm)));
@@ -158,7 +150,7 @@ impl FileSystem for VirtualPackageFs {
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        self.metadata(path).map(|_| sofi_types::paths::normal(path))
+        self.metadata(path).map(|_| normal(path))
     }
 }
 
@@ -206,12 +198,12 @@ pub(crate) fn declarations<'a>(
     let (fs, oversized) = ResolverFs::reporting();
     let loaded = declarations_with_fs(allocator, roots, entries, (scope, &fs));
     if let Ok(path) = oversized.try_recv() {
-        return Err(Error::Read { path, source: crate::files::read::text_file_too_large() });
+        return Err(Error::Read { path, source: sofi_fs::text_file_too_large() });
     }
     Ok(loaded)
 }
 
-/// Like [`declarations`], backed by a caller-supplied [`PackageFs`].
+/// Like [`declarations()`], backed by a caller-supplied [`PackageFs`].
 pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
     allocator: &'a Allocator,
     roots: PackageRoots<'_>,
@@ -418,7 +410,7 @@ fn read_module<'a, F: PackageFs>(
 }
 
 fn abs_dir<F: PackageFs>(loader: &Loader<'_, '_, F>, dir: &Path) -> Option<PathBuf> {
-    loader.fs.canonicalize(dir).ok().or_else(|| sofi_io::absolute(dir).ok())
+    loader.fs.canonicalize(dir).ok().or_else(|| sofi_fs::absolute(dir).ok())
 }
 
 fn bounded_resolved<F: PackageFs>(
@@ -502,7 +494,7 @@ fn resolve_mapped<F: PackageFs>(
 
 /// Cargo watches missing inputs too. Check the nearest existing ancestor for symlinks.
 fn bounded_missing<F: PackageFs>(loader: &Loader<'_, '_, F>, path: &Path) -> Option<PathBuf> {
-    let path = sofi_types::paths::normal(path);
+    let path = normal(path);
     // A dangling link exists but cannot be canonicalized. Never walk past it.
     let ancestor = path.ancestors().find(|ancestor| {
         !loader.fs.symlink_metadata(ancestor).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
@@ -760,11 +752,11 @@ enum DirItem {
 #[cfg(feature = "packages")]
 fn classify_entry(
     root: &Path,
-    entry: io::Result<sofi_io::DirEntry>,
+    entry: io::Result<sofi_fs::DirEntry>,
     unread: &impl Fn(io::Error) -> Error,
 ) -> Result<Option<DirItem>, Error> {
     let entry = entry.map_err(unread)?;
-    let kind = sofi_io::file_type(&entry).map_err(unread)?;
+    let kind = sofi_fs::file_type(&entry).map_err(unread)?;
     if !sofi_types::package_json::ordinary_package_name(&entry.file_name(), kind.is_dir()) {
         return Ok(None);
     }
@@ -783,7 +775,7 @@ fn classify_entry(
 #[cfg(feature = "packages")]
 fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
     let unread = |source| Error::Read { path: dir.to_path_buf(), source };
-    let items: Vec<DirItem> = sofi_io::read_dir(dir)
+    let items: Vec<DirItem> = sofi_fs::read_dir(dir)
         .map_err(&unread)?
         .filter_map(|entry| classify_entry(root, entry, &unread).transpose())
         .collect::<Result<_, _>>()?;
@@ -797,15 +789,42 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Err
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::manifest::declarations::{DeclarationSource, LoadedDeclarations, Resolution};
+    #[cfg(unix)]
+    use crate::packages::exports::first_file_candidate;
+    use crate::packages::exports::{
+        Boundary, DeclarationSources, Library, Loader, PackageFs, PackageRoots, VirtualPackageFs,
+        build_dts_resolver, declarations, declarations_with_fs, is_typescript, resolve, within,
+    };
     #[cfg(feature = "packages")]
     use crate::test_support::integrity;
-    use crate::{manifest::declarations::DeclarationSource, model::ValueKind};
+    #[cfg(feature = "packages")]
+    use crate::{
+        manifest::declarations::UncachedPackage,
+        packages::{
+            Cache,
+            exports::{ResolverFs, files_in},
+        },
+    };
+    use oxc_allocator::Allocator;
+    #[cfg(feature = "packages")]
+    use oxc_resolver::FileSystem as _;
     use rstest::rstest;
+    use sofi_codegen::ir::ValueKind;
     #[cfg(feature = "packages")]
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
+    use sofi_types::exports::{BROWSER, is_package_target, reverse_export};
     #[cfg(feature = "packages")]
-    use sofi_types::pin::Pin;
+    use sofi_types::{
+        codegen::Diagnostic,
+        pin::{Pin, Pins},
+    };
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+    };
+    #[cfg(unix)]
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
     #[rstest]
     #[case::ts("/a/index.ts", true)]
@@ -1221,7 +1240,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn non_utf8_file_paths_preserve_bytes_when_mapping_extensions() {
-        use std::os::unix::ffi::OsStrExt;
         let js = Path::new(OsStr::from_bytes(b"/lib/\xff/mod_\xfe.js"));
         let found = first_file_candidate(js);
         assert_eq!(found.as_os_str().as_bytes(), b"/lib/\xff/mod_\xfe.d.ts");

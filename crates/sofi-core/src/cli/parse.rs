@@ -10,20 +10,21 @@ use clap::{
     error::{ContextKind, ContextValue, ErrorKind},
 };
 
-use super::Cli;
+use crate::{cli::Cli, report::Format};
 
-/// Builds the binary's command tree, including `explain` outside [`Cli`].
+/// Builds the binary's command tree, including `--color` and `explain` outside [`Cli`].
 ///
 /// Build a fresh tree for each parse: global flag checks track occurrences
-/// across subcommands. Use [`Cli`] directly for calls to [`super::execute`].
+/// across subcommands. Use [`Cli`] directly for calls to [`crate::cli::execute`].
 ///
 /// # Examples
 ///
 /// ```
 /// # fn main() -> Result<(), clap::Error> {
 /// let matches = sofi_core::cli::binary_command()
-///     .try_get_matches_from(["sofi", "explain", "--list"])?;
+///     .try_get_matches_from(["sofi", "explain", "--list", "--color", "never"])?;
 /// assert_eq!(matches.subcommand_name(), Some("explain"));
+/// assert_eq!(matches.get_one("color"), Some(&clap::ColorChoice::Never));
 /// # Ok(())
 /// # }
 /// ```
@@ -44,8 +45,20 @@ Exit status: 0 done, 2 unknown code or invalid arguments.")
         .arg(Arg::new("list").long("list").action(clap::ArgAction::SetTrue).help("List codes and titles"))
         .group(clap::ArgGroup::new("query").args(["code", "list"]).required(true))
         .arg(Arg::new("format").long("format").value_name("FORMAT")
-            .value_parser(clap::value_parser!(super::Format)).default_value("text").help("Output format"));
-    check_global_flags(Cli::command().subcommand(explain))
+            .value_parser(clap::value_parser!(Format)).default_value("text").help("Output format"));
+    let color = Arg::new("color")
+        .long("color")
+        .global(true)
+        .value_name("WHEN")
+        .value_parser(clap::value_parser!(clap::ColorChoice))
+        .default_value("auto")
+        .help("Control color in human-readable output on stderr")
+        .long_help(
+            "Control color in human-readable output on stderr. In `auto` mode, use color only on \
+             a terminal when `CI` and `NO_COLOR` are unset and `TERM` is not `dumb`. Use `always` \
+             to override these checks. JSON output never uses color.",
+        );
+    check_global_flags(Cli::command().arg(color).subcommand(explain))
 }
 
 impl CommandFactory for Cli {

@@ -1,4 +1,4 @@
-//! What a command is to the plan: a value that plans itself over a project.
+//! Command plans for a project.
 
 pub(crate) mod add;
 pub(crate) mod audit;
@@ -24,15 +24,17 @@ use alloc::collections::BTreeSet;
 use core::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
+use sofi_types::{package_name::PackageName, pin::Pins};
+
 use crate::{
-    config::{Config, ConfigDocument, Error::NoDependencies, Problem, Source},
+    config::{self, Config, ConfigDocument, Error::NoDependencies, Problem, Source},
     error,
+    fetch::FetchStatus,
     file::{self, File, Paths},
     npmrc::Registries,
-    package_name::PackageName,
     plan::{
         Plan, Project, Resolvable,
-        answer::{Read, Resolved},
+        answer::{Fetched, Read, Resolved},
         stage,
     },
     report::{Format, Report, Write},
@@ -57,7 +59,7 @@ pub enum Error {
     Generate(
         #[from]
         #[diagnostic_source]
-        generate::Error,
+        generate::libraries::Error,
     ),
     /// `sofi init`: its errors keep the words of the command's own.
     #[error(transparent)]
@@ -178,7 +180,7 @@ macro_rules! registry_config_paths {
 registry_config_paths!(audit::Audit, prune::Prune, remove::Remove, update::Update, why::Why);
 
 /// Commands that require an existing document, including its validated pins.
-fn document<C: Paths>(
+fn read_document<C: Paths>(
     read: Read<C>,
 ) -> Result<(C, String, ConfigDocument, Registries), error::Error> {
     let (command, file, _, registries) = read.into_config_parts();
@@ -193,19 +195,19 @@ fn document<C: Paths>(
 
 /// The keys and directories of the path libraries whose package.json files are needed.
 #[derive(Debug)]
-pub(crate) struct PathLibraries {
+struct PathLibraries {
     directories: Vec<(String, String)>,
 }
 
 /// The requirements read from each path library, in config entry order.
 #[derive(Debug)]
-pub(crate) struct LibraryRequirements {
-    requirements_by_library: Vec<(String, Requirements)>,
+struct LibraryRequirements {
+    by_entry: Vec<(String, Requirements)>,
 }
 
 impl PathLibraries {
     /// The path libraries of `doc`.
-    pub(crate) fn from_config(doc: &ConfigDocument) -> Result<Self, error::Error> {
+    fn from_config(doc: &ConfigDocument) -> Result<Self, error::Error> {
         let directories = doc
             .dependencies()?
             .into_iter()
@@ -218,7 +220,7 @@ impl PathLibraries {
     }
 
     /// Add, why and update accept a config with no dependencies table.
-    fn with_config(
+    fn for_resolution(
         doc: &ConfigDocument,
         registries: Registries,
         replacing: Option<&str>,
@@ -230,7 +232,7 @@ impl PathLibraries {
         let libraries = Self::from_config(removed.as_ref().unwrap_or(doc))?;
         // Removing the last dotted key can also remove its implicit table on disk.
         let entries = match removed {
-            Some(edited) => crate::config::read_file(edited.path(), &edited.text()),
+            Some(edited) => config::read_file(edited.path(), &edited.text()),
             None => doc.entries_for_resolution(None),
         };
         let config = match entries {
@@ -244,41 +246,36 @@ impl PathLibraries {
     }
 
     /// The package.json of each library read, in config entry order.
-    pub(crate) fn with_package_files(
-        self,
-        files: Vec<File>,
-    ) -> Result<LibraryRequirements, error::Error> {
-        let requirements_by_library = self
+    fn read_requirements(self, files: Vec<File>) -> Result<LibraryRequirements, error::Error> {
+        let by_entry = self
             .directories
             .into_iter()
             .zip(files)
             .map(|((key, dir), file)| Ok((key, add::library_roots(&dir, file)?)))
             .collect::<Result<_, error::Error>>()?;
-        Ok(LibraryRequirements { requirements_by_library })
+        Ok(LibraryRequirements { by_entry })
     }
 
     /// The package.json still to read, below `dir`.
-    pub(crate) fn paths(&self, dir: &Path) -> Vec<PathBuf> {
+    fn paths(&self, dir: &Path) -> Vec<PathBuf> {
         self.directories.iter().map(|(_, library)| dir.join(library).join("package.json")).collect()
     }
 }
 
 impl LibraryRequirements {
-    /// The requirements of `config`, then `additional_requirements`, then those of the libraries.
-    pub(crate) fn requirements(
+    /// The requirements of `config`, then `additional`, then those of the libraries.
+    fn project_requirements(
         &self,
         config: &Config,
-        additional_requirements: &[(PackageName, Requirement)],
+        additional: &[(PackageName, Requirement)],
     ) -> Requirements {
-        let library_requirements = self
-            .requirements_by_library
-            .iter()
-            .flat_map(|(_, requirements)| requirements.iter().cloned());
+        let library_requirements =
+            self.by_entry.iter().flat_map(|(_, requirements)| requirements.iter().cloned());
         config
             .requirements()
             .iter()
             .cloned()
-            .chain(additional_requirements.iter().cloned())
+            .chain(additional.iter().cloned())
             .chain(library_requirements)
             .collect()
     }
@@ -288,50 +285,48 @@ impl LibraryRequirements {
 /// resolution. The libraries' `package.json` files are read before resolving.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-pub(crate) struct ProjectRoots<T, L = LibraryRequirements> {
-    pub(crate) config: Config,
-    libraries: L,
-    pub(crate) command_data: T,
+struct ProjectRoots<Policy, Libraries = LibraryRequirements> {
+    config: Config,
+    libraries: Libraries,
+    policy: Policy,
 }
 
-impl<T> ProjectRoots<T, PathLibraries> {
+impl<Policy> ProjectRoots<Policy, PathLibraries> {
     /// Audit and prune require a complete config before collecting path libraries.
-    fn load<C: Paths>(
+    fn from_config<C: Paths>(
         read: Read<C>,
-        data: impl FnOnce(ConfigDocument) -> T,
+        policy: impl FnOnce(ConfigDocument) -> Policy,
     ) -> Result<Self, error::Error> {
-        let (_, text, doc, registries) = document(read)?;
+        let (_, text, doc, registries) = read_document(read)?;
         let (dir, entries) = doc.entries_for_resolution(Some(&text))?;
         let config = Config::from_entries(dir, entries, registries);
-        Ok(Self::new(config, PathLibraries::from_config(&doc)?, data(doc)))
+        Ok(Self::new(config, PathLibraries::from_config(&doc)?, policy(doc)))
     }
 
-    /// `config`, whose path libraries are `libraries`, with `command_data`.
-    pub(crate) const fn new(config: Config, libraries: PathLibraries, command_data: T) -> Self {
-        Self { config, libraries, command_data }
+    /// `config`, whose path libraries are `libraries`, with `policy`.
+    const fn new(config: Config, libraries: PathLibraries, policy: Policy) -> Self {
+        Self { config, libraries, policy }
     }
 
     /// The package.json of the path libraries read: their dependencies join the requirements.
-    pub(crate) fn with_library_requirements(
-        read: Read<Self>,
-    ) -> Result<ProjectRoots<T>, error::Error> {
+    fn read_libraries(read: Read<Self>) -> Result<ProjectRoots<Policy>, error::Error> {
         let (roots, files) = read.into_parts();
         Ok(ProjectRoots {
             config: roots.config,
-            libraries: roots.libraries.with_package_files(files)?,
-            command_data: roots.command_data,
+            libraries: roots.libraries.read_requirements(files)?,
+            policy: roots.policy,
         })
     }
 }
 
-impl<T> Paths for ProjectRoots<T, PathLibraries> {
+impl<Policy> Paths for ProjectRoots<Policy, PathLibraries> {
     fn paths(&self) -> Vec<PathBuf> {
         self.libraries.paths(self.config.dir())
     }
 }
 
 /// Only add and update change the usual requirements or pin preferences.
-trait RootPolicy {
+trait ResolutionPolicy {
     fn additional_requirements(&self) -> &[(PackageName, Requirement)] {
         &[]
     }
@@ -349,40 +344,59 @@ trait RootPolicy {
     }
 }
 
-impl RootPolicy for () {}
-impl RootPolicy for ConfigDocument {}
+impl ResolutionPolicy for () {}
+impl ResolutionPolicy for ConfigDocument {}
 
-fn resolve_project<C: Paths, T: RootPolicy>(
+fn resolve_project<C: Paths, Policy: ResolutionPolicy>(
     project: Project<'_>,
     command: C,
-    load: impl FnOnce(Read<C>) -> Result<ProjectRoots<T, PathLibraries>, error::Error>,
-) -> Plan<'_, Resolved<ProjectRoots<T>>, stage::Resolved> {
+    roots_from_config: impl FnOnce(Read<C>) -> Result<ProjectRoots<Policy, PathLibraries>, error::Error>,
+) -> Plan<'_, Resolved<ProjectRoots<Policy>>, stage::Resolved> {
     project
         .ready(command)
         .read()
-        .try_map(load)
+        .try_map(roots_from_config)
         .read()
-        .try_map(ProjectRoots::with_library_requirements)
+        .try_map(ProjectRoots::read_libraries)
         .resolve()
 }
 
-impl<T: RootPolicy> Resolvable for ProjectRoots<T> {
+impl<Policy: ResolutionPolicy> Resolvable for ProjectRoots<Policy> {
     fn requirements(&self) -> Requirements {
-        self.libraries.requirements(&self.config, self.command_data.additional_requirements())
+        self.libraries.project_requirements(&self.config, self.policy.additional_requirements())
     }
 
     fn preferred_versions(&self) -> PreferredVersions {
-        self.command_data.preferred_versions(&self.config)
+        self.policy.preferred_versions(&self.config)
     }
 
     fn preferred_versions_for_tree(
         &self,
         packuments: &Packuments,
     ) -> ControlFlow<Result<PreferredVersions, resolve::Error>, BTreeSet<PackageName>> {
-        self.command_data.preferred_versions_for_tree(&self.config, packuments)
+        self.policy.preferred_versions_for_tree(&self.config, packuments)
     }
 
     fn registries(&self) -> &Registries {
         self.config.registries()
     }
+}
+
+/// Progress lines shared by `add` and `update`, followed by the download and cache counts.
+fn download_progress<T>(fetched: &Fetched<T>, pins: &Pins) -> Vec<String> {
+    let total = fetched.outcomes().len();
+    let downloaded: Vec<&PackageName> = fetched
+        .outcomes()
+        .iter()
+        .filter(|(_, package)| package.status == FetchStatus::Downloaded)
+        .map(|(name, _)| name)
+        .collect();
+    let summary = (total > 0).then(|| {
+        let cached = total.saturating_sub(downloaded.len());
+        format!("[pins]: {} fetched, {cached} already cached", downloaded.len())
+    });
+    let lines = downloaded
+        .iter()
+        .filter_map(|name| Some(format!("fetched {name} {}", pins.get(*name)?.version)));
+    lines.chain(summary).collect()
 }

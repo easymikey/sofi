@@ -11,6 +11,12 @@ description = "Typed Maud template lowering for Sofi"
 keywords = ["custom-elements", "maud"]
 categories = ["template-engine"]
 
+[features]
+# Experimental: local `kit-*` components and `#[component]`.
+experimental-components = ["dep:thiserror", "syn/visit-mut", "syn/clone-impls"]
+# Experimental: validate `hx-*` attribute names and `hx-swap` values.
+experimental-htmx = ["dep:thiserror", "sofi-types/htmx"]
+
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true
@@ -18,6 +24,7 @@ sofi-types.workspace = true
 strsim.workspace = true
 # Maud directives parse Rust statements, match patterns and control-flow headers.
 syn = { workspace = true, features = ["full"] }
+thiserror = { workspace = true, optional = true }
 
 [lints]
 workspace = true

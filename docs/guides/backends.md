@@ -27,7 +27,7 @@ sl-button:not(:defined) { visibility: hidden; }
 
 ## Typed Maud templates
 
-Enable `maud` on the build dependency to generate the kit's schema. Enable `maud-macro` only on the normal dependency to expand `sofi::bind_maud!`, the resulting `html!` wrapper and `sofi::maud_html!`. With default features disabled, this Sofi dependency adds no target dependencies. Keep `maud` under its own name.
+Enable `maud` in `build.rs` to generate the schema and `maud-macro` in the app to check templates. Keep the `maud` crate under its own name.
 
 ```toml
 [dependencies]
@@ -37,6 +37,8 @@ sofi = { version = "0.5", default-features = false, features = ["maud-macro"] }
 [build-dependencies]
 sofi = { version = "0.5", default-features = false, features = ["maud"] }
 ```
+
+Both `experimental-components` and `experimental-htmx` include `maud-macro`. For unreleased features, use the same Sofi checkout for both dependencies, as in the [Lit and htmx example](../../examples/lit-htmx/Cargo.toml).
 
 For a single manifest, call `sofi::maud::build` in `build.rs`, then bind the module that includes the generated file:
 
@@ -49,7 +51,101 @@ mod kit {
 
 For a [Cargo bundle](cargo-bundle.md), bind a generated library rather than the shared bundle itself. For instance, the starter binds `crate::ui::lib_starter_kit` inside `mod ui`. Each wrapper selects one kit and is visible within the crate. Without a wrapper, use `sofi::maud_html!(crate::ui::lib_starter_kit; starter-notice { "Ready" })`.
 
-Write the emitted tag and manifest attribute names. Use `(expr)` for typed values (including generated enum variants), a bare flag for `true`, and `disabled=[condition]` for a boolean setter. Unknown custom tags and attributes are rejected. Known global attributes use the generated setters too: `tabindex=(3)` takes a number, `title=[maybe_title]` takes an optional string, and `inert[enabled]` toggles a flag. `.base.active[enabled]` combines static and conditional classes. When no setter exists, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. Values are escaped for HTML, not checked as URLs, JavaScript or CSS. Native markup and escaping stay with Maud; plain `maud::html!` does not check the kit. To mix kits, splice a second kit's template with `(other::html! { ... })`.
+Import `kit::html` instead of `maud::html` to check templates at compile time. Plain `maud::html!` skips schema checks. To mix kits, embed `(other::html! { ... })`.
+
+Use the generated tag name and the manifest's attribute names:
+
+- `(expr)` passes a typed value, including a generated enum variant.
+- A bare flag sets `true`. `disabled=[condition]` calls a boolean setter.
+- `tabindex=(3)`, `title=[maybe_title]` and `inert[enabled]` use typed global setters.
+- `.base.active[enabled]` combines static and conditional classes.
+
+Sofi rejects unknown attributes and misspelled tags within edit distance 2 of a kit tag. Other unknown hyphenated tags require [local components](#local-components-experimental).
+
+Without a setter, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass through as HTML attributes. HTML escaping does not validate URLs, JavaScript or CSS.
+
+### Local components (experimental)
+
+> [!WARNING]
+> Local components and `#[component]` are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.5", default-features = false, features = ["experimental-components"] }`. Without this feature, an unknown hyphenated tag is an `unknown custom element` error.
+
+A hyphenated tag that is not in the kit lowers to your own `maud::Render` builder, resolved by normal Rust name resolution in the caller's scope (`use crate::views::kit;`). No config file is needed. The first segment is the module, the rest is the PascalCase type: `kit-danger-button` is `kit::DangerButton`, `kit-notice` is `kit::Notice`.
+
+| Template | Lowered to |
+| --- | --- |
+| `kit-notice ...` | `(maud::Render::render(&kit::Notice::new() ... ))`, spliced |
+| `title="x"`, `size=(expr)` | `.title("x")`, `.size(expr)` |
+| `data-*`, `aria-*`, `hx-*`, `style`, `role`, `slot`, `on…` | pass-through: `.attr("hx-post", v)`, `.attr_optional(name, opt)` for `=[opt]`, `.attr_flag(name, on)` for a bare name or `name[on]` |
+| any other name, e.g. `full-width=...` | `.full_width(...)` (kebab-case becomes snake_case) |
+| `name=[expr]` | `.name(expr)`, passed through (for example an `Option`) |
+| bare `solid`, `full-width` | `.solid()`, `.full_width()` (no arguments) |
+| `.foo`, `.foo[cond]` | `.class("foo")`, `.class_if("foo", cond)` |
+| `#id` | `.id("id")`; a second `#id` is an error |
+| `{ ... }` | `.children(maud::html! { ... })`; nested local and kit tags are lowered too |
+| `{}` or `;` | no `.children` call |
+
+A tag that is a near miss of a kit tag (for example `ui-buton`) is still an `unknown custom element` error with a `did you mean` hint. Kit-only checks, such as the default-slot check, do not apply to local components.
+
+#### `#[component]` (experimental)
+
+`sofi::component` (feature `experimental-components`) writes that builder for you from a plain function:
+
+```rust
+use sofi::component;
+use maud::{Markup, html};
+
+#[component]
+pub fn notice(icon: &str, #[prop(default = 20)] size: u8, solid: bool, class: Option<&str>, children: Markup) -> Markup {
+    html! { div class=[class] data-solid[solid] { (icon) (size) (children) } }
+}
+// sofi::maud_html!(ui; kit-notice icon="lock" size=(16) solid .wide { "Saved" })
+```
+
+The function becomes a private inner `fn` (still unit-testable). The macro generates, with the function's visibility:
+
+- A struct named after the function in PascalCase (`notice_box` -> `NoticeBox`) and `Notice::new()`. All reference props (`&str`, `&[T]`, `Option<&str>`) share one generated lifetime `'a`. Generic functions are rejected.
+- One setter per argument, named like the argument and taking its type as written. For `Option<T>` the setter takes `T`. A `bool` prop has a zero-argument flag setter (`.solid()`) and nothing else. `children: Markup` gets `.children(impl maud::Render)`, which stores the rendered markup.
+- `class: Option<&str>` makes `.class("a")` append (calls are joined by a space). `id: Option<&str>` is an ordinary optional prop, so `.id("x")` replaces. Without those arguments there is no `.class()` or `.id()`, and the tag fails to compile.
+- `impl maud::Render`, which calls the inner function with clones of the stored props, so props must be `Clone`.
+
+Required props are checked when you build. A prop is **required** unless its type is `Option<_>` or `bool`, it is `children`, or it carries `#[prop(default)]` (uses `Default::default()`) or `#[prop(default = expr)]`. Other `#[prop(..)]` keys are an error. The struct has one marker parameter per required prop, and `Render` is implemented only once each is set, so a missing prop is the error ``kit-notice` is missing required prop `icon```. Setting a required prop twice is allowed (the last wins). A component with no required props is a plain struct. An unknown attribute, such as a typo, is rejected with rustc's "similar name" hint.
+
+A prop with `#[prop(into)]` takes `impl Into<T>`, so a `String` prop accepts `&str`, `String` and `Cow`. It combines with `#[prop(default ..)]` and `Option<_>` props.
+
+Raw attributes (`hx-post`, `data-*`, `aria-*`, ...) need somewhere to go. Declare `attrs: sofi::components::Attrs` and wrap the root element: `attrs.apply(html! { button { .. } })`. Maud cannot splice attribute names, so `apply` writes the escaped attributes into the first start tag of the rendered markup. A component without `attrs` rejects a raw attribute with ``kit-x` does not forward attributes; declare `attrs: Attrs``. `class_if` exists whenever the component declares `class: Option<&str>`.
+
+`#[component]` rejects a return type other than `maud::Markup`, a `self` receiver, pattern arguments, `async`, `const` and generics, each with a spanned error.
+
+### Typed `hx-*` attributes (experimental)
+
+> [!WARNING]
+> Typed `hx-*` attributes are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.5", default-features = false, features = ["experimental-htmx"] }`. Without this feature, `hx-*` stays raw pass-through.
+
+With `experimental-htmx`, `maud_html!` checks `hx-*` attributes on native HTML tags, kit tags and the pass-through attributes of [local components](#local-components-experimental):
+
+- An unknown name is an error on the attribute with a hint, for example `hx-targt` gives ``unknown htmx attribute `hx-targt`; did you mean `hx-target`?``. `hx-on…` handlers are not checked.
+- `hx-swap` requires a value. Sofi checks string literals (including parenthesized literals) at compile time. Use `innerHTML`, `outerHTML`, `textContent`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`, `delete` or `none`, optionally followed by modifiers. Modifiers alone are also valid. `swap:`, `settle:`, `show:`, `scroll:`, `transition:`, `ignoreTitle:` and `focus-scroll:` require a nonempty value; Sofi does not interpret payloads such as selectors or durations.
+- `hx-swap=(expr)` takes a `sofi::HxSwap`, and `hx-swap=[expr]` takes an `Option<sofi::HxSwap>`. Parse runtime strings before rendering so the caller can handle `sofi::InvalidHxSwap`. Raw `String` and `&str` expressions do not compile.
+
+```rust
+use sofi::{HxSwap, InvalidHxSwap, maud_html};
+
+fn button(input: &str, enabled: bool) -> Result<maud::Markup, InvalidHxSwap> {
+    let swap: HxSwap = input.parse()?;
+    Ok(maud_html!(ui; ui-button hx-swap=[enabled.then_some(swap)];))
+}
+```
+
+`HxSwap::try_from` accepts either a `String` or a `&str`. Match `InvalidHxSwap` variants to distinguish errors such as an unknown style from a missing modifier value. For a reusable literal, `const TEXT: sofi::HxSwap = sofi::hx_swap!("textContent show:none");` checks the value at compile time without allocating.
+
+To catch project-specific `data-*` typos, list the full names in `sofi.toml` when using [Cargo bundling](cargo-bundle.md):
+
+```toml
+[build]
+data-attributes = ["data-confirm", "data-id"]
+```
+
+With `experimental-htmx`, this accepts `x-card data-id=[Some("a")]` and suggests `data-id` for `data-di`. The same list applies to native HTML and local components. Omit the list to allow any name, or use `[]` to reject all `data-*` names. Without the feature the macro ignores the list. Plain `maud::html!` does not use Sofi’s schema.
 
 ## Load a synced bundle with Maud
 
@@ -71,7 +167,7 @@ Add `sofi-cli` under `[build-dependencies]` as `sofi` in `Cargo.toml`, call `sof
 
 ```toml
 [build-dependencies]
-sofi = { package = "sofi-cli", version = "0.1" }
+sofi = { package = "sofi-cli", version = "0.5" }
 ```
 
 ```rust

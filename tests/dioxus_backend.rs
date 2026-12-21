@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     use crate::support::parsed;
     use sofi::dioxus::{Dioxus, Elements};

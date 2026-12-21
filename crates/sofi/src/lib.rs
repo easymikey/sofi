@@ -3,7 +3,7 @@
 //!
 //! A build script depends on this crate under `[build-dependencies]` and names
 //! the backends it generates for:
-//! `sofi = { version = "0.1", features = ["maud"] }`.
+//! `sofi = { version = "0.5", default-features = false, features = ["maud"] }`.
 //!
 //! ```no_run
 //! // build.rs
@@ -37,22 +37,26 @@ Codegen::file(
 # }
 ```
 
-[`Codegen::write_to`] writes under another directory and [`Codegen::output`]
-returns the files without writing, for [`reconcile`] to compare with a
-disk; [`Elements::generate`] returns the
-module of one manifest, whose `Display` is the code. The generated module
-is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
+[`Codegen::write_to`] writes under another directory. [`Codegen::reconcile`]
+previews changes against a text snapshot, including module cleanup.
+[`Codegen::output`] returns the files without writing; [`reconcile`] compares
+only those files. [`Elements::generate`] returns the module of one manifest,
+whose `Display` is the code. Include the generated module with
+`include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 "#
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 
-#[cfg(feature = "codegen")]
-mod backend;
+/// The version of the `sofi` library linked into the caller, independent of `sofi-cli`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(feature = "build")]
 pub mod build;
 #[cfg(feature = "codegen")]
-mod codegen;
+mod build_host;
+#[cfg(feature = "experimental-components")]
+pub mod components;
 #[cfg(feature = "tooling")]
 pub mod custom_data;
 /// Comparing two generated custom-element modules.
@@ -92,13 +96,7 @@ mod test_support;
 pub mod used;
 
 #[cfg(feature = "codegen")]
-pub use backend::{Backend, Html};
-#[cfg(feature = "codegen")]
-use backend::{Interop, Scripts};
-#[cfg(feature = "codegen")]
-pub use error::{Error, Errors, PlacementProblem};
-#[cfg(feature = "codegen")]
-pub use files::write::{absent_watch_path, link_under};
+pub use files::write::link_under;
 #[cfg(feature = "packages")]
 pub use packages::{Cache, PackageDir};
 #[cfg(feature = "codegen")]
@@ -108,12 +106,16 @@ pub use plan::placement::Codegen;
 #[cfg(feature = "codegen")]
 pub use plan::reconcile::{OutputFilePlan, reconcile};
 #[cfg(feature = "codegen")]
+pub use sofi_codegen::{Backend, Html};
+#[cfg(feature = "codegen")]
+pub use sofi_fs::absent_watch_path;
+#[cfg(feature = "codegen")]
 pub use sofi_types::import_base::{ImportBase, ImportBaseProblem};
 #[cfg(feature = "codegen")]
 pub use sofi_types::{
     codegen::{
-        CodegenOutput, Diagnostic, GlobProblem, Input, Loader, Member, RenameProblem, RenameRule,
-        RuleError, TagGlob, Unsupported,
+        CodegenOutput, Diagnostic, Error, Errors, GlobProblem, Input, Loader, Member,
+        PlacementProblem, RenameProblem, RenameRule, RuleError, TagGlob, Unsupported,
     },
     element::{InvalidTagName, TagName},
     exports::{InvalidPackagePath, PackagePath},
@@ -150,6 +152,7 @@ impl<T: Ord> Seen<T> {
         self
     }
 
+    #[cfg(feature = "build")]
     fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -167,6 +170,7 @@ impl<T: Ord> Seen<T> {
         self.0.contains_key(key)
     }
 
+    #[cfg(feature = "tooling")]
     fn iter(&self) -> impl Iterator<Item = &T> {
         self.0.keys()
     }
@@ -204,7 +208,7 @@ pub struct GeneratedModule {
 impl std::fmt::Display for GeneratedModule {
     /// The one-file Rust module.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.parts.module_source.code())
+        f.write_str(&self.parts.module_source)
     }
 }
 
@@ -212,8 +216,76 @@ impl std::fmt::Display for GeneratedModule {
 #[doc(hidden)]
 pub use sofi_macros::lower_maud;
 
+/// Turns a function into a local component for `maud_html!`.
+///
+/// Generates a builder with one setter per argument and a `maud::Render` implementation.
+/// A prop is required unless it is `Option`, `bool`, `children` or has `#[prop(default)]`.
+/// Missing required props prevent rendering at compile time.
+///
+/// # Examples
+///
+/// ```
+/// use maud::{Markup, Render, html};
+///
+/// #[sofi::component]
+/// fn notice(icon: &str, children: Markup) -> Markup {
+///     html! { aside { (icon) (children) } }
+/// }
+///
+/// let notice = Notice::new().icon("lock").children(html! { "Private" });
+/// let output: Markup = notice.render();
+/// ```
+#[cfg(feature = "experimental-components")]
+pub use sofi_macros::component;
+
+#[cfg(feature = "experimental-htmx")]
+#[doc(hidden)]
+pub use sofi_macros::checked_swap as __checked_swap;
+#[cfg(feature = "experimental-htmx")]
+#[doc(hidden)]
+pub use sofi_types::htmx::SwapLiteral as __SwapLiteral;
+#[cfg(feature = "experimental-htmx")]
+pub use sofi_types::htmx::{HxSwap, InvalidHxSwap};
+
+/// Creates an [`HxSwap`] from a string literal, rejecting invalid values at compile time.
+///
+/// The result borrows the literal without allocating. For runtime values, use [`HxSwap::try_from`].
+///
+/// # Examples
+///
+/// ```
+/// const TEXT: sofi::HxSwap = sofi::hx_swap!("textContent show:none");
+/// assert_eq!(TEXT.to_string(), "textContent show:none");
+/// ```
+///
+/// ```compile_fail
+/// let bad: sofi::HxSwap = sofi::hx_swap!("innerHtml");
+/// ```
+#[cfg(feature = "experimental-htmx")]
+#[macro_export]
+macro_rules! hx_swap {
+    ($value:literal $(,)?) => {{
+        struct Literal;
+        impl $crate::__SwapLiteral for Literal {
+            const VALUE: &'static ::core::primitive::str = $crate::__checked_swap!($value);
+        }
+        <Literal as $crate::__SwapLiteral>::SWAP
+    }};
+}
+
 /// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
-#[cfg(feature = "maud-macro")]
+#[cfg(feature = "experimental-htmx")]
+#[macro_export]
+macro_rules! maud_html {
+    ($($kit:ident)::+; $($markup:tt)*) => {{
+        // Resolve the runtime type even when the application renames sofi.
+        type __SofiHxSwap = $crate::HxSwap;
+        $($kit)::+::__sofi_schema!($crate, $($kit)::+; $($markup)*)
+    }};
+}
+
+/// Renders a typed Maud template against a generated kit (`crate::kit; markup`).
+#[cfg(all(feature = "maud-macro", not(feature = "experimental-htmx")))]
 #[macro_export]
 macro_rules! maud_html {
     ($($kit:ident)::+; $($markup:tt)*) => {

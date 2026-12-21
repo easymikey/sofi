@@ -21,7 +21,12 @@ fn lines(source: &str, syntax: Syntax) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use sofi::{
+        html::Elements,
+        lint::{Linter, Syntax},
+    };
+
+    use crate::lint::{MANIFEST, findings, lines};
     use crate::support::parsed;
 
     #[test]

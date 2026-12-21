@@ -1,144 +1,171 @@
 //! Read files, compare copies and publish staged project edits.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::{
-    io::{self, ErrorKind, Read},
+    io::{self, ErrorKind, Read, Write as _},
     path::Path,
 };
 
 use sofi_core::{
-    file::{Cause, CopyPair, CopyStatus, Error as FileError, File},
+    file::{Cause, CopyPair, CopyStatus, Error, File},
     report::Expected,
     secret::Text,
 };
 
 /// Missing means an unoccupied name, not a dangling symbolic link.
-pub(crate) fn check_project_edit(
+pub(in crate::shell) fn verify_project_edit(
     path: &Path,
-    condition: Expected,
+    expected: Expected,
     original: &File,
-) -> Result<(), FileError> {
-    let matches = match (condition, original) {
+) -> Result<(), Error> {
+    let matches_expected = match (expected, original) {
         (Expected::Missing, File::Found { .. }) => false,
         (Expected::OriginalRead, File::Found { .. }) => read_file(path)? == *original,
-        (Expected::Missing | Expected::OriginalRead, File::Missing { path: expected }) => {
-            vacant(path)? && path == expected
+        (Expected::Missing | Expected::OriginalRead, File::Missing { path: original_path }) => {
+            is_path_vacant(path)? && path == original_path
         }
     };
-    matches.then_some(()).ok_or_else(|| FileError::ConfigChanged { path: path.to_owned() })
+    matches_expected.then_some(()).ok_or_else(|| Error::ConfigChanged { path: path.to_owned() })
 }
 
-fn vacant(path: &Path) -> Result<bool, FileError> {
+fn is_path_vacant(path: &Path) -> Result<bool, Error> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&error) }),
+        Err(error) => Err(Error::Read { path: path.to_owned(), cause: Cause::from(&error) }),
     }
 }
 
-/// Stages a project edit beside its target and publishes it only against the original read.
-pub(crate) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool, FileError> {
-    use std::io::Write as _;
-
+/// Stages a project edit under the Sofi lock, then rechecks or creates without clobbering.
+pub(in crate::shell) fn replace_project_file(original: &File, bytes: &[u8]) -> Result<bool, Error> {
     let (path, resolved) = match original {
-        File::Found { path, bytes: held, .. } if held == bytes => {
-            check_project_edit(path, Expected::OriginalRead, original)?;
+        File::Found { path, bytes: original_bytes, .. } if original_bytes == bytes => {
+            verify_project_edit(path, Expected::OriginalRead, original)?;
             return Ok(false);
         }
         File::Found { path, .. } => (path, std::fs::canonicalize(path).ok()),
         File::Missing { path } => (path, None),
     };
-    let changed = || FileError::ConfigChanged { path: path.clone() };
-    let failed =
-        |error: io::Error| FileError::Write { path: path.clone(), cause: Cause::from(&error) };
-    let conflict = |error: io::Error, kind| {
-        (error.kind() == kind).then(changed).unwrap_or_else(|| failed(error))
+    let config_changed = || Error::ConfigChanged { path: path.clone() };
+    let write_error =
+        |error: io::Error| Error::Write { path: path.clone(), cause: Cause::from(&error) };
+    let classify_conflict = |error: io::Error, conflict_kind| {
+        (error.kind() == conflict_kind).then(config_changed).unwrap_or_else(|| write_error(error))
     };
 
     let target = resolved.as_ref().unwrap_or(path);
     let parent =
         target.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent).map_err(failed)?;
-    let lock = target.with_added_extension("sofi-lock");
+    std::fs::create_dir_all(parent).map_err(write_error)?;
+    let lock_path = target.with_added_extension("sofi-lock");
     // All Sofi writers use the same staging name, including writers through symlinks.
     let staged = tempfile::Builder::new()
-        .prefix(lock.file_name().unwrap_or_default())
+        .prefix(lock_path.file_name().unwrap_or_default())
         .rand_bytes(0)
-        .make_in(parent, |lock| std::fs::File::create_new(lock))
+        .make_in(parent, |staging_path| std::fs::File::create_new(staging_path))
         .map_err(|error| match error {
-            held if held.kind() == ErrorKind::AlreadyExists => FileError::ConfigLocked { lock },
-            other => failed(other),
+            conflict if conflict.kind() == ErrorKind::AlreadyExists => {
+                Error::ConfigLocked { lock: lock_path }
+            }
+            other => write_error(other),
         })?;
     if let File::Found { .. } = original {
-        let metadata =
-            std::fs::metadata(target).map_err(|error| conflict(error, ErrorKind::NotFound))?;
-        staged.as_file().set_permissions(metadata.permissions()).map_err(failed)?;
+        let metadata = std::fs::metadata(target)
+            .map_err(|error| classify_conflict(error, ErrorKind::NotFound))?;
+        staged.as_file().set_permissions(metadata.permissions()).map_err(write_error)?;
     }
-    staged.as_file().write_all(bytes).and_then(|()| staged.as_file().sync_all()).map_err(failed)?;
+    staged
+        .as_file()
+        .write_all(bytes)
+        .and_then(|()| staged.as_file().sync_all())
+        .map_err(write_error)?;
     match original {
         File::Found { .. } => {
-            check_project_edit(path, Expected::OriginalRead, original)?;
-            staged.persist(target).map_err(|error| failed(error.error))?;
+            verify_project_edit(path, Expected::OriginalRead, original)?;
+            staged.persist(target).map_err(|error| write_error(error.error))?;
         }
         File::Missing { .. } => {
             staged
                 .persist_noclobber(target)
-                .map_err(|error| conflict(error.error, ErrorKind::AlreadyExists))?;
+                .map_err(|error| classify_conflict(error.error, ErrorKind::AlreadyExists))?;
         }
     }
     Ok(true)
 }
 
 pub(crate) fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
-    String::from_utf8(sofi_io::read_text_bytes(path.as_ref())?)
+    String::from_utf8(sofi_fs::read_text_bytes(path.as_ref())?)
         .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
 }
 
 /// The file at `path` as the plan asks for it; a missing file is an answer,
 /// not an error.
-pub(crate) fn read_file(path: &Path) -> Result<File, FileError> {
-    match sofi_io::read_text_bytes(path) {
-        Ok(bytes) => Ok(File::Found { path: path.to_owned(), bytes, mode: mode_of(path) }),
+pub(crate) fn read_file(path: &Path) -> Result<File, Error> {
+    match sofi_fs::read_text_bytes(path) {
+        Ok(bytes) => Ok(File::Found { path: path.to_owned(), bytes, mode: file_mode(path) }),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             Ok(File::Missing { path: path.to_owned() })
         }
-        Err(error) => Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&error) }),
+        Err(error) => Err(Error::Read { path: path.to_owned(), cause: Cause::from(&error) }),
     }
 }
 
-/// Compare generated bytes without the input size limit or a second full copy.
-pub(crate) fn output_matches(path: &Path, bytes: &[u8]) -> Result<bool, FileError> {
-    match sofi_io::unchanged(path, bytes) {
+pub(in crate::shell) fn reject_output_symlinks(root: &Path, path: &Path) -> Result<(), Error> {
+    match sofi::link_under(root, path)
+        .map_err(|error| Error::Write { path: path.to_owned(), cause: Cause::from(&error) })?
+    {
+        Some(link) => Err(Error::Symlink { link }),
+        None => Ok(()),
+    }
+}
+
+/// Rejects links below the output root before reading a vendor bundle.
+pub(crate) fn guarded_output_matches(
+    root: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<bool, Error> {
+    reject_output_symlinks(root, path)?;
+    output_matches(path, bytes)
+}
+
+/// Compares generated bytes without the input size limit or a second full copy.
+pub(in crate::shell) fn output_matches(path: &Path, bytes: &[u8]) -> Result<bool, Error> {
+    match sofi_fs::unchanged(path, bytes) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         result => result
-            .map_err(|error| FileError::Read { path: path.to_owned(), cause: Cause::from(&error) }),
+            .map_err(|error| Error::Read { path: path.to_owned(), cause: Cause::from(&error) }),
     }
 }
 
-/// Compares `pair.from` against `pair.to` without loading file bytes into memory.
+/// Compares `pair.from` against `pair.to` without buffering either file in full.
 /// A copy keeps the source's permissions, minus group and other write bits.
-pub(crate) fn check_copy(pair: &CopyPair) -> Result<CopyStatus, FileError> {
-    check_copy_as(pair, |mode| mode & 0o755)
+pub(crate) fn check_copy(pair: &CopyPair) -> Result<CopyStatus, Error> {
+    check_copy_with_mode(pair, |mode| mode & 0o755)
 }
 
-/// Like [`check_copy`], for a copy that gets `written_mode(source mode)`.
-pub(crate) fn check_copy_as(
+/// Checks whether the destination has the same bytes and the mode derived from the source.
+pub(crate) fn check_copy_with_mode(
     pair: &CopyPair,
-    written_mode: fn(u32) -> u32,
-) -> Result<CopyStatus, FileError> {
-    let (from_file, from_meta) = open_regular(&pair.from)?;
-    let source_mode = mode_of_meta(Some(&from_meta));
-    let dest = match open_regular(&pair.to) {
-        Ok(dest) => dest,
-        Err(FileError::Missing { .. }) => return Ok(CopyStatus::Copy { source_mode }),
+    destination_mode: fn(u32) -> u32,
+) -> Result<CopyStatus, Error> {
+    let (source, source_meta) = open_regular_file(&pair.from)?;
+    let source_mode = permission_bits(Some(&source_meta));
+    let (destination, destination_meta) = match open_regular_file(&pair.to) {
+        Ok(opened) => opened,
+        Err(Error::Missing { .. }) => return Ok(CopyStatus::Copy { source_mode }),
         Err(err) => return Err(err),
     };
-    let (to_file, to_meta) = dest;
-    let expected_mode = source_mode.map(written_mode);
-    let actual_mode = mode_of_meta(Some(&to_meta));
-    let same_meta = expected_mode.is_none_or(|mode| Some(mode) == actual_mode)
-        && from_meta.len() == to_meta.len();
-    if same_meta
-        && files_equal(FileCursor::new(from_file, &pair.from), FileCursor::new(to_file, &pair.to))?
+    let expected_mode = source_mode.map(destination_mode);
+    let actual_mode = permission_bits(Some(&destination_meta));
+    let mode_and_size_match = expected_mode.is_none_or(|mode| Some(mode) == actual_mode)
+        && source_meta.len() == destination_meta.len();
+    if mode_and_size_match
+        && contents_match(
+            FileCursor::new(source, &pair.from),
+            FileCursor::new(destination, &pair.to),
+        )?
     {
         Ok(CopyStatus::Unchanged)
     } else {
@@ -146,31 +173,33 @@ pub(crate) fn check_copy_as(
     }
 }
 
-fn open_regular(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), FileError> {
+fn open_regular_file(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), Error> {
     let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_symlink() => return Err(FileError::Symlink { link: path.to_owned() }),
+        Ok(meta) if meta.is_symlink() => {
+            return Err(Error::Symlink { link: path.to_owned() });
+        }
         Ok(meta) if meta.is_dir() => {
-            return Err(FileError::Read {
+            return Err(Error::Read {
                 path: path.to_owned(),
                 cause: ErrorKind::IsADirectory.into(),
             });
         }
         Ok(meta) if !meta.is_file() => {
-            return Err(FileError::Read {
+            return Err(Error::Read {
                 path: path.to_owned(),
                 cause: ErrorKind::InvalidData.into(),
             });
         }
         Ok(meta) => meta,
         Err(err) if err.kind() == ErrorKind::NotFound => {
-            return Err(FileError::Missing { path: path.to_owned() });
+            return Err(Error::Missing { path: path.to_owned() });
         }
         Err(err) => {
-            return Err(FileError::Read { path: path.to_owned(), cause: Cause::from(&err) });
+            return Err(Error::Read { path: path.to_owned(), cause: Cause::from(&err) });
         }
     };
     let file = std::fs::File::open(path)
-        .map_err(|err| FileError::Read { path: path.to_owned(), cause: Cause::from(&err) })?;
+        .map_err(|err| Error::Read { path: path.to_owned(), cause: Cause::from(&err) })?;
     Ok((file, meta))
 }
 
@@ -186,7 +215,7 @@ impl<'a> FileCursor<'a> {
     }
 }
 
-fn files_equal(mut from: FileCursor<'_>, mut to: FileCursor<'_>) -> Result<bool, FileError> {
+fn contents_match(mut from: FileCursor<'_>, mut to: FileCursor<'_>) -> Result<bool, Error> {
     std::iter::repeat_with(|| compare_next_chunk(&mut from, &mut to))
         .find_map(Result::transpose)
         .transpose()
@@ -196,23 +225,24 @@ fn files_equal(mut from: FileCursor<'_>, mut to: FileCursor<'_>) -> Result<bool,
 fn compare_next_chunk(
     from: &mut FileCursor<'_>,
     to: &mut FileCursor<'_>,
-) -> Result<Option<bool>, FileError> {
+) -> Result<Option<bool>, Error> {
     let read_len = from
         .file
         .read(&mut from.buf)
-        .map_err(|err| FileError::Read { path: from.path.to_owned(), cause: Cause::from(&err) })?;
+        .map_err(|err| Error::Read { path: from.path.to_owned(), cause: Cause::from(&err) })?;
     let Some(from_slice) = from.buf.get(..read_len) else {
         return Ok(Some(false));
     };
     compare_chunk(to, from_slice)
 }
 
-fn compare_chunk(to: &mut FileCursor<'_>, from_slice: &[u8]) -> Result<Option<bool>, FileError> {
+fn compare_chunk(to: &mut FileCursor<'_>, from_slice: &[u8]) -> Result<Option<bool>, Error> {
     if from_slice.is_empty() {
-        let at_eof = to.file.read(&mut to.buf).map(|n| n == 0).map_err(|err| FileError::Read {
-            path: to.path.to_owned(),
-            cause: Cause::from(&err),
-        })?;
+        let at_eof = to
+            .file
+            .read(&mut to.buf)
+            .map(|n| n == 0)
+            .map_err(|err| Error::Read { path: to.path.to_owned(), cause: Cause::from(&err) })?;
         return Ok(Some(at_eof));
     }
     let Some(to_slice) = to.buf.get_mut(..from_slice.len()) else {
@@ -222,15 +252,14 @@ fn compare_chunk(to: &mut FileCursor<'_>, from_slice: &[u8]) -> Result<Option<bo
         Ok(()) if from_slice == to_slice => Ok(None),
         Ok(()) => Ok(Some(false)),
         Err(err) if err.kind() == ErrorKind::UnexpectedEof => Ok(Some(false)),
-        Err(err) => Err(FileError::Read { path: to.path.to_owned(), cause: Cause::from(&err) }),
+        Err(err) => Err(Error::Read { path: to.path.to_owned(), cause: Cause::from(&err) }),
     }
 }
 
 /// The Unix permission bits, absent when metadata or Unix modes are unavailable.
-fn mode_of_meta(meta: Option<&std::fs::Metadata>) -> Option<u32> {
+fn permission_bits(meta: Option<&std::fs::Metadata>) -> Option<u32> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
         meta.map(|file| file.permissions().mode() & 0o7777)
     }
     #[cfg(not(unix))]
@@ -241,14 +270,13 @@ fn mode_of_meta(meta: Option<&std::fs::Metadata>) -> Option<u32> {
 }
 
 /// The Unix permission bits of `path`; none on a system without them.
-fn mode_of(path: &Path) -> Option<u32> {
-    mode_of_meta(std::fs::metadata(path).ok().as_ref())
+fn file_mode(path: &Path) -> Option<u32> {
+    permission_bits(std::fs::metadata(path).ok().as_ref())
 }
 
 /// Gives `path` the permission bits `mode`, where the system has them.
 #[cfg(unix)]
 pub(crate) fn chmod(path: &Path, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
 }
 
@@ -259,31 +287,42 @@ pub(crate) const fn chmod(_: &Path, _: u32) -> io::Result<()> {
 }
 
 /// The text of the `.npmrc` in `dir`; a missing file is an empty one.
-fn npmrc_file(dir: &Path) -> Result<String, FileError> {
+fn read_npmrc_or_empty(dir: &Path) -> Result<String, Error> {
     let path = dir.join(".npmrc");
     match read_text(&path) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(FileError::Read { path, cause: Cause::from(&error) }),
+        Err(error) => Err(Error::Read { path, cause: Cause::from(&error) }),
     }
 }
 
 /// The `.npmrc` of the project in `dir` over the one of the home directory,
 /// with the environment values the plan needs to resolve active settings.
-pub(crate) fn npmrc_beside(dir: &Path) -> Result<Text, FileError> {
-    let home = std::env::var_os("HOME")
-        .map(|home| npmrc_file(Path::new(&home)))
+pub(crate) fn read_merged_npmrc(dir: &Path) -> Result<Text, Error> {
+    let home_npmrc = std::env::var_os("HOME")
+        .map(|home| read_npmrc_or_empty(Path::new(&home)))
         .transpose()?
         .unwrap_or_default();
-    let text = format!("{home}\n{}", npmrc_file(dir)?);
+    let text = format!("{home_npmrc}\n{}", read_npmrc_or_empty(dir)?);
     Ok(Text::with_env(text, |name| std::env::var(name).ok()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::io::ErrorKind;
     #[cfg(unix)]
-    use crate::shell::chain;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use sofi_core::file::{Cause, Error};
+    #[cfg(unix)]
+    use sofi_core::file::{CopyPair, CopyStatus};
+
+    use crate::shell::filesystem::{read_file, replace_project_file};
+    #[cfg(unix)]
+    use crate::shell::{
+        chain,
+        filesystem::{check_copy, chmod, read_npmrc_or_empty},
+    };
 
     #[test]
     fn two_writers_that_read_a_missing_config_preserve_the_first_creation() {
@@ -294,7 +333,7 @@ mod tests {
         assert_eq!(replace_project_file(&missing, b"# first\n"), Ok(true));
         assert_eq!(
             replace_project_file(&missing, b"# second\n"),
-            Err(FileError::ConfigChanged { path: path.clone() })
+            Err(Error::ConfigChanged { path: path.clone() })
         );
         assert_eq!(std::fs::read(path).unwrap(), b"# first\n");
     }
@@ -310,7 +349,7 @@ mod tests {
         std::fs::write(&path, "now").unwrap();
         assert_eq!(
             replace_project_file(&original, bytes),
-            Err(FileError::ConfigChanged { path: path.clone() })
+            Err(Error::ConfigChanged { path: path.clone() })
         );
         assert_eq!(std::fs::read(&path).unwrap(), b"now");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -319,7 +358,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_rewrite_replaces_the_file_whole_and_keeps_its_permissions() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".npmrc");
         std::fs::write(&path, "//h/:_authToken=secret\n").unwrap();
@@ -357,7 +395,7 @@ mod tests {
     fn an_npmrc_that_cannot_be_read_names_its_path_then_the_os_text() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".npmrc")).unwrap();
-        let error = npmrc_file(dir.path()).err().ok_or("a directory was read").unwrap();
+        let error = read_npmrc_or_empty(dir.path()).err().ok_or("a directory was read").unwrap();
         assert_eq!(
             chain(&error),
             [
@@ -371,7 +409,7 @@ mod tests {
     fn cli_rejects_oversized_package_metadata() {
         let tmp = tempfile::NamedTempFile::new().unwrap();
         tmp.as_file().set_len(64 * 1024 * 1024 + 1).unwrap();
-        assert!(matches!(read_file(tmp.path()), Err(FileError::Read { path, cause })
+        assert!(matches!(read_file(tmp.path()), Err(Error::Read { path, cause })
             if path == tmp.path() && cause == Cause::from(ErrorKind::FileTooLarge)));
     }
 
@@ -404,13 +442,13 @@ mod tests {
 
         std::fs::remove_file(&to).unwrap();
         std::os::unix::fs::symlink(dir.path().join("outside.js"), &to).unwrap();
-        assert_eq!(check_copy(&pair), Err(FileError::Symlink { link: to.clone() }));
+        assert_eq!(check_copy(&pair), Err(Error::Symlink { link: to.clone() }));
 
         let symlink_src = dir.path().join("link-src.js");
         std::os::unix::fs::symlink(&from, &symlink_src).unwrap();
         assert_eq!(
             check_copy(&CopyPair { from: symlink_src.clone(), to }),
-            Err(FileError::Symlink { link: symlink_src })
+            Err(Error::Symlink { link: symlink_src })
         );
     }
 }

@@ -1,37 +1,37 @@
-//! The config file `sofi.toml` as text: the values it shares with the command
-//! line, its `[dependencies]` and `[pins]` read from text, and edited as a
-//! [`ConfigDocument`] by the commands that write it. Reading and writing the file
-//! are the binary's. The same keys may sit in the `[package.metadata.sofi]`
-//! table of a `Cargo.toml`.
+//! Configuration parsing and edits for `sofi.toml` and `[package.metadata.sofi]`.
+//!
+//! [`ConfigDocument`] preserves the source text across edits. The CLI handles file I/O.
 
 mod edit;
 mod validation;
 mod vendor;
 
-use alloc::collections::BTreeMap;
-use std::{
-    ffi::OsStr,
-    path::{Path, PathBuf},
-};
-
 #[cfg(feature = "cli")]
 pub(crate) use edit::NamedRegistryEdit;
 pub use edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit};
-use sofi_types::import_base::{ImportBase, ImportBaseProblem};
+pub use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
 #[cfg(feature = "cli")]
 pub(crate) use validation::read_validated;
 pub use validation::{read_file, select_config_file};
 pub(crate) use vendor::Bundles;
 pub use vendor::{AssetPath, AssetPathError, Assets};
 
-use crate::{
+use alloc::collections::{BTreeMap, BTreeSet};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
+
+use sofi_types::{
     codegen::{Backend, CodegenSettings, RenameRule, TagGlob},
-    npmrc::Routes,
+    import_base::{ImportBase, ImportBaseProblem},
     package_name::PackageName,
     pin::Pins,
     range::{ParseError, Range},
-    registry_url::RegistryUrl,
+    registry_url::{RedactedUrl, RegistryUrl},
 };
+
+use crate::{diagnostics, npmrc::Routes};
 #[cfg(feature = "cli")]
 use crate::{
     npmrc::Registries,
@@ -192,7 +192,7 @@ pub struct LibraryGeneration {
 // original fields for callers while omitting credentials from the display.
 pub(crate) fn displayed_value(text: &str) -> alloc::borrow::Cow<'_, str> {
     if text.contains(":/") || text.contains("//") || (text.contains(':') && text.contains('@')) {
-        crate::registry_url::RedactedUrl::from(text).to_string().into()
+        RedactedUrl::from(text).to_string().into()
     } else {
         text.into()
     }
@@ -223,7 +223,7 @@ pub enum Error {
     },
     /// The config file has no `[dependencies]` table.
     #[error("{} has no {} table", path.display(), Section::Dependencies.in_file(path))]
-    #[diagnostic(code(SOFI0202), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0202), help("{}", diagnostics::native_help(self)))]
     NoDependencies {
         /// The config file.
         path: PathBuf,
@@ -261,7 +261,7 @@ pub enum Error {
     },
     /// The `[vendor]` directory is empty.
     #[error("[vendor] dir is empty")]
-    #[diagnostic(code(SOFI0207), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0207), help("{}", diagnostics::native_help(self)))]
     EmptyVendorDir,
     /// The `[vendor]` directory to write is not UTF-8, so TOML cannot hold it.
     #[error("the vendor directory {} is not UTF-8", path.display())]
@@ -290,7 +290,7 @@ pub enum Error {
     ImportBase(#[from] ImportBaseProblem),
     /// A dependency has neither `path` nor `version`.
     #[error("it has neither path nor version")]
-    #[diagnostic(code(SOFI0211), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0211), help("{}", diagnostics::native_help(self)))]
     NoSource,
     /// The `path` or `version` of a dependency is not a string.
     #[error("{key} is not a string")]
@@ -301,7 +301,7 @@ pub enum Error {
     },
     /// A dependency has both `path` and `version`.
     #[error("it has both path and version")]
-    #[diagnostic(code(SOFI0213), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0213), help("{}", diagnostics::native_help(self)))]
     TwoSources,
     /// Only scoped npm dependencies may set a registry.
     #[error("registry requires a scoped npm package and a version")]
@@ -320,7 +320,7 @@ pub enum Error {
     },
     /// A named registry refers to a value that is not an npm scope.
     #[error("registry {} has an invalid npm scope {:?}", displayed_value(.name), displayed_value(.scope))]
-    #[diagnostic(code(SOFI0216), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0216), help("{}", diagnostics::native_help(self)))]
     RegistryScope {
         /// The registry name in the config.
         name: String,
@@ -329,11 +329,11 @@ pub enum Error {
     },
     /// An argument to the scope setter is not a package scope.
     #[error("invalid npm scope")]
-    #[diagnostic(code(SOFI0217), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0217), help("{}", diagnostics::native_help(self)))]
     InvalidPackageScope,
     /// Two named declarations disagree about TLS at the same endpoint.
     #[error("registry {} has conflicting strict-ssl settings for {}", displayed_value(.name), url.as_str())]
-    #[diagnostic(code(SOFI0218), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0218), help("{}", diagnostics::native_help(self)))]
     RegistryTlsConflict {
         /// The registry name in the config.
         name: String,
@@ -388,7 +388,7 @@ enum ConfigLocation {
 }
 
 impl ConfigLocation {
-    fn of(path: &Path) -> Self {
+    fn from_path(path: &Path) -> Self {
         match path.file_name().and_then(OsStr::to_str) {
             Some("Cargo.toml") => Self::CargoToml,
             _ => Self::SofiToml,
@@ -433,14 +433,28 @@ impl Section {
             Self::Dependencies => DEPENDENCIES,
             Self::Pins => PINS,
         };
-        match ConfigLocation::of(path) {
+        match ConfigLocation::from_path(path) {
             ConfigLocation::SofiToml => format!("[{key}]"),
             ConfigLocation::CargoToml => format!("[package.metadata.sofi.{key}]"),
         }
     }
 }
 
-/// Build-script output settings. `module` defaults to `ui.rs`.
+/// Configures build-script output. `module` defaults to `ui.rs`.
+///
+/// # Examples
+///
+/// ```
+/// # use sofi_core::config::{BuildConfig, InvalidDataAttributeName};
+/// # fn main() -> Result<(), InvalidDataAttributeName> {
+/// let build = BuildConfig {
+///     data_attributes: Some(["data-id".parse()?].into()),
+///     ..BuildConfig::default()
+/// };
+/// assert!(build.data_attributes.as_ref().is_some_and(|names| names.contains("data-id")));
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildConfig {
@@ -448,6 +462,10 @@ pub struct BuildConfig {
     pub module: Option<String>,
     /// Backend for libraries without an explicit codegen output.
     pub backend: Option<Backend>,
+    /// Exact `data-*` names checked by typed Maud templates. Omitting the list
+    /// allows any name; an empty list allows none.
+    #[serde(rename = "data-attributes")]
+    pub data_attributes: Option<BTreeSet<DataAttributeName>>,
 }
 
 /// The config file, every entry checked.
@@ -496,20 +514,35 @@ impl ConfigEntries {
 /// # Ok::<(), String>(())
 /// ```
 pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Problem>> {
+    fetch_inputs(path, text).map(|(entries, _)| entries)
+}
+
+/// Keeps the dependencies for commands that need component filters after locating packages.
+pub(crate) fn fetch_inputs(
+    path: &Path,
+    text: &str,
+) -> Result<(FetchEntries, BTreeMap<PackageName, Dependency>), Vec<Problem>> {
     let (dir, file) = read_file(path, text)?;
     let libraries = file
         .dependencies
-        .into_iter()
-        .filter_map(|(name, dependency)| Some((name, dependency.into_source().path_in(&dir)?)))
+        .iter()
+        .filter_map(|(name, dependency)| {
+            let source = match dependency {
+                Dependency::WithOutput(library) => &library.source,
+                Dependency::WithoutOutput(source, _) => source,
+            };
+            source.path_in(&dir).map(|library| (name.clone(), library))
+        })
         .collect();
-    Ok(FetchEntries {
+    let entries = FetchEntries {
         libraries,
         bundles: file.bundles,
         assets: file.assets,
         pins: file.pins,
         routes: file.routes,
         vendor: file.vendor,
-    })
+    };
+    Ok((entries, file.dependencies))
 }
 
 /// The path dependencies, by key and library directory, the `assets` of every
@@ -727,29 +760,78 @@ fn registry_conflict_entry(problem: &Problem) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use core::{error::Error, fmt::Debug};
+    use alloc::collections::BTreeSet;
+    use core::{error::Error as _, fmt::Debug};
+    use std::path::{Path, PathBuf};
 
+    use miette::Diagnostic as _;
     use rstest::rstest;
-
-    use super::{Error as ConfigError, *};
-    use crate::{
-        file::{self, File},
+    use sofi_types::{
+        codegen::Backend,
+        import_base::{ImportBase, ImportBaseProblem},
         integrity::Integrity,
-        pin::Pin,
-        range::Version,
+        package_name::PackageName,
+        pin::{Pin, Pins},
+        range::{ParseError, Range, Version},
+        registry_url::RegistryUrl,
     };
 
-    type Outcome = Result<(), Box<dyn Error>>;
+    use crate::{
+        TestResult,
+        config::{
+            BuildConfig, Dependency, Error, LibraryOptions, Problem, Source, default_output,
+            edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit},
+            registry_conflict_entry,
+            validation::{read_file, select_config_file},
+            vendor::{AssetPath, AssetPathError, Assets},
+        },
+        file::{self, File},
+    };
+    #[cfg(feature = "cli")]
+    use crate::{config::Config, error, npmrc::Registries};
+
+    #[test]
+    fn data_attributes_distinguish_omitted_and_empty_lists() {
+        let path = Path::new("sofi.toml");
+        let (_, open) = read_file(path, "[dependencies]").unwrap();
+        assert_eq!(open.build.data_attributes, None);
+        let (_, closed) = read_file(path, "[dependencies]\n[build]\ndata-attributes = []").unwrap();
+        assert_eq!(closed.build.data_attributes, Some(BTreeSet::new()));
+    }
+
+    #[test]
+    fn data_attributes_keep_exact_spellings_and_collapse_duplicates() {
+        let build: BuildConfig = toml_edit::de::from_str(
+            "data-attributes = ['data-v2:row_id.x-y', 'data-id', 'data-id']",
+        )
+        .unwrap();
+        let names = build.data_attributes.unwrap();
+        assert_eq!(names.len(), 2);
+        assert!(names.contains("data-id"));
+        assert!(names.contains("data-v2:row_id.x-y"));
+    }
+
+    #[test]
+    fn data_attributes_reject_invalid_names() {
+        let messages = [
+            "data-attributes = ['id']",
+            "data-attributes = ['data-']",
+            "data-attributes = ['data-*']",
+            "data-attributes = ['data-ID']",
+            "data-attributes = ['data-bad name']",
+        ]
+        .map(|toml| toml_edit::de::from_str::<BuildConfig>(toml).unwrap_err().message().to_owned());
+        insta::assert_snapshot!(messages.join("\n"));
+    }
 
     #[cfg(feature = "cli")]
     #[test]
     fn invalid_entries_keep_distinct_codes_and_their_context() {
-        use miette::Diagnostic as _;
         let text = r#"[dependencies]
 ui = { version = "latest", output = "src/ui.rs", import-base = "/" }
 "#;
         let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
-        let aggregate = crate::error::Error::from(problems);
+        let aggregate = error::Error::from(problems);
         let codes = aggregate
             .related()
             .unwrap()
@@ -766,7 +848,6 @@ ui = { version = "latest", output = "src/ui.rs", import-base = "/" }
 
     #[test]
     fn a_registry_problem_delegates_the_code_without_exposing_credentials() {
-        use miette::Diagnostic as _;
         let text = "registry = 'https://private-marker@npm.example'";
         let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
         assert_eq!(problems[0].code().unwrap().to_string(), "SOFI0259");
@@ -781,7 +862,10 @@ ui = { version = "latest", output = "src/ui.rs", import-base = "/" }
     #[case::binary_root("main", "_main")]
     #[case::punctuation("-", "__")]
     #[case::ordinary("@acme/ui-kit", "ui_kit")]
-    fn package_output_uses_a_safe_module_name(#[case] name: &str, #[case] module: &str) -> Outcome {
+    fn package_output_uses_a_safe_module_name(
+        #[case] name: &str,
+        #[case] module: &str,
+    ) -> TestResult {
         assert_eq!(default_output(&name.parse()?), PathBuf::from(format!("src/{module}.rs")));
         Ok(())
     }
@@ -821,7 +905,7 @@ scopes = ["@partner"]
         let error = read_file(Path::new("sofi.toml"), &text).unwrap_err();
         assert!(matches!(
             error.as_slice(),
-            [Problem::File(ConfigError::RegistryScope { name, scope: invalid })]
+            [Problem::File(Error::RegistryScope { name, scope: invalid })]
                 if name == "internal" && invalid == scope
         ));
     }
@@ -838,20 +922,17 @@ scopes = ["@partner"]
 strict-ssl = false
 "#;
         let error = read_file(Path::new("sofi.toml"), text).unwrap_err();
-        assert!(matches!(
-            error.as_slice(),
-            [Problem::File(ConfigError::RegistryTlsConflict { .. })]
-        ));
+        assert!(matches!(error.as_slice(), [Problem::File(Error::RegistryTlsConflict { .. })]));
     }
 
     /// The pin of `version` with `integrity`.
-    fn pin(version: &str, integrity: &str) -> Result<Pin, Box<dyn Error>> {
+    fn pin(version: &str, integrity: &str) -> TestResult<Pin> {
         Ok(Pin { version: Version::parse(version)?, integrity: integrity.parse::<Integrity>()? })
     }
 
     /// `@acme/ui-kit@^1.1.0` added with maud to a doc with one path entry,
     /// and lit pinned.
-    fn edited() -> Result<(ConfigDocument, Pins), Box<dyn Error>> {
+    fn edited() -> TestResult<(ConfigDocument, Pins)> {
         let doc = ConfigDocument::parse(
             Path::new("sofi.toml"),
             "# c\n[dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n",
@@ -873,7 +954,7 @@ strict-ssl = false
 
     #[cfg(feature = "cli")]
     #[test]
-    fn a_script_is_a_root_of_the_resolution() -> Outcome {
+    fn a_script_is_a_root_of_the_resolution() -> TestResult {
         let text =
             "[dependencies]\nhtmx = \"^2\"\nlit = { version = \"^3\", output = \"lit.rs\" }\n";
         let config = Config::read(Path::new("sofi.toml"), text, Registries::default())
@@ -890,7 +971,7 @@ strict-ssl = false
     fn a_source_without_output_has_no_configured_generation(
         #[case] entry: &str,
         #[case] expected: fn() -> Result<Dependency, ParseError>,
-    ) -> Outcome {
+    ) -> TestResult {
         let text = format!("[dependencies]\n{entry}");
         let (_, file) = read_file(Path::new("sofi.toml"), &text).map_err(debug)?;
         assert_eq!(file.dependencies.into_values().collect::<Vec<_>>(), [expected()?]);
@@ -898,7 +979,7 @@ strict-ssl = false
     }
 
     #[test]
-    fn codegen_options_are_allowed_without_output_for_build_rs() -> Outcome {
+    fn codegen_options_are_allowed_without_output_for_build_rs() -> TestResult {
         let text = r#"
 [dependencies]
 ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"], rename = ["sl-*=acme-*"], types = "dist/types", meta = true, serde = true, tokens = ["tokens.css"], backend = "maud" }
@@ -945,7 +1026,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
         let entry = Problem::Entry {
             path: path.to_path_buf(),
             name: "ui".to_owned(),
-            cause: ConfigError::KeyWithoutOutput { key },
+            cause: Error::KeyWithoutOutput { key },
         };
         assert_eq!(read_file(path, &text).err(), Some(vec![entry]));
     }
@@ -954,7 +1035,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     #[case::plain("dist/assets", "dist/assets")]
     #[case::dot_slash("./dist/assets", "dist/assets")]
     #[case::file("dist/a.svg", "dist/a.svg")]
-    fn a_relative_path_is_an_asset(#[case] text: &str, #[case] kept: &str) -> Outcome {
+    fn a_relative_path_is_an_asset(#[case] text: &str, #[case] kept: &str) -> TestResult {
         assert_eq!(text.parse::<AssetPath>()?.as_path(), Path::new(kept));
         Ok(())
     }
@@ -992,7 +1073,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
         #[case] file_name: &str,
         #[case] text: &str,
         #[case] asset: &str,
-    ) -> Outcome {
+    ) -> TestResult {
         let (_, file) = read_file(Path::new(file_name), text).map_err(debug)?;
         assert_eq!(file.assets, Assets::from([("ui".parse()?, vec![asset.parse()?])]));
         Ok(())
@@ -1006,7 +1087,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn an_entry_written_again_keeps_its_assets() -> Outcome {
+    fn an_entry_written_again_keeps_its_assets() -> TestResult {
         let doc = ConfigDocument::parse(
             Path::new("sofi.toml"),
             "[dependencies]\nui = { version = \"^1\", assets = [\"dist/assets\"] }\n",
@@ -1022,13 +1103,13 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn a_new_entry_and_the_pins_are_written_as_inline_tables() -> Outcome {
+    fn a_new_entry_and_the_pins_are_written_as_inline_tables() -> TestResult {
         insta::assert_snapshot!(edited()?.0.text());
         Ok(())
     }
 
     #[test]
-    fn what_the_doc_writes_the_reader_reads_back() -> Outcome {
+    fn what_the_doc_writes_the_reader_reads_back() -> TestResult {
         let (doc, pins) = edited()?;
         let (_, file) = read_file(Path::new("sofi.toml"), &doc.text()).map_err(debug)?;
         let ui_kit = file
@@ -1053,7 +1134,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     /// The doc reader of `text`, whose one entry is `both`, gives `problem`.
-    fn doc_reader_gives(text: &str, problem: ConfigError) -> Outcome {
+    fn doc_reader_gives(text: &str, problem: Error) -> TestResult {
         let config = Path::new("sofi.toml");
         let entry =
             Problem::Entry { path: config.to_path_buf(), name: "both".to_owned(), cause: problem };
@@ -1067,12 +1148,12 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     fn a_key_that_is_not_a_string_is_reported_as_one(
         #[case] text: &str,
         #[case] key: &'static str,
-    ) -> Outcome {
-        doc_reader_gives(text, ConfigError::NotAString { key })
+    ) -> TestResult {
+        doc_reader_gives(text, Error::NotAString { key })
     }
 
     #[test]
-    fn a_registry_source_replaces_the_path_of_an_entry() -> Outcome {
+    fn a_registry_source_replaces_the_path_of_an_entry() -> TestResult {
         let doc = ConfigDocument::parse(
             Path::new("sofi.toml"),
             "[dependencies]\nlocal = { path = \"../l\", output = \"l.rs\" }\n",
@@ -1102,7 +1183,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn a_built_entry_drops_the_keys_of_generated_code() -> Outcome {
+    fn a_built_entry_drops_the_keys_of_generated_code() -> TestResult {
         let doc = ConfigDocument::parse(
             Path::new("sofi.toml"),
             "[dependencies]\nlit = { version = \"^3\", output = \"lit.rs\", backend = \"maud\", loader = \"bundle\", only = [\"x-*\"], used = true, import-base = \"/ui\", strip-prefix = \"x-\" }\n",
@@ -1122,7 +1203,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn a_script_dependency_is_a_bare_range_that_gen_skips() -> Outcome {
+    fn a_script_dependency_is_a_bare_range_that_gen_skips() -> TestResult {
         // given a script added to a doc, once fresh and once over a table
         let doc = ConfigDocument::parse(
             Path::new("sofi.toml"),
@@ -1148,7 +1229,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn a_key_that_is_no_package_name_is_an_error_of_its_entry() -> Outcome {
+    fn a_key_that_is_no_package_name_is_an_error_of_its_entry() -> TestResult {
         let path = Path::new("sofi.toml");
         let text = "[dependencies]\n\"a/b\" = \"^1\"\n";
         let cause = "a/b".parse::<PackageName>().err().ok_or("parsed")?;
@@ -1162,7 +1243,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn a_library_over_a_bare_range_becomes_a_table() -> Outcome {
+    fn a_library_over_a_bare_range_becomes_a_table() -> TestResult {
         let doc = ConfigDocument::parse(Path::new("sofi.toml"), "[dependencies]\nlit = \"^3\"\n")?;
         let edit = DependencyEdit {
             name: "lit".parse::<PackageName>()?,
@@ -1217,7 +1298,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn the_metadata_table_reads_as_a_config_file() -> Outcome {
+    fn the_metadata_table_reads_as_a_config_file() -> TestResult {
         let (dir, file) = read_file(Path::new("app/Cargo.toml"), METADATA).map_err(debug)?;
         assert_eq!(dir, Path::new("app"));
         assert_eq!(file.dependencies.len(), 1);
@@ -1228,7 +1309,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn a_bad_key_in_the_metadata_points_into_the_cargo_toml() -> Outcome {
+    fn a_bad_key_in_the_metadata_points_into_the_cargo_toml() -> TestResult {
         let text = "[package]\nname = \"app\"\n\n[package.metadata.sofi]\nbogus = 1\n";
         let problems = read_file(Path::new("Cargo.toml"), text).err().ok_or("it was read")?;
         let source = problems.first().and_then(|problem| problem.source()).ok_or("no source")?;
@@ -1253,9 +1334,9 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
 
     const CARGO_TOML_WITH_SIBLING_TABLE: &str = "[package]\nname = \"app\"\n\n[package.metadata.sofi.dependencies]\nlocal = { path = \"../l\", output = \"src/l.rs\" }\n\n[package.metadata.sofi.other]\nx = 1\n\n[profile.release]\nlto = true\n";
 
-    type Operation = fn(ConfigDocument) -> Result<ConfigDocument, Box<dyn Error>>;
+    type Operation = fn(ConfigDocument) -> TestResult<ConfigDocument>;
 
-    fn pins_of(pins: &[(&str, &str, &str)]) -> Result<Pins, Box<dyn Error>> {
+    fn pins_of(pins: &[(&str, &str, &str)]) -> TestResult<Pins> {
         pins.iter()
             .map(|(name, version, integrity)| Ok((name.parse()?, pin(version, integrity)?)))
             .collect()
@@ -1265,7 +1346,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     const HASH_KIT: &str = "sha512-awAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
     const HASH_NEW: &str = "sha512-AQIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
 
-    fn add(doc: ConfigDocument) -> Result<ConfigDocument, Box<dyn Error>> {
+    fn add(doc: ConfigDocument) -> TestResult<ConfigDocument> {
         let edit = DependencyEdit {
             name: "@acme/ui-kit".parse::<PackageName>()?,
             source: SourceEdit::Set(Source::Registry("^1.1.0".parse::<Range>()?)),
@@ -1279,16 +1360,16 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
         Ok(doc.with_dependency(&edit)?.with_pins(&pins))
     }
 
-    fn remove(doc: ConfigDocument) -> Result<ConfigDocument, Box<dyn Error>> {
+    fn remove(doc: ConfigDocument) -> TestResult<ConfigDocument> {
         Ok(doc.without_dependency("local")?)
     }
 
-    fn update(doc: ConfigDocument) -> Result<ConfigDocument, Box<dyn Error>> {
+    fn update(doc: ConfigDocument) -> TestResult<ConfigDocument> {
         let pins = pins_of(&[("lit", "3.4.0", HASH_NEW), ("kit", "1.0.0", HASH_KIT)])?;
         Ok(doc.with_pins(&pins))
     }
 
-    fn prune(doc: ConfigDocument) -> Result<ConfigDocument, Box<dyn Error>> {
+    fn prune(doc: ConfigDocument) -> TestResult<ConfigDocument> {
         Ok(doc.with_pins(&pins_of(&[("lit", "3.3.1", HASH_LIT)])?))
     }
 
@@ -1307,12 +1388,12 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
         let path = Path::new("Cargo.toml");
         assert_eq!(
             ConfigDocument::parse(path, text).err(),
-            Some(ConfigError::MetadataNotATable { path: path.to_path_buf(), key })
+            Some(Error::MetadataNotATable { path: path.to_path_buf(), key })
         );
     }
 
     #[test]
-    fn writing_pins_only_creates_cargo_metadata_when_needed() -> Outcome {
+    fn writing_pins_only_creates_cargo_metadata_when_needed() -> TestResult {
         let path = Path::new("Cargo.toml");
         let original = "[package]\nname = 'app' # keep this\n";
         let doc = ConfigDocument::parse(path, original)?.with_pins(&Pins::default());
@@ -1326,7 +1407,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn unchanged_nonempty_pins_keep_their_formatting() -> Outcome {
+    fn unchanged_nonempty_pins_keep_their_formatting() -> TestResult {
         let text = "[pins]\nlit = { version = '1.0.0', integrity = 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' } # known archive\n";
         let doc = ConfigDocument::parse(Path::new("sofi.toml"), text)?;
         let pins = doc.pins();
@@ -1335,7 +1416,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
     }
 
     #[test]
-    fn replacing_build_metadata_writes_the_exact_pin_version() -> Outcome {
+    fn replacing_build_metadata_writes_the_exact_pin_version() -> TestResult {
         let integrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
         let text =
             format!("[pins]\nlit = {{ version = '1.0.0+old', integrity = '{integrity}' }}\n");
@@ -1363,7 +1444,7 @@ ui = { path = "ui", strip-prefix = "sl-", only = ["sl-*"], except = ["sl-icon"],
         #[case] path: &str,
         #[case] text: &str,
         #[case] operation: Operation,
-    ) -> Outcome {
+    ) -> TestResult {
         let doc = ConfigDocument::parse(Path::new(path), text)?;
         insta::assert_snapshot!(name, operation(doc)?.text());
         Ok(())
@@ -1388,13 +1469,13 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
 "#;
         let problems = read_file(Path::new("sofi.toml"), text).unwrap_err();
         assert!(
-            problems.iter().any(|p| matches!(p, Problem::File(ConfigError::RegistryUrl(_)))),
+            problems.iter().any(|p| matches!(p, Problem::File(Error::RegistryUrl(_)))),
             "expected default registry URL error in {problems:?}"
         );
         assert_eq!(
             problems
                 .iter()
-                .filter(|p| matches!(p, Problem::File(ConfigError::RegistryScope { .. })))
+                .filter(|p| matches!(p, Problem::File(Error::RegistryScope { .. })))
                 .count(),
             2,
             "expected both invalid scopes in {problems:?}"
@@ -1402,14 +1483,14 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
         assert!(
             problems.iter().any(|p| matches!(
                 p,
-                Problem::Entry { name, cause: ConfigError::NoSource, .. } if name == "bad_entry"
+                Problem::Entry { name, cause: Error::NoSource, .. } if name == "bad_entry"
             )),
             "expected NoSource in {problems:?}"
         );
         assert!(
             problems.iter().any(|p| matches!(
                 p,
-                Problem::Entry { name, cause: ConfigError::KeyWithoutOutput { key: "layout" }, .. }
+                Problem::Entry { name, cause: Error::KeyWithoutOutput { key: "layout" }, .. }
                     if name == "bad_entry"
             )),
             "expected KeyWithoutOutput in {problems:?}"
@@ -1417,7 +1498,7 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
         assert!(
             problems.iter().any(|p| matches!(
                 p,
-                Problem::Entry { name, cause: ConfigError::BundleSettings, .. }
+                Problem::Entry { name, cause: Error::BundleSettings, .. }
                     if name == "bad_entry"
             )),
             "expected BundleSettings in {problems:?}"
@@ -1425,7 +1506,7 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
         assert!(
             problems.iter().any(|p| matches!(
                 p,
-                Problem::Entry { name, cause: ConfigError::BundleFile { .. }, .. }
+                Problem::Entry { name, cause: Error::BundleFile { .. }, .. }
                     if name == "bad_entry"
             )),
             "expected BundleFile in {problems:?}"
@@ -1452,13 +1533,13 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
             matches!(
                 causes.as_slice(),
                 [
-                    ConfigError::TwoSources,
-                    ConfigError::RegistryUrl(_),
-                    ConfigError::RegistryWithoutScope,
-                    ConfigError::Range(_),
-                    ConfigError::Range(_),
-                    ConfigError::RegistryUrl(_),
-                    ConfigError::RegistryWithoutScope,
+                    Error::TwoSources,
+                    Error::RegistryUrl(_),
+                    Error::RegistryWithoutScope,
+                    Error::Range(_),
+                    Error::Range(_),
+                    Error::RegistryUrl(_),
+                    Error::RegistryWithoutScope,
                 ]
             ),
             "{problems:?}"
@@ -1467,7 +1548,7 @@ bad_entry = { layout = "modules", bundle = "not-min.js" }
 
     #[cfg(feature = "cli")]
     #[test]
-    fn moving_duplicate_scopes_keeps_comments_and_uses_the_first_alias() -> Outcome {
+    fn moving_duplicate_scopes_keeps_comments_and_uses_the_first_alias() -> TestResult {
         let text = "[registries.old]
 url = 'https://old.example/'
 scopes = [
@@ -1517,7 +1598,7 @@ scopes = ["@acme", "@ui"]
     }
 
     #[test]
-    fn single_pass_fold_preserves_bundled_source_map_and_standard_assets() -> Outcome {
+    fn single_pass_fold_preserves_bundled_source_map_and_standard_assets() -> TestResult {
         let text = r#"
 [dependencies]
 bundled = { version = "^1", bundle = "dist/app.min.js", loader = "bundle", assets = ["dist/app.min.js.map"] }
@@ -1549,11 +1630,11 @@ lit = "^3"
 lit = { version = "not-a-version", integrity = "sha512-eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }
 "#;
         let err = ConfigDocument::parse(Path::new("sofi.toml"), text).unwrap_err();
-        assert!(matches!(err, ConfigError::Toml { .. }), "expected Error::Toml, got {err:?}");
+        assert!(matches!(err, Error::Toml { .. }), "expected Error::Toml, got {err:?}");
     }
 
     #[test]
-    fn parses_vendor_table_in_sofi_toml_and_cargo_metadata() -> Outcome {
+    fn parses_vendor_table_in_sofi_toml_and_cargo_metadata() -> TestResult {
         let toml_text = r#"
 [vendor]
 dir = "public/vendor"
@@ -1599,11 +1680,11 @@ lit = "^3"
     }
 
     #[test]
-    fn absent_dependencies_require_a_registry_or_vendor_table() -> Outcome {
+    fn absent_dependencies_require_a_registry_or_vendor_table() -> TestResult {
         let path = Path::new("sofi.toml");
         assert_eq!(
             read_file(path, "").unwrap_err(),
-            [Problem::File(ConfigError::NoDependencies { path: path.into() })]
+            [Problem::File(Error::NoDependencies { path: path.into() })]
         );
         let (_, file) = read_file(path, "[vendor]\ndir = 'assets'\n").map_err(debug)?;
         assert!(file.dependencies.is_empty());
@@ -1626,35 +1707,27 @@ scopes = ["invalid"]
         assert_eq!(
             problems,
             [
-                Problem::File(ConfigError::RegistryUrl(
+                Problem::File(Error::RegistryUrl(
                     RegistryUrl::try_from("bad-default").unwrap_err()
                 )),
-                Problem::File(ConfigError::EmptyVendorDir),
-                Problem::File(ConfigError::ImportBase(ImportBaseProblem::Root)),
-                Problem::File(ConfigError::InvalidVendorScan { pattern: "/first".into() }),
-                Problem::File(ConfigError::InvalidVendorScan { pattern: "/last".into() }),
-                Problem::File(ConfigError::RegistryScope {
+                Problem::File(Error::EmptyVendorDir),
+                Problem::File(Error::ImportBase(ImportBaseProblem::Root)),
+                Problem::File(Error::InvalidVendorScan { pattern: "/first".into() }),
+                Problem::File(Error::InvalidVendorScan { pattern: "/last".into() }),
+                Problem::File(Error::RegistryScope {
                     name: "other".into(),
                     scope: "invalid".into()
                 }),
-                Problem::File(ConfigError::RegistryUrl(
-                    RegistryUrl::try_from("bad-other").unwrap_err()
-                )),
+                Problem::File(Error::RegistryUrl(RegistryUrl::try_from("bad-other").unwrap_err())),
             ]
         );
     }
 
     #[rstest]
-    #[case::empty_dir("dir = ''", ConfigError::EmptyVendorDir)]
-    #[case::prefix(
-        "dir = 'assets'\nurl-prefix = '/'",
-        ConfigError::ImportBase(ImportBaseProblem::Root)
-    )]
-    #[case::absolute_scan("dir = 'vendor'\nscan = ['/src']", ConfigError::InvalidVendorScan { pattern: "/src".into() })]
-    fn vendor_errors_survive_without_dependencies(
-        #[case] settings: &str,
-        #[case] expected: ConfigError,
-    ) {
+    #[case::empty_dir("dir = ''", Error::EmptyVendorDir)]
+    #[case::prefix("dir = 'assets'\nurl-prefix = '/'", Error::ImportBase(ImportBaseProblem::Root))]
+    #[case::absolute_scan("dir = 'vendor'\nscan = ['/src']", Error::InvalidVendorScan { pattern: "/src".into() })]
+    fn vendor_errors_survive_without_dependencies(#[case] settings: &str, #[case] expected: Error) {
         let text = format!("[vendor]\n{settings}\n");
         let errors = read_file(Path::new("sofi.toml"), &text).unwrap_err();
         assert_eq!(errors, [Problem::File(expected)]);

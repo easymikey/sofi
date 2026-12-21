@@ -21,7 +21,7 @@ impl<T> Stack<T> {
         Self(None)
     }
 
-    pub(crate) fn prepend(&mut self, item: T) {
+    pub(crate) fn push(&mut self, item: T) {
         self.0 = Some(Box::new(Link { item, previous: self.0.take() }));
     }
 

@@ -1,38 +1,43 @@
 //! Where generated modules go: a [`Codegen`] says which [`Elements`] land at
-//! which path under an output root it does not know, and `run`, `write_to`
-//! and `output` interpret it. Everything here is pure except the calls into
+//! which path under an output root it does not know, and `run`, `write_to`,
+//! `reconcile` and `output` interpret it. Everything here is pure except the calls into
 //! `files::write` (writes), `files::read` and `packages` (reads) and
-//! `sofi_io` (standalone formatting) and `build_script` (`run`).
+//! `build_host` (formatting and Cargo) and `build_script` (`run`).
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     iter::once,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
+#[cfg(feature = "pretty")]
+use sofi_codegen::engine::{Gating, Link, ModuleLayout};
+use sofi_codegen::{Backend, engine::RustFile};
+use sofi_fs::OutputSnapshot;
 use sofi_types::{
-    codegen::{CodegenOutput, Input, Member},
+    codegen::{CodegenOutput, Diagnostic, Error, Errors, Input, Member, PlacementProblem},
     element::TagName,
     paths::{normal, overlap},
     reconcile::{FeatureConflict, FeatureTable, ForeignFileConflict, ManagedOutput},
 };
 
-use super::elements::GeneratedSource;
-#[cfg(feature = "pretty")]
-use crate::codegen::{Gating, Link};
-#[cfg(feature = "tooling")]
-use crate::model;
+use crate::plan::{
+    elements::{Elements, GeneratedSource},
+    reconcile::{OutputFilePlan, compare},
+};
 use crate::{
-    Backend, Diagnostic, Elements, Error, Errors, GeneratedModule, PlacementProblem, codegen,
-    error::{all, both, check},
+    GeneratedModule, build_host,
+    error::{GenerationError, all, both, check},
     files::write,
 };
+#[cfg(feature = "tooling")]
+use sofi_codegen::ir::Element;
 
 /// Where the modules of several [`Elements`] go, relative to an output root
 /// that the interpreters choose: [`run`](Self::run) takes `OUT_DIR`,
-/// [`write_to`](Self::write_to) takes a directory and [`output`](Self::output)
-/// none.
+/// [`write_to`](Self::write_to) takes a directory, [`reconcile`](Self::reconcile)
+/// a text snapshot and [`output`](Self::output) neither.
 ///
 /// A plan is a value: building it reads nothing, and plans combine with
 /// [`FromIterator`] and `From<[Codegen; N]>`, so combining is associative and
@@ -45,7 +50,7 @@ use crate::{
 /// fn main() -> Result<(), sofi::Errors> {
 ///     Codegen::from([
 ///         Codegen::file("shoelace.rs", Elements::new("a/custom-elements.json")),
-///         Codegen::modules("material", Elements::new("b/custom-elements.json")),
+///         Codegen::file("material.rs", Elements::new("b/custom-elements.json")),
 ///     ])
 ///     .run()
 /// }
@@ -54,12 +59,22 @@ use crate::{
 #[must_use]
 pub struct Codegen {
     placements: Vec<Placement>,
-    pub(super) warnings: Warnings,
+    pub(in crate::plan) warnings: Warnings,
+}
+
+/// Whether a generated file is written as a standalone Rust module (`mod x;`)
+/// or an `OUT_DIR` fragment loaded via `include!()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderFormat {
+    /// Formats checked-in modules with rustfmt when available.
+    Standalone,
+    /// Omits inner attributes so `include!()` accepts the file even after other items.
+    Included,
 }
 
 /// Suppression wins when plans combine; the default is the identity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Warnings {
+pub(in crate::plan) enum Warnings {
     #[default]
     Emit,
     Suppress,
@@ -68,9 +83,9 @@ pub(super) enum Warnings {
 /// A validated relative placement path under an output root with only
 /// normal UTF-8 components and at least one component.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct PlacementPath(PathBuf);
+struct RelativePath(PathBuf);
 
-impl PlacementPath {
+impl RelativePath {
     fn as_path(&self) -> &Path {
         &self.0
     }
@@ -85,7 +100,7 @@ impl PlacementPath {
     }
 }
 
-fn parse_placement_path(raw: &Path) -> Result<PlacementPath, PlacementProblem> {
+fn checked_path(raw: &Path) -> Result<RelativePath, PlacementProblem> {
     let normal_path = normal(raw);
     if let Some(problem) = normal_path.components().find_map(component_problem) {
         return Err(problem);
@@ -93,7 +108,7 @@ fn parse_placement_path(raw: &Path) -> Result<PlacementPath, PlacementProblem> {
     if normal_path.components().all(|component| component == Component::CurDir) {
         return Err(PlacementProblem::Empty);
     }
-    Ok(PlacementPath(normal_path))
+    Ok(RelativePath(normal_path))
 }
 
 fn component_problem(component: Component<'_>) -> Option<PlacementProblem> {
@@ -110,7 +125,7 @@ fn component_problem(component: Component<'_>) -> Option<PlacementProblem> {
 struct Placement {
     path: PathBuf,
     layout: Layout,
-    elements: Arc<dyn Describe>,
+    elements: Arc<dyn ModuleGenerator>,
 }
 
 /// What the path of a placement names.
@@ -125,18 +140,27 @@ enum Layout {
 
 /// A description of one generation, whatever its backend: what lets a plan
 /// mix backends.
-trait Describe: fmt::Debug + Send + Sync {
+trait ModuleGenerator: fmt::Debug + Send + Sync {
     fn manifest_path(&self) -> &Path;
-    fn produce_source(&self) -> Result<GeneratedSource, Errors>;
+    fn generate_files(
+        &self,
+        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
+    ) -> Result<GeneratedSource, Errors>;
 }
 
-impl<B: Backend + Default + 'static> Describe for Elements<B> {
+impl<B: Backend + Default + 'static> ModuleGenerator for Elements<B> {
     fn manifest_path(&self) -> &Path {
         &self.manifest
     }
 
-    fn produce_source(&self) -> Result<GeneratedSource, Errors> {
-        self.generate_source()
+    fn generate_files(
+        &self,
+        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
+    ) -> Result<GeneratedSource, Errors> {
+        self.generate_source(
+            #[cfg(feature = "pretty")]
+            split,
+        )
     }
 }
 
@@ -220,17 +244,18 @@ impl Codegen {
     /// As [`write_to`](Self::write_to), and [`Error::OutDir`] when `OUT_DIR`
     /// is not set, as outside a build script, together with the rest.
     pub fn run(&self) -> Result<(), Errors> {
-        super::build_script::run_in(
+        crate::plan::build_script::run_in(
             self,
-            crate::files::read::out_dir(),
-            &mut write::stdout().lock(),
+            build_host::out_dir(),
+            &mut build_host::cargo_output(),
         )
     }
 
     /// The files, `[features]` table, diagnostics and inputs of every placement
     /// merged, reading no target and writing nothing, and generating each
     /// placement once; a path is relative to the output root. A diagnostic
-    /// carries the manifest it is about.
+    /// carries the manifest it is about. To preview changes including module
+    /// cleanup, use [`Self::reconcile`] instead.
     ///
     /// # Errors
     ///
@@ -249,7 +274,48 @@ impl Codegen {
     /// # }
     /// ```
     pub fn output(&self) -> Result<CodegenOutput, Errors> {
-        self.output_for(codegen::HeaderFormat::Standalone).map(|(output, _)| output)
+        self.output_for(HeaderFormat::Standalone).map(|(output, _)| output)
+    }
+
+    /// Generates each placement once and compares the files with a text snapshot.
+    ///
+    /// Paths in `disk` are relative to the output root. In module directories,
+    /// immediate `.rs` files no longer generated by the plan go in
+    /// [`OutputFilePlan::remove`] if they have the generated header, or
+    /// [`OutputFilePlan::keep`] otherwise. A standalone file never manages
+    /// siblings, even when named `mod.rs`.
+    ///
+    /// Like [`crate::reconcile`], this reports differences even at handwritten
+    /// target paths. It does not read or modify the target. [`Self::write_to`]
+    /// checks for conflicts before writing.
+    ///
+    /// # Errors
+    ///
+    /// Reports every bad placement and failed generation together, as [`Self::output`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), sofi::Errors> {
+    /// # #[cfg(feature = "pretty")]
+    /// # {
+    /// use std::{collections::BTreeMap, path::Path};
+    /// use sofi::{Codegen, html::Elements};
+    ///
+    /// let plan = Codegen::modules("ui", Elements::new("custom-elements.json"));
+    /// let disk = BTreeMap::from([("ui/old.rs".into(), "// Generated by sofi\n".into())]);
+    /// assert!(plan.reconcile(&disk)?.remove.contains(Path::new("ui/old.rs")));
+    /// # }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn reconcile(&self, disk: &BTreeMap<PathBuf, String>) -> Result<OutputFilePlan, Errors> {
+        let (output, placements) = self.output_for(HeaderFormat::Standalone)?;
+        let managed: Vec<_> = placements
+            .into_iter()
+            .map(|placement| placement.destination.managed_output(placement.path))
+            .collect();
+        Ok(compare(&output, &managed, disk))
     }
 
     /// Returns the same files as [`Self::output`] and editor data from the same
@@ -273,7 +339,7 @@ impl Codegen {
     pub fn output_with_custom_data(
         &self,
     ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
-        let (output, placements) = self.output_for(codegen::HeaderFormat::Standalone)?;
+        let (output, placements) = self.output_for(HeaderFormat::Standalone)?;
         Ok((output, custom_data(&placements)))
     }
 
@@ -302,14 +368,16 @@ impl Codegen {
         editor_data: bool,
     ) -> impl Iterator<Item = Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors>>
     {
-        let pending: Vec<_> = plans.into_iter().map(|plan| plan.prepare_standalone()).collect();
-        let mut formatter = Formatter::standalone(&pending);
-        pending.into_iter().map(move |plan| job_output(plan.finish(&mut formatter), editor_data))
+        let batches: Vec<_> = plans.into_iter().map(|plan| plan.prepare_standalone()).collect();
+        let mut formatter = Formatter::standalone(&batches);
+        batches
+            .into_iter()
+            .map(move |batch| finish_batch(batch.render_files(&mut formatter), editor_data))
     }
 
     #[cfg(feature = "tooling")]
-    fn prepare_standalone(&self) -> PlacementResults<codegen::RustFile> {
-        self.prepare(
+    fn prepare_standalone(&self) -> Batch<RustFile> {
+        self.prepare_placements(
             #[cfg(feature = "pretty")]
             |_| Link::Mod,
         )
@@ -317,13 +385,13 @@ impl Codegen {
 
     fn output_for(
         &self,
-        format: codegen::HeaderFormat,
-    ) -> Result<(CodegenOutput, Vec<GeneratedPlacement>), Errors> {
+        format: HeaderFormat,
+    ) -> Result<(CodegenOutput, Vec<PlacementMetadata>), Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(format, |_| Link::Mod);
+        let batch = self.generate_placements(format, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements(format);
-        let (validation, placements, output) = build_output(results);
+        let batch = self.generate_placements(format);
+        let (validation, placements, output) = merge_placements(batch);
         validation.map(|()| (output, placements))
     }
 
@@ -339,10 +407,10 @@ impl Codegen {
     /// or removed.
     pub fn write_to(&self, root: impl AsRef<Path>) -> Result<CodegenOutput, Errors> {
         #[cfg(feature = "pretty")]
-        let results = self.generate_placements(codegen::HeaderFormat::Standalone, |_| Link::Mod);
+        let batch = self.generate_placements(HeaderFormat::Standalone, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = self.generate_placements(codegen::HeaderFormat::Standalone);
-        let write_plan = results.plan_writes(Ok(root.as_ref()))?;
+        let batch = self.generate_placements(HeaderFormat::Standalone);
+        let write_plan = batch.plan_writes(Ok(root.as_ref()))?;
         write_plan.apply()?;
         Ok(write_plan.output)
     }
@@ -352,57 +420,59 @@ impl Codegen {
     /// the directory.
     pub(crate) fn generate_placements(
         &self,
-        format: codegen::HeaderFormat,
+        format: HeaderFormat,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> PlacementResults {
-        let pending = self.prepare(
+    ) -> Batch {
+        let batch = self.prepare_placements(
             #[cfg(feature = "pretty")]
             link,
         );
-        let plans = std::slice::from_ref(&pending);
+        let batches = std::slice::from_ref(&batch);
         let mut formatter = match format {
-            codegen::HeaderFormat::Included => Formatter::InMemory,
-            codegen::HeaderFormat::Standalone => Formatter::standalone(plans),
+            HeaderFormat::Included => Formatter::InMemory,
+            HeaderFormat::Standalone => Formatter::standalone(batches),
         };
-        pending.finish(&mut formatter)
+        batch.render_files(&mut formatter)
     }
 
-    fn prepare(
+    fn prepare_placements(
         &self,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> PlacementResults<codegen::RustFile> {
-        let checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)> = self
+    ) -> Batch<RustFile> {
+        let parsed: Vec<ParsedPlacement<'_>> = self
             .placements
             .iter()
-            .map(|placement| (placement, parse_placement_path(&placement.path)))
+            .map(|placement| (placement, checked_path(&placement.path)))
             .collect();
-        let placement_errors = placement_errors(&checked);
-        let results = place_checked(
-            checked,
+        let path_errors = path_errors(&parsed);
+        let results = generate_valid_placements(
+            parsed,
             #[cfg(feature = "pretty")]
             link,
         );
-        PlacementResults {
+        Batch {
             manifests: self
                 .placements
                 .iter()
                 .map(|placement| placement.elements.manifest_path().to_path_buf())
                 .collect(),
-            placement_errors,
+            path_errors,
             results,
         }
     }
 }
 
-fn place_checked(
-    checked: Vec<(&Placement, Result<PlacementPath, PlacementProblem>)>,
+type ParsedPlacement<'a> = (&'a Placement, Result<RelativePath, PlacementProblem>);
+
+fn generate_valid_placements(
+    parsed: Vec<ParsedPlacement<'_>>,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Vec<Placed<codegen::RustFile>> {
-    checked
+) -> Vec<ModuleResult<RustFile>> {
+    parsed
         .into_iter()
         .filter_map(|(placement, path)| Some((placement, path.ok()?)))
         .map(|(placement, path)| {
-            placement.place_named(
+            placement.generate(
                 path,
                 #[cfg(feature = "pretty")]
                 link,
@@ -430,31 +500,31 @@ impl<const N: usize> From<[Codegen; N]> for Codegen {
 }
 
 /// Every placement of a plan after checking and generation.
-pub(crate) struct PlacementResults<T = String> {
+pub(crate) struct Batch<T = String> {
     /// The manifest of every placement, generated or not.
     pub(crate) manifests: Vec<PathBuf>,
-    placement_errors: Vec<Error>,
-    results: Vec<Placed<T>>,
+    path_errors: Vec<Error>,
+    results: Vec<ModuleResult<T>>,
 }
 
-type Placed<T> = Result<(GeneratedPlacement, Vec<(PathBuf, T)>), Errors>;
+type ModuleResult<T> = Result<(PlacementMetadata, Vec<(PathBuf, T)>), Errors>;
 
 #[cfg(feature = "tooling")]
-fn custom_data(placements: &[GeneratedPlacement]) -> crate::custom_data::CustomDataElements {
+fn custom_data(placements: &[PlacementMetadata]) -> crate::custom_data::CustomDataElements {
     crate::custom_data::CustomDataElements(
         placements
             .iter()
-            .flat_map(|placement| crate::custom_data::custom_data_elements(&placement.elements))
+            .flat_map(|placement| crate::custom_data::elements(&placement.elements))
             .collect(),
     )
 }
 
 #[cfg(feature = "tooling")]
-fn job_output(
-    plan: PlacementResults,
+fn finish_batch(
+    batch: Batch,
     editor_data: bool,
 ) -> Result<(CodegenOutput, crate::custom_data::CustomDataElements), Errors> {
-    let (validation, placements, output) = build_output(plan);
+    let (validation, placements, output) = merge_placements(batch);
     validation?;
     let data = if editor_data {
         custom_data(&placements)
@@ -467,62 +537,56 @@ fn job_output(
 enum Formatter {
     InMemory,
     Formatted(std::vec::IntoIter<String>),
-    Failed(std::io::Error),
+    Failed(Arc<std::io::Error>),
 }
 
 impl Formatter {
-    fn standalone(plans: &[PlacementResults<codegen::RustFile>]) -> Self {
-        let raw = plans
+    fn standalone(batches: &[Batch<RustFile>]) -> Self {
+        let sources = batches
             .iter()
-            .flat_map(|plan| plan.results.iter().flatten())
+            .flat_map(|batch| batch.results.iter().flatten())
             .flat_map(|(_, files)| files.iter().map(|(_, file)| file.raw()));
-        match sofi_io::rustfmt_batch(raw) {
+        match build_host::rustfmt_batch(sources) {
             Ok(Some(files)) => Self::Formatted(files.into_iter()),
             Ok(None) => Self::InMemory,
-            Err(error) => Self::Failed(error),
+            Err(error) => Self::Failed(Arc::new(error)),
         }
     }
 
-    fn render(&mut self, file: &codegen::RustFile) -> std::io::Result<String> {
+    fn render(&mut self, file: &RustFile) -> Result<String, GenerationError> {
         match self {
             Self::InMemory => Ok(file.included()),
             Self::Formatted(files) => files
                 .next()
                 .map(|text| file.formatted(&text))
-                .ok_or_else(|| std::io::Error::other("rustfmt omitted a file")),
-            Self::Failed(error) => Err(std::io::Error::new(error.kind(), error.to_string())),
+                .ok_or(GenerationError::MissingFormattedFile),
+            Self::Failed(error) => Err(GenerationError::Format(Arc::clone(error))),
         }
     }
 }
 
-fn render_placement(
-    result: Placed<codegen::RustFile>,
+fn render_module(
+    result: ModuleResult<RustFile>,
     formatter: &mut Formatter,
-) -> Placed<String> {
+) -> ModuleResult<String> {
     let (placement, files) = result?;
     let files = files
         .into_iter()
         .map(|(path, file)| formatter.render(&file).map(|text| (path, text)))
         .collect::<Result<_, _>>()
-        .map_err(|error| {
-            in_manifest(crate::error::GenerationError::Format(error).into(), &placement.manifest)
-        })?;
+        .map_err(|error| in_manifest(error.into(), &placement.manifest))?;
     Ok((placement, files))
 }
 
-impl PlacementResults<codegen::RustFile> {
-    fn finish(self, formatter: &mut Formatter) -> PlacementResults {
+impl Batch<RustFile> {
+    fn render_files(self, formatter: &mut Formatter) -> Batch {
         let results =
-            self.results.into_iter().map(|result| render_placement(result, formatter)).collect();
-        PlacementResults {
-            manifests: self.manifests,
-            placement_errors: self.placement_errors,
-            results,
-        }
+            self.results.into_iter().map(|result| render_module(result, formatter)).collect();
+        Batch { manifests: self.manifests, path_errors: self.path_errors, results }
     }
 }
 
-impl PlacementResults {
+impl Batch {
     /// What brings the target under `root` to what the placements say, or
     /// every error together: of the placements, of generation, of `root`
     /// itself, of reading the target, and a file that exists without the
@@ -531,26 +595,29 @@ impl PlacementResults {
         self,
         root: Result<impl AsRef<Path>, Error>,
     ) -> Result<WritePlan, Errors> {
-        let (validation, placements, output) = build_output(self);
-        let outputs: Vec<_> = placements.iter().map(GeneratedPlacement::managed_output).collect();
-        let target = root
+        let (validation, placements, output) = merge_placements(self);
+        let managed: Vec<_> = placements
+            .iter()
+            .map(|placement| placement.destination.managed_output(placement.path.clone()))
+            .collect();
+        let reconciliation = root
             .map_err(Errors::from)
-            .and_then(|dir| WritePlan::plan(dir.as_ref(), placements, output, &outputs));
-        both(validation, target).map(|((), write_plan)| write_plan)
+            .and_then(|dir| WritePlan::reconcile(dir.as_ref(), placements, output, &managed));
+        both(validation, reconciliation).map(|((), write_plan)| write_plan)
     }
 }
 
 /// Keep successful placements for target validation even when others failed.
-fn build_output(
-    PlacementResults { results, placement_errors, .. }: PlacementResults,
-) -> (Result<(), Errors>, Vec<GeneratedPlacement>, CodegenOutput) {
-    let (placements, failed): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
-    let (placements, files): (Vec<_>, Vec<_>) = placements.into_iter().flatten().unzip();
-    let placements = deduplicate_diagnostics(placements);
-    let validation = both(check(placement_errors), all(failed)).map(|_| ());
+fn merge_placements(
+    Batch { results, path_errors, .. }: Batch,
+) -> (Result<(), Errors>, Vec<PlacementMetadata>, CodegenOutput) {
+    let (successful, failed): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
+    let (generated, placement_files): (Vec<_>, Vec<_>) = successful.into_iter().flatten().unzip();
+    let placements = deduplicate_diagnostics(generated);
+    let validation = both(check(path_errors), all(failed)).map(|_| ());
     let (features, feature_errors) =
-        placements.iter().fold((FeatureTable::new(), Vec::new()), merge_one_feature_table);
-    let files = files.into_iter().flatten().collect();
+        placements.iter().fold((FeatureTable::new(), Vec::new()), merge_features);
+    let files = placement_files.into_iter().flatten().collect();
     let diagnostics = placements
         .iter()
         .flat_map(|placement| {
@@ -604,7 +671,7 @@ fn record_unresolved(
 /// `placements` with each [`Diagnostic::Unresolved`] kept only in the first
 /// placement of its manifest that has it, so several backends over one
 /// manifest warn once.
-fn deduplicate_diagnostics(placements: Vec<GeneratedPlacement>) -> Vec<GeneratedPlacement> {
+fn deduplicate_diagnostics(placements: Vec<PlacementMetadata>) -> Vec<PlacementMetadata> {
     placements
         .into_iter()
         .scan(crate::Seen::default(), |seen, placement| Some(placement.without_repeats(seen)))
@@ -616,59 +683,63 @@ fn deduplicate_diagnostics(placements: Vec<GeneratedPlacement>) -> Vec<Generated
 pub(crate) struct WritePlan {
     root: PathBuf,
     /// The placements, which know their manifests and directories.
-    pub(crate) placements: Vec<GeneratedPlacement>,
+    pub(crate) placements: Vec<PlacementMetadata>,
     /// What every placement wants, merged.
     pub(crate) output: CodegenOutput,
-    write: BTreeSet<PathBuf>,
-    remove: BTreeSet<PathBuf>,
+    write: BTreeMap<PathBuf, OutputSnapshot>,
+    remove: BTreeMap<PathBuf, OutputSnapshot>,
 }
 
 impl WritePlan {
     /// Reads the target under `root` and reconciles `output` against it.
-    fn plan(
+    fn reconcile(
         root: &Path,
-        placements: Vec<GeneratedPlacement>,
+        placements: Vec<PlacementMetadata>,
         output: CodegenOutput,
-        outputs: &[ManagedOutput],
+        managed_outputs: &[ManagedOutput],
     ) -> Result<Self, Errors> {
-        let dirs = placements.iter().filter_map(GeneratedPlacement::dir);
-        let disk = write::target_disk_entries(root, dirs, &output.files)?;
-        let conflicts = output
+        let module_dirs = managed_outputs.iter().filter_map(|managed| match managed {
+            ManagedOutput::SingleFile(_) => None,
+            ManagedOutput::ModuleDir(dir) => Some(dir.as_path()),
+        });
+        let disk = write::target_disk_entries(root, module_dirs, &output.files)?;
+        let foreign_file_conflicts = output
             .files
             .keys()
             .filter(|path| disk.get(*path) == Some(&write::Target::Foreign))
-            .map(|path| ForeignFileConflict::new(outputs, path))
+            .map(|path| ForeignFileConflict::new(managed_outputs, path))
             .map(|conflict| Error::Placement {
                 path: match conflict.output {
                     ManagedOutput::SingleFile(path) | ManagedOutput::ModuleDir(path) => path,
                 },
                 problem: PlacementProblem::NotGenerated(root.join(conflict.path)),
             });
-        check(conflicts.collect())?;
-        let write = output
-            .files
-            .keys()
-            .filter(|path| disk.get(*path) != Some(&write::Target::Unchanged))
-            .cloned()
-            .collect();
-        // Discovery includes only planned paths and immediate Rust siblings.
-        let remove = disk
+        check(foreign_file_conflicts.collect())?;
+        // A listed sibling may have disappeared before it could be read.
+        let planned = |path: &Path| output.files.contains_key(path);
+        let (write, remove) = disk
             .into_iter()
-            .filter(|(_, status)| *status == write::Target::Changed(()))
-            .map(|(path, _)| path)
-            .filter(|path| !output.files.contains_key(path))
-            .collect();
+            .filter_map(|(path, status)| match status {
+                write::Target::Missing => planned(&path).then_some((path, OutputSnapshot::Missing)),
+                write::Target::Changed(original) => Some((path, original)),
+                write::Target::Unchanged | write::Target::Foreign => None,
+            })
+            .partition(|(path, _)| planned(path));
         Ok(Self { root: root.to_path_buf(), placements, output, write, remove })
     }
 
     /// The module directory of a placement, under the root.
-    pub(crate) fn dir_of(&self, placement: &GeneratedPlacement) -> PathBuf {
+    pub(crate) fn dir_of(&self, placement: &PlacementMetadata) -> PathBuf {
         self.root.join(placement.path.as_path())
     }
 
     /// Writes the files that differ and removes the stale ones.
     pub(crate) fn apply(&self) -> Result<(), Error> {
-        let files = self.output.files.iter().filter(|(path, _)| self.write.contains(*path));
+        let files = self
+            .output
+            .files
+            .iter()
+            .filter_map(|(path, text)| Some((path, text, *self.write.get(path)?)));
         write::apply(&self.root, files, &self.remove)
     }
 }
@@ -677,37 +748,37 @@ fn feature_conflict_error(path: &Path, conflict: FeatureConflict) -> Error {
     Error::Write { path: path.to_path_buf(), source: std::io::Error::other(conflict) }
 }
 
-fn merge_one_feature_table(
-    (acc, errs): (FeatureTable, Vec<Error>),
-    placement: &GeneratedPlacement,
+fn merge_features(
+    (features, errors): (FeatureTable, Vec<Error>),
+    placement: &PlacementMetadata,
 ) -> (FeatureTable, Vec<Error>) {
     let Some(incoming) = placement.feature_table().cloned() else {
-        return (acc, errs);
+        return (features, errors);
     };
-    match acc.clone().try_merge(incoming.clone()) {
-        Ok(merged) => (merged, errs),
+    match features.clone().try_merge(incoming.clone()) {
+        Ok(merged) => (merged, errors),
         Err(conflicts) => {
-            let next = FeatureTable::from_map(
-                incoming.into_map().into_iter().chain(acc.into_map()).collect(),
+            let combined = FeatureTable::from_map(
+                incoming.into_map().into_iter().chain(features.into_map()).collect(),
             );
-            let new_errs = conflicts
+            let feature_conflicts = conflicts
                 .into_iter()
                 .map(|conflict| feature_conflict_error(placement.path.as_path(), conflict));
-            (next, errs.into_iter().chain(new_errs).collect())
+            (combined, errors.into_iter().chain(feature_conflicts).collect())
         }
     }
 }
 
 /// Metadata retained after the file contents move into the output.
-pub(crate) struct GeneratedPlacement {
+pub(crate) struct PlacementMetadata {
     manifest: PathBuf,
-    path: PlacementPath,
+    path: RelativePath,
     destination: Destination,
     diagnostics: Vec<Diagnostic>,
     inputs: BTreeSet<Input>,
     package_json: Option<PathBuf>,
     #[cfg(feature = "tooling")]
-    elements: Vec<model::Element>,
+    elements: Vec<Element>,
 }
 
 enum Destination {
@@ -718,15 +789,25 @@ enum Destination {
     },
 }
 
+impl Destination {
+    fn managed_output(&self, path: RelativePath) -> ManagedOutput {
+        match self {
+            Self::File => ManagedOutput::SingleFile(path.0),
+            #[cfg(feature = "pretty")]
+            Self::Modules { .. } => ManagedOutput::ModuleDir(path.0),
+        }
+    }
+}
+
 impl Placement {
-    /// [`place`], each error naming the manifest.
-    fn place_named(
+    /// [`emit_module`], each error naming the manifest.
+    fn generate(
         &self,
-        path: PlacementPath,
+        path: RelativePath,
         #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-    ) -> Placed<codegen::RustFile> {
+    ) -> ModuleResult<RustFile> {
         let manifest = self.elements.manifest_path();
-        place(
+        emit_module(
             self,
             path,
             #[cfg(feature = "pretty")]
@@ -736,45 +817,47 @@ impl Placement {
     }
 }
 
-fn place(
+fn emit_module(
     placement: &Placement,
-    path: PlacementPath,
+    path: RelativePath,
     #[cfg(feature = "pretty")] link: fn(&str) -> Link<'_>,
-) -> Placed<codegen::RustFile> {
-    let source = placement.elements.produce_source()?;
-    let (destination, files) = match placement.layout {
-        Layout::File => {
-            (Destination::File, vec![(path.0.clone(), source.module_source.into_file())])
-        }
+) -> ModuleResult<RustFile> {
+    #[cfg(feature = "pretty")]
+    let split_modules = match placement.layout {
+        Layout::File => None,
+        Layout::Modules(gating) => Some((path.slashed(), gating)),
+    };
+    let source = placement.elements.generate_files(
         #[cfg(feature = "pretty")]
-        Layout::Modules(gating) => {
-            let dir = path.slashed();
-            let split = codegen::split_with(
-                source.module_source,
-                &source.elements,
-                &source.structs,
-                codegen::ModuleLayout { link: link(&dir), gating },
-            )?;
-            let parent = path.as_path();
-            let root = (parent.join("mod.rs"), split.shared);
-            let files = once(root)
-                .chain(split.files.into_iter().map(|(name, text)| (parent.join(name), text)))
+        split_modules
+            .as_ref()
+            .map(|(dir, gating)| ModuleLayout { link: link(dir), gating: *gating }),
+    )?;
+    let output = source.output;
+    let (destination, files) = match placement.layout {
+        Layout::File => (Destination::File, vec![(path.0.clone(), output.root)]),
+        #[cfg(feature = "pretty")]
+        Layout::Modules(_) => {
+            let module_dir = path.as_path();
+            let mod_rs = (module_dir.join("mod.rs"), output.root);
+            let files = once(mod_rs)
+                .chain(output.files.into_iter().map(|(name, file)| (module_dir.join(name), file)))
                 .collect();
-            let features = split.features.map(FeatureTable::from_map);
+            let features = output.features.map(FeatureTable::from_map);
             (Destination::Modules { features }, files)
         }
     };
-    let placement = GeneratedPlacement {
+    let generated = PlacementMetadata {
         manifest: placement.elements.manifest_path().to_path_buf(),
         path,
         destination,
-        diagnostics: source.diagnostics,
+        diagnostics: output.diagnostics,
         inputs: source.inputs,
         package_json: source.package_json,
         #[cfg(feature = "tooling")]
         elements: source.elements,
     };
-    Ok((placement, files))
+    Ok((generated, files))
 }
 
 /// `error` naming `manifest`; a read or JSON error names its file already.
@@ -786,16 +869,7 @@ fn in_manifest(error: Error, manifest: &Path) -> Error {
     }
 }
 
-impl GeneratedPlacement {
-    /// The relative module directory; none for a single file.
-    pub(crate) fn dir(&self) -> Option<PathBuf> {
-        match self.destination {
-            Destination::File => None,
-            #[cfg(feature = "pretty")]
-            Destination::Modules { .. } => Some(self.path.as_path().to_path_buf()),
-        }
-    }
-
+impl PlacementMetadata {
     /// The manifest as given.
     pub(crate) fn manifest(&self) -> &Path {
         &self.manifest
@@ -828,16 +902,6 @@ impl GeneratedPlacement {
         }
     }
 
-    /// The managed output of this placement under the output root.
-    fn managed_output(&self) -> ManagedOutput {
-        let path = self.path.as_path().to_path_buf();
-        match &self.destination {
-            Destination::File => ManagedOutput::SingleFile(path),
-            #[cfg(feature = "pretty")]
-            Destination::Modules { .. } => ManagedOutput::ModuleDir(path),
-        }
-    }
-
     /// The files generation read besides the manifest: the package.json, the
     /// `.d.ts` files, the lock and the cached package.json files.
     fn additional_inputs(&self) -> impl Iterator<Item = Input> {
@@ -850,19 +914,17 @@ impl GeneratedPlacement {
 
 /// Every bad path of the placements, and every placement that overlaps an
 /// earlier one.
-fn placement_errors(
-    checked: &[(&Placement, Result<PlacementPath, PlacementProblem>)],
-) -> Vec<Error> {
-    checked
+fn path_errors(parsed: &[ParsedPlacement<'_>]) -> Vec<Error> {
+    parsed
         .iter()
         .enumerate()
-        .flat_map(|(at, (placement, parsed))| match parsed {
+        .flat_map(|(index, (placement, path_result))| match path_result {
             Err(problem) => {
                 vec![Error::Placement { path: placement.path.clone(), problem: problem.clone() }]
             }
-            Ok(path) => checked
+            Ok(path) => parsed
                 .iter()
-                .take(at)
+                .take(index)
                 .filter_map(|(_, other)| other.as_ref().ok())
                 .filter(|other| overlap(path.as_path(), other.as_path()))
                 .map(|other| Error::Placement {
@@ -879,15 +941,15 @@ fn placement_errors(
 pub(crate) struct ModuleParts {
     /// The elements the module emits, under their renamed tags.
     #[cfg(feature = "tooling")]
-    pub(crate) elements: Vec<model::Element>,
+    pub(crate) elements: Vec<Element>,
     /// The rendered single-file source (`Send + Sync`).
-    pub(crate) module_source: codegen::RenderedSource,
+    pub(crate) module_source: String,
 }
 
 impl GeneratedModule {
     /// The elements the module emits, under their renamed tags.
     #[cfg(feature = "tooling")]
-    pub(crate) fn elements(&self) -> &[model::Element] {
+    pub(crate) fn elements(&self) -> &[Element] {
         &self.parts.elements
     }
 
@@ -906,19 +968,25 @@ const BUTTON: &str = include_str!("../../../../tests/fixtures/button.json");
 #[cfg(test)]
 #[derive(Debug)]
 struct CountingGenerator {
-    inner: Elements<crate::Html>,
+    inner: Elements<sofi_codegen::Html>,
     generation_count: Arc<AtomicUsize>,
 }
 
 #[cfg(test)]
-impl Describe for CountingGenerator {
+impl ModuleGenerator for CountingGenerator {
     fn manifest_path(&self) -> &Path {
         self.inner.manifest_path()
     }
 
-    fn produce_source(&self) -> Result<GeneratedSource, Errors> {
+    fn generate_files(
+        &self,
+        #[cfg(feature = "pretty")] split: Option<ModuleLayout<'_>>,
+    ) -> Result<GeneratedSource, Errors> {
         self.generation_count.fetch_add(1, Ordering::SeqCst);
-        self.inner.generate_source()
+        self.inner.generate_source(
+            #[cfg(feature = "pretty")]
+            split,
+        )
     }
 }
 
@@ -933,14 +1001,37 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 
 #[cfg(test)]
 mod tests {
-    use sofi_testkit::fixture;
-    use std::collections::BTreeMap;
+    use sofi_test_common::fixture;
 
-    use super::*;
+    use crate::plan::{
+        elements::Elements,
+        placement::{
+            BUTTON, Codegen, Destination, HeaderFormat, PlacementMetadata, RelativePath, WritePlan,
+            counted_placement, deduplicate_diagnostics,
+        },
+    };
+    use sofi_codegen::Html;
+    #[cfg(feature = "pretty")]
+    use sofi_codegen::engine::Link;
+    use sofi_types::{
+        codegen::{CodegenOutput, Diagnostic, Errors},
+        reconcile::ManagedOutput,
+    };
+    #[cfg(feature = "pretty")]
+    use std::path::Path;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        iter::once,
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
     // Exercise placement and validation without starting a rustfmt process.
     fn generated(plan: &Codegen) -> Result<CodegenOutput, Errors> {
-        plan.output_for(codegen::HeaderFormat::Included).map(|(output, _)| output)
+        plan.output_for(HeaderFormat::Included).map(|(output, _)| output)
     }
 
     #[cfg(feature = "pretty")]
@@ -949,17 +1040,17 @@ mod tests {
     #[case::changed(Some("// Generated by sofi\n// stale"))]
     fn a_differently_cased_sibling_cannot_remove_a_planned_module(#[case] old: Option<&str>) {
         let dir = tempfile::tempdir().unwrap();
-        let plan = Codegen::modules("ui", Elements::<crate::Html>::from_manifest_json(BUTTON));
+        let plan = Codegen::modules("ui", Elements::<Html>::from_manifest_json(BUTTON));
         let generated = plan.write_to(dir.path()).unwrap();
         let path = dir.path().join("ui/mod.rs");
         let alias = dir.path().join("ui/MOD.rs");
         let expected = &generated.files[Path::new("ui/mod.rs")];
-        sofi_io::remove_file(&path).unwrap();
+        sofi_fs::remove_file(&path).unwrap();
         fixture::write(alias, old.unwrap_or(expected)).unwrap();
         plan.write_to(dir.path()).unwrap();
         assert_eq!(fixture::read_text(path).unwrap(), *expected);
         assert_eq!(
-            sofi_io::read_dir(dir.path().join("ui")).unwrap().count(),
+            sofi_fs::read_dir(dir.path().join("ui")).unwrap().count(),
             generated.files.len()
         );
     }
@@ -976,7 +1067,7 @@ mod tests {
             ..CodegenOutput::default()
         };
         let outputs = [ManagedOutput::SingleFile(path.clone())];
-        let plan = |output| WritePlan::plan(dir.path(), vec![], output, &outputs).unwrap();
+        let plan = |output| WritePlan::reconcile(dir.path(), vec![], output, &outputs).unwrap();
         let initial = plan(at_limit);
         initial.apply().unwrap();
         let same = plan(initial.output);
@@ -988,25 +1079,25 @@ mod tests {
         let changed = plan(larger);
         changed.apply().unwrap();
         assert_eq!(
-            sofi_io::read_text_bytes(&dir.path().join(&path)).unwrap_err().kind(),
+            sofi_fs::read_text_bytes(&dir.path().join(&path)).unwrap_err().kind(),
             std::io::ErrorKind::FileTooLarge
         );
         let file = dir.path().join(&path);
-        fixture::set_modified(&file, std::time::Duration::from_secs(60)).unwrap();
-        let before = sofi_io::metadata(&file).unwrap().modified().unwrap();
+        fixture::set_modified(&file, std::time::Duration::from_mins(1)).unwrap();
+        let before = sofi_fs::metadata(&file).unwrap().modified().unwrap();
         let repeated = plan(changed.output);
         repeated.apply().unwrap();
-        assert_eq!(sofi_io::metadata(&file).unwrap().modified().unwrap(), before);
+        assert_eq!(sofi_fs::metadata(&file).unwrap().modified().unwrap(), before);
 
-        let smaller = Codegen::file(&path, Elements::<crate::Html>::from_manifest_json(BUTTON));
+        let smaller = Codegen::file(&path, Elements::<Html>::from_manifest_json(BUTTON));
         let output = smaller.write_to(dir.path()).unwrap();
-        assert!(sofi_io::unchanged(&file, output.files[&path].as_bytes()).unwrap());
+        assert!(sofi_fs::unchanged(&file, output.files[&path].as_bytes()).unwrap());
     }
 
     #[cfg(feature = "tooling")]
     #[test]
     fn custom_data_follows_placement_order_and_emitted_tags() {
-        let button = Elements::<crate::Html>::from_manifest_json(BUTTON);
+        let button = Elements::<Html>::from_manifest_json(BUTTON);
         let renamed = |rule: &str| button.clone().rename([rule.parse().unwrap()]);
         let plan = Codegen::from([
             Codegen::file("z.rs", renamed("sl-button=z-button")),
@@ -1050,9 +1141,9 @@ mod tests {
             .into();
 
         #[cfg(feature = "pretty")]
-        let results = plan.generate_placements(codegen::HeaderFormat::Included, |_| Link::Mod);
+        let results = plan.generate_placements(HeaderFormat::Included, |_| Link::Mod);
         #[cfg(not(feature = "pretty"))]
-        let results = plan.generate_placements(codegen::HeaderFormat::Included);
+        let results = plan.generate_placements(HeaderFormat::Included);
         assert_eq!(results.manifests.len(), 4);
         assert_eq!(generation_count.load(Ordering::SeqCst), 1);
 
@@ -1066,13 +1157,13 @@ mod tests {
     #[cfg(feature = "pretty")]
     #[test]
     fn conflicting_feature_tables_fail_instead_of_overwriting() {
-        let m1 = Elements::<crate::Html>::from_manifest_json(
+        let m1 = Elements::<Html>::from_manifest_json(
             r#"{"modules":[{"path":"a.js","declarations":[
                 {"name":"A","customElement":true,"tagName":"x-a","dependencies":["x-b"]},
                 {"name":"B","customElement":true,"tagName":"x-b"}
             ]}]}"#,
         );
-        let m2 = Elements::<crate::Html>::from_manifest_json(
+        let m2 = Elements::<Html>::from_manifest_json(
             r#"{"modules":[{"path":"a.js","declarations":[
                 {"name":"A","customElement":true,"tagName":"x-a"}
             ]}]}"#,
@@ -1096,10 +1187,10 @@ mod tests {
         manifest: &str,
         path: &str,
         diagnostics: Vec<Diagnostic>,
-    ) -> GeneratedPlacement {
-        GeneratedPlacement {
+    ) -> PlacementMetadata {
+        PlacementMetadata {
             manifest: PathBuf::from(manifest),
-            path: PlacementPath(PathBuf::from(path)),
+            path: RelativePath(PathBuf::from(path)),
             destination: Destination::File,
             diagnostics,
             inputs: BTreeSet::new(),
@@ -1112,13 +1203,13 @@ mod tests {
     #[test]
     fn deduplicate_diagnostics_keeps_first_per_manifest_and_keeps_other_diagnostics() {
         let unresolved =
-            Elements::<crate::Html>::from_manifest_json(BUTTON).generate().unwrap().diagnostics;
+            Elements::<Html>::from_manifest_json(BUTTON).generate().unwrap().diagnostics;
         assert_ne!(unresolved.len(), 0);
         let unused = Diagnostic::UnusedRename { from: "x-*".to_owned() };
         let with_unused: Vec<Diagnostic> =
             unresolved.iter().cloned().chain(once(unused.clone())).collect();
 
-        let placements: Vec<GeneratedPlacement> = (0..20)
+        let placements: Vec<PlacementMetadata> = (0..20)
             .map(|i| test_placement("a.json", &format!("a_{i}.rs"), with_unused.clone()))
             .chain(once(test_placement("b.json", "b.rs", unresolved.clone())))
             .collect();

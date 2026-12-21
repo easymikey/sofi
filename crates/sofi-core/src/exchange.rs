@@ -1,6 +1,16 @@
-//! What a plan cannot go on without ([`Request`]) and what the shell brought
-//! back ([`Responses`]). The plan only asks the answers; the shell, which
-//! reaches files and sockets, fills them one need at a time and plans again.
+//! Shell requests and responses.
+//!
+//! The shell fulfills each [`Request`] and reruns the plan with the updated [`Responses`].
+
+pub use crate::command::generate::{
+    RunOptions,
+    libraries::GenerationJob,
+    work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs},
+};
+pub use crate::command::vendor::{
+    VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite, VendorWriteSource,
+};
+pub use crate::npmrc::Registry;
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -8,22 +18,17 @@ use alloc::{
 };
 use std::path::PathBuf;
 
-pub use crate::command::generate::{
-    RunOptions,
-    work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
+use sofi_types::{
+    integrity::Integrity,
+    package_name::{PackageId, PackageName},
 };
-pub use crate::command::vendor::{
-    VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite, VendorWriteSource,
-};
-pub use crate::npmrc::Registry;
+
 use crate::{
     advisory::AdvisoryRecord,
     elements,
     event::Event,
     fetch::{self, FetchOutcome, Package, RegistryError, TarballChangePolicy},
     file::{self, CopyPair, CopyStatus, Dir, File},
-    integrity::Integrity,
-    package_name::{PackageId, PackageName},
     registry::Packument,
     secret::Text,
 };
@@ -58,10 +63,12 @@ pub trait CacheKeys {
     fn cache_keys(&self) -> Vec<Integrity>;
 }
 
-/// Something outside the process a plan has to know before it can go on.
+/// Something a plan must learn from the shell before it can go on.
 /// Each need has its own answer field in [`Responses`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Request {
+    /// The version of the `sofi` library linked to the shell for `init --build-rs`.
+    SofiVersion,
     /// A file.
     Read(PathBuf),
     /// Compare a source file with its destination without buffering contents.
@@ -110,58 +117,58 @@ mod sealed {
     pub(crate) trait Sealed {}
 }
 
-/// Sealed GADT mapping each query key to its response table, output type,
-/// [`Request`] constructor, and optional progress [`Event`].
+/// Associates a lookup with its answer in [`Responses`], the [`Request`] to
+/// issue if missing, and its optional progress [`Event`].
 pub(crate) trait Query: sealed::Sealed + Ord + Clone {
     type Key: Ord;
-    type Output: Clone;
+    type Answer: Clone;
 
     fn key(&self) -> &Self::Key;
-    fn table(responses: &Responses) -> &BTreeMap<Self::Key, Self::Output>;
+    fn answers(responses: &Responses) -> &BTreeMap<Self::Key, Self::Answer>;
     fn into_request(self) -> Request;
     fn event(&self) -> Option<Event>;
 }
 
 /// Query key for reading a file path from [`Responses::read`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ReadPath(pub(crate) PathBuf);
+pub(crate) struct ReadFile(pub(crate) PathBuf);
 
 /// Query key for reading `.npmrc` routing from [`Responses::npmrc`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct NpmrcDir(pub(crate) PathBuf);
+pub(crate) struct ReadNpmrc(pub(crate) PathBuf);
 
 macro_rules! impl_queries {
     ($(
         $ty:ty => {
             key: $key:ty,
-            output: $out:ty,
+            answer: $answer:ty,
             table: $table:ident,
-            key_ref: |$self_key:ident| $key_expr:expr,
-            request: $req_expr:expr,
-            event: $ev_expr:expr,
+            key_ref: |$query:ident| $key_expr:expr,
+            request: $request:expr,
+            event: $event:expr,
         }
     ),* $(,)?) => {
         $(
             impl sealed::Sealed for $ty {}
             impl Query for $ty {
                 type Key = $key;
-                type Output = $out;
+                type Answer = $answer;
 
                 fn key(&self) -> &Self::Key {
-                    let $self_key = self;
+                    let $query = self;
                     $key_expr
                 }
 
-                fn table(responses: &Responses) -> &BTreeMap<Self::Key, Self::Output> {
+                fn answers(responses: &Responses) -> &BTreeMap<Self::Key, Self::Answer> {
                     &responses.$table
                 }
 
                 fn into_request(self) -> Request {
-                    ($req_expr)(self)
+                    ($request)(self)
                 }
 
                 fn event(&self) -> Option<Event> {
-                    ($ev_expr)(self)
+                    ($event)(self)
                 }
             }
         )*
@@ -169,43 +176,43 @@ macro_rules! impl_queries {
 }
 
 impl_queries! {
-    ReadPath => {
+    ReadFile => {
         key: PathBuf,
-        output: Result<File, file::Error>,
+        answer: Result<File, file::Error>,
         table: read,
-        key_ref: |q| &q.0,
-        request: |q: Self| Request::Read(q.0),
-        event: |q: &Self| Some(Event::Reading(q.0.clone())),
+        key_ref: |query| &query.0,
+        request: |ReadFile(path)| Request::Read(path),
+        event: |ReadFile(path): &Self| Some(Event::Reading(path.clone())),
     },
     CopyPair => {
         key: Self,
-        output: Result<CopyStatus, file::Error>,
+        answer: Result<CopyStatus, file::Error>,
         table: copy_check,
-        key_ref: |q| q,
+        key_ref: |query| query,
         request: Request::CopyCheck,
         event: |_| None,
     },
-    NpmrcDir => {
+    ReadNpmrc => {
         key: PathBuf,
-        output: Result<Text, file::Error>,
+        answer: Result<Text, file::Error>,
         table: npmrc,
-        key_ref: |q| &q.0,
-        request: |q: Self| Request::Npmrc(q.0),
-        event: |q: &Self| Some(Event::Npmrc(q.0.clone())),
+        key_ref: |query| &query.0,
+        request: |ReadNpmrc(dir)| Request::Npmrc(dir),
+        event: |ReadNpmrc(dir): &Self| Some(Event::Npmrc(dir.clone())),
     },
     Dir => {
         key: Self,
-        output: Result<(PathBuf, Vec<PathBuf>), file::Error>,
+        answer: Result<(PathBuf, Vec<PathBuf>), file::Error>,
         table: list,
-        key_ref: |q| q,
-        request: Self::into_dir_request,
-        event: |q: &Self| Some(Event::Listing(q.clone())),
+        key_ref: |query| query,
+        request: Request::List,
+        event: |dir: &Self| Some(Event::Listing(dir.clone())),
     },
     (PackageName, Registry) => {
         key: Self,
-        output: Result<PackumentResponse, RegistryError>,
+        answer: Result<PackumentResponse, RegistryError>,
         table: packument,
-        key_ref: |q| q,
+        key_ref: |query| query,
         request: |(name, registry)| Request::Packument { name, registry },
         event: |(name, registry): &Self| Some(Event::LookingUp {
             name: name.clone(),
@@ -214,9 +221,9 @@ impl_queries! {
     },
     (PackageId, Registry) => {
         key: Self,
-        output: Result<Vec<AdvisoryRecord>, RegistryError>,
+        answer: Result<Vec<AdvisoryRecord>, RegistryError>,
         table: advisories,
-        key_ref: |q| q,
+        key_ref: |query| query,
         request: |(id, registry)| Request::Advisories { id, registry },
         event: |(id, registry): &Self| Some(Event::Auditing {
             id: id.clone(),
@@ -225,9 +232,9 @@ impl_queries! {
     },
     (Package, TarballChangePolicy) => {
         key: Self,
-        output: Result<FetchOutcome, fetch::Error>,
+        answer: Result<FetchOutcome, fetch::Error>,
         table: fetch,
-        key_ref: |q| q,
+        key_ref: |query| query,
         request: |(package, tarball_change_policy)| Request::Fetch {
             package: Box::new(package),
             tarball_change_policy,
@@ -236,54 +243,48 @@ impl_queries! {
     },
     Integrity => {
         key: Self,
-        output: InCache,
+        answer: InCache,
         table: cached,
-        key_ref: |q| q,
+        key_ref: |query| query,
         request: Request::Cached,
         event: |_| None,
     },
     elements::ManifestComparison => {
         key: Self,
-        output: Result<elements::ManifestDiff, elements::Error>,
+        answer: Result<elements::ManifestDiff, elements::Error>,
         table: manifest_diffs,
-        key_ref: |q| q,
+        key_ref: |query| query,
         request: Request::CompareManifests,
-        event: |q: &Self| Some(Event::Describing(q.after.clone())),
+        event: |comparison: &Self| Some(Event::Describing(comparison.after.clone())),
     },
     elements::LintRequest => {
         key: Self,
-        output: Result<Vec<elements::FileFinding>, elements::Error>,
+        answer: Result<Vec<elements::FileFinding>, elements::Error>,
         table: lint,
-        key_ref: |q| q,
+        key_ref: |query| query,
         request: Request::Lint,
-        event: |q: &Self| {
-            q.targets
+        event: |lint: &Self| {
+            lint.targets
                 .first()
                 .map(|target| Event::Describing(elements::Manifest::File(target.manifest.clone())))
         },
     },
     CodegenRequest => {
         key: Self,
-        output: Result<CodegenResponse, Vec<String>>,
+        answer: Result<CodegenResponse, Vec<String>>,
         table: generate,
-        key_ref: |q| q,
-        request: |q| Request::Generate(Box::new(q)),
+        key_ref: |query| query,
+        request: |request| Request::Generate(Box::new(request)),
         event: |_| None,
     },
     VendorRequest => {
         key: Self,
-        output: Result<VendorOutcome, Vec<String>>,
+        answer: Result<VendorOutcome, Vec<String>>,
         table: vendor,
-        key_ref: |q| q,
-        request: |q| Request::Vendor(Box::new(q)),
+        key_ref: |query| query,
+        request: |request| Request::Vendor(Box::new(request)),
         event: |_| None,
     },
-}
-
-impl Dir {
-    const fn into_dir_request(self) -> Request {
-        Request::List(self)
-    }
 }
 
 /// A registry answer parsed once when received. Replays and tarball lookup
@@ -310,7 +311,7 @@ impl PackumentResponse {
 /// Registry answers keyed by the complete request, including the TLS policy.
 pub type PackumentMap = BTreeMap<(PackageName, Registry), Result<PackumentResponse, RegistryError>>;
 
-/// Everything the shell has brought so far, one map per kind of [`Request`].
+/// Everything the shell has brought so far, one field per kind of [`Request`].
 ///
 /// # Examples
 ///
@@ -320,6 +321,8 @@ pub type PackumentMap = BTreeMap<(PackageName, Registry), Result<PackumentRespon
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct Responses {
+    /// The shell's linked `sofi` version, not its own package version.
+    pub sofi_version: Option<&'static str>,
     /// The files read.
     pub read: BTreeMap<PathBuf, Result<File, file::Error>>,
     /// Source-to-destination file comparisons without buffered bytes.

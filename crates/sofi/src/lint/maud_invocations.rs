@@ -1,6 +1,6 @@
 //! Discover template invocations in Rust token trees. Read markup from its
 //! original source range: string values, hyphens and diagnostic lines matter.
-use super::{Attribute, Levels, StartTag, enter, is_doc_comment};
+use crate::lint::{Attribute, Levels, StartTag, enter, is_doc_comment};
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree, token_stream::IntoIter};
 use std::iter::Peekable;
 

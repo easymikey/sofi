@@ -1,15 +1,18 @@
-//! `sofi outdated`: each registry entry of the config file, its pin, and the
-//! newest version the registry offers.
+//! `sofi outdated`: pinned versions and latest registry releases.
 
 use std::path::{Path, PathBuf};
+
+use sofi_types::{
+    package_name::PackageName,
+    range::{ParseError, Range, Version},
+};
 
 use crate::{
     command::Command,
     config::{Config, Section},
+    diagnostics,
     npmrc::Registries,
-    package_name::PackageName,
     plan::{Plan, Project, Resolvable, answer::Resolved},
-    range::{ParseError, Range, Version},
     report::{Format, IntoReport, Report},
     resolve::{PreferredVersions, Requester, Requirement, Requirements, Resolution},
 };
@@ -29,11 +32,11 @@ impl Command for Outdated {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
         let path = self.config;
         project
-            .config(&path) //                                           effect: sofi.toml
-            .try_map(|config| LatestVersionQuery::of(config, &path)) // pure:   the config has entries
-            .resolve() //                                               effect: packuments of the newest trees
-            .map(VersionReport::of) //                                  pure:   Resolved<LatestVersionQuery> -> VersionReport
-            .report() //                                                pure:   VersionReport -> Report
+            .config(&path) //                                                effect: sofi.toml
+            .try_map(|config| LatestVersions::from_config(config, &path)) // pure:   the config has entries
+            .resolve() //                                                    effect: packuments of the newest trees
+            .map(VersionReport::from_resolution) //                          pure:   Resolved<LatestVersions> -> VersionReport
+            .report() //                                                     pure:   VersionReport -> Report
     }
 
     fn format(&self) -> Format {
@@ -46,7 +49,7 @@ impl Command for Outdated {
 pub enum Error {
     /// The config file has no entry that a registry serves.
     #[error("{} has no registry entries under {}", path.display(), Section::Dependencies.in_file(path))]
-    #[diagnostic(code(SOFI0908), help("{}", crate::diagnostics::native_help(self)))]
+    #[diagnostic(code(SOFI0908), help("{}", diagnostics::native_help(self)))]
     NoEntries {
         /// The config file.
         path: PathBuf,
@@ -60,14 +63,14 @@ pub enum Error {
 /// A config that has registry entries, to be searched for the newest version of each.
 #[derive(Debug)]
 #[must_use = "a value does nothing until the plan goes on from it"]
-struct LatestVersionQuery {
+struct LatestVersions {
     config: Config,
     /// Any version: the search takes the `latest` tag, else the highest.
     any_version: Range,
 }
 
-impl LatestVersionQuery {
-    fn of(config: Config, path: &Path) -> Result<Self, Error> {
+impl LatestVersions {
+    fn from_config(config: Config, path: &Path) -> Result<Self, Error> {
         let any_version = "*".parse::<Range>()?;
         (!config.requirements().is_empty())
             .then(|| Self { config, any_version })
@@ -75,7 +78,7 @@ impl LatestVersionQuery {
     }
 }
 
-impl Resolvable for LatestVersionQuery {
+impl Resolvable for LatestVersions {
     /// The entries asked for any version, whatever range the file gives them.
     fn requirements(&self) -> Requirements {
         let any_version = Requirement { range: self.any_version.clone(), by: Requester::Project };
@@ -106,7 +109,7 @@ enum VersionStatus {
 
 impl VersionStatus {
     /// The standing of entry `name`, if the search found a version for it.
-    fn of(
+    fn compare(
         name: &PackageName,
         pinned_versions: &PreferredVersions,
         resolution: &Resolution,
@@ -129,13 +132,13 @@ impl VersionStatus {
 
     /// The same four keys in each line, `pinned` being `null` without a pin.
     fn json(&self, name: &PackageName) -> String {
-        let (kind, pinned, newest) = self.parts();
+        let (kind, pinned, newest) = self.json_fields();
         serde_json::json!({ "kind": kind, "name": name.as_str(), "pinned": pinned, "newest": newest })
             .to_string()
     }
 
     /// The `kind` of its JSON line, the pin and the newest version.
-    const fn parts(&self) -> (&'static str, Option<&Version>, &Version) {
+    const fn json_fields(&self) -> (&'static str, Option<&Version>, &Version) {
         match self {
             Self::Current { pinned } => ("current", Some(pinned), pinned),
             Self::Behind { pinned, newest } => ("outdated", Some(pinned), newest),
@@ -153,10 +156,10 @@ struct VersionReport {
 
 impl VersionReport {
     /// The pins are those of the config file, not those the search picked.
-    fn of(resolved: Resolved<LatestVersionQuery>) -> Self {
-        let (LatestVersionQuery { config, .. }, resolution) = resolved.into_parts();
+    fn from_resolution(resolved: Resolved<LatestVersions>) -> Self {
+        let (LatestVersions { config, .. }, resolution) = resolved.into_parts();
         let pinned_versions = config.preferred_versions();
-        let status = |name| VersionStatus::of(name, pinned_versions, &resolution);
+        let status = |name| VersionStatus::compare(name, pinned_versions, &resolution);
         let entries = config
             .requirements()
             .iter()
@@ -178,19 +181,20 @@ impl IntoReport for VersionReport {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::report::ExitStatus;
+    use rstest::rstest;
+    use sofi_types::{package_name::PackageName, range::ParseError, registry_url::RegistryUrl};
+
     use crate::{
+        TestResult,
         cli::{pending_requests, round_error, round_report, run, sofi_toml_only},
+        command::outdated::{Error, Outdated},
         event::Verbosity,
-        exchange::{Registry, Request, Requests, Responses},
+        exchange::{Request, Requests, Responses},
         file::File,
-        registry_url::RegistryUrl,
+        npmrc::{Registry, Tokens},
+        report::{ExitStatus, Format},
         secret::Text,
     };
-    use rstest::rstest;
-
-    type Fallible = Result<(), Box<dyn core::error::Error>>;
 
     const CONFIG: &str = "[dependencies]
 kit = { version = \"^1\", output = \"kit.rs\" }
@@ -214,10 +218,10 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
     /// The answers of a project whose config file is `config`, with an empty
     /// `.npmrc`; `kit` has a 2.0.0, `lit` is at its newest and `new` has a 4.0.0.
-    fn responses(config: &str) -> Result<Responses, Box<dyn core::error::Error>> {
+    fn responses(config: &str) -> TestResult<Responses> {
         let found =
             File::Found { path: "sofi.toml".into(), bytes: config.as_bytes().to_vec(), mode: None };
-        let registry = Registry::new(RegistryUrl::npmjs(), crate::npmrc::Tokens::default());
+        let registry = Registry::new(RegistryUrl::npmjs(), Tokens::default());
         let key = |name: &str| name.parse::<PackageName>().map(|name| (name, registry.clone()));
         let packument =
             [("kit", &["1.0.0", "2.0.0"][..]), ("lit", &["3.3.1"]), ("new", &["4.0.0"])]
@@ -271,7 +275,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         #[case] format: Format,
         #[case] config: &str,
         #[case] expected: &[&str],
-    ) -> Fallible {
+    ) -> TestResult {
         let round = run(outdated(format), &responses(config)?, Verbosity::Normal);
         let report = round_report(round).ok_or("not done")?;
         assert_eq!(
@@ -286,7 +290,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn a_pin_ahead_of_the_newest_version_is_current() -> Fallible {
+    fn a_pin_ahead_of_the_newest_version_is_current() -> TestResult {
         let ahead = CONFIG.replace("3.3.1", "3.4.0");
         let round = run(outdated(Format::Text), &responses(&ahead)?, Verbosity::Normal);
         let report = round_report(round).ok_or("not done")?;
@@ -295,7 +299,7 @@ lit = { version = \"3.3.1\", integrity = \"sha512-bAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     }
 
     #[test]
-    fn a_config_without_entries_is_refused_with_the_way_to_add_one() -> Fallible {
+    fn a_config_without_entries_is_refused_with_the_way_to_add_one() -> TestResult {
         let library = "[dependencies]\nui = { path = \"ui\", output = \"ui.rs\" }\n";
         let round = run(outdated(Format::Text), &responses(library)?, Verbosity::Normal);
 

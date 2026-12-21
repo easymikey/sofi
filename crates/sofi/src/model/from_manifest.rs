@@ -1,14 +1,20 @@
 //! Lowers a manifest to the element model: inheritance, slots, events,
 //! dependencies.
 
+use std::collections::btree_map::Entry;
+
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{TSType, TSTypeName};
-use sofi_types::element::{InvalidTagName, TagName};
+use sofi_types::{
+    codegen::Diagnostic,
+    element::{InvalidTagName, TagName},
+};
 
-use super::{
-    Access, Attribute, AttributeReflection, CssCustomProperty, Detail, Element, Event, HostKind,
-    HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath, Named, Nullish, Property,
-    Slot, SlotKey, Style, ValueKind, ValueType,
+use crate::manifest::{
+    cem::{self, Manifest},
+    declarations::{self, ArenaDeclarations},
+};
+use crate::model::{
     eval::{analyze_arms_in_arena, analyze_ast_in_arena},
     typescript::{
         TypeLookup, parse_type_in_arena, parse_typed_analysis_in, type_arguments, union_members,
@@ -16,23 +22,19 @@ use super::{
     },
     value_type::{has_host_member, split_host_arms, union_text},
 };
-use crate::{
-    manifest::declarations::{self, ArenaDeclarations},
-    manifest::{
-        Deprecated,
-        cem::{self, Manifest},
-    },
+use sofi_codegen::ir::{
+    Access, Attribute, AttributeReflection, CssCustomProperty, Deprecated, Detail, Element, Event,
+    HostKind, HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath, Named, Nullish,
+    Property, Slot, SlotKey, Style, ValueKind, ValueType,
 };
 
-fn parse_markup_name(tag: &TagName, name: &str) -> Result<MarkupName, crate::Diagnostic> {
+fn parse_markup_name(tag: &TagName, name: &str) -> Result<MarkupName, Diagnostic> {
     name.parse::<MarkupName>()
-        .map_err(|_| crate::Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() })
+        .map_err(|_| Diagnostic::InvalidName { tag: tag.clone(), name: name.to_owned() })
 }
 
 /// The `Ok` values of `items`, and the diagnostics of the `Err` ones.
-fn split<T>(
-    items: impl Iterator<Item = Result<T, crate::Diagnostic>>,
-) -> (Vec<T>, Vec<crate::Diagnostic>) {
+fn split<T>(items: impl Iterator<Item = Result<T, Diagnostic>>) -> (Vec<T>, Vec<Diagnostic>) {
     let (kept, rejected): (Vec<_>, Vec<_>) = items.partition(Result::is_ok);
     (kept.into_iter().flatten().collect(), rejected.into_iter().filter_map(Result::err).collect())
 }
@@ -48,7 +50,7 @@ fn first_by<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) ->
 /// The slots of `slots` whose names are markup names, or the default slot
 /// when there are none, so `children` exists; with the diagnostics of the
 /// others.
-fn checked_slots(tag: &TagName, slots: Vec<&cem::Slot>) -> (Vec<Slot>, Vec<crate::Diagnostic>) {
+fn checked_slots(tag: &TagName, slots: Vec<&cem::Slot>) -> (Vec<Slot>, Vec<Diagnostic>) {
     if slots.is_empty() {
         return (vec![Slot::Default], Vec::new());
     }
@@ -57,12 +59,12 @@ fn checked_slots(tag: &TagName, slots: Vec<&cem::Slot>) -> (Vec<Slot>, Vec<crate
 
 /// The dependencies of `declaration` that are tags; the others become
 /// diagnostics.
-pub(super) fn parsed_dependencies(
+pub(in crate::model) fn parsed_dependencies(
     tag: &TagName,
     declaration: &cem::Declaration,
-) -> (Vec<TagName>, Vec<crate::Diagnostic>) {
+) -> (Vec<TagName>, Vec<Diagnostic>) {
     split(declaration.dependencies.iter().flatten().map(|entry| {
-        entry.parse::<TagName>().map_err(|_| crate::Diagnostic::InvalidDependency {
+        entry.parse::<TagName>().map_err(|_| Diagnostic::InvalidDependency {
             tag: tag.clone(),
             dependency: entry.clone(),
         })
@@ -92,7 +94,7 @@ fn is_public(privacy: Option<cem::Privacy>) -> bool {
 pub(crate) fn elements(
     manifest: &Manifest,
     declarations: Option<&dyn declarations::DeclarationSource>,
-) -> (Vec<Element>, Vec<crate::Diagnostic>) {
+) -> (Vec<Element>, Vec<Diagnostic>) {
     let allocator = Allocator::default();
     let arena = declarations.map(|decls| decls.arena(&allocator));
     let eval_env = EvalEnv {
@@ -162,15 +164,13 @@ fn candidate_element(
     index: &DeclarationIndex<'_, '_, '_>,
     seen_tags: &mut crate::Seen<TagName>,
     &(path, import, declaration, text, ref parsed): &ElementCandidate<'_>,
-) -> (Option<Element>, Vec<crate::Diagnostic>) {
+) -> (Option<Element>, Vec<Diagnostic>) {
     let Ok(tag) = parsed else {
-        let invalid =
-            crate::Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
+        let invalid = Diagnostic::InvalidTag { tag: text.to_owned(), module: path.to_owned() };
         return (None, vec![invalid]);
     };
     if !seen_tags.record(tag.clone()) {
-        let duplicate =
-            crate::Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
+        let duplicate = Diagnostic::DuplicateTag { tag: tag.clone(), module: path.to_owned() };
         return (None, vec![duplicate]);
     }
     let members = members(index, path, declaration);
@@ -201,7 +201,7 @@ fn candidate_element(
         events: members.events,
         style: members.style,
         slots,
-        module: Module::Path(ModulePath(import.to_owned())),
+        module: Module::Path(ModulePath::new(import)),
         dependency_tags,
         manifest_tag: tag.clone(),
         tag: tag.clone(),
@@ -211,7 +211,7 @@ fn candidate_element(
 
 /// Attributes, properties, events, methods and slots collected along the
 /// inheritance walk; the first of each name wins.
-pub(super) struct Members<'m> {
+pub(in crate::model) struct Members<'m> {
     attributes: Vec<DeclaredAttribute<'m>>,
     properties: Vec<(&'m str, &'m str, &'m cem::Member)>,
     events: Vec<Event>,
@@ -222,18 +222,6 @@ pub(super) struct Members<'m> {
 
 /// A manifest declaration with the path of the module declaring it.
 type ModuleDeclaration<'m> = (&'m str, &'m cem::Declaration);
-
-// Style builders write these names verbatim, without CSS escaping.
-fn is_custom_property_name(name: &str) -> bool {
-    name.strip_prefix("--")
-        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(css_ident_char))
-}
-
-fn css_ident_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric()
-        || matches!(ch, '-' | '_')
-        || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control())
-}
 
 /// The slots, parts, CSS properties and states along `lineage`, the first of
 /// each name.
@@ -252,18 +240,17 @@ fn style(lineage: &[ModuleDeclaration<'_>]) -> Style {
         slots: listed(|d| &d.slots),
         parts: listed(|d| &d.css_parts),
         css_custom_properties: first_by(
-            lineage
-                .iter()
-                .flat_map(|(_, node)| &node.css_properties)
-                .filter(|item| is_custom_property_name(&item.name)),
+            lineage.iter().flat_map(|(_, node)| &node.css_properties),
             |&item| item.name.as_str(),
         )
         .into_iter()
-        .map(|item| CssCustomProperty {
-            name: item.name.clone(),
-            description: first_line(item.description.as_deref()),
-            syntax: item.syntax.clone(),
-            default: item.default.clone(),
+        .filter_map(|item| {
+            CssCustomProperty::new(
+                &item.name,
+                first_line(item.description.as_deref()),
+                item.syntax.clone(),
+                item.default.clone(),
+            )
         })
         .collect(),
         states: listed(|d| &d.css_states),
@@ -279,7 +266,7 @@ struct EvalEnv<'ar, 'a> {
 }
 
 /// Declarations by `(module path, name)` and by name alone.
-pub(super) struct DeclarationIndex<'ar, 'a, 'm> {
+pub(in crate::model) struct DeclarationIndex<'ar, 'a, 'm> {
     by_path: std::collections::BTreeMap<(&'m str, &'m str), ModuleDeclaration<'m>>,
     by_name: std::collections::BTreeMap<&'m str, ModuleDeclaration<'m>>,
     eval_env: EvalEnv<'ar, 'a>,
@@ -342,8 +329,6 @@ fn first_visit<'m>(
     visited: &mut std::collections::BTreeMap<(&'m str, &'m str), &'m cem::Declaration>,
     (at, node): ModuleDeclaration<'m>,
 ) -> bool {
-    use std::collections::btree_map::Entry;
-
     let Entry::Vacant(slot) = visited.entry((at, node.name.as_str())) else { return false };
     slot.insert(node);
     true
@@ -615,7 +600,7 @@ fn attribute(
     tag: &TagName,
     env: EvalEnv<'_, '_>,
     declared: &DeclaredAttribute<'_>,
-) -> Result<Attribute, crate::Diagnostic> {
+) -> Result<Attribute, Diagnostic> {
     let &DeclaredAttribute { at, class, name, description, ty, default, deprecated } = declared;
     let name = parse_markup_name(tag, name)?;
     let default = default
@@ -697,11 +682,11 @@ fn custom_event_argument<'a>(member: &'a TSType<'a>) -> Option<&'a TSType<'a>> {
     }
 }
 
-pub(super) fn first_line(description: Option<&str>) -> String {
+pub(in crate::model) fn first_line(description: Option<&str>) -> String {
     description.and_then(|text| text.split(['\r', '\n']).next()).unwrap_or("").trim().to_owned()
 }
 
-pub(super) fn slot(tag: &TagName, slot: &cem::Slot) -> Result<Slot, crate::Diagnostic> {
+pub(in crate::model) fn slot(tag: &TagName, slot: &cem::Slot) -> Result<Slot, Diagnostic> {
     if slot.name.is_empty() {
         Ok(Slot::Default)
     } else {
@@ -713,7 +698,7 @@ pub(super) fn slot(tag: &TagName, slot: &cem::Slot) -> Result<Slot, crate::Diagn
 }
 
 /// `description` followed by the manifest's deprecation, if any.
-pub(super) fn noted(
+pub(in crate::model) fn noted(
     description: Option<&String>,
     deprecated: Option<&Deprecated>,
 ) -> Option<String> {
@@ -730,7 +715,9 @@ pub(super) fn noted(
 
 #[cfg(test)]
 mod tests {
-    use super::super::ValueKind;
+    use crate::manifest::cem::Manifest;
+    use crate::model::from_manifest::elements;
+    use sofi_codegen::ir::{Access, ValueKind};
 
     #[test]
     fn inherits_members_and_parents() {
@@ -757,9 +744,9 @@ mod tests {
                  ]}
             ]}
         ]}"#;
-        let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json).ok();
+        let manifest = serde_json::from_str::<Manifest>(json).ok();
         let elements =
-            manifest.as_ref().map(|manifest| super::elements(manifest, None).0).unwrap_or_default();
+            manifest.as_ref().map(|manifest| elements(manifest, None).0).unwrap_or_default();
         assert_eq!(elements.len(), 1);
         let element = &elements.first().map(|e| &e.attributes);
         let names: Vec<_> = element
@@ -783,8 +770,8 @@ mod tests {
              "attributes": [{"name": "common", "type": {"text": "number"}}, {"name": "shared"}]},
             {"name": "Direct", "attributes": [{"name": "direct"}, {"name": "common", "type": {"text": "boolean"}}]}
         ]}]}"#;
-        let manifest = serde_json::from_str::<super::Manifest>(json).unwrap();
-        let (elements, _) = super::elements(&manifest, None);
+        let manifest = serde_json::from_str::<Manifest>(json).unwrap();
+        let (elements, _) = elements(&manifest, None);
         let attributes = &elements.first().unwrap().attributes;
         let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
         assert_eq!(names, ["base", "common", "shared", "direct"]);
@@ -810,8 +797,8 @@ mod tests {
             {{"name":"C8192","attributes":[{{"name":"inherited"}}]}}
         ]}}]}}"#
         );
-        let manifest = serde_json::from_str::<super::Manifest>(&source).unwrap();
-        let (elements, _) = super::elements(&manifest, None);
+        let manifest = serde_json::from_str::<Manifest>(&source).unwrap();
+        let (elements, _) = elements(&manifest, None);
         let attributes = &elements.first().unwrap().attributes;
         let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
         assert_eq!(names, ["inherited", "tail"]);
@@ -829,9 +816,9 @@ mod tests {
             {"name": "A", "customElement": true, "tagName": "x-a",
              "superclass": {"name": "B", "module": "a.js"}}
         ]}]}"#;
-        let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json).ok();
+        let manifest = serde_json::from_str::<Manifest>(json).ok();
         let elements =
-            manifest.as_ref().map(|manifest| super::elements(manifest, None).0).unwrap_or_default();
+            manifest.as_ref().map(|manifest| elements(manifest, None).0).unwrap_or_default();
         let names: Vec<_> = elements
             .first()
             .iter()
@@ -842,8 +829,8 @@ mod tests {
 
     /// The slots of the first element of `json`, as their debug text.
     fn slots_of(json: &str) -> Result<Vec<String>, serde_json::Error> {
-        let manifest = serde_json::from_str::<crate::manifest::cem::Manifest>(json)?;
-        Ok(super::elements(&manifest, None)
+        let manifest = serde_json::from_str::<Manifest>(json)?;
+        Ok(elements(&manifest, None)
             .0
             .first()
             .iter()
@@ -902,8 +889,8 @@ mod tests {
                 {{"kind":"method","name":"act","privacy":"{privacy}"}}
             ]}}]}}]}}"#
         );
-        let manifest: crate::manifest::cem::Manifest = serde_json::from_str(&json).unwrap();
-        let (elements, diagnostics) = super::elements(&manifest, None);
+        let manifest: Manifest = serde_json::from_str(&json).unwrap();
+        let (elements, diagnostics) = elements(&manifest, None);
         assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
         let el = &elements[0];
         let props: Vec<_> = el.properties.iter().map(|p| p.name.as_str()).collect();
@@ -913,9 +900,7 @@ mod tests {
         if privacy == "public" {
             assert_eq!(attrs, ["shown-attr"]);
             assert!(
-                el.reflected_properties
-                    .iter()
-                    .all(|p| p.effective_access() == super::Access::ReadOnly)
+                el.reflected_properties.iter().all(|p| p.effective_access() == Access::ReadOnly)
             );
         } else {
             assert_eq!(attrs, expected_attrs);

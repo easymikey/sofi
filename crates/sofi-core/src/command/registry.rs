@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use sofi_types::registry_url::RegistryUrl;
+
 use crate::{
     cli::RegistryValueParser,
     command::Command,
@@ -9,7 +11,6 @@ use crate::{
     error,
     file::{self, File, Paths},
     plan::{Plan, Project, answer::Read},
-    registry_url::RegistryUrl,
     report::Report,
 };
 
@@ -98,19 +99,19 @@ pub struct RegistryDefault {
 
 impl Command for RegistrySet {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.ready(self).read().try_map(|read| plan_registry_edit(read, edit_scope)).report()
+        project.ready(self).read().try_map(|read| edit_config(read, set_scope)).report()
     }
 }
 
 impl Command for RegistryAdd {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.ready(self).read().try_map(|read| plan_registry_edit(read, edit_named)).report()
+        project.ready(self).read().try_map(|read| edit_config(read, add_registry)).report()
     }
 }
 
 impl Command for RegistryDefault {
     fn plan(self, project: Project<'_>) -> Plan<'_, Report> {
-        project.ready(self).read().try_map(|read| plan_registry_edit(read, edit_default)).report()
+        project.ready(self).read().try_map(|read| edit_config(read, set_default)).report()
     }
 }
 
@@ -132,14 +133,14 @@ impl Paths for RegistryDefault {
     }
 }
 
-fn edit_scope(
+fn set_scope(
     document: ConfigDocument,
     flags: &RegistrySet,
 ) -> Result<ConfigDocument, config::Error> {
     document.with_scope_registry(&flags.scope, &flags.url, flags.no_strict_ssl)
 }
 
-fn edit_named(
+fn add_registry(
     document: ConfigDocument,
     flags: &RegistryAdd,
 ) -> Result<ConfigDocument, config::Error> {
@@ -151,14 +152,14 @@ fn edit_named(
     })
 }
 
-fn edit_default(
+fn set_default(
     document: ConfigDocument,
     flags: &RegistryDefault,
 ) -> Result<ConfigDocument, config::Error> {
     document.with_default_registry(&flags.url)
 }
 
-fn plan_registry_edit<C: Paths>(
+fn edit_config<C: Paths>(
     read: Read<C>,
     edit: impl FnOnce(ConfigDocument, &C) -> Result<ConfigDocument, config::Error>,
 ) -> Result<Report, error::Error> {

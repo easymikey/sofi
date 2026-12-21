@@ -5,13 +5,11 @@ use core::fmt::Write as _;
 use oxc_ast::ast::{TSType, TSTypeName, TSTypeReference};
 use oxc_span::GetSpan;
 
-use super::{
-    HostKind,
-    typescript::{TypeLookup, type_arguments, union_members, unparen},
-};
+use crate::model::typescript::{TypeLookup, type_arguments, union_members, unparen};
+use sofi_codegen::ir::HostKind;
 
 /// Partitions a type's top-level union members into `(host_arms, rest_arms)`.
-pub(super) fn split_host_arms<'a>(
+pub(in crate::model) fn split_host_arms<'a>(
     ty: &'a TSType<'a>,
     scope: Option<&TypeLookup<'_>>,
 ) -> (Vec<&'a TSType<'a>>, Vec<&'a TSType<'a>>) {
@@ -19,12 +17,15 @@ pub(super) fn split_host_arms<'a>(
 }
 
 /// Whether `ty` has at least one host union arm.
-pub(super) fn has_host_member<'a>(ty: &'a TSType<'a>, scope: Option<&TypeLookup<'_>>) -> bool {
+pub(in crate::model) fn has_host_member<'a>(
+    ty: &'a TSType<'a>,
+    scope: Option<&TypeLookup<'_>>,
+) -> bool {
     union_members(ty).into_iter().any(|member| is_host(member, scope))
 }
 
 /// The source texts of `types` joined as a TS union.
-pub(super) fn union_text<'a>(types: &[&'a TSType<'a>], source: &str) -> String {
+pub(in crate::model) fn union_text<'a>(types: &[&'a TSType<'a>], source: &str) -> String {
     let mut output = String::new();
     let () = write_separated(&mut output, types, " | ", |out, member| {
         out.write_str(member.span().source_text(source))
@@ -33,7 +34,7 @@ pub(super) fn union_text<'a>(types: &[&'a TSType<'a>], source: &str) -> String {
     output
 }
 
-pub(super) fn write_separated<T>(
+pub(in crate::model) fn write_separated<T>(
     out: &mut String,
     items: &[T],
     separator: &str,
@@ -50,11 +51,11 @@ pub(super) fn write_separated<T>(
 /// Whether `ty` only exists in JS: DOM and built-in objects, promises,
 /// functions, and arrays of them. A name the package declares itself is not
 /// a host type.
-pub(super) fn is_host<'a>(ty: &'a TSType<'a>, scope: Option<&TypeLookup<'_>>) -> bool {
+pub(in crate::model) fn is_host<'a>(ty: &'a TSType<'a>, scope: Option<&TypeLookup<'_>>) -> bool {
     host_kind(ty, scope).is_some()
 }
 
-pub(super) fn host_kind<'a>(
+pub(in crate::model) fn host_kind<'a>(
     ty: &'a TSType<'a>,
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<HostKind> {
@@ -70,7 +71,7 @@ pub(super) fn host_kind<'a>(
     }
 }
 
-pub(super) fn host_reference<'a>(
+pub(in crate::model) fn host_reference<'a>(
     reference: &'a TSTypeReference<'a>,
     scope: Option<&TypeLookup<'_>>,
 ) -> Option<HostKind> {
@@ -84,7 +85,7 @@ pub(super) fn host_reference<'a>(
     host_name_kind(name, type_arguments(reference), scope)
 }
 
-pub(super) fn host_name_kind<'a>(
+pub(in crate::model) fn host_name_kind<'a>(
     name: &str,
     params: &'a [TSType<'a>],
     scope: Option<&TypeLookup<'_>>,
@@ -110,10 +111,12 @@ pub(super) fn host_name_kind<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind,
-        ValueType, typescript::parse_type,
+    use crate::manifest::declarations::{self, Declarations};
+    use crate::model::typescript::{TypeLookup, parse_in, parse_type};
+    use sofi_codegen::ir::{
+        Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
     };
+    use std::path::Path;
 
     fn lit(values: &[&str]) -> ValueKind {
         ValueKind::Union(
@@ -434,11 +437,6 @@ mod tests {
         #[case] expr: &str,
         #[case] expected: ValueType,
     ) {
-        use std::path::Path;
-
-        use super::super::typescript::{TypeLookup, parse_in};
-        use crate::manifest::declarations::{self, Declarations};
-
         let defs = declarations::parse(
             "type List<T> = [...T];
              type Tail<H, T> = [H, ...T];
@@ -463,11 +461,6 @@ mod tests {
     }
 
     fn parse_dts(file: &str, dts: &str, expr: &str) -> ValueType {
-        use std::path::Path;
-
-        use super::super::typescript::{TypeLookup, parse_in};
-        use crate::manifest::declarations::{self, Declarations};
-
         let defs = declarations::parse(dts, |_| declarations::Resolution::Nowhere(None));
         let package =
             Declarations::new(Path::new("").into(), [(file.into(), defs)].into(), None, None);

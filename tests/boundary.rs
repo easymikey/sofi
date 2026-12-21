@@ -3,7 +3,7 @@ mod tests {
     use rstest::rstest;
     use sofi::{Cache, Diagnostic, Member, Pin, Pins, html::Elements};
     #[cfg(unix)]
-    use sofi_testkit::fixture;
+    use sofi_test_common::fixture;
 
     fn mode() -> Diagnostic {
         Diagnostic::Unresolved {

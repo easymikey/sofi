@@ -1,14 +1,14 @@
 //! Built-in utility types and string transformations.
 
-use super::assign::{Extends, eval_assignable};
-use super::expression::eval_ts_type;
-use super::ir::{
+use crate::model::eval::assign::{Extends, eval_assignable};
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::ir::{
     ComputedField, EvalObject, EvalType, LazyValue, PropKey, flatten_eval_union, make_union,
     object_with_index_sig, union_items,
 };
-use super::object::{contains_index_sig, lookup_object_prop, obj_keys, obj_props};
-use super::references::stamp_alias_name;
-use super::{EvalScope, EvalState};
+use crate::model::eval::object;
+use crate::model::eval::references::stamp_alias_name;
+use crate::model::eval::{EvalScope, EvalState};
 use oxc_ast::ast::TSType;
 use std::collections::BTreeSet;
 
@@ -30,7 +30,7 @@ fn referrer_policy<'a>() -> EvalType<'a> {
     stamp_alias_name(make_union(members), "ReferrerPolicy", &[])
 }
 
-pub(super) fn eval_builtin_type<'ar, 'a>(
+pub(in crate::model::eval) fn eval_builtin_type<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     name: &str,
     raw_args: &'a [TSType<'a>],
@@ -84,10 +84,10 @@ fn partial_or_required_object<'a>(
     make_optional: bool,
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    if contains_index_sig(obj) {
+    if object::has_index_signature(obj) {
         return EvalType::Unresolved;
     }
-    let fields = obj_props(obj, state)
+    let fields = object::properties(obj, state)
         .into_iter()
         .map(|(k, _, value)| ComputedField { key: k, optional: make_optional, value })
         .collect();
@@ -145,7 +145,7 @@ fn pick_one_field<'a>(
     key: PropKey,
     state: &mut EvalState<'_, 'a>,
 ) -> Option<ComputedField<'a>> {
-    let (found, optional) = lookup_object_prop(obj, &key, state)?;
+    let (found, optional) = object::lookup(obj, &key, state)?;
     Some(ComputedField { key, optional, value: found })
 }
 
@@ -171,10 +171,10 @@ fn omit_arm<'a>(
     let EvalType::Object(obj) = target else {
         return EvalType::Unresolved;
     };
-    if contains_index_sig(&obj) {
+    if object::has_index_signature(&obj) {
         return EvalType::Unresolved;
     }
-    let fields = obj_keys(&obj)
+    let fields = object::keys(&obj)
         .into_iter()
         .filter(|k| !omitted.contains(&k.name))
         .filter_map(|k| pick_one_field(&obj, k, state))

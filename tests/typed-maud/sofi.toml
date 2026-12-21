@@ -1,6 +1,7 @@
 [build]
 module = "bundle.rs"
 backend = "maud"
+data-attributes = ["data-confirm", "data-id"]
 
 [dependencies]
 "@acme/kit" = { path = "../fixtures/sync-kit", output = "ui.rs", backend = "maud", strip-prefix = "x-" }

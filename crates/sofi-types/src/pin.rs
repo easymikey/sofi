@@ -1,8 +1,14 @@
-//! The pins of the config file and what changed between two sets.
+//! Pinned package versions and changes between pin sets.
 
+use alloc::collections::{BTreeSet, btree_map};
 use core::{borrow::Borrow, fmt};
 
-use crate::{integrity::Integrity, package_name::PackageName, range::Version};
+use crate::{
+    integrity::Integrity,
+    package_name::PackageName,
+    pin::PinDiff::{Added, Removed, Repacked, Updated},
+    range::Version,
+};
 
 /// One `[pins]` entry of the config file: the exact version of a package of
 /// the resolved tree and the digest its tarball must have.
@@ -46,7 +52,7 @@ impl FromIterator<(PackageName, Pin)> for Pins {
 
 impl IntoIterator for Pins {
     type Item = (PackageName, Pin);
-    type IntoIter = alloc::collections::btree_map::IntoIter<PackageName, Pin>;
+    type IntoIter = btree_map::IntoIter<PackageName, Pin>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -105,8 +111,7 @@ impl Pins {
     /// # }
     /// ```
     pub fn diff<'a>(&'a self, new: &'a Self) -> impl Iterator<Item = PinDiff> + 'a {
-        let names: alloc::collections::BTreeSet<&PackageName> =
-            self.0.keys().chain(new.0.keys()).collect();
+        let names: BTreeSet<&PackageName> = self.0.keys().chain(new.0.keys()).collect();
         names
             .into_iter()
             .filter_map(|name| PinDiff::between(name, self.0.get(name), new.0.get(name)))
@@ -157,7 +162,6 @@ pub enum PinDiff {
 impl PinDiff {
     /// The change of `name` from the pin `old` to the pin `new`, if any.
     fn between(name: &PackageName, old: Option<&Pin>, new: Option<&Pin>) -> Option<Self> {
-        use PinDiff::{Added, Removed, Repacked, Updated};
         let name = name.clone();
         let change = match (old.cloned(), new.cloned()) {
             (None, Some(to)) => Added(name, to),
@@ -186,8 +190,8 @@ impl PinDiff {
     #[must_use]
     pub fn updated(&self) -> Option<(&PackageName, &Pin, &Pin)> {
         match self {
-            Self::Updated { name, from, to } => Some((name, from, to)),
-            Self::Added(..) | Self::Removed(..) | Self::Repacked { .. } => None,
+            Updated { name, from, to } => Some((name, from, to)),
+            Added(..) | Removed(..) | Repacked { .. } => None,
         }
     }
 
@@ -207,7 +211,7 @@ impl PinDiff {
     /// ```
     #[must_use]
     pub fn is_removed(&self) -> bool {
-        matches!(self, Self::Removed(..))
+        matches!(self, Removed(..))
     }
 }
 
@@ -216,7 +220,6 @@ const REPACKED: &str = "tarball changed; its new integrity is pinned";
 
 impl fmt::Display for PinDiff {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use PinDiff::{Added, Removed, Repacked, Updated};
         match self {
             Added(name, pin) => write!(f, "+ {name} {}", pin.version),
             Removed(name, pin) => write!(f, "- {name} {}", pin.version),
@@ -228,7 +231,10 @@ impl fmt::Display for PinDiff {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::{
+        pin::{Pin, Pins},
+        range::Version,
+    };
 
     fn pin(version: &str, integrity: &str) -> Pin {
         Pin { version: Version::parse(version).unwrap(), integrity: integrity.parse().unwrap() }

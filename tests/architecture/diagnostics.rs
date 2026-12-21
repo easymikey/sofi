@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_testkit::fixture;
+use sofi_test_common::fixture;
 use syn::{
     Attribute, Expr, Ident, Item, Meta, Pat, Token,
     buffer::{Cursor, TokenBuffer},
@@ -14,7 +14,7 @@ use syn::{
     visit::Visit,
 };
 
-use super::{files, root};
+use crate::architecture::files;
 
 fn arguments(meta: &Meta) -> Punctuated<Meta, Token![,]> {
     meta.require_list().unwrap().parse_args_with(Punctuated::parse_terminated).unwrap()
@@ -89,7 +89,9 @@ fn detail_only(path: &Path, name: &Ident) -> bool {
     (path.ends_with("sofi-core/src/event.rs") && name == "Event")
         || (path.ends_with("sofi-types/src/codegen.rs")
             && matches!(name.to_string().as_str(), "Member" | "Omission" | "Suggestion"))
-        || (path.ends_with("sofi/src/error.rs") && name == "GenerationError")
+        || (name == "GenerationError"
+            && (path.ends_with("sofi/src/error.rs")
+                || path.ends_with("sofi-codegen/src/engine/error.rs")))
 }
 
 #[derive(Default)]
@@ -276,7 +278,14 @@ fn unregistered<'a>(coverage: &'a Coverage, active: &BTreeSet<String>) -> Vec<(&
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::{collections::BTreeSet, path::Path};
+
+    use sofi_test_common::fixture;
+
+    use crate::architecture::{
+        diagnostics::{Coverage, producers, scan, unregistered},
+        root,
+    };
 
     #[test]
     fn producers_cover_the_explain_catalog() {

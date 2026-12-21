@@ -1,7 +1,4 @@
-use button::{SlButton, SlButtonVariant};
-use maud::PreEscaped;
-use rstest::rstest;
-use sofi_compile_tests::for_maud::{button, shoelace};
+use sofi_compile_tests::for_maud::shoelace;
 
 /// The maud-backend code for the fixture `name`, else the error text.
 fn code(name: &str) -> String {
@@ -14,7 +11,14 @@ fn button(id: &str) -> shoelace::SlButton {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use maud::PreEscaped;
+    use rstest::rstest;
+    use sofi_compile_tests::for_maud::{
+        button::{SlButton, SlButtonVariant},
+        shoelace::{self, Tag, head_markup, head_tags, render_page_markup},
+    };
+
+    use crate::maud_backend::{button, code};
 
     #[rstest]
     #[case::button("button", "button")]
@@ -166,7 +170,6 @@ mod tests {
 
     #[test]
     fn head_markup_and_render_page_markup_wrap_rendered_page_head() {
-        use shoelace::{Tag, head_markup, head_tags, render_page_markup};
         assert_eq!(head_markup(&[Tag::SlButton]).into_string(), head_tags(&[Tag::SlButton]),);
         let render_card = || maud::html! { (shoelace::SlCard::new().footer(button("go"))) };
         let (body, head) = render_page_markup(render_card);

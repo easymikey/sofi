@@ -35,34 +35,36 @@ impl From<&str> for RedactedUrl {
 
 /// Keep the scheme and leading slashes even for malformed or scheme-relative URLs.
 fn without_userinfo(text: &str) -> String {
-    let rest = text.split_once("://").map(|(_, rest)| rest).unwrap_or(text).trim_start_matches('/');
-    let authority = rest.split('/').next().unwrap_or(rest);
-    let userinfo = authority.rsplit_once('@').map(|(user, _)| user.len() + 1).unwrap_or(0);
+    let authority_and_path =
+        text.split_once("://").map(|(_, rest)| rest).unwrap_or(text).trim_start_matches('/');
+    let authority = authority_and_path.split('/').next().unwrap_or(authority_and_path);
+    let userinfo_len =
+        authority.rsplit_once('@').map(|(userinfo, _)| userinfo.len() + 1).unwrap_or(0);
     format!(
         "{}{}",
-        text.strip_suffix(rest).unwrap_or_default(),
-        rest.get(userinfo..).unwrap_or_default()
+        text.strip_suffix(authority_and_path).unwrap_or_default(),
+        authority_and_path.get(userinfo_len..).unwrap_or_default()
     )
 }
 
 /// `url` as shown for the `text` it was parsed from, without its credential.
 fn redact_credentials(mut url: Url, text: &str) -> String {
     // A path like `ci:TOKEN@host/x` has no authority, so the user is cut from the path.
-    let opaque_rest = match url.path().rsplit_once('@') {
-        Some((_, rest)) if url.cannot_be_a_base() => Some(rest.to_owned()),
+    let redacted_opaque_path = match url.path().rsplit_once('@') {
+        Some((_, path)) if url.cannot_be_a_base() => Some(path.to_owned()),
         _ => None,
     };
-    if url.username().is_empty() && url.password().is_none() && opaque_rest.is_none() {
+    if url.username().is_empty() && url.password().is_none() && redacted_opaque_path.is_none() {
         return text.to_owned();
     }
-    if let Some(rest) = opaque_rest {
-        url.set_path(&rest);
+    if let Some(path) = redacted_opaque_path {
+        url.set_path(&path);
     }
     // Both refuse only a URL without a host, which has no authority to clean.
     url.set_username("").unwrap_or_default();
     url.set_password(None).unwrap_or_default();
-    let shown = url.as_str();
-    (if text.ends_with('/') { shown } else { shown.trim_end_matches('/') }).to_owned()
+    let redacted = url.as_str();
+    (if text.ends_with('/') { redacted } else { redacted.trim_end_matches('/') }).to_owned()
 }
 
 impl_str_newtype!(RedactedUrl, doc = "The redacted URL text.");
@@ -106,29 +108,32 @@ impl Hash for RegistryUrl {
 
 /// `http://` only to this machine, since the token and the packument (with
 /// the integrity that gets pinned) would travel unencrypted.
+fn is_localhost(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
+        Some(Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
+        None => false,
+    }
+}
+
 impl TryFrom<Url> for RegistryUrl {
     type Error = ParseError;
 
     fn try_from(mut url: Url) -> Result<Self, ParseError> {
-        let shown = || RedactedUrl::from(url.as_str().trim_end_matches('/'));
-        let local = match url.host() {
-            Some(Host::Domain(name)) => name == "localhost",
-            Some(Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
-            Some(Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
-            None => false,
-        };
+        let redacted_url = || RedactedUrl::from(url.as_str().trim_end_matches('/'));
         (url.host().is_some() && matches!(url.scheme(), "https" | "http"))
             .then_some(())
-            .ok_or_else(|| ParseError::UnsupportedOrigin { url: shown() })?;
+            .ok_or_else(|| ParseError::UnsupportedOrigin { url: redacted_url() })?;
         (url.username().is_empty() && url.password().is_none())
             .then_some(())
-            .ok_or_else(|| ParseError::Credentials { url: shown() })?;
-        (url.scheme() == "https" || local)
+            .ok_or_else(|| ParseError::Credentials { url: redacted_url() })?;
+        (url.scheme() == "https" || is_localhost(&url))
             .then_some(())
-            .ok_or_else(|| ParseError::Insecure { url: shown() })?;
+            .ok_or_else(|| ParseError::Insecure { url: redacted_url() })?;
         (url.query().is_none() && url.fragment().is_none())
             .then_some(())
-            .ok_or_else(|| ParseError::RegistryQueryOrFragment { url: shown() })?;
+            .ok_or_else(|| ParseError::RegistryQueryOrFragment { url: redacted_url() })?;
         let path = url.path().trim_end_matches('/').to_owned();
         url.set_path(&path);
         Ok(Self(Inner::Custom(Box::new(url))))
@@ -252,11 +257,11 @@ impl RegistryUrl {
         };
         let base = self.path();
         // PathSegmentsMut::push writes %2F, but packument URLs use lowercase %2f.
-        let path = match name.as_str().split_once('/') {
+        let packument_path = match name.as_str().split_once('/') {
             Some((scope, package)) => format!("{base}/{scope}%2f{package}"),
             None => format!("{base}/{name}"),
         };
-        url.set_path(&path);
+        url.set_path(&packument_path);
         url
     }
 }
@@ -270,14 +275,8 @@ impl TryFrom<Url> for TarballUrl {
     type Error = ParseError;
 
     fn try_from(url: Url) -> Result<Self, ParseError> {
-        let local = match url.host() {
-            Some(Host::Domain(name)) => name == "localhost",
-            Some(Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
-            Some(Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
-            None => false,
-        };
-        let allowed_origin =
-            url.host().is_some() && (url.scheme() == "https" || (url.scheme() == "http" && local));
+        let allowed_origin = url.host().is_some()
+            && (url.scheme() == "https" || (url.scheme() == "http" && is_localhost(&url)));
         allowed_origin.then_some(()).ok_or_else(|| ParseError::UnsupportedOrigin {
             url: RedactedUrl::from(url.as_str()),
         })?;
@@ -351,9 +350,18 @@ impl TarballUrl {
 
 #[cfg(test)]
 mod tests {
+    use core::{
+        cmp::Ordering,
+        hash::{BuildHasher as _, BuildHasherDefault},
+    };
+    use std::hash::DefaultHasher;
+
     use rstest::rstest;
 
-    use super::*;
+    use crate::{
+        package_name::PackageName,
+        registry_url::{RedactedUrl, RegistryUrl, TarballUrl},
+    };
 
     #[rstest]
     #[case("https://npm.acme.dev/private/", "https://npm.acme.dev/private")]
@@ -463,7 +471,6 @@ mod tests {
     #[case::root("https://registry.npmjs.org/")]
     #[case::normalized("https://REGISTRY.npmjs.org:443/base/..///")]
     fn npm_default_matches_parsed_origin(#[case] text: &str) {
-        use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
         const DEFAULT: RegistryUrl = RegistryUrl::npmjs();
         let parsed = RegistryUrl::try_from(text).unwrap();
         assert_eq!(DEFAULT, parsed);

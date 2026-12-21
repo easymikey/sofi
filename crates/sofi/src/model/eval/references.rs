@@ -1,34 +1,33 @@
 //! Resolve names, imports and type queries, binding and caching alias instances.
 
-use super::builtin::eval_builtin_type;
-use super::expression::{enum_object, eval_array, eval_const_expr, eval_ts_type};
-use super::index::index_by_key;
-use super::ir::{
-    EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
-    prop_key_string,
-};
-#[cfg(test)]
-use super::lower::to_type_analysis;
-use super::object::eval_members;
-use super::printer::format_ts_type;
-#[cfg(test)]
-use super::root_eval_ctx;
-use super::{
-    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, MAX_EVAL_DEPTH, env_lookup, push_frame,
-    record_cutoff, span_pair,
-};
 use crate::manifest::declarations::{
     ArenaDeclarations, ArenaTarget, Declarations, Namespace, TargetQuery,
 };
 #[cfg(test)]
 use crate::manifest::declarations::{Chain, LookupOutcome, ResolvedType};
-use crate::model::HostValue;
+use crate::model::eval::builtin::eval_builtin_type;
+use crate::model::eval::expression::{enum_object, eval_array, eval_const_expr, eval_ts_type};
+use crate::model::eval::index::index_by_key;
+use crate::model::eval::ir::{
+    EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
+    prop_key_string,
+};
+#[cfg(test)]
+use crate::model::eval::lower::to_type_analysis;
+use crate::model::eval::object::eval_members;
+use crate::model::eval::printer::format_ts_type;
+#[cfg(test)]
+use crate::model::eval::root_eval_ctx;
+use crate::model::eval::{
+    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, MAX_EVAL_DEPTH, env_lookup, push_frame,
+    record_cutoff, span_pair,
+};
 #[cfg(test)]
 use crate::model::typescript::TypeLookup;
 use crate::model::typescript::{local_reference_module, type_arguments, unparen};
 use crate::model::value_type::host_name_kind;
 #[cfg(test)]
-use crate::model::{Nullish, TypeAnalysis, TypeCertainty, ValueKind, ValueType};
+use crate::model::{TypeCertainty, typescript::TypeAnalysis};
 #[cfg(test)]
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -37,6 +36,9 @@ use oxc_ast::ast::{
 };
 use oxc_span::GetSpan;
 use oxc_span::Span;
+use sofi_codegen::ir::HostValue;
+#[cfg(test)]
+use sofi_codegen::ir::{Nullish, ValueKind, ValueType};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
@@ -55,7 +57,7 @@ fn merge_packages<'a>(
     set.into_iter().collect()
 }
 
-pub(super) fn single_named_ref_hint<'a>(
+pub(in crate::model::eval) fn single_named_ref_hint<'a>(
     scope: EvalScope<'_, '_, 'a>,
     arms: &[&'a TSType<'a>],
 ) -> Option<String> {
@@ -65,7 +67,7 @@ pub(super) fn single_named_ref_hint<'a>(
     named_ref_hint(scope, reference)
 }
 
-pub(super) fn single_nested_ref_hint<'a>(
+pub(in crate::model::eval) fn single_nested_ref_hint<'a>(
     scope: EvalScope<'_, '_, 'a>,
     ty: &'a TSType<'a>,
 ) -> Option<String> {
@@ -73,32 +75,38 @@ pub(super) fn single_nested_ref_hint<'a>(
 }
 
 // Suspend only nonempty sibling slices. Flat unions and tail descents need no heap.
-struct Pending<'a>(&'a [TSType<'a>], Option<Box<Self>>);
+struct UnionCursor<'a> {
+    remaining: &'a [TSType<'a>],
+    parent: Option<Box<Self>>,
+}
 
-fn next_union_node<'a>(cursor: &mut Pending<'a>) -> Option<&'a TSType<'a>> {
-    let (head, rest) = cursor.0.split_first()?;
+fn next_union_node<'a>(cursor: &mut UnionCursor<'a>) -> Option<&'a TSType<'a>> {
+    let (head, rest) = cursor.remaining.split_first()?;
     let arm = unparen(head);
-    cursor.0 = rest;
+    cursor.remaining = rest;
     if let TSType::TSUnionType(union) = arm {
         suspend_siblings(cursor);
-        cursor.0 = &union.types;
+        cursor.remaining = &union.types;
     }
-    if cursor.0.is_empty()
-        && let Some(parent) = cursor.1.take()
+    if cursor.remaining.is_empty()
+        && let Some(parent) = cursor.parent.take()
     {
         *cursor = *parent;
     }
     Some(arm)
 }
 
-fn suspend_siblings(cursor: &mut Pending<'_>) {
-    if !cursor.0.is_empty() {
-        cursor.1 = Some(Box::new(Pending(cursor.0, cursor.1.take())));
+fn suspend_siblings(cursor: &mut UnionCursor<'_>) {
+    if !cursor.remaining.is_empty() {
+        cursor.parent = Some(Box::new(UnionCursor {
+            remaining: cursor.remaining,
+            parent: cursor.parent.take(),
+        }));
     }
 }
 
 fn unique_reference<'a>(ty: &'a TSType<'a>) -> Option<&'a TSTypeReference<'a>> {
-    let mut cursor = Pending(core::slice::from_ref(ty), None);
+    let mut cursor = UnionCursor { remaining: core::slice::from_ref(ty), parent: None };
     let mut present = core::iter::from_fn(|| next_union_node(&mut cursor))
         .filter(|arm| !matches!(arm, TSType::TSUnionType(_)) && !is_ast_nullish_or_never(arm));
     let result = match present.next() {
@@ -106,7 +114,7 @@ fn unique_reference<'a>(ty: &'a TSType<'a>) -> Option<&'a TSTypeReference<'a>> {
         _ => None,
     };
     // Early exits must also discard suspended frames iteratively.
-    while let Some(parent) = cursor.1 {
+    while let Some(parent) = cursor.parent {
         cursor = *parent;
     }
     result
@@ -223,7 +231,7 @@ fn instance_name(name: &str, arguments: &[String]) -> String {
 }
 
 #[derive(Debug)]
-pub(super) struct EvalChain<'a> {
+pub(in crate::model::eval) struct EvalChain<'a> {
     file: &'a Path,
     binding: EvalBinding<'a>,
     arg_keys: Vec<String>,
@@ -231,7 +239,7 @@ pub(super) struct EvalChain<'a> {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct AliasCacheKey<'a> {
+pub(in crate::model::eval) struct AliasCacheKey<'a> {
     file: &'a Path,
     name: &'a str,
     arg_keys: Vec<String>,
@@ -262,7 +270,7 @@ fn chain_hits_cycle(
         .any(|(depth, node)| depth >= MAX_SELF_RECURSION || node.arg_keys == arg_keys)
 }
 
-pub(super) fn eval_type_ref<'ar, 'a>(
+pub(in crate::model::eval) fn eval_type_ref<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     reference: &'a TSTypeReference<'a>,
     full_ty: &'a TSType<'a>,
@@ -312,7 +320,7 @@ fn eval_declared_or_builtin<'ar, 'a>(
     eval_builtin_type(scope, name, raw_args, state)
 }
 
-pub(super) fn package_fallback<'a>(ctx: &EvalCtx<'_, 'a>) -> Option<&'a Path> {
+pub(in crate::model::eval) fn package_fallback<'a>(ctx: &EvalCtx<'_, 'a>) -> Option<&'a Path> {
     let decls = ctx.declarations?;
     let entry = decls.package_entry()?;
     ctx.file.is_none_or(|file| file != entry && decls.is_package_own(file)).then_some(entry)
@@ -492,7 +500,7 @@ fn eval_call_args<'ar, 'a>(
         .collect()
 }
 
-pub(super) fn stamp_alias_name<'a>(
+pub(in crate::model::eval) fn stamp_alias_name<'a>(
     mut val: EvalType<'a>,
     name: &str,
     arg_texts: &[String],
@@ -589,7 +597,7 @@ fn next_param_value<'ar, 'a>(
     })
 }
 
-pub(super) fn eval_type_query<'ar, 'a>(
+pub(in crate::model::eval) fn eval_type_query<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     query: &'a TSTypeQuery<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -686,7 +694,7 @@ enum ValueBody<'a> {
     Expr(&'a Expression<'a>),
 }
 
-pub(super) fn eval_import_common<'ar, 'a>(
+pub(in crate::model::eval) fn eval_import_common<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     imp: &'a TSImportType<'a>,
     is_value: bool,

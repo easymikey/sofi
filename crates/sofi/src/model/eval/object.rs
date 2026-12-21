@@ -1,14 +1,16 @@
 //! Build literal and mapped layers and evaluate their properties on demand.
 
-use super::expression::eval_ts_type;
-use super::index::{IndexKey, index_key};
-use super::ir::{
+use crate::model::eval::expression::eval_ts_type;
+use crate::model::eval::index::{IndexKey, index_key};
+use crate::model::eval::ir::{
     AstField, EvalObject, EvalType, FieldBody, LayerCtx, LazyValue, MappedGroup, NotLiteralKey,
     ObjectLayer, PropKey, flatten_eval_union, make_union, object_with_index_sig, prop_key_numeric,
     prop_key_string, union_items,
 };
-use super::template::matches_concrete_pattern;
-use super::{BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, push_frame, span_pair};
+use crate::model::eval::template;
+use crate::model::eval::{
+    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, push_frame, span_pair,
+};
 use crate::model::typescript::unparen;
 use oxc_ast::ast::{
     PropertyKey, TSIndexSignature, TSMappedType, TSMappedTypeModifierOperator, TSPropertySignature,
@@ -19,7 +21,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::number::ToJsString as _;
 use std::rc::Rc;
 
-pub(super) fn eval_members<'ar, 'a>(
+pub(in crate::model::eval) fn eval_members<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     members: &'a [TSSignature<'a>],
     span_id: (u32, u32),
@@ -67,7 +69,7 @@ fn ast_prop_sig<'a>(prop: &'a TSPropertySignature<'a>) -> Option<AstField<'a>> {
     Some(AstField { key, optional: prop.optional, body: FieldBody::Type(body) })
 }
 
-pub(super) fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey> {
+pub(in crate::model::eval) fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey> {
     if let PropertyKey::NumericLiteral(n) = key {
         return n.value.is_finite().then(|| prop_key_numeric(n.value.to_js_string()));
     }
@@ -77,7 +79,7 @@ pub(super) fn prop_key(key: &PropertyKey<'_>, computed: bool) -> Option<PropKey>
     None
 }
 
-pub(super) fn eval_mapped<'ar, 'a>(
+pub(in crate::model::eval) fn eval_mapped<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     mapped: &'a TSMappedType<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -96,7 +98,7 @@ pub(super) fn eval_mapped<'ar, 'a>(
     if let Some(open_outcome) = eval_open_mapped_union(scope, mapped, &key_items) {
         return open_outcome;
     }
-    let homomorphic_source = homomorphic_source_obj(scope, &mapped.constraint, state);
+    let homomorphic_source = homomorphic_source(scope, &mapped.constraint, state);
     build_mapped_object(scope, (mapped, homomorphic_source.as_ref()), key_items, state)
 }
 
@@ -140,7 +142,7 @@ fn eval_open_mapped<'a>(
     EvalType::Object(object_with_index_sig(key, LazyValue::new(scope, body)))
 }
 
-fn homomorphic_source_obj<'ar, 'a>(
+fn homomorphic_source<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
     constraint_ast: &'a TSType<'a>,
     state: &mut EvalState<'ar, 'a>,
@@ -164,7 +166,9 @@ fn build_mapped_object<'ar, 'a>(
     let param_name = mapped.key.name.as_str();
     let Some(entries) = key_items
         .into_iter()
-        .map(|orig_k| map_one_key((scope, mapped), (param_name, orig_k), homomorphic, state))
+        .map(|source_key| {
+            map_one_key((scope, mapped), (param_name, source_key), homomorphic, state)
+        })
         .collect::<Option<Vec<_>>>()
     else {
         return EvalType::Unresolved;
@@ -188,39 +192,41 @@ enum RemapSlot<'a> {
 
 fn map_one_key<'ar, 'a>(
     (scope, mapped): (EvalScope<'_, 'ar, 'a>, &'a TSMappedType<'a>),
-    (param_name, orig_k): (&'a str, EvalType<'a>),
+    (param_name, source_key): (&'a str, EvalType<'a>),
     homomorphic: Option<&EvalObject<'a>>,
     state: &mut EvalState<'ar, 'a>,
 ) -> Option<Vec<(PropKey, bool, EvalType<'a>)>> {
-    let opt = mapped_optional_flag(mapped.optional, &orig_k, homomorphic);
+    let opt = mapped_optional_flag(mapped.optional, &source_key, homomorphic);
     let Some(name_ast) = mapped.name_type.as_ref() else {
-        return Some(PropKey::try_from(&orig_k).map(|k| (k, opt, orig_k)).into_iter().collect());
+        return Some(
+            PropKey::try_from(&source_key).map(|k| (k, opt, source_key)).into_iter().collect(),
+        );
     };
-    let bound = BoundParam { val: orig_k.clone(), text: String::new() };
+    let bound = BoundParam { val: source_key.clone(), text: String::new() };
     let inner_env = push_frame(scope.env, vec![(param_name.to_owned(), bound)]);
     let inner_scope = EvalScope { env: Some(&inner_env), ..scope };
     let new_names = eval_ts_type(inner_scope, name_ast, state);
     let slots = union_items(new_names)
-        .map(|name_ty| classify_remapped_key(&name_ty, opt, &orig_k))
+        .map(|name_ty| classify_remapped_key(&name_ty, opt, &source_key))
         .collect::<Option<Vec<_>>>()?;
-    Some(slots.into_iter().filter_map(remap_slot_key).collect())
+    Some(slots.into_iter().filter_map(remapped_key).collect())
 }
 
 fn classify_remapped_key<'a>(
     name_ty: &EvalType<'_>,
     opt: bool,
-    orig_k: &EvalType<'a>,
+    source_key: &EvalType<'a>,
 ) -> Option<RemapSlot<'a>> {
     if matches!(name_ty, EvalType::Unresolved | EvalType::Cutoff) {
         return None;
     }
     match PropKey::try_from(name_ty) {
-        Ok(k) => Some(RemapSlot::Key((k, opt, orig_k.clone()))),
+        Ok(k) => Some(RemapSlot::Key((k, opt, source_key.clone()))),
         Err(NotLiteralKey) => Some(RemapSlot::Skip),
     }
 }
 
-fn remap_slot_key(slot: RemapSlot<'_>) -> Option<(PropKey, bool, EvalType<'_>)> {
+fn remapped_key(slot: RemapSlot<'_>) -> Option<(PropKey, bool, EvalType<'_>)> {
     match slot {
         RemapSlot::Key(entry) => Some(entry),
         RemapSlot::Skip => None,
@@ -229,7 +235,7 @@ fn remap_slot_key(slot: RemapSlot<'_>) -> Option<(PropKey, bool, EvalType<'_>)> 
 
 fn mapped_optional_flag(
     modifier: Option<TSMappedTypeModifierOperator>,
-    orig_k: &EvalType<'_>,
+    source_key: &EvalType<'_>,
     homomorphic: Option<&EvalObject<'_>>,
 ) -> bool {
     match modifier {
@@ -237,7 +243,7 @@ fn mapped_optional_flag(
         Some(TSMappedTypeModifierOperator::Minus) => false,
         None => homomorphic
             .and_then(|obj| {
-                PropKey::try_from(orig_k).ok().map(|k| object_key_optional(obj, &k.name))
+                PropKey::try_from(source_key).ok().map(|k| key_is_optional(obj, &k.name))
             })
             .unwrap_or(false),
     }
@@ -264,7 +270,7 @@ fn group_mapped_entries(entries: Vec<Vec<(PropKey, bool, EvalType<'_>)>>) -> Vec
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-pub(super) fn obj_keys(obj: &EvalObject<'_>) -> Vec<PropKey> {
+pub(in crate::model::eval) fn keys(obj: &EvalObject<'_>) -> Vec<PropKey> {
     obj.layers
         .iter()
         .flat_map(layer_keys)
@@ -284,21 +290,21 @@ fn layer_keys(layer: &ObjectLayer<'_>) -> Vec<PropKey> {
     }
 }
 
-pub(super) fn contains_index_sig(obj: &EvalObject<'_>) -> bool {
+pub(in crate::model::eval) fn has_index_signature(obj: &EvalObject<'_>) -> bool {
     obj.layers.iter().any(|layer| matches!(layer, ObjectLayer::IndexSig { .. }))
 }
 
-pub(super) fn obj_props<'a>(
+pub(in crate::model::eval) fn properties<'a>(
     obj: &EvalObject<'a>,
     state: &mut EvalState<'_, 'a>,
 ) -> Vec<(PropKey, bool, EvalType<'a>)> {
-    obj_keys(obj)
+    keys(obj)
         .into_iter()
-        .filter_map(|k| lookup_object_prop(obj, &k, state).map(|(v, opt)| (k, opt, v)))
+        .filter_map(|key| lookup(obj, &key, state).map(|(value, optional)| (key, optional, value)))
         .collect()
 }
 
-fn object_key_optional(obj: &EvalObject<'_>, key: &str) -> bool {
+fn key_is_optional(obj: &EvalObject<'_>, key: &str) -> bool {
     obj.layers.iter().rev().find_map(|layer| layer_key_optional(layer, key)).unwrap_or(false)
 }
 
@@ -311,19 +317,19 @@ fn layer_key_optional(layer: &ObjectLayer<'_>, key: &str) -> Option<bool> {
     }
 }
 
-fn key_matches_index_sig(prop: &PropKey, sig_key: &EvalType<'_>) -> bool {
+fn matches_index_signature(prop: &PropKey, sig_key: &EvalType<'_>) -> bool {
     match index_key(sig_key) {
         IndexKey::String(None) => true,
         IndexKey::Number(None) => prop.is_numeric,
         IndexKey::String(Some(value)) => !prop.is_numeric && prop.name == value,
         IndexKey::Number(Some(text)) => prop.is_numeric && prop.name == text,
-        IndexKey::Pattern(pat) => !prop.is_numeric && matches_concrete_pattern(&prop.name, pat),
-        IndexKey::Union(items) => items.iter().any(|a| key_matches_index_sig(prop, a)),
+        IndexKey::Pattern(pat) => !prop.is_numeric && template::matches(&prop.name, pat),
+        IndexKey::Union(items) => items.iter().any(|a| matches_index_signature(prop, a)),
         IndexKey::Unsupported => false,
     }
 }
 
-pub(super) fn lookup_object_prop<'a>(
+pub(in crate::model::eval) fn lookup<'a>(
     obj: &EvalObject<'a>,
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
@@ -334,10 +340,10 @@ pub(super) fn lookup_object_prop<'a>(
         .clone()
         .filter(|layer| !matches!(layer, ObjectLayer::IndexSig { .. }))
         .chain(layers.filter(|layer| matches!(layer, ObjectLayer::IndexSig { .. })))
-        .find_map(|layer| lookup_layer_prop(layer, key, state))
+        .find_map(|layer| lookup_in_layer(layer, key, state))
 }
 
-fn lookup_layer_prop<'a>(
+fn lookup_in_layer<'a>(
     layer: &ObjectLayer<'a>,
     key: &PropKey,
     state: &mut EvalState<'_, 'a>,
@@ -355,29 +361,29 @@ fn lookup_layer_prop<'a>(
         ObjectLayer::Mapped { groups, index, param, body, ctx } => {
             let group = groups.get(*index.get(&key.name)?)?;
             let val =
-                eval_mapped_group(ctx, MappedEval { param, body: (*body)? }, &group.inputs, state);
+                eval_mapped_group(ctx, MappedValue { param, body: (*body)? }, &group.inputs, state);
             Some((val, group.optional))
         }
         ObjectLayer::IndexSig { key: sig_key, value } => {
-            key_matches_index_sig(key, sig_key).then(|| (value.eval(state), false))
+            matches_index_signature(key, sig_key).then(|| (value.eval(state), false))
         }
     }
 }
 
 #[derive(Clone, Copy)]
-struct MappedEval<'m, 'a> {
+struct MappedValue<'m, 'a> {
     param: &'m str,
     body: &'a TSType<'a>,
 }
 
 fn eval_mapped_group<'a>(
     ctx: &LayerCtx<'a>,
-    mapped: MappedEval<'_, 'a>,
+    mapped: MappedValue<'_, 'a>,
     inputs: &[EvalType<'a>],
     state: &mut EvalState<'_, 'a>,
 ) -> EvalType<'a> {
-    let vals = inputs.iter().map(|orig_k| {
-        let bound = BoundParam { val: orig_k.clone(), text: String::new() };
+    let vals = inputs.iter().map(|source_key| {
+        let bound = BoundParam { val: source_key.clone(), text: String::new() };
         let next_env = push_frame(ctx.env.as_ref(), vec![(mapped.param.to_owned(), bound)]);
         eval_in_layer(ctx, Some(&next_env), mapped.body, state)
     });
@@ -414,11 +420,11 @@ fn eval_in_layer<'a>(
 }
 
 impl<'a> LazyValue<'a> {
-    pub(super) fn new(scope: EvalScope<'_, '_, 'a>, body: &'a TSType<'a>) -> Self {
+    pub(in crate::model::eval) fn new(scope: EvalScope<'_, '_, 'a>, body: &'a TSType<'a>) -> Self {
         Self { ctx: LayerCtx::capture(scope, span_pair(body.span())), body }
     }
 
-    pub(super) fn eval(&self, state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
+    pub(in crate::model::eval) fn eval(&self, state: &mut EvalState<'_, 'a>) -> EvalType<'a> {
         eval_in_layer(&self.ctx, self.ctx.env.as_ref(), self.body, state)
     }
 }

@@ -1,6 +1,6 @@
 use std::{io, path::Path};
 
-use super::bin;
+use crate::cli::bin;
 use crate::support::{stderr, stdout};
 
 fn manifest(path: &Path, ty: &str, readonly: bool, attribute: Option<&str>) -> io::Result<()> {

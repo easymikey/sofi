@@ -1,4 +1,4 @@
-use crate::support::{TestResult, stderr};
+use crate::support::TestResult;
 use sofi_core::integrity::Integrity;
 use std::{
     io,
@@ -46,8 +46,13 @@ fn project(config: &str) -> TestResult<tempfile::TempDir> {
 
 /// `sofi vendor` into `dir` from the project `project`.
 fn vendor(project: &Path, dir: &str) -> io::Result<Output> {
+    sofi_in(project, &["vendor", dir])
+}
+
+fn sofi_in(project: &Path, args: &[&str]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_sofi"))
-        .args(["vendor", dir, "--cache"])
+        .args(args)
+        .arg("--cache")
         .arg(project.join("cache"))
         .current_dir(project)
         .output()
@@ -66,9 +71,16 @@ fn project_with_library(package_json: &str) -> TestResult<tempfile::TempDir> {
 
 #[cfg(test)]
 mod tests {
+    use crate::sync_and_bundle::{copy_dir_all, fixture};
     use rstest::rstest;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
-    use super::*;
+    use crate::path_dependency::{
+        cache_lit, gen_in, lit_pin, project, project_with_library, sofi_in, ui_kit, vendor,
+    };
+    use crate::support::{TestResult, stderr};
+    use std::{io, path::Path, process::Command};
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {
@@ -426,6 +438,51 @@ mod tests {
         assert!(!project.path().join("ui/public/@acme/ui@1.0.0/public").exists());
     }
 
+    #[rstest]
+    #[case::vendor(&["vendor"])]
+    #[case::sync(&["sync", "--offline"])]
+    fn configured_output_inside_a_library_is_not_a_source(#[case] args: &[&str]) {
+        let project = project(
+            "[dependencies]\n'@acme/kit' = { path = 'kit' }\n[vendor]\ndir = 'kit/public'\n",
+        )
+        .unwrap();
+        let root = project.path();
+        copy_dir_all(&fixture("sync-kit"), &root.join("kit")).unwrap();
+        let run = || sofi_in(root, args).unwrap();
+        let first = run();
+        assert!(first.status.success(), "{}", stderr(&first));
+        let second = run();
+        assert!(second.status.success(), "{}", stderr(&second));
+        let output = root.join("kit/public/@acme/kit@1.0.0");
+        assert!(output.join("dist/button.js").is_file());
+        assert!(!output.join("public").exists());
+    }
+
+    fn asset_package(dir: &Path, name: &str) -> io::Result<()> {
+        let metadata =
+            serde_json::json!({"name": name, "version": "1.0.0", "customElements": "c.json"});
+        std::fs::create_dir(dir)?;
+        std::fs::write(dir.join("package.json"), metadata.to_string())?;
+        std::fs::write(dir.join("asset.css"), name)
+    }
+
+    #[rstest]
+    #[case::modules(&["vendor", "out", "--used"])]
+    #[case::bundle(&["vendor", "out", "--used", "--bundle"])]
+    fn used_vendor_rejects_case_colliding_assets_before_writing(#[case] args: &[&str]) {
+        let project = project(
+            "[dependencies]\nui = { path = 'one', assets = ['asset.css'] }\nUI = { path = 'two', assets = ['asset.css'] }\n",
+        )
+        .unwrap();
+        let root = project.path();
+        asset_package(&root.join("one"), "ui").unwrap();
+        asset_package(&root.join("two"), "UI").unwrap();
+        let output = sofi_in(root, args).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("SOFI0808"), "{}", stderr(&output));
+        assert!(!root.join("out").exists());
+    }
+
     #[test]
     fn vendor_refuses_a_library_version_that_leaves_the_directory() {
         // given a library whose version climbs out of the vendor directory
@@ -446,8 +503,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn vendor_fails_on_a_source_file_it_cannot_read() {
-        use std::os::unix::fs::PermissionsExt;
-
         // given a library file without read permission
         let project = project_with_library(
             r#"{ "name": "ui", "version": "1.0.0", "customElements": "c.json" }"#,

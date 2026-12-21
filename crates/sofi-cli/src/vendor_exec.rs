@@ -6,13 +6,16 @@ use std::{
     sync::Arc,
 };
 
-use sofi::{Cache, PackageName, used::UsedMentions};
+use sofi::{
+    Cache, PackageName,
+    build::bundle::{self, BundleError, PackageRegistry},
+    used::UsedMentions,
+};
 use sofi_core::{
     command::VendorError,
-    config::{Dependency, Source},
     exchange::{
-        CodegenRequest, CustomDataOutputs, GenerationJob, VENDORED_FILE_MODE, VendorOutcome,
-        VendorRequest, VendorWrite, VendorWriteSource,
+        CodegenRequest, CustomDataOutputs, VENDORED_FILE_MODE, VendorOutcome, VendorRequest,
+        VendorWrite, VendorWriteSource,
     },
     file::{CopyPair, CopyStatus},
     package_json::{PackageJson, shipped_browser_plan},
@@ -20,10 +23,9 @@ use sofi_core::{
 };
 
 use crate::{
-    bundle::{self, BundleError, PackageRegistry},
     generate::{configured, report},
     render::GenerationError,
-    shell,
+    shell::{filesystem, listing},
 };
 
 // The shell exchange carries rendered stderr lines. Resolve typed diagnostics here,
@@ -70,7 +72,7 @@ pub(crate) fn plan(
 }
 
 fn canonicalize_or_keep(path: &Path) -> PathBuf {
-    sofi_io::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    sofi_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn collect_entry_specifiers(
@@ -91,19 +93,17 @@ fn collect_entry_specifiers(
             .selected_module_specifiers()
             .map_err(generator_lines);
     }
-    let jobs =
-        if request.jobs.is_empty() { jobs_from_config(request)? } else { request.jobs.clone() };
     let generated_roots: BTreeSet<PathBuf> =
-        jobs.iter().map(|job| canonicalize_or_keep(&job.dir)).collect();
+        request.jobs.iter().map(|job| canonicalize_or_keep(&job.dir)).collect();
     let codegen_request = CodegenRequest {
         config: request.config.clone(),
-        jobs,
+        jobs: request.jobs.clone(),
         custom_data: CustomDataOutputs::default(),
         format: Format::Text,
         used: request.used,
         // An explicit CLI output is relative to the process, not the config directory.
         skip_vendor_dir: Some(
-            sofi_io::absolute(&request.dir)
+            sofi_fs::absolute(&request.dir)
                 .map_err(|err| lines(PlanningError::Destination(err)))?,
         ),
         scan: request.scan.clone(),
@@ -130,56 +130,6 @@ fn collect_entry_specifiers(
         .collect())
 }
 
-fn jobs_from_config(request: &VendorRequest) -> Result<Vec<GenerationJob>, Vec<String>> {
-    let Ok(text) = shell::read_text(&request.config) else {
-        return Ok(Vec::new());
-    };
-    let (dir, entries) = sofi_core::config::read_file(&request.config, &text)
-        .map_err(|problems| report::render_errors(problems, Format::Text).stderr)?;
-    let cached_by_name: BTreeMap<&PackageName, &PathBuf> =
-        request.packages.iter().map(|(id, path)| (&id.name, path)).collect();
-    Ok(entries
-        .dependencies
-        .into_iter()
-        .filter_map(|(name, dep)| {
-            config_dep_job(&name, dep, &dir, (&cached_by_name, &entries.pins))
-        })
-        .collect())
-}
-
-fn config_dep_job(
-    name: &PackageName,
-    dep: Dependency,
-    config_dir: &Path,
-    (cached_by_name, pins): (&BTreeMap<&PackageName, &PathBuf>, &sofi::Pins),
-) -> Option<GenerationJob> {
-    let Dependency::WithOutput(lib) = dep else {
-        return None;
-    };
-    let pkg_dir = match &lib.source {
-        Source::Path(rel) => Some(config_dir.join(rel)),
-        Source::Registry(_) => cached_by_name.get(name).map(|p| (*p).clone()),
-    }?;
-    let custom_elements = read_custom_elements(&pkg_dir)?;
-    let mut settings = lib.settings;
-    settings.output = config_dir.join(&settings.output);
-    settings.types = settings.types.map(|path| config_dir.join(path));
-    settings.tokens = settings.tokens.into_iter().map(|path| config_dir.join(path)).collect();
-    Some(GenerationJob {
-        name: name.to_string(),
-        dir: pkg_dir,
-        custom_elements,
-        settings,
-        pins: pins.clone(),
-    })
-}
-
-fn read_custom_elements(pkg_dir: &Path) -> Option<String> {
-    let text = shell::read_text(pkg_dir.join("package.json")).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    json.get("customElements").and_then(serde_json::Value::as_str).map(str::to_owned)
-}
-
 fn vendor_only_specifiers(
     request: &VendorRequest,
     generated_roots: &BTreeSet<PathBuf>,
@@ -201,7 +151,7 @@ fn package_entry_specifiers(
     if generated_roots.contains(&canonicalize_or_keep(pkg_dir)) {
         return Ok(Vec::new());
     }
-    let Ok(text) = shell::read_text(pkg_dir.join("package.json")) else {
+    let Ok(text) = filesystem::read_text(pkg_dir.join("package.json")) else {
         return Ok(Vec::new());
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -261,7 +211,7 @@ fn collect_package_targets(request: &VendorRequest) -> Result<Vec<PackageTarget>
 
 fn library_target(root: &Path) -> Result<Option<PackageTarget>, VendorError> {
     let pkg_json_path = root.join("package.json");
-    let Ok(text) = shell::read_text(&pkg_json_path) else {
+    let Ok(text) = filesystem::read_text(&pkg_json_path) else {
         return Ok(None);
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -300,7 +250,8 @@ fn plan_bundled(
     let dest = request.dir.join(&file_name);
     let url_prefix = request.url_prefix.trim_end_matches('/');
     let bundle_url = format!("{url_prefix}/{file_name}");
-    let asset_pairs = collect_asset_pairs(request, targets)?;
+    let asset_pairs =
+        CopyPair::vendor_copies(collect_asset_pairs(request, targets)?).map_err(lines)?;
     let kept: BTreeSet<&Path> = asset_pairs.iter().map(|pair| pair.to.as_path()).collect();
     let removals: Vec<PathBuf> = stale
         .into_iter()
@@ -308,9 +259,9 @@ fn plan_bundled(
         .filter(|path| *path != dest && !kept.contains(path.as_path()))
         .collect();
 
-    let bundle_matches = crate::check_link(&request.dir, &dest)
-        .and_then(|()| shell::output_matches(&dest, bundled.code.as_bytes()))
-        .map_err(lines)?;
+    let bundle_matches =
+        filesystem::guarded_output_matches(&request.dir, &dest, bundled.code.as_bytes())
+            .map_err(lines)?;
     if request.check {
         return bundled_check_outcome(bundle_url, dest, bundle_matches, (removals, &asset_pairs));
     }
@@ -367,7 +318,8 @@ fn plan_unbundled(
         .map(|target| target_pairs(request, target, reachable.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
     let asset_pairs = collect_asset_pairs(request, targets)?;
-    let pairs = dedup_copy_pairs(target_pairs.into_iter().flatten().chain(asset_pairs));
+    let pairs = CopyPair::vendor_copies(target_pairs.into_iter().flatten().chain(asset_pairs))
+        .map_err(lines)?;
 
     if request.check {
         let changed = changed_copy_pairs(&pairs)?.into_iter().map(|pair| pair.to.clone());
@@ -419,8 +371,8 @@ fn select_target_files(
         return verify_bundle_file(request, target, name, bundle_path);
     }
     let all_files =
-        shell::list_package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
-    let Ok(text) = shell::read_text(target.root.join("package.json")) else {
+        listing::package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
+    let Ok(text) = filesystem::read_text(target.root.join("package.json")) else {
         return Ok(Vec::new());
     };
     let browser: PackageJson = serde_json::from_str(&text).unwrap_or_default();
@@ -443,8 +395,8 @@ fn verify_bundle_file(
     bundle_path: &Path,
 ) -> Result<Vec<PathBuf>, Vec<String>> {
     let selected = vec![bundle_path.to_path_buf()];
-    let listed = shell::list_package_files(&target.root, Some(&request.dir), Some(&selected))
-        .map_err(lines)?;
+    let listed =
+        listing::package_files(&target.root, Some(&request.dir), Some(&selected)).map_err(lines)?;
     if !listed.iter().any(|file| file == bundle_path) {
         return Err(lines(VendorError::MissingBundle {
             name: name.clone(),
@@ -457,12 +409,12 @@ fn verify_bundle_file(
 fn collect_asset_pairs(
     request: &VendorRequest,
     targets: &[PackageTarget],
-) -> Result<Vec<CopyPair>, Vec<String>> {
+) -> Result<impl Iterator<Item = CopyPair>, Vec<String>> {
     let batches = targets
         .iter()
         .map(|target| target_asset_pairs(request, target))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(dedup_copy_pairs(batches.into_iter().flatten()))
+    Ok(batches.into_iter().flatten())
 }
 
 fn target_asset_pairs(
@@ -476,7 +428,7 @@ fn target_asset_pairs(
         return Ok(Vec::new());
     };
     let all_files =
-        shell::list_package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
+        listing::package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
     let ordinary: Vec<&PathBuf> = all_files
         .iter()
         .filter(|file| sofi_core::package_json::ordinary_package_file(file))
@@ -509,12 +461,6 @@ fn matched_asset_pairs(
     Ok(matched)
 }
 
-fn dedup_copy_pairs(pairs: impl IntoIterator<Item = CopyPair>) -> Vec<CopyPair> {
-    let by_dest: BTreeMap<PathBuf, PathBuf> =
-        pairs.into_iter().map(|pair| (pair.to, pair.from)).collect();
-    by_dest.into_iter().map(|(to, from)| CopyPair { from, to }).collect()
-}
-
 fn copy_write(pair: &CopyPair) -> VendorWrite {
     VendorWrite { destination: pair.to.clone(), source: VendorWriteSource::Copy(pair.from.clone()) }
 }
@@ -522,7 +468,7 @@ fn copy_write(pair: &CopyPair) -> VendorWrite {
 fn changed_copy_pairs(pairs: &[CopyPair]) -> Result<Vec<&CopyPair>, Vec<String>> {
     pairs
         .iter()
-        .filter_map(|pair| match shell::check_copy_as(pair, |_| VENDORED_FILE_MODE) {
+        .filter_map(|pair| match filesystem::check_copy_with_mode(pair, |_| VENDORED_FILE_MODE) {
             Ok(CopyStatus::Unchanged) => None,
             Ok(CopyStatus::Copy { .. }) => Some(Ok(pair)),
             Err(err) => Some(Err(lines(err))),
@@ -573,8 +519,85 @@ fn is_bundle_filename(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::error::Error as _;
+
+    use clap::Parser as _;
+    use sofi::build::bundle::{BundleError, PackageRegistry};
+    use sofi_core::{
+        Cli, Request, Responses, Round,
+        exchange::{InCache, VendorWrite, VendorWriteSource},
+        execute,
+    };
+    use sofi_test_common::fixture::{canonicalize, write};
+
+    use crate::{
+        shell::filesystem::read_file,
+        vendor_exec::{PlanningError, library_target, lines, plan},
+    };
+
+    #[rstest::rstest]
+    #[case::path(&["vendor"], None, ", output = 'ui.rs', only = ['x-button']", false)]
+    #[case::cached(&["vendor"], Some("^1"), ", output = 'ui.rs', only = ['x-button']", false)]
+    #[case::vendor_only(&["vendor"], None, "", true)]
+    #[case::sync_without_outputs(&["sync", "--offline"], None, "", true)]
+    fn vendor_uses_the_planned_selection_after_a_config_edit(
+        #[case] command: &[&str],
+        #[case] version: Option<&str>,
+        #[case] selection: &str,
+        #[case] includes_card: bool,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("sofi.toml");
+        let kit = canonicalize("../../tests/fixtures/sync-kit").unwrap();
+        let digest = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+        let (dependency, pins) = match version {
+            Some(range) => (
+                ["version = '", range, "'"].concat(),
+                ["[pins]\n'@acme/kit' = { version = '1.0.0', integrity = '", digest, "' }"]
+                    .concat(),
+            ),
+            None => (["path = '", kit.to_str().unwrap(), "'"].concat(), String::new()),
+        };
+        let project = |options: &str| {
+            [
+                "[vendor]\ndir = 'vendor'\n[dependencies]\n'@acme/kit' = { ",
+                &dependency,
+                options,
+                " }\n",
+                &pins,
+            ]
+            .concat()
+        };
+        write(&config, project(selection)).unwrap();
+        let args =
+            [&["sofi"], command, &["--bundle", "--config", config.to_str().unwrap()]].concat();
+        let cli = Cli::try_parse_from(args).unwrap();
+        let answers = Responses {
+            read: [config.clone(), root.path().join("Cargo.toml"), kit.join("package.json")]
+                .into_iter()
+                .map(|path| (path.clone(), read_file(&path)))
+                .collect(),
+            cached: [(digest.parse().unwrap(), InCache::Dir(kit))].into_iter().collect(),
+            ..Responses::default()
+        };
+        let Round::Requests { requests, .. } = execute(cli, &answers).unwrap() else {
+            panic!("expected a vendor request");
+        };
+        let Some(Request::Vendor(request)) = requests.first() else {
+            panic!("expected a vendor request, got {requests:?}");
+        };
+
+        write(config, project(", output = 'ui.rs', only = ['x-card']")).unwrap();
+        let outcome = plan(request, None).unwrap();
+        let [VendorWrite { source: VendorWriteSource::Bytes(code), .. }] =
+            outcome.writes.as_slice()
+        else {
+            panic!("expected a bundle");
+        };
+        let bundle = std::str::from_utf8(code).unwrap();
+        assert!(bundle.contains("x-button-v1"), "{bundle}");
+        assert_eq!(bundle.contains("x-card"), includes_card, "{bundle}");
+    }
 
     #[test]
     fn registry_error_does_not_repeat_raw_credentials_from_an_invalid_name() {

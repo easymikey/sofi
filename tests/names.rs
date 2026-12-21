@@ -1,10 +1,3 @@
-use sofi_compile_tests::for_html::names;
-
-use std::collections::BTreeSet;
-
-use names::{Level, Size, Size2, XA, XAB, XAMode, XD};
-use quote::ToTokens;
-use rstest::rstest;
 use sofi::{Cache, html::Elements};
 
 /// The generated source of the manifest `fixtures/<manifest>.json` with
@@ -23,7 +16,13 @@ fn generated(manifest: &str, types: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::BTreeSet;
+
+    use quote::ToTokens as _;
+    use rstest::rstest;
+    use sofi_compile_tests::for_html::names::{self, Level, Size, Size2, XA, XAB, XAMode, XD};
+
+    use crate::names::generated;
 
     #[test]
     fn generated_code_snapshot() {
