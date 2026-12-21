@@ -88,6 +88,10 @@ _Avoid_: Raw manifest, job
 Assigning a unique Rust name before emitting a declaration. Usage analysis and generation reserve builder names in the same order so that a collision never changes which element a reference selects.
 _Avoid_: Renaming pass, name guess
 
+**Fallback Variant**:
+The variant of a generated enum that preserves an unrecognized literal value. Its name is `Other` unless a declared variant already uses that name.
+_Avoid_: default value, unknown error
+
 **Type Emitter**:
 The part of generation that defines shared Rust types and their readers and writers. It uses the names left available after **Name Reservation**.
 _Avoid_: JSON store, types bag

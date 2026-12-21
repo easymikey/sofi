@@ -53,11 +53,26 @@ fn parse_source(path: &Path) -> syn::File {
 // A quoted module belongs to the consumer, whose crate root we cannot name.
 // Visit Rust syntax, not the token streams passed to quote! or parse_quote!.
 #[derive(Default)]
-struct ParentPaths {
+struct ImplicitPaths {
     found: bool,
 }
 
-impl<'ast> Visit<'ast> for ParentPaths {
+// External preludes and consumer fixture imports are not internal module edges.
+fn contains_glob(tree: &syn::UseTree) -> bool {
+    match tree {
+        syn::UseTree::Glob(_) => true,
+        syn::UseTree::Path(path) => contains_glob(&path.tree),
+        syn::UseTree::Group(group) => group.items.iter().any(contains_glob),
+        syn::UseTree::Name(_) | syn::UseTree::Rename(_) => false,
+    }
+}
+
+impl<'ast> Visit<'ast> for ImplicitPaths {
+    fn visit_use_path(&mut self, i: &'ast syn::UsePath) {
+        self.found |= i.ident == "crate" && contains_glob(&i.tree);
+        syn::visit::visit_use_path(self, i);
+    }
+
     fn visit_ident(&mut self, i: &'ast syn::Ident) {
         self.found |= i == "super";
     }
@@ -68,7 +83,7 @@ impl<'ast> Visit<'ast> for ParentPaths {
     }
 }
 
-fn visit_macro_arguments(visitor: &mut ParentPaths, mac: &syn::Macro) {
+fn visit_macro_arguments(visitor: &mut ImplicitPaths, mac: &syn::Macro) {
     if mac.path.segments.last().is_some_and(|s| s.ident == "quote" || s.ident == "parse_quote") {
         return;
     }
@@ -77,8 +92,8 @@ fn visit_macro_arguments(visitor: &mut ParentPaths, mac: &syn::Macro) {
     }
 }
 
-fn has_parent_path(file: &syn::File) -> bool {
-    let mut paths = ParentPaths::default();
+fn has_implicit_path(file: &syn::File) -> bool {
+    let mut paths = ImplicitPaths::default();
     paths.visit_file(file);
     paths.found
 }
@@ -356,7 +371,7 @@ mod tests {
 
     use crate::architecture::{
         BUILD_HOST_METHODS, CLI_METHODS, FILESYSTEM_METHODS, SHELL_METHODS, TEST_COMMON_METHODS,
-        TEST_COMMON_TYPES, accesses_host, check_configs, check_workspace, files, has_parent_path,
+        TEST_COMMON_TYPES, accesses_host, check_configs, check_workspace, files, has_implicit_path,
         has_suppression, non_command_imports_command, parse_source, require_bans, root,
     };
 
@@ -379,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_paths_do_not_depend_on_parent_modules() {
+    fn workspace_paths_are_explicit_and_independent_of_parent_modules() {
         let repo = root();
         let excluded = [repo.join("tests/snapshots")];
         let examples = fixture::entries(repo.join("examples"))
@@ -392,10 +407,10 @@ mod tests {
             .into_iter()
             .chain(examples)
             .flat_map(|dir| files(dir, &excluded, rust_source))
-            .filter(|path| has_parent_path(&parse_source(path)))
+            .filter(|path| has_implicit_path(&parse_source(path)))
             .map(|path| path.strip_prefix(&repo).unwrap().to_owned())
             .collect();
-        assert!(violations.is_empty(), "use crate-relative paths in {violations:#?}");
+        assert!(violations.is_empty(), "use explicit crate-relative paths in {violations:#?}");
     }
 
     #[rstest::rstest]
@@ -406,13 +421,19 @@ mod tests {
     #[case("fn run() { super::job::run(); }", true)]
     #[case("fn run() { assert_eq!(super::value(), 0); }", true)]
     #[case("use crate::generate::job::Job;", false)]
+    #[case("use crate::job::*;", true)]
+    #[case("use crate::{job::Job, report::{self, *}};", true)]
+    #[case("use {crate::job::*, external::Item};", true)]
+    #[case("use crate::job::{self, Output as Result};", false)]
+    #[case("use external::prelude::*;", false)]
+    #[case("fn emit() { quote! { use crate::job::*; } }", false)]
     #[case("fn emit() { quote! { use super::*; } }", false)]
     #[case("fn emit() { quote::quote!(super::value()); }", false)]
-    fn parent_path_check_distinguishes_source_from_generated_tokens(
+    fn path_check_distinguishes_source_from_generated_tokens(
         #[case] source: &str,
         #[case] expected: bool,
     ) {
-        assert_eq!(has_parent_path(&syn::parse_file(source).unwrap()), expected);
+        assert_eq!(has_implicit_path(&syn::parse_file(source).unwrap()), expected);
     }
 
     #[test]

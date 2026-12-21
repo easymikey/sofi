@@ -73,6 +73,8 @@ Pull requests squash-merge into `main` using the pull request title. Write [Conv
 
 ## Code
 
+- Name modules for their responsibility and types for the concepts they represent. Check how a name reads at the call site before adding a prefix or alias.
+- Import items explicitly at module scope, including in tests. Use `crate::` for internal paths, not `super::` or `use crate::module::*`. Paths emitted for consumers follow the consumer's module layout.
 - Keep nesting shallow (depth 2) and functions to at most 4 parameters (`excessive-nesting-threshold` and `too-many-arguments-threshold` in [clippy.toml](clippy.toml)).
 - Keep handwritten sources free of `#[allow]` and `#[expect]`. Shell Clippy configurations may omit only the system calls listed for them in the architecture tests.
 - Document every public item with rustdoc: a one-line summary, `# Errors` on functions returning `Result`, and `# Examples` using `?`.
