@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use sofi::Cache;
 use sofi_core::{
-    exchange::{CodegenRequest, CodegenResponse, CustomDataOutputs, GenerationJob},
+    exchange::{CodegenRequest, CodegenResponse, GenerationJob},
     validated::{self, NonEmptyVec},
 };
 
@@ -29,12 +29,10 @@ pub(crate) fn plan(
             path_errors if path_errors.is_empty() => {
                 let verified = check_custom_data_outputs(
                     named_jobs.iter().map(|(name, job)| (name.as_str(), job)),
-                    request.custom_data.html.as_deref(),
-                    request.custom_data.css.as_deref(),
-                    true,
+                    &request.custom_data,
                 )
                 .map_err(|problems| error_lines(problems.into_vec()))?;
-                Ok(plan_outputs(&named_jobs, &verified))
+                Ok(plan_outputs(&named_jobs, verified))
             }
             path_errors => Err(error_lines(path_errors)),
         },
@@ -42,15 +40,12 @@ pub(crate) fn plan(
 }
 
 /// Plans custom data files once all Rust outputs have been planned.
-pub(crate) fn plan_outputs(
+pub(in crate::generate) fn plan_outputs(
     named_jobs: &[(String, Job)],
-    verified: &CheckedCustomDataOutputs,
+    custom_data: Option<CheckedCustomDataOutputs<'_>>,
 ) -> CodegenResponse {
-    let custom_data: &CustomDataOutputs = &verified.custom_data;
-    let outputs = sofi::Codegen::outputs(
-        named_jobs.iter().map(|(_, job)| job.plan()),
-        custom_data.html.is_some() || custom_data.css.is_some(),
-    );
+    let outputs =
+        sofi::Codegen::outputs(named_jobs.iter().map(|(_, job)| job.plan()), custom_data.is_some());
     let (job_results, element_batches): (Vec<_>, Vec<_>) = named_jobs
         .iter()
         .zip(outputs)
@@ -59,11 +54,10 @@ pub(crate) fn plan_outputs(
             Err(errors) => (Err(Arc::new(errors)), Vec::new()),
         })
         .unzip();
-    let files = if job_results.iter().any(Result::is_err) {
-        Vec::new()
-    } else {
-        custom_data_files(custom_data, &element_batches)
-    };
+    let files = custom_data
+        .filter(|_| job_results.iter().all(Result::is_ok))
+        .map(|checked| custom_data_files(checked.paths, &element_batches))
+        .unwrap_or_default();
     CodegenResponse { jobs: job_results, custom_data_files: Ok(files) }
 }
 
@@ -155,7 +149,7 @@ mod tests {
     };
 
     use crate::generate::{
-        CheckedCustomDataOutputs,
+        check_custom_data_outputs,
         configured::{manifest_job, plan, plan_outputs},
     };
 
@@ -237,10 +231,11 @@ mod tests {
         let mentions =
             UsedMentions::scan(&[SourceFile { kind: SourceKind::Rust, text: "Listeners".into() }]);
         let job = manifest_job(&entry).unwrap().used_in(Some(Arc::new(mentions)));
-        let outputs = CheckedCustomDataOutputs {
-            custom_data: CustomDataOutputs { html: Some("tags.json".into()), css: None },
-        };
-        let response = plan_outputs(&[(entry.name, job)], &outputs);
+        let paths = CustomDataOutputs { html: Some("tags.json".into()), css: None };
+        let outputs =
+            check_custom_data_outputs(std::iter::once((entry.name.as_str(), &job)), &paths)
+                .unwrap();
+        let response = plan_outputs(&[(entry.name, job)], outputs);
         assert!(response.jobs[0].is_ok(), "{:?}", response.jobs);
         let files = response.custom_data_files.unwrap();
         let data: serde_json::Value = serde_json::from_str(&files[0].1).unwrap();

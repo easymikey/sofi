@@ -7,6 +7,7 @@ pub(crate) mod job;
 pub(crate) mod report;
 
 use std::{
+    borrow::Cow,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -90,32 +91,31 @@ fn plan_manifest_generation(job: Job, args: &Generate, options: RunOptions) -> R
     let selected_job = job.used_in(
         args.used.then(|| Arc::new(sofi::used::UsedMentions::scan_project(Path::new("."), None))),
     );
-    let verified = match check_custom_data_outputs(
-        std::iter::once(("--output", &selected_job)),
-        args.vscode_data.as_deref(),
-        args.css_data.as_deref(),
-        !options.check,
-    ) {
-        Ok(verified) => verified,
+    let requested =
+        CustomDataOutputs { html: args.vscode_data.clone(), css: args.css_data.clone() };
+    let jobs = std::iter::once(("--output", &selected_job));
+    let verified = match check_custom_data_outputs(jobs, &requested) {
+        Ok(outputs) => outputs.filter(|_| !options.check),
         Err(problems) => return report::render_errors(problems.into_vec(), options.format),
     };
-    let response = configured::plan_outputs(&[(String::from("--output"), selected_job)], &verified);
+    let response = configured::plan_outputs(&[(String::from("--output"), selected_job)], verified);
     options.report_response(response)
 }
 
 #[derive(Debug)]
-pub(crate) struct CheckedCustomDataOutputs {
-    pub(crate) custom_data: CustomDataOutputs,
+struct CheckedCustomDataOutputs<'a> {
+    paths: &'a CustomDataOutputs,
 }
 
 struct OutputPath<'a> {
     name: &'a str,
-    path: PathBuf,
+    path: Cow<'a, Path>,
     resolved: PathBuf,
 }
 
 impl<'a> OutputPath<'a> {
-    fn new(name: &'a str, path: PathBuf) -> Result<Self, JobError> {
+    fn new(name: &'a str, path: impl Into<Cow<'a, Path>>) -> Result<Self, JobError> {
+        let path = path.into();
         let resolved = resolved_output(&path)?;
         Ok(Self { name, path, resolved })
     }
@@ -123,9 +123,9 @@ impl<'a> OutputPath<'a> {
     fn collision(&self, other: &Self) -> Option<JobError> {
         paths::overlap(&self.resolved, &other.resolved).then(|| JobError::CustomDataOverlap {
             flag: self.name.to_owned(),
-            path: self.path.clone(),
+            path: self.path.to_path_buf(),
             other: other.name.to_owned(),
-            output: other.path.clone(),
+            output: other.path.to_path_buf(),
         })
     }
 }
@@ -150,23 +150,20 @@ fn resolve_component(base: PathBuf, component: Component<'_>) -> Result<PathBuf,
     }
 }
 
-pub(crate) fn check_custom_data_outputs<'a>(
-    jobs: impl Iterator<Item = (&'a str, &'a Job)>,
-    html: Option<&Path>,
-    css: Option<&Path>,
-    write_custom_data: bool,
-) -> Validated<CheckedCustomDataOutputs, JobError> {
-    let outputs = CustomDataOutputs {
-        html: html.filter(|_| write_custom_data).map(Path::to_path_buf),
-        css: css.filter(|_| write_custom_data).map(Path::to_path_buf),
-    };
+fn check_custom_data_outputs<'jobs, 'data>(
+    jobs: impl Iterator<Item = (&'jobs str, &'jobs Job)>,
+    paths: &'data CustomDataOutputs,
+) -> Validated<Option<CheckedCustomDataOutputs<'data>>, JobError> {
+    let CustomDataOutputs { html, css } = paths;
     if html.is_none() && css.is_none() {
-        return Ok(CheckedCustomDataOutputs { custom_data: outputs });
+        return Ok(None);
     }
     let custom_paths = validated::collect(
-        [("--vscode-data", html), ("--css-data", css)].into_iter().filter_map(|(flag, path)| {
-            path.map(|path| OutputPath::new(flag, path.to_owned()).map_err(NonEmptyVec::from))
-        }),
+        [("--vscode-data", html.as_deref()), ("--css-data", css.as_deref())]
+            .into_iter()
+            .filter_map(|(flag, path)| {
+                path.map(|path| OutputPath::new(flag, path).map_err(NonEmptyVec::from))
+            }),
     );
     let rust_paths = validated::collect(jobs.flat_map(|(name, job)| {
         job.output_paths().map(move |path| OutputPath::new(name, path).map_err(NonEmptyVec::from))
@@ -176,7 +173,7 @@ pub(crate) fn check_custom_data_outputs<'a>(
         rust.iter().chain(custom_data.iter().take(i)).filter_map(|other| output.collision(other))
     });
     match NonEmptyVec::try_from_iter(collisions) {
-        None => Ok(CheckedCustomDataOutputs { custom_data: outputs }),
+        None => Ok(Some(CheckedCustomDataOutputs { paths })),
         Some(problems) => Err(problems),
     }
 }
@@ -194,7 +191,7 @@ fn overlapping_jobs(
         config: config.to_path_buf(),
         first: earlier.name.to_owned(),
         second: later.name.to_owned(),
-        output: nested.path.clone(),
+        output: nested.path.to_path_buf(),
     })
 }
 
@@ -367,9 +364,36 @@ pub(crate) use sofi_core::config::rust_name;
 
 #[cfg(test)]
 mod tests {
-    use crate::generate::module_name;
-    use rstest::rstest;
     use std::path::Path;
+
+    use clap::Parser as _;
+    use rstest::rstest;
+    #[cfg(unix)]
+    use sofi_core::exchange::CustomDataOutputs;
+    use sofi_core::{Cli, Subcommand, report::ExitStatus};
+
+    use crate::generate::{generate_from_flags, module_name};
+
+    #[rstest]
+    #[case::drift("css.json", ExitStatus::Failure)]
+    #[case::collision("button.rs", ExitStatus::Error)]
+    fn check_validates_editor_paths_without_planning_writes(
+        #[case] css: &str,
+        #[case] expected: ExitStatus,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let cli = Cli::try_parse_from(["sofi", "gen", "--check"]).unwrap();
+        let Subcommand::Generate(mut args) = cli.command else { panic!("expected gen") };
+        args.manifests = vec!["../../tests/fixtures/button.json".into()];
+        args.output = Some(temp.path().join("button.rs"));
+        // Clap rejects these flags together, but callers can supply them directly.
+        args.vscode_data = Some(temp.path().join("editor.json"));
+        args.css_data = Some(temp.path().join(css));
+
+        let report = generate_from_flags(&args).unwrap();
+        assert_eq!(report.status, expected, "{:?}", report.stderr);
+        assert!(report.changes.is_empty());
+    }
 
     #[cfg(unix)]
     #[test]
@@ -397,9 +421,10 @@ mod tests {
         std::os::unix::fs::symlink("missing", &link_b).unwrap();
         let errors = crate::generate::check_custom_data_outputs(
             std::iter::empty(),
-            Some(&link_a.join("editor.json")),
-            Some(&link_b.join("css.json")),
-            true,
+            &CustomDataOutputs {
+                html: Some(link_a.join("editor.json")),
+                css: Some(link_b.join("css.json")),
+            },
         )
         .unwrap_err()
         .into_vec();
