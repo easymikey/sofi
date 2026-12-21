@@ -18,14 +18,14 @@ pub(crate) type Target = OutputStatus<OutputSnapshot>;
 ///
 /// Returns an error if a path crosses a symbolic link below `root`, a directory cannot be
 /// listed, or an existing file cannot be read.
-pub(crate) fn target_disk_entries(
+pub(crate) fn target_disk_entries<'a>(
     root: &Path,
-    dirs: impl IntoIterator<Item = PathBuf>,
+    dirs: impl IntoIterator<Item = &'a Path>,
     planned: &BTreeMap<PathBuf, String>,
 ) -> Result<BTreeMap<PathBuf, Target>, Error> {
     let listed = dirs
         .into_iter()
-        .map(|dir| list_rs(root, &dir, planned))
+        .map(|dir| list_rs(root, dir, planned))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .flatten();
@@ -217,7 +217,7 @@ mod tests {
         let root = dir.path();
         fixture::create_dir(root.join("sources")).unwrap();
         fixture::symlink(root.join("sources"), root.join("modules")).unwrap();
-        let list = target_disk_entries(root, ["modules".into()], &BTreeMap::new());
+        let list = target_disk_entries(root, [Path::new("modules")], &BTreeMap::new());
         let stale =
             BTreeMap::from([("modules/old.rs".into(), OutputSnapshot::from("old".as_bytes()))]);
         let remove = apply(root, [], &stale);
@@ -247,7 +247,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fixture::symlink(root.join("absent"), root.join("old.rs")).unwrap();
-        let listed = target_disk_entries(root, [PathBuf::new()], &BTreeMap::new());
+        let listed = target_disk_entries(root, [Path::new("")], &BTreeMap::new());
         let planned =
             target_disk_entries(root, [], &BTreeMap::from([("old.rs".into(), String::new())]));
         assert!(matches!(listed, Err(Error::Symlink { .. })));
@@ -307,7 +307,7 @@ mod tests {
 
         let entries = target_disk_entries(
             root,
-            ["ui".into()],
+            [Path::new("ui")],
             &BTreeMap::from([
                 ("planned.rs".into(), String::new()),
                 ("ok.rs".into(), "text".into()),
@@ -372,7 +372,7 @@ mod tests {
         let file = sofi_fs::open(&unreadable).unwrap();
         fixture::chmod(&file, 0o000).unwrap();
 
-        let entries_err = target_disk_entries(root, ["ui".into()], &BTreeMap::new());
+        let entries_err = target_disk_entries(root, [Path::new("ui")], &BTreeMap::new());
         fixture::chmod(&file, 0o644).unwrap();
 
         assert!(matches!(entries_err, Err(Error::Read { .. })));

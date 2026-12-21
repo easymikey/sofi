@@ -37,11 +37,12 @@ Codegen::file(
 # }
 ```
 
-[`Codegen::write_to`] writes under another directory and [`Codegen::output`]
-returns the files without writing, for [`reconcile`] to compare with a
-disk; [`Elements::generate`] returns the
-module of one manifest, whose `Display` is the code. The generated module
-is included with `include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
+[`Codegen::write_to`] writes under another directory. [`Codegen::reconcile`]
+previews changes against a text snapshot, including module cleanup.
+[`Codegen::output`] returns the files without writing; [`reconcile`] compares
+only those files. [`Elements::generate`] returns the module of one manifest,
+whose `Display` is the code. Include the generated module with
+`include!(concat!(env!("OUT_DIR"), "/elements.rs"))`.
 "#
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]
