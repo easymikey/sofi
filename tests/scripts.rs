@@ -1,10 +1,4 @@
-use generated::{
-    scripts_acme, scripts_dialog, scripts_material, scripts_shoelace, scripts_webawesome,
-};
-use sofi::{Diagnostic, html::Elements};
-use sofi_test_common::fixture;
-
-use sofi_compile_tests::for_html as generated;
+use sofi_compile_tests::for_html::scripts_shoelace;
 
 const SHOELACE: &str = "fixtures/scripts/shoelace/custom-elements.json";
 const DIALOG_JS: &str = "@shoelace-style/shoelace/dist/components/dialog/dialog.js";
@@ -30,8 +24,18 @@ impl Drop for OuterPage {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use sofi::{Diagnostic, html::Elements};
+    use sofi_compile_tests::for_html::{
+        scripts_acme, scripts_dialog, scripts_material,
+        scripts_shoelace::{
+            IMPORT_MAP_TAG, SlButton, SlDialog, SlIcon, Tag, fouc_css_for, head_tags, import_map,
+            module_imports, preload_tags, render_page, script_tags,
+        },
+        scripts_webawesome::{self, WaButton, WaZoomableFrame},
+    };
+    use sofi_test_common::fixture;
 
-    use crate::scripts::*;
+    use crate::scripts::{DIALOG_JS, ICON_BUTTON_JS, ICON_JS, OuterPage, PageSender, SHOELACE};
     use crate::support::parsed;
 
     /// The full output of these libraries is snapshotted in `real.rs` and compiled by
@@ -97,7 +101,6 @@ mod tests {
 
     #[test]
     fn shoelace_dialog_pulls_in_icon_button() {
-        use scripts_shoelace::{SlDialog, Tag, module_imports, script_tags};
         assert_eq!(Tag::SlDialog.name(), "sl-dialog");
         assert_eq!(SlDialog::MODULE, DIALOG_JS);
         assert_eq!(SlDialog::DEPENDENCIES, ["sl-icon-button"]);
@@ -147,15 +150,15 @@ mod tests {
         &[ICON_JS],
     )]
     #[case::shoelace_icon_button(
-        scripts_shoelace::Tag::SlIconButton.name(),
+        Tag::SlIconButton.name(),
         "sl-icon-button",
-        &scripts_shoelace::module_imports(&[scripts_shoelace::Tag::SlIconButton]),
+        &module_imports(&[Tag::SlIconButton]),
         &[ICON_BUTTON_JS, ICON_JS],
     )]
     #[case::shoelace_icon(
-        scripts_shoelace::Tag::SlIcon.name(),
+        Tag::SlIcon.name(),
         "sl-icon",
-        &scripts_shoelace::module_imports(&[scripts_shoelace::Tag::SlIcon]),
+        &module_imports(&[Tag::SlIcon]),
         &[ICON_JS],
     )]
     fn script_tags_resolve_names_and_module_imports(
@@ -170,14 +173,16 @@ mod tests {
 
     #[test]
     fn tag_enum_names_the_renamed_tag() {
-        use scripts_acme::{Tag, module_imports};
-        assert_eq!(Tag::SlDialog.name(), "acme-dialog");
-        assert_eq!(Tag::SlIconButton.name(), "acme-icon-button");
+        assert_eq!(scripts_acme::Tag::SlDialog.name(), "acme-dialog");
+        assert_eq!(scripts_acme::Tag::SlIconButton.name(), "acme-icon-button");
         assert_eq!(
-            Tag::SlDialog.fouc_css(),
+            scripts_acme::Tag::SlDialog.fouc_css(),
             "acme-dialog:is(:not(:defined),[defer-hydration]){visibility:hidden}"
         );
-        assert_eq!(module_imports(&[Tag::SlDialog]), [DIALOG_JS, ICON_BUTTON_JS, ICON_JS]);
+        assert_eq!(
+            scripts_acme::module_imports(&[scripts_acme::Tag::SlDialog]),
+            [DIALOG_JS, ICON_BUTTON_JS, ICON_JS]
+        );
     }
 
     #[rstest]
@@ -204,9 +209,6 @@ mod tests {
 
     #[test]
     fn import_map_tag_fouc_css_for_and_head_tags_compose_head_assets() {
-        use scripts_shoelace::{
-            IMPORT_MAP_TAG, Tag, fouc_css_for, head_tags, import_map, script_tags,
-        };
         assert_eq!(IMPORT_MAP_TAG, import_map());
         assert_eq!(fouc_css_for(&[]), "");
         assert_eq!(head_tags(&[]), IMPORT_MAP_TAG);
@@ -218,7 +220,7 @@ mod tests {
             head_tags(&tags),
             format!(
                 "{IMPORT_MAP_TAG}{}<style>{expected_css}</style>{}",
-                scripts_shoelace::preload_tags(&tags),
+                preload_tags(&tags),
                 script_tags(&tags)
             ),
         );
@@ -270,7 +272,6 @@ mod tests {
     }
 
     fn render_nested_page() -> (String, (String, String)) {
-        use scripts_shoelace::{SlButton, SlDialog, SlIcon, render_page};
         let first = SlButton::new().to_string();
         let inner = render_page(|| SlIcon::new().to_string());
         let dialog = SlDialog::new().children(SlButton::new()).to_string();
@@ -279,7 +280,6 @@ mod tests {
 
     #[test]
     fn render_page_collects_rendered_tags_and_isolates_nested_calls() {
-        use scripts_shoelace::{IMPORT_MAP_TAG, Tag, head_tags, render_page};
         let (empty_out, empty_head) = render_page(|| "plain");
         assert_eq!(empty_out, "plain");
         assert_eq!(empty_head, IMPORT_MAP_TAG);
@@ -294,25 +294,30 @@ mod tests {
 
     #[test]
     fn render_page_tracks_tags_across_multiple_bitset_words() {
-        use scripts_webawesome::{Tag, WaButton, WaZoomableFrame, head_tags, render_page};
-        let (out, head) = render_page(|| format!("{}{}", WaButton::new(), WaZoomableFrame::new()));
+        let page = || format!("{}{}", WaButton::new(), WaZoomableFrame::new());
+        let (out, head) = scripts_webawesome::render_page(page);
         assert_eq!(out, "<wa-button></wa-button><wa-zoomable-frame></wa-zoomable-frame>");
-        assert_eq!(head, head_tags(&[Tag::WaButton, Tag::WaZoomableFrame]));
+        assert_eq!(
+            head,
+            scripts_webawesome::head_tags(&[
+                scripts_webawesome::Tag::WaButton,
+                scripts_webawesome::Tag::WaZoomableFrame
+            ])
+        );
     }
 
     fn panic_inner_render() -> String {
-        drop(scripts_shoelace::SlDialog::new().to_string());
+        drop(SlDialog::new().to_string());
         panic!("simulated template panic");
     }
 
     fn render_outer(send: PageSender) {
-        let _outer = OuterPage { output: scripts_shoelace::SlButton::new().to_string(), send };
-        drop(scripts_shoelace::render_page(panic_inner_render));
+        let _outer = OuterPage { output: SlButton::new().to_string(), send };
+        drop(render_page(panic_inner_render));
     }
 
     #[test]
     fn render_page_restores_outer_tags_if_inner_render_panics() {
-        use scripts_shoelace::{Tag, head_tags, render_page};
         let (send, receive) = std::sync::mpsc::channel();
         let worker = fixture::worker(move || render_page(|| render_outer(send))).unwrap();
         let panic = worker.join().unwrap_err();

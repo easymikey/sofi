@@ -1,7 +1,5 @@
 use sofi::{Cache, Diagnostic, PackageName, Pin, Pins, html::Elements};
 
-use sofi_compile_tests::for_html as generated;
-
 /// The pins of the packages of the cache fixture that the manifest `source`
 /// depends on, each with the digest that names its directory.
 fn pins(source: &str) -> Pins {
@@ -77,8 +75,14 @@ const WEBAWESOME_PACKAGE: Option<&str> = Some("fixtures/webawesome");
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use sofi_compile_tests::for_html::shoelace::{
+        SlButton, SlButtonEvent, SlButtonPart, SlProgressBar, SlProgressBarStyle, Tag,
+        module_imports, script_tags,
+    };
 
-    use crate::real::*;
+    use crate::real::{
+        LION, LION_PACKAGE, WEBAWESOME, WEBAWESOME_PACKAGE, assert_generated, assert_unresolved,
+    };
 
     #[rstest]
     #[case::lion("lion", LION, LION_PACKAGE)]
@@ -103,13 +107,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case::default(generated::shoelace::SlButton::default(), "<sl-button></sl-button>")]
+    #[case::default(SlButton::default(), "<sl-button></sl-button>")]
     #[case::href_leaves_rel_to_the_element(
-        generated::shoelace::SlButton::new().href("/a"),
+        SlButton::new().href("/a"),
         r#"<sl-button href="/a"></sl-button>"#
     )]
     #[case::global_attributes_follow_own_ones(
-        generated::shoelace::SlButton::new()
+        SlButton::new()
             .href("/a")
             .id("go")
             .class("big \"x\"")
@@ -119,13 +123,12 @@ mod tests {
             .extra("hx-get", "/b"),
         r#"<sl-button href="/a" id="go" class="big &quot;x&quot;" hidden aria-label="Go" data-x="1&lt;2" hx-get="/b"></sl-button>"#
     )]
-    fn button_renders(#[case] button: generated::shoelace::SlButton, #[case] expected: &str) {
+    fn button_renders(#[case] button: SlButton, #[case] expected: &str) {
         assert_eq!(button.to_string(), expected);
     }
 
     #[test]
     fn script_tags_pull_in_dependencies() {
-        use generated::shoelace::{Tag, module_imports, script_tags};
         assert_eq!(
             module_imports(&[Tag::SlDialog, Tag::SlDialog]),
             [
@@ -142,7 +145,6 @@ mod tests {
 
     #[test]
     fn style_builder_sets_custom_properties_in_call_order() {
-        use generated::shoelace::{SlProgressBar, SlProgressBarStyle};
         let style = SlProgressBarStyle::new().track_color("red").height("8px");
         assert_eq!(style.to_string(), "--track-color: red; --height: 8px;");
         let bar = SlProgressBar::new().style(style);
@@ -154,14 +156,12 @@ mod tests {
 
     #[test]
     fn style_builder_replaces_a_repeated_property() {
-        use generated::shoelace::SlProgressBarStyle;
         let style = SlProgressBarStyle::new().height("1px").track_color("red").height("2px");
         assert_eq!(style.to_string(), "--track-color: red; --height: 2px;");
     }
 
     #[test]
     fn style_setter_takes_text_too() {
-        use generated::shoelace::SlProgressBar;
         assert_eq!(
             SlProgressBar::new().style("color: red").to_string(),
             r#"<sl-progress-bar style="color: red"></sl-progress-bar>"#
@@ -170,7 +170,6 @@ mod tests {
 
     #[test]
     fn part_selector() {
-        use generated::shoelace::{SlButtonEvent, SlButtonPart};
         assert_eq!(SlButtonPart::Base.selector("sl-button"), "sl-button::part(base)");
         assert_eq!(SlButtonPart::Base.to_string(), "base");
         assert_eq!(SlButtonEvent::SlFocus.to_string(), "sl-focus");
@@ -183,7 +182,6 @@ mod tests {
     #[case::newline("red\nx")]
     #[case::carriage_return("red\rx")]
     fn style_builder_drops_values_that_would_break_out_of_the_declaration(#[case] bad: &str) {
-        use generated::shoelace::SlProgressBarStyle;
         let style = SlProgressBarStyle::new().track_color(bad).height("8px");
         assert_eq!(style.to_string(), "--height: 8px;");
     }

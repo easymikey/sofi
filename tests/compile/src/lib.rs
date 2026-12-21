@@ -104,14 +104,20 @@ pub mod for_leptos {
 
     #[cfg(test)]
     mod tests {
-        use crate::for_leptos::{button, raw};
+        use std::collections::BTreeMap;
+
+        use leptos::prelude::{Owner, RwSignal, view};
+
+        use crate::for_leptos::{
+            binding_locals::components::{
+                XInput, XNullableTextProps, XOptionalFlagProps, XOptionalNumberProps,
+            },
+            button::{self, Slottable as _},
+            raw,
+        };
 
         #[test]
         fn nullable_values_bind_to_optional_signals() {
-            use crate::for_leptos::binding_locals::components::{
-                XNullableTextProps, XOptionalFlagProps, XOptionalNumberProps,
-            };
-            use leptos::prelude::*;
             Owner::new().with(|| {
                 let text = RwSignal::new(None::<String>);
                 let number = RwSignal::new(Some(1.0));
@@ -133,9 +139,6 @@ pub mod for_leptos {
 
         #[test]
         fn json_helpers_preserve_attribute_props() {
-            use crate::for_leptos::binding_locals::components::XInput;
-            use leptos::prelude::*;
-            use std::collections::BTreeMap;
             Owner::new().with(|| {
                 let groups = BTreeMap::from([("a\"b".to_owned(), vec!["c\nd".to_owned()])]);
                 let _view = view! {
@@ -152,7 +155,6 @@ pub mod for_leptos {
 
         #[test]
         fn an_element_in_a_slot_carries_the_slot_itself() {
-            use button::Slottable;
             let icon = button::SlButton::default();
             let button =
                 button::SlButton { prefix: Some(icon.in_slot("prefix")), ..Default::default() };
@@ -180,11 +182,28 @@ pub mod for_dioxus {
 
     #[cfg(test)]
     mod tests {
-        use crate::for_dioxus::{property, raw, slot_and_property};
+        use std::collections::BTreeMap;
 
-        fn rendered_tag(app: fn() -> dioxus::prelude::Element) -> Option<&'static str> {
-            use dioxus::core::{DynamicNode, TemplateNode};
-            use dioxus::prelude::*;
+        use dioxus::{
+            core::{AttributeValue, DynamicNode, Mutation, TemplateNode},
+            // rsx! emits paths through both framework reexports.
+            prelude::{Element, ScopeId, VirtualDom, dioxus_core, dioxus_signals, rsx, use_signal},
+        };
+
+        use crate::for_dioxus::{
+            binary_tag::components::SlButton as BinaryButton,
+            binding_locals::components::{XInput, XNullableText, XOptionalFlag, XOptionalNumber},
+            dotted_tag::components::SlButton as DottedButton,
+            emoji_tag::components::SlButton as EmojiButton,
+            keyword_tag::components::SlButton as KeywordButton,
+            property::components::XP,
+            raw,
+            slot_and_property::{self, Slottable as _},
+            stripped_helpers::components::{MountedEvent, UiListeners, UiSentProperties, UiSized},
+            unicode_tag::components::SlButton as UnicodeButton,
+        };
+
+        fn rendered_tag(app: fn() -> Element) -> Option<&'static str> {
             let mut dom = VirtualDom::new(app);
             dom.rebuild_in_place();
             let app = dom.get_scope(ScopeId::APP)?.root_node();
@@ -200,40 +219,27 @@ pub mod for_dioxus {
 
         #[test]
         fn numeric_segments_render_the_manifest_tag() {
-            use crate::for_dioxus::binary_tag::components::SlButton as BinaryButton;
-            use crate::for_dioxus::dotted_tag::components::SlButton as DottedButton;
-            use dioxus::prelude::*;
             assert_eq!(rendered_tag(|| rsx! { BinaryButton {} }), Some("x-0b2"));
             assert_eq!(rendered_tag(|| rsx! { DottedButton {} }), Some("x-1.2"));
         }
 
         #[test]
         fn a_keyword_segment_renders_the_manifest_tag() {
-            use crate::for_dioxus::keyword_tag::components::SlButton;
-            use dioxus::prelude::*;
-            assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-box"));
+            assert_eq!(rendered_tag(|| rsx! { KeywordButton {} }), Some("x-box"));
         }
 
         #[test]
         fn decomposed_unicode_renders_the_original_codepoints() {
-            use crate::for_dioxus::unicode_tag::components::SlButton;
-            use dioxus::prelude::*;
-            assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-e\u{301}"));
+            assert_eq!(rendered_tag(|| rsx! { UnicodeButton {} }), Some("x-e\u{301}"));
         }
 
         #[test]
         fn a_tag_outside_rust_identifier_syntax_renders_verbatim() {
-            use crate::for_dioxus::emoji_tag::components::SlButton;
-            use dioxus::prelude::*;
-            assert_eq!(rendered_tag(|| rsx! { SlButton {} }), Some("x-\u{1f600}"));
+            assert_eq!(rendered_tag(|| rsx! { EmojiButton {} }), Some("x-\u{1f600}"));
         }
 
         #[test]
         fn nullable_values_bind_to_optional_signals() {
-            use crate::for_dioxus::binding_locals::components::{
-                XNullableText, XOptionalFlag, XOptionalNumber,
-            };
-            use dioxus::prelude::*;
             let mut dom = VirtualDom::new(|| {
                 let text = use_signal(|| None::<String>);
                 let number = use_signal(|| Some(1.0));
@@ -249,10 +255,6 @@ pub mod for_dioxus {
 
         #[test]
         fn binding_locals_preserve_attribute_props() {
-            use crate::for_dioxus::binding_locals::components::XInput;
-            use dioxus::core::{AttributeValue, Mutation};
-            use dioxus::prelude::*;
-            use std::collections::BTreeMap;
             let mut dom = VirtualDom::new(|| {
                 let value = use_signal(|| 1.0);
                 rsx! {
@@ -294,10 +296,6 @@ pub mod for_dioxus {
 
         #[test]
         fn stripped_names_resolve_alongside_their_framework_helpers() {
-            use crate::for_dioxus::stripped_helpers::components::{
-                MountedEvent, UiListeners, UiSentProperties, UiSized,
-            };
-            use dioxus::prelude::*;
             let mut dom = VirtualDom::new(|| {
                 rsx! {
                     UiSized {}
@@ -311,8 +309,6 @@ pub mod for_dioxus {
 
         #[test]
         fn native_render_accepts_string_properties_before_mount() {
-            use dioxus::prelude::*;
-            use property::components::XP;
             let mut dom = VirtualDom::new(|| rsx! { XP { value: "before mount" } });
             dom.rebuild_in_place();
         }
@@ -331,7 +327,6 @@ pub mod for_dioxus {
 
         #[test]
         fn an_element_in_a_slot_carries_the_slot_itself() {
-            use slot_and_property::Slottable;
             let element = slot_and_property::XS {
                 trigger: Some(slot_and_property::XS::default().in_slot("trigger")),
                 ..Default::default()
@@ -349,6 +344,10 @@ pub mod for_dioxus {
 
 #[cfg(test)]
 mod slot_entity_tests {
+    #[cfg(feature = "dioxus")]
+    use crate::for_dioxus::slot_entities::{Slotted, XS as DioxusSlot};
+    use crate::for_html::slot_entities::{XA, XS};
+
     // Decode the fixture's two possible character references exactly once.
     fn slot_name(rendered: &str) -> Option<String> {
         let (_, value) = rendered.split_once(r#"slot=""#)?;
@@ -358,8 +357,6 @@ mod slot_entity_tests {
 
     #[test]
     fn setters_preserve_the_literal_slot_name() {
-        use crate::for_html::slot_entities::XS;
-
         let element = XS::new().part_lt(XS::new());
         let markup = XS::new().part_lt_markup("text");
         assert_eq!(slot_name(&element.to_string()).as_deref(), Some("part&lt;"));
@@ -369,8 +366,6 @@ mod slot_entity_tests {
 
     #[test]
     fn slot_and_attribute_setters_named_this_use_their_argument() {
-        use crate::for_html::slot_entities::{XA, XS};
-
         let child = XA::new().this("value");
         assert_ne!(child, XA::new());
         assert_eq!(slot_name(&XS::new().this(child).to_string()).as_deref(), Some("this"));
@@ -379,9 +374,8 @@ mod slot_entity_tests {
     #[cfg(feature = "dioxus")]
     #[test]
     fn fields_preserve_the_literal_slot_name() {
-        use crate::for_dioxus::slot_entities::{Slotted, XS};
-
-        let markup = XS { part_lt: Some(Slotted::Markup("text".into())), ..Default::default() };
+        let markup =
+            DioxusSlot { part_lt: Some(Slotted::Markup("text".into())), ..Default::default() };
         assert_eq!(slot_name(&markup.to_string()).as_deref(), Some("part&lt;"));
     }
 }

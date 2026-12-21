@@ -40,9 +40,16 @@ fn unresolved(manifest: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
+    #[cfg(feature = "leptos")]
+    use std::path::Path;
+    use std::path::PathBuf;
 
-    use crate::ui_kit::*;
+    use rstest::rstest;
+    use sofi_test_common::fixture;
+
+    #[cfg(feature = "leptos")]
+    use crate::ui_kit::{LIBRARY, unresolved};
+    use crate::ui_kit::{generated_text, library, manifest};
 
     #[test]
     fn no_node_modules_exists_above_the_library() {

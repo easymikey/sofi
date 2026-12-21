@@ -1,6 +1,6 @@
 use std::{error::Error, iter::once};
 
-use sofi::{Codegen, Errors, html::Elements};
+use sofi::{Errors, html::Elements};
 
 fn button() -> Elements {
     Elements::new("fixtures/button.json")
@@ -23,8 +23,10 @@ fn chains(errors: Errors) -> Vec<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use sofi::{Codegen, html::Elements};
+
     use crate::support::parsed;
-    use crate::texts::*;
+    use crate::texts::{button, chains, error};
 
     #[test]
     fn a_selection_that_keeps_no_element_is_an_error() {

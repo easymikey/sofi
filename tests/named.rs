@@ -34,7 +34,7 @@ fn unresolved(types: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::named::*;
+    use crate::named::{PACKAGE, elements, generated, unresolved};
 
     /// Without the directory every named type is unknown (`Event` is a host type,
     /// so `pick` is `string`). With it only cycles

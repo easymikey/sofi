@@ -1,6 +1,10 @@
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+use std::path::Path;
 use std::{fmt::Debug, str::FromStr};
 
-use sofi::{Backend, Elements};
+use sofi::{Backend, Codegen, Elements};
+
+pub(crate) type Layout<E> = fn(&'static str, E) -> Codegen;
 
 /// Each text parsed as a `T`, such as a `TagGlob` or a `RenameRule`; a text that does not parse fails the test.
 pub(crate) fn parsed<T: FromStr<Err: Debug>, const N: usize>(texts: [&str; N]) -> [T; N] {
@@ -35,16 +39,13 @@ pub(crate) fn components(text: &str) -> &str {
 /// and require its multiline macro bodies to survive in the standalone files.
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 pub(crate) fn shoelace_components<B: Backend + Default + 'static>(markup: &str) -> String {
-    use sofi::Codegen;
-    use std::path::Path;
-
     let elements = || fixture::<B>("shoelace-2.20.1");
     let included = elements().generate().unwrap().to_string();
     let file = Codegen::file("elements.rs", elements()).output().unwrap();
     let modules = Codegen::modules("elements", elements()).output().unwrap();
-    let one = components(&file.files[Path::new("elements.rs")]);
+    let standalone = components(&file.files[Path::new("elements.rs")]);
     let split = components(&modules.files[Path::new("elements/mod.rs")]);
-    assert_eq!(one, split);
+    assert_eq!(standalone, split);
     let start = format!("\n        {markup} {{\n");
     let original = components(&included);
     assert!(original.contains(&start));

@@ -1,11 +1,7 @@
-use sofi_compile_tests::for_html::properties;
-use sofi_test_common::fixture;
-
-use properties::{Property, XProps};
-
 #[cfg(test)]
 mod tests {
-    use crate::properties::*;
+    use sofi_compile_tests::for_html::properties::{Property, XProps};
+    use sofi_test_common::fixture;
 
     #[test]
     fn generated_code_snapshot() {

@@ -1,5 +1,3 @@
-use sofi_compile_tests::for_maud::shoelace_split;
-
 /// The shoelace fixture as a module directory using `layout`.
 fn shoelace_output(
     layout: fn(&'static str, sofi::maud::Elements) -> sofi::maud::Codegen,
@@ -14,7 +12,9 @@ fn planned_file<'a>(output: &'a sofi::CodegenOutput, name: &str) -> Option<&'a s
 
 #[cfg(test)]
 mod tests {
-    use crate::maud_split::*;
+    use sofi_compile_tests::for_maud::shoelace_split;
+
+    use crate::maud_split::{planned_file, shoelace_output};
 
     #[test]
     fn split_module_renders_like_one_file() {

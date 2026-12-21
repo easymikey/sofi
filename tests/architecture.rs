@@ -349,7 +349,16 @@ fn non_command_imports_command(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::architecture::*;
+    use std::{collections::BTreeSet, path::Path};
+
+    use sofi_test_common::fixture;
+    use toml_edit::DocumentMut;
+
+    use crate::architecture::{
+        BUILD_HOST_METHODS, CLI_METHODS, FILESYSTEM_METHODS, SHELL_METHODS, TEST_COMMON_METHODS,
+        TEST_COMMON_TYPES, accesses_host, check_configs, check_workspace, files, has_parent_path,
+        has_suppression, non_command_imports_command, parse_source, require_bans, root,
+    };
 
     fn rust_source(path: &Path) -> bool {
         path.extension().is_some_and(|ext| ext == "rs")

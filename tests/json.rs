@@ -1,7 +1,3 @@
-use sofi_compile_tests::for_html::json;
-
-use json::{XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue};
-
 /// The generated source, or the error text so a failure shows in the diff.
 fn generated() -> String {
     crate::support::fixture_code::<sofi::Html>("json")
@@ -9,7 +5,12 @@ fn generated() -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::json::*;
+    use sofi_compile_tests::for_html::button_serde::{SlButtonSize, SlButtonType, SlButtonVariant};
+    use sofi_compile_tests::for_html::json::{
+        XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue,
+    };
+
+    use crate::json::generated;
 
     #[test]
     fn generated_code_snapshot() {
@@ -64,10 +65,6 @@ mod tests {
 
     #[test]
     fn serde_serializes_and_deserializes_generated_enums() {
-        use sofi_compile_tests::for_html::button_serde::{
-            SlButtonSize, SlButtonType, SlButtonVariant,
-        };
-
         let variant_json = serde_json::to_string(&SlButtonVariant::Danger).unwrap();
         assert_eq!(variant_json, r#""danger""#);
         let parsed_variant: SlButtonVariant = serde_json::from_str(&variant_json).unwrap();

@@ -1,8 +1,6 @@
-use sofi_compile_tests::for_maud::button_acme;
-
 #[cfg(test)]
 mod tests {
-    use crate::maud_rename::*;
+    use sofi_compile_tests::for_maud::button_acme;
 
     #[test]
     fn maud_renders_the_new_tag() {

@@ -1,4 +1,6 @@
 //! `hx-*` attributes on plain tags, with and without `experimental-htmx`.
+#[cfg(feature = "experimental-htmx")]
+use kitgen::HxSwap;
 use sofi_typed_maud_tests::ui;
 
 #[cfg(feature = "experimental-htmx")]
@@ -34,7 +36,6 @@ fn hx_typos_pass_through_without_the_feature() {
 #[cfg(feature = "experimental-htmx")]
 #[test]
 fn dynamic_swaps_require_validation() -> Result<(), kitgen::InvalidHxSwap> {
-    use kitgen::HxSwap;
     let outer: HxSwap = kitgen::hx_swap!("outerHTML show:none");
     let swap = HxSwap::try_from(String::from("innerHTML show:none"))?;
     let _markup = kitgen::maud_html!(ui;
@@ -46,15 +47,18 @@ fn dynamic_swaps_require_validation() -> Result<(), kitgen::InvalidHxSwap> {
 }
 
 #[cfg(all(feature = "experimental-htmx", feature = "experimental-components"))]
+mod kit {
+    use kitgen::components::Attrs;
+
+    #[kitgen::component]
+    pub fn notice(attrs: Attrs) -> maud::Markup {
+        attrs.apply(maud::html! { i {} })
+    }
+}
+
+#[cfg(all(feature = "experimental-htmx", feature = "experimental-components"))]
 #[test]
 fn kit_accepts_validated_swaps() -> Result<(), kitgen::InvalidHxSwap> {
-    mod kit {
-        use kitgen::components::Attrs;
-        #[kitgen::component]
-        pub fn notice(attrs: Attrs) -> maud::Markup {
-            attrs.apply(maud::html! { i {} })
-        }
-    }
     let _markup = kitgen::maud_html!(ui;
         kit-notice hx-swap=("delete".parse()?);
         kit-notice hx-swap=[None];
