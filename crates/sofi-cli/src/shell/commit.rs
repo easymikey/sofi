@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sha2::{Digest as _, Sha256};
 use sofi_core::{
     event::Event,
     file::{self, Cause},
@@ -30,7 +31,7 @@ pub(crate) fn commit_changes(
     changes: FileChanges,
     original_reads: &OriginalReads,
     mut emit_event: impl FnMut(Event),
-) -> Result<(), file::Error> {
+) -> Result<PublishedFiles, file::Error> {
     let checked_ops = changes
         .into_ops()
         .into_iter()
@@ -41,7 +42,21 @@ pub(crate) fn commit_changes(
         checked_ops.into_iter().map(CommitOp::stage).collect::<Result<Vec<_>, _>>()?;
     // Stable ordering keeps path order within each publication group.
     staged_ops.sort_by_key(CommitOp::publish_order);
-    staged_ops.into_iter().try_for_each(|op| publish(op, &mut emit_event))
+    staged_ops.into_iter().try_fold(PublishedFiles::default(), |counts, op| {
+        publish(op).map(|result| record_publication(counts, result, &mut emit_event))
+    })
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct PublishedFiles {
+    pub(crate) written: usize,
+    pub(crate) removed: usize,
+}
+
+enum Publication {
+    Written(PathBuf),
+    Removed,
+    Unchanged,
 }
 
 enum CommitOp<'reads, WriteState> {
@@ -58,15 +73,21 @@ struct ProjectEdit<'reads> {
     order: u8,
 }
 
-struct OutputGuard {
-    root: PathBuf,
-    // None checks only symlinks; Some(OutputSnapshot::Missing) also requires a vacant path.
-    snapshot: Option<OutputSnapshot>,
+// Removal always checks the root and can never expect a missing file.
+enum OutputGuard {
+    PathOnly(PathBuf),
+    Unchanged { root: PathBuf, digest: [u8; 32] },
+}
+
+enum WriteGuard {
+    Unrestricted,
+    Guarded(OutputGuard),
+    CreateNew(PathBuf),
 }
 
 struct OutputTarget {
     path: PathBuf,
-    guard: Option<OutputGuard>,
+    guard: WriteGuard,
     role: FileRole,
 }
 
@@ -101,18 +122,19 @@ fn resolve_file_op(
             CommitOp::Project(ProjectEdit { path, original, expected, bytes, order })
         }
         FileOp::Write { bytes, policy: WritePolicy::Reconciled { guard_root, original } } => {
-            let snapshot =
-                original.as_deref().map(snapshot_text).unwrap_or(OutputSnapshot::Missing);
-            let guard = OutputGuard { root: guard_root, snapshot: Some(snapshot) };
+            let guard = match original {
+                Some(text) => WriteGuard::Guarded(OutputGuard::unchanged(guard_root, &text)),
+                None => WriteGuard::CreateNew(guard_root),
+            };
             let role = FileRole::for_path(&path);
             CommitOp::Write(PendingWrite {
-                target: OutputTarget { path, guard: Some(guard), role },
+                target: OutputTarget { path, guard, role },
                 source: WriteSource::Bytes(bytes),
                 mode: None,
             })
         }
         FileOp::Write { bytes, policy: WritePolicy::Generated { guard_root, mode, role } } => {
-            let guard = guard_root.map(|root| OutputGuard { root, snapshot: None });
+            let guard = WriteGuard::generated(guard_root);
             CommitOp::Write(PendingWrite {
                 target: OutputTarget { path, guard, role },
                 source: WriteSource::Bytes(bytes),
@@ -120,7 +142,7 @@ fn resolve_file_op(
             })
         }
         FileOp::Copy { from, guard_root, mode } => {
-            let guard = guard_root.map(|root| OutputGuard { root, snapshot: None });
+            let guard = WriteGuard::generated(guard_root);
             CommitOp::Write(PendingWrite {
                 target: OutputTarget { path, guard, role: FileRole::Ordinary },
                 source: WriteSource::Copy(from),
@@ -128,32 +150,45 @@ fn resolve_file_op(
             })
         }
         FileOp::Remove { guard_root, original } => {
-            let guard =
-                OutputGuard { root: guard_root, snapshot: original.as_deref().map(snapshot_text) };
+            let guard = match original {
+                Some(text) => OutputGuard::unchanged(guard_root, &text),
+                None => OutputGuard::PathOnly(guard_root),
+            };
             CommitOp::Remove { path, guard }
         }
     })
 }
 
-fn snapshot_text(text: &str) -> OutputSnapshot {
-    OutputSnapshot::from(text.as_bytes())
-}
-
 impl OutputGuard {
-    fn verify(&self, path: &Path) -> Result<(), file::Error> {
-        filesystem::reject_output_symlinks(&self.root, path)?;
-        self.snapshot
-            .map(|snapshot| snapshot.verify(path))
-            .unwrap_or(Ok(()))
-            .map_err(|error| write_error(path, &error))
+    fn unchanged(root: PathBuf, text: &str) -> Self {
+        Self::Unchanged { root, digest: Sha256::digest(text.as_bytes()).into() }
     }
 }
 
-impl OutputTarget {
-    fn verify_guard(&self) -> Result<Option<OutputSnapshot>, file::Error> {
-        match &self.guard {
-            Some(guard) => guard.verify(&self.path).map(|()| guard.snapshot),
-            None => Ok(None),
+fn verify_output(guard: &OutputGuard, path: &Path) -> Result<(), file::Error> {
+    match guard {
+        OutputGuard::PathOnly(root) => filesystem::reject_output_symlinks(root, path),
+        OutputGuard::Unchanged { root, digest } => {
+            verify_snapshot(root, path, OutputSnapshot::Present(*digest))
+        }
+    }
+}
+
+fn verify_snapshot(root: &Path, path: &Path, snapshot: OutputSnapshot) -> Result<(), file::Error> {
+    filesystem::reject_output_symlinks(root, path)?;
+    snapshot.verify(path).map_err(|error| write_error(path, &error))
+}
+
+impl WriteGuard {
+    fn generated(root: Option<PathBuf>) -> Self {
+        root.map(OutputGuard::PathOnly).map(Self::Guarded).unwrap_or(Self::Unrestricted)
+    }
+
+    fn verify(&self, path: &Path) -> Result<(), file::Error> {
+        match self {
+            Self::Unrestricted => Ok(()),
+            Self::Guarded(guard) => verify_output(guard, path),
+            Self::CreateNew(root) => verify_snapshot(root, path, OutputSnapshot::Missing),
         }
     }
 }
@@ -167,14 +202,18 @@ fn preflight(
         }
         CommitOp::Write(write) if can_skip_write(write)? => return Ok(None),
         CommitOp::Write(_) => {}
-        CommitOp::Remove { path, guard } => guard.verify(path)?,
+        CommitOp::Remove { path, guard } => verify_output(guard, path)?,
     }
     Ok(Some(op))
 }
 
 fn can_skip_write(write: &PendingWrite) -> Result<bool, file::Error> {
     // Reconciliation has already compared the bytes; only its snapshot needs checking.
-    if write.target.verify_guard()?.is_some() {
+    write.target.guard.verify(&write.target.path)?;
+    if matches!(
+        write.target.guard,
+        WriteGuard::CreateNew(_) | WriteGuard::Guarded(OutputGuard::Unchanged { .. })
+    ) {
         return Ok(false);
     }
     let path = &write.target.path;
@@ -246,35 +285,46 @@ impl CommitOp<'_, StagedWrite> {
     }
 }
 
-fn publish(
-    op: CommitOp<'_, StagedWrite>,
-    emit_event: &mut impl FnMut(Event),
-) -> Result<(), file::Error> {
-    let written_path = match op {
-        CommitOp::Project(edit) => {
-            filesystem::replace_project_file(edit.original, &edit.bytes)?.then_some(edit.path)
-        }
-        CommitOp::Write(write) => Some(write.persist()?),
+fn publish_project(edit: ProjectEdit<'_>) -> Result<Publication, file::Error> {
+    let changed = filesystem::replace_project_file(edit.original, &edit.bytes)?;
+    Ok(if changed { Publication::Written(edit.path) } else { Publication::Unchanged })
+}
+
+fn publish(op: CommitOp<'_, StagedWrite>) -> Result<Publication, file::Error> {
+    match op {
+        CommitOp::Project(edit) => publish_project(edit),
+        CommitOp::Write(write) => write.persist().map(Publication::Written),
         CommitOp::Remove { path, guard } => {
-            guard.verify(&path)?;
+            verify_output(&guard, &path)?;
             fs::remove_file(&path).map_err(|error| write_error(&path, &error))?;
-            None
+            Ok(Publication::Removed)
         }
-    };
-    if let Some(path) = written_path {
-        emit_event(Event::Wrote(path));
     }
-    Ok(())
+}
+
+fn record_publication(
+    counts: PublishedFiles,
+    result: Publication,
+    emit_event: &mut impl FnMut(Event),
+) -> PublishedFiles {
+    match result {
+        Publication::Written(path) => {
+            emit_event(Event::Wrote(path));
+            PublishedFiles { written: counts.written + 1, ..counts }
+        }
+        Publication::Removed => PublishedFiles { removed: counts.removed + 1, ..counts },
+        Publication::Unchanged => counts,
+    }
 }
 
 impl StagedWrite {
     fn persist(self) -> Result<PathBuf, file::Error> {
         // Verification does not reserve the path against a concurrent edit.
-        let snapshot = self.target.verify_guard()?;
-        let path = self.target.path;
-        match snapshot {
-            Some(OutputSnapshot::Missing) => self.temp.persist_noclobber(&path),
-            Some(OutputSnapshot::Present(_)) | None => self.temp.persist(&path),
+        let OutputTarget { path, guard, .. } = self.target;
+        guard.verify(&path)?;
+        match guard {
+            WriteGuard::CreateNew(_) => self.temp.persist_noclobber(&path),
+            WriteGuard::Guarded(_) | WriteGuard::Unrestricted => self.temp.persist(&path),
         }
         .map_err(|error| write_error(&path, &error.error))?;
         Ok(path)

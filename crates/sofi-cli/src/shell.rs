@@ -19,7 +19,7 @@ use sofi_core::{
     secret::Text,
 };
 
-pub(crate) use commit::commit_changes;
+pub(crate) use commit::{PublishedFiles, commit_changes};
 pub(crate) use filesystem::{
     check_copy, check_copy_with_mode, chmod, guarded_output_matches, read_file, read_merged_npmrc,
     read_text,

@@ -17,10 +17,15 @@ mod color;
 mod error;
 mod explain;
 mod generate;
+mod presentation;
+mod progress;
 mod render;
 mod shell;
 mod starter;
+mod terminal;
 mod vendor_exec;
+
+use crate::{color::ColorChoice, presentation::Presentation};
 
 use clap::{
     FromArgMatches as _, Parser as _,
@@ -33,15 +38,13 @@ use sofi_core::{
     advisory::AdvisoryRecord,
     codegen::{GlobProblem, RuleError},
     config::AssetPathError,
-    error::Error,
-    event::{Event, Verbosity},
     exchange::{CodegenRequest, PackumentMap, PackumentResponse, Registry},
     execute,
     fetch::{self, RegistryError, TarballChangePolicy},
     file::{self, Dir},
     package_name::{PackageId, PackageName},
     range::ParseError,
-    report::{ExitStatus, Format, Report},
+    report::ExitStatus,
 };
 
 fn binary_command() -> clap::Command {
@@ -60,7 +63,7 @@ pub fn command() -> ExitCode {
         Ok(matches) => matches,
         Err(error) => return print_clap(error),
     };
-    let _color = color::ColorChoice::from_matches(&matches);
+    let output = terminal::detect(&matches);
     if let Some(args) = matches.subcommand_matches("explain") {
         return explain::run(args);
     }
@@ -70,7 +73,7 @@ pub fn command() -> ExitCode {
     };
     match &cli.command {
         Subcommand::New { name } => write_out(starter::run(name, cli.quiet)),
-        Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args)),
+        Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args, output)),
         Subcommand::Completions(args) => write_out(Ok(completion_script(args.shell))),
         Subcommand::Man(args) => write_out(match &args.dir {
             Some(dir) => man_pages(dir),
@@ -90,7 +93,7 @@ pub fn command() -> ExitCode {
         | Subcommand::Pins(_)
         | Subcommand::Audit(_)
         | Subcommand::Prune(_)
-        | Subcommand::Lint(_) => ExitCode::from(run_plan(&cli)),
+        | Subcommand::Lint(_) => ExitCode::from(run_plan(&cli, output)),
     }
 }
 
@@ -117,7 +120,12 @@ pub fn build() -> miette::Result<()> {
     let cli = Cli::try_parse_from(["sofi", "gen"]).map_err(error::BuildArguments)?;
     let cache = command_cache(&cli);
     let http = shell::HttpPool::new();
-    let env = ShellEnv { cli: &cli, cache: cache.as_ref(), http: &http };
+    let env = ShellEnv {
+        cli: &cli,
+        cache: cache.as_ref(),
+        http: &http,
+        output: Presentation::Text(ColorChoice::Never),
+    };
     std::iter::repeat(())
         .try_fold(Responses::default(), |responses, ()| build_round(env, responses))
         .break_value()
@@ -208,13 +216,15 @@ fn run_build_codegen(
     codegen.run().map_err(|errors| render::generation_report(&errors))
 }
 
-fn run_generate(cli: &Cli, args: &sofi_core::cli::Generate) -> ExitStatus {
-    match generate::generate_from_flags(args) {
-        Some(report) => finish_command(
-            Ok(apply_report(report, cli, args.format, &Responses::default())),
-            args.format,
+fn run_generate(cli: &Cli, args: &sofi_core::cli::Generate, output: Presentation) -> ExitStatus {
+    match terminal::during(output, "Generating", || generate::generate_from_flags(args)) {
+        Some(report) => terminal::apply_report(
+            report,
+            cli,
+            output.for_format(args.format),
+            &Responses::default(),
         ),
-        None => run_plan(cli),
+        None => run_plan(cli, output),
     }
 }
 
@@ -353,8 +363,8 @@ fn man_pages(dir: &Path) -> Result<Vec<u8>, clap::Error> {
 }
 
 /// Fulfils requests until the command plan produces a report, then applies it.
-fn run_plan(cli: &Cli) -> ExitStatus {
-    run_plan_with_cache(cli, command_cache(cli).as_ref())
+fn run_plan(cli: &Cli, output: Presentation) -> ExitStatus {
+    run_plan_with_cache(cli, command_cache(cli).as_ref(), output)
 }
 
 /// The cache the command fills: the one `--cache` names, else the user's.
@@ -384,9 +394,9 @@ fn command_cache(cli: &Cli) -> Option<Cache> {
 }
 
 /// Drives the plan iteratively so new requests do not grow the stack.
-fn run_plan_with_cache(cli: &Cli, cache: Option<&Cache>) -> ExitStatus {
+fn run_plan_with_cache(cli: &Cli, cache: Option<&Cache>, output: Presentation) -> ExitStatus {
     let http = shell::HttpPool::new();
-    let env = ShellEnv { cli, cache, http: &http };
+    let env = ShellEnv { cli, cache, http: &http, output };
     std::iter::repeat(())
         .try_fold((Responses::default(), 0), |state, ()| command_round(env, state))
         .break_value()
@@ -407,36 +417,24 @@ fn command_round(
             ControlFlow::Break(ExitStatus::Error)
         }
         Some(Round::Requests { requests, events }) => {
-            events.iter().skip(printed_event_count).for_each(print_event);
+            events
+                .iter()
+                .skip(printed_event_count)
+                .for_each(|event| terminal::event(env.output, event));
             ControlFlow::Continue((fulfil_requests(requests, env, responses), events.len()))
         }
         Some(Round::Done { result, format, events }) => {
-            events.iter().skip(printed_event_count).for_each(print_event);
-            ControlFlow::Break(finish_command(
-                result.map(|report| apply_report(report, env.cli, format, &responses)),
-                format,
-            ))
+            let output = env.output.for_format(format);
+            events
+                .iter()
+                .skip(printed_event_count)
+                .for_each(|event| terminal::event(output, event));
+            ControlFlow::Break(match result {
+                Ok(report) => terminal::apply_report(report, env.cli, output, &responses),
+                Err(error) => terminal::failure(output, *error),
+            })
         }
     }
-}
-
-/// Returns the report's exit status or renders the planning or publication error.
-fn finish_command(
-    result: Result<Result<ExitStatus, file::Error>, Box<Error>>,
-    format: Format,
-) -> ExitStatus {
-    let error = match result {
-        Ok(Ok(status)) => return status,
-        Ok(Err(file_error)) => file_error.into(),
-        Err(plan_error) => *plan_error,
-    };
-    // A closed stderr loses the lines, not the failure.
-    error
-        .separately()
-        .iter()
-        .flat_map(|diagnostic| render::render(diagnostic.as_ref(), format))
-        .for_each(|line| drop(writeln!(std::io::stderr(), "{line}")));
-    ExitStatus::Error
 }
 
 /// Adds one response to the map for its request kind.
@@ -447,6 +445,7 @@ fn with_response<K: Ord, V>(mut map: BTreeMap<K, V>, key: K, response: V) -> BTr
 
 #[derive(Clone, Copy)]
 struct ShellEnv<'a> {
+    output: Presentation,
     cli: &'a Cli,
     cache: Option<&'a Cache>,
     http: &'a shell::HttpPool,
@@ -501,7 +500,12 @@ fn fulfil_requests(requests: Requests, env: ShellEnv<'_>, mut responses: Respons
         .into_iter()
         .filter_map(|request| fulfil_local_or_defer(request, env, &mut responses))
         .collect();
-    fulfil_net_requests(&network_requests, env, responses)
+    if network_requests.is_empty() {
+        return responses;
+    }
+    terminal::during(env.output, "Fetching", || {
+        fulfil_net_requests(&network_requests, env, responses)
+    })
 }
 
 /// Records local responses immediately and defers network requests to the parallel batch.
@@ -550,7 +554,8 @@ fn fulfil_local_or_defer(
             responses.lint.entry(lint).insert_entry(findings);
         }
         Request::Generate(codegen) => {
-            let response = generate::configured::plan(&codegen, env.cache);
+            let plan = || generate::configured::plan(&codegen, env.cache);
+            let response = terminal::during(env.output, "Generating", plan);
             responses.generate.entry(*codegen).insert_entry(response);
         }
         Request::Vendor(vendor) => {
@@ -638,54 +643,6 @@ fn list_directory(dir: &Dir) -> Result<(PathBuf, Vec<PathBuf>), file::Error> {
 }
 
 /// A line of progress, for stderr.
-fn print_event(event: &Event) {
-    // A closed stream only loses the lines, not the run.
-    drop(writeln!(std::io::stderr(), "{event}"));
-}
-
-fn print_if_visible(event: &Event, verbosity: Verbosity) {
-    if event.level() <= verbosity {
-        print_event(event);
-    }
-}
-
-/// Applies the file changes before printing the report.
-fn apply_report(
-    report: Report,
-    cli: &Cli,
-    format: Format,
-    responses: &Responses,
-) -> Result<ExitStatus, file::Error> {
-    // `sofi gen` writes without a line per file, as it always has.
-    let verbosity = if matches!(cli.command, Subcommand::Generate(_)) {
-        Verbosity::Quiet
-    } else {
-        Verbosity::from((cli.quiet, cli.verbose))
-    };
-    let quiet_pins = cli.quiet
-        && format == Format::Json
-        && matches!(cli.command, Subcommand::Add(_) | Subcommand::Update(_));
-    shell::commit_changes(report.changes, &responses.read, |event| {
-        print_if_visible(&event, verbosity);
-    })?;
-    // A closed stream only loses the lines, not the run.
-    report.lines.iter().for_each(|line| drop(writeln!(std::io::stdout(), "{line}")));
-    report
-        .stderr
-        .into_iter()
-        .filter(|_| !quiet_pins)
-        .chain(report.warnings.iter().flat_map(|warning| render::render(warning, format)))
-        .chain(
-            report
-                .errors
-                .iter()
-                .flat_map(|errors| errors.iter())
-                .flat_map(|error| render::render(&render::GenerationError(error), format)),
-        )
-        .for_each(|line| drop(writeln!(std::io::stderr(), "{line}")));
-    Ok(report.status)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;

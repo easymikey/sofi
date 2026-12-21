@@ -121,7 +121,7 @@ fn check_workspace(metadata: &serde_json::Value) {
     }
     let filesystem = workspace["sofi-fs"]["dependencies"].as_array().unwrap();
     assert!(filesystem.iter().all(|dep| matches!(dep["name"].as_str(), Some("sha2" | "tempfile"))));
-    for name in ["sofi-types", "sofi-core", "sofi-macros", "sofi-codegen"] {
+    for name in ["sofi-types", "sofi-core", "sofi-macros", "sofi-codegen", "sofi", "sofi-cli"] {
         check_edges(&workspace, name);
     }
 }
@@ -133,7 +133,20 @@ fn check_edges(workspace: &BTreeMap<&str, &serde_json::Value>, name: &str) {
         let local = workspace.contains_key(target)
             || dep.get("path").is_some()
             || target.starts_with("sofi-");
-        let allowed_local = name != "sofi-types" && target == "sofi-types";
+        let allowed_local = match name {
+            "sofi-cli" => matches!(target, "sofi" | "sofi-core" | "sofi-fs" | "sofi-test-common"),
+            "sofi" => matches!(
+                target,
+                "sofi-types"
+                    | "sofi-core"
+                    | "sofi-codegen"
+                    | "sofi-fs"
+                    | "sofi-macros"
+                    | "sofi-test-common"
+            ),
+            "sofi-core" | "sofi-codegen" | "sofi-macros" => target == "sofi-types",
+            _ => false,
+        };
         let allowed_external = name != "sofi-types"
             || TYPES_DEPENDENCIES.contains(&target)
             || (dep["kind"] == "dev" && matches!(target, "insta" | "rstest" | "trybuild"));
@@ -214,7 +227,7 @@ struct HostAccess {
 
 fn host_name(ident: &syn::Ident) -> bool {
     let name = ident.unraw();
-    name == "env" || name == "process" || name == "stdout"
+    name == "env" || name == "process" || name == "stdout" || name == "stderr" || name == "stdin"
 }
 
 impl<'ast> Visit<'ast> for HostAccess {
@@ -414,7 +427,14 @@ mod tests {
     }
 
     #[test]
+    fn cli_presentation_does_not_access_process_state() {
+        let source = root().join("crates/sofi-cli/src/presentation.rs");
+        assert!(!accesses_host(&fixture::read_text(&source).unwrap()));
+    }
+
+    #[test]
     fn host_check_detects_qualified_calls_and_aliased_imports() {
+        assert!(accesses_host("use std::io::stderr as diagnostics;"));
         assert!(accesses_host("fn get() { std::env::current_exe(); }"));
         assert!(accesses_host("use std::{io::stdout as output};"));
         assert!(accesses_host("use std::process::Command;"));

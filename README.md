@@ -62,10 +62,12 @@ The `sofi` library crate exposes these feature flags:
 
 | Feature     | Enables                                                                              |
 | ----------- | ------------------------------------------------------------------------------------ |
-| _(default)_ | HTML element builders (`Display`, `import_map`, `script_tags`), `pretty`, `packages`. |
-| `codegen`   | Minimal HTML generation (`Elements`, `html`, `Codegen`) when default features are disabled. |
+| `default` | Enables `pretty` and `packages`. Both include `codegen`. |
+| `codegen` | Generates HTML element builders with `Display`, `import_map` and `script_tags`. Use this alone for minimal HTML generation. |
 | `maud`      | Build-time Maud bindings, markup helpers and typed schema generation. |
 | `maud-macro` | Template expansion only. Disable default features on the normal dependency to keep the generator out of the application. |
+| `experimental-components` | Includes `maud-macro` and adds local `kit-*` components and `#[component]`. The API may change. |
+| `experimental-htmx` | Includes `maud-macro` and checks `hx-*` attribute names and `hx-swap` values. The API may change. |
 | `askama`    | Askama `FastWritable` and `HtmlSafe` implementations.                                |
 | `leptos`    | Typed `view!` components, reactive signal bindings, and custom event callbacks.      |
 | `dioxus`    | Typed `rsx!` components, signal bindings, and custom event callbacks.                |

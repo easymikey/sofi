@@ -170,6 +170,9 @@ _Avoid_: HTTP responses, result batch
 
 **Shell**:
 The part of the CLI that answers **Requests** and applies **File Changes**. It owns filesystem and network access; the **Plan** does not.
+
+**Presentation**:
+The CLI output policy for JSON, plain text or an interactive terminal. Only the terminal shows progress and summaries of completed writes and removals.
 _Avoid_: Command plan, terminal shell
 
 **Report**:

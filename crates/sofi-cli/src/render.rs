@@ -302,7 +302,11 @@ fn diagnostic_causes(error: &dyn Diagnostic) -> impl Iterator<Item = Cause<'_>> 
 
 /// Renders a diagnostic with automatic stderr color detection.
 pub(crate) fn render(error: &dyn Diagnostic, format: Format) -> Vec<String> {
-    render_with_color(error, format, ColorChoice::auto())
+    let message = render_with_color(error, format, ColorChoice::auto());
+    match format {
+        Format::Text => message.lines().map(str::to_owned).collect(),
+        Format::Json => vec![message],
+    }
 }
 
 /// Renders a graphical report in text mode or one compact record in JSON mode.
@@ -310,12 +314,10 @@ pub(crate) fn render_with_color(
     error: &dyn Diagnostic,
     format: Format,
     color: ColorChoice,
-) -> Vec<String> {
+) -> String {
     match format {
-        Format::Text => {
-            TextDiagnostic { error, color }.to_string().lines().map(str::to_owned).collect()
-        }
-        Format::Json => vec![json_report(error, None, true).to_string()],
+        Format::Text => TextDiagnostic { error, color }.to_string(),
+        Format::Json => json_report(error, None, true).to_string(),
     }
 }
 
@@ -602,14 +604,14 @@ mod tests {
     #[test]
     fn color_overrides_affect_only_text_diagnostics() {
         let error = MietteDiagnostic::new("bad arguments").with_code("SOFI0001");
-        let always = render_with_color(&error, Format::Text, ColorChoice::Always).join("\n");
-        let never = render_with_color(&error, Format::Text, ColorChoice::Never).join("\n");
+        let always = render_with_color(&error, Format::Text, ColorChoice::Always);
+        let never = render_with_color(&error, Format::Text, ColorChoice::Never);
         assert!(always.contains("\x1b["), "{always:?}");
         assert!(!never.contains('\x1b'), "{never:?}");
         assert!(never.contains("bad arguments"));
         assert_eq!(
             render_with_color(&error, Format::Json, ColorChoice::Always),
-            render(&error, Format::Json)
+            render_with_color(&error, Format::Json, ColorChoice::Never)
         );
     }
 
