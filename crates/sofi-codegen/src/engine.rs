@@ -64,7 +64,8 @@ pub(crate) use idents::{Names, field_base, field_ident, slot_base};
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
 pub(crate) use json::json_write_statements;
 use json::{
-    AliasRef, Json, JsonWriter, Types, alias, js_number, some, typed, write, write_json_str,
+    AliasRef, JsonWriter, ShapeContext, TypeEmitter, js_number, json_write_tokens, optional_reader,
+    resolve_alias, type_and_reader, write_json_str,
 };
 use plan::ModuleNames;
 #[cfg(feature = "tooling")]
@@ -287,7 +288,8 @@ use crate::ir::JsPropertyType;
 use crate::{
     Error,
     backend::{
-        BackendOutput, Children, Content, ElementCode, Erased, Helper, Interop, ModuleCode, Setters,
+        BackendOutput, Children, Content, ElementCode, Erased, Interop, ModuleCode, Setters,
+        WriterHelper,
     },
     ir::{
         Attribute, Detail, Element, Event, Field, HostKind, HostValue, JsonShape, Named, Presence,
@@ -556,8 +558,8 @@ fn generate_module(
     let elements = input.elements;
     let (names, taken) = ModuleNames::plan(input, backend);
     let builders = &names.builders;
-    let mut json = Json::new(backend.interop(), input.serde, taken);
-    let (enums, alias_items) = attribute_enums(elements, &builders.structs, &mut json);
+    let mut emitter = TypeEmitter::new(backend.interop(), input.serde, taken);
+    let (enums, alias_items) = attribute_enums(elements, &builders.structs, &mut emitter);
     let alias_items = alias_items.into_iter().flatten().flatten();
     let (tag_variants, scripts) =
         scripts::items(input, &builders.structs, builders.tag.as_ref()).unzip();
@@ -568,33 +570,33 @@ fn generate_module(
         enums: &enums,
         tag_variants: tag_variants.as_deref(),
     };
-    let (items, element_fields) = generate_elements(&element_ctx, &mut json);
-    let events = all_events(elements, &names, &mut json);
+    let (items, element_fields) = generate_elements(&element_ctx, &mut emitter);
+    let events = all_events(elements, &names, &mut emitter);
     let codes: Vec<_> = element_fields
         .iter()
         .zip(&names.refs)
         .map(|(fields, name)| fields.code(name.as_ref()))
         .collect();
-    let handles = client_ref::handles(&codes, &mut json);
+    let handles = client_ref::handles(&codes, &mut emitter);
     let (renders, module) = backend_items(
         &element_ctx,
         &codes,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        &json.taken,
+        &emitter.taken,
     );
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     let (module, components) = with_components(module);
     // A user-defined type named `Renders` takes precedence over the marker trait.
     let html = names.html.as_ref().map(|name| {
-        html_enum(name, &json.taken.fresh("Renders"), &builders.structs, backend.setters())
+        html_enum(name, &emitter.taken.fresh("Renders"), &builders.structs, backend.setters())
     });
     if html.is_some()
         || names.setters.is_some()
         || (builders.tag.is_some() && !(elements.is_empty() && input.dependencies.is_empty()))
     {
-        json.require(Helper::WriteEscaped);
+        emitter.require_writer(WriterHelper::Escaped);
     }
-    let output = json.finish(module);
+    let output = emitter.finish(module);
     let prelude = module_prelude(&element_ctx, html.as_ref(), &output.helpers);
     let import_map_code = input.imports.as_ref().map(|imports| crate::import_map(&imports.json));
     let tokens_mod = tokens_module(input.tokens_css, input.strip_prefix);
@@ -636,7 +638,7 @@ fn generate_module(
 fn module_prelude(
     ctx: &ElementGenContext<'_>,
     html: Option<&TokenStream>,
-    helpers: &std::collections::BTreeSet<Helper>,
+    helpers: &std::collections::BTreeSet<WriterHelper>,
 ) -> TokenStream {
     let builders = &ctx.names.builders;
     let property = builders.property.as_ref().map(property_struct);
@@ -644,7 +646,7 @@ fn module_prelude(
     let event = builders.event.as_ref().map(event_struct);
     let style_structs = builders.style_types.structs();
     let setters = ctx.names.setters.as_ref();
-    let buf_code = setters.map(|s| element_buf(&s.buf, helpers.contains(&Helper::JsNumber)));
+    let buf_code = setters.map(|s| element_buf(&s.buf, helpers.contains(&WriterHelper::JsNumber)));
     let opt_traits_code = setters.map(|s| opt_traits(&s.opt_str, s.opt_num.as_ref()));
     let globals = setters.map(|_| globals_macro(ctx.input.elements.iter().any(touches_deprecated)));
     quote! {
@@ -691,7 +693,7 @@ struct ElementGenContext<'a> {
 
 fn generate_elements<'a>(
     ctx: &ElementGenContext<'a>,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> (Vec<TokenStream>, Vec<ElementFields<'a>>) {
     let names = ctx.names;
     let builders = &names.builders;
@@ -720,9 +722,10 @@ fn generate_elements<'a>(
                 opt_num: setters.and_then(|s| s.opt_num.as_ref()),
                 event_enum,
             };
-            let (code, element_fields) = element(named_element, ctx.backend, &names.content, json);
+            let (code, element_fields) =
+                element(named_element, ctx.backend, &names.content, emitter);
             let props = builders.property.as_ref().map(|p| properties(item, name, p));
-            let style = style(item, name, &builders.style_types, (&mut json.taken, opt_str));
+            let style = style(item, name, &builders.style_types, (&mut emitter.taken, opt_str));
             (quote! { #code #props #style }, element_fields)
         })
         .unzip()
@@ -767,12 +770,20 @@ fn with_components(mut module: BackendOutput) -> (BackendOutput, Option<Componen
 /// declared aliases add.
 type AttributeEnums = (Vec<Vec<Option<Ident>>>, Vec<Vec<Option<TokenStream>>>);
 
-fn attribute_enums(elements: &[Element], structs: &[Ident], json: &mut Json) -> AttributeEnums {
+fn attribute_enums(
+    elements: &[Element],
+    structs: &[Ident],
+    emitter: &mut TypeEmitter,
+) -> AttributeEnums {
     elements
         .iter()
         .zip(structs)
         .map(|(element, name)| {
-            element.attributes.iter().map(|attribute| attribute_enum(attribute, name, json)).unzip()
+            element
+                .attributes
+                .iter()
+                .map(|attribute| attribute_enum(attribute, name, emitter))
+                .unzip()
         })
         .unzip()
 }
@@ -782,13 +793,13 @@ fn attribute_enums(elements: &[Element], structs: &[Ident], json: &mut Json) -> 
 fn attribute_enum(
     attribute: &Attribute,
     name: &Ident,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> (Option<Ident>, Option<TokenStream>) {
     match &attribute.ty.kind {
         ValueKind::Union(_) => {
-            (Some(json.taken.fresh(&format!("{name}{}", pascal(&attribute.name)))), None)
+            (Some(emitter.taken.fresh(&format!("{name}{}", pascal(&attribute.name)))), None)
         }
-        ValueKind::Alias { name: declared, members } => alias_enum(declared, members, json),
+        ValueKind::Alias { name: declared, members } => alias_enum(declared, members, emitter),
         ValueKind::String
         | ValueKind::Number
         | ValueKind::Boolean
@@ -802,31 +813,35 @@ fn attribute_enum(
 fn alias_enum(
     declared: &str,
     members: &[UnionMember],
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> (Option<Ident>, Option<TokenStream>) {
-    let (id, new) = alias(json, declared, AliasRef::Members(members));
+    let (id, new) = resolve_alias(emitter, declared, AliasRef::Members(members));
     let item = new.then(|| {
-        record(&mut json.emitted_enums, id.to_string());
-        union_enum(&id, None, members, json)
+        record(&mut emitter.emitted_enums, id.to_string());
+        union_enum(&id, None, members, emitter)
     });
     (Some(id), item)
 }
 
 /// The event detail types of every element. They come last and carry no
 /// `write_json`: names already taken by attribute types keep theirs.
-fn all_events(elements: &[Element], names: &ModuleNames, json: &mut Json) -> Vec<TokenStream> {
+fn all_events(
+    elements: &[Element],
+    names: &ModuleNames,
+    emitter: &mut TypeEmitter,
+) -> Vec<TokenStream> {
     let event = names.builders.event.as_ref();
     elements
         .iter()
         .zip(&names.builders.structs)
         .zip(&names.event_enums)
-        .map(|((item, name), event_enum)| events(item, name, (event, event_enum.as_ref()), json))
+        .map(|((item, name), event_enum)| events(item, name, (event, event_enum.as_ref()), emitter))
         .collect()
 }
 
 /// Reads the event detail of type `ty` out of `event`: `from_event` on a
 /// type of the file, a free function named after `base` otherwise. `read`
-/// is [`typed`]'s expression for it.
+/// is [`type_and_reader`]'s expression for it.
 fn from_event(ty: &TokenStream, read: &TokenStream, shape: &JsonShape, base: &str) -> TokenStream {
     if matches!(
         shape,
@@ -850,7 +865,7 @@ fn from_event(ty: &TokenStream, read: &TokenStream, shape: &JsonShape, base: &st
     }
     let name = format_ident!("{}_from_event", field_base(base));
     let example = format!(" `let detail = {name}(&event);`");
-    let read = some(read);
+    let read = optional_reader(read);
     quote! {
         /// Reads the `detail` of `event`; `None` when it has another shape.
         ///
@@ -863,13 +878,13 @@ fn from_event(ty: &TokenStream, read: &TokenStream, shape: &JsonShape, base: &st
     }
 }
 
-impl Helper {
+impl WriterHelper {
     /// The function definition of the helper.
     fn item(self) -> TokenStream {
         match self {
-            Self::WriteJsonStr => write_json_str(),
-            Self::WriteGlobals => write_globals(),
-            Self::WriteEscaped => write_escaped(),
+            Self::JsonString => write_json_str(),
+            Self::Globals => write_globals(),
+            Self::Escaped => write_escaped(),
             Self::JsNumber => js_number(),
         }
     }

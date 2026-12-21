@@ -1,7 +1,8 @@
 //! The global attributes table and the `Globals` helper code.
 
 use crate::engine::{
-    Element, Helper, Ident, Names, Setters, TokenStream, field_ident, quote, touches_deprecated,
+    Element, Ident, Names, Setters, TokenStream, WriterHelper, field_ident, quote,
+    touches_deprecated,
 };
 
 /// HTML global attributes for client backends, in output order after the element's own ones.
@@ -78,7 +79,7 @@ pub(in crate::engine) const SSR_RESERVED_METHODS: [&str; 8] =
 
 /// What [`globals`] gives an element struct.
 pub(in crate::engine) struct Globals {
-    pub(in crate::engine) writer: Option<Helper>,
+    pub(in crate::engine) writer: Option<WriterHelper>,
     /// The fields.
     pub(in crate::engine) fields: Vec<TokenStream>,
     /// `Display` writes.
@@ -168,7 +169,7 @@ pub(in crate::engine) fn globals(
     let text = setter_names(&picked, |kind| matches!(kind, Global::Text));
     let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
     let pair = setter_names(&picked, |kind| matches!(kind, Global::Pairs(_)));
-    let writer = (texts.is_some() || !pairs.is_empty()).then_some(Helper::WriteGlobals);
+    let writer = (texts.is_some() || !pairs.is_empty()).then_some(WriterHelper::Globals);
     // An attribute on a macro call is unused, so the call hands it to the impl.
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
     let slot =

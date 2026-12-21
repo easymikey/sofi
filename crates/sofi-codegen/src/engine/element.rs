@@ -2,10 +2,11 @@
 
 use crate::engine::{
     Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event, Globals,
-    Helper, Ident, Interop, Json, JsonWriter, Names, RESERVED_METHODS, SSR_RESERVED_METHODS,
-    Setters, Slot, SlotTypes, TokenStream, TypeNames, Types, ValueKind, code_text, deprecation,
-    docs, element_docs, field_base, field_ident, format_ident, from_event, globals, pascal,
-    prose_text, quote, slot_base, ssr_globals_call, typed, union_enum, write,
+    Ident, Interop, JsonWriter, Names, RESERVED_METHODS, SSR_RESERVED_METHODS, Setters,
+    ShapeContext, Slot, SlotTypes, TokenStream, TypeEmitter, TypeNames, ValueKind, WriterHelper,
+    code_text, deprecation, docs, element_docs, field_base, field_ident, format_ident, from_event,
+    globals, json_write_tokens, pascal, prose_text, quote, slot_base, ssr_globals_call,
+    type_and_reader, union_enum,
 };
 use crate::engine::{
     css::name_enum,
@@ -103,7 +104,7 @@ pub(in crate::engine) fn events(
     element: &Element,
     name: &Ident,
     targets: (Option<&Ident>, Option<&Ident>),
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> TokenStream {
     let (event, enum_name) = targets;
     let Some(enum_name) = enum_name.filter(|_| !element.events.is_empty()) else {
@@ -113,7 +114,7 @@ pub(in crate::engine) fn events(
     let items: Vec<_> = element
         .events
         .iter()
-        .map(|item| (item.name.as_str(), Some(detail_doc(item, name, prefix, json))))
+        .map(|item| (item.name.as_str(), Some(detail_doc(item, name, prefix, emitter))))
         .collect();
     let doc = format!(" Events of [`{name}`].");
     let enum_code = name_enum(enum_name, &doc, " The event name as dispatched.", &items);
@@ -140,8 +141,8 @@ fn event_const_impl(element: &Element, name: &Ident, event: &Ident) -> TokenStre
 }
 
 /// The doc naming the detail type of `item`, an event of the struct `name`;
-/// the type and its reader go to `json`.
-fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> TokenStream {
+/// the type and its reader go to `emitter`.
+fn detail_doc(item: &Event, name: &Ident, prefix: &str, emitter: &mut TypeEmitter) -> TokenStream {
     let Detail::Mapped(shape) = &item.detail else {
         return TokenStream::new();
     };
@@ -151,17 +152,18 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, json: &mut Json) -> Toke
         .strip_prefix(prefix)
         .map(|event| format!("{name}{}Detail", pascal(event)))
         .filter(|name| {
-            !json.taken.0.taken.contains_key(name) && !detail_name_taken(&json.taken, shape, name)
+            !emitter.taken.0.taken.contains_key(name)
+                && !detail_name_taken(&emitter.taken, shape, name)
         });
-    let (ty, read) = typed(
-        &mut Types { json, writer: JsonWriter::Omitted },
+    let (ty, read) = type_and_reader(
+        &mut ShapeContext { emitter, writer: JsonWriter::Omitted },
         shape,
         short.as_deref().unwrap_or(&base),
     );
-    if json.interop == Interop::ClientReaders
-        && json.claim_method(ty.to_string(), MethodKind::FromEvent)
+    if emitter.interop == Interop::ClientReaders
+        && emitter.claim_method(ty.to_string(), MethodKind::FromEvent)
     {
-        json.add(from_event(&ty, &read, shape, &base));
+        emitter.emit_item(from_event(&ty, &read, shape, &base));
     }
     let ty = ty.to_string().replace(' ', "");
     let doc = if matches!(shape, crate::engine::JsonShape::Tuple(_)) {
@@ -191,11 +193,11 @@ pub(in crate::engine) fn element<'a>(
     input: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> (TokenStream, ElementFields<'a>) {
     match backend.setters() {
-        Setters::Included => element_ssr(input, backend, content, json),
-        Setters::Omitted => element_client(input, backend, content, json),
+        Setters::Included => element_ssr(input, backend, content, emitter),
+        Setters::Omitted => element_client(input, backend, content, emitter),
     }
 }
 
@@ -203,7 +205,7 @@ fn element_ssr<'a>(
     NamedElement { element, name, enums, slotted, tag, buf, opt_str, opt_num, event_enum }: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> (TokenStream, ElementFields<'a>) {
     let children = element_children(element);
     let event_reserved: &[&str] =
@@ -218,12 +220,12 @@ fn element_ssr<'a>(
     )
     .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
     let field_idents: Vec<Ident> = names.iter().map(|ident| field_ident(ident)).collect();
-    let enum_items = enum_items(element, enums, json);
+    let enum_items = enum_items(element, enums, emitter);
     let attribute_types: Vec<TokenStream> = element
         .attributes
         .iter()
         .zip(enums)
-        .map(|(attribute, id)| attribute_type(name, attribute, id.as_ref(), json))
+        .map(|(attribute, id)| attribute_type(name, attribute, id.as_ref(), emitter))
         .collect();
     #[cfg(feature = "dioxus")]
     let field_names = reserved_names.clone();
@@ -243,7 +245,7 @@ fn element_ssr<'a>(
         global_schema: globals.schema,
     };
     let setters: Vec<TokenStream> =
-        view.fields().map(|field| ssr_setter(field, (opt_str, opt_num), json)).collect();
+        view.fields().map(|field| ssr_setter(field, (opt_str, opt_num), emitter)).collect();
     let children_setters = ssr_children_setters(view.children, content);
     let global_setters = globals.setters;
     let (open, close) = (format!("<{}", element.tag), format!("</{}>", element.tag));
@@ -283,15 +285,15 @@ fn element_client<'a>(
     input: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> (TokenStream, ElementFields<'a>) {
     let NamedElement { element, name, enums, slotted, tag, .. } = input;
     let setters_mode = backend.setters();
     let vis = setters_mode.field_visibility();
     let children = element_children(element);
     let (reserved_names, field_idents) = client_names(element, children, backend);
-    let enum_items = enum_items(element, enums, json);
-    let (fields, attribute_types) = client_fields(&input, &field_idents, setters_mode, json);
+    let enum_items = enum_items(element, enums, emitter);
+    let (fields, attribute_types) = client_fields(&input, &field_idents, setters_mode, emitter);
     #[cfg(feature = "dioxus")]
     let field_names = reserved_names.clone();
     let view = ElementFields {
@@ -305,8 +307,10 @@ fn element_client<'a>(
         #[cfg(feature = "maud")]
         global_schema: TokenStream::new(),
     };
-    let renders: Vec<TokenStream> =
-        view.fields().map(|field| render_attribute(field.attribute, field.ident, json)).collect();
+    let renders: Vec<TokenStream> = view
+        .fields()
+        .map(|field| render_attribute(field.attribute, field.ident, emitter))
+        .collect();
     let [children_field, children_render, children_setter] =
         children_parts(view.children, content, &vis);
     let (taken, (slot_fields, slot_renders, slot_setters)) =
@@ -326,7 +330,7 @@ fn element_client<'a>(
         writer,
     } = globals(globals_input);
     if let Some(helper) = writer {
-        json.require(helper);
+        emitter.require_writer(helper);
     }
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
@@ -395,7 +399,7 @@ fn client_fields(
     named: &NamedElement<'_>,
     field_idents: &[Ident],
     setters_mode: Setters,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> (Vec<TokenStream>, Vec<TokenStream>) {
     named
         .element
@@ -407,7 +411,7 @@ fn client_fields(
             field(
                 attribute,
                 field_name,
-                attribute_type(named.name, attribute, id.as_ref(), json),
+                attribute_type(named.name, attribute, id.as_ref(), emitter),
                 setters_mode,
             )
         })
@@ -446,7 +450,7 @@ fn ssr_parameter(method: &Ident) -> Ident {
 fn ssr_setter(
     FieldCode { ident: method, ty: base, attribute }: FieldCode<'_>,
     (opt_str, opt_num): (Option<&Ident>, Option<&Ident>),
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> TokenStream {
     let field = ssr_parameter(method);
     let doc = docs(attribute.description.as_deref());
@@ -480,7 +484,7 @@ fn ssr_setter(
             },
         ),
         AttributeFormat::Number => {
-            json.require(Helper::JsNumber);
+            emitter.require_writer(WriterHelper::JsNumber);
             (
                 quote! { impl #opt_num_ty },
                 quote! {
@@ -491,7 +495,7 @@ fn ssr_setter(
             )
         }
         AttributeFormat::Json(shape) => {
-            let write = write(json, shape, &format_ident!("value"));
+            let write = json_write_tokens(emitter, shape, &format_ident!("value"));
             (
                 quote! { impl Into<Option<#base>> },
                 quote! {
@@ -689,14 +693,18 @@ fn children_parts(
 }
 
 /// The enums of the union attributes of `element`; `enums` names them.
-fn enum_items(element: &Element, enums: &[Option<Ident>], json: &mut Json) -> Vec<TokenStream> {
+fn enum_items(
+    element: &Element,
+    enums: &[Option<Ident>],
+    emitter: &mut TypeEmitter,
+) -> Vec<TokenStream> {
     element
         .attributes
         .iter()
         .zip(enums)
         .filter_map(|(attribute, id)| match (&attribute.ty.kind, id) {
             (ValueKind::Union(members), Some(id)) => {
-                Some(union_enum(id, attribute.description.as_deref(), members, json))
+                Some(union_enum(id, attribute.description.as_deref(), members, emitter))
             }
             _ => None,
         })
@@ -821,7 +829,7 @@ fn slotted_parts(
     (fields, renders, setters)
 }
 
-/// What [`element`] leaves for ports: the field names and Rust types of the
+/// What [`element`] leaves for backends: the field names and Rust types of the
 /// attributes, the names taken before the slots and whether it has children.
 pub(in crate::engine) struct ElementFields<'a> {
     element: &'a Element,
@@ -865,14 +873,14 @@ fn attribute_type(
     element: &Ident,
     attribute: &Attribute,
     ty: Option<&Ident>,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> TokenStream {
     match (&attribute.ty.kind, ty) {
         (ValueKind::Union(_) | ValueKind::Alias { .. }, Some(ty)) => {
             quote! { #ty }
         }
         (ValueKind::Json(shape), _) => {
-            json.ty(shape, &format!("{element}{}", pascal(&attribute.name)))
+            emitter.attribute_type(shape, &format!("{element}{}", pascal(&attribute.name)))
         }
         (ValueKind::Number, _) => quote! { f64 },
         (ValueKind::Boolean, _) => quote! { bool },
@@ -940,7 +948,7 @@ pub(in crate::engine) fn field(
 pub(in crate::engine) fn render_attribute(
     attribute: &Attribute,
     field: &Ident,
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> TokenStream {
     let bare = format!(" {}", attribute.name);
     let open = format!(" {}=\"", attribute.name);
@@ -948,23 +956,25 @@ pub(in crate::engine) fn render_attribute(
         AttributeFormat::Flag => {
             return quote! { if self.#field { f.write_str(#bare)?; } };
         }
-        AttributeFormat::Text => (quote! { write_escaped(f, value)?; }, Helper::WriteEscaped),
-        AttributeFormat::Number => (quote! { write_js_number(f, *value)?; }, Helper::JsNumber),
+        AttributeFormat::Text => (quote! { write_escaped(f, value)?; }, WriterHelper::Escaped),
+        AttributeFormat::Number => {
+            (quote! { write_js_number(f, *value)?; }, WriterHelper::JsNumber)
+        }
         AttributeFormat::Json(shape) => {
-            let write = write(json, shape, &format_ident!("value"));
+            let write = json_write_tokens(emitter, shape, &format_ident!("value"));
             (
                 quote! { let out = &mut String::new(); #write write_escaped(f, out)?; },
-                Helper::WriteEscaped,
+                WriterHelper::Escaped,
             )
         }
         AttributeFormat::Open => {
-            (quote! { write_escaped_display(f, value)?; }, Helper::WriteEscaped)
+            (quote! { write_escaped_display(f, value)?; }, WriterHelper::Escaped)
         }
         AttributeFormat::Literals => {
-            (quote! { write_escaped(f, value.as_str())?; }, Helper::WriteEscaped)
+            (quote! { write_escaped(f, value.as_str())?; }, WriterHelper::Escaped)
         }
     };
-    json.require(helper);
+    emitter.require_writer(helper);
     let body = quote! { f.write_str(#open)?; #write f.write_str("\"")?; };
     quote! { if let Some(value) = &self.#field { #body } }
 }

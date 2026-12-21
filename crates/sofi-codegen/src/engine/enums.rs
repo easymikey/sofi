@@ -1,19 +1,20 @@
 //! Enums for literal unions and their variant names.
 
 use crate::engine::{
-    Helper, Ident, Json, Names, TokenStream, UnionMember, docs, format_ident, pascal, quote,
+    Ident, Names, TokenStream, TypeEmitter, UnionMember, WriterHelper, docs, format_ident, pascal,
+    quote,
 };
 
 /// The enum `name` of `members`; `Display` of a number member calls
-/// `js_number`, which goes to `json`.
+/// `js_number`, which goes to `emitter`.
 pub(in crate::engine) fn union_enum(
     name: &Ident,
     description: Option<&str>,
     members: &[UnionMember],
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> TokenStream {
     let doc = docs(description);
-    let item = named_union_enum(name, members, &variants(members), json);
+    let item = named_union_enum(name, members, &variants(members), emitter);
     quote! { #doc #item }
 }
 
@@ -22,10 +23,10 @@ pub(in crate::engine) fn named_union_enum(
     name: &Ident,
     members: &[UnionMember],
     variants: &[Ident],
-    json: &mut Json,
+    emitter: &mut TypeEmitter,
 ) -> TokenStream {
     if members.iter().any(|member| matches!(member, UnionMember::Number)) {
-        json.require(Helper::JsNumber);
+        emitter.require_writer(WriterHelper::JsNumber);
     }
     let literals = members.iter().map(UnionMember::literal_text).collect::<Option<Vec<_>>>();
     if let Some(literals) = literals {
@@ -36,7 +37,7 @@ pub(in crate::engine) fn named_union_enum(
             .zip(variants)
             .filter(|&(lit, _)| crate::engine::record(&mut seen, *lit))
             .map(|(lit, variant)| quote! { #lit => Self::#variant, });
-        let serde_impls = json.serde.then(|| literal_serde_impls(name));
+        let serde_impls = emitter.serde.then(|| literal_serde_impls(name));
         return quote! {
             #[derive(Debug, Clone, PartialEq, Eq)]
             #[non_exhaustive]

@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use crate::{
     backend::{
         Access, Attribute, AttributeFormat, BackendOutput, Bodies, Children, ComponentModule,
-        ComponentOutput, Element, ElementCode, Generator, Helper, Interop, ModuleCode, Names,
-        RenderedComponents, RuntimeHelper, Scripts, Setters, can_emit_markup_tag,
+        ComponentOutput, ComponentSupport, Element, ElementCode, Generator, Interop, ModuleCode,
+        Names, RenderedComponents, Scripts, Setters, WriterHelper, can_emit_markup_tag,
         doc_attributes as docs, field_base, field_ident, indent_lines, json_value_expression,
         markup_children, markup_expr, property_type_of, slot_base,
     },
@@ -74,22 +74,21 @@ fn components_module(module: &ModuleCode<'_>) -> BackendOutput {
     let rendered = module.components(|_| true, component);
     let has = |kind| rendered.has_support(kind);
     let prelude = RenderedComponents::prelude_members(Dioxus::COMPONENT_PRELUDE);
-    let parent_import = has(RuntimeHelper::ParentImport).then(|| {
-        RenderedComponents::support_member(RuntimeHelper::ParentImport, quote! { use super::*; })
+    let parent_import = has(ComponentSupport::ParentImport).then(|| {
+        RenderedComponents::support_member(ComponentSupport::ParentImport, quote! { use super::*; })
     });
     let listener_items =
-        has(RuntimeHelper::EventListeners).then(listeners).into_iter().flatten().map(|tokens| {
-            RenderedComponents::support_member(RuntimeHelper::EventListeners, tokens)
+        has(ComponentSupport::EventListeners).then(listeners).into_iter().flatten().map(|tokens| {
+            RenderedComponents::support_member(ComponentSupport::EventListeners, tokens)
         });
     let sync_items =
-        has(RuntimeHelper::SyncedProperties).then(synced_properties).into_iter().flatten().map(
-            |tokens| RenderedComponents::support_member(RuntimeHelper::SyncedProperties, tokens),
+        has(ComponentSupport::SyncedProperties).then(synced_properties).into_iter().flatten().map(
+            |tokens| RenderedComponents::support_member(ComponentSupport::SyncedProperties, tokens),
         );
-    let binding_items = has(RuntimeHelper::ValueBinding)
-        .then(value_binding_helpers)
-        .into_iter()
-        .flatten()
-        .map(|tokens| RenderedComponents::support_member(RuntimeHelper::ValueBinding, tokens));
+    let binding_items =
+        has(ComponentSupport::ValueBinding).then(value_binding_helpers).into_iter().flatten().map(
+            |tokens| RenderedComponents::support_member(ComponentSupport::ValueBinding, tokens),
+        );
     let ir = ComponentModule {
         doc: " Dioxus components, one per element, named like the element structs.",
         members: prelude
@@ -280,10 +279,10 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         let key = &event.name;
         quote! { self::listen(&#listener_store, sofi_element, #key, #prop); }
     });
-    let support: BTreeSet<RuntimeHelper> = [
-        (!events.is_empty() || binding.is_some()).then_some(RuntimeHelper::EventListeners),
-        (!properties.is_empty()).then_some(RuntimeHelper::SyncedProperties),
-        binding.is_some().then_some(RuntimeHelper::ValueBinding),
+    let support: BTreeSet<ComponentSupport> = [
+        (!events.is_empty() || binding.is_some()).then_some(ComponentSupport::EventListeners),
+        (!properties.is_empty()).then_some(ComponentSupport::SyncedProperties),
+        binding.is_some().then_some(ComponentSupport::ValueBinding),
     ]
     .into_iter()
     .flatten()
@@ -483,7 +482,7 @@ fn attributes(
     code: &ElementCode<'_>,
     mounted: &[TokenStream],
     slot_prop: Option<&Ident>,
-) -> (Vec<(String, TokenStream)>, BTreeSet<Helper>) {
+) -> (Vec<(String, TokenStream)>, BTreeSet<WriterHelper>) {
     let onmounted = (!mounted.is_empty()).then(|| {
         (
             "onmounted".to_owned(),
@@ -496,7 +495,7 @@ fn attributes(
             },
         )
     });
-    let fields: Vec<((String, TokenStream), BTreeSet<Helper>)> = code
+    let fields: Vec<((String, TokenStream), BTreeSet<WriterHelper>)> = code
         .fields
         .iter()
         .map(|field| {
@@ -517,12 +516,12 @@ fn attributes(
 
 /// The `rsx!` attribute value for the prop `field` and the helpers it calls:
 /// `None` leaves the attribute out.
-fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<Helper>) {
+fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeSet<WriterHelper>) {
     match attribute.ty.kind.markup_format() {
         AttributeFormat::Flag => (quote! { #field.filter(|on| *on).map(|_| "") }, BTreeSet::new()),
         AttributeFormat::Text => (quote! { #field }, BTreeSet::new()),
         AttributeFormat::Number => {
-            (quote! { #field.map(self::js_number) }, BTreeSet::from([Helper::JsNumber]))
+            (quote! { #field.map(self::js_number) }, BTreeSet::from([WriterHelper::JsNumber]))
         }
         AttributeFormat::Json(shape) => {
             let BackendOutput { tokens: json, helpers, .. } =

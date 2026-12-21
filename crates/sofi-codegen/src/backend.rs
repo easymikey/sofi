@@ -263,7 +263,7 @@ pub(crate) trait Generator {
     /// filter.
     const SCRIPTS: Scripts = Scripts::Included;
     /// Whether element structs get `new()` and a setter per field, and with
-    /// them the `__sofi_globals!` macro. A client port whose users write
+    /// them the `__sofi_globals!` macro. A client backend whose users write
     /// `components::X` omits them: the structs only carry slot content.
     const SETTERS: Setters = Setters::Included;
     /// Field and setter names taken in every element struct before its own
@@ -433,7 +433,7 @@ impl fmt::Debug for dyn Erased + '_ {
 pub(crate) enum Content {
     /// The generated `Html { Text, Raw }` enum; it escapes `Text`.
     Html,
-    /// A type of the port's framework.
+    /// A type of the backend's framework.
     #[cfg(feature = "maud")]
     Foreign {
         /// The type, as written in the struct.
@@ -525,17 +525,17 @@ impl Generator for Html {
 }
 
 /// A runtime function core generates once, when some emitted code calls it.
-/// A port that calls one reports it in [`BackendOutput::helpers`].
+/// A backend that calls one reports it in [`BackendOutput::helpers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Helper {
+pub(crate) enum WriterHelper {
     /// `write_json_str`, which JSON writers of strings and maps call.
-    WriteJsonStr,
+    JsonString,
     /// `write_texts` and `write_pairs`, which `Display` calls for global
-    /// attributes. Requiring this writer also includes [`Helper::WriteEscaped`].
-    WriteGlobals,
+    /// attributes. Requiring this writer also includes [`WriterHelper::Escaped`].
+    Globals,
     /// `write_escaped(f, &str)`, which writes text with `&`, `<`, `>` and `"`
     /// escaped.
-    WriteEscaped,
+    Escaped,
     /// `js_number(f64) -> String`, which formats a number like JS `String(n)`.
     JsNumber,
 }
@@ -543,7 +543,7 @@ pub(crate) enum Helper {
 /// Module-level runtime helpers a component inside `pub mod components` can require.
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RuntimeHelper {
+pub(crate) enum ComponentSupport {
     /// `use super::*;` importing parent types and root helpers.
     ParentImport,
     /// `mounted_ref` wiring `on_ref` callbacks to mounted elements.
@@ -567,8 +567,8 @@ pub(crate) enum ComponentMemberRole {
     /// Prelude imports needed by every component in the module.
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     Prelude,
-    /// A support item needed only by components recording that [`RuntimeHelper`].
-    Support(RuntimeHelper),
+    /// A support item needed only by components recording that [`ComponentSupport`].
+    Support(ComponentSupport),
     /// The component generated for element `usize`.
     Component(usize),
 }
@@ -590,14 +590,14 @@ pub(crate) struct ComponentModule {
     /// Members of `pub mod components`, in emission order.
     pub(crate) members: Vec<ComponentMemberIr>,
     /// Support provenance recorded per element index.
-    pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
+    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
 }
 
 /// Send+Sync provenance plan retained until the module is split.
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Default)]
 pub(crate) struct ComponentModulePlan {
-    pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
+    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
     pub(crate) member_roles: Vec<ComponentMemberRole>,
 }
 
@@ -618,7 +618,7 @@ impl ComponentModule {
     }
 }
 
-/// What a port emits: code, items for the file, the helpers the code calls,
+/// What a backend emits: code, items for the file, the helpers the code calls,
 /// an optional `components` module IR, and the markup bodies behind placeholders.
 #[derive(Debug, Default)]
 pub(crate) struct BackendOutput {
@@ -627,7 +627,7 @@ pub(crate) struct BackendOutput {
     /// Items the code needs next to the generated types.
     pub(crate) items: Vec<TokenStream>,
     /// Helpers `tokens` and `items` call.
-    pub(crate) helpers: BTreeSet<Helper>,
+    pub(crate) helpers: BTreeSet<WriterHelper>,
     /// The `components` module IR when the backend builds one.
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     pub(crate) component_module: Option<ComponentModule>,
@@ -640,9 +640,9 @@ pub(crate) struct BackendOutput {
 #[derive(Debug, Default)]
 pub(crate) struct ComponentOutput {
     pub(crate) tokens: TokenStream,
-    pub(crate) helpers: BTreeSet<Helper>,
+    pub(crate) helpers: BTreeSet<WriterHelper>,
     pub(crate) bodies: Bodies,
-    pub(crate) support: BTreeSet<RuntimeHelper>,
+    pub(crate) support: BTreeSet<ComponentSupport>,
 }
 
 /// All rendered components of a module with accumulated helpers, bodies, and provenance.
@@ -650,8 +650,8 @@ pub(crate) struct ComponentOutput {
 #[derive(Debug, Default)]
 pub(crate) struct RenderedComponents {
     pub(crate) members: Vec<ComponentMemberIr>,
-    pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
-    pub(crate) helpers: BTreeSet<Helper>,
+    pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
+    pub(crate) helpers: BTreeSet<WriterHelper>,
     pub(crate) bodies: Bodies,
 }
 
@@ -663,7 +663,7 @@ fn prelude_member(stmt: &str) -> Option<ComponentMemberIr> {
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl RenderedComponents {
-    pub(crate) fn has_support(&self, support: RuntimeHelper) -> bool {
+    pub(crate) fn has_support(&self, support: ComponentSupport) -> bool {
         self.element_support.iter().any(|required| required.contains(&support))
     }
 
@@ -673,7 +673,10 @@ impl RenderedComponents {
         prelude.iter().filter_map(|stmt| prelude_member(stmt))
     }
 
-    pub(crate) fn support_member(support: RuntimeHelper, tokens: TokenStream) -> ComponentMemberIr {
+    pub(crate) fn support_member(
+        support: ComponentSupport,
+        tokens: TokenStream,
+    ) -> ComponentMemberIr {
         ComponentMemberIr { role: ComponentMemberRole::Support(support), tokens }
     }
 }
@@ -734,7 +737,7 @@ pub(crate) struct ElementCode<'a> {
     pub(crate) children: Children,
     /// The field names the struct took before its slots and global
     /// attributes: `children`, the names the backend reserves, then the
-    /// attributes. Take a port's own prop names from a clone, so they never
+    /// attributes. Take a backend's own prop names from a clone, so they never
     /// rename a slot or a global.
     #[cfg(feature = "dioxus")]
     pub(crate) field_names: &'a Names,
@@ -764,7 +767,7 @@ pub(crate) struct ModuleCode<'a> {
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 fn needs_parent_import(
     fields: &[FieldCode<'_>],
-    helpers: &BTreeSet<Helper>,
+    helpers: &BTreeSet<WriterHelper>,
     parent_types: &BTreeSet<&str>,
 ) -> bool {
     !helpers.is_empty()
@@ -786,7 +789,7 @@ fn render_element_component(
     let filtered = ElementCode { fields, ..*code };
     let mut rendered = render(&filtered);
     if needs_parent_import(&filtered.fields, &rendered.helpers, parent_types) {
-        rendered.support = &rendered.support | &BTreeSet::from([RuntimeHelper::ParentImport]);
+        rendered.support = &rendered.support | &BTreeSet::from([ComponentSupport::ParentImport]);
     }
     rendered
 }
@@ -838,13 +841,13 @@ mod tests {
 
     use crate::backend::*;
 
-    fn helpers(shape: &JsonShape) -> BTreeSet<Helper> {
+    fn helpers(shape: &JsonShape) -> BTreeSet<WriterHelper> {
         json_value_expression(shape, &Ident::new("value", Span::call_site())).helpers
     }
 
     #[test]
     fn strings_and_maps_call_write_json_str() {
-        let calls = BTreeSet::from([Helper::WriteJsonStr]);
+        let calls = BTreeSet::from([WriterHelper::JsonString]);
         assert_eq!(helpers(&JsonShape::String), calls);
         assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Boolean))), calls);
         assert_eq!(helpers(&JsonShape::Array(Box::new(JsonShape::String))), calls);
@@ -852,7 +855,7 @@ mod tests {
 
     #[test]
     fn numbers_call_js_number() {
-        assert_eq!(helpers(&JsonShape::Number), BTreeSet::from([Helper::JsNumber]));
+        assert_eq!(helpers(&JsonShape::Number), BTreeSet::from([WriterHelper::JsNumber]));
     }
 
     #[test]
@@ -863,25 +866,28 @@ mod tests {
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     #[test]
     fn shared_helpers_do_not_leak_into_unrelated_components() {
-        let parent = RuntimeHelper::ParentImport;
-        let binding = RuntimeHelper::ValueBinding;
+        let parent = ComponentSupport::ParentImport;
+        let binding = ComponentSupport::ValueBinding;
         let outputs = [
             ComponentOutput {
                 tokens: quote::quote!(first),
-                helpers: BTreeSet::from([Helper::WriteEscaped]),
+                helpers: BTreeSet::from([WriterHelper::Escaped]),
                 support: BTreeSet::from([parent]),
                 ..ComponentOutput::default()
             },
             ComponentOutput { tokens: quote::quote!(second), ..ComponentOutput::default() },
             ComponentOutput {
                 tokens: quote::quote!(third),
-                helpers: BTreeSet::from([Helper::WriteEscaped, Helper::JsNumber]),
+                helpers: BTreeSet::from([WriterHelper::Escaped, WriterHelper::JsNumber]),
                 support: BTreeSet::from([parent, binding]),
                 ..ComponentOutput::default()
             },
         ];
         let components = collect_components(outputs.into_iter());
-        assert_eq!(components.helpers, BTreeSet::from([Helper::WriteEscaped, Helper::JsNumber]));
+        assert_eq!(
+            components.helpers,
+            BTreeSet::from([WriterHelper::Escaped, WriterHelper::JsNumber])
+        );
         assert!(components.has_support(parent));
         assert!(components.has_support(binding));
         assert_eq!(

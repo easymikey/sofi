@@ -20,7 +20,10 @@ fn files(path: PathBuf, excluded: &[PathBuf], matches: fn(&Path) -> bool) -> Vec
 }
 
 // Visit actual Rust attributes, not doc examples, strings or tokens emitted by quote!.
-struct Suppressions(bool);
+#[derive(Default)]
+struct LintSuppressions {
+    found: bool,
+}
 
 fn suppresses_lint(meta: &Meta) -> bool {
     let Some(name) = meta.path().get_ident().map(IdentExt::unraw) else { return false };
@@ -36,9 +39,9 @@ fn suppresses_lint(meta: &Meta) -> bool {
     args.iter().skip(1).any(suppresses_lint)
 }
 
-impl<'ast> Visit<'ast> for Suppressions {
+impl<'ast> Visit<'ast> for LintSuppressions {
     fn visit_attribute(&mut self, i: &'ast syn::Attribute) {
-        self.0 |= suppresses_lint(&i.meta);
+        self.found |= suppresses_lint(&i.meta);
     }
 }
 
@@ -82,9 +85,9 @@ fn has_parent_path(file: &syn::File) -> bool {
 
 fn has_suppression(path: &Path) -> bool {
     let file = parse_source(path);
-    let mut suppressions = Suppressions(false);
+    let mut suppressions = LintSuppressions::default();
     suppressions.visit_file(&file);
-    suppressions.0
+    suppressions.found
 }
 
 // Any new external dependency of the bottom layer needs review for IO.
@@ -195,7 +198,10 @@ fn permitted_omission(shell: &str, key: &str, path: &str) -> bool {
 }
 
 // Clippy grants the four build-host methods per crate, not per module.
-struct HostAccess(bool);
+#[derive(Default)]
+struct HostAccess {
+    found: bool,
+}
 
 fn host_name(ident: &syn::Ident) -> bool {
     let name = ident.unraw();
@@ -205,18 +211,18 @@ fn host_name(ident: &syn::Ident) -> bool {
 impl<'ast> Visit<'ast> for HostAccess {
     fn visit_path(&mut self, i: &'ast syn::Path) {
         // A bare identifier may name a local binding or the compile-time env! macro.
-        self.0 |= i.segments.len() > 1 && i.segments.iter().any(|part| host_name(&part.ident));
+        self.found |= i.segments.len() > 1 && i.segments.iter().any(|part| host_name(&part.ident));
         syn::visit::visit_path(self, i);
     }
 
     fn visit_macro(&mut self, i: &'ast syn::Macro) {
         // A writer or environment read may be an argument to writeln! or another macro.
         let arguments = i.parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated);
-        self.0 |= arguments.is_ok_and(|args| args.iter().any(host_argument));
+        self.found |= arguments.is_ok_and(|args| args.iter().any(host_argument));
     }
 
     fn visit_use_tree(&mut self, i: &'ast syn::UseTree) {
-        self.0 |= match i {
+        self.found |= match i {
             syn::UseTree::Path(path) => host_name(&path.ident),
             syn::UseTree::Name(name) => host_name(&name.ident),
             syn::UseTree::Rename(rename) => host_name(&rename.ident),
@@ -227,15 +233,15 @@ impl<'ast> Visit<'ast> for HostAccess {
 }
 
 fn host_argument(expression: &syn::Expr) -> bool {
-    let mut access = HostAccess(false);
+    let mut access = HostAccess::default();
     access.visit_expr(expression);
-    access.0
+    access.found
 }
 
 fn accesses_host(source: &str) -> bool {
-    let mut access = HostAccess(false);
+    let mut access = HostAccess::default();
     access.visit_file(&syn::parse_file(source).unwrap());
-    access.0
+    access.found
 }
 
 fn banned_path(value: &toml_edit::Value) -> &str {

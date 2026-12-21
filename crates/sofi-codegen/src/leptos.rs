@@ -4,10 +4,11 @@ use crate::backend::{changed_binding, encode_binding, value_binding, value_bindi
 use crate::{
     backend::{
         Access, AttributeFormat, BackendOutput, Bodies, Children, ComponentModule, ComponentOutput,
-        Element, ElementCode, Generator, Helper, Interop, ModuleCode, Names, PropertyStorage,
-        RenderedComponents, RuntimeHelper, Scripts, Setters, Unsupported, ValueBinding, ValueKind,
-        can_emit_markup_tag, doc_attributes as docs, field_base, field_ident, indent_lines,
-        json_value_expression, markup_children, markup_expr, property_type_of, slot_base,
+        ComponentSupport, Element, ElementCode, Generator, Interop, ModuleCode, Names,
+        PropertyStorage, RenderedComponents, Scripts, Setters, Unsupported, ValueBinding,
+        ValueKind, WriterHelper, can_emit_markup_tag, doc_attributes as docs, field_base,
+        field_ident, indent_lines, json_value_expression, markup_children, markup_expr,
+        property_type_of, slot_base,
     },
     engine::code_text,
 };
@@ -56,12 +57,12 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
     let rendered = module.components(attribute_name, component);
     let has = |kind| rendered.has_support(kind);
     let prelude = RenderedComponents::prelude_members(Leptos::COMPONENT_PRELUDE);
-    let parent_import = has(RuntimeHelper::ParentImport).then(|| {
-        RenderedComponents::support_member(RuntimeHelper::ParentImport, quote! { use super::*; })
+    let parent_import = has(ComponentSupport::ParentImport).then(|| {
+        RenderedComponents::support_member(ComponentSupport::ParentImport, quote! { use super::*; })
     });
-    let mounted_ref = has(RuntimeHelper::MountedRef).then(|| {
+    let mounted_ref = has(ComponentSupport::MountedRef).then(|| {
         RenderedComponents::support_member(
-            RuntimeHelper::MountedRef,
+            ComponentSupport::MountedRef,
             quote! {
                 fn mounted_ref<R: From<web_sys::Element> + 'static>(
                     callback: Option<leptos::prelude::UnsyncCallback<(R,)>>,
@@ -77,11 +78,10 @@ fn components(module: &ModuleCode<'_>) -> BackendOutput {
             },
         )
     });
-    let binding_helpers = has(RuntimeHelper::ValueBinding)
-        .then(value_binding_helpers)
-        .into_iter()
-        .flatten()
-        .map(|tokens| RenderedComponents::support_member(RuntimeHelper::ValueBinding, tokens));
+    let binding_helpers =
+        has(ComponentSupport::ValueBinding).then(value_binding_helpers).into_iter().flatten().map(
+            |tokens| RenderedComponents::support_member(ComponentSupport::ValueBinding, tokens),
+        );
     let ir = ComponentModule {
         doc: " Leptos components wrapping the elements, for client-side rendering.",
         members: prelude
@@ -167,7 +167,7 @@ fn view_body(tag: &str, attributes: &[TokenStream], children: &[String]) -> Stri
 fn attribute_props(
     fields: &[crate::backend::FieldCode<'_>],
     taken: Names,
-) -> (Names, Vec<PropBinding>, BTreeSet<Helper>) {
+) -> (Names, Vec<PropBinding>, BTreeSet<WriterHelper>) {
     let (taken, parts) = taken.thread(fields, |taken, field| {
         let (attribute, ty) = (field.attribute, field.ty);
         let prop = taken.next(&field_base(&attribute.name));
@@ -231,9 +231,9 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         let prop = taken.next("bind_value");
         binding_entries(&prop, &binding)
     });
-    let support: BTreeSet<RuntimeHelper> = [
-        mounted.is_some().then_some(RuntimeHelper::MountedRef),
-        binding.is_some().then_some(RuntimeHelper::ValueBinding),
+    let support: BTreeSet<ComponentSupport> = [
+        mounted.is_some().then_some(ComponentSupport::MountedRef),
+        binding.is_some().then_some(ComponentSupport::ValueBinding),
     ]
     .into_iter()
     .flatten()
@@ -423,12 +423,12 @@ fn events(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
 
 /// The expression turning `value: T` into `Option<String>`, `None` for an
 /// absent boolean attribute, and the helpers it calls.
-fn attribute_value(kind: &ValueKind) -> (TokenStream, BTreeSet<Helper>) {
+fn attribute_value(kind: &ValueKind) -> (TokenStream, BTreeSet<WriterHelper>) {
     match kind.markup_format() {
         AttributeFormat::Flag => (quote! { value.then(String::new) }, BTreeSet::new()),
         AttributeFormat::Text => (quote! { Some(value) }, BTreeSet::new()),
         AttributeFormat::Number => {
-            (quote! { Some(self::js_number(value)) }, BTreeSet::from([Helper::JsNumber]))
+            (quote! { Some(self::js_number(value)) }, BTreeSet::from([WriterHelper::JsNumber]))
         }
         AttributeFormat::Json(shape) => {
             let BackendOutput { tokens: json, helpers, .. } =

@@ -1,6 +1,6 @@
 use quote::quote;
 
-use crate::backend::{self, Element, Helper};
+use crate::backend::{self, Element, WriterHelper};
 
 /// `askama::filters::HtmlSafe` and `askama::FastWritable` for each element,
 /// `Html`, and `script_tags_markup`.
@@ -48,7 +48,7 @@ fn askama_module_items(module: &backend::ModuleCode<'_>) -> backend::BackendOutp
     let mut output = backend::BackendOutput::default();
     let html_impls = if let Some(html) = module.html {
         output.helpers =
-            &output.helpers | &std::collections::BTreeSet::from([Helper::WriteEscaped]);
+            &output.helpers | &std::collections::BTreeSet::from([WriterHelper::Escaped]);
         html_safe_impl(html)
     } else {
         quote! {}

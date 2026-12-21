@@ -15,7 +15,7 @@ pub(in crate::engine) enum GenerationError {
     #[cfg(feature = "pretty")]
     #[error("cannot put elements behind features as {0} names them")]
     SharedNamesElement(String),
-    /// A port emitted two markup bodies under one placeholder.
+    /// A backend emitted two markup bodies under one placeholder.
     #[error("two markup bodies for {0}")]
     DuplicateBody(String),
     /// A doc, a string or a markup body contains the text of a placeholder.
