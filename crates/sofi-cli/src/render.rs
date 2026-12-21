@@ -1,18 +1,18 @@
-//! Renders CLI diagnostics. In JSON mode, each record includes a `kind` and
-//! the nearest available help. In text mode, terminal stderr gets ANSI
-//! colour unless `NO_COLOR` is set.
+//! Renders CLI diagnostics. JSON records include a `kind` and the nearest
+//! available help. Only text diagnostics use the stderr color policy.
 
 use core::error::Error;
 use core::fmt;
 use core::iter::successors;
 use core::num::NonZeroUsize;
-use std::io::IsTerminal as _;
 
 use miette::{Diagnostic, GraphicalReportHandler, GraphicalTheme, Severity, SourceCode};
 use serde_json::{Value, json};
 use sofi_core::diagnostics;
 
 pub(crate) use sofi_core::report::Format;
+
+use crate::color::ColorChoice;
 
 /// Keep the generator's display and source chain intact while exposing its typed code.
 #[derive(Debug, thiserror::Error)]
@@ -55,16 +55,19 @@ impl SourceCode for GenerationError<'_> {
 }
 
 /// A diagnostic as it appears in text mode.
-struct TextDiagnostic<'a>(&'a dyn Diagnostic);
+struct TextDiagnostic<'a> {
+    error: &'a dyn Diagnostic,
+    color: ColorChoice,
+}
 
 impl fmt::Display for TextDiagnostic<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        GraphicalReportHandler::new_themed(theme())
+        GraphicalReportHandler::new_themed(theme(self.color))
             .with_urls(false)
             .with_wrap_lines(false)
             // Neighbouring configuration lines may contain credentials.
             .with_context_lines(0)
-            .render_report(f, &TextNode::new(self.0))
+            .render_report(f, &TextNode::new(self.error))
     }
 }
 
@@ -277,12 +280,8 @@ fn related_chain(error: &dyn Diagnostic) -> impl Iterator<Item = &dyn Diagnostic
     successors(Some(error), |node| node.diagnostic_source()).flat_map(own_related)
 }
 
-fn theme() -> GraphicalTheme {
-    if !cfg!(test) && std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
-        GraphicalTheme::unicode()
-    } else {
-        GraphicalTheme::unicode_nocolor()
-    }
+fn theme(color: ColorChoice) -> GraphicalTheme {
+    if color.use_color() { GraphicalTheme::unicode() } else { GraphicalTheme::unicode_nocolor() }
 }
 
 enum Cause<'a> {
@@ -301,10 +300,21 @@ fn diagnostic_causes(error: &dyn Diagnostic) -> impl Iterator<Item = Cause<'_>> 
     .skip(1)
 }
 
-/// Renders a graphical report in text mode or one compact record in JSON mode.
+/// Renders a diagnostic with automatic stderr color detection.
 pub(crate) fn render(error: &dyn Diagnostic, format: Format) -> Vec<String> {
+    render_with_color(error, format, ColorChoice::auto())
+}
+
+/// Renders a graphical report in text mode or one compact record in JSON mode.
+pub(crate) fn render_with_color(
+    error: &dyn Diagnostic,
+    format: Format,
+    color: ColorChoice,
+) -> Vec<String> {
     match format {
-        Format::Text => TextDiagnostic(error).to_string().lines().map(str::to_owned).collect(),
+        Format::Text => {
+            TextDiagnostic { error, color }.to_string().lines().map(str::to_owned).collect()
+        }
         Format::Json => vec![json_report(error, None, true).to_string()],
     }
 }
@@ -396,8 +406,9 @@ mod tests {
         package_name::PackageId,
     };
 
+    use crate::color::ColorChoice;
     use crate::generate::report::render_errors;
-    use crate::render::{Format, GenerationError, render};
+    use crate::render::{Format, GenerationError, render, render_with_color};
 
     const INVALID_TOML: &str = "[package]\ntoken = 'private-marker' !";
 
@@ -585,6 +596,20 @@ mod tests {
             [
                 r#"{"message":"cannot download @acme/ui 1.0.0","severity":"error","causes":["connection refused"],"help":"check the network","labels":[],"related":[],"kind":"error"}"#
             ]
+        );
+    }
+
+    #[test]
+    fn color_overrides_affect_only_text_diagnostics() {
+        let error = MietteDiagnostic::new("bad arguments").with_code("SOFI0001");
+        let always = render_with_color(&error, Format::Text, ColorChoice::Always).join("\n");
+        let never = render_with_color(&error, Format::Text, ColorChoice::Never).join("\n");
+        assert!(always.contains("\x1b["), "{always:?}");
+        assert!(!never.contains('\x1b'), "{never:?}");
+        assert!(never.contains("bad arguments"));
+        assert_eq!(
+            render_with_color(&error, Format::Json, ColorChoice::Always),
+            render(&error, Format::Json)
         );
     }
 

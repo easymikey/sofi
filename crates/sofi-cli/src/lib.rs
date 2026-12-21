@@ -13,6 +13,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod color;
 mod error;
 mod explain;
 mod generate;
@@ -59,6 +60,7 @@ pub fn command() -> ExitCode {
         Ok(matches) => matches,
         Err(error) => return print_clap(error),
     };
+    let _color = color::ColorChoice::from_matches(&matches);
     if let Some(args) = matches.subcommand_matches("explain") {
         return explain::run(args);
     }
