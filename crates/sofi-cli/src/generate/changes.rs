@@ -12,6 +12,7 @@ use sofi_core::{
     },
     validated::NonEmptyVec,
 };
+use sofi_fs::OutputStatus;
 
 use super::job::{Job, JobOutput};
 
@@ -101,7 +102,6 @@ fn read_checked_entry(
     path: PathBuf,
     generated: &mut CodegenOutput,
 ) -> Result<Option<(PathBuf, DiskEntry)>, Error> {
-    use sofi_fs::OutputStatus;
     let full = root.join(&path);
     check_read(root, &full)?;
     let failed = |source| Error::Read { path: full.clone(), source };
