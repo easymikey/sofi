@@ -36,19 +36,17 @@ pub mod tooling;
 pub(crate) use global_attributes::ssr_schema;
 mod idents;
 mod json;
+mod plan;
 mod pretty;
 mod scripts;
 
-use content::{
-    ElementContent, SlotTypes, element_content, html_enum, slot_items, slot_types, write_escaped,
-};
-use css::{StyleTypes, style, style_types, tokens_module};
+use content::{ElementContent, SlotTypes, html_enum, slot_items, write_escaped};
+use css::{style, tokens_module};
 use docs::{allow_generated, write_raw_items};
 pub(crate) use docs::{code_text, docs};
 use docs::{deprecation, element_docs, prose_text, touches_deprecated};
 use element::{
     ElementFields, NamedElement, element, event_struct, events, properties, property_struct,
-    struct_names,
 };
 use enums::{other_variant, union_enum, variants};
 use error::GenerationError;
@@ -68,6 +66,9 @@ pub(crate) use json::json_write_statements;
 use json::{
     AliasRef, Json, JsonWriter, Types, alias, js_number, some, typed, write, write_json_str,
 };
+use plan::ModuleNames;
+#[cfg(feature = "tooling")]
+use plan::element_struct_names;
 pub(crate) use pretty::Bodies;
 use pretty::VerifiedBodies;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -553,68 +554,50 @@ fn generate_module(
     input: &PreparedModule<'_>,
 ) -> Result<ModuleOutput, GenerationError> {
     let elements = input.elements;
-    let imports = input.imports.as_ref();
-    let strip_prefix = input.strip_prefix;
-    let mut json = Json::new(backend.interop(), input.serde);
-    let (property, event, tag, style_types) =
-        reserve_metadata(elements, backend, (imports.is_some(), input.meta), &mut json.taken);
-    let (structs, diagnostics) = struct_names(elements, backend, &mut json.taken, strip_prefix);
-    let refs = alloc_refs(&structs, backend, &mut json);
-    let (content, html_ident) = element_content(backend.content(), elements, &mut json.taken);
-    let slotted = slot_types(elements, &mut json.taken, backend.setters());
-    let (buf_name, opt_str, opt_num) = opt_idents(elements, backend.setters(), &mut json.taken);
-    let event_enums = event_enum_idents(elements, &structs, &mut json.taken);
-    let (enums, alias_items) = attribute_enums(elements, &structs, &mut json);
+    let (names, taken) = ModuleNames::plan(input, backend);
+    let builders = &names.builders;
+    let mut json = Json::new(backend.interop(), input.serde, taken);
+    let (enums, alias_items) = attribute_enums(elements, &builders.structs, &mut json);
     let alias_items = alias_items.into_iter().flatten().flatten();
-    let (tag_variants, scripts) = scripts::items(input, &structs, tag.as_ref()).unzip();
+    let (tag_variants, scripts) =
+        scripts::items(input, &builders.structs, builders.tag.as_ref()).unzip();
     let element_ctx = ElementGenContext {
-        elements,
-        structs: &structs,
-        enums: &enums,
-        property: property.as_ref(),
-        style_types: &style_types,
-        slotted: slotted.as_ref(),
-        tag: tag.as_ref(),
-        tag_variants: tag_variants.as_deref(),
-        buf: buf_name.as_ref(),
-        opt_str: opt_str.as_ref(),
-        opt_num: opt_num.as_ref(),
-        event_enums: &event_enums,
+        input,
         backend,
-        content: &content,
-        #[cfg(feature = "maud")]
-        bundle_url: input.bundle_url,
-        #[cfg(feature = "maud")]
-        data_attributes: input.data_attributes,
-        #[cfg(feature = "askama")]
-        html: html_ident.as_ref(),
+        names: &names,
+        enums: &enums,
+        tag_variants: tag_variants.as_deref(),
     };
     let (items, element_fields) = generate_elements(&element_ctx, &mut json);
-    let events = all_events(elements, &structs, (event.as_ref(), &event_enums), &mut json);
-    let codes: Vec<_> =
-        element_fields.iter().zip(&refs).map(|(fields, name)| fields.code(name.as_ref())).collect();
+    let events = all_events(elements, &names, &mut json);
+    let codes: Vec<_> = element_fields
+        .iter()
+        .zip(&names.refs)
+        .map(|(fields, name)| fields.code(name.as_ref()))
+        .collect();
     let handles = client_ref::handles(&codes, &mut json);
     let (renders, module) = backend_items(
         &element_ctx,
         &codes,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        &json,
+        &json.taken,
     );
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     let (module, components) = with_components(module);
-    let html = html_ident
-        .as_ref()
-        .map(|name| html_enum(name, &json.taken.fresh("Renders"), &structs, backend.setters()));
+    // A user-defined type named `Renders` takes precedence over the marker trait.
+    let html = names.html.as_ref().map(|name| {
+        html_enum(name, &json.taken.fresh("Renders"), &builders.structs, backend.setters())
+    });
     if html.is_some()
-        || buf_name.is_some()
-        || (tag.is_some() && !(elements.is_empty() && input.dependencies.is_empty()))
+        || names.setters.is_some()
+        || (builders.tag.is_some() && !(elements.is_empty() && input.dependencies.is_empty()))
     {
         json.require(Helper::WriteEscaped);
     }
     let output = json.finish(module);
-    let prelude = module_prelude(&element_ctx, html.as_ref(), event.as_ref(), &output.helpers);
-    let import_map_code = imports.map(|imports| crate::import_map(&imports.json));
-    let tokens_mod = tokens_module(input.tokens_css, strip_prefix);
+    let prelude = module_prelude(&element_ctx, html.as_ref(), &output.helpers);
+    let import_map_code = input.imports.as_ref().map(|imports| crate::import_map(&imports.json));
+    let tokens_mod = tokens_module(input.tokens_css, input.strip_prefix);
     let types = output.items;
     let module_tokens = output.tokens;
     let helpers = output.helpers.iter().map(|helper| helper.item());
@@ -636,97 +619,34 @@ fn generate_module(
         (tokens, output.bodies),
         (input.source, backend.header_note()),
         #[cfg(feature = "pretty")]
-        refs,
+        names.refs,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
         components,
     )?;
     Ok(ModuleOutput {
         source,
-        diagnostics,
+        diagnostics: names.builders.diagnostics,
         #[cfg(any(feature = "pretty", feature = "build"))]
-        structs: structs.iter().map(ToString::to_string).collect(),
+        structs: names.builders.structs.iter().map(ToString::to_string).collect(),
         #[cfg(feature = "build")]
         tag_variants,
     })
 }
 
-/// Computes the Rust struct name (`Ident` string) each element in `elements` would get.
-#[cfg(feature = "tooling")]
-fn element_struct_names(
-    elements: &[Element],
-    backend: &dyn Erased,
-    (imports, strip_prefix, meta): (bool, Option<&str>, bool),
-) -> Vec<String> {
-    let json = &mut Json::new(backend.interop(), false);
-    drop(reserve_metadata(elements, backend, (imports, meta), &mut json.taken));
-    let (structs, _) = struct_names(elements, backend, &mut json.taken, strip_prefix);
-    structs.into_iter().map(|id| id.to_string()).collect()
-}
-
-// `--used` must reserve exactly the same names, in the same order, as generation.
-fn reserve_metadata(
-    elements: &[Element],
-    backend: &dyn Erased,
-    (imports, meta): (bool, bool),
-    taken: &mut TypeNames,
-) -> (Option<Ident>, Option<Ident>, Option<Ident>, StyleTypes) {
-    let meta = meta || backend.setters() == Setters::Omitted;
-    let property = (meta && elements.iter().any(|el| !el.properties.is_empty()))
-        .then(|| taken.fresh("Property"));
-    let event =
-        (meta && elements.iter().any(|el| !el.events.is_empty())).then(|| taken.fresh("Event"));
-    let tag = (imports && backend.scripts() == Scripts::Included).then(|| taken.fresh("Tag"));
-    (property, event, tag, style_types(elements, taken, meta))
-}
-
-fn opt_idents(
-    elements: &[Element],
-    setters: Setters,
-    taken: &mut TypeNames,
-) -> (Option<Ident>, Option<Ident>, Option<Ident>) {
-    if setters != Setters::Included || elements.is_empty() {
-        return (None, None, None);
-    }
-    let has_num = elements.iter().any(has_number_attr);
-    (
-        Some(taken.fresh("ElementBuf")),
-        Some(taken.fresh("OptStr")),
-        has_num.then(|| taken.fresh("OptNum")),
-    )
-}
-
-fn has_number_attr(element: &Element) -> bool {
-    element
-        .attributes
-        .iter()
-        .any(|attr| matches!(attr.ty.kind.markup_format(), crate::ir::AttributeFormat::Number))
-}
-
-fn event_enum_idents(
-    elements: &[Element],
-    structs: &[Ident],
-    taken: &mut TypeNames,
-) -> Vec<Option<Ident>> {
-    elements
-        .iter()
-        .zip(structs)
-        .map(|(el, name)| (!el.events.is_empty()).then(|| taken.fresh(&format!("{name}Event"))))
-        .collect()
-}
-
 fn module_prelude(
     ctx: &ElementGenContext<'_>,
     html: Option<&TokenStream>,
-    event: Option<&Ident>,
     helpers: &std::collections::BTreeSet<Helper>,
 ) -> TokenStream {
-    let property = ctx.property.map(property_struct);
-    let slot_code = ctx.slotted.map(slot_items);
-    let event = event.map(event_struct);
-    let style_structs = ctx.style_types.structs();
-    let buf_code = ctx.buf.map(|b| element_buf(b, helpers.contains(&Helper::JsNumber)));
-    let opt_traits_code = ctx.opt_str.map(|s| opt_traits(s, ctx.opt_num));
-    let globals = ctx.buf.map(|_| globals_macro(ctx.elements.iter().any(touches_deprecated)));
+    let builders = &ctx.names.builders;
+    let property = builders.property.as_ref().map(property_struct);
+    let slot_code = ctx.names.slotted.as_ref().map(slot_items);
+    let event = builders.event.as_ref().map(event_struct);
+    let style_structs = builders.style_types.structs();
+    let setters = ctx.names.setters.as_ref();
+    let buf_code = setters.map(|s| element_buf(&s.buf, helpers.contains(&Helper::JsNumber)));
+    let opt_traits_code = setters.map(|s| opt_traits(&s.opt_str, s.opt_num.as_ref()));
+    let globals = setters.map(|_| globals_macro(ctx.input.elements.iter().any(touches_deprecated)));
     quote! {
         #globals
         #buf_code
@@ -737,16 +657,6 @@ fn module_prelude(
         #event
         #style_structs
     }
-}
-
-fn alloc_refs(structs: &[Ident], backend: &dyn Erased, json: &mut Json) -> Vec<Option<Ident>> {
-    structs
-        .iter()
-        .map(|name| {
-            (backend.interop() == Interop::ClientReaders)
-                .then(|| json.taken.fresh(&format!("{name}Ref")))
-        })
-        .collect()
 }
 
 fn build_module_source(
@@ -772,55 +682,47 @@ fn build_module_source(
 }
 
 struct ElementGenContext<'a> {
-    elements: &'a [Element],
-    structs: &'a [Ident],
-    enums: &'a [Vec<Option<Ident>>],
-    property: Option<&'a Ident>,
-    style_types: &'a StyleTypes,
-    slotted: Option<&'a SlotTypes>,
-    tag: Option<&'a Ident>,
-    tag_variants: Option<&'a [Ident]>,
-    buf: Option<&'a Ident>,
-    opt_str: Option<&'a Ident>,
-    opt_num: Option<&'a Ident>,
-    event_enums: &'a [Option<Ident>],
+    input: &'a PreparedModule<'a>,
     backend: &'a dyn Erased,
-    content: &'a ElementContent,
-    #[cfg(feature = "maud")]
-    bundle_url: Option<&'a str>,
-    #[cfg(feature = "maud")]
-    data_attributes: Option<&'a DataAttributes>,
-    #[cfg(feature = "askama")]
-    html: Option<&'a Ident>,
+    names: &'a ModuleNames,
+    enums: &'a [Vec<Option<Ident>>],
+    tag_variants: Option<&'a [Ident]>,
 }
 
 fn generate_elements<'a>(
     ctx: &ElementGenContext<'a>,
     json: &mut Json,
 ) -> (Vec<TokenStream>, Vec<ElementFields<'a>>) {
-    ctx.elements
+    let names = ctx.names;
+    let builders = &names.builders;
+    let setters = names.setters.as_ref();
+    let opt_str = setters.map(|s| &s.opt_str);
+    ctx.input
+        .elements
         .iter()
-        .zip(ctx.structs)
+        .zip(&builders.structs)
         .zip(ctx.enums)
         .enumerate()
         .map(|(index, ((item, name), enums))| {
-            let element_tag =
-                ctx.tag.zip(ctx.tag_variants.and_then(|variants| variants.get(index)));
-            let event_enum = ctx.event_enums.get(index).and_then(Option::as_ref);
-            let named = NamedElement {
+            let element_tag = builders
+                .tag
+                .as_ref()
+                .zip(ctx.tag_variants.and_then(|variants| variants.get(index)));
+            let event_enum = names.event_enums.get(index).and_then(Option::as_ref);
+            let named_element = NamedElement {
                 element: item,
                 name,
                 enums,
-                slotted: ctx.slotted,
+                slotted: names.slotted.as_ref(),
                 tag: element_tag,
-                buf: ctx.buf,
-                opt_str: ctx.opt_str,
-                opt_num: ctx.opt_num,
+                buf: setters.map(|s| &s.buf),
+                opt_str,
+                opt_num: setters.and_then(|s| s.opt_num.as_ref()),
                 event_enum,
             };
-            let (code, element_fields) = element(named, ctx.backend, ctx.content, json);
-            let props = ctx.property.map(|p| properties(item, name, p));
-            let style = style(item, name, ctx.style_types, (&mut json.taken, ctx.opt_str));
+            let (code, element_fields) = element(named_element, ctx.backend, &names.content, json);
+            let props = builders.property.as_ref().map(|p| properties(item, name, p));
+            let style = style(item, name, &builders.style_types, (&mut json.taken, opt_str));
             (quote! { #code #props #style }, element_fields)
         })
         .unzip()
@@ -829,30 +731,21 @@ fn generate_elements<'a>(
 fn backend_items(
     ctx: &ElementGenContext<'_>,
     codes: &[ElementCode<'_>],
-    #[cfg(any(feature = "leptos", feature = "dioxus"))] json: &Json,
+    #[cfg(any(feature = "leptos", feature = "dioxus"))] taken: &TypeNames,
 ) -> (Vec<TokenStream>, BackendOutput) {
     let backend = ctx.backend;
-    #[cfg(any(feature = "leptos", feature = "dioxus"))]
-    let reserved_types = Json::new(backend.interop(), false).taken.0.taken;
     let view = ModuleCode {
         elements: codes,
         #[cfg(feature = "maud")]
-        bundle_url: ctx.bundle_url,
+        bundle_url: ctx.input.bundle_url,
         #[cfg(feature = "maud")]
-        data_attributes: ctx.data_attributes,
+        data_attributes: ctx.input.data_attributes,
         #[cfg(any(feature = "maud", feature = "askama"))]
-        tag: ctx.tag,
+        tag: ctx.names.builders.tag.as_ref(),
         #[cfg(feature = "askama")]
-        html: ctx.html,
+        html: ctx.names.html.as_ref(),
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        parent_types: json
-            .taken
-            .0
-            .taken
-            .keys()
-            .filter(|name| !reserved_types.contains_key(*name))
-            .map(String::as_str)
-            .collect(),
+        parent_types: plan::parent_types(taken),
     };
     let renders =
         view.elements.iter().map(|code| backend.element_items(code.struct_name)).collect();
@@ -921,16 +814,12 @@ fn alias_enum(
 
 /// The event detail types of every element. They come last and carry no
 /// `write_json`: names already taken by attribute types keep theirs.
-fn all_events(
-    elements: &[Element],
-    structs: &[Ident],
-    (event, event_enums): (Option<&Ident>, &[Option<Ident>]),
-    json: &mut Json,
-) -> Vec<TokenStream> {
+fn all_events(elements: &[Element], names: &ModuleNames, json: &mut Json) -> Vec<TokenStream> {
+    let event = names.builders.event.as_ref();
     elements
         .iter()
-        .zip(structs)
-        .zip(event_enums)
+        .zip(&names.builders.structs)
+        .zip(&names.event_enums)
         .map(|((item, name), event_enum)| events(item, name, (event, event_enum.as_ref()), json))
         .collect()
 }
@@ -1006,6 +895,60 @@ mod tests {
         assert_eq!(code, prettyplease::unparse(&syn::parse2(file.tokens).unwrap()));
         #[cfg(not(feature = "pretty"))]
         assert_eq!(code, file.tokens.to_string());
+    }
+
+    #[cfg(all(feature = "tooling", feature = "build"))]
+    #[test]
+    fn tooling_predicts_builders_before_content_and_json_types_take_names() {
+        use crate::{
+            Html,
+            engine::{ModuleImports, tooling::builder_names},
+            ir::{
+                Attribute, Element, JsonShape, Module, ModulePath, Nullish, Slot, ValueKind,
+                ValueType,
+            },
+        };
+        use sofi_types::codegen::Loader;
+
+        let module = Module::Path(ModulePath::new("./kit.js"));
+        let element = |tag: &str| Element::new(tag.parse().unwrap(), module.clone());
+        let kind = ValueKind::Json(JsonShape::Object {
+            name: Some("Html".into()),
+            fields: vec![],
+            dropped: vec![],
+        });
+        let panel = Element {
+            slots: vec![Slot::Default],
+            attributes: vec![Attribute {
+                name: "config".parse().unwrap(),
+                ty: ValueType { kind, nullish: Nullish::Neither },
+                description: None,
+                dropped: None,
+                default: None,
+                deprecated: None,
+            }],
+            ..element("x-html")
+        };
+        let elements = [element("x-string"), element("x-tag"), panel];
+        let input = PreparedModule {
+            strip_prefix: Some("x-"),
+            imports: Some(ModuleImports { json: "{}".into(), preload_urls: [].into() }),
+            ..PreparedModule::new("kit.json", &elements)
+        };
+        let predicted =
+            builder_names(&Html, &elements, (Loader::ImportMap, input.strip_prefix, false));
+        let output = input.emit(&Html).unwrap();
+        assert_eq!(predicted, ["XString", "XTag", "Html"]);
+        assert!(output.names.iter().map(|(name, _)| name).eq(&predicted));
+        let file = syn::parse_file(&output.root.included()).unwrap();
+        assert!(
+            file.items.iter().any(|item| matches!(item, syn::Item::Enum(e) if e.ident == "Html2"))
+        );
+        assert!(
+            file.items
+                .iter()
+                .any(|item| matches!(item, syn::Item::Struct(s) if s.ident == "Html3"))
+        );
     }
 
     #[cfg(feature = "leptos")]

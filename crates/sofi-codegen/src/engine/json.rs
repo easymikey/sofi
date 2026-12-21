@@ -79,7 +79,7 @@ pub(crate) fn json_write_statements(
     shape: &JsonShape,
     value: &Ident,
 ) -> (TokenStream, std::collections::BTreeSet<Helper>) {
-    let json = &mut Json::new(Interop::ServerOnly, false);
+    let json = &mut Json::new(Interop::ServerOnly, false, TypeNames::default());
     (write(json, shape, value), std::mem::take(&mut json.helpers))
 }
 
@@ -126,27 +126,10 @@ impl Json {
         self.helpers = &self.helpers | &std::collections::BTreeSet::from([helper]);
     }
 
-    pub(in crate::engine) fn new(interop: Interop, serde: bool) -> Self {
-        let taken = Names::taking([
-            "String",
-            "Option",
-            "Some",
-            "None",
-            "Vec",
-            "Default",
-            "Box",
-            "Result",
-            "Ok",
-            "Err",
-            "Copy",
-            "Clone",
-            "Debug",
-            "PartialEq",
-            "Eq",
-        ]);
+    pub(in crate::engine) fn new(interop: Interop, serde: bool, taken: TypeNames) -> Self {
         Self {
             items: TokenStream::new(),
-            taken: TypeNames(taken),
+            taken,
             unions: BTreeMap::new(),
             objects: BTreeMap::new(),
             emitted_enums: crate::engine::Seen::default(),
@@ -915,7 +898,8 @@ mod tests {
     use rstest::rstest;
 
     use crate::engine::json::{
-        Field, Interop, Json, JsonShape, JsonWriter, Presence, Types, UnionMember, named_union,
+        Field, Interop, Json, JsonShape, JsonWriter, Presence, TypeNames, Types, UnionMember,
+        named_union,
     };
 
     #[rstest]
@@ -938,7 +922,7 @@ mod tests {
             fields: vec![Field { name: "message".into(), shape: JsonShape::String, presence }],
             dropped,
         };
-        let mut json = Json::new(Interop::ServerOnly, false);
+        let mut json = Json::new(Interop::ServerOnly, false, TypeNames::default());
         let mut ty = |shape| json.ty(&shape, "Fallback").to_string();
         assert_eq!(ty(union(name, "Success")), expected[0]);
         assert_eq!(ty(object(Presence::Optional, vec![])), expected[1]);
@@ -970,7 +954,7 @@ mod tests {
     fn types_precede_port_items_and_shared_helpers_are_emitted_once() {
         use crate::engine::json::{BackendOutput, Helper, TokenStream, quote};
 
-        let mut json = Json::new(Interop::ServerOnly, false);
+        let mut json = Json::new(Interop::ServerOnly, false, TypeNames::default());
         json.add(quote! { struct First; });
         json.add(quote! { struct Second; });
         json.helpers = [Helper::WriteJsonStr, Helper::JsNumber].into();
@@ -995,7 +979,7 @@ mod tests {
             UnionMember::String,
             UnionMember::StringLiteral { value: "exact".into(), label: Some("String".into()) },
         ];
-        let mut json = Json::new(Interop::ClientReaders, false);
+        let mut json = Json::new(Interop::ClientReaders, false, TypeNames::default());
         let mut types = Types { json: &mut json, writer: JsonWriter::Included };
         drop(named_union(&mut types, "Choice", &members));
         let source = prettyplease::unparse(&syn::parse2(json.items).unwrap());
