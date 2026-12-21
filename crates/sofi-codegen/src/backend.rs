@@ -531,7 +531,7 @@ pub(crate) enum Helper {
     /// `write_json_str`, which JSON writers of strings and maps call.
     WriteJsonStr,
     /// `write_texts` and `write_pairs`, which `Display` calls for global
-    /// attributes. They call [`Helper::WriteEscaped`], so report both.
+    /// attributes. Requiring this writer also includes [`Helper::WriteEscaped`].
     WriteGlobals,
     /// `write_escaped(f, &str)`, which writes text with `&`, `<`, `>` and `"`
     /// escaped.
@@ -653,7 +653,6 @@ pub(crate) struct RenderedComponents {
     pub(crate) element_support: Vec<BTreeSet<RuntimeHelper>>,
     pub(crate) helpers: BTreeSet<Helper>,
     pub(crate) bodies: Bodies,
-    used_support: BTreeSet<RuntimeHelper>,
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -665,7 +664,7 @@ fn prelude_member(stmt: &str) -> Option<ComponentMemberIr> {
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl RenderedComponents {
     pub(crate) fn has_support(&self, support: RuntimeHelper) -> bool {
-        self.used_support.contains(&support)
+        self.element_support.iter().any(|required| required.contains(&support))
     }
 
     pub(crate) fn prelude_members<'a>(
@@ -677,28 +676,22 @@ impl RenderedComponents {
     pub(crate) fn support_member(support: RuntimeHelper, tokens: TokenStream) -> ComponentMemberIr {
         ComponentMemberIr { role: ComponentMemberRole::Support(support), tokens }
     }
+}
 
-    fn collect(outputs: impl Iterator<Item = ComponentOutput>) -> Self {
-        let mut result = Self::default();
-        (result.members, result.element_support) =
-            outputs.enumerate().map(|(index, output)| result.absorb(index, output)).unzip();
-        result
-    }
-
-    fn absorb(
-        &mut self,
-        index: usize,
-        output: ComponentOutput,
-    ) -> (ComponentMemberIr, BTreeSet<RuntimeHelper>) {
-        self.helpers = &self.helpers | &output.helpers;
-        self.used_support = &self.used_support | &output.support;
-        self.bodies = std::mem::take(&mut self.bodies).merge(output.bodies);
-        let member = ComponentMemberIr {
-            role: ComponentMemberRole::Component(index),
-            tokens: output.tokens,
-        };
-        (member, output.support)
-    }
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+fn collect_components(outputs: impl Iterator<Item = ComponentOutput>) -> RenderedComponents {
+    let (members, element_support, shared): (_, _, Vec<_>) = outputs
+        .enumerate()
+        .map(|(index, output)| {
+            let role = ComponentMemberRole::Component(index);
+            let member = ComponentMemberIr { role, tokens: output.tokens };
+            (member, output.support, (output.helpers, output.bodies))
+        })
+        .collect();
+    let helpers = shared.iter().flat_map(|(called, _)| called.iter().copied()).collect();
+    let bodies =
+        shared.into_iter().map(|(_, bodies)| bodies).fold(Bodies::default(), Bodies::merge);
+    RenderedComponents { members, element_support, helpers, bodies }
 }
 
 /// Whether an element has the default slot, which becomes its children.
@@ -806,7 +799,7 @@ impl ModuleCode<'_> {
         accepts: fn(&str) -> bool,
         render: fn(&ElementCode<'_>) -> ComponentOutput,
     ) -> RenderedComponents {
-        RenderedComponents::collect(
+        collect_components(
             self.elements
                 .iter()
                 .map(|code| render_element_component(code, &self.parent_types, accepts, render)),
@@ -887,7 +880,7 @@ mod tests {
                 ..ComponentOutput::default()
             },
         ];
-        let components = RenderedComponents::collect(outputs.into_iter());
+        let components = collect_components(outputs.into_iter());
         assert_eq!(components.helpers, BTreeSet::from([Helper::WriteEscaped, Helper::JsNumber]));
         assert!(components.has_support(parent));
         assert!(components.has_support(binding));

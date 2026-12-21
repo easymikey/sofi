@@ -1,6 +1,6 @@
 //! JSON read and write code for typed properties.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use quote::TokenStreamExt as _;
 
@@ -78,7 +78,7 @@ pub(in crate::engine) fn write_json_str() -> TokenStream {
 pub(crate) fn json_write_statements(
     shape: &JsonShape,
     value: &Ident,
-) -> (TokenStream, std::collections::BTreeSet<Helper>) {
+) -> (TokenStream, BTreeSet<Helper>) {
     let json = &mut Json::new(Interop::ServerOnly, false, TypeNames::default());
     (write(json, shape, value), std::mem::take(&mut json.helpers))
 }
@@ -113,7 +113,7 @@ pub(in crate::engine) struct Json {
     /// Generated type methods already emitted, including JSON writers and client readers.
     pub(in crate::engine) emitted_methods: crate::engine::Seen<(String, MethodKind)>,
     /// The runtime helpers the emitted code calls.
-    pub(in crate::engine) helpers: std::collections::BTreeSet<Helper>,
+    helpers: BTreeSet<Helper>,
     /// With client readers, types get `from_js` and event details
     /// `from_event`.
     pub(in crate::engine) interop: Interop,
@@ -121,9 +121,17 @@ pub(in crate::engine) struct Json {
     pub(in crate::engine) serde: bool,
 }
 
+fn require_once(helpers: &mut BTreeSet<Helper>, helper: Helper) {
+    if helpers.contains(&helper) {
+        return;
+    }
+    let dependency = (helper == Helper::WriteGlobals).then_some(Helper::WriteEscaped);
+    *helpers = helpers.iter().copied().chain([helper]).chain(dependency).collect();
+}
+
 impl Json {
     pub(in crate::engine) fn require(&mut self, helper: Helper) {
-        self.helpers = &self.helpers | &std::collections::BTreeSet::from([helper]);
+        require_once(&mut self.helpers, helper);
     }
 
     pub(in crate::engine) fn new(interop: Interop, serde: bool, taken: TypeNames) -> Self {
@@ -134,7 +142,7 @@ impl Json {
             objects: BTreeMap::new(),
             emitted_enums: crate::engine::Seen::default(),
             emitted_methods: crate::engine::Seen::default(),
-            helpers: std::collections::BTreeSet::new(),
+            helpers: BTreeSet::new(),
             interop,
             serde,
         }

@@ -78,6 +78,7 @@ pub(in crate::engine) const SSR_RESERVED_METHODS: [&str; 8] =
 
 /// What [`globals`] gives an element struct.
 pub(in crate::engine) struct Globals {
+    pub(in crate::engine) writer: Option<Helper>,
     /// The fields.
     pub(in crate::engine) fields: Vec<TokenStream>,
     /// `Display` writes.
@@ -117,7 +118,6 @@ fn global_field_doc(setters: Setters, kind: Global, name: &str) -> Option<TokenS
 /// attributes `element` does not already have as its own; `owner` is its struct.
 pub(in crate::engine) fn globals(
     GlobalsInput { element, owner, taken, setters, own_class }: GlobalsInput<'_>,
-    helpers: &mut std::collections::BTreeSet<Helper>,
 ) -> Globals {
     let vis = setters.field_visibility();
     let picked: Vec<(Ident, Global, &str)> = GLOBALS
@@ -168,10 +168,7 @@ pub(in crate::engine) fn globals(
     let text = setter_names(&picked, |kind| matches!(kind, Global::Text));
     let flag = setter_names(&picked, |kind| matches!(kind, Global::Flag));
     let pair = setter_names(&picked, |kind| matches!(kind, Global::Pairs(_)));
-    if texts.is_some() || !pairs.is_empty() {
-        *helpers = &*helpers
-            | &std::collections::BTreeSet::from([Helper::WriteGlobals, Helper::WriteEscaped]);
-    }
+    let writer = (texts.is_some() || !pairs.is_empty()).then_some(Helper::WriteGlobals);
     // An attribute on a macro call is unused, so the call hands it to the impl.
     let allow = touches_deprecated(element).then(|| quote! { #[allow(deprecated)] });
     let slot =
@@ -182,6 +179,7 @@ pub(in crate::engine) fn globals(
         .map(|(field, _, _)| field.clone())
         .or(own_class);
     Globals {
+        writer,
         slot,
         fields,
         renders: quote! { #texts #(#flags)* #(#pairs)* },

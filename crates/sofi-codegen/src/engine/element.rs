@@ -323,7 +323,11 @@ fn element_client<'a>(
         renders: global_renders,
         setters: global_setters,
         slot: global_slot,
-    } = globals(globals_input, &mut json.helpers);
+        writer,
+    } = globals(globals_input);
+    if let Some(helper) = writer {
+        json.require(helper);
+    }
     let members = quote! { #(#fields)* #children_field #(#slot_fields)* #(#global_fields)* };
     let body = if members.is_empty() {
         quote! { ; }
