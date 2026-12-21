@@ -1,5 +1,6 @@
 //! Static head guard for bundled custom elements.
 use core::fmt::{self, Display};
+
 use sofi_types::element::TagName;
 
 pub(crate) struct Rule<'a>(pub(crate) &'a TagName);
@@ -20,10 +21,10 @@ fn write_selector(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
     Ok(())
 }
 
-struct FoucCss<'a>(&'a [&'a TagName]);
-struct FoucGuardJs<'a>(&'a [&'a TagName]);
+struct Styles<'a>(&'a [&'a TagName]);
+struct ReadyScript<'a>(&'a [&'a TagName]);
 
-impl Display for FoucCss<'_> {
+impl Display for Styles<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_rules(f, self.0)
     }
@@ -36,7 +37,7 @@ fn write_rules(f: &mut fmt::Formatter<'_>, tags: &[&TagName]) -> fmt::Result {
     Ok(())
 }
 
-impl Display for FoucGuardJs<'_> {
+impl Display for ReadyScript<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(r#"(()=>{const r=document.documentElement,d=()=>r.setAttribute("data-sofi-ready",""),t=setTimeout(d,120);if(!window.customElements){d();return}Promise.all(["#)?;
         write_names(f, self.0)?;
@@ -71,7 +72,7 @@ fn write_names(f: &mut fmt::Formatter<'_>, tags: &[&TagName]) -> fmt::Result {
 /// ```
 #[must_use]
 pub fn bundle_head(url: &str, tags: &[&TagName]) -> String {
-    let guard = fouc_guard(tags).unwrap_or_default();
+    let guard = markup(tags).unwrap_or_default();
     let url =
         url.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
     format!(
@@ -79,7 +80,7 @@ pub fn bundle_head(url: &str, tags: &[&TagName]) -> String {
     )
 }
 
-pub(crate) fn fouc_guard(tags: &[&TagName]) -> Option<String> {
+pub(crate) fn markup(tags: &[&TagName]) -> Option<String> {
     (!tags.is_empty())
-        .then(|| format!("<style>{}</style><script>{}</script>", FoucCss(tags), FoucGuardJs(tags)))
+        .then(|| format!("<style>{}</style><script>{}</script>", Styles(tags), ReadyScript(tags)))
 }

@@ -1,6 +1,10 @@
+use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
-use crate::backend::{self, Element, WriterHelper};
+use crate::{
+    backend::{BackendOutput, Generator, ModuleCode, WriterHelper},
+    ir::Element,
+};
 
 /// `askama::filters::HtmlSafe` and `askama::FastWritable` for each element,
 /// `Html`, and `script_tags_markup`.
@@ -15,7 +19,7 @@ use crate::backend::{self, Element, WriterHelper};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Askama;
 
-impl backend::Generator for Askama {
+impl Generator for Askama {
     const NAME: &'static str = "askama";
     const NOTE: &'static str = " Needs the `askama` crate.";
 
@@ -23,7 +27,7 @@ impl backend::Generator for Askama {
         vec!["SafeHtml"]
     }
 
-    fn element_items(&self, name: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+    fn element_items(&self, name: &Ident) -> TokenStream {
         quote! {
             impl ::askama::filters::HtmlSafe for #name {}
 
@@ -39,29 +43,19 @@ impl backend::Generator for Askama {
         }
     }
 
-    fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
-        askama_module_items(module)
+    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
+        let html_impls = module.html.map(html_safe_impl);
+        let scripts = module.tag.map(script_markup);
+        let helpers = module.html.map(|_| WriterHelper::Escaped).into_iter().collect();
+        BackendOutput {
+            tokens: quote! { #html_impls #scripts },
+            helpers,
+            ..BackendOutput::default()
+        }
     }
 }
 
-fn askama_module_items(module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
-    let mut output = backend::BackendOutput::default();
-    let html_impls = if let Some(html) = module.html {
-        output.helpers =
-            &output.helpers | &std::collections::BTreeSet::from([WriterHelper::Escaped]);
-        html_safe_impl(html)
-    } else {
-        quote! {}
-    };
-    let scripts = module.tag.map(script_markup);
-    output.tokens = quote! {
-        #html_impls
-        #scripts
-    };
-    output
-}
-
-fn html_safe_impl(html: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+fn html_safe_impl(html: &Ident) -> TokenStream {
     quote! {
         impl ::askama::filters::HtmlSafe for #html {}
 
@@ -81,7 +75,7 @@ fn html_safe_impl(html: &proc_macro2::Ident) -> proc_macro2::TokenStream {
 }
 
 /// Askama safe-HTML wrapper and markup helpers for a page that registers tags through import maps.
-fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+fn script_markup(tag: &Ident) -> TokenStream {
     quote! {
         /// Pre-escaped HTML markup that Askama renders without further escaping.
         #[derive(Debug, Clone, Default, PartialEq, Eq)]

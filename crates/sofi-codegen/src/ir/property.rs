@@ -1,6 +1,7 @@
 //! Describes the public JavaScript fields of an element.
 
-use crate::ir::{HostValue, Nullish, ValueType};
+use self::JsPropertyType::{JsOnly, Modelled, OnlyNullish, Unmodelled, Untyped};
+use crate::ir::value::{HostValue, Nullish, ValueType};
 
 /// Distinguishes property-only fields from those also exposed as attributes.
 ///
@@ -122,10 +123,8 @@ impl Property {
     /// ```
     #[must_use]
     pub fn is_optional(&self) -> bool {
-        use JsPropertyType::{JsOnly, Modelled, OnlyNullish, Unmodelled, Untyped};
-
         match &self.ty {
-            Modelled(vt) => vt.nullish != Nullish::Neither,
+            Modelled(value) => value.nullish != Nullish::Neither,
             JsOnly { nullish, .. } | Unmodelled { nullish, .. } => *nullish != Nullish::Neither,
             OnlyNullish { .. } => true,
             Untyped => false,
@@ -173,7 +172,7 @@ pub enum Access {
 #[cfg(test)]
 mod tests {
     use crate::ir::property::{Access, AttributeReflection, JsPropertyType, Property};
-    use crate::ir::{HostKind, HostValue, Nullish, ValueKind, ValueType};
+    use crate::ir::value::{HostKind, HostValue, Nullish, ValueKind, ValueType};
 
     #[test]
     fn reflection_removes_property_setters_without_changing_optionality() {

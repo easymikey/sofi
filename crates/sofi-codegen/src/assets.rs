@@ -1,8 +1,11 @@
 //! Generates asset helpers without reading or writing build outputs.
-use proc_macro2::TokenStream;
-use quote::quote;
-use sofi_types::element::TagName;
 use std::path::Path;
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use sofi_types::element::TagName;
+
+use crate::guard;
 
 // A finite SSE response lets EventSource reconnect without a runtime stream dependency.
 // Compare process identities, not connection events: reconnecting to the same server is a no-op.
@@ -106,7 +109,7 @@ pub struct Head<'a> {
 #[must_use]
 pub fn asset_helpers(config: Head<'_>, assets: &[(&str, String)], filename: &str) -> TokenStream {
     let Head { mode, markup, prefix, styles, tags } = config;
-    let guard = crate::guard::fouc_guard(tags);
+    let guard = guard::markup(tags);
     let head: String = styles
         .iter()
         .map(|name| format!("<link rel=\"stylesheet\" href=\"{prefix}/{name}\">"))
@@ -134,12 +137,12 @@ pub fn asset_helpers(config: Head<'_>, assets: &[(&str, String)], filename: &str
     };
     let bundle_url = format!("{prefix}/{filename}");
     let files = assets.iter().enumerate().map(|(i, (name, _))| {
-        let ident = quote::format_ident!("FILE_{i}");
+        let ident = format_ident!("FILE_{i}");
         let url = format!("{prefix}/{name}");
         let mime = content_type(name);
         quote!(const #ident: File = (#url, #mime, include_bytes!(concat!("sofi-assets/", #name)));)
     });
-    let names = (0..assets.len()).map(|i| quote::format_ident!("FILE_{i}"));
+    let names = (0..assets.len()).map(|i| format_ident!("FILE_{i}"));
     quote! {
         #[allow(unused_imports)] pub use __sofi_assets::*;
         #[allow(dead_code)] mod __sofi_assets {
@@ -167,7 +170,7 @@ pub fn asset_helpers(config: Head<'_>, assets: &[(&str, String)], filename: &str
 fn router(assets: &[(&str, String)], filename: &str) -> TokenStream {
     let bundle_etag = format!("\"{filename}\"");
     let routes = assets.iter().enumerate().map(|(i, (_, etag))| {
-        let file = quote::format_ident!("FILE_{i}");
+        let file = format_ident!("FILE_{i}");
         quote!((#file, Cache::Revalidate, #etag))
     });
     quote! {

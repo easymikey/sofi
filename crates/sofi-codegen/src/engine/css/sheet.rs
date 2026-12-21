@@ -1,6 +1,7 @@
 //! Read declarations and theme selectors from CSS Syntax tokens; values are opaque.
-use crate::engine::{Seen, record};
 use css_tokenize::Token;
+
+use crate::engine::{Seen, record};
 
 const MAX_DEPTH: usize = 64;
 
@@ -14,19 +15,19 @@ pub(in crate::engine::css) fn parse(sheets: &[String]) -> Vocabulary {
     sheets.iter().map(String::as_str).fold(Vocabulary::default(), read_sheet)
 }
 
-fn property(tokens: &[Token]) -> Option<&str> {
-    let mut significant = tokens.iter().filter(|t| !matches!(t, Token::Whitespace));
+fn custom_property(tokens: &[Token]) -> Option<&str> {
+    let mut significant = tokens.iter().filter(|token| !matches!(token, Token::Whitespace));
     let Token::Ident(name) = significant.next()? else { return None };
     (name.starts_with("--") && name.len() > 2 && matches!(significant.next(), Some(Token::Colon)))
         .then_some(name)
 }
 
-fn opening(t: &Token) -> bool {
-    matches!(t, Token::Function(_) | Token::OpenParen | Token::OpenSquare | Token::OpenCurly)
+fn opens_group(token: &Token) -> bool {
+    matches!(token, Token::Function(_) | Token::OpenParen | Token::OpenSquare | Token::OpenCurly)
 }
 
 fn group_depth(depth: usize, token: &Token) -> usize {
-    if opening(token) {
+    if opens_group(token) {
         return depth + 1;
     }
     if matches!(token, Token::CloseParen | Token::CloseSquare | Token::CloseCurly) {
@@ -38,67 +39,67 @@ fn group_depth(depth: usize, token: &Token) -> usize {
 #[derive(Default)]
 struct Cursor {
     start: usize,
-    rules: usize,
-    group: usize,
+    rule_depth: usize,
+    group_depth: usize,
 }
 
-fn read_sheet(result: Vocabulary, css: &str) -> Vocabulary {
+fn read_sheet(vocabulary: Vocabulary, css: &str) -> Vocabulary {
     let tokens = css_tokenize::tokenize(css);
-    let (_, result) = tokens.iter().enumerate().fold(
-        (Cursor::default(), result),
-        |(mut cursor, mut result), (index, token)| {
+    let (_, vocabulary) = tokens.iter().enumerate().fold(
+        (Cursor::default(), vocabulary),
+        |(mut cursor, mut vocabulary), (index, token)| {
             let statement = tokens.get(cursor.start..index).unwrap_or_default();
-            advance(&mut cursor, &mut result, token, statement);
-            (cursor, result)
+            advance(&mut cursor, &mut vocabulary, token, statement);
+            (cursor, vocabulary)
         },
     );
-    result
+    vocabulary
 }
 
-fn advance(cursor: &mut Cursor, result: &mut Vocabulary, token: &Token, statement: &[Token]) {
-    match (token, cursor.group) {
-        (Token::OpenCurly, 0) if property(statement).is_none() => {
-            selector(result, statement, cursor.rules);
-            cursor.rules += 1;
+fn advance(cursor: &mut Cursor, vocabulary: &mut Vocabulary, token: &Token, statement: &[Token]) {
+    match (token, cursor.group_depth) {
+        (Token::OpenCurly, 0) if custom_property(statement).is_none() => {
+            selector(vocabulary, statement, cursor.rule_depth);
+            cursor.rule_depth += 1;
             cursor.start += statement.len() + 1;
         }
         (Token::CloseCurly | Token::Semicolon | Token::Eof, 0) => {
-            declaration(result, statement, cursor.rules);
-            cursor.rules =
-                cursor.rules.saturating_sub(usize::from(matches!(token, Token::CloseCurly)));
+            declaration(vocabulary, statement, cursor.rule_depth);
+            cursor.rule_depth =
+                cursor.rule_depth.saturating_sub(usize::from(matches!(token, Token::CloseCurly)));
             cursor.start += statement.len() + 1;
         }
-        _ => cursor.group = group_depth(cursor.group, token),
+        _ => cursor.group_depth = group_depth(cursor.group_depth, token),
     }
 }
 
-fn declaration(result: &mut Vocabulary, statement: &[Token], depth: usize) {
+fn declaration(vocabulary: &mut Vocabulary, statement: &[Token], depth: usize) {
     if (1..=MAX_DEPTH).contains(&depth)
-        && let Some(name) = property(statement)
+        && let Some(name) = custom_property(statement)
     {
-        record(&mut result.tokens, name.to_owned());
+        record(&mut vocabulary.tokens, name.to_owned());
     }
 }
 
-fn selector(result: &mut Vocabulary, statement: &[Token], depth: usize) {
-    let first = statement.iter().find(|t| !matches!(t, Token::Whitespace));
+fn selector(vocabulary: &mut Vocabulary, statement: &[Token], depth: usize) {
+    let first = statement.iter().find(|token| !matches!(token, Token::Whitespace));
     if depth >= MAX_DEPTH || matches!(first, Some(Token::AtKeyword(_))) {
         return;
     }
     statement.iter().fold((0, 0, false), |(ignored, parens, dot), token| {
         let ignored = ignored_depth(ignored, token, parens);
-        remember_class(result, token, dot && ignored == 0);
+        record_theme(vocabulary, token, dot && ignored == 0);
         let next_dot = ignored == 0 && matches!(token, Token::Delim('.'));
         (ignored, group_depth(parens, token), next_dot)
     });
 }
 
-fn remember_class(result: &mut Vocabulary, token: &Token, dot: bool) {
+fn record_theme(vocabulary: &mut Vocabulary, token: &Token, dot: bool) {
     if dot
         && let Token::Ident(class) = token
         && let Some(name) = theme_name(class)
     {
-        record(&mut result.themes, (name.to_owned(), class.clone()));
+        record(&mut vocabulary.themes, (name.to_owned(), class.clone()));
     }
 }
 
@@ -106,9 +107,9 @@ fn ignored_depth(previous: usize, token: &Token, depth: usize) -> usize {
     if previous > 0 || ignore_group(token, depth) { group_depth(previous, token) } else { 0 }
 }
 
-fn ignore_group(t: &Token, depth: usize) -> bool {
-    let Token::Function(name) = t else {
-        return matches!(t, Token::OpenSquare | Token::OpenParen);
+fn ignore_group(token: &Token, depth: usize) -> bool {
+    let Token::Function(name) = token else {
+        return matches!(token, Token::OpenSquare | Token::OpenParen);
     };
     depth >= MAX_DEPTH
         || ![

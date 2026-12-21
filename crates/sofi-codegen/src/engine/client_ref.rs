@@ -3,21 +3,23 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
-use crate::engine::{
-    Element, JsonWriter, Names, ShapeContext, TypeEmitter, code_text, deprecation, docs,
-    field_base, host_property_type, optional_reader, pascal, type_and_reader,
-};
 use crate::{
     backend::ElementCode,
-    ir::{JsPropertyType, Named, Nullish, Property, ValueKind},
+    engine::{
+        docs, host_type,
+        ident::{self, Names},
+        json::{self, TypeEmitter},
+        value_type,
+    },
+    ir::{Element, JsPropertyType, Named, Nullish, Property, ValueKind},
 };
 
 /// Emits one DOM handle per client component and the invocation helper they share.
 pub(in crate::engine) fn handles(
-    codes: &[ElementCode<'_>],
+    elements: &[ElementCode<'_>],
     emitter: &mut TypeEmitter,
 ) -> TokenStream {
-    let invoke = codes.iter().any(|code| code.ref_name.is_some() && !code.element.methods.is_empty()).then(|| quote! {
+    let invoke = elements.iter().any(|code| code.ref_name.is_some() && !code.element.methods.is_empty()).then(|| quote! {
         fn __sofi_call_method(
             element: &web_sys::Element,
             name: &str,
@@ -29,7 +31,7 @@ pub(in crate::engine) fn handles(
             js_sys::Reflect::apply(function, element, &args.iter().collect())
         }
     });
-    let refs = codes
+    let refs = elements
         .iter()
         .filter_map(|code| code.ref_name.map(|name| handle(name, code.element, emitter)));
     quote! { #invoke #(#refs)* }
@@ -37,19 +39,19 @@ pub(in crate::engine) fn handles(
 
 /// Generates the handle for an element and its manifest members.
 fn handle(name: &Ident, element: &Element, emitter: &mut TypeEmitter) -> TokenStream {
-    let tag = code_text(element.tag.as_str());
+    let tag = docs::code(element.tag.as_str());
     let summary = format!("A handle to a mounted `<{tag}>` element.");
     let example = format!("`let handle = {name}::from(element);`");
-    let (names, methods) = Names::taking(["as_ref", "from", "clone", "clone_from"]).thread(
+    let (names, methods) = Names::from_bases(["as_ref", "from", "clone", "clone_from"]).allocate(
         &element.methods,
         |names, method| {
-            let ident = names.next(&field_base(&method.name));
+            let ident = names.fresh_field(&ident::snake(&method.name));
             method_item(method, &ident)
         },
     );
-    let (_, getters) = names.thread(element.js_fields(), |names, prop| {
-        let getter = names.next(&field_base(&prop.name));
-        property_item(name, &getter, prop, emitter)
+    let (_, getters) = names.allocate(element.js_fields(), |names, prop| {
+        let getter = names.fresh_field(&ident::snake(&prop.name));
+        property_getter(name, &getter, prop, emitter)
     });
     let members = (!methods.is_empty() || !getters.is_empty()).then(|| {
         quote! {
@@ -86,9 +88,9 @@ fn handle(name: &Ident, element: &Element, emitter: &mut TypeEmitter) -> TokenSt
 
 fn method_item(method: &Named, ident: &Ident) -> TokenStream {
     let key = &method.name;
-    let summary = format!("Calls `{}` on the mounted element.", code_text(key));
-    let description = docs(Some(&method.description));
-    let deprecated = deprecation(method.deprecated.as_ref());
+    let summary = format!("Calls `{}` on the mounted element.", docs::code(key));
+    let description = docs::description(Some(&method.description));
+    let deprecated = docs::deprecation(method.deprecated.as_ref());
     let example = format!("`let result = handle.{ident}(&args)?;`");
     quote! {
         #[doc = #summary]
@@ -122,18 +124,14 @@ fn value_decoder(
     mismatch: &str,
 ) -> ValueDecoder {
     if let Some(shape) = kind.clone().into_shape(None) {
-        let (ty, read) = type_and_reader(
-            &mut ShapeContext { emitter, writer: JsonWriter::Omitted },
-            &shape,
-            base,
-        );
-        let read = optional_reader(&read);
+        let (ty, read) = emitter.type_and_reader(&shape, base);
+        let read = json::optional_reader(&read);
         let decoder = quote! { fn decode(value: &wasm_bindgen::JsValue) -> Option<#ty> { #read } };
         let body =
             quote! { decode(&value).ok_or_else(|| js_sys::TypeError::new(#mismatch).into()) };
         return ValueDecoder { ty, decoder, body };
     }
-    let (ty, _) = crate::engine::property_type(kind);
+    let (ty, _) = value_type(kind);
     ValueDecoder {
         ty,
         decoder: TokenStream::new(),
@@ -188,14 +186,14 @@ fn apply_presence(
     ValueDecoder { ty, decoder, body }
 }
 
-fn property_item(
+fn property_getter(
     handle: &Ident,
     getter: &Ident,
     prop: &Property,
     emitter: &mut TypeEmitter,
 ) -> TokenStream {
     let key = &prop.name;
-    let summary = format!("Reads the `{}` property of the mounted element.", code_text(key));
+    let summary = format!("Reads the `{}` property of the mounted element.", docs::code(key));
     let example = format!("`let value = handle.{getter}()?;`");
     let mismatch = format!("{key} does not match its manifest type");
     let js_cast = |ty: TokenStream| ValueDecoder {
@@ -203,20 +201,17 @@ fn property_item(
         decoder: TokenStream::new(),
         body: quote! { wasm_bindgen::JsCast::dyn_into(value) },
     };
-    let base = format!("{handle}{}", pascal(key));
+    let base = format!("{handle}{}", ident::pascal(key));
     let ValueDecoder { ty, decoder, body } = match &prop.ty {
-        JsPropertyType::Modelled(vt) => apply_presence(
-            vt.nullish,
+        JsPropertyType::Modelled(value) => apply_presence(
+            value.nullish,
             false,
-            value_decoder(&base, &vt.kind, emitter, &mismatch),
+            value_decoder(&base, &value.kind, emitter, &mismatch),
             &mismatch,
         ),
-        JsPropertyType::JsOnly { host, nullish, required_value } => apply_presence(
-            *nullish,
-            *required_value,
-            js_cast(host_property_type(host).0),
-            &mismatch,
-        ),
+        JsPropertyType::JsOnly { host, nullish, required_value } => {
+            apply_presence(*nullish, *required_value, js_cast(host_type(host).0), &mismatch)
+        }
         JsPropertyType::Unmodelled { nullish, required_value, .. } => apply_presence(
             *nullish,
             *required_value,
@@ -227,7 +222,7 @@ fn property_item(
         JsPropertyType::OnlyNullish { allowed, fallback } => {
             let ty = fallback
                 .as_ref()
-                .map(|fb| value_decoder(&base, &fb.kind, emitter, &mismatch).ty)
+                .map(|fallback| value_decoder(&base, &fallback.kind, emitter, &mismatch).ty)
                 .unwrap_or_else(|| quote! { wasm_bindgen::JsValue });
             let reject = quote! { Err(js_sys::TypeError::new(#mismatch).into()) };
             let body = match nullish_check(*allowed, &mismatch) {

@@ -1,11 +1,23 @@
 //! CSS helpers: typed custom property builders and part/state selectors.
 
-use crate::ir::CssCustomProperty;
+mod sheet;
+
+use heck::ToShoutySnakeCase;
+use proc_macro2::{Ident, TokenStream};
+use quote::{format_ident, quote};
+
+use crate::{
+    engine::{
+        Seen, docs,
+        ident::{self, Names, TypeNames},
+    },
+    ir::{CssCustomProperty, Deprecated, Element, Named},
+};
 
 /// `XxxStyle`: one setter per custom property of `element`, collecting
 /// `--name: value;` declarations for the `style` attribute. A repeated setter
 /// replaces its declaration; `From<XxxStyle> for String` feeds `.style(..)`.
-pub(in crate::engine) fn style_builder(
+fn style_builder(
     tag: &str,
     element: &Ident,
     properties: &[CssCustomProperty],
@@ -17,19 +29,19 @@ pub(in crate::engine) fn style_builder(
     let id = taken.fresh(&format!("{element}Style"));
     let prefix = format!("--{tag}-");
     let setters = properties.iter().scan(
-        Names::taking(["new", "set", "fmt", "into", "from"]),
+        Names::from_bases(["new", "set", "fmt", "into", "from"]),
         |names, item| {
             let short = item
                 .name
                 .strip_prefix(&prefix)
                 .or_else(|| item.name.strip_prefix("--"))
                 .unwrap_or(&item.name);
-            let setter = field_ident(&names.fresh(&field_base(short)));
+            let setter = names.fresh_field(&ident::snake(short));
             let paragraphs: Vec<String> = [
-                Some(format!("Sets `{}`.", code_text(&item.name))),
+                Some(format!("Sets `{}`.", docs::code(&item.name))),
                 (!item.description.is_empty()).then(|| item.description.clone()),
-                item.syntax.as_ref().map(|syntax| format!("Syntax: `{}`.", code_text(syntax))),
-                item.default.as_ref().map(|default| format!("Default: `{}`.", code_text(default))),
+                item.syntax.as_ref().map(|syntax| format!("Syntax: `{}`.", docs::code(syntax))),
+                item.default.as_ref().map(|default| format!("Default: `{}`.", docs::code(default))),
                 Some(
                     "A value holding `;`, `{`, `}`, a line break or a trailing backslash is dropped, so it\n\
                      cannot add declarations of its own."
@@ -39,7 +51,7 @@ pub(in crate::engine) fn style_builder(
             .into_iter()
             .flatten()
             .collect();
-            let doc = docs(Some(&paragraphs.join("\n\n")));
+            let doc = docs::description(Some(&paragraphs.join("\n\n")));
             let name = &item.name;
             Some(quote! {
                 #doc
@@ -107,7 +119,7 @@ pub(in crate::engine) fn style_builder(
 }
 
 /// `selector(host)` for a part or state name enum; nothing when `selector` is `None`.
-fn selector(enum_name: &Ident, selector: Option<(&str, &str)>) -> Option<TokenStream> {
+fn selector_method(enum_name: &Ident, selector: Option<(&str, &str)>) -> Option<TokenStream> {
     let (pattern, doc) = selector?;
     Some(quote! {
         impl #enum_name {
@@ -119,11 +131,6 @@ fn selector(enum_name: &Ident, selector: Option<(&str, &str)>) -> Option<TokenSt
         }
     })
 }
-
-use crate::engine::{
-    Deprecated, Element, Ident, Named, Names, TokenStream, TypeNames, code_text, deprecation, docs,
-    field_base, field_ident, format_ident, pascal, quote,
-};
 
 /// Generated type names for the style lists, `None` when no element has
 /// entries of that kind.
@@ -211,34 +218,34 @@ fn named_entries(id: Option<&Ident>, list: &[Named]) -> TokenStream {
 }
 
 #[derive(Clone, Copy)]
-enum StyleNameKind {
+enum NameKind {
     Part,
     CssCustomProperty,
     State,
 }
 
-struct StyleNameSpec {
-    suffix: &'static str,
-    what: &'static str,
+struct NameSpec {
+    enum_suffix: &'static str,
+    description: &'static str,
     selector: Option<(&'static str, &'static str)>,
 }
 
-impl StyleNameKind {
-    const fn spec(self) -> StyleNameSpec {
+impl NameKind {
+    const fn spec(self) -> NameSpec {
         match self {
-            Self::Part => StyleNameSpec {
-                suffix: "Part",
-                what: "CSS shadow parts",
+            Self::Part => NameSpec {
+                enum_suffix: "Part",
+                description: "CSS shadow parts",
                 selector: Some(("{host}::part({})", " `host::part(name)`.")),
             },
-            Self::CssCustomProperty => StyleNameSpec {
-                suffix: "CssProperty",
-                what: "CSS custom properties",
+            Self::CssCustomProperty => NameSpec {
+                enum_suffix: "CssProperty",
+                description: "CSS custom properties",
                 selector: None,
             },
-            Self::State => StyleNameSpec {
-                suffix: "State",
-                what: "Names",
+            Self::State => NameSpec {
+                enum_suffix: "State",
+                description: "Names",
                 selector: Some(("{host}:state({})", " `host:state(name)`.")),
             },
         }
@@ -248,17 +255,17 @@ impl StyleNameKind {
 /// The name enum of `names` and its `selector`, if any.
 fn style_enums(
     name: &Ident,
-    kind: StyleNameKind,
+    kind: NameKind,
     names: &[(&str, Option<&Deprecated>)],
     taken: &mut TypeNames,
 ) -> Vec<TokenStream> {
-    let StyleNameSpec { suffix, what, selector: sel } = kind.spec();
-    let enum_name = taken.fresh(&format!("{name}{suffix}"));
+    let NameSpec { enum_suffix, description, selector } = kind.spec();
+    let enum_name = taken.fresh(&format!("{name}{enum_suffix}"));
     let items: Vec<_> =
-        names.iter().map(|(item, deprecated)| (*item, deprecation(*deprecated))).collect();
-    let doc = format!(" {what} of [`{name}`].");
+        names.iter().map(|(item, deprecated)| (*item, docs::deprecation(*deprecated))).collect();
+    let doc = format!(" {description} of [`{name}`].");
     std::iter::once(name_enum(&enum_name, &doc, " The name as CSS spells it.", &items))
-        .chain(selector(&enum_name, sel))
+        .chain(selector_method(&enum_name, selector))
         .collect()
 }
 
@@ -308,7 +315,7 @@ pub(in crate::engine) fn style(
                 named_entries(types.part.as_ref(), &style.parts),
                 "PARTS",
                 " CSS shadow parts, own and inherited.",
-                Some((StyleNameKind::Part, names(&style.parts))),
+                Some((NameKind::Part, names(&style.parts))),
             )
         }),
         (!style.css_custom_properties.is_empty()).then(|| {
@@ -319,7 +326,7 @@ pub(in crate::engine) fn style(
                 property_entries(types.css_property.as_ref(), &style.css_custom_properties),
                 "CSS_PROPERTIES",
                 " CSS custom properties, own and inherited.",
-                Some((StyleNameKind::CssCustomProperty, property_names)),
+                Some((NameKind::CssCustomProperty, property_names)),
             )
         }),
         (!style.states.is_empty()).then(|| {
@@ -328,7 +335,7 @@ pub(in crate::engine) fn style(
                 named_entries(types.state.as_ref(), &style.states),
                 "STATES",
                 " CSS custom states, own and inherited.",
-                Some((StyleNameKind::State, names(&style.states))),
+                Some((NameKind::State, names(&style.states))),
             )
         }),
     ]
@@ -340,7 +347,7 @@ pub(in crate::engine) fn style(
             _,
             &str,
             &str,
-            Option<(StyleNameKind, StyleNames<'_>)>,
+            Option<(NameKind, StyleNames<'_>)>,
         )| {
             let id = id?;
             let constant = format_ident!("{constant}");
@@ -385,17 +392,14 @@ pub(in crate::engine) fn tokens_module(
     })
 }
 
-fn token_declarations(
-    tokens: &crate::engine::Seen<String>,
-    name: impl Fn(&str) -> String,
-) -> TokenStream {
+fn token_declarations(tokens: &Seen<String>, name: impl Fn(&str) -> String) -> TokenStream {
     if tokens.is_empty() {
         return TokenStream::new();
     }
     let mut taken = Names::default();
     let consts = tokens.keys().map(|token| {
         let ident = format_ident!("{}", taken.fresh(&name(token)));
-        let doc = format!(" CSS custom property `{}`.", code_text(token));
+        let doc = format!(" CSS custom property `{}`.", docs::code(token));
         let css_ident = sheet::css_identifier(token);
         let value = format!("var({css_ident})");
         quote! {
@@ -413,7 +417,7 @@ fn token_declarations(
 
 /// Emits the shared vocabulary of the stylesheets served by a Cargo bundle.
 #[cfg(feature = "build")]
-pub(crate) fn bundle_tokens(css: &[String]) -> TokenStream {
+pub(in crate::engine) fn bundle_tokens(css: &[String]) -> TokenStream {
     let sheet::Vocabulary { tokens, themes } = sheet::parse(css);
     let tokens = token_declarations(&tokens, |token| {
         let short = token.split_once("__").map(|(_, local)| local).unwrap_or(token);
@@ -431,11 +435,7 @@ pub(crate) fn bundle_tokens(css: &[String]) -> TokenStream {
     quote! { #tokens #theme }
 }
 
-mod sheet;
-
 fn token_const_name(token: &str, strip_prefix: Option<&str>) -> String {
-    use heck::ToShoutySnakeCase;
-
     let raw = token.strip_prefix("--").unwrap_or(token);
     let prefix = strip_prefix.map(|p| p.strip_prefix("--").unwrap_or(p)).filter(|p| !p.is_empty());
     let trimmed =
@@ -450,13 +450,13 @@ fn token_const_name(token: &str, strip_prefix: Option<&str>) -> String {
 }
 
 /// Style names and their deprecations, in manifest order.
-pub(in crate::engine) type StyleNames<'a> = Vec<(&'a str, Option<&'a Deprecated>)>;
+type StyleNames<'a> = Vec<(&'a str, Option<&'a Deprecated>)>;
 
-pub(in crate::engine) fn names(list: &[Named]) -> StyleNames<'_> {
+fn names(list: &[Named]) -> StyleNames<'_> {
     list.iter().map(|item| (item.name.as_str(), item.deprecated.as_ref())).collect()
 }
 
-pub(in crate::engine) fn optional(value: Option<&str>) -> TokenStream {
+fn optional(value: Option<&str>) -> TokenStream {
     value.map(|value| quote! { Some(#value) }).unwrap_or_else(|| quote! { None })
 }
 
@@ -485,7 +485,9 @@ fn enum_values<'a>(
 ) -> TokenStream {
     let mut taken = Names::default();
     let (variants, (names, marks)): (Vec<_>, (Vec<_>, Vec<_>)) = items
-        .map(|(name, value, mark)| (format_ident!("{}", taken.fresh(&pascal(name))), (value, mark)))
+        .map(|(name, value, mark)| {
+            (format_ident!("{}", taken.fresh(&ident::pascal(name))), (value, mark))
+        })
         .unzip();
     quote! {
         #[doc = #doc]
@@ -514,7 +516,12 @@ fn enum_values<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::css::*;
+    use quote::format_ident;
+
+    use crate::{
+        engine::{css::style_builder, ident::TypeNames},
+        ir::CssCustomProperty,
+    };
 
     #[test]
     fn style_builder_reserves_private_set_helper_and_delegates_setters() {
@@ -532,7 +539,7 @@ mod tests {
                 default: None,
             },
         ];
-        let mut taken = TypeNames(Names::default());
+        let mut taken = TypeNames::default();
         let code =
             style_builder("x", &format_ident!("XWidget"), &props, (&mut taken, None)).to_string();
         assert!(code.contains("fn set (mut self"), "{code}");

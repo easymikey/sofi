@@ -1,7 +1,16 @@
 //! Projects the prepared elements onto the script generator's inputs.
 
-use crate::Script;
-use crate::engine::{Element, Ident, Names, PreparedModule, TokenStream, format_ident, pascal};
+use proc_macro2::{Ident, TokenStream};
+use quote::format_ident;
+
+use crate::{
+    engine::{
+        PreparedModule,
+        ident::{self, Names},
+    },
+    ir::Element,
+    scripts::{Script, registration},
+};
 
 /// The renderer and the build catalog must refer to the same allocated variants.
 pub(in crate::engine) fn items(
@@ -10,9 +19,9 @@ pub(in crate::engine) fn items(
     tag: Option<&Ident>,
 ) -> Option<(Vec<Ident>, TokenStream)> {
     let (tag, imports) = tag.zip(input.imports.as_ref())?;
-    let rows = input.elements.iter().chain(input.dependencies);
-    let variants = variants(rows.clone());
-    let scripts: Vec<_> = rows
+    let elements = input.elements.iter().chain(input.dependencies);
+    let variants = variants(elements.clone());
+    let scripts: Vec<_> = elements
         .zip(&variants)
         .enumerate()
         .map(|(index, (element, variant))| {
@@ -27,15 +36,16 @@ pub(in crate::engine) fn items(
             }
         })
         .collect();
-    let tokens = crate::registration(tag, &scripts);
+    let tokens = registration(tag, &scripts);
     Some((variants, tokens))
 }
 
-/// The variant of each row: its manifest name in `UpperCamelCase`, numbered
-/// when two rows share one.
-pub(in crate::engine) fn variants<'a>(rows: impl Iterator<Item = &'a Element>) -> Vec<Ident> {
-    rows.scan(Names::default(), |taken, row| {
-        Some(format_ident!("{}", taken.fresh(&pascal(row.manifest_tag.as_str()))))
-    })
-    .collect()
+/// The variant of each element: its manifest name in `UpperCamelCase`, numbered
+/// when two elements share one.
+pub(in crate::engine) fn variants<'a>(elements: impl Iterator<Item = &'a Element>) -> Vec<Ident> {
+    elements
+        .scan(Names::default(), |taken, element| {
+            Some(format_ident!("{}", taken.fresh(&ident::pascal(element.manifest_tag.as_str()))))
+        })
+        .collect()
 }

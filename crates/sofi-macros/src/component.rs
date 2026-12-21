@@ -2,11 +2,12 @@
 //! `Set<T>` after its setter runs. Only a complete builder implements `Render`.
 mod prop;
 
-use crate::local::{ident, pascal_case};
 use proc_macro2::TokenStream;
-use prop::{ComponentProps, Prop, PropStorage, Setter, is_named_type};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Error, Ident, ItemFn, Result, ReturnType, Visibility, parse2, spanned::Spanned};
+use syn::{Error, Ident, ItemFn, Result, ReturnType, Visibility, spanned::Spanned};
+
+use crate::local;
+use prop::{Parameters, Prop, Setter, Storage};
 
 fn validate_signature(render_fn: &ItemFn) -> Result<()> {
     let sig = &render_fn.sig;
@@ -26,26 +27,26 @@ fn validate_signature(render_fn: &ItemFn) -> Result<()> {
         ));
     }
     if let ReturnType::Type(_, ty) = &sig.output
-        && is_named_type(ty, "Markup")
+        && prop::is_named_type(ty, "Markup")
     {
         return Ok(());
     }
     Err(Error::new(sig.output.span(), "#[component] functions must return `maud::Markup`"))
 }
 
-struct ComponentExpansion {
+struct Builder {
     vis: Visibility,
-    builder: Ident,
-    params: ComponentProps,
+    name: Ident,
+    params: Parameters,
     unset: Ident,
     set: Ident,
 }
 
-fn prepare_expansion(render_fn: &mut ItemFn) -> Result<ComponentExpansion> {
+fn prepare_builder(render_fn: &mut ItemFn) -> Result<Builder> {
     let fn_name = &render_fn.sig.ident;
     let builder =
-        ident(&pascal_case(fn_name.to_string().trim_start_matches("r#"), '_'), fn_name.span())?;
-    let mut params = ComponentProps::default();
+        local::builder_name(fn_name.to_string().trim_start_matches("r#"), '_', fn_name.span())?;
+    let mut params = Parameters::default();
     params.props = render_fn
         .sig
         .inputs
@@ -59,16 +60,16 @@ fn prepare_expansion(render_fn: &mut ItemFn) -> Result<ComponentExpansion> {
     {
         return Err(Error::new(conflict.name.span(), "prop conflicts with generated `class_if`"));
     }
-    Ok(ComponentExpansion {
+    Ok(Builder {
         vis: core::mem::replace(&mut render_fn.vis, Visibility::Inherited),
         unset: format_ident!("__{builder}Unset"),
         set: format_ident!("__{builder}Set"),
-        builder,
+        name: builder,
         params,
     })
 }
 
-impl ComponentExpansion {
+impl Builder {
     fn generics(&self, states: impl Iterator<Item = TokenStream>) -> Option<TokenStream> {
         let lifetime = self.params.needs_lifetime.then(|| quote!('a));
         let mut items = lifetime.into_iter().chain(states).peekable();
@@ -82,7 +83,7 @@ impl ComponentExpansion {
         state_param: &Ident,
         (arg_ty, value): (&TokenStream, &dyn ToTokens),
     ) -> TokenStream {
-        let (vis, name, builder, set) = (&self.vis, &prop.name, &self.builder, &self.set);
+        let (vis, name, builder, set) = (&self.vis, &prop.name, &self.name, &self.set);
         let return_args = self.generics(
             self.params
                 .state_params
@@ -148,8 +149,8 @@ impl ComponentExpansion {
         let initializer = conversion.map(|expr| quote!(: #expr));
         let rest = self.struct_update();
         match &prop.storage {
-            PropStorage::Required { state, .. } => self.required_setter(prop, state, assignment),
-            PropStorage::Defaulted { .. } => quote! {
+            Storage::Required { state, .. } => self.required_setter(prop, state, assignment),
+            Storage::Defaulted { .. } => quote! {
                 #vis fn #name(self, #name: #arg_ty) -> Self { Self { #name #initializer, #rest } }
             },
         }
@@ -160,13 +161,13 @@ impl ComponentExpansion {
     }
 
     fn presence_trait_name(&self, state_param: &Ident) -> Ident {
-        format_ident!("__{}Has{}", self.builder, state_param.to_string().trim_start_matches('_'))
+        format_ident!("__{}Has{}", self.name, state_param.to_string().trim_start_matches('_'))
     }
 
     fn presence_trait(&self, prop: &Prop, state_param: &Ident) -> TokenStream {
         let (vis, set) = (&self.vis, &self.set);
         let has = self.presence_trait_name(state_param);
-        let message = format!("`{}` is missing required prop `{}`", self.builder, prop.name);
+        let message = format!("`{}` is missing required prop `{}`", self.name, prop.name);
         let label = format!("set it with `{}=...`", prop.name);
         quote! {
             #[doc(hidden)]
@@ -176,7 +177,7 @@ impl ComponentExpansion {
         }
     }
 
-    fn prop_state_items(&self) -> TokenStream {
+    fn state_items(&self) -> TokenStream {
         let (vis, unset, set) = (&self.vis, &self.unset, &self.set);
         let traits = self.required_props().map(|(prop, param)| self.presence_trait(prop, param));
         quote! {
@@ -188,9 +189,9 @@ impl ComponentExpansion {
 
     fn unsupported_forwarding(&self) -> (TokenStream, TokenStream) {
         let vis = &self.vis;
-        let forwards = format_ident!("__{}ForwardsAttrs", self.builder);
+        let forwards = format_ident!("__{}ForwardsAttrs", self.name);
         let message =
-            format!("`{}` does not forward attributes; declare `attrs: Attrs`", self.builder);
+            format!("`{}` does not forward attributes; declare `attrs: Attrs`", self.name);
         let diagnostic = quote! {
             #[doc(hidden)]
             #[diagnostic::on_unimplemented(message = #message, label = "declare `attrs: Attrs` on the component")]
@@ -231,10 +232,10 @@ impl ComponentExpansion {
         quote!(#state_param: #has<#value_type>)
     }
 
-    fn expand(&self, render_fn: &ItemFn) -> TokenStream {
+    fn emit(&self, render_fn: &ItemFn) -> TokenStream {
         let (vis, builder, fn_name, unset) =
-            (&self.vis, &self.builder, &render_fn.sig.ident, &self.unset);
-        let ComponentProps { props, state_params, needs_lifetime } = &self.params;
+            (&self.vis, &self.name, &render_fn.sig.ident, &self.unset);
+        let Parameters { props, state_params, needs_lifetime } = &self.params;
         let builder_params =
             self.generics(state_params.iter().map(|param| quote!(#param = #unset)));
         let builder_args = self.generics(state_params.iter().map(|param| quote!(#param)));
@@ -246,7 +247,7 @@ impl ComponentExpansion {
             "Local component built from `{fn_name}`. Rendering requires every mandatory prop."
         );
         let docs = render_fn.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
-        let state_items = (!state_params.is_empty()).then(|| self.prop_state_items());
+        let state_items = (!state_params.is_empty()).then(|| self.state_items());
         let fields = props.iter().map(Prop::declaration);
         let lifetime =
             needs_lifetime.then(|| quote!(__lifetime: ::core::marker::PhantomData<&'a ()>,));
@@ -277,11 +278,11 @@ impl ComponentExpansion {
     }
 }
 
-fn attribute_forwarding(expansion: &ComponentExpansion) -> (TokenStream, TokenStream) {
-    if expansion.params.props.iter().any(|prop| matches!(prop.setter(), Setter::ForwardAttrs)) {
-        (TokenStream::new(), expansion.forwarding_methods())
+fn attribute_forwarding(builder: &Builder) -> (TokenStream, TokenStream) {
+    if builder.params.props.iter().any(|prop| matches!(prop.setter(), Setter::ForwardAttrs)) {
+        (TokenStream::new(), builder.forwarding_methods())
     } else {
-        expansion.unsupported_forwarding()
+        builder.unsupported_forwarding()
     }
 }
 
@@ -294,31 +295,31 @@ fn state_after_setter(
     if param == updated { quote!(#set<#value_type>) } else { quote!(#param) }
 }
 
-fn render_argument(expansion: &ComponentExpansion, prop: &Prop) -> TokenStream {
+fn render_argument(builder: &Builder, prop: &Prop) -> TokenStream {
     let name = &prop.name;
     match &prop.storage {
-        PropStorage::Required { state, .. } => {
-            let has = expansion.presence_trait_name(state);
+        Storage::Required { state, .. } => {
+            let has = builder.presence_trait_name(state);
             quote!(::core::clone::Clone::clone(#has::get(&self.#name)))
         }
-        PropStorage::Defaulted { setter: Setter::Class, .. } => {
+        Storage::Defaulted { setter: Setter::Class, .. } => {
             quote!((!self.#name.is_empty()).then_some(self.#name.as_str()))
         }
-        PropStorage::Defaulted { .. } => quote!(::core::clone::Clone::clone(&self.#name)),
+        Storage::Defaulted { .. } => quote!(::core::clone::Clone::clone(&self.#name)),
     }
 }
 
 impl Prop {
     fn state_param(&self) -> Option<&Ident> {
         match &self.storage {
-            PropStorage::Required { state, .. } => Some(state),
-            PropStorage::Defaulted { .. } => None,
+            Storage::Required { state, .. } => Some(state),
+            Storage::Defaulted { .. } => None,
         }
     }
 
     fn setter(&self) -> &Setter {
         match &self.storage {
-            PropStorage::Required { setter, .. } | PropStorage::Defaulted { setter, .. } => setter,
+            Storage::Required { setter, .. } | Storage::Defaulted { setter, .. } => setter,
         }
     }
 
@@ -329,16 +330,16 @@ impl Prop {
     fn declaration(&self) -> TokenStream {
         let (name, value_type) = (&self.name, &self.value_type);
         match &self.storage {
-            PropStorage::Required { state, .. } => quote!(#name: #state),
-            PropStorage::Defaulted { .. } => quote!(#name: #value_type),
+            Storage::Required { state, .. } => quote!(#name: #state),
+            Storage::Defaulted { .. } => quote!(#name: #value_type),
         }
     }
 
     fn initial(&self, unset: &Ident) -> TokenStream {
         let name = &self.name;
         match &self.storage {
-            PropStorage::Required { .. } => quote!(#name: #unset),
-            PropStorage::Defaulted { initial, .. } => quote!(#name: #initial),
+            Storage::Required { .. } => quote!(#name: #unset),
+            Storage::Defaulted { initial, .. } => quote!(#name: #initial),
         }
     }
 }
@@ -347,8 +348,8 @@ pub(crate) fn expand(args: &TokenStream, input: TokenStream) -> Result<TokenStre
     if !args.is_empty() {
         return Err(Error::new(args.span(), "#[component] takes no arguments"));
     }
-    let mut render_fn: ItemFn = parse2(input)?;
+    let mut render_fn: ItemFn = syn::parse2(input)?;
     validate_signature(&render_fn)?;
-    let expansion = prepare_expansion(&mut render_fn)?;
-    Ok(expansion.expand(&render_fn))
+    let builder = prepare_builder(&mut render_fn)?;
+    Ok(builder.emit(&render_fn))
 }

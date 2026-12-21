@@ -1,6 +1,13 @@
 //! The children/slot content type and the HTML content enum.
 
-use crate::engine::{Content, Element, Ident, Setters, Slot, TokenStream, TypeNames, quote};
+use proc_macro2::{Ident, TokenStream};
+use quote::quote;
+
+use crate::{
+    backend::{Content, Setters},
+    engine::ident::TypeNames,
+    ir::{Element, Slot},
+};
 
 /// The type of children and slots in element structs, as [`Content`] and the
 /// content enum's name resolve it.
@@ -31,7 +38,7 @@ fn foreign_to_html(arg: &Ident, _ty: &TokenStream, buf: &TokenStream) -> TokenSt
 }
 
 /// Resolves slot content and reserves `Html` only when an element needs it.
-pub(in crate::engine) fn element_content(
+pub(in crate::engine) fn resolve(
     content: Content,
     elements: &[Element],
     taken: &mut TypeNames,

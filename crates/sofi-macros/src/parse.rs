@@ -1,25 +1,25 @@
 //! Walk markup positions only; syn consumes Rust headers and match patterns.
-use crate::{
-    attribute, lower,
-    schema::{Kit, parse_kit, sequence},
-};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
-#[cfg(test)]
-use syn::parse::Parser;
-
 use syn::{
     Expr, Ident, Lit, LitStr, Pat, Result, Stmt, Token, braced, ext::IdentExt, parenthesized,
     parse::ParseStream, token,
 };
 
+#[cfg(feature = "experimental-htmx")]
+use crate::htmx;
+use crate::{
+    attribute, lower,
+    schema::{self, Kit, sequence},
+};
+
 pub(crate) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
-    let kit = parse_kit(input)?;
+    let kit = schema::parse(input)?;
     let body = body(&kit, input)?;
     Ok(quote! { ::maud::html! { #body } })
 }
 pub(crate) fn body(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
-    sequence(input, || one(Context::Markup(kit), input))
+    sequence(input, || node(Context::Markup(kit), input))
 }
 
 #[derive(Clone, Copy)]
@@ -32,10 +32,10 @@ enum Context<'a> {
 fn block(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let inner;
     braced!(inner in input);
-    let markup: TokenStream = sequence(&inner, || one(context, &inner))?;
+    let markup: TokenStream = sequence(&inner, || node(context, &inner))?;
     Ok(quote! { { #markup } })
 }
-fn one(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
+fn node(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Token![@]) {
         return directive(context, input);
     }
@@ -50,22 +50,22 @@ fn one(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
 }
 fn markup(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     if input.peek(Ident::peek_any) {
-        return named(kit, input);
+        return named_element(kit, input);
     }
     if input.peek(Token![.]) || input.peek(Token![#]) {
-        return native(kit, input, &TokenStream::new());
+        return native_element(kit, input, &TokenStream::new());
     }
     Ok(input.parse::<TokenTree>()?.into_token_stream())
 }
-fn named(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
-    let attribute::Name { text: tag, tokens } = input.parse()?;
-    if tag.contains('-') {
-        lower::element(kit, input, &tag, &tokens)
+fn named_element(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+    let tag: attribute::Name = input.parse()?;
+    if tag.text.contains('-') {
+        lower::element(kit, input, &tag)
     } else {
-        native(kit, input, &tokens)
+        native_element(kit, input, &tag.tokens)
     }
 }
-fn native(kit: &Kit, input: ParseStream<'_>, tag: &TokenStream) -> Result<TokenStream> {
+fn native_element(kit: &Kit, input: ParseStream<'_>, tag: &TokenStream) -> Result<TokenStream> {
     let attrs: TokenStream = std::iter::from_fn(|| {
         (!input.is_empty() && !input.peek(Token![;]) && !input.peek(token::Brace))
             .then(|| native_attr(kit, input))
@@ -83,7 +83,7 @@ fn native_attr(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     let _: &Kit = kit;
     #[cfg(feature = "experimental-htmx")]
     if input.peek(Ident::peek_any) || input.peek(LitStr) {
-        return native_name(kit, input);
+        return checked_attribute(kit, input);
     }
     // Groups and directive bodies in attribute values are not element positions.
     let value_follows = input.peek(Token![=]) || input.peek(Token![.]) || input.peek(Token![#]);
@@ -97,13 +97,13 @@ fn native_attr(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
         let name = input.parse::<attribute::Name>()?.tokens;
         return Ok(quote! { #first #name });
     }
-    let value = one(Context::NativeAttribute, input)?;
+    let value = node(Context::NativeAttribute, input)?;
     Ok(quote! { #first #value })
 }
 #[cfg(feature = "experimental-htmx")]
-fn native_name(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+fn checked_attribute(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     let attribute::Name { text: key, tokens } = input.parse()?;
-    let swap = crate::htmx::attribute(kit, input, &tokens, &key)?;
+    let swap = htmx::attribute(kit, input, &tokens, &key)?;
     Ok(quote! { #tokens #swap })
 }
 fn directive(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
@@ -174,7 +174,7 @@ fn arm(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     };
     let arrow = input.parse::<Token![=>]>()?;
     let is_builder = matches!(context, Context::BuilderAttribute(_));
-    let body = one(context, input)?;
+    let body = node(context, input)?;
     let body = if is_builder {
         quote! { { #body } }
     } else {
@@ -201,8 +201,8 @@ fn attr_value(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
         return Ok(write_fmt(buf, inner.parse::<Expr>()?));
     }
     if input.peek(LitStr) {
-        let s: LitStr = input.parse()?;
-        return Ok(quote! { #buf.push_str(#s); });
+        let literal: LitStr = input.parse()?;
+        return Ok(quote! { #buf.push_str(#literal); });
     }
     if input.peek(Lit) {
         return Ok(write_fmt(buf, input.parse::<Lit>()?));
@@ -212,7 +212,10 @@ fn attr_value(buf: &Ident, input: ParseStream<'_>) -> Result<TokenStream> {
 
 #[cfg(test)]
 mod tests {
-    use crate::parse::*;
+    use quote::quote;
+    use syn::parse::Parser;
+
+    use crate::{parse::template, schema};
 
     #[test]
     fn local_setters_override_exclusions_without_affecting_other_tags() {
@@ -305,7 +308,7 @@ mod tests {
         } };
         assert_eq!(lowered.to_string(), expected.to_string());
 
-        let parsed = parse_kit
+        let parsed = schema::parse
             .parse2(quote! {
                 kit; [{ "title" title false };
                     "x-card" Card true [] { "variant" variant false }
@@ -313,8 +316,8 @@ mod tests {
                 ]
             })
             .unwrap();
-        let first = parsed.resolve_element("x-card").unwrap().unwrap();
-        let second = parsed.resolve_element("x-card").unwrap().unwrap();
+        let first = parsed.element("x-card").unwrap().unwrap();
+        let second = parsed.element("x-card").unwrap().unwrap();
         assert!(core::ptr::eq(first.setter("variant").unwrap(), second.setter("variant").unwrap()));
         assert!(core::ptr::eq(first.setter("title").unwrap(), second.setter("title").unwrap()));
     }

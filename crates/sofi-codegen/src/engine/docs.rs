@@ -2,14 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use proc_macro2::{Delimiter, Ident, TokenTree};
+use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
+use quote::quote;
 
-use crate::engine::{Deprecated, Element, Named, TokenStream, quote};
+use crate::ir::{Deprecated, Element, Named};
 
 /// `#[doc]` attributes for the lines of `description`, none when absent. The
 /// text is manifest input: see `inert_markdown`.
 #[must_use]
-pub(crate) fn docs(description: Option<&str>) -> Option<TokenStream> {
+pub(crate) fn description(description: Option<&str>) -> Option<TokenStream> {
     let description = description?;
     let normalized =
         description.contains('\r').then(|| description.replace("\r\n", "\n").replace('\r', "\n"));
@@ -28,7 +29,7 @@ pub(crate) fn docs(description: Option<&str>) -> Option<TokenStream> {
 
 /// `text` for the inside of a code span of a generated doc line: one line, and
 /// no backtick that could end the span.
-pub(crate) fn code_text(text: &str) -> String {
+pub(crate) fn code(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '`' => '\'',
@@ -185,7 +186,7 @@ fn section_line<'a>((name, text): (&'a str, &'a str)) -> [&'a str; 6] {
 
 /// The element rustdoc: summary, description, then lists of its slots,
 /// events, CSS custom properties, CSS parts and methods.
-pub(in crate::engine) fn element_docs(element: &Element) -> Option<TokenStream> {
+pub(in crate::engine) fn element(element: &Element) -> Option<TokenStream> {
     let style = &element.style;
     let events = element.events.iter().map(|event| {
         let description = event.description.as_deref().unwrap_or_default();
@@ -209,7 +210,7 @@ pub(in crate::engine) fn element_docs(element: &Element) -> Option<TokenStream> 
     let first = blocks.next()?;
     let text: String =
         std::iter::once(first).chain(blocks.flat_map(|block| ["\n\n", block])).collect();
-    docs(Some(&text))
+    description(Some(&text))
 }
 
 fn pairs(list: &[Named]) -> impl ExactSizeIterator<Item = (&str, &str)> {
@@ -430,28 +431,30 @@ fn annotate_item(slice: &[TokenTree], marked: &BTreeSet<String>) -> TokenStream 
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::docs::docs;
+    use quote::quote;
+
+    use crate::engine::docs::{description, prose_text};
 
     #[test]
     fn only_the_innermost_label_can_form_a_web_link() {
         let prefix = "[".repeat(4096);
         let text = format!(r"{prefix}[é](https://a) \! \< \[ ``<&`[``");
         assert_eq!(
-            crate::engine::docs::prose_text(&text),
+            prose_text(&text),
             format!(r"{}[é](https://a) \! &lt; \[ ``<&`[``", r"\[".repeat(4096))
         );
     }
 
     #[test]
     fn doc_lines_normalize_cr_and_keep_only_internal_blanks() {
-        let actual = docs(Some("a\r\n\rb\n\n  ")).unwrap();
-        let expected = quote::quote!(#[doc = " a"] #[doc = ""] #[doc = " b"] #[doc = ""]);
+        let actual = description(Some("a\r\n\rb\n\n  ")).unwrap();
+        let expected = quote!(#[doc = " a"] #[doc = ""] #[doc = " b"] #[doc = ""]);
         assert_eq!(actual.to_string(), expected.to_string());
     }
 
     #[test]
     fn rust_fences_in_descriptions_become_text() {
-        let attrs = docs(Some("Go.\n\n```rust\nrun();\n```"));
+        let attrs = description(Some("Go.\n\n```rust\nrun();\n```"));
         assert!(attrs.is_some_and(|attrs| attrs.to_string().contains("```text")));
     }
 }

@@ -1,19 +1,25 @@
 //! JSON read and write code for typed properties.
 
+use core::cell::LazyCell;
 use std::collections::BTreeMap;
 
-use quote::TokenStreamExt as _;
+use proc_macro2::{Ident, Literal, TokenStream, TokenTree};
+use quote::{TokenStreamExt as _, format_ident, quote};
 
-use crate::engine::{
-    BackendOutput, Field, Ident, Interop, JsonShape, Names, Presence, TokenStream, TypeNames,
-    UnionMember, WriterHelper, code_text, enums::named_union_enum, field_base, field_ident,
-    format_ident, other_variant, pascal, quote, variants,
+use crate::{
+    backend::{BackendOutput, Interop, WriterHelper},
+    engine::{
+        Seen, docs,
+        ident::{self, Names, TypeNames},
+        record, union,
+    },
+    ir::{Field, JsonShape, Presence, UnionMember},
 };
 
 /// The number formatter attributes and JSON share: shortest round-trip
 /// digits, exponent form outside `1e-6..1e21` with a signed exponent, `-0` as
 /// `0`, `NaN` and `Infinity` like JS `String(n)`.
-pub(in crate::engine) fn js_number() -> TokenStream {
+pub(in crate::engine) fn number_writer() -> TokenStream {
     // These tokens run in standalone consumers, without Oxc or dragonbox_ecma.
     quote! {
         fn js_number(value: f64) -> String {
@@ -46,7 +52,7 @@ pub(in crate::engine) fn js_number() -> TokenStream {
 }
 
 /// The JSON string writer JSON-valued attributes share.
-pub(in crate::engine) fn write_json_str() -> TokenStream {
+pub(in crate::engine) fn string_writer() -> TokenStream {
     quote! {
         fn write_json_str(out: &mut String, value: &str) {
             out.push('"');
@@ -72,31 +78,30 @@ pub(in crate::engine) fn write_json_str() -> TokenStream {
     }
 }
 
-/// Statements appending the reference `value` of `shape` as JSON to `out`, as
-/// a fresh [`TypeEmitter`] writes them, and the helpers they call.
+/// An owned JSON expression for a borrowed property, with its required helpers.
+#[must_use]
 #[cfg(any(test, feature = "leptos", feature = "dioxus"))]
-pub(crate) fn json_write_statements(
-    shape: &JsonShape,
-    value: &Ident,
-) -> (TokenStream, std::collections::BTreeSet<WriterHelper>) {
+pub(crate) fn expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
     let mut emitter = TypeEmitter::new(Interop::ServerOnly, false, TypeNames::default());
-    let tokens = json_write_tokens(&mut emitter, shape, value);
-    (tokens, emitter.writers.into_helpers().collect())
+    let write = write(&mut emitter, shape, value);
+    let tokens = quote! {{
+        let mut text = String::new();
+        { let out = &mut text; #write }
+        text
+    }};
+    BackendOutput {
+        tokens,
+        helpers: emitter.writers.into_helpers().collect(),
+        ..BackendOutput::default()
+    }
 }
 
 /// Raw declaration name, then exact definition in source order.
 type Aliases<T> = BTreeMap<String, BTreeMap<Vec<T>, Ident>>;
 
-/// Borrowed definition of a named TypeScript type.
-#[derive(Clone, Copy)]
-pub(in crate::engine) enum AliasRef<'a> {
-    Members(&'a [UnionMember]),
-    Object(&'a [Field]),
-}
-
-/// Methods generated per type, deduplicated by `(type_name, MethodKind)`.
+/// Methods generated per type, deduplicated by `(type_name, Method)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::engine) enum MethodKind {
+pub(in crate::engine) enum Method {
     WriteJson,
     FromJs,
     FromEvent,
@@ -106,13 +111,13 @@ pub(in crate::engine) enum MethodKind {
 /// emitted once.
 pub(in crate::engine) struct TypeEmitter {
     items: TokenStream,
-    pub(in crate::engine) taken: TypeNames,
+    pub(in crate::engine) names: TypeNames,
     unions: Aliases<UnionMember>,
     objects: Aliases<Field>,
     /// Named enums already emitted.
-    pub(in crate::engine) emitted_enums: crate::engine::Seen<String>,
+    emitted_enums: Seen<String>,
     /// Generated type methods already emitted, including JSON writers and client readers.
-    pub(in crate::engine) emitted_methods: crate::engine::Seen<(String, MethodKind)>,
+    emitted_methods: Seen<(String, Method)>,
     /// The runtime helpers the emitted code calls.
     writers: WriterRequirements,
     /// With client readers, types get `from_js` and event details
@@ -165,22 +170,35 @@ impl TypeEmitter {
         self.writers = self.writers.with(helper);
     }
 
-    pub(in crate::engine) fn new(interop: Interop, serde: bool, taken: TypeNames) -> Self {
+    pub(in crate::engine) fn new(interop: Interop, serde: bool, names: TypeNames) -> Self {
         Self {
             items: TokenStream::new(),
-            taken,
+            names,
             unions: BTreeMap::new(),
             objects: BTreeMap::new(),
-            emitted_enums: crate::engine::Seen::default(),
-            emitted_methods: crate::engine::Seen::default(),
+            emitted_enums: Seen::default(),
+            emitted_methods: Seen::default(),
             writers: WriterRequirements::default(),
             interop,
             serde,
         }
     }
 
-    pub(in crate::engine) fn claim_method(&mut self, name: String, kind: MethodKind) -> bool {
-        crate::engine::record(&mut self.emitted_methods, (name, kind))
+    /// Returns the Rust name and whether this declaration needs a new enum.
+    pub(in crate::engine) fn union_alias(
+        &mut self,
+        name: &str,
+        members: &[UnionMember],
+    ) -> (Ident, bool) {
+        intern(&mut self.unions, &mut self.names, name, members)
+    }
+
+    pub(in crate::engine) fn claim_enum(&mut self, type_name: &Ident) -> bool {
+        record(&mut self.emitted_enums, type_name.to_string())
+    }
+
+    pub(in crate::engine) fn claim_method(&mut self, type_name: String, method: Method) -> bool {
+        record(&mut self.emitted_methods, (type_name, method))
     }
 
     /// Place generated types before backend items and emit each writer helper once.
@@ -198,6 +216,15 @@ impl TypeEmitter {
         self.items.append_all([item]);
     }
 
+    /// Emits read-only types for a property getter or event detail and returns its type and JS reader.
+    pub(in crate::engine) fn type_and_reader(
+        &mut self,
+        shape: &JsonShape,
+        base: &str,
+    ) -> (TokenStream, TokenStream) {
+        project(&mut ShapeContext { emitter: self, writer: Writer::Omitted }, shape, base)
+    }
+
     /// The Rust type for `shape`; types it needs are named after `base` and
     /// get `write_json`.
     pub(in crate::engine) fn attribute_type(
@@ -205,57 +232,43 @@ impl TypeEmitter {
         shape: &JsonShape,
         base: &str,
     ) -> TokenStream {
-        type_and_reader(
-            &mut ShapeContext { emitter: self, writer: JsonWriter::Included },
-            shape,
-            base,
-        )
-        .0
+        project(&mut ShapeContext { emitter: self, writer: Writer::Included }, shape, base).0
     }
 }
 
 /// Whether the types a shape needs get `write_json`: attribute values are
 /// written as JSON, event details are only read.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine) enum JsonWriter {
+enum Writer {
     Included,
     Omitted,
 }
 
 /// Type generation for a JSON shape, including a writer when requested.
-pub(in crate::engine) struct ShapeContext<'a> {
-    pub(in crate::engine) emitter: &'a mut TypeEmitter,
-    pub(in crate::engine) writer: JsonWriter,
+struct ShapeContext<'a> {
+    emitter: &'a mut TypeEmitter,
+    writer: Writer,
 }
 
-/// The Rust name for the declared type `name` with `definition`, and
+/// The Rust name for the declaration `name` with `definition`, and
 /// whether it is new: identical definitions share one name, different
 /// ones under the same name get `2`, `3`.
-pub(in crate::engine) fn resolve_alias(
-    emitter: &mut TypeEmitter,
-    name: &str,
-    definition: AliasRef<'_>,
-) -> (Ident, bool) {
-    match definition {
-        AliasRef::Members(members) => {
-            intern(&mut emitter.unions, &mut emitter.taken, name, members)
-        }
-        AliasRef::Object(fields) => intern(&mut emitter.objects, &mut emitter.taken, name, fields),
-    }
-}
-
 fn intern<T: Ord + Clone>(
     aliases: &mut Aliases<T>,
     taken: &mut TypeNames,
     name: &str,
     definition: &[T],
 ) -> (Ident, bool) {
-    if let Some(id) = aliases.get(name).and_then(|defs| defs.get(definition)) {
-        return (id.clone(), false);
+    if let Some(type_name) = aliases.get(name).and_then(|defs| defs.get(definition)) {
+        return (type_name.clone(), false);
     }
-    let id = taken.fresh(&pascal(name));
-    aliases.entry(name.to_owned()).or_default().entry(definition.to_vec()).or_insert(id.clone());
-    (id, true)
+    let type_name = taken.fresh(&ident::pascal(name));
+    aliases
+        .entry(name.to_owned())
+        .or_default()
+        .entry(definition.to_vec())
+        .or_insert(type_name.clone());
+    (type_name, true)
 }
 
 /// Checks the names that would change if an event used its full base.
@@ -264,7 +277,7 @@ pub(in crate::engine) fn detail_name_taken(
     shape: &JsonShape,
     base: &str,
 ) -> bool {
-    let base_taken = || taken.0.taken.contains_key(base);
+    let base_taken = || taken.contains(base);
     let child_taken = |inner: &JsonShape, suffix: &str| {
         detail_name_taken(taken, inner, &format!("{base}{suffix}"))
     };
@@ -295,7 +308,7 @@ pub(in crate::engine) fn detail_name_taken(
 /// The Rust type for `shape`, as [`TypeEmitter::attribute_type`], and an expression reading
 /// it from the `&JsValue` `value`, valid in a body returning `Option`
 /// (`?` gives up on another shape).
-pub(in crate::engine) fn type_and_reader(
+fn project(
     context: &mut ShapeContext<'_>,
     shape: &JsonShape,
     base: &str,
@@ -305,8 +318,8 @@ pub(in crate::engine) fn type_and_reader(
         JsonShape::Number => (quote! { f64 }, quote! { value.as_f64()? }),
         JsonShape::Boolean => (quote! { bool }, quote! { value.as_bool()? }),
         JsonShape::Array(inner) => {
-            let (inner, read) = type_and_reader(context, inner, base);
-            (quote! { Vec<#inner> }, read_array(ArraySource::DirectValue, &read))
+            let (inner, read) = project(context, inner, base);
+            (quote! { Vec<#inner> }, read_array(ArraySource::Value, &read))
         }
         JsonShape::Tuple(items) => tuple_type(context, items, base),
         JsonShape::Rest { first, rest } => rest_type(context, first, rest, base),
@@ -316,11 +329,11 @@ pub(in crate::engine) fn type_and_reader(
             named_object(context, name, fields, dropped)
         }
         JsonShape::Object { name: None, fields, dropped } => {
-            let id = context.emitter.taken.fresh(base);
-            new_object(context, &id, fields, dropped)
+            let type_name = context.emitter.names.fresh(base);
+            new_object(context, &type_name, fields, dropped)
         }
         JsonShape::Map(inner) => {
-            let (inner, read) = type_and_reader(context, inner, &format!("{base}Value"));
+            let (inner, read) = project(context, inner, &format!("{base}Value"));
             let read = quote! {
                 js_sys::Object::entries(wasm_bindgen::JsCast::dyn_ref::<js_sys::Object>(value)?)
                     .iter()
@@ -344,8 +357,8 @@ fn named_union(
     name: &str,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    let (id, _) = resolve_alias(context.emitter, name, AliasRef::Members(members));
-    union_items(context, &id, members)
+    let (type_name, _) = context.emitter.union_alias(name, members);
+    union_items(context, &type_name, members)
 }
 
 /// An undeclared union, named after `base`.
@@ -354,34 +367,34 @@ fn anonymous_union(
     base: &str,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    let id = context.emitter.taken.fresh(base);
-    union_items(context, &id, members)
+    let type_name = context.emitter.names.fresh(base);
+    union_items(context, &type_name, members)
 }
 
-/// The enum `id`, its `write_json` and its `from_js`, each added once.
+/// The enum `type_name`, its `write_json` and its `from_js`, each added once.
 fn union_items(
     context: &mut ShapeContext<'_>,
-    id: &Ident,
+    type_name: &Ident,
     members: &[UnionMember],
 ) -> (TokenStream, TokenStream) {
-    let names = std::cell::LazyCell::new(|| variants(members));
-    if crate::engine::record(&mut context.emitter.emitted_enums, id.to_string()) {
-        let item = named_union_enum(id, members, &names, context.emitter);
+    let variants = LazyCell::new(|| union::variants(members));
+    if context.emitter.claim_enum(type_name) {
+        let item = union::declaration(type_name, members, &variants, context.emitter);
         context.emitter.emit_item(item);
     }
-    if context.writer == JsonWriter::Included
-        && context.emitter.claim_method(id.to_string(), MethodKind::WriteJson)
+    if context.writer == Writer::Included
+        && context.emitter.claim_method(type_name.to_string(), Method::WriteJson)
     {
-        let write = union_json(context.emitter, id, members, &names);
+        let write = union_writer(context.emitter, type_name, members, &variants);
         context.emitter.emit_item(write);
     }
     if context.emitter.interop == Interop::ClientReaders
-        && context.emitter.claim_method(id.to_string(), MethodKind::FromJs)
+        && context.emitter.claim_method(type_name.to_string(), Method::FromJs)
     {
-        let from_js = union_from_js(context.emitter, id, members, &names);
-        context.emitter.emit_item(from_js);
+        let reader = union_reader(context.emitter, type_name, members, &variants);
+        context.emitter.emit_item(reader);
     }
-    (quote! { #id }, read_own(id))
+    (quote! { #type_name }, read_from_js(type_name))
 }
 
 /// The declared object type `name`, added the first time it appears.
@@ -391,23 +404,24 @@ fn named_object(
     fields: &[Field],
     dropped: &[String],
 ) -> (TokenStream, TokenStream) {
-    let (id, new) = resolve_alias(context.emitter, name, AliasRef::Object(fields));
-    if !new {
-        return (quote! { #id }, read_own(&id));
+    let (type_name, is_new) =
+        intern(&mut context.emitter.objects, &mut context.emitter.names, name, fields);
+    if !is_new {
+        return (quote! { #type_name }, read_from_js(&type_name));
     }
-    new_object(context, &id, fields, dropped)
+    new_object(context, &type_name, fields, dropped)
 }
 
-/// The object type `id`, added to the file.
+/// The object type `type_name`, added to the file.
 fn new_object(
     context: &mut ShapeContext<'_>,
-    id: &Ident,
+    type_name: &Ident,
     fields: &[Field],
     dropped: &[String],
 ) -> (TokenStream, TokenStream) {
-    let item = object(context, id, fields, dropped);
+    let item = object(context, type_name, fields, dropped);
     context.emitter.emit_item(item);
-    (quote! { #id }, read_own(id))
+    (quote! { #type_name }, read_from_js(type_name))
 }
 
 fn tuple_item_base(base: &str, index: usize) -> String {
@@ -423,8 +437,8 @@ fn tuple_type(
         .iter()
         .enumerate()
         .map(|(index, (item, presence))| {
-            let (ty, read) = type_and_reader(context, item, &tuple_item_base(base, index));
-            let at = proc_macro2::Literal::u32_unsuffixed(u32::try_from(index).unwrap_or(u32::MAX));
+            let (ty, read) = project(context, item, &tuple_item_base(base, index));
+            let at = Literal::u32_unsuffixed(u32::try_from(index).unwrap_or(u32::MAX));
             let source = quote! { array.get(#at) };
             let read = read_at(&source, &read, *presence);
             match presence {
@@ -433,7 +447,7 @@ fn tuple_type(
             }
         })
         .unzip();
-    let max_len = proc_macro2::Literal::usize_unsuffixed(items.len());
+    let max_len = Literal::usize_unsuffixed(items.len());
     let read = quote! {
         {
             let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
@@ -452,14 +466,14 @@ fn rest_type(
     rest: &JsonShape,
     base: &str,
 ) -> (TokenStream, TokenStream) {
-    let id = context.emitter.taken.fresh(base);
-    let (first_ty, first_read) = type_and_reader(context, first, &format!("{base}First"));
-    let (rest_ty, rest_read) = type_and_reader(context, rest, &format!("{base}Rest"));
+    let type_name = context.emitter.names.fresh(base);
+    let (first_ty, first_read) = project(context, first, &format!("{base}First"));
+    let (rest_ty, rest_read) = project(context, rest, &format!("{base}Rest"));
     if context.emitter.interop == Interop::ClientReaders {
         let first_read_at = read_at(&quote! { array.get(0) }, &first_read, Presence::Required);
         let rest_read = read_array(ArraySource::Iter(quote! { array.iter().skip(1) }), &rest_read);
         context.emitter.emit_item(from_js(
-            &id,
+            &type_name,
             &quote! {
                 let array = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?;
                 Some(Self {
@@ -471,16 +485,16 @@ fn rest_type(
     }
     context.emitter.emit_item(quote! {
         #[derive(Debug, Clone, PartialEq)]
-        pub struct #id {
+        pub struct #type_name {
             pub first: #first_ty,
             pub rest: Vec<#rest_ty>,
         }
     });
-    if context.writer == JsonWriter::Included {
-        let write_first = json_write_tokens(context.emitter, first, &format_ident!("value"));
-        let write_rest = json_write_tokens(context.emitter, rest, &format_ident!("value"));
+    if context.writer == Writer::Included {
+        let write_first = write(context.emitter, first, &format_ident!("value"));
+        let write_rest = write(context.emitter, rest, &format_ident!("value"));
         context.emitter.emit_item(quote! {
-            impl #id {
+            impl #type_name {
                 fn write_json(&self, out: &mut String) {
                     out.push('[');
                     {
@@ -496,7 +510,7 @@ fn rest_type(
             }
         });
     }
-    (quote! { #id }, read_own(&id))
+    (quote! { #type_name }, read_from_js(&type_name))
 }
 
 fn one_or_many_type(
@@ -504,12 +518,12 @@ fn one_or_many_type(
     inner: &JsonShape,
     base: &str,
 ) -> (TokenStream, TokenStream) {
-    let id = context.emitter.taken.fresh(base);
-    let (item, read) = type_and_reader(context, inner, &format!("{base}Item"));
+    let type_name = context.emitter.names.fresh(base);
+    let (item, read) = project(context, inner, &format!("{base}Item"));
     if context.emitter.interop == Interop::ClientReaders {
         let many = read_array(ArraySource::Iter(quote! { array.iter() }), &read);
         context.emitter.emit_item(from_js(
-            &id,
+            &type_name,
             &quote! {
                 if let Some(array) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value) {
                     return Some(Self::Many(#many));
@@ -518,30 +532,27 @@ fn one_or_many_type(
             },
         ));
     }
-    if context.writer == JsonWriter::Omitted {
+    if context.writer == Writer::Omitted {
         context.emitter.emit_item(quote! {
             #[derive(Debug, Clone, PartialEq)]
-            pub enum #id {
+            pub enum #type_name {
                 One(#item),
                 Many(Vec<#item>),
             }
         });
-        return (quote! { #id }, read_own(&id));
+        return (quote! { #type_name }, read_from_js(&type_name));
     }
-    let one = json_write_tokens(context.emitter, inner, &format_ident!("value"));
-    let many = json_write_tokens(
-        context.emitter,
-        &JsonShape::Array(Box::new(inner.clone())),
-        &format_ident!("value"),
-    );
+    let one = write(context.emitter, inner, &format_ident!("value"));
+    let many =
+        write(context.emitter, &JsonShape::Array(Box::new(inner.clone())), &format_ident!("value"));
     context.emitter.emit_item(quote! {
         #[derive(Debug, Clone, PartialEq)]
-        pub enum #id {
+        pub enum #type_name {
             One(#item),
             Many(Vec<#item>),
         }
 
-        impl #id {
+        impl #type_name {
             fn write_json(&self, out: &mut String) {
                 match self {
                     Self::One(value) => { #one }
@@ -550,19 +561,19 @@ fn one_or_many_type(
             }
         }
     });
-    (quote! { #id }, read_own(&id))
+    (quote! { #type_name }, read_from_js(&type_name))
 }
 
 fn object(
     context: &mut ShapeContext<'_>,
-    id: &Ident,
+    type_name: &Ident,
     fields: &[Field],
     dropped: &[String],
 ) -> TokenStream {
     let doc = (!dropped.is_empty()).then(|| {
         let names = dropped
             .iter()
-            .map(|name| format!("`{}`", code_text(name)))
+            .map(|name| format!("`{}`", docs::code(name)))
             .collect::<Vec<_>>()
             .join(", ");
         let doc = format!(" Leaves out the function members {names}: they only exist in JS.");
@@ -572,14 +583,14 @@ fn object(
     let (reads, defs, writes): (Vec<_>, Vec<_>, TokenStream) = fields
         .iter()
         .map(|field| {
-            let name = field_ident(&taken.fresh(&field_base(&field.name)));
-            let (read, def, write) = object_field(context, id, field, &name);
+            let name = taken.fresh_field(&ident::snake(&field.name));
+            let (read, def, write) = object_field(context, type_name, field, &name);
             (read, def, write.unwrap_or_default())
         })
         .collect();
     let from_js = (context.emitter.interop == Interop::ClientReaders).then(|| {
         from_js(
-            id,
+            type_name,
             &quote! {
                 if !value.is_object() {
                     return None;
@@ -588,11 +599,11 @@ fn object(
             },
         )
     });
-    if context.writer == JsonWriter::Omitted {
+    if context.writer == Writer::Omitted {
         return quote! {
             #doc
             #[derive(Debug, Clone, PartialEq)]
-            pub struct #id {
+            pub struct #type_name {
                 #(#defs)*
             }
 
@@ -603,11 +614,11 @@ fn object(
 
         #doc
         #[derive(Debug, Clone, PartialEq)]
-        pub struct #id {
+        pub struct #type_name {
             #(#defs)*
         }
 
-        impl #id {
+        impl #type_name {
             fn write_json(&self, out: &mut String) {
                 out.push('{');
                 let start = out.len();
@@ -621,18 +632,18 @@ fn object(
 }
 
 fn object_field_base(base: impl std::fmt::Display, field: &Field) -> String {
-    format!("{base}{}", pascal(&field.name))
+    format!("{base}{}", ident::pascal(&field.name))
 }
 
 /// The read, the declaration and the `write_json` entry of `field` of the
-/// object `id`, under the field name `name`.
+/// object `type_name`, under the field name `name`.
 fn object_field(
     context: &mut ShapeContext<'_>,
-    id: &Ident,
+    type_name: &Ident,
     field: &Field,
     name: &Ident,
 ) -> (TokenStream, TokenStream, Option<TokenStream>) {
-    let (ty, read) = type_and_reader(context, &field.shape, &object_field_base(id, field));
+    let (ty, read) = project(context, &field.shape, &object_field_base(type_name, field));
     let raw = &field.name;
     let source = quote! {
         js_sys::Reflect::get(value, &wasm_bindgen::JsValue::from_str(#raw)).ok()?
@@ -643,9 +654,9 @@ fn object_field(
         Presence::Required => quote! { pub #name: #ty, },
         Presence::Optional => quote! { pub #name: Option<#ty>, },
     };
-    let entry = (context.writer == JsonWriter::Included).then(|| {
-        let key = format!("{}:", json_string(&field.name));
-        let write = json_write_tokens(context.emitter, &field.shape, &format_ident!("value"));
+    let entry = (context.writer == Writer::Included).then(|| {
+        let key = format!("{}:", string_literal(&field.name));
+        let write = write(context.emitter, &field.shape, &format_ident!("value"));
         let body = quote! {
             if out.len() > start { out.push(','); }
             out.push_str(#key);
@@ -659,71 +670,70 @@ fn object_field(
     (read, def, entry)
 }
 
-/// `write_json` for a union enum made by [`named_union_enum`].
-fn union_json(
+/// `write_json` for a union enum made by [`union::declaration`].
+fn union_writer(
     emitter: &mut TypeEmitter,
-    id: &Ident,
+    type_name: &Ident,
     members: &[UnionMember],
     variants: &[Ident],
 ) -> TokenStream {
-    let literal = members.iter().all(|member| member.literal_text().is_some());
+    let all_literals = members.iter().all(|member| member.literal_text().is_some());
     let arms: Vec<TokenStream> = members
         .iter()
         .zip(variants)
-        .map(|(member, v)| match member {
+        .map(|(member, variant)| match member {
             UnionMember::StringLiteral { value, .. } => {
-                let text = json_string(value);
-                quote! { Self::#v => out.push_str(#text), }
+                let text = string_literal(value);
+                quote! { Self::#variant => out.push_str(#text), }
             }
             UnionMember::NumberLiteral { text, .. } => {
-                quote! { Self::#v => out.push_str(#text), }
+                quote! { Self::#variant => out.push_str(#text), }
             }
             UnionMember::String => {
-                let write = json_write_tokens(emitter, &JsonShape::String, &format_ident!("value"));
-                quote! { Self::#v(value) => { #write } }
+                let write = write(emitter, &JsonShape::String, &format_ident!("value"));
+                quote! { Self::#variant(value) => { #write } }
             }
             UnionMember::Number => {
-                let write = json_write_tokens(emitter, &JsonShape::Number, &format_ident!("value"));
-                quote! { Self::#v(value) => { #write } }
+                let write = write(emitter, &JsonShape::Number, &format_ident!("value"));
+                quote! { Self::#variant(value) => { #write } }
             }
             UnionMember::Boolean => {
-                let write =
-                    json_write_tokens(emitter, &JsonShape::Boolean, &format_ident!("value"));
-                quote! { Self::#v(value) => { #write } }
+                let write = write(emitter, &JsonShape::Boolean, &format_ident!("value"));
+                quote! { Self::#variant(value) => { #write } }
             }
         })
         .collect();
-    let other = literal.then(|| other_arm(emitter, variants, members));
+    let fallback = all_literals.then(|| fallback_arm(emitter, variants, members));
     quote! {
-        impl #id {
+        impl #type_name {
             fn write_json(&self, out: &mut String) {
                 match self {
                     #(#arms)*
-                    #other
+                    #fallback
                 }
             }
         }
     }
 }
 
-/// The `write_json` arm of the open variant of a literal union.
-fn other_arm(
+/// Writes the fallback as a string unless every literal is numeric.
+fn fallback_arm(
     emitter: &mut TypeEmitter,
     variants: &[Ident],
     members: &[UnionMember],
 ) -> TokenStream {
-    let other = other_variant(variants);
+    let fallback = union::fallback(variants);
     let string = members.iter().any(|member| matches!(member, UnionMember::StringLiteral { .. }));
     let write = if string {
-        json_write_tokens(emitter, &JsonShape::String, &format_ident!("value"))
+        write(emitter, &JsonShape::String, &format_ident!("value"))
     } else {
         quote! { out.push_str(value); }
     };
-    quote! { Self::#other(value) => { #write } }
+    quote! { Self::#fallback(value) => { #write } }
 }
 
 /// Statements appending the reference `value` of `shape` as JSON to `out`.
-pub(in crate::engine) fn json_write_tokens(
+pub(in crate::engine) fn write(
     emitter: &mut TypeEmitter,
     shape: &JsonShape,
     value: &Ident,
@@ -749,7 +759,7 @@ pub(in crate::engine) fn json_write_tokens(
         }
         JsonShape::Array(inner) => {
             let item = format_ident!("{value}_item");
-            let inner = json_write_tokens(emitter, inner, &item);
+            let inner = write(emitter, inner, &item);
             quote! {
                 out.push('[');
                 for (index, #item) in #value.iter().enumerate() {
@@ -763,7 +773,7 @@ pub(in crate::engine) fn json_write_tokens(
         JsonShape::Map(inner) => {
             emitter.require_writer(WriterHelper::JsonString);
             let item = format_ident!("{value}_item");
-            let inner = json_write_tokens(emitter, inner, &item);
+            let inner = write(emitter, inner, &item);
             quote! {
                 out.push('{');
                 for (index, (key, #item)) in #value.iter().enumerate() {
@@ -784,7 +794,7 @@ pub(in crate::engine) fn json_write_tokens(
     }
 }
 
-/// [`json_write_tokens`] for the tuple `value` of `items`.
+/// [`write()`] for the tuple `value` of `items`.
 fn write_tuple(
     emitter: &mut TypeEmitter,
     items: &[(JsonShape, Presence)],
@@ -795,8 +805,8 @@ fn write_tuple(
         .enumerate()
         .map(|(index, (item, presence))| {
             let part = format_ident!("{value}_{index}");
-            let write = json_write_tokens(emitter, item, &part);
-            let position = proc_macro2::Literal::usize_unsuffixed(index);
+            let write = write(emitter, item, &part);
+            let position = Literal::usize_unsuffixed(index);
             let comma = (index > 0).then(|| quote! { out.push(','); });
             match presence {
                 Presence::Required => quote! {
@@ -830,11 +840,10 @@ fn write_tuple(
     }
 }
 
-/// `value` as a JSON string literal.
-/// `pub fn from_js` on the type `id`, `body` reading `value`.
-pub(in crate::engine) fn from_js(id: &Ident, body: &TokenStream) -> TokenStream {
+/// `pub fn from_js` on the type `type_name`, `body` reading `value`.
+fn from_js(type_name: &Ident, body: &TokenStream) -> TokenStream {
     quote! {
-        impl #id {
+        impl #type_name {
             /// Reads a JS value; `None` when it has another shape.
             #[must_use]
             pub fn from_js(value: &wasm_bindgen::JsValue) -> Option<Self> {
@@ -844,18 +853,14 @@ pub(in crate::engine) fn from_js(id: &Ident, body: &TokenStream) -> TokenStream 
     }
 }
 
-/// [`type_and_reader`]'s read of a type of the file.
-pub(in crate::engine) fn read_own(id: &Ident) -> TokenStream {
-    quote! { #id::from_js(value)? }
+/// [`project`]'s read of a type of the file.
+fn read_from_js(type_name: &Ident) -> TokenStream {
+    quote! { #type_name::from_js(value)? }
 }
 
 /// `read` of the value `source`, or of `Some` of it when optional: `None`
 /// for undefined or null.
-pub(in crate::engine) fn read_at(
-    source: &TokenStream,
-    read: &TokenStream,
-    presence: Presence,
-) -> TokenStream {
+fn read_at(source: &TokenStream, read: &TokenStream, presence: Presence) -> TokenStream {
     match presence {
         Presence::Optional => quote! {
             {
@@ -868,15 +873,15 @@ pub(in crate::engine) fn read_at(
 }
 
 /// Where an array element iterator comes from when decoding `Vec<_>`.
-pub(in crate::engine) enum ArraySource {
-    DirectValue,
+enum ArraySource {
+    Value,
     Iter(TokenStream),
 }
 
 /// The `Vec` read item by item with `read` from `source`.
-pub(in crate::engine) fn read_array(source: ArraySource, read: &TokenStream) -> TokenStream {
+fn read_array(source: ArraySource, read: &TokenStream) -> TokenStream {
     let items = match source {
-        ArraySource::DirectValue => {
+        ArraySource::Value => {
             quote! { wasm_bindgen::JsCast::dyn_ref::<js_sys::Array>(value)?.iter() }
         }
         ArraySource::Iter(items) => items,
@@ -894,85 +899,112 @@ pub(in crate::engine) fn read_array(source: ArraySource, read: &TokenStream) -> 
 
 /// `read` as an `Option`: its `?` dropped, or wrapped in `Some`.
 pub(in crate::engine) fn optional_reader(read: &TokenStream) -> TokenStream {
-    let tokens: Vec<proc_macro2::TokenTree> = read.clone().into_iter().collect();
+    let tokens: Vec<TokenTree> = read.clone().into_iter().collect();
     match tokens.split_last() {
-        Some((proc_macro2::TokenTree::Punct(p), init)) if p.as_char() == '?' => {
-            init.iter().cloned().collect()
-        }
+        Some((TokenTree::Punct(p), init)) if p.as_char() == '?' => init.iter().cloned().collect(),
         _ => quote! { Some(#read) },
     }
 }
 
-/// `from_js` for a union enum made by [`named_union_enum`]: literals match the raw
+/// `from_js` for a union enum made by [`union::declaration`]: literals match the raw
 /// value, open members take any value of their type.
-fn union_from_js(
+fn union_reader(
     emitter: &mut TypeEmitter,
-    id: &Ident,
+    type_name: &Ident,
     members: &[UnionMember],
     variants: &[Ident],
 ) -> TokenStream {
-    let literal = members.iter().all(|member| member.literal_text().is_some());
-    let number_literal =
+    let all_literals = members.iter().all(|member| member.literal_text().is_some());
+    let has_number_literal =
         members.iter().any(|member| matches!(member, UnionMember::NumberLiteral { .. }));
-    if literal || number_literal {
+    if all_literals || has_number_literal {
         emitter.require_writer(WriterHelper::JsNumber);
     }
     let (literals, open): (Vec<_>, Vec<_>) =
         members.iter().zip(variants).partition(|(member, _)| {
             matches!(member, UnionMember::StringLiteral { .. } | UnionMember::NumberLiteral { .. })
         });
-    let checks = literals.into_iter().chain(open).map(|(member, v)| match member {
+    let checks = literals.into_iter().chain(open).map(|(member, variant)| match member {
         UnionMember::StringLiteral { value, .. } => quote! {
             if value.as_string().as_deref() == Some(#value) {
-                return Some(Self::#v);
+                return Some(Self::#variant);
             }
         },
         UnionMember::NumberLiteral { text, .. } => quote! {
             if value.as_f64().map(js_number).as_deref() == Some(#text) {
-                return Some(Self::#v);
+                return Some(Self::#variant);
             }
         },
         UnionMember::String => quote! {
             if let Some(text) = value.as_string() {
-                return Some(Self::#v(text));
+                return Some(Self::#variant(text));
             }
         },
         UnionMember::Number => quote! {
             if let Some(number) = value.as_f64() {
-                return Some(Self::#v(number));
+                return Some(Self::#variant(number));
             }
         },
         UnionMember::Boolean => quote! {
             if let Some(on) = value.as_bool() {
-                return Some(Self::#v(on));
+                return Some(Self::#variant(on));
             }
         },
     });
-    let other = literal.then(|| {
-        let other = other_variant(variants);
+    let fallback = all_literals.then(|| {
+        let fallback = union::fallback(variants);
         quote! {
             if let Some(text) = value.as_string().or_else(|| value.as_f64().map(js_number)) {
-                return Some(Self::#other(text));
+                return Some(Self::#fallback(text));
             }
         }
     });
-    from_js(id, &quote! { #(#checks)* #other None })
+    from_js(type_name, &quote! { #(#checks)* #fallback None })
 }
 
 /// `value` as a JSON string literal.
-pub(in crate::engine) fn json_string(value: &str) -> String {
+fn string_literal(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
 #[cfg(test)]
-#[cfg(feature = "pretty")]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use proc_macro2::TokenStream;
+    use quote::{format_ident, quote};
     use rstest::rstest;
 
-    use crate::engine::json::{
-        BackendOutput, Field, Interop, JsonShape, JsonWriter, Presence, ShapeContext, TokenStream,
-        TypeEmitter, TypeNames, UnionMember, WriterHelper, named_union, quote,
+    use crate::{
+        backend::{BackendOutput, Interop, WriterHelper},
+        engine::{
+            ident::TypeNames,
+            json::{TypeEmitter, expression},
+        },
+        ir::{Field, JsonShape, Presence, UnionMember},
     };
+
+    fn helpers(shape: &JsonShape) -> BTreeSet<WriterHelper> {
+        expression(shape, &format_ident!("value")).helpers
+    }
+
+    #[test]
+    fn strings_and_maps_call_write_json_str() {
+        let calls = BTreeSet::from([WriterHelper::JsonString]);
+        assert_eq!(helpers(&JsonShape::String), calls);
+        assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Boolean))), calls);
+        assert_eq!(helpers(&JsonShape::Array(Box::new(JsonShape::String))), calls);
+    }
+
+    #[test]
+    fn numbers_call_js_number() {
+        assert_eq!(helpers(&JsonShape::Number), BTreeSet::from([WriterHelper::JsNumber]));
+    }
+
+    #[test]
+    fn booleans_call_no_helper() {
+        assert!(helpers(&JsonShape::Boolean).is_empty());
+    }
 
     #[rstest]
     #[case::camel("Status", "status", ["Status", "Status2", "Status3", "Status4", "Status5"])]
@@ -1063,8 +1095,8 @@ mod tests {
             UnionMember::StringLiteral { value: "exact".into(), label: Some("String".into()) },
         ];
         let mut emitter = TypeEmitter::new(Interop::ClientReaders, false, TypeNames::default());
-        let mut context = ShapeContext { emitter: &mut emitter, writer: JsonWriter::Included };
-        drop(named_union(&mut context, "Choice", &members));
+        let shape = JsonShape::Union { name: Some("Choice".into()), members: members.into() };
+        drop(emitter.attribute_type(&shape, "Fallback"));
         let source = prettyplease::unparse(&syn::parse2(emitter.items).unwrap());
         let (_, reader_after_literal) = source.split_once("return Some(Self::String2);").unwrap();
         assert!(reader_after_literal.contains("return Some(Self::String(text));"));

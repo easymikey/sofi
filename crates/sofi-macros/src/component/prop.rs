@@ -10,13 +10,13 @@ use syn::{
 };
 
 #[derive(Default)]
-pub(in crate::component) struct ComponentProps {
+pub(in crate::component) struct Parameters {
     pub props: Vec<Prop>,
     pub state_params: Vec<Ident>,
     pub needs_lifetime: bool,
 }
 
-impl VisitMut for ComponentProps {
+impl VisitMut for Parameters {
     fn visit_type_reference_mut(&mut self, i: &mut TypeReference) {
         self.needs_lifetime |= i.lifetime.is_none();
         i.lifetime.get_or_insert_with(|| Lifetime::new("'a", Span::call_site()));
@@ -40,7 +40,7 @@ fn is_str_ref(ty: &Type) -> bool {
     matches!(ty, Type::Reference(reference) if reference.mutability.is_none() && is_named_type(&reference.elem, "str"))
 }
 
-pub(in crate::component) enum PropStorage {
+pub(in crate::component) enum Storage {
     Required { state: Ident, setter: Setter },
     Defaulted { initial: TokenStream, setter: Setter },
 }
@@ -48,7 +48,7 @@ pub(in crate::component) enum PropStorage {
 pub(in crate::component) struct Prop {
     pub name: Ident,
     pub value_type: TokenStream,
-    pub storage: PropStorage,
+    pub storage: Storage,
 }
 
 pub(in crate::component) enum Setter {
@@ -60,27 +60,27 @@ pub(in crate::component) enum Setter {
 }
 
 #[derive(Default)]
-struct PropOptions {
+struct Options {
     default: Option<TokenStream>,
     into: bool,
 }
 
-impl PropOptions {
+impl Options {
     fn parse(self, attr: &Attribute) -> Result<Self> {
         attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?
             .into_iter()
-            .try_fold(self, parse_prop_option)
+            .try_fold(self, parse_option)
     }
 }
 
-fn parse_prop_option(options: PropOptions, meta: Meta) -> Result<PropOptions> {
+fn parse_option(options: Options, meta: Meta) -> Result<Options> {
     let span = meta.span();
     let default = match meta {
         Meta::Path(path) if path.is_ident("into") && options.into => {
             return Err(Error::new(span, "duplicate `into`"));
         }
         Meta::Path(path) if path.is_ident("into") => {
-            return Ok(PropOptions { into: true, ..options });
+            return Ok(Options { into: true, ..options });
         }
         Meta::Path(path) if path.is_ident("default") => {
             quote!(::core::default::Default::default())
@@ -99,10 +99,10 @@ fn parse_prop_option(options: PropOptions, meta: Meta) -> Result<PropOptions> {
     if options.default.is_some() {
         return Err(Error::new(span, "duplicate `default`"));
     }
-    Ok(PropOptions { default: Some(default), ..options })
+    Ok(Options { default: Some(default), ..options })
 }
 
-fn prop_name(arg: &PatType) -> Result<Ident> {
+fn parameter_name(arg: &PatType) -> Result<Ident> {
     let message = "#[component] arguments must be plain identifiers, not patterns";
     let Pat::Ident(pat) = &*arg.pat else { return Err(Error::new(arg.pat.span(), message)) };
     if pat.by_ref.is_some() || pat.subpat.is_some() {
@@ -117,7 +117,7 @@ fn prop_name(arg: &PatType) -> Result<Ident> {
     }
 }
 
-fn classify_special_prop(name: &Ident, ty: &Type) -> Result<Option<Setter>> {
+fn special_setter(name: &Ident, ty: &Type) -> Result<Option<Setter>> {
     match name.to_string().trim_start_matches("r#") {
         "children" if is_named_type(ty, "Markup") => Ok(Some(Setter::Children)),
         "children" => Err(Error::new(ty.span(), "`children` must have type `maud::Markup`")),
@@ -146,42 +146,42 @@ fn value_setter(name: &Ident, ty: &Type, into: bool) -> Setter {
 }
 
 pub(in crate::component) fn parse(
-    params: &mut ComponentProps,
+    params: &mut Parameters,
     index: usize,
     arg: &mut FnArg,
 ) -> Result<Prop> {
     let FnArg::Typed(typed) = arg else {
         return Err(Error::new(arg.span(), "#[component] functions cannot take `self`"));
     };
-    let name = prop_name(typed)?;
+    let name = parameter_name(typed)?;
     let options = typed
         .attrs
         .iter()
         .filter(|attr| attr.path().is_ident("prop"))
-        .try_fold(PropOptions::default(), PropOptions::parse)?;
-    let special_setter = classify_special_prop(&name, &typed.ty)?;
-    if special_setter.is_some() && options.into {
+        .try_fold(Options::default(), Options::parse)?;
+    let special = special_setter(&name, &typed.ty)?;
+    if special.is_some() && options.into {
         return Err(Error::new(
             typed.span(),
             "`#[prop(into)]` applies to plain and `Option<_>` props",
         ));
     }
     let mut prop_type = (*typed.ty).clone();
-    if !matches!(special_setter, Some(Setter::Class)) {
+    if !matches!(special, Some(Setter::Class)) {
         params.visit_type_mut(&mut prop_type);
     }
-    let setter = special_setter.unwrap_or_else(|| value_setter(&name, &prop_type, options.into));
-    let (value_type, storage) = prop_storage(index, &prop_type, setter, options.default);
+    let setter = special.unwrap_or_else(|| value_setter(&name, &prop_type, options.into));
+    let (value_type, storage) = storage(index, &prop_type, setter, options.default);
     typed.attrs.retain(|attr| !attr.path().is_ident("prop"));
     Ok(Prop { name, value_type, storage })
 }
 
-fn prop_storage(
+fn storage(
     index: usize,
     ty: &Type,
     setter: Setter,
     default: Option<TokenStream>,
-) -> (TokenStream, PropStorage) {
+) -> (TokenStream, Storage) {
     let (value_type, initial) = match (&setter, default) {
         (Setter::Class, Some(expr)) => (
             quote!(::std::string::String),
@@ -198,11 +198,11 @@ fn prop_storage(
         }
         (Setter::Value { .. }, None) if option_inner(ty).is_none() => {
             let state = format_ident!("__S{index}");
-            return (quote!(#ty), PropStorage::Required { state, setter });
+            return (quote!(#ty), Storage::Required { state, setter });
         }
         (_, explicit) => {
             (quote!(#ty), explicit.unwrap_or_else(|| quote!(::core::default::Default::default())))
         }
     };
-    (value_type, PropStorage::Defaulted { initial, setter })
+    (value_type, Storage::Defaulted { initial, setter })
 }

@@ -1,9 +1,10 @@
 //! The emitted schema is immutable. Decode only entries referenced by the template.
-use proc_macro2::TokenStream;
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
 };
+
+use proc_macro2::TokenStream;
 use syn::{
     Ident, LitBool, LitStr, Path, Result, Token, braced, bracketed,
     ext::IdentExt,
@@ -11,12 +12,12 @@ use syn::{
     token,
 };
 
-pub(crate) struct Attr {
+pub(crate) struct Setter {
     pub method: Ident,
     pub flag: bool,
 }
 
-type Attributes = BTreeMap<String, Attr>;
+type Setters = BTreeMap<String, Setter>;
 type Names = BTreeSet<String>;
 
 struct Deferred<T> {
@@ -37,23 +38,23 @@ impl<T> Deferred<T> {
     }
 }
 
-struct Element {
-    ty: Ident,
+struct Entry {
+    builder: Ident,
     children: bool,
     excluded: Deferred<Names>,
-    attrs: Deferred<Attributes>,
+    attrs: Deferred<Setters>,
 }
 
-pub(crate) struct Resolved<'a> {
-    pub ty: &'a Ident,
+pub(crate) struct Element<'a> {
+    pub builder: &'a Ident,
     pub children: bool,
-    globals: &'a Attributes,
-    attrs: &'a Attributes,
+    globals: &'a Setters,
+    attrs: &'a Setters,
     excluded: &'a Names,
 }
 
-impl Resolved<'_> {
-    pub(crate) fn setter(&self, key: &str) -> Option<&Attr> {
+impl Element<'_> {
+    pub(crate) fn setter(&self, key: &str) -> Option<&Setter> {
         self.attrs
             .get(key)
             .or_else(|| self.globals.get(key).filter(|_| !self.excluded.contains(key)))
@@ -71,8 +72,8 @@ impl Resolved<'_> {
 
 pub(crate) struct Kit {
     pub path: Path,
-    globals: Deferred<Attributes>,
-    tags: BTreeMap<String, Element>,
+    globals: Deferred<Setters>,
+    tags: BTreeMap<String, Entry>,
     #[cfg(feature = "experimental-htmx")]
     data: Option<Deferred<Names>>,
 }
@@ -82,17 +83,17 @@ impl Kit {
         self.tags.keys().map(String::as_str)
     }
 
-    pub(crate) fn resolve_element(&self, tag: &str) -> Result<Option<Resolved<'_>>> {
-        self.tags.get(tag).map(|element| self.resolve(element)).transpose()
+    pub(crate) fn element(&self, tag: &str) -> Result<Option<Element<'_>>> {
+        self.tags.get(tag).map(|entry| self.resolve(entry)).transpose()
     }
 
-    fn resolve<'a>(&'a self, element: &'a Element) -> Result<Resolved<'a>> {
-        Ok(Resolved {
-            ty: &element.ty,
-            children: element.children,
+    fn resolve<'a>(&'a self, entry: &'a Entry) -> Result<Element<'a>> {
+        Ok(Element {
+            builder: &entry.builder,
+            children: entry.children,
             globals: self.globals.get(attributes)?,
-            attrs: element.attrs.get(attributes)?,
-            excluded: element.excluded.get(names)?,
+            attrs: entry.attrs.get(attributes)?,
+            excluded: entry.excluded.get(names)?,
         })
     }
 
@@ -109,20 +110,20 @@ pub(crate) fn sequence<T, C: FromIterator<T>>(
     std::iter::from_fn(|| (!input.is_empty()).then(&mut next)).collect()
 }
 
-fn attributes(input: ParseStream<'_>) -> Result<Attributes> {
+fn attributes(input: ParseStream<'_>) -> Result<Setters> {
     sequence(input, || {
         let key = input.parse::<LitStr>()?.value();
         let method = input.call(Ident::parse_any)?;
         let flag = input.parse::<LitBool>()?.value;
-        Ok((key, Attr { method, flag }))
+        Ok((key, Setter { method, flag }))
     })
 }
 fn names(input: ParseStream<'_>) -> Result<Names> {
     sequence(input, || input.parse::<LitStr>().map(|s| s.value()))
 }
-fn row(input: ParseStream<'_>) -> Result<(String, Element)> {
+fn entry(input: ParseStream<'_>) -> Result<(String, Entry)> {
     let name = input.parse::<LitStr>()?.value();
-    let ty = input.call(Ident::parse_any)?;
+    let builder = input.call(Ident::parse_any)?;
     let children = input.parse::<LitBool>()?.value;
     let excluded;
     bracketed!(excluded in input);
@@ -130,8 +131,8 @@ fn row(input: ParseStream<'_>) -> Result<(String, Element)> {
     braced!(attrs in input);
     Ok((
         name,
-        Element {
-            ty,
+        Entry {
+            builder,
             children,
             excluded: Deferred::read(&excluded)?,
             attrs: Deferred::read(&attrs)?,
@@ -139,7 +140,7 @@ fn row(input: ParseStream<'_>) -> Result<(String, Element)> {
     ))
 }
 
-pub(crate) fn parse_kit(input: ParseStream<'_>) -> Result<Kit> {
+pub(crate) fn parse(input: ParseStream<'_>) -> Result<Kit> {
     let path = input.parse()?;
     input.parse::<Token![;]>()?;
     let rows;
@@ -160,7 +161,7 @@ pub(crate) fn parse_kit(input: ParseStream<'_>) -> Result<Kit> {
     Ok(Kit {
         path,
         globals: Deferred::read(&globals)?,
-        tags: sequence(&rows, || row(&rows))?,
+        tags: sequence(&rows, || entry(&rows))?,
         #[cfg(feature = "experimental-htmx")]
         data,
     })

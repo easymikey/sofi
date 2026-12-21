@@ -4,79 +4,66 @@
 //! files that the caller can render immediately or pass through an external
 //! formatter. Parsing manifests and placing files are the caller's responsibility.
 
-use deunicode::deunicode_with_tofu;
-use heck::{ToSnakeCase, ToUpperCamelCase};
-use proc_macro2::{Ident, Span, TokenStream};
-use quote::{format_ident, quote};
-
-pub use crate::backend::Scripts;
-use crate::ir::Deprecated;
-use sofi_types::{
-    codegen::{Diagnostic, Member},
-    reconcile::GENERATED_HEADER,
-};
-
 #[cfg(feature = "build")]
 mod bundle;
-#[cfg(feature = "build")]
-pub use bundle::bundle_source;
 mod client_ref;
 mod content;
 mod css;
-mod docs;
+pub(crate) mod docs;
 mod element;
-mod enums;
 mod error;
 #[cfg(feature = "pretty")]
-mod files;
-mod global_attributes;
+pub(crate) mod files;
+pub(crate) mod global_attributes;
+pub(crate) mod ident;
+pub(crate) mod json;
+mod plan;
+pub(crate) mod pretty;
+mod scripts;
 #[cfg(feature = "tooling")]
 pub mod tooling;
-#[cfg(feature = "maud")]
-pub(crate) use global_attributes::ssr_schema;
-mod idents;
-mod json;
-mod plan;
-mod pretty;
-mod scripts;
+mod union;
 
-use content::{ElementContent, SlotTypes, html_enum, slot_items, write_escaped};
-use css::{style, tokens_module};
-use docs::{allow_generated, write_raw_items};
-pub(crate) use docs::{code_text, docs};
-use docs::{deprecation, element_docs, prose_text, touches_deprecated};
-use element::{
-    ElementFields, NamedElement, element, event_struct, events, properties, property_struct,
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::rc::Rc;
+
+use proc_macro2::{Ident, TokenStream};
+use quote::{format_ident, quote};
+#[cfg(feature = "maud")]
+use sofi_types::codegen::DataAttributeName;
+use sofi_types::{
+    codegen::{Diagnostic, Error, Member},
+    reconcile::GENERATED_HEADER,
 };
-use enums::{other_variant, union_enum, variants};
+
+#[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
+use crate::backend::ComponentPlan;
+use crate::{
+    backend::{
+        Backend, BackendOutput, ElementCode, Erased, Interop, ModuleCode, Setters, WriterHelper,
+    },
+    ir::{
+        Access, Attribute, Element, HostKind, HostValue, JsPropertyType, JsonShape, UnionMember,
+        ValueKind,
+    },
+};
+use element::{ElementFields, NamedElement};
 use error::GenerationError;
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-pub(crate) use files::idents;
+use ident::TypeNames;
+use json::TypeEmitter;
+use plan::ModuleNames;
+use pretty::{Bodies, VerifiedBodies};
+
+pub use crate::backend::Scripts;
+#[cfg(feature = "build")]
+pub use bundle::bundle_source;
 #[cfg(feature = "pretty")]
 pub use files::{Gating, Link, ModuleLayout};
-use global_attributes::{
-    Globals, RESERVED_METHODS, SSR_RESERVED_METHODS, element_buf, globals, globals_macro,
-    opt_traits, ssr_globals_call, write_globals,
-};
-use idents::TypeNames;
-pub(crate) use idents::pascal;
-pub(crate) use idents::{Names, field_base, field_ident, slot_base};
-#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
-pub(crate) use json::json_write_statements;
-use json::{
-    AliasRef, JsonWriter, ShapeContext, TypeEmitter, js_number, json_write_tokens, optional_reader,
-    resolve_alias, type_and_reader, write_json_str,
-};
-use plan::ModuleNames;
-#[cfg(feature = "tooling")]
-use plan::element_struct_names;
-pub(crate) use pretty::Bodies;
-use pretty::VerifiedBodies;
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
-pub(crate) use pretty::{indent_lines, markup_children, markup_expr};
 
 // Consecutive ordinals distinguish a first sighting from a repeat without a second lookup.
-type Seen<T> = std::collections::BTreeMap<T, usize>;
+type Seen<T> = BTreeMap<T, usize>;
 
 fn record<T: Ord>(seen: &mut Seen<T>, key: T) -> bool {
     let next = seen.len();
@@ -98,11 +85,11 @@ struct ModuleSource {
     ref_names: Vec<Option<String>>,
     /// Provenance plan for `pub mod components` when emitted.
     #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
-    components: Option<ComponentModulePlan>,
+    components: Option<ComponentPlan>,
 }
 
-impl std::fmt::Debug for ModuleSource {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for ModuleSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = f.debug_struct("ModuleSource");
         s.field("source", &self.source)
             .field("header_note", &self.header_note)
@@ -138,14 +125,14 @@ fn banner(source: &str, note: &str) -> String {
 /// ```
 #[derive(Debug)]
 pub struct RustFile {
-    context: std::rc::Rc<FileContext>,
+    context: Rc<FileContext>,
     tokens: TokenStream,
 }
 
 // Avoid making rustfmt track every span on one enormous line. Only split at
 // item boundaries, never inside a literal or a macro body.
-fn raw_items(tokens: &TokenStream) -> impl std::fmt::Display + '_ {
-    std::fmt::from_fn(|f| write_raw_items(tokens, f))
+fn raw_items(tokens: &TokenStream) -> impl fmt::Display + '_ {
+    fmt::from_fn(|f| docs::write_raw_items(tokens, f))
 }
 
 fn render_tokens(tokens: &TokenStream) -> String {
@@ -224,7 +211,7 @@ impl ModuleSource {
 
     fn into_file(self) -> RustFile {
         RustFile {
-            context: std::rc::Rc::new(FileContext {
+            context: Rc::new(FileContext {
                 banner: banner(&self.source, self.header_note),
                 bodies: self.bodies,
             }),
@@ -244,7 +231,7 @@ pub(crate) enum PropertyStorage {
     Raw,
 }
 
-pub(crate) fn host_property_type(host: &HostValue) -> (TokenStream, PropertyStorage) {
+fn host_type(host: &HostValue) -> (TokenStream, PropertyStorage) {
     match host.kind {
         HostKind::Element => (quote! { web_sys::Element }, PropertyStorage::Host),
         HostKind::Date => (quote! { js_sys::Date }, PropertyStorage::Host),
@@ -255,12 +242,12 @@ pub(crate) fn host_property_type(host: &HostValue) -> (TokenStream, PropertyStor
 
 /// The Rust type of a read-write JS property of `kind` and where it may live.
 #[must_use]
-pub(crate) fn property_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) {
+fn value_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) {
     match kind {
         ValueKind::String => (quote! { String }, PropertyStorage::Send),
         ValueKind::Number => (quote! { f64 }, PropertyStorage::Send),
         ValueKind::Boolean => (quote! { bool }, PropertyStorage::Send),
-        ValueKind::JsOnly(host) => host_property_type(host),
+        ValueKind::JsOnly(host) => host_type(host),
         ValueKind::Union(_)
         | ValueKind::Alias { .. }
         | ValueKind::Json(_)
@@ -271,34 +258,16 @@ pub(crate) fn property_type(kind: &ValueKind) -> (TokenStream, PropertyStorage) 
 /// The Rust type of a [`JsPropertyType`] and where it may live.
 #[cfg(any(feature = "leptos", feature = "dioxus", feature = "tooling"))]
 #[must_use]
-pub(crate) fn property_type_of(ty: &JsPropertyType) -> (TokenStream, PropertyStorage) {
+pub(crate) fn property_type(ty: &JsPropertyType) -> (TokenStream, PropertyStorage) {
     match ty {
-        JsPropertyType::Modelled(vt) => property_type(&vt.kind),
-        JsPropertyType::JsOnly { host, .. } => host_property_type(host),
-        JsPropertyType::OnlyNullish { fallback: Some(fb), .. } => property_type(&fb.kind),
+        JsPropertyType::Modelled(value) => value_type(&value.kind),
+        JsPropertyType::JsOnly { host, .. } => host_type(host),
+        JsPropertyType::OnlyNullish { fallback: Some(fallback), .. } => value_type(&fallback.kind),
         JsPropertyType::OnlyNullish { fallback: None, .. }
         | JsPropertyType::Unmodelled { .. }
         | JsPropertyType::Untyped => (quote! { wasm_bindgen::JsValue }, PropertyStorage::Raw),
     }
 }
-
-#[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
-use crate::backend::ComponentModulePlan;
-use crate::ir::JsPropertyType;
-use crate::{
-    Error,
-    backend::{
-        BackendOutput, Children, Content, ElementCode, Erased, Interop, ModuleCode, Setters,
-        WriterHelper,
-    },
-    ir::{
-        Attribute, Detail, Element, Event, Field, HostKind, HostValue, JsonShape, Named, Presence,
-        Slot, UnionMember, ValueKind,
-    },
-};
-
-#[cfg(feature = "maud")]
-pub(crate) type DataAttributes = std::collections::BTreeSet<sofi_types::codegen::DataAttributeName>;
 
 /// Supplies an import map and preload URLs resolved by module specifier.
 ///
@@ -317,7 +286,7 @@ pub struct ModuleImports<'a> {
     /// Serialized import map for the module's script helpers.
     pub json: String,
     /// Public preload URLs keyed by the exact import specifier.
-    pub preload_urls: std::collections::BTreeMap<&'a str, String>,
+    pub preload_urls: BTreeMap<&'a str, String>,
 }
 
 /// Describes one module after selection, renaming, type resolution and import planning.
@@ -356,8 +325,7 @@ pub struct PreparedModule<'a> {
     pub bundle_url: Option<&'a str>,
     /// Explicit `data-*` names accepted by typed Maud templates.
     #[cfg(feature = "maud")]
-    pub data_attributes:
-        Option<&'a std::collections::BTreeSet<sofi_types::codegen::DataAttributeName>>,
+    pub data_attributes: Option<&'a BTreeSet<DataAttributeName>>,
     /// Literal manifest tag prefix to omit from Rust element names.
     pub strip_prefix: Option<&'a str>,
     /// Emit reflection metadata for properties, events, slots, parts, states and CSS properties.
@@ -415,7 +383,7 @@ impl<'a> PreparedModule<'a> {
     /// let module = output.root.included();
     /// # Ok::<(), sofi_types::codegen::Error>(())
     /// ```
-    pub fn emit(&self, backend: &impl crate::Backend) -> Result<Generated, Error> {
+    pub fn emit(&self, backend: &impl Backend) -> Result<Generated, Error> {
         emit(self, backend).map_err(|error| error.in_manifest(self.source))
     }
 }
@@ -441,7 +409,7 @@ pub struct Generated {
     pub files: Vec<(String, RustFile)>,
     /// Required Cargo feature dependencies for per-element gating.
     #[cfg(feature = "pretty")]
-    pub features: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    pub features: Option<BTreeMap<String, Vec<String>>>,
     /// Builder and registration variant names for each selected element in input order.
     #[cfg(feature = "build")]
     pub names: Vec<(String, String)>,
@@ -460,7 +428,7 @@ fn emit(input: &PreparedModule<'_>, backend: &dyn Erased) -> Result<Generated, G
     #[cfg(feature = "pretty")]
     let (root, files, features) = match input.split {
         Some(layout) => {
-            let split = files::split_with(output.source, elements, &output.structs, layout)?;
+            let split = files::split(output.source, elements, &output.structs, layout)?;
             (split.shared, split.files, split.features)
         }
         None => (output.source.into_file(), Vec::new(), None),
@@ -510,7 +478,7 @@ fn unresolved(element: &Element, interop: Interop) -> impl Iterator<Item = Diagn
     let properties = element
         .properties
         .iter()
-        .filter(|property| property.access == crate::ir::Access::ReadWrite)
+        .filter(|property| property.access == Access::ReadWrite)
         .filter(move |_| interop == Interop::ClientReaders)
         .filter_map(move |property| {
             diagnostic(Member::Property, &property.name, unmodelled_property_type(&property.ty)?)
@@ -556,39 +524,44 @@ fn generate_module(
     input: &PreparedModule<'_>,
 ) -> Result<ModuleOutput, GenerationError> {
     let elements = input.elements;
-    let (names, taken) = ModuleNames::plan(input, backend);
+    let (names, type_names) = ModuleNames::plan(input, backend);
     let builders = &names.builders;
-    let mut emitter = TypeEmitter::new(backend.interop(), input.serde, taken);
-    let (enums, alias_items) = attribute_enums(elements, &builders.structs, &mut emitter);
+    let mut emitter = TypeEmitter::new(backend.interop(), input.serde, type_names);
+    let (attribute_enums, alias_items) = attribute_enums(elements, &builders.structs, &mut emitter);
     let alias_items = alias_items.into_iter().flatten().flatten();
     let (tag_variants, scripts) =
         scripts::items(input, &builders.structs, builders.tag.as_ref()).unzip();
-    let element_ctx = ElementGenContext {
+    let context = ElementContext {
         input,
         backend,
         names: &names,
-        enums: &enums,
+        attribute_enums: &attribute_enums,
         tag_variants: tag_variants.as_deref(),
     };
-    let (items, element_fields) = generate_elements(&element_ctx, &mut emitter);
+    let (items, element_fields) = generate_elements(&context, &mut emitter);
     let events = all_events(elements, &names, &mut emitter);
-    let codes: Vec<_> = element_fields
+    let element_code: Vec<_> = element_fields
         .iter()
         .zip(&names.refs)
         .map(|(fields, name)| fields.code(name.as_ref()))
         .collect();
-    let handles = client_ref::handles(&codes, &mut emitter);
+    let handles = client_ref::handles(&element_code, &mut emitter);
     let (renders, module) = backend_items(
-        &element_ctx,
-        &codes,
+        &context,
+        &element_code,
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        &emitter.taken,
+        &emitter.names,
     );
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     let (module, components) = with_components(module);
     // A user-defined type named `Renders` takes precedence over the marker trait.
     let html = names.html.as_ref().map(|name| {
-        html_enum(name, &emitter.taken.fresh("Renders"), &builders.structs, backend.setters())
+        content::html_enum(
+            name,
+            &emitter.names.fresh("Renders"),
+            &builders.structs,
+            backend.setters(),
+        )
     });
     if html.is_some()
         || names.setters.is_some()
@@ -597,9 +570,10 @@ fn generate_module(
         emitter.require_writer(WriterHelper::Escaped);
     }
     let output = emitter.finish(module);
-    let prelude = module_prelude(&element_ctx, html.as_ref(), &output.helpers);
-    let import_map_code = input.imports.as_ref().map(|imports| crate::import_map(&imports.json));
-    let tokens_mod = tokens_module(input.tokens_css, input.strip_prefix);
+    let prelude = module_prelude(&context, html.as_ref(), &output.helpers);
+    let import_map_code =
+        input.imports.as_ref().map(|imports| crate::scripts::import_map(&imports.json));
+    let tokens_mod = css::tokens_module(input.tokens_css, input.strip_prefix);
     let types = output.items;
     let module_tokens = output.tokens;
     let helpers = output.helpers.iter().map(|helper| helper.item());
@@ -636,19 +610,23 @@ fn generate_module(
 }
 
 fn module_prelude(
-    ctx: &ElementGenContext<'_>,
+    context: &ElementContext<'_>,
     html: Option<&TokenStream>,
-    helpers: &std::collections::BTreeSet<WriterHelper>,
+    helpers: &BTreeSet<WriterHelper>,
 ) -> TokenStream {
-    let builders = &ctx.names.builders;
-    let property = builders.property.as_ref().map(property_struct);
-    let slot_code = ctx.names.slotted.as_ref().map(slot_items);
-    let event = builders.event.as_ref().map(event_struct);
+    let builders = &context.names.builders;
+    let property = builders.property.as_ref().map(element::property_struct);
+    let slot_code = context.names.slotted.as_ref().map(content::slot_items);
+    let event = builders.event.as_ref().map(element::event_struct);
     let style_structs = builders.style_types.structs();
-    let setters = ctx.names.setters.as_ref();
-    let buf_code = setters.map(|s| element_buf(&s.buf, helpers.contains(&WriterHelper::JsNumber)));
-    let opt_traits_code = setters.map(|s| opt_traits(&s.opt_str, s.opt_num.as_ref()));
-    let globals = setters.map(|_| globals_macro(ctx.input.elements.iter().any(touches_deprecated)));
+    let setters = context.names.setters.as_ref();
+    let buf_code = setters
+        .map(|s| global_attributes::element_buf(&s.buf, helpers.contains(&WriterHelper::JsNumber)));
+    let opt_traits_code =
+        setters.map(|s| global_attributes::opt_traits(&s.opt_str, s.opt_num.as_ref()));
+    let globals = setters.map(|_| {
+        global_attributes::setter_macro(context.input.elements.iter().any(docs::touches_deprecated))
+    });
     quote! {
         #globals
         #buf_code
@@ -665,10 +643,10 @@ fn build_module_source(
     (tokens, bodies): (TokenStream, Bodies),
     (source, header_note): (&str, &'static str),
     #[cfg(feature = "pretty")] refs: Vec<Option<Ident>>,
-    #[cfg(any(feature = "leptos", feature = "dioxus"))] components: Option<ComponentModulePlan>,
+    #[cfg(any(feature = "leptos", feature = "dioxus"))] components: Option<ComponentPlan>,
 ) -> Result<ModuleSource, GenerationError> {
     let bodies = bodies.verify(&tokens)?;
-    let tokens = allow_generated(tokens);
+    let tokens = docs::allow_generated(tokens);
     Ok(ModuleSource {
         tokens,
         source: source.to_owned(),
@@ -683,38 +661,39 @@ fn build_module_source(
     })
 }
 
-struct ElementGenContext<'a> {
+struct ElementContext<'a> {
     input: &'a PreparedModule<'a>,
     backend: &'a dyn Erased,
     names: &'a ModuleNames,
-    enums: &'a [Vec<Option<Ident>>],
+    attribute_enums: &'a [Vec<Option<Ident>>],
     tag_variants: Option<&'a [Ident]>,
 }
 
 fn generate_elements<'a>(
-    ctx: &ElementGenContext<'a>,
+    context: &ElementContext<'a>,
     emitter: &mut TypeEmitter,
 ) -> (Vec<TokenStream>, Vec<ElementFields<'a>>) {
-    let names = ctx.names;
+    let names = context.names;
     let builders = &names.builders;
     let setters = names.setters.as_ref();
     let opt_str = setters.map(|s| &s.opt_str);
-    ctx.input
+    context
+        .input
         .elements
         .iter()
         .zip(&builders.structs)
-        .zip(ctx.enums)
+        .zip(context.attribute_enums)
         .enumerate()
-        .map(|(index, ((item, name), enums))| {
+        .map(|(index, ((element, name), attribute_enums))| {
             let element_tag = builders
                 .tag
                 .as_ref()
-                .zip(ctx.tag_variants.and_then(|variants| variants.get(index)));
+                .zip(context.tag_variants.and_then(|variants| variants.get(index)));
             let event_enum = names.event_enums.get(index).and_then(Option::as_ref);
             let named_element = NamedElement {
-                element: item,
+                element,
                 name,
-                enums,
+                attribute_enums,
                 slotted: names.slotted.as_ref(),
                 tag: element_tag,
                 buf: setters.map(|s| &s.buf),
@@ -723,32 +702,33 @@ fn generate_elements<'a>(
                 event_enum,
             };
             let (code, element_fields) =
-                element(named_element, ctx.backend, &names.content, emitter);
-            let props = builders.property.as_ref().map(|p| properties(item, name, p));
-            let style = style(item, name, &builders.style_types, (&mut emitter.taken, opt_str));
+                element::emit(named_element, context.backend, &names.content, emitter);
+            let props = builders.property.as_ref().map(|p| element::properties(element, name, p));
+            let style =
+                css::style(element, name, &builders.style_types, (&mut emitter.names, opt_str));
             (quote! { #code #props #style }, element_fields)
         })
         .unzip()
 }
 
 fn backend_items(
-    ctx: &ElementGenContext<'_>,
-    codes: &[ElementCode<'_>],
+    context: &ElementContext<'_>,
+    element_code: &[ElementCode<'_>],
     #[cfg(any(feature = "leptos", feature = "dioxus"))] taken: &TypeNames,
 ) -> (Vec<TokenStream>, BackendOutput) {
-    let backend = ctx.backend;
+    let backend = context.backend;
     let view = ModuleCode {
-        elements: codes,
+        elements: element_code,
         #[cfg(feature = "maud")]
-        bundle_url: ctx.input.bundle_url,
+        bundle_url: context.input.bundle_url,
         #[cfg(feature = "maud")]
-        data_attributes: ctx.input.data_attributes,
+        data_attributes: context.input.data_attributes,
         #[cfg(any(feature = "maud", feature = "askama"))]
-        tag: ctx.names.builders.tag.as_ref(),
+        tag: context.names.builders.tag.as_ref(),
         #[cfg(feature = "askama")]
-        html: ctx.names.html.as_ref(),
+        html: context.names.html.as_ref(),
         #[cfg(any(feature = "leptos", feature = "dioxus"))]
-        parent_types: plan::parent_types(taken),
+        parent_types: taken.parent_types(),
     };
     let renders =
         view.elements.iter().map(|code| backend.element_items(code.struct_name)).collect();
@@ -756,7 +736,7 @@ fn backend_items(
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-fn with_components(mut module: BackendOutput) -> (BackendOutput, Option<ComponentModulePlan>) {
+fn with_components(mut module: BackendOutput) -> (BackendOutput, Option<ComponentPlan>) {
     let components = module.component_module.take().map(|ir| {
         let (tokens, plan) = ir.into_tokens_and_plan();
         let existing = core::mem::take(&mut module.tokens);
@@ -797,7 +777,7 @@ fn attribute_enum(
 ) -> (Option<Ident>, Option<TokenStream>) {
     match &attribute.ty.kind {
         ValueKind::Union(_) => {
-            (Some(emitter.taken.fresh(&format!("{name}{}", pascal(&attribute.name)))), None)
+            (Some(emitter.names.fresh(&format!("{name}{}", ident::pascal(&attribute.name)))), None)
         }
         ValueKind::Alias { name: declared, members } => alias_enum(declared, members, emitter),
         ValueKind::String
@@ -815,10 +795,10 @@ fn alias_enum(
     members: &[UnionMember],
     emitter: &mut TypeEmitter,
 ) -> (Option<Ident>, Option<TokenStream>) {
-    let (id, new) = resolve_alias(emitter, declared, AliasRef::Members(members));
-    let item = new.then(|| {
-        record(&mut emitter.emitted_enums, id.to_string());
-        union_enum(&id, None, members, emitter)
+    let (id, is_new) = emitter.union_alias(declared, members);
+    let item = is_new.then(|| {
+        emitter.claim_enum(&id);
+        union::attribute(&id, None, members, emitter)
     });
     (Some(id), item)
 }
@@ -835,13 +815,15 @@ fn all_events(
         .iter()
         .zip(&names.builders.structs)
         .zip(&names.event_enums)
-        .map(|((item, name), event_enum)| events(item, name, (event, event_enum.as_ref()), emitter))
+        .map(|((item, name), event_enum)| {
+            element::events(item, name, (event, event_enum.as_ref()), emitter)
+        })
         .collect()
 }
 
 /// Reads the event detail of type `ty` out of `event`: `from_event` on a
 /// type of the file, a free function named after `base` otherwise. `read`
-/// is [`type_and_reader`]'s expression for it.
+/// is [`TypeEmitter::type_and_reader`]'s expression for it.
 fn from_event(ty: &TokenStream, read: &TokenStream, shape: &JsonShape, base: &str) -> TokenStream {
     if matches!(
         shape,
@@ -863,9 +845,9 @@ fn from_event(ty: &TokenStream, read: &TokenStream, shape: &JsonShape, base: &st
             }
         };
     }
-    let name = format_ident!("{}_from_event", field_base(base));
+    let name = format_ident!("{}_from_event", ident::snake(base));
     let example = format!(" `let detail = {name}(&event);`");
-    let read = optional_reader(read);
+    let read = json::optional_reader(read);
     quote! {
         /// Reads the `detail` of `event`; `None` when it has another shape.
         ///
@@ -882,29 +864,36 @@ impl WriterHelper {
     /// The function definition of the helper.
     fn item(self) -> TokenStream {
         match self {
-            Self::JsonString => write_json_str(),
-            Self::Globals => write_globals(),
-            Self::Escaped => write_escaped(),
-            Self::JsNumber => js_number(),
+            Self::JsonString => json::string_writer(),
+            Self::Globals => global_attributes::writer(),
+            Self::Escaped => content::write_escaped(),
+            Self::JsNumber => json::number_writer(),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{
-        PreparedModule, UnionMember,
-        enums::variants,
-        idents::{field_base, pascal},
+    #[cfg(all(feature = "tooling", feature = "build"))]
+    use sofi_types::codegen::Loader;
+    use sofi_types::reconcile::GENERATED_HEADER;
+
+    #[cfg(any(all(feature = "tooling", feature = "build"), feature = "leptos"))]
+    use crate::ir::{Element, Module, ModulePath};
+    use crate::{Html, engine::PreparedModule};
+    #[cfg(all(feature = "tooling", feature = "build"))]
+    use crate::{
+        engine::{ModuleImports, tooling::builder_names},
+        ir::{Attribute, JsonShape, Nullish, Slot, ValueKind, ValueType},
     };
 
     #[test]
     fn manifest_names_stay_on_the_header_line() {
         let input = PreparedModule::new("café\r\nlabels\t2026.json", &[]);
-        let file = input.emit(&crate::Html).unwrap().root;
+        let file = input.emit(&Html).unwrap().root;
         let output = file.included();
         let (banner, code) = output.split_once("\n\n").unwrap();
-        assert!(crate::engine::GENERATED_HEADER.starts_with("//"));
+        assert!(GENERATED_HEADER.starts_with("//"));
         assert_eq!(banner, r"// Generated by sofi from café\r\nlabels\t2026.json. Do not edit.");
         #[cfg(feature = "pretty")]
         assert_eq!(code, prettyplease::unparse(&syn::parse2(file.tokens).unwrap()));
@@ -915,16 +904,6 @@ mod tests {
     #[cfg(all(feature = "tooling", feature = "build"))]
     #[test]
     fn tooling_predicts_builders_before_content_and_json_types_take_names() {
-        use crate::{
-            Html,
-            engine::{ModuleImports, tooling::builder_names},
-            ir::{
-                Attribute, Element, JsonShape, Module, ModulePath, Nullish, Slot, ValueKind,
-                ValueType,
-            },
-        };
-        use sofi_types::codegen::Loader;
-
         let module = Module::Path(ModulePath::new("./kit.js"));
         let element = |tag: &str| Element::new(tag.parse().unwrap(), module.clone());
         let kind = ValueKind::Json(JsonShape::Object {
@@ -969,8 +948,6 @@ mod tests {
     #[cfg(feature = "leptos")]
     #[test]
     fn emission_failure_names_the_prepared_manifest() {
-        use crate::ir::{Element, Module, ModulePath};
-
         let module = Module::Path(ModulePath::new("./panel.js"));
         let panel = Element {
             summary: Some("__sofi_body_XPanel_view".to_owned()),
@@ -984,35 +961,10 @@ mod tests {
     #[test]
     fn standalone_module_has_no_inner_attributes() {
         let input = PreparedModule::new("fixtures/button.json", &[]);
-        let standalone = input.emit(&crate::Html).unwrap().root.raw();
+        let standalone = input.emit(&Html).unwrap().root.raw();
         assert!(
             standalone.starts_with("// Generated by sofi from fixtures/button.json. Do not edit.")
         );
         assert!(!standalone.contains("#!["));
-    }
-
-    #[test]
-    fn suffixes_duplicate_variants() {
-        let names = variants(&[
-            UnionMember::StringLiteral { value: "a-b".to_owned(), label: None },
-            UnionMember::StringLiteral { value: "a_b".to_owned(), label: None },
-            UnionMember::StringLiteral { value: "string".to_owned(), label: None },
-            UnionMember::String,
-            UnionMember::NumberLiteral { text: "-1.5".to_owned(), label: None },
-            UnionMember::StringLiteral { value: "a b".to_owned(), label: None },
-            UnionMember::StringLiteral { value: "sm".to_owned(), label: Some("Small".to_owned()) },
-        ]);
-        let names: Vec<String> = names.iter().map(ToString::to_string).collect();
-        assert_eq!(names, ["AB", "AB2", "String", "String2", "VNeg1_5", "AB3", "Small"]);
-    }
-
-    #[test]
-    fn transliterates_non_ascii() {
-        assert_eq!(pascal("café"), "Cafe");
-        assert_eq!(pascal("размер шрифта"), "RazmerShrifta");
-        assert_eq!(pascal("Ёлка"), "Iolka");
-        assert_eq!(field_base("Größe"), "grosse");
-        assert_eq!(pascal("中"), "Zhong");
-        assert_eq!(pascal("\u{e000}"), "Empty");
     }
 }

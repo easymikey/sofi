@@ -1,7 +1,8 @@
 //! Queries for consumers that need to predict names and types without emitting a module.
 
 use crate::{
-    Backend,
+    backend::Backend,
+    engine::{self, global_attributes, ident, plan},
     ir::{Element, JsPropertyType},
 };
 use sofi_types::{codegen::Loader, element::TagName};
@@ -24,11 +25,7 @@ pub fn builder_names(
     elements: &[Element],
     (loader, strip_prefix, meta): (Loader, Option<&str>, bool),
 ) -> Vec<String> {
-    crate::engine::element_struct_names(
-        elements,
-        backend,
-        (loader == Loader::ImportMap, strip_prefix, meta),
-    )
+    plan::builder_names(elements, backend, (loader == Loader::ImportMap, strip_prefix, meta))
 }
 
 /// Computes the base registration variant for a manifest tag before collision numbering.
@@ -42,7 +39,7 @@ pub fn builder_names(
 /// ```
 #[must_use]
 pub fn variant_base(tag: &TagName) -> String {
-    crate::engine::pascal(tag.as_str())
+    ident::pascal(tag.as_str())
 }
 
 /// Returns the emitted Rust type spelling for a JavaScript setter.
@@ -55,7 +52,7 @@ pub fn variant_base(tag: &TagName) -> String {
 /// ```
 #[must_use]
 pub fn property_type(ty: &JsPropertyType) -> String {
-    crate::engine::property_type_of(ty).0.to_string().replace(" :: ", "::")
+    engine::property_type(ty).0.to_string().replace(" :: ", "::")
 }
 
 /// Checks whether an SSR builder accepts `name` as a literal global attribute.
@@ -68,5 +65,5 @@ pub fn property_type(ty: &JsPropertyType) -> String {
 /// ```
 #[must_use]
 pub fn has_global_attribute(name: &str) -> bool {
-    crate::engine::global_attributes::has_global_attribute(name)
+    global_attributes::contains(name)
 }

@@ -4,7 +4,7 @@ use core::{borrow::Borrow, fmt, ops::Deref, str::FromStr};
 
 use sofi_types::element::is_attribute_name;
 
-use crate::ir::{Deprecated, ValueType};
+use crate::ir::{Deprecated, value::ValueType};
 
 /// Validates an attribute or named slot for direct use in markup.
 ///

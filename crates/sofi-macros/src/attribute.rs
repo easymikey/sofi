@@ -1,9 +1,4 @@
 //! Shared Maud name grammar and builder attribute lowering.
-use crate::{
-    lower::Target,
-    parse,
-    schema::{Attr, Kit, Resolved},
-};
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::{
@@ -13,6 +8,16 @@ use syn::{
     parse::{Parse, ParseStream},
     spanned::Spanned,
     token,
+};
+
+#[cfg(feature = "experimental-htmx")]
+use crate::htmx;
+#[cfg(feature = "experimental-components")]
+use crate::local;
+use crate::{
+    lower::Target,
+    parse,
+    schema::{self, Kit, Setter},
 };
 
 pub(crate) struct Name {
@@ -29,7 +34,7 @@ impl Parse for Name {
 }
 
 fn name_tokens(input: ParseStream<'_>) -> Result<TokenStream> {
-    if !fragment(input) {
+    if !starts_fragment(input) {
         return Err(input.error("expected a Maud name"));
     }
     let first = input.parse::<TokenTree>()?;
@@ -45,7 +50,7 @@ fn spelling(token: TokenTree) -> String {
         .map(|s| s.value())
         .unwrap_or_else(|_| literal.to_string())
 }
-fn fragment(input: ParseStream<'_>) -> bool {
+fn starts_fragment(input: ParseStream<'_>) -> bool {
     input.peek(Ident::peek_any) || input.peek(LitStr) || input.peek(LitInt)
 }
 fn name_tail(input: ParseStream<'_>) -> Result<TokenStream> {
@@ -54,7 +59,7 @@ fn name_tail(input: ParseStream<'_>) -> Result<TokenStream> {
     } else {
         input.parse::<TokenTree>()?.into_token_stream()
     };
-    let part = fragment(input).then(|| input.parse::<TokenTree>()).transpose()?;
+    let part = starts_fragment(input).then(|| input.parse::<TokenTree>()).transpose()?;
     Ok(quote! { #sep #part })
 }
 pub(crate) fn bracket(input: ParseStream<'_>) -> Result<Expr> {
@@ -63,11 +68,11 @@ pub(crate) fn bracket(input: ParseStream<'_>) -> Result<Expr> {
     inner.parse()
 }
 
-fn global(key: &str) -> bool {
+fn is_global(key: &str) -> bool {
     matches!(key, "id" | "class" | "style" | "role" | "slot")
 }
-fn raw(key: &str) -> bool {
-    global(key)
+fn allows_raw(key: &str) -> bool {
+    is_global(key)
         || ["data-", "aria-", "hx-"].iter().any(|prefix| key.starts_with(prefix))
         || key
             .strip_prefix("on")
@@ -138,7 +143,7 @@ fn shorthand(target: &Target<'_>, attr: ShortAttribute) -> TokenStream {
     }
 }
 
-struct Named<'a> {
+struct NamedAttribute<'a> {
     key: &'a str,
     tokens: &'a TokenStream,
     assigned: bool,
@@ -150,12 +155,12 @@ pub(crate) fn lower(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> R
     }
     let Name { text: key, tokens } = input.parse()?;
     #[cfg(feature = "experimental-htmx")]
-    if let Some(swap) = crate::htmx::attribute(kit, input, &tokens, &key)? {
+    if let Some(swap) = htmx::attribute(kit, input, &tokens, &key)? {
         return Ok(emit_raw(target, tokens.span(), &key, swap.into()));
     }
     #[cfg(not(feature = "experimental-htmx"))]
     let _: &Kit = kit;
-    let attr = Named {
+    let attr = NamedAttribute {
         key: &key,
         tokens: &tokens,
         assigned: input.parse::<Option<Token![=]>>()?.is_some(),
@@ -168,8 +173,8 @@ pub(crate) fn lower(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> R
                 .unwrap_or_else(|| raw_attribute(target, input, &attr))
         }
         #[cfg(feature = "experimental-components")]
-        Target::Local(_) if !raw(&key) || matches!(key.as_str(), "id" | "class") => {
-            crate::local::setter(input, &key, tokens.span(), attr.assigned)
+        Target::Local(_) if !allows_raw(&key) || matches!(key.as_str(), "id" | "class") => {
+            local::prop_setter(input, &key, tokens.span(), attr.assigned)
         }
         #[cfg(feature = "experimental-components")]
         Target::Local(_) => raw_attribute(target, input, &attr),
@@ -178,17 +183,17 @@ pub(crate) fn lower(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> R
 
 fn resolve_setter<'a>(
     input: ParseStream<'_>,
-    attr: &Named<'_>,
+    attr: &NamedAttribute<'_>,
     tag: &str,
-    schema: &'a Resolved<'_>,
-) -> Result<Option<&'a Attr>> {
+    schema: &'a schema::Element<'_>,
+) -> Result<Option<&'a Setter>> {
     if !attr.assigned && input.peek(Token![?]) && input.peek2(token::Bracket) {
         input.parse::<Token![?]>()?;
     }
     let key = attr.key;
     match schema.setter(key) {
         Some(setter) => Ok(Some(setter)),
-        None if raw(key) => Ok(None),
+        None if allows_raw(key) => Ok(None),
         None => {
             let hint = suggestion(key, schema.names());
             Err(Error::new_spanned(
@@ -200,23 +205,23 @@ fn resolve_setter<'a>(
 }
 
 fn raw_attribute(
-    builder: &Target<'_>,
+    target: &Target<'_>,
     input: ParseStream<'_>,
-    attr: &Named<'_>,
+    attr: &NamedAttribute<'_>,
 ) -> Result<TokenStream> {
-    let Named { key, tokens, assigned } = *attr;
+    let NamedAttribute { key, tokens, assigned } = *attr;
     if !sofi_types::element::is_attribute_name(key) {
         return Err(Error::new_spanned(tokens, format!("invalid raw attribute name `{key}`")));
     }
-    if !assigned && global(key) && matches!(builder, Target::Generated { .. }) {
+    if !assigned && is_global(key) && matches!(target, Target::Generated { .. }) {
         return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
     }
-    Ok(emit_raw(builder, tokens.span(), key, RawValue::parse(input, assigned)?))
+    Ok(emit_raw(target, tokens.span(), key, RawValue::parse(input, assigned)?))
 }
 
-fn emit_raw(builder: &Target<'_>, span: Span, key: &str, value: RawValue) -> TokenStream {
-    match (builder, value) {
-        (_, RawValue::Value(v)) => quote_spanned! {span=> .attr(#key,#v) },
+fn emit_raw(target: &Target<'_>, span: Span, key: &str, value: RawValue) -> TokenStream {
+    match (target, value) {
+        (_, RawValue::Required(v)) => quote_spanned! {span=> .attr(#key,#v) },
         (Target::Generated { .. }, RawValue::Optional(v)) => {
             quote_spanned! {span=> .__sofi_raw_optional(#key,#v) }
         }
@@ -233,14 +238,14 @@ fn emit_raw(builder: &Target<'_>, span: Span, key: &str, value: RawValue) -> Tok
 }
 
 enum RawValue {
-    Value(TokenStream),
+    Required(TokenStream),
     Optional(TokenStream),
     Flag(TokenStream),
 }
 impl RawValue {
-    fn parse(input: ParseStream<'_>, has_value: bool) -> Result<Self> {
-        match (has_value, input.peek(token::Bracket)) {
-            (true, false) => value(input).map(Self::Value),
+    fn parse(input: ParseStream<'_>, assigned: bool) -> Result<Self> {
+        match (assigned, input.peek(token::Bracket)) {
+            (true, false) => value(input).map(Self::Required),
             (true, true) => bracket(input).map(|v| Self::Optional(v.into_token_stream())),
             (false, true) => bracket(input).map(|v| Self::Flag(v.into_token_stream())),
             (false, false) => Ok(Self::Flag(quote!(true))),
@@ -248,16 +253,20 @@ impl RawValue {
     }
 }
 #[cfg(feature = "experimental-htmx")]
-impl From<crate::htmx::Swap> for RawValue {
-    fn from(swap: crate::htmx::Swap) -> Self {
+impl From<htmx::Swap> for RawValue {
+    fn from(swap: htmx::Swap) -> Self {
         match swap {
-            crate::htmx::Swap::Required(v) => Self::Value(v),
-            crate::htmx::Swap::Optional(v) => Self::Optional(v),
+            htmx::Swap::Required(v) => Self::Required(v),
+            htmx::Swap::Optional(v) => Self::Optional(v),
         }
     }
 }
 
-fn typed_setter(input: ParseStream<'_>, setter: &Attr, attr: &Named<'_>) -> Result<TokenStream> {
+fn typed_setter(
+    input: ParseStream<'_>,
+    setter: &Setter,
+    attr: &NamedAttribute<'_>,
+) -> Result<TokenStream> {
     let mut method = setter.method.clone();
     method.set_span(attr.tokens.span());
     let arg = match (attr.assigned, setter.flag, input.peek(token::Bracket)) {
@@ -267,16 +276,16 @@ fn typed_setter(input: ParseStream<'_>, setter: &Attr, attr: &Named<'_>) -> Resu
                 format!("attribute `{}` requires a value", attr.key),
             ));
         }
-        (_, _, true) => typed_bracket(input, attr.assigned, setter.flag)?,
+        (_, _, true) => bracket_argument(input, attr.assigned, setter.flag)?,
         (true, _, false) => value(input)?,
         (false, true, false) => quote!(true),
     };
     Ok(quote! { .#method(#arg) })
 }
-fn typed_bracket(input: ParseStream<'_>, has_value: bool, flag: bool) -> Result<TokenStream> {
+fn bracket_argument(input: ParseStream<'_>, assigned: bool, flag: bool) -> Result<TokenStream> {
     let expr = bracket(input)?;
     let span = expr.span();
-    Ok(match (has_value, flag) {
+    Ok(match (assigned, flag) {
         (false, _) => {
             quote_spanned! {span=> ::core::convert::identity::<::core::primitive::bool>(#expr) }
         }

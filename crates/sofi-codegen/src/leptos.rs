@@ -1,20 +1,26 @@
 use std::collections::BTreeSet;
 
-use crate::backend::{changed_binding, encode_binding, value_binding, value_binding_helpers};
-use crate::{
-    backend::{
-        Access, AttributeFormat, BackendOutput, Bodies, Children, ComponentModule, ComponentOutput,
-        ComponentSupport, Element, ElementCode, Generator, Interop, ModuleCode, Names,
-        PropertyStorage, RenderedComponents, Scripts, Setters, Unsupported, ValueBinding,
-        ValueKind, WriterHelper, can_emit_markup_tag, doc_attributes as docs, field_base,
-        field_ident, indent_lines, json_value_expression, markup_children, markup_expr,
-        property_type_of, slot_base,
-    },
-    engine::code_text,
-};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
+use sofi_types::codegen::Unsupported;
 use syn::ext::IdentExt;
+
+use crate::{
+    backend::{
+        BackendOutput, Children, ComponentModule, ComponentOutput, ComponentSupport, ElementCode,
+        FieldCode, Generator, Interop, ModuleCode, RenderedComponents, Scripts, Setters,
+        ValueBinding, WriterHelper, accepts_tag, changed_binding, encode_binding, value_binding,
+        value_binding_helpers,
+    },
+    engine::{
+        PropertyStorage, docs,
+        ident::{self, Names},
+        json,
+        pretty::{self, Bodies},
+        property_type,
+    },
+    ir::{Access, AttributeFormat, Element, ValueKind},
+};
 
 /// The crates the generated file needs, for its header.
 const NOTE: &str = " Needs the `leptos` (0.8, `csr`), `wasm-bindgen`, \
@@ -147,31 +153,31 @@ fn attribute_group(attributes: &[TokenStream]) -> TokenStream {
 
 /// Formats the host with one spread containing its grouped attributes.
 fn view_body(tag: &str, attributes: &[TokenStream], children: &[String]) -> String {
-    let grouped = (!attributes.is_empty()).then(|| markup_expr(&attribute_group(attributes)));
-    let content = markup_children(children);
-    if can_emit_markup_tag(tag, Ident::parse_any) {
-        let spread = grouped.map(|attrs| format!("\n    {{..{}}}\n", indent_lines(&attrs)));
+    let grouped = (!attributes.is_empty()).then(|| pretty::expr(&attribute_group(attributes)));
+    let content = pretty::children(children);
+    if accepts_tag(tag, Ident::parse_any) {
+        let spread = grouped.map(|attrs| format!("\n    {{..{}}}\n", pretty::indent(&attrs)));
         return format!("<{tag}{}>{content}\n</{tag}>", spread.unwrap_or_default());
     }
     let child = (!children.is_empty())
-        .then(|| format!("\n    .child(view! {{{}\n    }})", indent_lines(&content)));
-    let attrs = grouped.map(|attrs| format!("\n    .add_any_attr({})", indent_lines(&attrs)));
+        .then(|| format!("\n    .child(view! {{{}\n    }})", pretty::indent(&content)));
+    let attrs = grouped.map(|attrs| format!("\n    .add_any_attr({})", pretty::indent(&attrs)));
     let host = format!(
         "leptos::html::custom({tag:?}){}{}",
         child.unwrap_or_default(),
         attrs.unwrap_or_default()
     );
-    format!("{{\n    {}\n}}", indent_lines(&host))
+    format!("{{\n    {}\n}}", pretty::indent(&host))
 }
 
 fn attribute_props(
-    fields: &[crate::backend::FieldCode<'_>],
+    fields: &[FieldCode<'_>],
     taken: Names,
 ) -> (Names, Vec<PropBinding>, BTreeSet<WriterHelper>) {
-    let (taken, parts) = taken.thread(fields, |taken, field| {
+    let (taken, parts) = taken.allocate(fields, |taken, field| {
         let (attribute, ty) = (field.attribute, field.ty);
-        let prop = taken.next(&field_base(&attribute.name));
-        let doc = docs(attribute.description.as_deref());
+        let prop = taken.fresh_field(&ident::snake(&attribute.name));
+        let doc = docs::description(attribute.description.as_deref());
         let (value, called) = attribute_value(&attribute.ty.kind);
         let key = &attribute.name;
         (
@@ -216,8 +222,8 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
     });
     let (taken, (slot_props, slot_texts)) = named_slots(element, taken);
     let (taken, events) = events(element, taken);
-    let (mut taken, mounted) = taken.thread_opt(code.ref_name, |taken, handle| {
-        let prop = taken.next("on_ref");
+    let (mut taken, mounted) = taken.allocate_optional(code.ref_name, |taken, handle| {
+        let prop = taken.fresh_field("on_ref");
         (
             quote! {
                 /// Receives the typed handle when the element mounts.
@@ -228,7 +234,7 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         )
     });
     let binding = value_binding(element).map(|binding| {
-        let prop = taken.next("bind_value");
+        let prop = taken.fresh_field("bind_value");
         binding_entries(&prop, &binding)
     });
     let support: BTreeSet<ComponentSupport> = [
@@ -259,7 +265,7 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         .chain(ref_attr)
         .collect();
     let slots: Vec<String> = children_slot.into_iter().chain(slot_texts).collect();
-    let doc = docs(element.description.as_deref());
+    let doc = docs::description(element.description.as_deref());
     let body = Bodies::placeholder(name, "view");
     let tokens = quote! {
         #doc
@@ -323,14 +329,14 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
              <span slot={slot:?} style=\"display:contents\">{{content.run()}}</span>\n}})}}"
         )
     };
-    let (taken, slots) = taken.thread(element.named_slots(), |taken, (slot, description)| {
-        let prop = taken.fresh(&slot_base(taken, slot));
-        let markup = taken.next(&format!("{prop}_markup"));
-        let prop = field_ident(&prop);
-        let doc = docs(description);
+    let (taken, slots) = taken.allocate(element.named_slots(), |taken, (slot, description)| {
+        let prop = ident::slot_name(taken, slot);
+        let markup = taken.fresh_field(&format!("{prop}_markup"));
+        let prop = ident::field(&prop);
+        let doc = docs::description(description);
         let note = format!(
             " Wraps the content in a `<span slot={:?} style=\"display:contents\">`.",
-            code_text(slot)
+            docs::code(slot)
         );
         (
             quote! {
@@ -351,15 +357,15 @@ fn named_slots(element: &Element, taken: Names) -> (Names, (Vec<TokenStream>, Ve
 
 /// Props and attribute expressions for the read-write JS properties of `element`.
 fn properties(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
-    taken.thread(
+    taken.allocate(
         element.properties.iter().filter(|property| {
             property.access == Access::ReadWrite && markup_name(&property.name, '_')
         }),
         |taken, property| {
-            let prop = taken.next(&field_base(&property.name));
-            let (ty, storage) = property_type_of(&property.ty);
+            let prop = taken.fresh_field(&ident::snake(&property.name));
+            let (ty, storage) = property_type(&property.ty);
             let (storage, value) = property_signal(storage);
-            let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
+            let note = format!(" Sets the JS property `{}`.", docs::code(&property.name));
             let key = &property.name;
             (
                 quote! {
@@ -391,11 +397,11 @@ type PropBinding = (TokenStream, TokenStream);
 
 /// Callback props and listeners for the events of `element`.
 fn events(element: &Element, taken: Names) -> (Names, Vec<PropBinding>) {
-    taken.thread(
+    taken.allocate(
         element.events.iter().filter(|event| markup_name(&event.name, '-')),
         |taken, event| {
-            let prop = taken.next(&format!("on_{}", field_base(&event.name)));
-            let note = format!(" Called on `{}`.", code_text(&event.name));
+            let prop = taken.fresh_field(&format!("on_{}", ident::snake(&event.name)));
+            let note = format!(" Called on `{}`.", docs::code(&event.name));
             let descriptor = match event.name.as_str() {
                 "change" => quote! { leptos::ev::change },
                 name => quote! { leptos::ev::Custom::new(#name) },
@@ -432,7 +438,7 @@ fn attribute_value(kind: &ValueKind) -> (TokenStream, BTreeSet<WriterHelper>) {
         }
         AttributeFormat::Json(shape) => {
             let BackendOutput { tokens: json, helpers, .. } =
-                json_value_expression(shape, &format_ident!("value"));
+                json::expression(shape, &format_ident!("value"));
             (quote! { let value = &value; Some(#json) }, helpers)
         }
         AttributeFormat::Open => (quote! { Some(value.to_string()) }, BTreeSet::new()),

@@ -1,23 +1,26 @@
 //! Element codes, the element struct, its properties, events and setters.
 
-use crate::engine::{
-    Attribute, Children, Detail, Element, ElementCode, ElementContent, Erased, Event, Globals,
-    Ident, Interop, JsonWriter, Names, RESERVED_METHODS, SSR_RESERVED_METHODS, Setters,
-    ShapeContext, Slot, SlotTypes, TokenStream, TypeEmitter, TypeNames, ValueKind, WriterHelper,
-    code_text, deprecation, docs, element_docs, field_base, field_ident, format_ident, from_event,
-    globals, json_write_tokens, pascal, prose_text, quote, slot_base, ssr_globals_call,
-    type_and_reader, union_enum,
-};
-use crate::engine::{
-    css::name_enum,
-    json::{MethodKind, detail_name_taken},
-};
-use crate::{
-    Diagnostic,
-    backend::FieldCode,
-    ir::{Access, AttributeFormat},
-};
 use std::collections::BTreeMap;
+
+use proc_macro2::{Ident, TokenStream};
+use quote::{format_ident, quote};
+use sofi_types::codegen::Diagnostic;
+
+use crate::{
+    backend::{Children, ElementCode, Erased, FieldCode, Interop, Setters, WriterHelper},
+    engine::{
+        content::{ElementContent, SlotTypes},
+        css, docs, from_event,
+        global_attributes::{self, Globals, GlobalsInput, RESERVED_METHODS, SSR_RESERVED_METHODS},
+        ident::{self, Names, TypeNames},
+        json::{self, Method, TypeEmitter},
+        union,
+    },
+    ir::{
+        Access, Attribute, AttributeFormat, Detail, Element, Event, HostValue, JsonShape, Slot,
+        ValueKind,
+    },
+};
 
 impl ElementFields<'_> {
     fn fields(&self) -> impl Iterator<Item = FieldCode<'_>> {
@@ -117,15 +120,15 @@ pub(in crate::engine) fn events(
         .map(|item| (item.name.as_str(), Some(detail_doc(item, name, prefix, emitter))))
         .collect();
     let doc = format!(" Events of [`{name}`].");
-    let enum_code = name_enum(enum_name, &doc, " The event name as dispatched.", &items);
-    let const_events = event.map(|ev| event_const_impl(element, name, ev));
+    let enum_code = css::name_enum(enum_name, &doc, " The event name as dispatched.", &items);
+    let const_events = event.map(|ev| event_metadata(element, name, ev));
     quote! {
         #const_events
         #enum_code
     }
 }
 
-fn event_const_impl(element: &Element, name: &Ident, event: &Ident) -> TokenStream {
+fn event_metadata(element: &Element, name: &Ident, event: &Ident) -> TokenStream {
     let entries = element.events.iter().map(|item| {
         let (event_name, ty) = (&item.name, &item.text);
         let description =
@@ -140,33 +143,33 @@ fn event_const_impl(element: &Element, name: &Ident, event: &Ident) -> TokenStre
     }
 }
 
-/// The doc naming the detail type of `item`, an event of the struct `name`;
+/// The doc naming the detail type of `event` on `builder`;
 /// the type and its reader go to `emitter`.
-fn detail_doc(item: &Event, name: &Ident, prefix: &str, emitter: &mut TypeEmitter) -> TokenStream {
-    let Detail::Mapped(shape) = &item.detail else {
+fn detail_doc(
+    event: &Event,
+    builder: &Ident,
+    prefix: &str,
+    emitter: &mut TypeEmitter,
+) -> TokenStream {
+    let Detail::Mapped(shape) = &event.detail else {
         return TokenStream::new();
     };
-    let base = format!("{name}{}Detail", pascal(&item.name));
-    let short = item
+    let base = format!("{builder}{}Detail", ident::pascal(&event.name));
+    let short = event
         .name
         .strip_prefix(prefix)
-        .map(|event| format!("{name}{}Detail", pascal(event)))
+        .map(|suffix| format!("{builder}{}Detail", ident::pascal(suffix)))
         .filter(|name| {
-            !emitter.taken.0.taken.contains_key(name)
-                && !detail_name_taken(&emitter.taken, shape, name)
+            !emitter.names.contains(name) && !json::detail_name_taken(&emitter.names, shape, name)
         });
-    let (ty, read) = type_and_reader(
-        &mut ShapeContext { emitter, writer: JsonWriter::Omitted },
-        shape,
-        short.as_deref().unwrap_or(&base),
-    );
+    let (ty, read) = emitter.type_and_reader(shape, short.as_deref().unwrap_or(&base));
     if emitter.interop == Interop::ClientReaders
-        && emitter.claim_method(ty.to_string(), MethodKind::FromEvent)
+        && emitter.claim_method(ty.to_string(), Method::FromEvent)
     {
         emitter.emit_item(from_event(&ty, &read, shape, &base));
     }
     let ty = ty.to_string().replace(' ', "");
-    let doc = if matches!(shape, crate::engine::JsonShape::Tuple(_)) {
+    let doc = if matches!(shape, JsonShape::Tuple(_)) {
         format!(" Detail: `{ty}`.")
     } else {
         format!(" Detail: [`{ty}`].")
@@ -180,7 +183,7 @@ fn detail_doc(item: &Event, name: &Ident, prefix: &str, emitter: &mut TypeEmitte
 pub(in crate::engine) struct NamedElement<'a> {
     pub(in crate::engine) element: &'a Element,
     pub(in crate::engine) name: &'a Ident,
-    pub(in crate::engine) enums: &'a [Option<Ident>],
+    pub(in crate::engine) attribute_enums: &'a [Option<Ident>],
     pub(in crate::engine) slotted: Option<&'a SlotTypes>,
     pub(in crate::engine) tag: Option<(&'a Ident, &'a Ident)>,
     pub(in crate::engine) buf: Option<&'a Ident>,
@@ -189,28 +192,38 @@ pub(in crate::engine) struct NamedElement<'a> {
     pub(in crate::engine) event_enum: Option<&'a Ident>,
 }
 
-pub(in crate::engine) fn element<'a>(
+pub(in crate::engine) fn emit<'a>(
     input: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
 ) -> (TokenStream, ElementFields<'a>) {
     match backend.setters() {
-        Setters::Included => element_ssr(input, backend, content, emitter),
-        Setters::Omitted => element_client(input, backend, content, emitter),
+        Setters::Included => ssr(input, backend, content, emitter),
+        Setters::Omitted => client(input, backend, content, emitter),
     }
 }
 
-fn element_ssr<'a>(
-    NamedElement { element, name, enums, slotted, tag, buf, opt_str, opt_num, event_enum }: NamedElement<'a>,
+fn ssr<'a>(
+    NamedElement {
+        element,
+        name,
+        attribute_enums,
+        slotted,
+        tag,
+        buf,
+        opt_str,
+        opt_num,
+        event_enum,
+    }: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
 ) -> (TokenStream, ElementFields<'a>) {
-    let children = element_children(element);
+    let children = children(element);
     let event_reserved: &[&str] =
         if element.events.is_empty() { &[] } else { &["hx_trigger", "hx_trigger_with"] };
-    let (reserved_names, names) = Names::taking(
+    let (reserved_names, field_idents) = Names::from_bases(
         (children == Children::Default)
             .then_some("children")
             .into_iter()
@@ -218,21 +231,22 @@ fn element_ssr<'a>(
             .chain(event_reserved.iter().copied())
             .chain(backend.reserved_field_names().iter().copied()),
     )
-    .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
-    let field_idents: Vec<Ident> = names.iter().map(|ident| field_ident(ident)).collect();
-    let enum_items = enum_items(element, enums, emitter);
+    .allocate(&element.attributes, |names, attribute| {
+        names.fresh_field(&ident::snake(&attribute.name))
+    });
+    let enum_items = attribute_unions(element, attribute_enums, emitter);
     let attribute_types: Vec<TokenStream> = element
         .attributes
         .iter()
-        .zip(enums)
+        .zip(attribute_enums)
         .map(|(attribute, id)| attribute_type(name, attribute, id.as_ref(), emitter))
         .collect();
     #[cfg(feature = "dioxus")]
     let field_names = reserved_names.clone();
-    let (taken, slot_setters) = ssr_slots_code(element, reserved_names, content, slotted);
+    let (taken, slot_setters) = ssr_slot_setters(element, reserved_names, content, slotted);
     let hx_triggers = event_enum.filter(|_| !element.events.is_empty()).map(hx_trigger_methods);
     let opt_str_ident = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
-    let globals = ssr_globals_call(element, name, &opt_str_ident, &taken);
+    let globals = global_attributes::ssr_setters(element, name, &opt_str_ident, &taken);
     let view = ElementFields {
         element,
         struct_name: name,
@@ -246,11 +260,12 @@ fn element_ssr<'a>(
     };
     let setters: Vec<TokenStream> =
         view.fields().map(|field| ssr_setter(field, (opt_str, opt_num), emitter)).collect();
-    let children_setters = ssr_children_setters(view.children, content);
+    let children_setters = ssr_children_setter(view.children, content);
     let global_setters = globals.setters;
     let (open, close) = (format!("<{}", element.tag), format!("</{}>", element.tag));
     let slottable = slotted.map(|kit| ssr_slottable(kit, name, open.len()));
-    let (doc, deprecated) = (element_docs(element), deprecation(element.deprecated.as_ref()));
+    let (doc, deprecated) =
+        (docs::element(element), docs::deprecation(element.deprecated.as_ref()));
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
     let buf_ty = buf.cloned().unwrap_or_else(|| format_ident!("ElementBuf"));
     let item = quote! {
@@ -281,18 +296,18 @@ fn element_ssr<'a>(
     (item, view)
 }
 
-fn element_client<'a>(
+fn client<'a>(
     input: NamedElement<'a>,
     backend: &dyn Erased,
     content: &ElementContent,
     emitter: &mut TypeEmitter,
 ) -> (TokenStream, ElementFields<'a>) {
-    let NamedElement { element, name, enums, slotted, tag, .. } = input;
+    let NamedElement { element, name, attribute_enums, slotted, tag, .. } = input;
     let setters_mode = backend.setters();
     let vis = setters_mode.field_visibility();
-    let children = element_children(element);
+    let children = children(element);
     let (reserved_names, field_idents) = client_names(element, children, backend);
-    let enum_items = enum_items(element, enums, emitter);
+    let enum_items = attribute_unions(element, attribute_enums, emitter);
     let (fields, attribute_types) = client_fields(&input, &field_idents, setters_mode, emitter);
     #[cfg(feature = "dioxus")]
     let field_names = reserved_names.clone();
@@ -314,8 +329,8 @@ fn element_client<'a>(
     let [children_field, children_render, children_setter] =
         children_parts(view.children, content, &vis);
     let (taken, (slot_fields, slot_renders, slot_setters)) =
-        slots_code(element, reserved_names, content, slotted);
-    let globals_input = crate::engine::global_attributes::GlobalsInput {
+        client_slots(element, reserved_names, content, slotted);
+    let globals_input = GlobalsInput {
         element,
         owner: name,
         taken,
@@ -328,7 +343,7 @@ fn element_client<'a>(
         setters: global_setters,
         slot: global_slot,
         writer,
-    } = globals(globals_input);
+    } = global_attributes::client(globals_input);
     if let Some(helper) = writer {
         emitter.require_writer(helper);
     }
@@ -358,7 +373,8 @@ fn element_client<'a>(
     let global_setters = with_setters.then_some(global_setters);
     let clear = clear_slot(element, &view.field_idents, global_slot);
     let slottable = slotted.map(|kit| slottable(kit, name, open.len(), clear.as_ref()));
-    let (doc, deprecated) = (element_docs(element), deprecation(element.deprecated.as_ref()));
+    let (doc, deprecated) =
+        (docs::element(element), docs::deprecation(element.deprecated.as_ref()));
     let record_tag = tag.map(|(tag_enum, variant)| quote! { #tag_enum::#variant.record(); });
     let item = quote! {
         #(#enum_items)* #doc #deprecated
@@ -383,16 +399,16 @@ fn client_names(
     children: Children,
     backend: &dyn Erased,
 ) -> (Names, Vec<Ident>) {
-    let (reserved_names, names) = Names::taking(
+    Names::from_bases(
         (children == Children::Default)
             .then_some("children")
             .into_iter()
             .chain(RESERVED_METHODS)
             .chain(backend.reserved_field_names().iter().copied()),
     )
-    .thread(&element.attributes, |taken, attribute| taken.fresh(&field_base(&attribute.name)));
-    let field_idents: Vec<Ident> = names.iter().map(|ident| field_ident(ident)).collect();
-    (reserved_names, field_idents)
+    .allocate(&element.attributes, |names, attribute| {
+        names.fresh_field(&ident::snake(&attribute.name))
+    })
 }
 
 fn client_fields(
@@ -406,7 +422,7 @@ fn client_fields(
         .attributes
         .iter()
         .zip(field_idents)
-        .zip(named.enums)
+        .zip(named.attribute_enums)
         .map(|((attribute, field_name), id)| {
             field(
                 attribute,
@@ -453,8 +469,8 @@ fn ssr_setter(
     emitter: &mut TypeEmitter,
 ) -> TokenStream {
     let field = ssr_parameter(method);
-    let doc = docs(attribute.description.as_deref());
-    let deprecated = deprecation(attribute.deprecated.as_ref());
+    let doc = docs::description(attribute.description.as_deref());
+    let deprecated = docs::deprecation(attribute.deprecated.as_ref());
     let attr_name = &attribute.name;
     let opt_str_ty = opt_str.cloned().unwrap_or_else(|| format_ident!("OptStr"));
     let opt_num_ty = opt_num.cloned().unwrap_or_else(|| format_ident!("OptNum"));
@@ -495,7 +511,7 @@ fn ssr_setter(
             )
         }
         AttributeFormat::Json(shape) => {
-            let write = json_write_tokens(emitter, shape, &format_ident!("value"));
+            let write = json::write(emitter, shape, &format_ident!("value"));
             (
                 quote! { impl Into<Option<#base>> },
                 quote! {
@@ -539,7 +555,7 @@ fn ssr_setter(
     }
 }
 
-fn ssr_children_setters(children: Children, content: &ElementContent) -> TokenStream {
+fn ssr_children_setter(children: Children, content: &ElementContent) -> TokenStream {
     if children != Children::Default {
         return TokenStream::new();
     }
@@ -565,29 +581,28 @@ fn slot_markup(slot: &str) -> (String, String) {
     (attribute, span)
 }
 
-fn ssr_slots_code(
+fn ssr_slot_setters(
     element: &Element,
     names: Names,
     content: &ElementContent,
     slotted: Option<&SlotTypes>,
 ) -> (Names, Vec<TokenStream>) {
     let slots = element.named_slots().collect::<Vec<_>>();
-    let (names, idents) =
-        names.thread(&slots, |taken, (slot, _)| taken.fresh(&slot_base(taken, slot)));
+    let (names, idents) = names.allocate(&slots, |taken, (slot, _)| ident::slot_name(taken, slot));
     let Some(kit) = slotted else {
         return (names, Vec::new());
     };
     let (names, markups) =
-        names.thread(&idents, |taken, field| taken.fresh(&format!("{field}_markup")));
+        names.allocate(&idents, |taken, field| taken.fresh(&format!("{field}_markup")));
     let ElementContent { ty, param, to_html, .. } = content;
     let SlotTypes { slotted: slotted_ty, into, .. } = kit;
     let setters = slots
         .iter()
         .zip(idents.iter().zip(&markups))
         .map(|((slot, description), (field, markup))| {
-            let (field_id, markup_id) = (field_ident(field), field_ident(markup));
+            let (field_id, markup_id) = (ident::field(field), ident::field(markup));
             let argument = ssr_parameter(&field_id);
-            let slot_doc = docs(*description);
+            let slot_doc = docs::description(*description);
             let (attribute, span) = slot_markup(slot);
             let element_note = format!(
                 " Takes a generated element, or an array or a `Vec` of them, each written with \
@@ -644,7 +659,7 @@ fn ssr_slottable(
     }
 }
 
-fn element_children(element: &Element) -> Children {
+fn children(element: &Element) -> Children {
     if element.slots.iter().any(|slot| matches!(slot, Slot::Default)) {
         Children::Default
     } else {
@@ -693,7 +708,7 @@ fn children_parts(
 }
 
 /// The enums of the union attributes of `element`; `enums` names them.
-fn enum_items(
+fn attribute_unions(
     element: &Element,
     enums: &[Option<Ident>],
     emitter: &mut TypeEmitter,
@@ -704,7 +719,7 @@ fn enum_items(
         .zip(enums)
         .filter_map(|(attribute, id)| match (&attribute.ty.kind, id) {
             (ValueKind::Union(members), Some(id)) => {
-                Some(union_enum(id, attribute.description.as_deref(), members, emitter))
+                Some(union::attribute(id, attribute.description.as_deref(), members, emitter))
             }
             _ => None,
         })
@@ -749,21 +764,20 @@ type SlotCode = (Vec<TokenStream>, Vec<TokenStream>, Vec<TokenStream>);
 
 /// [`SlotCode`] of `slots`, and `names` with the field and setter names of
 /// the slots taken (before the globals, so these keep their names).
-fn slots_code(
+fn client_slots(
     element: &Element,
     names: Names,
     content: &ElementContent,
     slotted: Option<&SlotTypes>,
 ) -> (Names, SlotCode) {
     let slots = element.named_slots().collect::<Vec<_>>();
-    let (names, idents) =
-        names.thread(&slots, |taken, (slot, _)| taken.fresh(&slot_base(taken, slot)));
+    let (names, idents) = names.allocate(&slots, |taken, (slot, _)| ident::slot_name(taken, slot));
     // Only an element without named slots has no slot types.
     let Some(kit) = slotted else {
         return (names, SlotCode::default());
     };
     let (names, markups) =
-        names.thread(&idents, |taken, field| taken.fresh(&format!("{field}_markup")));
+        names.allocate(&idents, |taken, field| taken.fresh(&format!("{field}_markup")));
     let pairs: Vec<(String, String)> = idents.into_iter().zip(markups).collect();
     (names, slotted_parts(&slots, &pairs, content, kit))
 }
@@ -778,8 +792,8 @@ fn slotted_parts(
 ) -> SlotCode {
     let vis = of_backend.field_visibility();
     let parts = slots.iter().zip(names).map(|((slot, description), (field, markup))| {
-        let (field, markup) = (field_ident(field), field_ident(markup));
-        let slot_doc = docs(*description);
+        let (field, markup) = (ident::field(field), ident::field(markup));
+        let slot_doc = docs::description(*description);
         let (attribute, span) = slot_markup(slot);
         let field_note = format!(
             " Holds generated elements, written with `{attribute}` on its root tag, or free \
@@ -829,7 +843,7 @@ fn slotted_parts(
     (fields, renders, setters)
 }
 
-/// What [`element`] leaves for backends: the field names and Rust types of the
+/// What [`emit`] leaves for backends: the field names and Rust types of the
 /// attributes, the names taken before the slots and whether it has children.
 pub(in crate::engine) struct ElementFields<'a> {
     element: &'a Element,
@@ -846,13 +860,9 @@ pub(in crate::engine) struct ElementFields<'a> {
 /// The setter of `attribute`, whose field is `field` and whose type without
 /// `Option` is `base`: a `bool` flag takes its value, anything else is set
 /// through `Into`.
-pub(in crate::engine) fn setter(
-    attribute: &Attribute,
-    field: &Ident,
-    base: &TokenStream,
-) -> TokenStream {
-    let doc = docs(attribute.description.as_deref());
-    let deprecated = deprecation(attribute.deprecated.as_ref());
+fn setter(attribute: &Attribute, field: &Ident, base: &TokenStream) -> TokenStream {
+    let doc = docs::description(attribute.description.as_deref());
+    let deprecated = docs::deprecation(attribute.deprecated.as_ref());
     let (ty, init) = if attribute.ty.kind == ValueKind::Boolean {
         (quote! { bool }, quote! { #field })
     } else {
@@ -880,7 +890,7 @@ fn attribute_type(
             quote! { #ty }
         }
         (ValueKind::Json(shape), _) => {
-            emitter.attribute_type(shape, &format!("{element}{}", pascal(&attribute.name)))
+            emitter.attribute_type(shape, &format!("{element}{}", ident::pascal(&attribute.name)))
         }
         (ValueKind::Number, _) => quote! { f64 },
         (ValueKind::Boolean, _) => quote! { bool },
@@ -899,18 +909,18 @@ fn attribute_type(
 
 /// The field `name` for `attribute` of type `base` (without `Option`) with
 /// setter visibility `setters`, and `base`.
-pub(in crate::engine) fn field(
+fn field(
     attribute: &Attribute,
     name: &Ident,
     base: TokenStream,
     setters: Setters,
 ) -> (TokenStream, TokenStream) {
     let vis = setters.field_visibility();
-    let doc = docs(attribute.description.as_deref());
-    let deprecated = deprecation(attribute.deprecated.as_ref());
+    let doc = docs::description(attribute.description.as_deref());
+    let deprecated = docs::deprecation(attribute.deprecated.as_ref());
     let unknown = match &attribute.ty.kind {
-        ValueKind::JsOnly(crate::ir::HostValue { text, .. }) | ValueKind::Unknown(text) => {
-            let note = format!(" Manifest type: `{}`.", code_text(text));
+        ValueKind::JsOnly(HostValue { text, .. }) | ValueKind::Unknown(text) => {
+            let note = format!(" Manifest type: `{}`.", docs::code(text));
             Some(quote! { #[doc = #note] })
         }
         ValueKind::String
@@ -932,12 +942,12 @@ pub(in crate::engine) fn field(
             .and_then(|rest| rest.strip_suffix('\''))
             .map(|inner| format!("\"{inner}\""))
             .unwrap_or_else(|| text.to_owned());
-        let note = format!(" Default: {}.", prose_text(&text));
+        let note = format!(" Default: {}.", docs::prose_text(&text));
         let gap = attribute.description.is_some().then(|| quote! { #[doc = ""] });
         quote! { #gap #[doc = #note] }
     });
     let dropped = attribute.dropped.as_ref().map(|host| {
-        let note = format!(" Not rendered: `{}` exists only in JS.", code_text(host));
+        let note = format!(" Not rendered: `{}` exists only in JS.", docs::code(host));
         quote! { #[doc = #note] }
     });
     let field_docs =
@@ -945,7 +955,7 @@ pub(in crate::engine) fn field(
     (quote! { #field_docs #deprecated #vis #name: #full, }, base)
 }
 
-pub(in crate::engine) fn render_attribute(
+fn render_attribute(
     attribute: &Attribute,
     field: &Ident,
     emitter: &mut TypeEmitter,
@@ -961,7 +971,7 @@ pub(in crate::engine) fn render_attribute(
             (quote! { write_js_number(f, *value)?; }, WriterHelper::JsNumber)
         }
         AttributeFormat::Json(shape) => {
-            let write = json_write_tokens(emitter, shape, &format_ident!("value"));
+            let write = json::write(emitter, shape, &format_ident!("value"));
             (
                 quote! { let out = &mut String::new(); #write write_escaped(f, out)?; },
                 WriterHelper::Escaped,
@@ -996,12 +1006,14 @@ pub(in crate::engine) fn struct_names(
     });
     elements
         .iter()
-        .flat_map(|element| backend.reserved_type_names(&pascal(element.manifest_tag.as_str())))
+        .flat_map(|element| {
+            backend.reserved_type_names(&ident::pascal(element.manifest_tag.as_str()))
+        })
         .for_each(|reserved| {
             taken.fresh(&reserved);
         });
     let full: Vec<_> =
-        elements.iter().map(|el| taken.fresh(&pascal(el.manifest_tag.as_str()))).collect();
+        elements.iter().map(|el| taken.fresh(&ident::pascal(el.manifest_tag.as_str()))).collect();
     let Some(prefix) = prefix.filter(|prefix| !prefix.is_empty()) else {
         return (full, Vec::new());
     };
@@ -1044,9 +1056,9 @@ fn allocate(
     let Some(short) = short else { return (full, None) };
     let helpers = scope.backend.reserved_type_names(&short);
     let unavailable = reserved_short(&short, scope.backend)
-        || std::iter::once(&short).chain(&helpers).any(|name| {
-            scope.counts.get(name) != Some(&1) || scope.taken.0.taken.contains_key(name)
-        });
+        || std::iter::once(&short)
+            .chain(&helpers)
+            .any(|name| scope.counts.get(name) != Some(&1) || scope.taken.contains(name));
     if unavailable {
         let diagnostic = Diagnostic::PrefixConflict {
             tag: element.manifest_tag.clone(),
@@ -1057,7 +1069,7 @@ fn allocate(
     }
     let ident = format_ident!("{short}");
     std::iter::once(short).chain(helpers).for_each(|helper| {
-        scope.taken.0.reserve(helper);
+        scope.taken.reserve(helper);
     });
     (ident, None)
 }
@@ -1065,8 +1077,8 @@ fn allocate(
 fn short_name(suffix: &str) -> String {
     match suffix {
         "" => String::new(),
-        _ if field_base(suffix) == "self_" => "Self".to_owned(),
-        _ => pascal(suffix),
+        _ if ident::snake(suffix) == "self_" => "Self".to_owned(),
+        _ => ident::pascal(suffix),
     }
 }
 

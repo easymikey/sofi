@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use proc_macro2::Ident;
 
-use crate::{Head, asset_helpers};
+use crate::{
+    assets::{Head, asset_helpers},
+    engine::css,
+};
 
 /// Renders a bundle with its package modules, shared CSS vocabulary and embedded asset table.
 ///
@@ -39,7 +42,7 @@ pub fn bundle_source(
         .map(|(name, code)| Ok((syn::parse_str(name)?, code.as_str())))
         .collect::<syn::Result<Vec<_>>>()?;
     let packages = core::fmt::from_fn(|f| write_packages(f, &modules));
-    let vocabulary = crate::engine::css::bundle_tokens(styles);
+    let vocabulary = css::bundle_tokens(styles);
     let helpers = asset_helpers(head, assets, filename);
     #[cfg(feature = "pretty")]
     let vocabulary = prettyplease::unparse(&syn::parse2(vocabulary)?);

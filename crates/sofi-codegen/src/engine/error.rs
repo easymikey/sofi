@@ -1,6 +1,6 @@
 //! Failed checks of generated Rust before returning it to the caller.
 
-use crate::Error;
+use sofi_types::codegen::Error;
 
 /// A check of the generator's own output that failed; [`Error::Internal`]
 /// boxes it as its source.

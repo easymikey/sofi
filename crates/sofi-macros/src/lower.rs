@@ -1,33 +1,33 @@
 //! Resolve a tag once, then emit the constructor, attributes and slot in source order.
-use crate::{
-    attribute, parse,
-    schema::{Kit, Resolved},
-};
 use proc_macro2::{Span, TokenStream};
 use quote::{quote, quote_spanned};
 use syn::{Error, Result, Token, braced, parse::ParseStream, spanned::Spanned, token};
 
+#[cfg(feature = "experimental-components")]
+use crate::local;
+use crate::{
+    attribute, parse,
+    schema::{self, Kit},
+};
+
 pub(crate) enum Target<'a> {
     Generated {
         tag: &'a str,
-        schema: Resolved<'a>,
+        schema: schema::Element<'a>,
     },
     #[cfg(feature = "experimental-components")]
     Local(TokenStream),
 }
 
-fn resolve<'a>(kit: &'a Kit, tag: &'a str, tokens: &TokenStream) -> Result<Target<'a>> {
-    match kit.resolve_element(tag)? {
-        Some(schema) => Ok(Target::Generated { tag, schema }),
-        None => unknown(kit, tag, tokens),
+fn resolve<'a>(kit: &'a Kit, name: &'a attribute::Name) -> Result<Target<'a>> {
+    let attribute::Name { text: tag, tokens } = name;
+    if let Some(schema) = kit.element(tag)? {
+        return Ok(Target::Generated { tag, schema });
     }
-}
-
-fn unknown<'a>(kit: &Kit, tag: &str, tokens: &TokenStream) -> Result<Target<'a>> {
     let hint = attribute::suggestion(tag, kit.tag_names());
     #[cfg(feature = "experimental-components")]
     if hint.is_empty() {
-        return crate::local::constructor(tag, tokens).map(Target::Local);
+        return local::constructor(tag, tokens.span()).map(Target::Local);
     }
     #[cfg(not(feature = "experimental-components"))]
     let hint = match hint.as_str() {
@@ -41,9 +41,9 @@ fn render(target: &Target<'_>, kit: &Kit, span: Span, setters: &TokenStream) -> 
     match target {
         Target::Generated { schema, .. } => {
             let path = &kit.path;
-            let ty = schema.ty;
+            let builder = schema.builder;
             let methods = quote! { use #path::__SofiElement as _; };
-            quote_spanned! {span=> ({ #methods #path::#ty::new() #setters }) }
+            quote_spanned! {span=> ({ #methods #path::#builder::new() #setters }) }
         }
         #[cfg(feature = "experimental-components")]
         Target::Local(constructor) => {
@@ -74,16 +74,15 @@ fn children(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> Result<To
 pub(crate) fn element(
     kit: &Kit,
     input: ParseStream<'_>,
-    tag: &str,
-    tokens: &TokenStream,
+    tag: &attribute::Name,
 ) -> Result<TokenStream> {
-    let target = resolve(kit, tag, tokens)?;
+    let target = resolve(kit, tag)?;
     let attrs = std::iter::from_fn(|| {
         (!input.peek(token::Brace) && !input.peek(Token![;])).then(|| input.peek(Token![#]))
     })
-    .scan(false, |seen, id| {
-        let duplicate = *seen && id;
-        *seen |= id;
+    .scan(false, |seen_id, is_id| {
+        let duplicate = *seen_id && is_id;
+        *seen_id |= is_id;
         Some(
             (!duplicate)
                 .then_some(())
@@ -93,5 +92,5 @@ pub(crate) fn element(
     .map(|check| check.and_then(|()| attribute::lower(&target, kit, input)));
     let slot = std::iter::once_with(|| children(&target, kit, input));
     let setters = attrs.chain(slot).collect::<Result<TokenStream>>()?;
-    Ok(render(&target, kit, tokens.span(), &setters))
+    Ok(render(&target, kit, tag.tokens.span(), &setters))
 }

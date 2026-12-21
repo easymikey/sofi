@@ -3,21 +3,24 @@
 use std::{collections::BTreeSet, fmt};
 
 use proc_macro2::{Ident, TokenStream};
-
-use crate::Diagnostic;
-#[cfg(feature = "leptos")]
-pub(crate) use crate::engine::PropertyStorage;
-pub(crate) use crate::ir::Attribute;
-#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
-use crate::ir::JsonShape;
-pub(crate) use crate::{Unsupported, engine::Bodies, ir::Element};
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-pub(crate) use crate::{
-    engine::{
-        Names, docs as doc_attributes, field_base, field_ident, indent_lines, markup_children,
-        markup_expr, property_type_of, slot_base,
-    },
-    ir::{Access, AttributeFormat, JsPropertyType, Nullish, ValueKind},
+use quote::quote;
+#[cfg(feature = "maud")]
+use sofi_types::codegen::DataAttributeName;
+use sofi_types::codegen::{Diagnostic, Unsupported};
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+use syn::parse::Parser;
+
+#[cfg(feature = "dioxus")]
+use crate::engine::ident::Names;
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+use crate::{
+    engine::files,
+    ir::{Access, JsPropertyType, Nullish, ValueKind},
+};
+use crate::{
+    engine::pretty::Bodies,
+    ir::{Attribute, Element},
 };
 
 /// A manifest value field and the events that report edits to it.
@@ -33,8 +36,6 @@ pub(crate) struct ValueBinding<'a> {
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) fn encode_binding(binding: &ValueBinding<'_>, value: &TokenStream) -> TokenStream {
-    use quote::quote;
-
     match binding.nullish {
         Nullish::Neither => quote! { wasm_bindgen::JsValue::from(#value) },
         Nullish::Null => {
@@ -48,8 +49,6 @@ pub(crate) fn encode_binding(binding: &ValueBinding<'_>, value: &TokenStream) ->
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) fn changed_binding(binding: &ValueBinding<'_>, current: &TokenStream) -> TokenStream {
-    use quote::quote;
-
     let current = encode_binding(binding, current);
     let decode = &binding.decode;
     if binding.nullish == Nullish::Both {
@@ -66,12 +65,10 @@ pub(crate) fn changed_binding(binding: &ValueBinding<'_>, current: &TokenStream)
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 fn primitive_binding(ty: &JsPropertyType) -> (Option<(TokenStream, TokenStream)>, Nullish) {
-    use quote::quote;
-
     let (kind, nullish) = match ty {
-        JsPropertyType::Modelled(vt) => (&vt.kind, vt.nullish),
-        JsPropertyType::OnlyNullish { allowed, fallback: Some(fb) } => {
-            (&fb.kind, allowed.union(fb.nullish))
+        JsPropertyType::Modelled(value) => (&value.kind, value.nullish),
+        JsPropertyType::OnlyNullish { allowed, fallback: Some(fallback) } => {
+            (&fallback.kind, allowed.union(fallback.nullish))
         }
         JsPropertyType::JsOnly { .. }
         | JsPropertyType::OnlyNullish { fallback: None, .. }
@@ -93,8 +90,6 @@ fn primitive_binding(ty: &JsPropertyType) -> (Option<(TokenStream, TokenStream)>
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) fn value_binding(element: &Element) -> Option<ValueBinding<'_>> {
-    use quote::quote;
-
     let value = element
         .js_fields()
         .find(|prop| prop.name == "value" && prop.access == Access::ReadWrite)?;
@@ -145,14 +140,14 @@ fn is_value_event(name: &str, prefix: &str) -> bool {
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 pub(crate) fn value_binding_helpers() -> [TokenStream; 2] {
     [
-        quote::quote! {
+        quote! {
             fn changed_value(event: &web_sys::Event, current: &wasm_bindgen::JsValue) -> Option<wasm_bindgen::JsValue> {
                 let host = event.current_target()?;
                 let value = js_sys::Reflect::get(&host, &wasm_bindgen::JsValue::from_str("value")).ok()?;
                 (!js_sys::Object::is(&value, current)).then_some(value)
             }
         },
-        quote::quote! {
+        quote! {
             fn write_value(host: &web_sys::Element, value: &wasm_bindgen::JsValue) {
                 let key = wasm_bindgen::JsValue::from_str("value");
                 if js_sys::Reflect::get(host, &key).is_ok_and(|old| !js_sys::Object::is(&old, value)) {
@@ -200,9 +195,12 @@ pub trait Backend: sealed::Sealed + Send + Sync + fmt::Debug {}
 impl<B: Generator + Send + Sync + fmt::Debug> Backend for B {}
 
 mod sealed {
-    use crate::backend::{
-        BackendOutput, Content, Element, Generator, Ident, Interop, ModuleCode, Scripts, Setters,
-        TokenStream, Unsupported,
+    use proc_macro2::{Ident, TokenStream};
+    use sofi_types::codegen::Unsupported;
+
+    use crate::{
+        backend::{BackendOutput, Content, Generator, Interop, ModuleCode, Scripts, Setters},
+        ir::Element,
     };
 
     /// Only built-in generators supply the private hooks used by the emitter.
@@ -563,7 +561,7 @@ pub(crate) enum ComponentSupport {
 /// What enables one member inside `pub mod components` under `Gating::PerFeature`.
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ComponentMemberRole {
+pub(crate) enum ComponentRole {
     /// Prelude imports needed by every component in the module.
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     Prelude,
@@ -576,8 +574,8 @@ pub(crate) enum ComponentMemberRole {
 /// One top-level item inside `pub mod components` paired with its role.
 #[derive(Debug)]
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-pub(crate) struct ComponentMemberIr {
-    pub(crate) role: ComponentMemberRole,
+pub(crate) struct ComponentItem {
+    pub(crate) role: ComponentRole,
     pub(crate) tokens: TokenStream,
 }
 
@@ -588,7 +586,7 @@ pub(crate) struct ComponentModule {
     /// Doc comment for `pub mod components`.
     pub(crate) doc: &'static str,
     /// Members of `pub mod components`, in emission order.
-    pub(crate) members: Vec<ComponentMemberIr>,
+    pub(crate) members: Vec<ComponentItem>,
     /// Support provenance recorded per element index.
     pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
 }
@@ -596,25 +594,25 @@ pub(crate) struct ComponentModule {
 /// Send+Sync provenance plan retained until the module is split.
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Default)]
-pub(crate) struct ComponentModulePlan {
+pub(crate) struct ComponentPlan {
     pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
-    pub(crate) member_roles: Vec<ComponentMemberRole>,
+    pub(crate) member_roles: Vec<ComponentRole>,
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 impl ComponentModule {
-    /// Builds `pub mod components` tokens together with its [`ComponentModulePlan`].
-    pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentModulePlan) {
+    /// Builds `pub mod components` tokens together with its [`ComponentPlan`].
+    pub(crate) fn into_tokens_and_plan(self) -> (TokenStream, ComponentPlan) {
         let doc = self.doc;
         let member_tokens = self.members.iter().map(|member| &member.tokens);
-        let tokens = quote::quote! {
+        let tokens = quote! {
             #[doc = #doc]
             pub mod components {
                 #(#member_tokens)*
             }
         };
         let member_roles = self.members.into_iter().map(|member| member.role).collect();
-        (tokens, ComponentModulePlan { element_support: self.element_support, member_roles })
+        (tokens, ComponentPlan { element_support: self.element_support, member_roles })
     }
 }
 
@@ -649,16 +647,16 @@ pub(crate) struct ComponentOutput {
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
 #[derive(Debug, Default)]
 pub(crate) struct RenderedComponents {
-    pub(crate) members: Vec<ComponentMemberIr>,
+    pub(crate) members: Vec<ComponentItem>,
     pub(crate) element_support: Vec<BTreeSet<ComponentSupport>>,
     pub(crate) helpers: BTreeSet<WriterHelper>,
     pub(crate) bodies: Bodies,
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-fn prelude_member(stmt: &str) -> Option<ComponentMemberIr> {
-    let tokens: TokenStream = stmt.parse().ok()?;
-    Some(ComponentMemberIr { role: ComponentMemberRole::Prelude, tokens })
+fn prelude_member(statement: &str) -> Option<ComponentItem> {
+    let tokens: TokenStream = statement.parse().ok()?;
+    Some(ComponentItem { role: ComponentRole::Prelude, tokens })
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
@@ -669,15 +667,12 @@ impl RenderedComponents {
 
     pub(crate) fn prelude_members<'a>(
         prelude: &'a [&'a str],
-    ) -> impl Iterator<Item = ComponentMemberIr> + 'a {
+    ) -> impl Iterator<Item = ComponentItem> + 'a {
         prelude.iter().filter_map(|stmt| prelude_member(stmt))
     }
 
-    pub(crate) fn support_member(
-        support: ComponentSupport,
-        tokens: TokenStream,
-    ) -> ComponentMemberIr {
-        ComponentMemberIr { role: ComponentMemberRole::Support(support), tokens }
+    pub(crate) fn support_member(support: ComponentSupport, tokens: TokenStream) -> ComponentItem {
+        ComponentItem { role: ComponentRole::Support(support), tokens }
     }
 }
 
@@ -686,8 +681,8 @@ fn collect_components(outputs: impl Iterator<Item = ComponentOutput>) -> Rendere
     let (members, element_support, shared): (_, _, Vec<_>) = outputs
         .enumerate()
         .map(|(index, output)| {
-            let role = ComponentMemberRole::Component(index);
-            let member = ComponentMemberIr { role, tokens: output.tokens };
+            let role = ComponentRole::Component(index);
+            let member = ComponentItem { role, tokens: output.tokens };
             (member, output.support, (output.helpers, output.bodies))
         })
         .collect();
@@ -758,7 +753,7 @@ pub(crate) struct ModuleCode<'a> {
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
     #[cfg(feature = "maud")]
-    pub(crate) data_attributes: Option<&'a crate::engine::DataAttributes>,
+    pub(crate) data_attributes: Option<&'a BTreeSet<DataAttributeName>>,
     /// The generated `Html` enum, when emitted.
     #[cfg(feature = "askama")]
     pub(crate) html: Option<&'a Ident>,
@@ -773,12 +768,12 @@ fn needs_parent_import(
     !helpers.is_empty()
         || fields
             .iter()
-            .flat_map(|field| crate::engine::idents(field.ty.clone()))
+            .flat_map(|field| files::identifiers(field.ty.clone()))
             .any(|name| parent_types.contains(name.as_str()))
 }
 
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-fn render_element_component(
+fn render_component(
     code: &ElementCode<'_>,
     parent_types: &BTreeSet<&str>,
     accepts: fn(&str) -> bool,
@@ -805,7 +800,7 @@ impl ModuleCode<'_> {
         collect_components(
             self.elements
                 .iter()
-                .map(|code| render_element_component(code, &self.parent_types, accepts, render)),
+                .map(|code| render_component(code, &self.parent_types, accepts, render)),
         )
     }
 }
@@ -813,55 +808,26 @@ impl ModuleCode<'_> {
 /// Checks whether each tag segment survives the markup macro's identifier parser verbatim.
 #[must_use]
 #[cfg(any(feature = "leptos", feature = "dioxus"))]
-pub(crate) fn can_emit_markup_tag(
+pub(crate) fn accepts_tag(
     tag: &str,
     parse_ident: fn(syn::parse::ParseStream<'_>) -> syn::Result<Ident>,
 ) -> bool {
-    use syn::parse::Parser;
-
     tag.is_ascii() && tag.split('-').all(|part| parse_ident.parse_str(part).is_ok())
-}
-
-/// An owned JSON expression for a borrowed property, with its required helpers.
-#[must_use]
-#[cfg(any(test, feature = "leptos", feature = "dioxus"))]
-pub(crate) fn json_value_expression(shape: &JsonShape, value: &Ident) -> BackendOutput {
-    let (write, helpers) = crate::engine::json_write_statements(shape, value);
-    let tokens = quote::quote! {{
-        let mut text = String::new();
-        { let out = &mut text; #write }
-        text
-    }};
-    BackendOutput { tokens, helpers, ..BackendOutput::default() }
 }
 
 #[cfg(test)]
 mod tests {
-    use proc_macro2::Span;
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    use std::collections::BTreeSet;
 
-    use crate::backend::*;
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    use quote::quote;
 
-    fn helpers(shape: &JsonShape) -> BTreeSet<WriterHelper> {
-        json_value_expression(shape, &Ident::new("value", Span::call_site())).helpers
-    }
-
-    #[test]
-    fn strings_and_maps_call_write_json_str() {
-        let calls = BTreeSet::from([WriterHelper::JsonString]);
-        assert_eq!(helpers(&JsonShape::String), calls);
-        assert_eq!(helpers(&JsonShape::Map(Box::new(JsonShape::Boolean))), calls);
-        assert_eq!(helpers(&JsonShape::Array(Box::new(JsonShape::String))), calls);
-    }
-
-    #[test]
-    fn numbers_call_js_number() {
-        assert_eq!(helpers(&JsonShape::Number), BTreeSet::from([WriterHelper::JsNumber]));
-    }
-
-    #[test]
-    fn booleans_call_no_helper() {
-        assert!(helpers(&JsonShape::Boolean).is_empty());
-    }
+    use crate::backend::{Backend, Html};
+    #[cfg(any(feature = "leptos", feature = "dioxus"))]
+    use crate::backend::{
+        ComponentOutput, ComponentRole, ComponentSupport, WriterHelper, collect_components,
+    };
 
     #[cfg(any(feature = "leptos", feature = "dioxus"))]
     #[test]
@@ -870,14 +836,14 @@ mod tests {
         let binding = ComponentSupport::ValueBinding;
         let outputs = [
             ComponentOutput {
-                tokens: quote::quote!(first),
+                tokens: quote!(first),
                 helpers: BTreeSet::from([WriterHelper::Escaped]),
                 support: BTreeSet::from([parent]),
                 ..ComponentOutput::default()
             },
-            ComponentOutput { tokens: quote::quote!(second), ..ComponentOutput::default() },
+            ComponentOutput { tokens: quote!(second), ..ComponentOutput::default() },
             ComponentOutput {
-                tokens: quote::quote!(third),
+                tokens: quote!(third),
                 helpers: BTreeSet::from([WriterHelper::Escaped, WriterHelper::JsNumber]),
                 support: BTreeSet::from([parent, binding]),
                 ..ComponentOutput::default()
@@ -899,7 +865,7 @@ mod tests {
         let expected = ["first", "second", "third"]
             .into_iter()
             .enumerate()
-            .map(|(index, token)| (ComponentMemberRole::Component(index), token.to_owned()));
+            .map(|(index, token)| (ComponentRole::Component(index), token.to_owned()));
         assert!(actual.eq(expected));
     }
 

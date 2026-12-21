@@ -11,7 +11,9 @@ use std::collections::btree_map::Entry;
 use proc_macro2::Ident;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
-use quote::{format_ident, quote};
+use quote::format_ident;
+#[cfg(any(feature = "dioxus", feature = "leptos"))]
+use quote::quote;
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 use syn::ext::IdentExt as _;
 
@@ -380,14 +382,14 @@ fn write_body_line(f: &mut fmt::Formatter<'_>, indent: &str, mut line: &str) -> 
 /// multi-line value or child nested in a markup body.
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
-pub(crate) fn indent_lines(text: &str) -> String {
+pub(crate) fn indent(text: &str) -> String {
     text.replace('\n', "\n    ")
 }
 
 /// One line per child of a markup body, each indented one level.
 #[cfg(any(test, feature = "dioxus", feature = "leptos"))]
 #[must_use]
-pub(crate) fn markup_children(children: &[String]) -> String {
+pub(crate) fn children(children: &[String]) -> String {
     children.iter().flat_map(|child| child.split('\n')).flat_map(|line| ["\n    ", line]).collect()
 }
 
@@ -395,7 +397,7 @@ pub(crate) fn markup_children(children: &[String]) -> String {
 /// an attribute value in a markup body.
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 #[must_use]
-pub(crate) fn markup_expr(tokens: &TokenStream) -> String {
+pub(crate) fn expr(tokens: &TokenStream) -> String {
     inline_expr(tokens).unwrap_or_else(|| formatted_expr(tokens))
 }
 
@@ -409,23 +411,33 @@ fn inline_expr(tokens: &TokenStream) -> Option<String> {
 
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 fn inline_trees(trees: &[TokenTree]) -> Option<String> {
-    use TokenTree::{Group, Ident, Literal, Punct};
-
     let text = match trees {
         [] => String::new(),
-        [Literal(value)] => value.to_string(),
+        [TokenTree::Literal(value)] => value.to_string(),
         // Control flow may gain a semicolon in the synthetic function.
-        [Ident(name), ..]
+        [TokenTree::Ident(name), ..]
             if name == "return" || name == "break" || name == "continue" || name == "yield" =>
         {
             return None;
         }
-        [Ident(name)] => name.to_string(),
-        [Ident(name), Punct(op), Ident(rhs)] if op.as_char() == '+' => format!("{name} + {rhs}"),
-        [Ident(name), Punct(op), Ident(rhs)] if op.as_char() == '.' => format!("{name}.{rhs}"),
-        [Ident(name), Group(args)] => format!("{name}({})", inline_argument(args)?),
-        [Group(tuple)] if tuple.delimiter() == Delimiter::Parenthesis => inline_tuple(tuple)?,
-        [Ident(_), ..] => {
+        [TokenTree::Ident(name)] => name.to_string(),
+        [TokenTree::Ident(name), TokenTree::Punct(op), TokenTree::Ident(rhs)]
+            if op.as_char() == '+' =>
+        {
+            format!("{name} + {rhs}")
+        }
+        [TokenTree::Ident(name), TokenTree::Punct(op), TokenTree::Ident(rhs)]
+            if op.as_char() == '.' =>
+        {
+            format!("{name}.{rhs}")
+        }
+        [TokenTree::Ident(name), TokenTree::Group(args)] => {
+            format!("{name}({})", inline_argument(args)?)
+        }
+        [TokenTree::Group(tuple)] if tuple.delimiter() == Delimiter::Parenthesis => {
+            inline_tuple(tuple)?
+        }
+        [TokenTree::Ident(_), ..] => {
             inline_path_call(trees).or_else(|| inline_chain(trees, inline_argument))?
         }
         _ => return None,
@@ -479,13 +491,15 @@ fn write_comma_separated(f: &mut fmt::Formatter<'_>, items: &[String]) -> fmt::R
 
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 fn inline_path(trees: &[TokenTree]) -> Option<String> {
-    use TokenTree::{Ident, Punct};
-
     match trees {
-        [Ident(base), Punct(first), Punct(second), Ident(name)]
-            if first.as_char() == ':'
-                && first.spacing() == proc_macro2::Spacing::Joint
-                && second.as_char() == ':' =>
+        [
+            TokenTree::Ident(base),
+            TokenTree::Punct(first),
+            TokenTree::Punct(second),
+            TokenTree::Ident(name),
+        ] if first.as_char() == ':'
+            && first.spacing() == proc_macro2::Spacing::Joint
+            && second.as_char() == ':' =>
         {
             Some(format!("{base}::{name}"))
         }
@@ -498,12 +512,11 @@ fn inline_chain(
     trees: &[TokenTree],
     argument: impl Fn(&proc_macro2::Group) -> Option<String>,
 ) -> Option<String> {
-    use TokenTree::{Group, Ident, Punct};
-
-    let [Ident(name), tail @ ..] = trees else { return None };
+    let [TokenTree::Ident(name), tail @ ..] = trees else { return None };
     let mut calls = tail;
     let mut text = name.to_string();
-    while let [Punct(dot), Ident(method), Group(args), rest @ ..] = calls
+    while let [TokenTree::Punct(dot), TokenTree::Ident(method), TokenTree::Group(args), rest @ ..] =
+        calls
         && dot.as_char() == '.'
     {
         write!(text, ".{method}({})", argument(args)?).ok()?;
@@ -515,16 +528,16 @@ fn inline_chain(
 // Dioxus passes function paths and single-parameter closures to filter/map.
 #[cfg(any(feature = "dioxus", feature = "leptos"))]
 fn inline_argument(group: &proc_macro2::Group) -> Option<String> {
-    use TokenTree::{Ident, Literal, Punct};
-
     if group.delimiter() != Delimiter::Parenthesis {
         return None;
     }
     let trees = group.stream().into_iter().collect::<Vec<_>>();
-    let [Punct(open), Ident(param), Punct(close), body @ ..] = trees.as_slice() else {
+    let [TokenTree::Punct(open), TokenTree::Ident(param), TokenTree::Punct(close), body @ ..] =
+        trees.as_slice()
+    else {
         return match trees.as_slice() {
             [] => Some(String::new()),
-            [Ident(name)] => Some(name.to_string()),
+            [TokenTree::Ident(name)] => Some(name.to_string()),
             _ => inline_path(&trees),
         };
     };
@@ -532,8 +545,10 @@ fn inline_argument(group: &proc_macro2::Group) -> Option<String> {
         return None;
     }
     let value = match body {
-        [Literal(value)] => value.to_string(),
-        [Punct(star), Ident(name)] if star.as_char() == '*' => format!("*{name}"),
+        [TokenTree::Literal(value)] => value.to_string(),
+        [TokenTree::Punct(star), TokenTree::Ident(name)] if star.as_char() == '*' => {
+            format!("*{name}")
+        }
         _ => inline_chain(body, |args| {
             (args.delimiter() == Delimiter::Parenthesis && args.stream().is_empty())
                 .then(String::new)
@@ -557,10 +572,13 @@ fn formatted_expr(tokens: &TokenStream) -> String {
 
 #[cfg(test)]
 mod tests {
-    use proc_macro2::Span;
+    use proc_macro2::{Ident, Span, TokenStream};
+    use quote::quote;
     use rstest::rstest;
 
-    use crate::engine::pretty::*;
+    use crate::engine::pretty::{Bodies, children, indent, token_trees};
+    #[cfg(any(feature = "dioxus", feature = "leptos"))]
+    use crate::engine::pretty::{expr, formatted_expr};
 
     #[test]
     fn deeply_nested_groups_resume_siblings_in_source_order() {
@@ -573,12 +591,12 @@ mod tests {
 
     #[test]
     fn indents_continuation_lines() {
-        assert_eq!(indent_lines("a\nb"), "a\n    b");
+        assert_eq!(indent("a\nb"), "a\n    b");
     }
 
     #[test]
     fn indents_each_line_of_each_child() {
-        assert_eq!(markup_children(&["a".to_owned(), "b\nc".to_owned()]), "\n    a\n    b\n    c");
+        assert_eq!(children(&["a".to_owned(), "b\nc".to_owned()]), "\n    a\n    b\n    c");
     }
 
     #[cfg(any(feature = "dioxus", feature = "leptos"))]
@@ -587,7 +605,7 @@ mod tests {
     #[case::block(quote!({ let x = a; x + b }), "{\n    let x = a;\n    x + b\n}")]
     #[case::empty(quote!(), "")]
     fn formats_attribute_expressions(#[case] tokens: TokenStream, #[case] expected: &str) {
-        assert_eq!(markup_expr(&tokens), expected);
+        assert_eq!(expr(&tokens), expected);
     }
 
     #[cfg(any(feature = "dioxus", feature = "leptos"))]
@@ -608,7 +626,7 @@ mod tests {
     #[case::nested_block(quote!(value.map(|v| { let n = v + 1; n })))]
     #[case::statements(quote!(first(); second()))]
     fn matches_expression_printer(#[case] tokens: TokenStream) {
-        assert_eq!(markup_expr(&tokens), formatted_expr(&tokens));
+        assert_eq!(expr(&tokens), formatted_expr(&tokens));
     }
 
     #[cfg(any(feature = "dioxus", feature = "leptos"))]
@@ -616,7 +634,7 @@ mod tests {
     fn preserves_attribute_line_breaks_at_the_margin(#[values(84, 85, 86)] width: usize) {
         let field = name(&"x".repeat(width - ".map(self::js_number)".len()));
         let tokens = quote!(#field.map(self::js_number));
-        assert_eq!(markup_expr(&tokens), formatted_expr(&tokens));
+        assert_eq!(expr(&tokens), formatted_expr(&tokens));
     }
 
     fn name(text: &str) -> Ident {

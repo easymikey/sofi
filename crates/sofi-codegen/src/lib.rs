@@ -53,8 +53,6 @@ mod scripts;
 
 use proc_macro2::TokenStream;
 use quote::quote;
-#[cfg(feature = "engine")]
-use sofi_types::codegen::{Diagnostic, Error, Unsupported};
 
 #[cfg(feature = "askama")]
 pub use askama::Askama;

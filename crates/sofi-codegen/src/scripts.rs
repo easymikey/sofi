@@ -8,7 +8,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 use sofi_types::element::TagName;
 
-use crate::guard::Rule;
+use crate::guard;
 
 /// Emits the import map constants, including a script-safe copy of the JSON.
 ///
@@ -96,7 +96,7 @@ pub struct Script<'a> {
 #[must_use]
 pub fn registration(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
     if rows.is_empty() {
-        return empty_tag_items(tag);
+        return empty_registration(tag);
     }
     let consts = rows.iter().filter_map(|row| {
         let name = row.builder?;
@@ -112,18 +112,18 @@ pub fn registration(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
             }
         })
     });
-    let base_items = tag_enum_impl(tag, rows);
-    let free_fns = tag_free_fns(tag);
+    let tags = tag_enum(tag, rows);
+    let scripts = script_helpers(tag);
     let page = page_helpers(tag);
     quote! {
         #(#consts)*
-        #base_items
-        #free_fns
+        #tags
+        #scripts
         #page
     }
 }
 
-fn indexed_ids<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usize) {
+fn distinct_indices<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usize) {
     let mut ids = BTreeMap::<&str, usize>::new();
     let indices = keys
         .map(|key| {
@@ -134,7 +134,7 @@ fn indexed_ids<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usize) {
     (indices, ids.len())
 }
 
-fn empty_tag_items(tag: &Ident) -> TokenStream {
+fn empty_registration(tag: &Ident) -> TokenStream {
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
         /// out: the tags whose modules [`script_tags`] can load.
@@ -208,7 +208,7 @@ fn empty_tag_items(tag: &Ident) -> TokenStream {
     }
 }
 
-fn tag_enum_impl(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
+fn tag_enum(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
     let row_count = rows.len();
     let words = row_count.div_ceil(64);
     let indices = 0..row_count;
@@ -216,11 +216,11 @@ fn tag_enum_impl(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
     let names: Vec<_> = rows.iter().map(|row| row.tag.as_str()).collect();
     let modules = rows.iter().map(|row| row.module);
     let urls = rows.iter().map(|row| row.preload.unwrap_or_default());
-    let (module_indices, module_count) = indexed_ids(modules.clone());
-    let (url_indices, url_count) = indexed_ids(urls.clone());
+    let (module_indices, module_count) = distinct_indices(modules.clone());
+    let (url_indices, url_count) = distinct_indices(urls.clone());
     let dependencies = dependencies(rows);
-    let rules = rows.iter().map(|row| Rule(row.tag).to_string());
-    let thread_local = tag_thread_local(tag, words);
+    let rules = rows.iter().map(|row| guard::Rule(row.tag).to_string());
+    let thread_local = rendered_tags(tag, words);
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
         /// out: the tags whose modules [`script_tags`] can load.
@@ -303,7 +303,7 @@ fn tag_enum_impl(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
     }
 }
 
-fn tag_thread_local(tag: &Ident, words: usize) -> TokenStream {
+fn rendered_tags(tag: &Ident, words: usize) -> TokenStream {
     // A literal lets rust-analyzer resolve Cell methods across the thread-local callback.
     quote! {
         #[allow(clippy::disallowed_types)]
@@ -333,7 +333,7 @@ fn tag_thread_local(tag: &Ident, words: usize) -> TokenStream {
     }
 }
 
-fn tag_free_fns(tag: &Ident) -> TokenStream {
+fn script_helpers(tag: &Ident) -> TokenStream {
     quote! {
         /// The modules that define `tags` and the tags they render,
         /// deduplicated, in first-use order.

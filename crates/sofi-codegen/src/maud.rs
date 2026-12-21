@@ -1,8 +1,15 @@
-use crate::backend::{self, Content, Equality};
-use quote::quote;
+use proc_macro2::{Ident, TokenStream};
+use quote::{format_ident, quote};
 use sofi_types::codegen::DataAttributeName;
 
-fn render_markup(arg: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+use crate::{
+    backend::{BackendOutput, Children, Content, ElementCode, Equality, Generator, ModuleCode},
+    engine::global_attributes,
+    guard,
+    ir::ValueKind,
+};
+
+fn render_markup(arg: &Ident) -> TokenStream {
     quote! {{
         let mut buf = String::new();
         maud::Render::render_to(&#arg, &mut buf);
@@ -22,7 +29,7 @@ fn render_markup(arg: &proc_macro2::Ident) -> proc_macro2::TokenStream {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Maud;
 
-impl backend::Generator for Maud {
+impl Generator for Maud {
     const NAME: &'static str = "maud";
     const NOTE: &'static str = " Needs the `maud` crate.";
 
@@ -37,7 +44,7 @@ impl backend::Generator for Maud {
         }
     }
 
-    fn element_items(&self, name: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+    fn element_items(&self, name: &Ident) -> TokenStream {
         // The element's `Display` output is already HTML: write it unescaped.
         quote! {
             impl maud::Render for #name {
@@ -48,13 +55,10 @@ impl backend::Generator for Maud {
         }
     }
 
-    fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
+    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         let scripts = module.tag.map(script_markup);
         let bundle = module.bundle_url.map(|url| bundle_head(url, module.elements));
-        backend::BackendOutput {
-            tokens: quote! { #scripts #bundle },
-            ..backend::BackendOutput::default()
-        }
+        BackendOutput { tokens: quote! { #scripts #bundle }, ..BackendOutput::default() }
     }
 }
 
@@ -71,13 +75,13 @@ impl backend::Generator for Maud {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TypedMaud;
 
-impl backend::Generator for TypedMaud {
+impl Generator for TypedMaud {
     const NAME: &'static str = Maud::NAME;
     const NOTE: &'static str = Maud::NOTE;
     fn content(&self) -> Content {
         Maud.content()
     }
-    fn element_items(&self, ty: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+    fn element_items(&self, ty: &Ident) -> TokenStream {
         let render = Maud.element_items(ty);
         quote! {
             #render
@@ -97,17 +101,17 @@ impl backend::Generator for TypedMaud {
             }
         }
     }
-    fn module_items(&self, module: &backend::ModuleCode<'_>) -> backend::BackendOutput {
+    fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         let output = Maud.module_items(module);
         let tokens = &output.tokens;
         let schema = schema(module);
-        backend::BackendOutput { tokens: quote! { #tokens #schema }, ..output }
+        BackendOutput { tokens: quote! { #tokens #schema }, ..output }
     }
 }
 
-fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2::TokenStream {
+fn bundle_head(url: &str, elements: &[ElementCode<'_>]) -> TokenStream {
     let tags: Vec<_> = elements.iter().map(|code| &code.element.tag).collect();
-    let head = crate::bundle_head(url, &tags);
+    let head = guard::bundle_head(url, &tags);
     quote! {
         /// Loads the self-contained module produced by `sofi sync --bundle`.
         /// Call once in the document head, not in individual fragments.
@@ -125,7 +129,7 @@ fn bundle_head(url: &str, elements: &[backend::ElementCode<'_>]) -> proc_macro2:
 }
 
 /// Maud markup for a page that registers tags through import maps.
-fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
+fn script_markup(tag: &Ident) -> TokenStream {
     quote! {
         /// [`script_tags`] as maud markup.
         #[must_use]
@@ -160,10 +164,10 @@ fn script_markup(tag: &proc_macro2::Ident) -> proc_macro2::TokenStream {
     }
 }
 
-fn schema(module: &backend::ModuleCode<'_>) -> proc_macro2::TokenStream {
+fn schema(module: &ModuleCode<'_>) -> TokenStream {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x100_0000_01b3;
-    let globals = crate::engine::ssr_schema();
+    let globals = global_attributes::ssr_schema();
     let data = module.data_attributes.map(|names| {
         let names = names.iter().map(DataAttributeName::as_str);
         quote! { [#(#names)*] }
@@ -172,7 +176,7 @@ fn schema(module: &backend::ModuleCode<'_>) -> proc_macro2::TokenStream {
     let hash = core::iter::once(&globals).chain(&data).chain(&rows).fold(FNV_OFFSET, |acc, row| {
         row.to_string().bytes().fold(acc, |h, b| (h ^ u64::from(b)).wrapping_mul(FNV_PRIME))
     });
-    let export_name = quote::format_ident!("__sofi_schema_{hash:016x}");
+    let export_name = format_ident!("__sofi_schema_{hash:016x}");
     quote! {
         #[doc(hidden)]
         pub trait __SofiElement: Sized {
@@ -194,18 +198,18 @@ fn schema(module: &backend::ModuleCode<'_>) -> proc_macro2::TokenStream {
     }
 }
 
-fn schema_row(code: &backend::ElementCode<'_>) -> proc_macro2::TokenStream {
+fn schema_row(code: &ElementCode<'_>) -> TokenStream {
     let tag = code.element.tag.as_str();
     let ty = code.struct_name;
     let attrs = code.fields.iter().map(|field| {
         let attr = &field.attribute.name;
         let setter = field.ident;
-        let flag = field.attribute.ty.kind == crate::ir::ValueKind::Boolean;
+        let flag = field.attribute.ty.kind == ValueKind::Boolean;
         quote! { #attr #setter #flag }
     });
     let excluded = code.global_schema;
     let children =
-        code.children == backend::Children::Default || code.element.named_slots().next().is_some();
+        code.children == Children::Default || code.element.named_slots().next().is_some();
     quote! { #tag #ty #children [#excluded] { #(#attrs)* } }
 }
 

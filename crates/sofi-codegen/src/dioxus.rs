@@ -1,21 +1,25 @@
 use std::collections::BTreeSet;
 
-use crate::{
-    backend::{
-        Access, Attribute, AttributeFormat, BackendOutput, Bodies, Children, ComponentModule,
-        ComponentOutput, ComponentSupport, Element, ElementCode, Generator, Interop, ModuleCode,
-        Names, RenderedComponents, Scripts, Setters, WriterHelper, can_emit_markup_tag,
-        doc_attributes as docs, field_base, field_ident, indent_lines, json_value_expression,
-        markup_children, markup_expr, property_type_of, slot_base,
-    },
-    backend::{
-        ValueBinding, changed_binding, encode_binding, value_binding, value_binding_helpers,
-    },
-    engine::code_text,
-};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::parse::Parse;
+
+use crate::{
+    backend::{
+        BackendOutput, Children, ComponentModule, ComponentOutput, ComponentSupport, ElementCode,
+        Generator, Interop, ModuleCode, RenderedComponents, Scripts, Setters, ValueBinding,
+        WriterHelper, accepts_tag, changed_binding, encode_binding, value_binding,
+        value_binding_helpers,
+    },
+    engine::{
+        docs,
+        ident::{self, Names},
+        json,
+        pretty::{self, Bodies},
+        property_type,
+    },
+    ir::{Access, Attribute, AttributeFormat, Element, Property},
+};
 
 /// The crates the generated file needs, for its header.
 const NOTE: &str = " Needs the `dioxus` (`web` and `mounted` features), `wasm-bindgen`, \
@@ -64,13 +68,13 @@ impl Generator for Dioxus {
     }
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
-        components_module(module)
+        components(module)
     }
 }
 
 /// The `components` module holding the element components; their props
 /// name the element types from the parent module.
-fn components_module(module: &ModuleCode<'_>) -> BackendOutput {
+fn components(module: &ModuleCode<'_>) -> BackendOutput {
     let rendered = module.components(|_| true, component);
     let has = |kind| rendered.has_support(kind);
     let prelude = RenderedComponents::prelude_members(Dioxus::COMPONENT_PRELUDE);
@@ -204,14 +208,12 @@ fn listeners() -> [TokenStream; 3] {
     ]
 }
 
-fn property_prop_decls(
-    properties: &[(Ident, &crate::ir::Property)],
-) -> (Vec<TokenStream>, Vec<TokenStream>) {
+fn property_props(properties: &[(Ident, &Property)]) -> (Vec<TokenStream>, Vec<TokenStream>) {
     properties
         .iter()
         .map(|(prop, property)| {
-            let (ty, _) = property_type_of(&property.ty);
-            let note = format!(" Sets the JS property `{}`.", code_text(&property.name));
+            let (ty, _) = property_type(&property.ty);
+            let note = format!(" Sets the JS property `{}`.", docs::code(&property.name));
             let decl = quote! { #[doc = #note] #prop: Option<#ty>, };
             let key = &property.name;
             let value = quote! { (#key, #prop.clone().map(wasm_bindgen::JsValue::from)) };
@@ -228,20 +230,20 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
     let children = code.children == Children::Default;
     // Props are named in a copy of the struct's names, so they never rename a
     // slot or a global.
-    let doc = docs(element.description.as_deref());
+    let doc = docs::description(element.description.as_deref());
     let mut names = code.field_names.clone();
-    let slot_prop = names.next("slot");
-    let (taken, properties) = names.thread(
+    let slot_prop = names.fresh_field("slot");
+    let (taken, properties) = names.allocate(
         element.properties.iter().filter(|property| property.access == Access::ReadWrite),
-        |taken, property| (taken.next(&field_base(&property.name)), property),
+        |taken, property| (taken.fresh_field(&ident::snake(&property.name)), property),
     );
     let (taken, slots) = slots(element, taken);
     let (slot_props, slot_renders): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
-    let (taken, events) = taken.thread(element.events.iter(), |taken, event| {
-        (taken.next(&format!("on_{}", field_base(&event.name))), event)
+    let (taken, events) = taken.allocate(element.events.iter(), |taken, event| {
+        (taken.fresh_field(&format!("on_{}", ident::snake(&event.name))), event)
     });
-    let (mut taken, mounted_ref) = taken.thread_opt(code.ref_name, mounted_ref);
-    let listener_store = taken.next("sofi_listeners");
+    let (mut taken, mounted_ref) = taken.allocate_optional(code.ref_name, mounted_ref);
+    let listener_store = taken.fresh_field("sofi_listeners");
     let binding = value_binding(element)
         .map(|binding| binding_entries(&mut taken, &binding, &listener_store));
     let (ref_prop, mount_ref) = mounted_ref.unzip();
@@ -254,9 +256,9 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
         let (ident, ty) = (field.ident, field.ty);
         quote! { #ident: Option<#ty>, }
     });
-    let (property_props, values) = property_prop_decls(&properties);
+    let (property_props, values) = property_props(&properties);
     let event_props = events.iter().map(|(prop, event)| {
-        let note = format!(" Called on `{}`.", code_text(&event.name));
+        let note = format!(" Called on `{}`.", docs::code(&event.name));
         quote! { #[doc = #note] #prop: Option<EventHandler<web_sys::CustomEvent>>, }
     });
     let props: Vec<TokenStream> = field_props
@@ -318,7 +320,7 @@ fn component(code: &ElementCode<'_>) -> ComponentOutput {
 }
 
 fn rsx_tag(tag: &str) -> (&str, Option<TokenStream>) {
-    if can_emit_markup_tag(tag, Ident::parse) {
+    if accepts_tag(tag, Ident::parse) {
         return (tag, None);
     }
     // Dioxus includes raw keyword prefixes in tag names, so only plain identifiers are safe.
@@ -338,7 +340,7 @@ fn rsx_tag(tag: &str) -> (&str, Option<TokenStream>) {
 }
 
 fn mounted_ref(taken: &mut Names, handle: &Ident) -> (TokenStream, TokenStream) {
-    let prop = taken.next("on_ref");
+    let prop = taken.fresh_field("on_ref");
     (
         quote! {
             /// Receives the typed handle when the element mounts.
@@ -356,9 +358,9 @@ fn binding_entries(
     binding: &ValueBinding<'_>,
     listener_store: &Ident,
 ) -> (TokenStream, TokenStream, TokenStream) {
-    let prop = taken.next("bind_value");
-    let host = taken.next("sofi_binding_host");
-    let read_value = taken.next("sofi_read_value");
+    let prop = taken.fresh_field("bind_value");
+    let host = taken.fresh_field("sofi_binding_host");
+    let read_value = taken.fresh_field("sofi_read_value");
     let ty = &binding.ty;
     let tracked = encode_binding(binding, &quote! { signal() });
     let peek = quote! { signal.with_peek(Clone::clone) };
@@ -401,16 +403,16 @@ fn slots(element: &Element, taken: Names) -> (Names, Vec<(TokenStream, String)>)
              style: \"display:contents\",\n        {{content}},\n    }}\n}}"
         )
     };
-    taken.thread(element.named_slots(), |taken, (slot, description)| {
-        let prop = taken.fresh(&slot_base(taken, slot));
-        let markup = taken.next(&format!("{prop}_markup"));
-        let prop = field_ident(&prop);
-        let slot_doc = docs(description);
+    taken.allocate(element.named_slots(), |taken, (slot, description)| {
+        let prop = ident::slot_name(taken, slot);
+        let markup = taken.fresh_field(&format!("{prop}_markup"));
+        let prop = ident::field(&prop);
+        let slot_doc = docs::description(description);
         // Every string in `rsx!` is a format string: braces are doubled.
         let literal = rsx_literal(slot);
         let note = format!(
             " Wraps the content in a `<span slot={:?} style=\"display:contents\">`.",
-            code_text(slot)
+            docs::code(slot)
         );
         (
             quote! {
@@ -435,7 +437,7 @@ fn rsx_literal(text: &str) -> String {
 /// body.
 fn rsx_body(tag: &str, attributes: &[(String, TokenStream)], children: &[String]) -> String {
     let attrs = core::fmt::from_fn(|f| write_attributes(f, attributes));
-    format!("{tag} {{{attrs}{}\n}}", markup_children(children))
+    format!("{tag} {{{attrs}{}\n}}", pretty::children(children))
 }
 
 fn write_attributes(
@@ -443,7 +445,7 @@ fn write_attributes(
     attributes: &[(String, TokenStream)],
 ) -> core::fmt::Result {
     for (key, value) in attributes {
-        write!(f, "\n    {key}: {},", indent_lines(&markup_expr(value)))?;
+        write!(f, "\n    {key}: {},", pretty::indent(&pretty::expr(value)))?;
     }
     Ok(())
 }
@@ -458,8 +460,8 @@ fn property_statements(
     if values.is_empty() {
         return None;
     }
-    let sent = taken.next("sofi_sent");
-    let properties = taken.next("sofi_properties");
+    let sent = taken.fresh_field("sofi_sent");
+    let properties = taken.fresh_field("sofi_properties");
     let setup = quote! {
         let #sent = dioxus::prelude::use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(SentProperties::default())));
         let #properties = move || [#(#values),*];
@@ -525,7 +527,7 @@ fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeS
         }
         AttributeFormat::Json(shape) => {
             let BackendOutput { tokens: json, helpers, .. } =
-                json_value_expression(shape, &format_ident!("value"));
+                json::expression(shape, &format_ident!("value"));
             (quote! { #field.as_ref().map(|value| #json) }, helpers)
         }
         AttributeFormat::Open => {
@@ -539,7 +541,8 @@ fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeS
 
 #[cfg(test)]
 mod tests {
-    use crate::dioxus::{TokenStream, rsx_body, rsx_literal};
+    use crate::dioxus::{rsx_body, rsx_literal};
+    use proc_macro2::TokenStream;
     use quote::quote;
     use rstest::rstest;
 

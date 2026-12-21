@@ -1,8 +1,4 @@
 //! Parse checked attributes once, before selecting a native or builder emitter.
-use crate::{
-    attribute::{bracket, suggestion},
-    schema::Kit,
-};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use sofi_types::htmx::{HxSwap, InvalidHxSwap};
@@ -12,6 +8,8 @@ use syn::{
     spanned::Spanned,
     token,
 };
+
+use crate::{attribute, schema::Kit};
 
 const KNOWN: &[&str] = &[
     "hx-boost",
@@ -64,7 +62,7 @@ struct UnknownAttribute<'a> {
 #[error("invalid hx-swap value `{0}`; {1}")]
 struct InvalidSwap(String, #[source] InvalidHxSwap);
 
-fn event(key: &str) -> bool {
+fn is_event(key: &str) -> bool {
     key.strip_prefix("hx-on:")
         .or_else(|| key.strip_prefix("hx-on-"))
         .is_some_and(|event| !event.trim_start_matches([':', '-']).is_empty())
@@ -84,23 +82,23 @@ pub(crate) fn attribute(
                 .map_err(|_| Error::new_spanned(tokens, "attribute `hx-swap` requires a value"))?;
             input.parse().map(Some)
         }
-        name if prefix(name, "hx-") && !event(name) && !KNOWN.contains(&name) => {
-            let hint = suggestion(name, KNOWN.iter().copied());
+        name if has_prefix(name, "hx-") && !is_event(name) && !KNOWN.contains(&name) => {
+            let hint = attribute::suggestion(name, KNOWN.iter().copied());
             Err(Error::new_spanned(tokens, UnknownAttribute { family: "htmx", name, hint }))
         }
-        name if prefix(name, "data-") => data_attribute(kit, tokens, name).map(|()| None),
+        name if has_prefix(name, "data-") => check_data_attribute(kit, tokens, name).map(|()| None),
         _ => Ok(None),
     }
 }
 
-fn prefix(name: &str, prefix: &str) -> bool {
+fn has_prefix(name: &str, prefix: &str) -> bool {
     name.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
-fn data_attribute(kit: &Kit, tokens: &TokenStream, name: &str) -> Result<()> {
+fn check_data_attribute(kit: &Kit, tokens: &TokenStream, name: &str) -> Result<()> {
     match kit.data_names()? {
         Some(names) if !names.contains(name) => {
-            let hint = suggestion(name, names.iter().map(String::as_str));
+            let hint = attribute::suggestion(name, names.iter().map(String::as_str));
             Err(Error::new_spanned(tokens, UnknownAttribute { family: "data", name, hint }))
         }
         Some(_) | None => Ok(()),
@@ -142,7 +140,7 @@ pub(crate) enum Swap {
 impl Parse for Swap {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         match (input.peek(token::Bracket), input.peek(token::Paren)) {
-            (true, _) => Ok(Self::optional(&bracket(input)?)),
+            (true, _) => Ok(Self::optional(&attribute::bracket(input)?)),
             (_, true) => parenthesized_swap(input),
             _ => input.parse().map(Self::literal),
         }

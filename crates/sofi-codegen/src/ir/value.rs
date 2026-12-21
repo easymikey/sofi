@@ -192,7 +192,7 @@ impl ValueKind {
             Self::String | Self::JsOnly(_) | Self::Unknown(_) => AttributeFormat::Text,
             Self::Number => AttributeFormat::Number,
             Self::Json(shape) => AttributeFormat::Json(shape),
-            Self::Union(members) | Self::Alias { members, .. } => UnionMember::format(members),
+            Self::Union(members) | Self::Alias { members, .. } => union_format(members),
         }
     }
 
@@ -382,17 +382,17 @@ pub enum UnionMember {
     Boolean,
 }
 
-impl UnionMember {
-    /// How a union of these members is written: displayed when any member is
-    /// a keyword (`string`, `number`, `boolean`), else by variant name.
-    fn format(members: &[Self]) -> AttributeFormat<'static> {
-        members
-            .iter()
-            .find(|member| member.literal_text().is_none())
-            .map(|_| AttributeFormat::Open)
-            .unwrap_or(AttributeFormat::Literals)
-    }
+/// How a union of these members is written: displayed when any member is
+/// a keyword (`string`, `number`, `boolean`), else by variant name.
+fn union_format(members: &[UnionMember]) -> AttributeFormat<'static> {
+    members
+        .iter()
+        .find(|member| member.literal_text().is_none())
+        .map(|_| AttributeFormat::Open)
+        .unwrap_or(AttributeFormat::Literals)
+}
 
+impl UnionMember {
     /// Borrows unquoted string or number text, returning `None` for a keyword.
     ///
     /// # Examples
