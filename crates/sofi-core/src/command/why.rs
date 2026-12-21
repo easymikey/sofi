@@ -1,4 +1,4 @@
-//! `sofi why`: the entries of `[dependencies]` that pull a package in.
+//! `sofi why`: direct dependencies that bring a package into the project.
 
 use alloc::collections::{BTreeMap, VecDeque, btree_map};
 use std::path::PathBuf;

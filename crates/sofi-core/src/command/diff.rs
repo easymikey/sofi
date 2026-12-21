@@ -1,6 +1,4 @@
-//! `sofi diff`: the element changes between two manifests. The generator
-//! runs in the shell: the plan asks for the changes from the old manifest to
-//! the new one and gets them back as data.
+//! `sofi diff`: custom element changes between two manifests.
 
 use std::path::PathBuf;
 

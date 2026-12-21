@@ -1,5 +1,4 @@
-//! `sofi add`: a registry package and the pins of its tree, or a library
-//! folder, into `sofi.toml`, without touching the rest of the file.
+//! `sofi add`: targeted configuration edits for registry packages and local libraries.
 
 use std::path::{Path, PathBuf};
 

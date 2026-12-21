@@ -1,4 +1,4 @@
-//! `sofi pins`: the versions `[pins]` holds, read from the config alone.
+//! `sofi pins`: offline listing of pinned versions.
 
 use std::path::{Path, PathBuf};
 

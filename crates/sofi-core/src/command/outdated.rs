@@ -1,5 +1,4 @@
-//! `sofi outdated`: each registry entry of the config file, its pin, and the
-//! newest version the registry offers.
+//! `sofi outdated`: pinned versions and latest registry releases.
 
 use std::path::{Path, PathBuf};
 

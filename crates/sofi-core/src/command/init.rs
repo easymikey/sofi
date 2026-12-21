@@ -1,4 +1,4 @@
-//! `sofi init`: the flags and defaults of what to add and how to use it, then `sofi add`.
+//! `sofi init`: project defaults and initial component library selection.
 
 use std::path::{Path, PathBuf};
 

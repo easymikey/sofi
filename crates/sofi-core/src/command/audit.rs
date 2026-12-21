@@ -1,5 +1,4 @@
-//! `sofi audit`: what the registries warn of the packages the config
-//! resolves to.
+//! `sofi audit`: registry advisories for resolved dependencies.
 
 use std::path::PathBuf;
 

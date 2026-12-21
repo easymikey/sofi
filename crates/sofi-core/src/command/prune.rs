@@ -1,5 +1,4 @@
-//! `sofi prune`: the pins no entry of `[dependencies]` needs any more, out of
-//! `[pins]`.
+//! `sofi prune`: removal of pins unreachable from `[dependencies]`.
 
 use core::convert::identity;
 use std::path::PathBuf;

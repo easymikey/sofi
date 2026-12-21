@@ -1,6 +1,6 @@
-//! `sofi fetch`: the packages of `[pins]`, or those the nearest package.json to a
-//! manifest given as a flag asks for, into the cache that `sofi gen` reads
-//! types from; `add`, `update` and `init` fetch through it.
+//! `sofi fetch`: package cache population for code generation.
+//!
+//! Explicit manifests use the nearest `package.json`. Configured projects use `[pins]`.
 
 use std::path::{Path, PathBuf};
 

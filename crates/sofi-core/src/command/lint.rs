@@ -1,7 +1,4 @@
-//! `sofi lint`: custom elements in HTML and maud files against configured or explicit manifests.
-//! The generator knows the elements and the markup, so the checking is one
-//! request the shell serves; the plan reads the files (and config/libraries when
-//! `--manifest` is omitted) and says what came back.
+//! `sofi lint`: HTML and Maud checks against explicit or configured manifests.
 
 use alloc::collections::BTreeMap;
 use std::{
