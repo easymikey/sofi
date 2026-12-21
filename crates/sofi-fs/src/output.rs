@@ -37,27 +37,27 @@ pub fn module_siblings(
         .map(|entry| Ok(dir.join(entry?.file_name())))
         .collect::<io::Result<BTreeSet<_>>>()?;
     // On a case-insensitive volume a listed MOD.rs may already be the planned mod.rs.
-    let aliases = planned
+    let planned_aliases = planned
         .range(dir.to_path_buf()..)
         .map(|(path, _)| path)
         .take_while(|path| path.starts_with(dir))
         .filter(|path| path.parent() == Some(dir) && !listed.contains(*path))
-        .map(|path| listed_alias(root, path))
+        .map(|path| on_disk_alias(root, path))
         .filter_map(Result::transpose)
         .collect::<io::Result<BTreeSet<_>>>()?;
     Ok(listed
         .into_iter()
         .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-        .filter(|path| !planned.contains_key(path) && !aliases.contains(path))
+        .filter(|path| !planned.contains_key(path) && !planned_aliases.contains(path))
         .collect())
 }
 
-fn listed_alias(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
-    let full = root.join(path);
+fn on_disk_alias(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
+    let output_path = root.join(path);
     // Never follow a link here. The caller checks every planned path separately.
-    match fs::symlink_metadata(&full) {
+    match fs::symlink_metadata(&output_path) {
         Ok(meta) if meta.is_file() => {
-            Ok(fs::canonicalize(full)?.file_name().map(|name| path.with_file_name(name)))
+            Ok(fs::canonicalize(output_path)?.file_name().map(|name| path.with_file_name(name)))
         }
         Ok(_) => Ok(None),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -79,16 +79,16 @@ pub fn unchanged(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     matches_bytes(&mut File::open(path)?, bytes)
 }
 
-fn matches_bytes(file: &mut File, mut expected: &[u8]) -> io::Result<bool> {
+fn matches_bytes(file: &mut File, mut remaining: &[u8]) -> io::Result<bool> {
     let mut buffer = [0; 8192];
     loop {
         let count = match file.read(&mut buffer) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Ok(0) => return Ok(expected.is_empty()),
+            Ok(0) => return Ok(remaining.is_empty()),
             result => result?,
         };
         let chunk = buffer.get(..count).ok_or(io::ErrorKind::InvalidData)?;
-        expected = match expected.strip_prefix(chunk) {
+        remaining = match remaining.strip_prefix(chunk) {
             Some(rest) => rest,
             None => return Ok(false),
         };
@@ -130,7 +130,7 @@ pub fn compare_output<T>(
     expected: Option<&str>,
     on_change: impl FnOnce(File) -> io::Result<T>,
 ) -> io::Result<OutputStatus<T>> {
-    compare(path, header, expected, |_| {})?.read_changed(|mut file| {
+    classify_output(path, header, expected, |_| {})?.try_map_changed(|mut file| {
         file.rewind()?;
         on_change(file)
     })
@@ -156,29 +156,29 @@ pub fn snapshot_output(
     expected: Option<&str>,
 ) -> io::Result<OutputStatus<OutputSnapshot>> {
     let mut hash = Sha256::new();
-    compare(path, header, expected, |chunk| hash.update(chunk))?
-        .read_changed(|_| Ok(OutputSnapshot::Present(hash.finalize().into())))
+    classify_output(path, header, expected, |chunk| hash.update(chunk))?
+        .try_map_changed(|_| Ok(OutputSnapshot::Present(hash.finalize().into())))
 }
 
 impl OutputStatus<File> {
-    fn read_changed<T>(
+    fn try_map_changed<T>(
         self,
-        read: impl FnOnce(File) -> io::Result<T>,
+        on_change: impl FnOnce(File) -> io::Result<T>,
     ) -> io::Result<OutputStatus<T>> {
         match self {
             Self::Missing => Ok(OutputStatus::Missing),
             Self::Foreign => Ok(OutputStatus::Foreign),
             Self::Unchanged => Ok(OutputStatus::Unchanged),
-            Self::Changed(file) => read(file).map(OutputStatus::Changed),
+            Self::Changed(file) => on_change(file).map(OutputStatus::Changed),
         }
     }
 }
 
-fn compare(
+fn classify_output(
     path: &Path,
     header: &str,
     expected: Option<&str>,
-    record: impl FnMut(&[u8]),
+    record_chunk: impl FnMut(&[u8]),
 ) -> io::Result<OutputStatus<File>> {
     let mut file = match File::open(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(OutputStatus::Missing),
@@ -190,14 +190,18 @@ fn compare(
         return Ok(OutputStatus::Unchanged);
     }
     file.rewind()?;
-    if generated(&mut file, header, record)? {
+    if is_generated_text(&mut file, header, record_chunk)? {
         Ok(OutputStatus::Changed(file))
     } else {
         Ok(OutputStatus::Foreign)
     }
 }
 
-fn generated(file: &mut File, header: &str, mut record: impl FnMut(&[u8])) -> io::Result<bool> {
+fn is_generated_text(
+    file: &mut File,
+    header: &str,
+    mut record_chunk: impl FnMut(&[u8]),
+) -> io::Result<bool> {
     let mut buffer = vec![0; header.len()];
     match file.read_exact(&mut buffer) {
         Ok(()) if buffer == header.as_bytes() => buffer.clear(),
@@ -205,23 +209,25 @@ fn generated(file: &mut File, header: &str, mut record: impl FnMut(&[u8])) -> io
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
         Err(error) => return Err(error),
     }
-    record(header.as_bytes());
+    record_chunk(header.as_bytes());
     while file.take(8192).read_to_end(&mut buffer)? != 0 {
-        let valid = match str::from_utf8(&buffer) {
+        let valid_len = match str::from_utf8(&buffer) {
             Ok(_) => buffer.len(),
             // Carry an incomplete code point into the next chunk.
             Err(error) if error.error_len().is_none() => error.valid_up_to(),
             Err(_) => return Ok(false),
         };
-        record(buffer.get(..valid).ok_or(io::ErrorKind::InvalidData)?);
-        drop(buffer.drain(..valid));
+        record_chunk(buffer.get(..valid_len).ok_or(io::ErrorKind::InvalidData)?);
+        drop(buffer.drain(..valid_len));
     }
     Ok(buffer.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::output::*;
+    use std::{fs, io};
+
+    use crate::{OutputSnapshot, OutputStatus, compare_output, snapshot_output, unchanged};
 
     #[test]
     fn comparison_reports_read_errors_instead_of_a_mismatch() {

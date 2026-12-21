@@ -518,7 +518,7 @@ fn copy_write(pair: &CopyPair) -> VendorWrite {
 fn changed_copy_pairs(pairs: &[CopyPair]) -> Result<Vec<&CopyPair>, Vec<String>> {
     pairs
         .iter()
-        .filter_map(|pair| match shell::check_copy_as(pair, |_| VENDORED_FILE_MODE) {
+        .filter_map(|pair| match shell::check_copy_with_mode(pair, |_| VENDORED_FILE_MODE) {
             Ok(CopyStatus::Unchanged) => None,
             Ok(CopyStatus::Copy { .. }) => Some(Ok(pair)),
             Err(err) => Some(Err(lines(err))),

@@ -1,7 +1,13 @@
 //! The error of a generation job and of the dependency commands that share it.
 use std::path::PathBuf;
 
-use sofi_core::{config as config_file, file};
+use sofi_core::{
+    config::{
+        self as config_file,
+        Problem::{Entry, File},
+    },
+    file,
+};
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error(transparent)]
@@ -165,10 +171,9 @@ pub(crate) struct Nested<E: std::error::Error + miette::Diagnostic + 'static>(pu
 
 impl From<config_file::Problem> for Error {
     fn from(problem: config_file::Problem) -> Self {
-        use config_file::Problem::{Entry as At, File};
         match problem {
             File(error) => error.into(),
-            At { path, name, cause } => Self::Entry { path, name, problem: cause.into() },
+            Entry { path, name, cause } => Self::Entry { path, name, problem: cause.into() },
         }
     }
 }

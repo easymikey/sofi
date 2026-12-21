@@ -16,25 +16,25 @@ use std::{
 pub fn serve_once(answer: String) -> io::Result<(u16, mpsc::Receiver<String>)> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let (sent, head) = mpsc::channel();
-    std::thread::spawn(move || drop(record_request_and_reply(&listener, &answer, &sent)));
-    Ok((port, head))
+    let (head_tx, head_rx) = mpsc::channel();
+    std::thread::spawn(move || drop(capture_request_and_reply(&listener, &answer, &head_tx)));
+    Ok((port, head_rx))
 }
 
-/// Sends the head of the first request to `listener` to `sent`, lower-cased, and writes `answer`.
-fn record_request_and_reply(
+/// Sends the lowercased request head to the test before writing the response.
+fn capture_request_and_reply(
     listener: &TcpListener,
-    answer: &str,
-    sent: &mpsc::Sender<String>,
+    response: &str,
+    head_tx: &mpsc::Sender<String>,
 ) -> io::Result<()> {
     let (mut stream, _) = listener.accept()?;
-    let lines = BufReader::new(stream.try_clone()?)
+    let request_head = BufReader::new(stream.try_clone()?)
         .lines()
         .map_while(Result::ok)
         .take_while(|line| !line.is_empty())
         .collect::<Vec<_>>();
-    drop(sent.send(lines.join("\n").to_lowercase()));
-    stream.write_all(answer.as_bytes())
+    drop(head_tx.send(request_head.join("\n").to_lowercase()));
+    stream.write_all(response.as_bytes())
 }
 
 /// Serve registry requests until the test process exits. Returns the base URL.
@@ -47,37 +47,40 @@ pub fn serve_registry(
 ) -> io::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let url = format!("http://{}", listener.local_addr()?);
-    let base = url.clone();
+    let base_url = url.clone();
     // A client that hangs up early only loses its own answer.
     std::thread::spawn(move || {
-        listener.incoming().flatten().for_each(|stream| drop(serve(stream, &base, &answer)));
+        listener
+            .incoming()
+            .flatten()
+            .for_each(|stream| drop(serve_registry_request(stream, &base_url, &answer)));
     });
     Ok(url)
 }
 
-fn serve(
+fn serve_registry_request(
     mut stream: TcpStream,
-    base: &str,
-    answer: &impl Fn(&str, &str, Option<&str>) -> (&'static str, Vec<u8>),
+    base_url: &str,
+    respond: &impl Fn(&str, &str, Option<&str>) -> (&'static str, Vec<u8>),
 ) -> io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
-    let head: Vec<String> =
+    let request_head: Vec<String> =
         reader.by_ref().lines().map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
     // The body of a POST is read and dropped: closing on it would reset the client.
-    let length = head
+    let content_length = request_head
         .iter()
         .filter_map(|line| line.split_once(':'))
         .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
         .and_then(|(_, value)| value.trim().parse::<u64>().ok())
         .unwrap_or(0);
-    io::copy(&mut reader.take(length), &mut io::sink())?;
-    let path = head.first().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/");
-    let authorization = head
+    io::copy(&mut reader.take(content_length), &mut io::sink())?;
+    let path = request_head.first().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/");
+    let authorization = request_head
         .iter()
         .filter_map(|line| line.split_once(':'))
         .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
         .map(|(_, value)| value.trim());
-    let (status, body) = answer(base, path, authorization);
+    let (status, body) = respond(base_url, path, authorization);
     write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

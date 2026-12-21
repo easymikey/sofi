@@ -10,7 +10,7 @@ use sofi_core::file::{Cause, Error as FileError};
 /// Lists package files, including explicitly selected bundles in test or documentation folders.
 pub(crate) fn list_package_files(
     dir: &Path,
-    out: Option<&Path>,
+    output_root: Option<&Path>,
     selected: Option<&[PathBuf]>,
 ) -> Result<Vec<PathBuf>, FileError> {
     if selected.is_some()
@@ -20,19 +20,26 @@ pub(crate) fn list_package_files(
     {
         return Ok(Vec::new());
     }
-    let out = out.map(|output| nested_output(dir, output)).transpose()?.flatten();
-    let selected = selected.map(|paths| paths.iter().map(|p| dir.join(p)).collect::<Vec<_>>());
-    walk(dir, |entry| entry_files(entry, out.as_deref(), selected.as_deref()))
-        .map(|files| relative(dir, &files))
+    let excluded_output =
+        output_root.map(|output| nested_output(dir, output)).transpose()?.flatten();
+    let selected_paths =
+        selected.map(|paths| paths.iter().map(|path| dir.join(path)).collect::<Vec<_>>());
+    walk(dir, |entry| {
+        package_entry_files(entry, excluded_output.as_deref(), selected_paths.as_deref())
+    })
+    .map(|files| relative_paths(dir, &files))
 }
 
 // Resolve aliases once, then compare entries using the same paths the directory walk emits.
-fn nested_output(dir: &Path, out: &Path) -> Result<Option<PathBuf>, FileError> {
-    let output = match std::fs::canonicalize(out) {
+fn nested_output(dir: &Path, output_root: &Path) -> Result<Option<PathBuf>, FileError> {
+    let output = match std::fs::canonicalize(output_root) {
         Ok(real) => real,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(FileError::Read { path: out.to_owned(), cause: Cause::from(&error) });
+            return Err(FileError::Read {
+                path: output_root.to_owned(),
+                cause: Cause::from(&error),
+            });
         }
     };
     let root = std::fs::canonicalize(dir)
@@ -40,25 +47,28 @@ fn nested_output(dir: &Path, out: &Path) -> Result<Option<PathBuf>, FileError> {
     Ok(output.strip_prefix(root).ok().map(|relative| dir.join(relative)))
 }
 
-fn relative(dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+fn relative_paths(dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     files.iter().filter_map(|file| file.strip_prefix(dir).ok()).map(Path::to_path_buf).collect()
 }
 
 /// Lists every file in the vendor output under `dir`, including hidden files and source-excluded names.
-pub(crate) fn list_vendored_files(dir: &Path, out: &Path) -> Result<Vec<PathBuf>, FileError> {
-    if vendor_dir_exists(dir, out)? {
-        walk(dir, vendored_entry_files).map(|files| relative(dir, &files))
+pub(crate) fn list_vendored_files(
+    dir: &Path,
+    output_root: &Path,
+) -> Result<Vec<PathBuf>, FileError> {
+    if vendor_dir_exists(dir, output_root)? {
+        walk(dir, vendored_entry_files).map(|files| relative_paths(dir, &files))
     } else {
         Ok(Vec::new())
     }
 }
 
 /// Checks the output path from its root down so even a dangling scope link is reported.
-fn vendor_dir_exists(dir: &Path, out: &Path) -> Result<bool, FileError> {
-    if dir != out
+fn vendor_dir_exists(dir: &Path, output_root: &Path) -> Result<bool, FileError> {
+    if dir != output_root
         && let Some(parent) =
-            dir.parent().filter(|p| !p.as_os_str().is_empty() && p.starts_with(out))
-        && !vendor_dir_exists(parent, out)?
+            dir.parent().filter(|p| !p.as_os_str().is_empty() && p.starts_with(output_root))
+        && !vendor_dir_exists(parent, output_root)?
     {
         return Ok(false);
     }
@@ -89,12 +99,12 @@ fn vendored_entry_files(entry: &std::fs::DirEntry) -> Result<Vec<PathBuf>, FileE
     }
 }
 
-enum FlatStep<I, E> {
+enum EntryFiles<I, E> {
     Items(I),
     Error(Option<E>),
 }
 
-impl<T, I: Iterator<Item = T>, E> Iterator for FlatStep<I, E> {
+impl<T, I: Iterator<Item = T>, E> Iterator for EntryFiles<I, E> {
     type Item = Result<T, E>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -108,23 +118,25 @@ impl<T, I: Iterator<Item = T>, E> Iterator for FlatStep<I, E> {
 /// The files under `dir`, each with `dir` in front.
 fn walk(
     dir: &Path,
-    files: impl Fn(&std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError>,
+    files_for_entry: impl Fn(&std::fs::DirEntry) -> Result<Vec<PathBuf>, FileError>,
 ) -> Result<Vec<PathBuf>, FileError> {
     let unreadable =
         |error: io::Error| FileError::Read { path: dir.to_owned(), cause: Cause::from(&error) };
     std::fs::read_dir(dir)
         .map_err(unreadable)?
-        .flat_map(|entry| match entry.map_err(unreadable).and_then(|entry| files(&entry)) {
-            Ok(paths) => FlatStep::Items(paths.into_iter()),
-            Err(error) => FlatStep::Error(Some(error)),
+        .flat_map(|result| {
+            match result.map_err(unreadable).and_then(|entry| files_for_entry(&entry)) {
+                Ok(paths) => EntryFiles::Items(paths.into_iter()),
+                Err(error) => EntryFiles::Error(Some(error)),
+            }
         })
         .collect()
 }
 
 /// The files of one directory `entry`: itself, or those under it.
-fn entry_files(
+fn package_entry_files(
     entry: &std::fs::DirEntry,
-    out: Option<&Path>,
+    excluded_output: Option<&Path>,
     selected: Option<&[PathBuf]>,
 ) -> Result<Vec<PathBuf>, FileError> {
     let path = entry.path();
@@ -138,10 +150,10 @@ fn entry_files(
     if selected.is_none() && !sofi_core::package_json::ordinary_package_name(&name, kind.is_dir()) {
         return Ok(Vec::new());
     }
-    let skipped = selected
+    let skip_directory = selected
         .is_some_and(|files| name.eq_ignore_ascii_case("node_modules") || files.contains(&path));
-    if kind.is_dir() && !skipped && out != Some(path.as_path()) {
-        walk(&path, |child| entry_files(child, out, selected))
+    if kind.is_dir() && !skip_directory && excluded_output != Some(path.as_path()) {
+        walk(&path, |child| package_entry_files(child, excluded_output, selected))
     } else if kind.is_file() && selected.is_none_or(|files| files.contains(&path)) {
         Ok(vec![path])
     } else {
@@ -151,12 +163,18 @@ fn entry_files(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    #[cfg(unix)]
+    use std::{io::ErrorKind, path::Path};
+
     #[cfg(unix)]
     use rstest::rstest;
+    #[cfg(unix)]
+    use sofi_core::file::{Cause, Error as FileError};
 
     #[cfg(unix)]
     use crate::shell::chmod;
-    use crate::shell::listing::*;
+    use crate::shell::listing::{list_package_files, list_vendored_files};
 
     #[test]
     fn bundle_listing_enters_only_selected_documentation_and_test_paths() {

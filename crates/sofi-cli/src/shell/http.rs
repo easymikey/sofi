@@ -10,6 +10,7 @@ use sofi_core::{
     package_name::{PackageId, PackageName},
     registry_url::TarballUrl,
 };
+use ureq::ResponseExt as _;
 
 /// Keep-alive HTTP connection pools for verified TLS and per-registry strict-ssl opt-outs.
 pub(crate) struct HttpPool {
@@ -35,11 +36,11 @@ fn build_agent(skip_cert_verification: bool) -> ureq::Agent {
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .disable_verification(skip_cert_verification)
         .build();
-    let config = ureq::Agent::config_builder()
+    let builder = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .save_redirect_history(true)
         .tls_config(tls);
-    let config = if skip_cert_verification { config.max_redirects(0) } else { config };
+    let config = if skip_cert_verification { builder.max_redirects(0) } else { builder };
     ureq::Agent::new_with_config(config.build())
 }
 
@@ -64,15 +65,15 @@ fn no_answer(name: &PackageName, registry: &Registry, kind: ErrorKind) -> Regist
 
 /// Add the token, scheme rule, and request timeout while preserving `HttpPool` connection sharing.
 fn registry_request<B>(
-    request: ureq::RequestBuilder<B>,
+    builder: ureq::RequestBuilder<B>,
     registry: &Registry,
     timeout_seconds: u64,
 ) -> ureq::RequestBuilder<B> {
-    let uri = request.uri_ref();
+    let uri = builder.uri_ref();
     let https_only = uri.and_then(ureq::http::Uri::scheme_str) == Some("https");
-    let request = match uri.and_then(|uri| registry.tokens.for_url(&uri.to_string())) {
-        Some(token) => request.header("Authorization", token.expose()),
-        None => request,
+    let request = match uri.and_then(|target| registry.tokens.for_url(&target.to_string())) {
+        Some(token) => builder.header("Authorization", token.expose()),
+        None => builder,
     };
     request
         .config()
@@ -95,8 +96,6 @@ fn access_denied(
     name: &PackageName,
     registry: &Registry,
 ) -> RegistryError {
-    use ureq::ResponseExt as _;
-
     let uri = response.get_uri();
     let authority = uri
         .authority()
@@ -164,7 +163,7 @@ pub(in crate::shell) fn download_tarball(
     .with_config()
     .limit(MAX_TARBALL)
     .read_to_vec()
-    .map_err(|error| no_answer(name, registry, kind_of(&error)))
+    .map_err(|error| no_answer(name, registry, io_error_kind(&error)))
 }
 
 /// Fetch and parse the packument of `name`.
@@ -183,11 +182,11 @@ pub(crate) fn fetch_packument(
         .limit(MAX_REGISTRY_JSON)
         .read_to_string()
         .map(|text| PackumentResponse::from(text.as_str()))
-        .map_err(|error| no_answer(name, registry, kind_of(&error)))
+        .map_err(|error| no_answer(name, registry, io_error_kind(&error)))
 }
 
 /// Fetches the npm bulk advisories for one release.
-pub(crate) fn advisories(
+pub(crate) fn fetch_advisories(
     http: &HttpPool,
     id: &PackageId,
     registry: &Registry,
@@ -202,7 +201,7 @@ pub(crate) fn advisories(
         .with_config()
         .limit(MAX_REGISTRY_JSON)
         .read_to_string()
-        .map_err(|error| no_answer(name, registry, kind_of(&error)))
+        .map_err(|error| no_answer(name, registry, io_error_kind(&error)))
         .and_then(|body| {
             serde_json::from_str(&body)
                 .ok()
@@ -228,9 +227,9 @@ fn parse_advisories(name: &PackageName, answer: &serde_json::Value) -> Option<Ve
 }
 
 /// The kind of IO failure `error` is the closest to.
-fn kind_of(error: &ureq::Error) -> ErrorKind {
-    if let ureq::Error::Io(error) = error {
-        error.kind()
+fn io_error_kind(error: &ureq::Error) -> ErrorKind {
+    if let ureq::Error::Io(source) = error {
+        source.kind()
     } else if matches!(error, ureq::Error::Timeout(_)) {
         ErrorKind::TimedOut
     } else {
@@ -248,7 +247,7 @@ fn request_error(name: &PackageName, registry: &Registry, error: &ureq::Error) -
         None
     };
     let Some(rustls::Error::InvalidCertificate(certificate)) = tls else {
-        return no_answer(name, registry, kind_of(error));
+        return no_answer(name, registry, io_error_kind(error));
     };
     let reason = if matches!(certificate, rustls::CertificateError::UnknownIssuer) {
         fetch::CertificateError::UnknownIssuer
@@ -275,7 +274,9 @@ mod tests {
     use sofi_testkit::serve_once;
 
     use crate::shell::{
-        http::{HttpPool, advisories, allows_unverified_https, download_tarball, response_body},
+        http::{
+            HttpPool, allows_unverified_https, download_tarball, fetch_advisories, response_body,
+        },
         tiny,
     };
 
@@ -401,7 +402,7 @@ strict-ssl = false"#,
         let package = tiny(&format!(
             "registry=http://127.0.0.1:{port}/api\n//127.0.0.1:{port}/api/:_authToken=metadata\n//127.0.0.1:{port}/api/-/npm/v1/security/:_authToken=audit\n"
         ));
-        advisories(&HttpPool::new(), &package.id, &package.registry).unwrap();
+        fetch_advisories(&HttpPool::new(), &package.id, &package.registry).unwrap();
         let request = head.recv().unwrap();
         assert!(request.contains("authorization: bearer audit"));
         assert!(!request.contains("bearer metadata"));

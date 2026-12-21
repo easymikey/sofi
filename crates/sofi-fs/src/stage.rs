@@ -45,11 +45,11 @@ impl OutputSnapshot {
     /// # Ok::<(), std::io::Error>(())
     /// ```
     pub fn verify(self, path: &Path) -> io::Result<()> {
-        inspect(path, Some(self)).map(drop)
+        inspect_output(path, Some(self)).map(drop)
     }
 }
 
-fn inspect(
+fn inspect_output(
     path: &Path,
     expected: Option<OutputSnapshot>,
 ) -> io::Result<(OutputSnapshot, Option<Permissions>)> {
@@ -61,7 +61,7 @@ fn inspect(
     let (observed, permissions) = match metadata {
         Err(error) if error.kind() == ErrorKind::NotFound => (OutputSnapshot::Missing, None),
         Err(error) => return Err(error),
-        Ok(_) if expected == Some(OutputSnapshot::Missing) => return Err(changed()),
+        Ok(_) if expected == Some(OutputSnapshot::Missing) => return Err(snapshot_mismatch()),
         Ok(meta) if meta.is_dir() => return Err(ErrorKind::IsADirectory.into()),
         Ok(meta) if meta.is_file() => {
             let mut hash = Sha256::new();
@@ -73,10 +73,10 @@ fn inspect(
     expected
         .is_none_or(|original| original == observed)
         .then_some((observed, permissions))
-        .ok_or_else(changed)
+        .ok_or_else(snapshot_mismatch)
 }
 
-fn changed() -> io::Error {
+fn snapshot_mismatch() -> io::Error {
     io::Error::new(ErrorKind::AlreadyExists, "output changed since it was checked")
 }
 
@@ -126,8 +126,8 @@ impl StagedFile {
     }
 
     fn stage(target: &Path, bytes: &[u8], expected: Option<OutputSnapshot>) -> io::Result<Self> {
-        let (original, old) = inspect(target, expected)?;
-        let (file, temporary) = create_temporary(target)?;
+        let (original, original_permissions) = inspect_output(target, expected)?;
+        let (file, temporary) = create_staging_file(target)?;
         let staged = Self {
             temporary,
             target: target.to_path_buf(),
@@ -135,7 +135,9 @@ impl StagedFile {
             pending: AtomicBool::new(true),
         };
         // Set before the text goes in, so a token is never readable by others.
-        old.map(|permissions| file.set_permissions(permissions)).unwrap_or(Ok(()))?;
+        original_permissions
+            .map(|permissions| file.set_permissions(permissions))
+            .unwrap_or(Ok(()))?;
         (&file).write_all(bytes)?;
         file.sync_all()?;
         Ok(staged)
@@ -157,7 +159,7 @@ impl StagedFile {
     /// Returns the inspection or rename error, or [`ErrorKind::AlreadyExists`] if the target
     /// changed or another commit is in progress or has succeeded.
     pub fn commit(&self) -> io::Result<()> {
-        // Claim the name before renaming: another writer may reuse it immediately.
+        // Claim this staged file once: another writer may reuse its temporary name after rename.
         self.pending
             .compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| io::Error::new(ErrorKind::AlreadyExists, "commit already started"))?;
@@ -185,7 +187,7 @@ impl Drop for StagedFile {
 
 /// A new file beside `target` under a name no other file has: `create_new`
 /// fails on a taken one, so a file of the user or of a concurrent run stays.
-fn create_temporary(target: &Path) -> io::Result<(File, PathBuf)> {
+fn create_staging_file(target: &Path) -> io::Result<(File, PathBuf)> {
     let name = target.file_name().unwrap_or_default();
     (0..=u32::MAX)
         .map(|attempt| {
@@ -207,7 +209,11 @@ fn create_temporary(target: &Path) -> io::Result<(File, PathBuf)> {
 
 #[cfg(test)]
 mod tests {
-    use crate::stage::{ErrorKind, StagedFile};
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use crate::StagedFile;
 
     #[test]
     fn stale_plan_does_not_replace_a_new_file() {
@@ -330,7 +336,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_permissions_of_the_old_file_stay() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("run.sh");
         std::fs::write(&path, "old").unwrap();

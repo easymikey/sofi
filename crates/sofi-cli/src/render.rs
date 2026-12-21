@@ -5,6 +5,8 @@
 use core::error::Error;
 use core::fmt;
 use core::iter::successors;
+use core::num::NonZeroUsize;
+use std::io::IsTerminal as _;
 
 use miette::{Diagnostic, GraphicalReportHandler, GraphicalTheme, Severity, SourceCode};
 use serde_json::{Value, json};
@@ -184,8 +186,6 @@ fn cause_ref<'a, T: Error + 'static>(source: &'a (dyn Error + 'static)) -> Optio
 // toml_edit exposes byte spans but only prints line and column. Never pass its
 // source excerpt, key path or rejected value to either CLI renderer.
 fn toml_location(source: &(dyn Error + 'static)) -> Option<String> {
-    use core::num::NonZeroUsize;
-
     let span = match cause_ref::<toml_edit::de::Error>(source) {
         Some(error) => error.span(),
         None => cause_ref::<toml_edit::TomlError>(source)?.span(),
@@ -278,7 +278,6 @@ fn related_chain(error: &dyn Diagnostic) -> impl Iterator<Item = &dyn Diagnostic
 }
 
 fn theme() -> GraphicalTheme {
-    use std::io::IsTerminal as _;
     if !cfg!(test) && std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
         GraphicalTheme::unicode()
     } else {
@@ -391,6 +390,11 @@ fn filename(error: &dyn Diagnostic, source: &dyn SourceCode) -> String {
 mod tests {
     use miette::{Diagnostic, LabeledSpan, MietteDiagnostic, NamedSource, SourceSpan};
     use serde_json::{Value, json};
+    use sofi_core::{
+        config::{ConfigDocument, Error as ConfigError},
+        fetch,
+        package_name::PackageId,
+    };
 
     use crate::generate::report::render_errors;
     use crate::render::{Format, GenerationError, render};
@@ -423,8 +427,6 @@ mod tests {
 
     #[test]
     fn a_spanless_pin_error_keeps_its_api_context_but_only_shows_a_safe_fallback() {
-        use sofi_core::config::{ConfigDocument, Error as ConfigError};
-
         let input = "[pins]\nprivate-marker = {}";
         let error = ConfigDocument::parse(std::path::Path::new("sofi.toml"), input).unwrap_err();
         assert!(matches!(
@@ -487,8 +489,6 @@ mod tests {
 
     #[test]
     fn a_download_reports_forwarded_help_once_and_keeps_the_cause() {
-        use sofi_core::{fetch, package_name::PackageId};
-
         let id = PackageId { name: "kit".parse().unwrap(), version: "1.0.0".parse().unwrap() };
         let help = "check read permission on packages.example";
         let source = fetch::RegistryError::Unauthorized {

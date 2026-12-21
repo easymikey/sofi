@@ -1,11 +1,13 @@
 #[cfg(unix)]
 use std::fs::File;
-#[cfg(windows)]
-use std::fs::OpenOptions;
 use std::{
+    fs,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
+use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt as _};
 
 /// Prepares a Cargo watch for a missing config or preferred declaration with a fallback.
 /// Other missing inputs retain their original retry policy.
@@ -25,13 +27,10 @@ use std::{
 /// # }
 /// ```
 pub fn absent_watch_path(path: &Path, out: &Path) -> std::io::Result<PathBuf> {
-    use std::{
-        fs,
-        hash::{DefaultHasher, Hash as _, Hasher as _},
-    };
-    let preferred = matches!(path.extension().and_then(|ext| ext.to_str()), Some("mts" | "cts"))
-        && fs::metadata(path.with_extension("ts")).is_ok_and(|meta| meta.is_file());
-    if !preferred && !path.ends_with("sofi.toml") {
+    let has_ts_fallback =
+        matches!(path.extension().and_then(|ext| ext.to_str()), Some("mts" | "cts"))
+            && fs::metadata(path.with_extension("ts")).is_ok_and(|meta| meta.is_file());
+    if !has_ts_fallback && !path.ends_with("sofi.toml") {
         return Ok(path.into());
     }
     let target = std::path::absolute(path)?;
@@ -44,40 +43,40 @@ pub fn absent_watch_path(path: &Path, out: &Path) -> std::io::Result<PathBuf> {
     // a directory with just a link: empty while missing, then the target file's mtime.
     let mut hash = DefaultHasher::new();
     target.hash(&mut hash);
-    let dir = out.join(format!(".sofi-watch-{:016x}", hash.finish()));
-    if watch_dir_matches(&dir, &target) {
-        return Ok(dir);
+    let watch_dir = out.join(format!(".sofi-watch-{:016x}", hash.finish()));
+    if watch_dir_matches(&watch_dir, &target) {
+        return Ok(watch_dir);
     }
-    let staging = StagedDir::in_dir(out)?;
+    let staging = StagedWatchDir::new_in(out)?;
     prepare_watch(staging.path(), &target)?;
-    match fs::rename(staging.path(), &dir) {
+    match fs::rename(staging.path(), &watch_dir) {
         Ok(()) => {
             staging.keep();
-            Ok(dir)
+            Ok(watch_dir)
         }
         Err(err)
             if matches!(err.kind(), ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty)
-                && watch_dir_matches(&dir, &target) =>
+                && watch_dir_matches(&watch_dir, &target) =>
         {
-            Ok(dir)
+            Ok(watch_dir)
         }
         Err(err) => Err(err),
     }
 }
 
-struct StagedDir {
+struct StagedWatchDir {
     path: PathBuf,
-    cleanup: bool,
+    remove_on_drop: bool,
 }
 
-impl StagedDir {
-    fn in_dir(parent: &Path) -> std::io::Result<Self> {
+impl StagedWatchDir {
+    fn new_in(parent: &Path) -> std::io::Result<Self> {
         (0..=u32::MAX)
             .map(|attempt| parent.join(format!(".sofi-watch.{attempt}.tmp")))
-            .map(|candidate| std::fs::create_dir(&candidate).map(|()| candidate))
+            .map(|candidate| fs::create_dir(&candidate).map(|()| candidate))
             .find(|res| !matches!(res, Err(err) if err.kind() == ErrorKind::AlreadyExists))
             .unwrap_or_else(|| Err(std::io::Error::other("no free name for a staging directory")))
-            .map(|path| Self { path, cleanup: true })
+            .map(|path| Self { path, remove_on_drop: true })
     }
 
     fn path(&self) -> &Path {
@@ -85,19 +84,19 @@ impl StagedDir {
     }
 
     fn keep(mut self) {
-        self.cleanup = false;
+        self.remove_on_drop = false;
     }
 }
 
-impl Drop for StagedDir {
+impl Drop for StagedWatchDir {
     fn drop(&mut self) {
-        self.cleanup.then(|| std::fs::remove_dir_all(&self.path));
+        self.remove_on_drop.then(|| fs::remove_dir_all(&self.path));
     }
 }
 
 fn watch_dir_matches(dir: &Path, target: &Path) -> bool {
-    std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
-        && std::fs::read_link(dir.join("input")).is_ok_and(|link| link == target)
+    fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
+        && fs::read_link(dir.join("input")).is_ok_and(|link| link == target)
 }
 
 // Creating the link is not itself a change to the input.
@@ -109,7 +108,6 @@ fn prepare_watch(dir: &Path, target: &Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn prepare_watch(dir: &Path, target: &Path) -> std::io::Result<()> {
-    use std::os::windows::fs::OpenOptionsExt as _;
     std::os::windows::fs::symlink_file(target, dir.join("input")).map_err(|err| {
         std::io::Error::new(
             err.kind(),

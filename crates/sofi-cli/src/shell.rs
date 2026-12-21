@@ -12,12 +12,20 @@ mod registry;
 
 use sofi_core::fetch::{self, RegistryError};
 
+#[cfg(test)]
+use sofi_core::{
+    npmrc::Registries,
+    package_name::{PackageId, PackageName},
+    secret::Text,
+};
+
 pub(crate) use commit::commit_changes;
 pub(crate) use filesystem::{
-    check_copy, check_copy_as, chmod, guarded_output_matches, npmrc_beside, read_file, read_text,
+    check_copy, check_copy_with_mode, chmod, guarded_output_matches, read_file, read_merged_npmrc,
+    read_text,
 };
 pub(crate) use generation::{compare_manifests, lint_markup};
-pub(crate) use http::{HttpPool, advisories, fetch_packument};
+pub(crate) use http::{HttpPool, fetch_advisories, fetch_packument};
 pub(crate) use listing::{list_package_files, list_vendored_files};
 pub(crate) use registry::{fetch, in_cache};
 
@@ -32,12 +40,6 @@ const TINY_INTEGRITY: &str = "sha512-7ThNhg4gUCTAuGM7jg15U0fXNM8vaueI+ubaBtyoPbI
 #[cfg(test)]
 /// `registry=…` and `tokens` of an `.npmrc` for the package `tiny`.
 fn tiny(npmrc: &str) -> fetch::Package {
-    use sofi_core::{
-        npmrc::Registries,
-        package_name::{PackageId, PackageName},
-        secret::Text,
-    };
-
     let name = "tiny".parse::<PackageName>().unwrap();
     fetch::Package {
         registry: Registries::read(&Text::new(npmrc.to_owned())).unwrap().of(&name),

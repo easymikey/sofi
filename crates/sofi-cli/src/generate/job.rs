@@ -9,6 +9,7 @@ use std::{
 use sofi::{Backend, Codegen, Elements, used::UsedMentions};
 
 use crate::error::Error;
+use crate::generate::job::DirectoryLayout::{Features, Modules};
 
 pub(crate) use sofi_core::codegen::{self, CodegenSettings, Layout};
 
@@ -16,8 +17,8 @@ pub(crate) use sofi_core::codegen::{self, CodegenSettings, Layout};
 const fn directory_layout(layout: Layout) -> Option<DirectoryLayout> {
     match layout {
         Layout::File => None,
-        Layout::Modules => Some(DirectoryLayout::Modules),
-        Layout::Features => Some(DirectoryLayout::Features),
+        Layout::Modules => Some(Modules),
+        Layout::Features => Some(Features),
     }
 }
 
@@ -95,13 +96,13 @@ impl JobOutput {
         .into_iter()
         .flatten()
         .collect();
-        let output = match (is_file, directory_layout(layout), name) {
+        let job_output = match (is_file, directory_layout(layout), name) {
             (true, _, Some(name)) => Some(Self::File { root, name }),
             (false, None, _) => Some(Self::FilePerManifest { root: output.to_path_buf() }),
             (false, Some(layout), Some(dir)) => Some(Self::ModuleDir { root, dir, layout }),
             (true | false, _, None) => None,
         };
-        output.filter(|_| problems.is_empty()).ok_or(problems)
+        job_output.filter(|_| problems.is_empty()).ok_or(problems)
     }
 
     /// The directory the plan is written to or checked against.
@@ -127,7 +128,6 @@ impl JobOutput {
         path: PathBuf,
         elements: Elements<B>,
     ) -> Codegen {
-        use DirectoryLayout::{Features, Modules};
         match self {
             Self::File { .. } | Self::FilePerManifest { .. } => Codegen::file(path, elements),
             Self::ModuleDir { layout: Modules, .. } => Codegen::modules(path, elements),
@@ -162,7 +162,7 @@ impl Job {
         inputs: JobInputs,
         module_name: impl Fn(&Path) -> String,
     ) -> Result<Self, Vec<Error>> {
-        let (output, output_problems) = match JobOutput::new(
+        let (candidate, output_problems) = match JobOutput::new(
             &inputs.settings.output,
             inputs.settings.layout,
             inputs.manifests.len(),
@@ -174,7 +174,7 @@ impl Job {
         let unnamed = inputs
             .manifests
             .iter()
-            .filter(|_| matches!(output, Some(JobOutput::FilePerManifest { .. })))
+            .filter(|_| matches!(candidate, Some(JobOutput::FilePerManifest { .. })))
             .filter(|manifest| manifest.file_stem().is_some_and(|stem| stem.to_str().is_none()))
             .map(|manifest| Error::NotUtf8Stem { manifest: manifest.clone() });
         let problems: Vec<Error> = inputs
@@ -185,7 +185,7 @@ impl Job {
             .chain(output_problems)
             .chain(unnamed)
             .collect();
-        let output = output.filter(|_| problems.is_empty()).ok_or(problems)?;
+        let output = candidate.filter(|_| problems.is_empty()).ok_or(problems)?;
         let placements = inputs
             .manifests
             .into_iter()
@@ -237,10 +237,10 @@ impl Job {
 
     /// Places the job under `root` relative to the output directory of the plan.
     pub(crate) fn plan_at(&self, root: &Path) -> Codegen {
-        self.placements.iter().map(|placement| self.plan_of(root, placement)).collect()
+        self.placements.iter().map(|placement| self.plan_placement(root, placement)).collect()
     }
 
-    fn plan_of(&self, root: &Path, placement: &ManifestPlacement) -> Codegen {
+    fn plan_placement(&self, root: &Path, placement: &ManifestPlacement) -> Codegen {
         let path = root.join(&placement.relative_output);
         let manifest = &placement.manifest;
         match self.settings.backend {
@@ -278,6 +278,8 @@ impl Job {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt as _;
     use std::{collections::BTreeSet, fmt::Debug};
 
     use clap::ValueEnum as _;
@@ -286,6 +288,7 @@ mod tests {
         CodegenSettings, DirectoryLayout, Error as JobError, Job, JobInputs, JobOutput, Layout,
         codegen,
     };
+    use crate::generate::{changes, read_module_name};
 
     /// A failure value that is not an `Error`, as text.
     fn debug(failure: impl Debug) -> String {
@@ -405,8 +408,6 @@ mod tests {
 
     #[test]
     fn a_package_rename_preserves_the_output_path_checked_for_collisions() {
-        use crate::generate::{changes, read_module_name};
-
         let project = tempfile::tempdir().unwrap();
         let manifest = project.path().join("custom-elements.json");
         let package = project.path().join("package.json");
@@ -429,8 +430,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_manifest_stem_that_is_not_utf8_cannot_name_a_file_of_a_directory() {
-        use std::os::unix::ffi::OsStrExt as _;
-
         let manifest = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"ui-\xffkit.json"));
         let each =
             JobInputs { manifests: vec![manifest.clone()], ..inputs(&[], "src/gen", Layout::File) };

@@ -12,6 +12,8 @@ mod output;
 mod stage;
 mod watch;
 
+#[cfg(feature = "packages")]
+use std::io::Write as _;
 use std::{
     fs,
     io::{self, Read},
@@ -67,12 +69,12 @@ pub fn read_file_bytes(file: File) -> io::Result<Vec<u8>> {
     if file.metadata().is_ok_and(|meta| meta.len() > u64::from(MAX_TEXT_FILE_BYTES)) {
         return Err(text_file_too_large());
     }
-    bounded_bytes(file, MAX_TEXT_FILE_BYTES)
+    read_bounded_bytes(file, MAX_TEXT_FILE_BYTES)
 }
 
-fn bounded_bytes(reader: impl Read, limit: u32) -> io::Result<Vec<u8>> {
+fn read_bounded_bytes(reader: impl Read, max_bytes: u32) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    let mut limited = reader.take(u64::from(limit) + 1);
+    let mut limited = reader.take(u64::from(max_bytes) + 1);
     limited.read_to_end(&mut bytes)?;
     if limited.limit() == 0 {
         return Err(text_file_too_large());
@@ -292,8 +294,6 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
 /// ```
 #[cfg(feature = "packages")]
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "output has no directory"))?;
@@ -357,12 +357,18 @@ pub fn file_type(entry: &DirEntry) -> io::Result<fs::FileType> {
 
 #[cfg(test)]
 mod tests {
-    use crate::*;
+    use std::io;
+
+    use crate::read_bounded_bytes;
+
     #[test]
     fn oversized_text_stream_reads_only_one_extra_byte() {
         let mut bytes = &b"abcde"[..];
-        assert_eq!(bounded_bytes(&mut bytes, 3).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        assert_eq!(
+            read_bounded_bytes(&mut bytes, 3).unwrap_err().kind(),
+            io::ErrorKind::FileTooLarge
+        );
         assert_eq!(bytes, b"e");
-        assert_eq!(bounded_bytes(bytes, 1).unwrap(), b"e");
+        assert_eq!(read_bounded_bytes(bytes, 1).unwrap(), b"e");
     }
 }

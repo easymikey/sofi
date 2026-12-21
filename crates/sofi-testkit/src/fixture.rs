@@ -1,13 +1,16 @@
 //! On-disk projects, generated outputs and Rust toolchain probes for integration tests.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Output},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-fn at<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
+fn with_path_context<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
     result.map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
@@ -24,7 +27,7 @@ fn at<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
 /// ```
 pub fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()> {
     let path = path.as_ref();
-    at(path, fs::write(path, content))
+    with_path_context(path, fs::write(path, content))
 }
 
 /// Read a source file or generated output as UTF-8.
@@ -40,7 +43,7 @@ pub fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()
 /// ```
 pub fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
     let path = path.as_ref();
-    at(path, fs::read_to_string(path))
+    with_path_context(path, fs::read_to_string(path))
 }
 
 /// Inspect a binary fixture without decoding it.
@@ -56,7 +59,7 @@ pub fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
 /// ```
 pub fn read_bytes(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let path = path.as_ref();
-    at(path, fs::read(path))
+    with_path_context(path, fs::read(path))
 }
 
 /// Immediate children, in path order, including hidden files and links.
@@ -65,8 +68,8 @@ pub fn read_bytes(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
 /// Returns the first directory or entry error rather than a partial listing.
 pub fn entries(dir: impl AsRef<Path>) -> io::Result<Vec<PathBuf>> {
     let dir = dir.as_ref();
-    let mut paths = at(dir, fs::read_dir(dir))?
-        .map(|entry| entry.map(|e| e.path()))
+    let mut paths = with_path_context(dir, fs::read_dir(dir))?
+        .map(|result| result.map(|entry| entry.path()))
         .collect::<io::Result<Vec<_>>>()?;
     paths.sort_unstable();
     Ok(paths)
@@ -84,7 +87,7 @@ pub fn entries(dir: impl AsRef<Path>) -> io::Result<Vec<PathBuf>> {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn is_dir(path: &Path) -> io::Result<bool> {
-    Ok(at(path, fs::symlink_metadata(path))?.is_dir())
+    Ok(with_path_context(path, fs::symlink_metadata(path))?.is_dir())
 }
 
 /// Resolve a project root for comparison with canonical input paths.
@@ -100,7 +103,7 @@ pub fn is_dir(path: &Path) -> io::Result<bool> {
 /// ```
 pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = path.as_ref();
-    at(path, fs::canonicalize(path))
+    with_path_context(path, fs::canonicalize(path))
 }
 
 /// Create a new fixture subtree, including missing ancestors.
@@ -117,9 +120,9 @@ pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
 pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     if let Some(parent) = path.parent() {
-        at(parent, fs::create_dir_all(parent))?;
+        with_path_context(parent, fs::create_dir_all(parent))?;
     }
-    at(path, fs::create_dir(path))
+    with_path_context(path, fs::create_dir(path))
 }
 
 /// Place a copy of an existing file in a temporary project.
@@ -135,7 +138,7 @@ pub fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
 /// ```
 pub fn copy(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Result<()> {
     let destination = destination.as_ref();
-    at(destination, fs::copy(source, destination))?;
+    with_path_context(destination, fs::copy(source, destination))?;
     Ok(())
 }
 
@@ -153,7 +156,7 @@ pub fn copy(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Resu
 #[cfg(unix)]
 pub fn symlink(target: impl AsRef<Path>, path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
-    at(path, std::os::unix::fs::symlink(target, path))
+    with_path_context(path, std::os::unix::fs::symlink(target, path))
 }
 
 /// Move an existing cache entry aside and replace it with a link to the same data.
@@ -194,7 +197,7 @@ pub fn exists(path: impl AsRef<Path>) -> io::Result<bool> {
 /// ```
 pub fn is_file(path: impl AsRef<Path>) -> io::Result<bool> {
     let path = path.as_ref();
-    Ok(at(path, fs::metadata(path))?.is_file())
+    Ok(with_path_context(path, fs::metadata(path))?.is_file())
 }
 
 /// Remove a conflicting file before retrying a build.
@@ -203,7 +206,7 @@ pub fn is_file(path: impl AsRef<Path>) -> io::Result<bool> {
 /// Reports removal failures with the file path.
 pub fn remove_conflict(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
-    at(path, fs::remove_file(path))
+    with_path_context(path, fs::remove_file(path))
 }
 
 /// Creates or truncates a fixture to the specified length without writing its contents.
@@ -235,7 +238,6 @@ pub fn sparse(path: &Path, len: u64) -> io::Result<()> {
 /// ```
 #[cfg(unix)]
 pub fn chmod(file: &fs::File, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     file.set_permissions(fs::Permissions::from_mode(mode))
 }
 
@@ -311,7 +313,6 @@ pub fn manifest_dir() -> Option<PathBuf> {
 /// # Errors
 /// Returns an error if the file cannot be read or rustfmt cannot be run.
 pub fn check_format(path: impl AsRef<Path>) -> io::Result<ExitStatus> {
-    use io::Write as _;
     let content = read_bytes(path)?;
     let mut child = Command::new("rustfmt")
         .args(["--check", "--edition", "2024"])

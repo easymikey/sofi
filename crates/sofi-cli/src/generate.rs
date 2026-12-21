@@ -31,7 +31,7 @@ use sofi_core::{
 };
 
 /// Checked generation inputs. Config entries get their layouts when the plan reads them.
-enum Input<'a> {
+enum GenerationInput<'a> {
     Config,
     Manifests(ManifestFlags<'a>),
 }
@@ -50,9 +50,9 @@ enum FlagLayout {
     Features { print: bool },
 }
 
-fn checked_input(args: &Generate) -> Result<Input<'_>, Vec<JobError>> {
+fn check_generation_input(args: &Generate) -> Result<GenerationInput<'_>, Vec<JobError>> {
     if args.uses_config_jobs() {
-        return Ok(Input::Config);
+        return Ok(GenerationInput::Config);
     }
     let (first, rest) =
         args.manifests.split_first().ok_or_else(|| flags_without_manifests(args))?;
@@ -66,32 +66,32 @@ fn checked_input(args: &Generate) -> Result<Input<'_>, Vec<JobError>> {
             return Err(vec![JobError::Flags { problem }]);
         }
     };
-    Ok(Input::Manifests(ManifestFlags { first, rest, output, layout }))
+    Ok(GenerationInput::Manifests(ManifestFlags { first, rest, output, layout }))
 }
 
 /// Runs explicit generation. Config generation goes through the core's plan.
 pub(crate) fn generate_from_flags(args: &Generate) -> Option<Report> {
-    let result = match checked_input(args) {
-        Ok(Input::Config) => return None,
-        Ok(Input::Manifests(input)) => flag_job(&input, args).map(|job| {
+    let result = match check_generation_input(args) {
+        Ok(GenerationInput::Config) => return None,
+        Ok(GenerationInput::Manifests(input)) => job_from_flags(&input, args).map(|job| {
             let options = RunOptions {
                 check: args.check,
                 features: matches!(input.layout, FlagLayout::Features { print: true }),
                 format: args.format,
             };
-            run_explicit(job, args, options)
+            plan_manifest_generation(job, args, options)
         }),
         Err(problems) => Err(problems),
     };
     Some(result.unwrap_or_else(|problems| report::render_errors(problems, args.format)))
 }
 
-fn run_explicit(job: Job, args: &Generate, options: RunOptions) -> Report {
-    let job = job.used_in(
+fn plan_manifest_generation(job: Job, args: &Generate, options: RunOptions) -> Report {
+    let selected_job = job.used_in(
         args.used.then(|| Arc::new(sofi::used::UsedMentions::scan_project(Path::new("."), None))),
     );
     let verified = match check_custom_data_outputs(
-        std::iter::once(("--output", &job)),
+        std::iter::once(("--output", &selected_job)),
         args.vscode_data.as_deref(),
         args.css_data.as_deref(),
         !options.check,
@@ -99,12 +99,12 @@ fn run_explicit(job: Job, args: &Generate, options: RunOptions) -> Report {
         Ok(verified) => verified,
         Err(problems) => return report::render_errors(problems.into_vec(), options.format),
     };
-    let response = configured::plan_outputs(&[(String::from("--output"), job)], &verified);
+    let response = configured::plan_outputs(&[(String::from("--output"), selected_job)], &verified);
     options.report_response(response)
 }
 
 #[derive(Debug)]
-pub(crate) struct VerifiedOutputs {
+pub(crate) struct CheckedCustomDataOutputs {
     pub(crate) custom_data: CustomDataOutputs,
 }
 
@@ -155,28 +155,28 @@ pub(crate) fn check_custom_data_outputs<'a>(
     html: Option<&Path>,
     css: Option<&Path>,
     write_custom_data: bool,
-) -> Validated<VerifiedOutputs, JobError> {
+) -> Validated<CheckedCustomDataOutputs, JobError> {
     let outputs = CustomDataOutputs {
         html: html.filter(|_| write_custom_data).map(Path::to_path_buf),
         css: css.filter(|_| write_custom_data).map(Path::to_path_buf),
     };
     if html.is_none() && css.is_none() {
-        return Ok(VerifiedOutputs { custom_data: outputs });
+        return Ok(CheckedCustomDataOutputs { custom_data: outputs });
     }
-    let custom_res = validated::collect(
+    let custom_paths = validated::collect(
         [("--vscode-data", html), ("--css-data", css)].into_iter().filter_map(|(flag, path)| {
             path.map(|path| OutputPath::new(flag, path.to_owned()).map_err(NonEmptyVec::from))
         }),
     );
-    let rust_res = validated::collect(jobs.flat_map(|(name, job)| {
+    let rust_paths = validated::collect(jobs.flat_map(|(name, job)| {
         job.output_paths().map(move |path| OutputPath::new(name, path).map_err(NonEmptyVec::from))
     }));
-    let (custom_data, rust) = validated::zip(custom_res, rust_res)?;
+    let (custom_data, rust) = validated::zip(custom_paths, rust_paths)?;
     let collisions = custom_data.iter().enumerate().flat_map(|(i, output)| {
         rust.iter().chain(custom_data.iter().take(i)).filter_map(|other| output.collision(other))
     });
     match NonEmptyVec::try_from_iter(collisions) {
-        None => Ok(VerifiedOutputs { custom_data: outputs }),
+        None => Ok(CheckedCustomDataOutputs { custom_data: outputs }),
         Some(problems) => Err(problems),
     }
 }
@@ -198,15 +198,14 @@ fn overlapping_jobs(
     })
 }
 
-/// Every two entries of `named`, from the config file `config`, where one
-/// writes a path the other writes too or one inside it.
-pub(crate) fn overlaps(config: &Path, named: &[(String, Job)]) -> Vec<JobError> {
-    let (oks, errs): (Vec<_>, Vec<_>) = named
+/// Collects path resolution errors and overlapping outputs across configured jobs.
+pub(crate) fn output_path_errors(config: &Path, named_jobs: &[(String, Job)]) -> Vec<JobError> {
+    let (resolved, unresolved): (Vec<_>, Vec<_>) = named_jobs
         .iter()
         .flat_map(|(name, job)| job.output_paths().map(move |path| OutputPath::new(name, path)))
         .partition(Result::is_ok);
-    let outputs: Vec<_> = oks.into_iter().filter_map(Result::ok).collect();
-    let errors = errs.into_iter().filter_map(Result::err);
+    let outputs: Vec<_> = resolved.into_iter().filter_map(Result::ok).collect();
+    let errors = unresolved.into_iter().filter_map(Result::err);
     errors
         .chain(outputs.iter().enumerate().flat_map(|(at, later)| {
             outputs
@@ -240,7 +239,7 @@ fn flags_without_manifests(args: &Generate) -> Vec<JobError> {
     .collect()
 }
 
-fn flag_job(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobError>> {
+fn job_from_flags(input: &ManifestFlags<'_>, args: &Generate) -> Result<Job, Vec<JobError>> {
     let layout = match input.layout {
         FlagLayout::File => Layout::File,
         FlagLayout::Modules => Layout::Modules,

@@ -18,7 +18,7 @@ use crate::generate::job::{Job, JobOutput};
 
 /// What `job` would change, or every problem with it.
 pub(crate) fn plan(job: &Job, mut generated: CodegenOutput) -> Result<CodegenChanges, Errors> {
-    let disk = target_disk_entries(job.output(), &mut generated).map_err(Errors::from)?;
+    let disk = read_reconciliation_entries(job.output(), &mut generated).map_err(Errors::from)?;
     reconcile_job(job, generated, &disk)
 }
 
@@ -28,20 +28,20 @@ fn reconcile_job(
     disk: &BTreeMap<PathBuf, DiskEntry>,
 ) -> Result<CodegenChanges, Errors> {
     let root = job.output().root();
-    let outputs = job_outputs(job.output(), &generated);
+    let outputs = managed_outputs(job.output(), &generated);
     let CodegenOutput { files, diagnostics, features, .. } = generated;
     let input = ReconcileInput { outputs: &outputs, files: &files };
-    let plan = reconcile(input, disk).map_err(|conflicts| combine_conflicts(root, conflicts))?;
+    let changes = reconcile(input, disk).map_err(|conflicts| combine_conflicts(root, conflicts))?;
     Ok(CodegenChanges {
         root: root.to_path_buf(),
         diagnostics,
-        write: plan
+        write: changes
             .writes
             .into_iter()
             .map(|(path, diff)| (root.join(&path), (diff.old, diff.new)))
             .collect(),
-        remove: plan.removes.into_iter().map(|(path, old)| (root.join(&path), old)).collect(),
-        keep: plan.kept.into_iter().map(|path| root.join(path)).collect(),
+        remove: changes.removes.into_iter().map(|(path, old)| (root.join(&path), old)).collect(),
+        keep: changes.kept.into_iter().map(|path| root.join(path)).collect(),
         features,
     })
 }
@@ -55,7 +55,7 @@ fn combine_conflicts(root: &Path, conflicts: NonEmptyVec<ForeignFileConflict>) -
         .fold(first, Errors::combine)
 }
 
-fn job_outputs(output: &JobOutput, generated: &CodegenOutput) -> Vec<ManagedOutput> {
+fn managed_outputs(output: &JobOutput, generated: &CodegenOutput) -> Vec<ManagedOutput> {
     match output {
         JobOutput::ModuleDir { dir, .. } => vec![ManagedOutput::ModuleDir(dir.clone())],
         JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => {
@@ -75,17 +75,17 @@ fn reconcile_error(root: &Path, conflict: ForeignFileConflict) -> Error {
 
 /// Omits identical outputs from both sides of reconciliation. Only changed
 /// and stale generated files need their previous contents for CLI diffs.
-fn target_disk_entries(
+fn read_reconciliation_entries(
     output: &JobOutput,
     generated: &mut CodegenOutput,
 ) -> Result<BTreeMap<PathBuf, DiskEntry>, Error> {
     let root = output.root();
-    let owned_dir = match output {
+    let module_dir = match output {
         JobOutput::ModuleDir { dir, .. } => Some(dir.as_path()),
         JobOutput::File { .. } | JobOutput::FilePerManifest { .. } => None,
     };
-    let listed = owned_dir
-        .map(|dir| list_rs(root, dir, &generated.files))
+    let listed = module_dir
+        .map(|dir| list_module_siblings(root, dir, &generated.files))
         .transpose()?
         .into_iter()
         .flatten();
@@ -103,7 +103,7 @@ fn read_checked_entry(
     generated: &mut CodegenOutput,
 ) -> Result<Option<(PathBuf, DiskEntry)>, Error> {
     let full = root.join(&path);
-    check_read(root, &full)?;
+    reject_read_symlinks(root, &full)?;
     let failed = |source| Error::Read { path: full.clone(), source };
     let expected = generated.files.get(&path).map(String::as_str);
     let entry =
@@ -122,7 +122,7 @@ fn read_checked_entry(
     Ok(Some((path, entry)))
 }
 
-fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
+fn reject_read_symlinks(root: &Path, path: &Path) -> Result<(), Error> {
     match sofi::link_under(root, path)
         .map_err(|source| Error::Read { path: path.to_owned(), source })?
     {
@@ -131,13 +131,13 @@ fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
     }
 }
 
-fn list_rs(
+fn list_module_siblings(
     root: &Path,
     dir: &Path,
     planned: &BTreeMap<PathBuf, String>,
 ) -> Result<Vec<PathBuf>, Error> {
     let full = root.join(dir);
-    check_read(root, &full)?;
+    reject_read_symlinks(root, &full)?;
     sofi_fs::module_siblings(root, dir, planned)
         .map_err(|source| Error::Read { path: full, source })
 }
@@ -154,7 +154,7 @@ mod tests {
     use sofi_core::report::reconcile::{DiskEntry, GENERATED_HEADER};
 
     use crate::generate::{
-        changes::{reconcile_job, target_disk_entries},
+        changes::{read_reconciliation_entries, reconcile_job},
         job::{CodegenSettings, Job, JobInputs, Layout, codegen},
     };
 
@@ -211,7 +211,7 @@ mod tests {
             ]),
             ..CodegenOutput::default()
         };
-        let disk = target_disk_entries(job.output(), &mut output).unwrap();
+        let disk = read_reconciliation_entries(job.output(), &mut output).unwrap();
         let changes = reconcile_job(&job, output, &disk).unwrap();
         assert_eq!(
             changes.write,

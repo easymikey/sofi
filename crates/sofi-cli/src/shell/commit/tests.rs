@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::{collections::BTreeMap, fs, io::ErrorKind};
 
 #[cfg(unix)]
@@ -51,8 +53,6 @@ fn generated_writes_preserve_an_unreadable_destination() {
 #[cfg(unix)]
 #[test]
 fn generated_bytes_keep_permissions_but_an_explicit_mode_applies_even_to_identical_bytes() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.js");
     fs::write(&path, "old").unwrap();
@@ -289,8 +289,6 @@ fn a_config_file_that_is_a_link_keeps_its_link() {
 #[cfg(unix)]
 #[test]
 fn copied_vendor_file_is_isolated_clamps_permissions_and_rejects_symlinks() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = tempfile::tempdir().unwrap();
     let vendor = dir.path().join("vendor");
     let src = dir.path().join("cache/kit@1.0.0/run.js");

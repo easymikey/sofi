@@ -10,9 +10,9 @@ use sofi_core::{
 
 use crate::error::{Error as JobError, Nested};
 use crate::generate::{
-    VerifiedOutputs, changes, check_custom_data_outputs, custom_data_files,
+    CheckedCustomDataOutputs, changes, check_custom_data_outputs, custom_data_files,
     job::{Job, JobInputs},
-    overlaps, read_module_name, report,
+    output_path_errors, read_module_name, report,
 };
 
 /// What the generator makes of the jobs of `request`, reading dependency types from `cache`;
@@ -25,30 +25,33 @@ pub(crate) fn plan(
     let error_lines = |problems: Vec<JobError>| report::render_errors(problems, format).stderr;
     match jobs(request, cache) {
         Err(problems) => Err(error_lines(problems)),
-        Ok(named) => match overlaps(&request.config, &named) {
-            overlapping if overlapping.is_empty() => {
+        Ok(named_jobs) => match output_path_errors(&request.config, &named_jobs) {
+            path_errors if path_errors.is_empty() => {
                 let verified = check_custom_data_outputs(
-                    named.iter().map(|(name, job)| (name.as_str(), job)),
+                    named_jobs.iter().map(|(name, job)| (name.as_str(), job)),
                     request.custom_data.html.as_deref(),
                     request.custom_data.css.as_deref(),
                     true,
                 )
                 .map_err(|problems| error_lines(problems.into_vec()))?;
-                Ok(plan_outputs(&named, &verified))
+                Ok(plan_outputs(&named_jobs, &verified))
             }
-            overlapping => Err(error_lines(overlapping)),
+            path_errors => Err(error_lines(path_errors)),
         },
     }
 }
 
 /// Plans custom data files once all Rust outputs have been planned.
-pub(crate) fn plan_outputs(named: &[(String, Job)], verified: &VerifiedOutputs) -> CodegenResponse {
+pub(crate) fn plan_outputs(
+    named_jobs: &[(String, Job)],
+    verified: &CheckedCustomDataOutputs,
+) -> CodegenResponse {
     let custom_data: &CustomDataOutputs = &verified.custom_data;
     let outputs = sofi::Codegen::outputs(
-        named.iter().map(|(_, job)| job.plan()),
+        named_jobs.iter().map(|(_, job)| job.plan()),
         custom_data.html.is_some() || custom_data.css.is_some(),
     );
-    let (jobs, batches): (Vec<_>, Vec<_>) = named
+    let (job_results, element_batches): (Vec<_>, Vec<_>) = named_jobs
         .iter()
         .zip(outputs)
         .map(|((_, job), output)| match output {
@@ -56,12 +59,12 @@ pub(crate) fn plan_outputs(named: &[(String, Job)], verified: &VerifiedOutputs) 
             Err(errors) => (Err(Arc::new(errors)), Vec::new()),
         })
         .unzip();
-    let files = if jobs.iter().any(Result::is_err) {
+    let files = if job_results.iter().any(Result::is_err) {
         Vec::new()
     } else {
-        custom_data_files(custom_data, &batches)
+        custom_data_files(custom_data, &element_batches)
     };
-    CodegenResponse { jobs, custom_data_files: Ok(files) }
+    CodegenResponse { jobs: job_results, custom_data_files: Ok(files) }
 }
 
 /// Builds one job per configured library and collects dependency errors.
@@ -83,18 +86,18 @@ pub(crate) fn jobs(
         ))
     });
     validated::collect(
-        request.jobs.iter().map(|entry| build_job(request, entry, cache, mentions.as_ref())),
+        request.jobs.iter().map(|entry| configure_job(request, entry, cache, mentions.as_ref())),
     )
     .map_err(NonEmptyVec::into_vec)
 }
 
-fn build_job(
+fn configure_job(
     request: &CodegenRequest,
     entry: &GenerationJob,
     cache: Option<&Cache>,
     mentions: Option<&Arc<sofi::used::UsedMentions>>,
 ) -> Result<(String, Job), NonEmptyVec<JobError>> {
-    let job = prepare_job(entry)
+    let job = manifest_job(entry)
         .map_err(|problems| entry_errors(&request.config, &entry.name, problems))?
         .cache(cache.cloned())
         .used_in(mentions.filter(|_| request.used || entry.settings.used).cloned())
@@ -103,7 +106,7 @@ fn build_job(
 }
 
 /// Builds a job from the manifest named by the library’s `customElements` field.
-fn prepare_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<JobError>> {
+fn manifest_job(entry: &GenerationJob) -> Result<Job, NonEmptyVec<JobError>> {
     let manifest = entry
         .custom_elements
         .parse::<sofi::PackagePath>()
@@ -142,11 +145,19 @@ fn entry_errors(
 
 #[cfg(test)]
 mod tests {
-    use sofi_core::report::Format;
+    use std::sync::Arc;
 
-    use sofi_core::codegen::{Backend, CodegenSettings, Layout};
+    use sofi::used::{SourceFile, SourceKind, UsedMentions};
+    use sofi_core::{
+        codegen::{Backend, CodegenSettings, Layout},
+        exchange::{CodegenRequest, CustomDataOutputs, GenerationJob},
+        report::Format,
+    };
 
-    use crate::generate::configured::*;
+    use crate::generate::{
+        CheckedCustomDataOutputs,
+        configured::{manifest_job, plan, plan_outputs},
+    };
 
     /// A configured library whose package.json points to `custom_elements`.
     fn library(name: &str, lib: &str, custom_elements: &str) -> GenerationJob {
@@ -220,15 +231,13 @@ mod tests {
         #[case] backend: Backend,
         #[case] expected: &[&str],
     ) {
-        use sofi::used::{SourceFile, SourceKind, UsedMentions};
-
         let mut entry = library("kit", "../../tests/fixtures", "stripped-helpers.json");
         entry.settings.backend = backend;
         entry.settings.strip_prefix = Some("ui-".into());
         let mentions =
             UsedMentions::scan(&[SourceFile { kind: SourceKind::Rust, text: "Listeners".into() }]);
-        let job = prepare_job(&entry).unwrap().used_in(Some(Arc::new(mentions)));
-        let outputs = VerifiedOutputs {
+        let job = manifest_job(&entry).unwrap().used_in(Some(Arc::new(mentions)));
+        let outputs = CheckedCustomDataOutputs {
             custom_data: CustomDataOutputs { html: Some("tags.json".into()), css: None },
         };
         let response = plan_outputs(&[(entry.name, job)], &outputs);
