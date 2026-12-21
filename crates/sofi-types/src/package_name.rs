@@ -3,6 +3,8 @@
 
 use core::{cmp::Ordering, fmt};
 
+#[cfg(feature = "config")]
+use crate::registry_url::{RedactedUrl, RegistryUrl};
 use crate::{
     pin::Pin,
     range::{ParseError, Version},
@@ -11,12 +13,12 @@ use crate::{
 // Keep the handle small even when a package ID travels inside an error.
 // A clone shares both the spelling and its proof of a usable registry base.
 #[cfg(feature = "config")]
-type Name = alloc::sync::Arc<ValidatedName>;
+type Name = alloc::sync::Arc<NameWithOrigin>;
 #[cfg(not(feature = "config"))]
 type Name = Box<str>;
 
 #[cfg(feature = "config")]
-struct ValidatedName {
+struct NameWithOrigin {
     text: Box<str>,
     origin: &'static url::Url,
 }
@@ -104,12 +106,12 @@ fn parse_name(text: &str) -> Result<PackageName, ParseError> {
         && match text.strip_prefix('@') {
             Some(scoped) => scoped
                 .split_once('/')
-                .is_some_and(|(scope, name)| valid_part(scope) && valid_part(name)),
-            None => valid_part(text),
+                .is_some_and(|(scope, name)| is_valid_name_part(scope) && is_valid_name_part(name)),
+            None => is_valid_name_part(text),
         };
     if valid {
         #[cfg(feature = "config")]
-        let name = Name::new(ValidatedName { text: text.into(), origin: npm_origin()? });
+        let name = Name::new(NameWithOrigin { text: text.into(), origin: shared_npm_origin()? });
         #[cfg(not(feature = "config"))]
         let name = text.into();
         Ok(PackageName(name))
@@ -122,8 +124,7 @@ fn parse_name(text: &str) -> Result<PackageName, ParseError> {
 // the fallible name boundary so even the const registry can return an owned
 // packument Url without parsing or panicking.
 #[cfg(feature = "config")]
-fn npm_origin() -> Result<&'static url::Url, ParseError> {
-    use crate::registry_url::{RedactedUrl, RegistryUrl};
+fn shared_npm_origin() -> Result<&'static url::Url, ParseError> {
     static ORIGIN: std::sync::LazyLock<Result<url::Url, url::ParseError>> =
         std::sync::LazyLock::new(|| url::Url::parse(RegistryUrl::npmjs().as_str()));
     ORIGIN.as_ref().map_err(|&reason| ParseError::Url {
@@ -132,7 +133,7 @@ fn npm_origin() -> Result<&'static url::Url, ParseError> {
     })
 }
 
-fn valid_part(part: &str) -> bool {
+fn is_valid_name_part(part: &str) -> bool {
     !part.is_empty()
         && !part.starts_with(['.', '_'])
         && part.chars().all(|c| c.is_ascii_alphanumeric() || "-._~!*'()".contains(c))
@@ -141,7 +142,7 @@ fn valid_part(part: &str) -> bool {
 fn is_valid_scope(text: &str) -> bool {
     text.len() <= 214
         && text.strip_prefix('@').is_some_and(|scope| {
-            valid_part(scope) && !scope.bytes().any(|byte| byte.is_ascii_uppercase())
+            is_valid_name_part(scope) && !scope.bytes().any(|byte| byte.is_ascii_uppercase())
         })
 }
 
@@ -219,7 +220,7 @@ impl fmt::Display for PackageId {
 mod tests {
     use rstest::rstest;
 
-    use crate::package_name::*;
+    use crate::package_name::{PackageName, PackageScope};
 
     #[test]
     fn parsed_and_deserialized_names_share_string_key_order() {

@@ -130,7 +130,7 @@ pub trait Resolvable {
     }
 }
 
-/// Why a plan went no further: the shell has to bring a wavefront, or a step failed.
+/// Why a plan stopped: unanswered requests, a failed step, or a missing config file.
 #[derive(Debug)]
 enum Stop {
     Requests(Requests),
@@ -142,16 +142,15 @@ enum Stop {
     },
 }
 
-/// Combines two independent fallible results, merging [`Stop::Requests`] wavefronts
-/// via set union so both execute in one shell round.
-fn zip_stop<A, B>(first: Result<A, Stop>, second: Result<B, Stop>) -> Result<(A, B), Stop> {
+/// Pairs independent answers and merges their [`Stop::Requests`] into one shell round.
+fn zip_answers<A, B>(first: Result<A, Stop>, second: Result<B, Stop>) -> Result<(A, B), Stop> {
     match (first, second) {
         (Ok(a), Ok(b)) => Ok((a, b)),
         (Err(Stop::Requests(left)), Err(Stop::Requests(right))) => {
             Err(Stop::Requests(left.into_iter().chain(right).collect()))
         }
-        (Err(Stop::Requests(wave)), Ok(_)) | (Ok(_), Err(Stop::Requests(wave))) => {
-            Err(Stop::Requests(wave))
+        (Err(Stop::Requests(requests)), Ok(_)) | (Ok(_), Err(Stop::Requests(requests))) => {
+            Err(Stop::Requests(requests))
         }
         (Err(Stop::Failed(error)), _) | (_, Err(Stop::Failed(error))) => Err(Stop::Failed(error)),
         (Err(unconfigured @ Stop::Unconfigured { .. }), _)
@@ -198,16 +197,15 @@ struct Shell<'w> {
 impl<'w> Shell<'w> {
     /// Looks up one typed query, emitting its progress event and stopping if absent.
     fn query<Q: Query>(&mut self, query: Q) -> Result<Q::Output, Stop> {
-        shell_query(self, query)
+        lookup_answer(self, query)
     }
 
-    /// Looks up every query in `queries` in one wavefront, emitting each unique
-    /// query's event in canonical order and returning outputs in input order.
-    fn wave<Q: Query + 'w>(
+    /// Emits unique query events in canonical order and returns answers in input order.
+    fn query_all<Q: Query + 'w>(
         &mut self,
         queries: impl IntoIterator<Item = Q>,
     ) -> Result<Vec<Q::Output>, Stop> {
-        Ok(shell_wave(self, queries)?.map(|(_, output)| output.clone()).collect())
+        Ok(lookup_answers(self, queries)?.map(|(_, output)| output.clone()).collect())
     }
 
     fn read(&mut self, path: &Path) -> Result<File, Stop> {
@@ -221,16 +219,16 @@ impl<'w> Shell<'w> {
     }
 }
 
-/// Suspend each visible wave as a chunk, never rebuilding the preceding log.
+/// Records each batch of visible events without rebuilding the preceding log.
 fn emit(shell: &mut Shell<'_>, events: impl IntoIterator<Item = Event>) {
-    let shown: Vec<_> =
+    let visible_events: Vec<_> =
         events.into_iter().filter(|event| event.level() <= shell.verbosity).collect();
-    if !shown.is_empty() {
-        shell.events.prepend(shown);
+    if !visible_events.is_empty() {
+        shell.events.prepend(visible_events);
     }
 }
 
-fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
+fn lookup_answer<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, Stop> {
     emit(shell, query.event());
     Q::table(shell.responses)
         .get(query.key())
@@ -238,25 +236,25 @@ fn shell_query<Q: Query>(shell: &mut Shell<'_>, query: Q) -> Result<Q::Output, S
         .ok_or_else(|| Stop::Requests(BTreeSet::from([query.into_request()])))
 }
 
-fn shell_wave<'w, Q: Query + 'w>(
+fn lookup_answers<'w, Q: Query + 'w>(
     shell: &mut Shell<'w>,
     queries: impl IntoIterator<Item = Q>,
 ) -> Result<impl Iterator<Item = (Q, &'w Q::Output)>, Stop> {
-    let requested: Vec<Q> = queries.into_iter().collect();
-    let unique: BTreeSet<Q> = requested.iter().cloned().collect();
-    let table = Q::table(shell.responses);
-    emit(shell, unique.iter().filter_map(Query::event));
-    let missing: Requests = unique
+    let ordered_queries: Vec<Q> = queries.into_iter().collect();
+    let unique_queries: BTreeSet<Q> = ordered_queries.iter().cloned().collect();
+    let answers = Q::table(shell.responses);
+    emit(shell, unique_queries.iter().filter_map(Query::event));
+    let requests: Requests = unique_queries
         .into_iter()
-        .filter(|query| !table.contains_key(query.key()))
+        .filter(|query| !answers.contains_key(query.key()))
         .map(Query::into_request)
         .collect();
-    if !missing.is_empty() {
-        return Err(Stop::Requests(missing));
+    if !requests.is_empty() {
+        return Err(Stop::Requests(requests));
     }
-    Ok(requested
+    Ok(ordered_queries
         .into_iter()
-        .filter_map(move |query| table.get(query.key()).map(|answer| (query, answer))))
+        .filter_map(move |query| answers.get(query.key()).map(|answer| (query, answer))))
 }
 
 /// Where every plan starts: a project nothing is known about yet.
@@ -304,8 +302,8 @@ impl<'w> Plan<'w, (), stage::Start> {
         let (format, write) = (command.format(), command.write());
         let Plan { shell: Shell { mut events, .. }, outcome, .. } =
             command.plan(Self { format, ..self });
-        let waves: Vec<_> = core::iter::from_fn(|| events.pop()).collect();
-        round(outcome, waves.into_iter().rev().flatten().collect(), format, write)
+        let event_batches: Vec<_> = core::iter::from_fn(|| events.pop()).collect();
+        round(outcome, event_batches.into_iter().rev().flatten().collect(), format, write)
     }
 }
 
@@ -460,7 +458,7 @@ impl<'w, T, S: Stage> Plan<'w, T, S> {
         S: BeforeGenerator,
         T: ManifestComparisons,
     {
-        self.step(compare_all)
+        self.step(compare_manifest_pairs)
     }
 
     /// Effect: asks the shell to vendor or bundle packages when configured.
@@ -576,26 +574,26 @@ fn empty_when_missing(stop: Stop) -> Result<Config, Stop> {
     }
 }
 
-/// The file that holds the config looked for at `config`: it, or the
-/// `Cargo.toml` beside it, batched in one round.
-fn read_config(shell: &mut Shell<'_>, config: &Path) -> Result<File, Stop> {
-    let cargo_toml = config.with_file_name("Cargo.toml");
-    if cargo_toml == config {
-        return shell.read(config);
+/// Reads `config_path` and its `Cargo.toml` fallback in the same round.
+fn read_config_file(shell: &mut Shell<'_>, config_path: &Path) -> Result<File, Stop> {
+    let cargo_path = config_path.with_file_name("Cargo.toml");
+    if cargo_path == config_path {
+        return shell.read(config_path);
     }
-    let (sofi_toml, cargo_file) = zip_stop(shell.read(config), shell.read(&cargo_toml))?;
-    Ok(config::select_config_file(sofi_toml, cargo_file)?)
+    let (sofi_file, cargo_file) = zip_answers(shell.read(config_path), shell.read(&cargo_path))?;
+    Ok(config::select_config_file(sofi_file, cargo_file)?)
 }
 
-/// The config file at `path`, and the `.npmrc` beside it, batched in one round.
-fn load_config(shell: &mut Shell<'_>, path: &Path) -> Result<Config, Stop> {
-    let dir = path.parent().unwrap_or(Path::new(""));
-    let (file, registries) = zip_stop(read_config(shell, path), shell.registries(dir))?;
+/// Loads the selected config file and its adjacent `.npmrc` in one round.
+fn load_config(shell: &mut Shell<'_>, config_path: &Path) -> Result<Config, Stop> {
+    let config_dir = config_path.parent().unwrap_or(Path::new(""));
+    let (file, registries) =
+        zip_answers(read_config_file(shell, config_path), shell.registries(config_dir))?;
     match file.into_text() {
-        Ok((found, text)) => Config::read(&found, &text, registries).map_err(Stop::from),
-        Err(file::Error::Missing { path: missing }) => {
-            Err(Stop::Unconfigured { path: missing, registries })
+        Ok((selected_path, text)) => {
+            Config::read(&selected_path, &text, registries).map_err(Stop::from)
         }
+        Err(file::Error::Missing { path }) => Err(Stop::Unconfigured { path, registries }),
         Err(error) => Err(error.into()),
     }
 }
@@ -617,19 +615,19 @@ fn try_resolve_packages<R: Resolvable>(
     })
 }
 
-/// What the registries warn of each package of the search, fetched in one wavefront.
+/// Collects registry advisories for every resolved package in one round.
 fn audit_all<T: Resolvable>(
     shell: &mut Shell<'_>,
-    value: Resolved<T>,
+    resolved: Resolved<T>,
 ) -> Result<Audited<Resolved<T>>, Stop> {
-    let queries: Vec<(PackageId, Registry)> = Pins::from(&value.resolution)
+    let queries: Vec<(PackageId, Registry)> = Pins::from(&resolved.resolution)
         .into_iter()
         .map(|(name, pin)| {
-            let registry = value.value.registries().of(&name);
+            let registry = resolved.value.registries().of(&name);
             (PackageId { name, version: pin.version }, registry)
         })
         .collect();
-    let results = shell.wave(queries.iter().cloned())?;
+    let results = shell.query_all(queries.iter().cloned())?;
     let advisories = queries
         .into_iter()
         .zip(results)
@@ -638,7 +636,7 @@ fn audit_all<T: Resolvable>(
         .into_iter()
         .flatten()
         .collect();
-    Ok(Audited { value, advisories })
+    Ok(Audited { value: resolved, advisories })
 }
 
 fn advisories_of(
@@ -654,22 +652,22 @@ fn advisories_of(
 
 /// The files `value` names, batching config, extra files, and `.npmrc` together.
 fn read_all<T: Paths>(shell: &mut Shell<'_>, value: T) -> Result<Read<T>, Stop> {
-    let config = value.config().map(|path| read_config(shell, path)).transpose();
+    let config = value.config().map(|path| read_config_file(shell, path)).transpose();
     let files = shell
-        .wave(value.paths().into_iter().map(ReadPath))
+        .query_all(value.paths().into_iter().map(ReadPath))
         .and_then(|results| results.into_iter().collect::<Result<Vec<_>, _>>().map_err(Stop::from));
     let registries = value.npmrc().map(|dir| shell.registries(&dir)).transpose();
-    let ((config, files), registries) = zip_stop(zip_stop(config, files), registries)?;
+    let ((config, files), registries) = zip_answers(zip_answers(config, files), registries)?;
     Ok(Read { value, config, files, registries: registries.unwrap_or_default() })
 }
 
-/// The directories `value` names, listed in one wavefront.
+/// The directories `value` names, listed in one round.
 fn list_all<T: Dirs>(shell: &mut Shell<'_>, value: T) -> Result<Listed<T>, Stop> {
     let dirs = value.dirs();
-    let results = shell.wave(dirs.clone())?;
+    let listings = shell.query_all(dirs.clone())?;
     let dirs = dirs
         .into_iter()
-        .zip(results)
+        .zip(listings)
         .map(|(dir, listing)| {
             let (root, files) = listing?;
             Ok((dir, root, files))
@@ -678,27 +676,27 @@ fn list_all<T: Dirs>(shell: &mut Shell<'_>, value: T) -> Result<Listed<T>, Stop>
     Ok(Listed { value, dirs })
 }
 
-/// Compares all `(source, destination)` pairs named by `value` in one wavefront.
+/// Compares all `(source, destination)` pairs named by `value` in one round.
 fn check_all_copies<T: CopyPairs>(
     shell: &mut Shell<'_>,
     value: T,
 ) -> Result<CheckedCopies<T>, Stop> {
-    let results = shell.wave(value.pairs())?;
+    let results = shell.query_all(value.pairs())?;
     let statuses = results.into_iter().collect::<Result<Vec<_>, _>>()?;
     Ok(CheckedCopies { value, statuses })
 }
 
-/// What the cache holds of the cache keys `value` names, looked up in one wavefront.
+/// What the cache holds of the cache keys `value` names, looked up in one round.
 fn lookup_cache_entries<T: CacheKeys>(shell: &mut Shell<'_>, value: T) -> Result<Cached<T>, Stop> {
-    let found = shell.wave(value.cache_keys())?;
+    let found = shell.query_all(value.cache_keys())?;
     Ok(Cached { value, found })
 }
 
-/// The packages `value` names, in the cache, requested in one wavefront.
+/// The packages `value` names, in the cache, requested in one round.
 fn fetch_all<T: Packages>(shell: &mut Shell<'_>, value: T) -> Result<Fetched<T>, Stop> {
     let policy = value.tarball_change_policy();
     let packages = value.packages();
-    let results = shell.wave(packages.iter().cloned().map(|package| (package, policy)))?;
+    let results = shell.query_all(packages.iter().cloned().map(|package| (package, policy)))?;
     // A failed download ends the plan, but earlier installs remain visible.
     emit(
         shell,
@@ -717,12 +715,12 @@ fn fetch_all<T: Packages>(shell: &mut Shell<'_>, value: T) -> Result<Fetched<T>,
     Ok(Fetched { value, outcomes })
 }
 
-/// Compares the manifest pairs supplied by `value` in one wavefront.
-fn compare_all<T: ManifestComparisons>(
+/// Compares the manifest pairs supplied by `value` in one round.
+fn compare_manifest_pairs<T: ManifestComparisons>(
     shell: &mut Shell<'_>,
     value: T,
 ) -> Result<ComparedManifests<T>, Stop> {
-    let diffs = shell.wave(value.comparisons())?;
+    let diffs = shell.query_all(value.comparisons())?;
     Ok(ComparedManifests { value, diffs })
 }
 
@@ -744,60 +742,60 @@ fn check_markup(shell: &mut Shell<'_>, check: &LintRequest) -> Result<Linted, St
     Ok(Linted { findings: shell.query(check.clone())?? })
 }
 
-/// The search of `value`, fetching each missing packument frontier in one wavefront round.
+/// Looks up all missing packuments together after each resolution step.
 fn resolve_packages(
     shell: &mut Shell<'_>,
-    value: &impl Resolvable,
+    inputs: &impl Resolvable,
     mut packuments: Packuments,
 ) -> Result<Result<Resolution, ResolutionFailure>, Stop> {
     loop {
-        let step = resolution_step(value, &packuments);
+        let step = resolution_step(inputs, &packuments);
         let missing = match step {
-            ControlFlow::Break(found) => return Ok(found.map_err(ResolutionFailure::from)),
+            ControlFlow::Break(result) => return Ok(result.map_err(ResolutionFailure::from)),
             ControlFlow::Continue(missing) => missing,
         };
-        packuments = match lookup_packuments(shell, value.registries(), missing, packuments)? {
-            Ok(fetched) => fetched,
+        packuments = match lookup_packuments(shell, inputs.registries(), missing, packuments)? {
+            Ok(updated) => updated,
             Err(error) => return Ok(Err(error.into())),
         };
     }
 }
 
 fn resolution_step(
-    value: &impl Resolvable,
+    inputs: &impl Resolvable,
     packuments: &Packuments,
 ) -> ControlFlow<Result<Resolution, resolve::Error>, BTreeSet<PackageName>> {
-    match value.preferred_versions_for_tree(packuments) {
+    match inputs.preferred_versions_for_tree(packuments) {
         ControlFlow::Break(Err(error)) => ControlFlow::Break(Err(error)),
-        ControlFlow::Break(Ok(pins)) => {
-            resolve::resolve_wave(&value.requirements(), &pins, packuments)
+        ControlFlow::Break(Ok(preferred_versions)) => {
+            resolve::resolve_wave(&inputs.requirements(), &preferred_versions, packuments)
         }
         ControlFlow::Continue(missing) => ControlFlow::Continue(missing),
     }
 }
 
-/// Share the parsed packuments across replay rounds.
+/// Shares the parsed packuments across replay rounds.
 fn lookup_packuments(
     shell: &mut Shell<'_>,
     registries: &Registries,
-    names: BTreeSet<PackageName>,
+    missing_packuments: BTreeSet<PackageName>,
     mut packuments: Packuments,
 ) -> Result<Result<Packuments, RegistryError>, Stop> {
-    let queries = names.into_iter().map(|name| {
+    let queries = missing_packuments.into_iter().map(|name| {
         let registry = registries.of(&name);
         (name, registry)
     });
-    for ((name, registry), answer) in shell_wave(shell, queries)? {
+    for ((name, registry), answer) in lookup_answers(shell, queries)? {
         let response = match answer {
             Ok(response) => response,
             Err(error) => return Ok(Err(with_route_hint(error.clone(), registries))),
         };
-        let parsed = response.parsed().map_err(|source| crate::registry::Error::Packument {
+        let packument = response.parsed().map_err(|source| crate::registry::Error::Packument {
             name: name.clone(),
             registry: registry.url,
             source: serde::de::Error::custom(source),
         })?;
-        packuments = packuments.with_missing(name, parsed);
+        packuments = packuments.with_if_absent(name, packument);
     }
     Ok(Ok(packuments))
 }
