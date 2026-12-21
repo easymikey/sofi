@@ -211,7 +211,7 @@ pub(crate) fn declarations<'a>(
     Ok(loaded)
 }
 
-/// Like [`declarations`], backed by a caller-supplied [`PackageFs`].
+/// Like [`declarations()`], backed by a caller-supplied [`PackageFs`].
 pub(crate) fn declarations_with_fs<'a, F: PackageFs>(
     allocator: &'a Allocator,
     roots: PackageRoots<'_>,
