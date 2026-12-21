@@ -195,7 +195,7 @@ fn variant_base(member: &UnionMember) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::other_variant;
+    use crate::engine::enums::other_variant;
     use quote::format_ident;
 
     #[test]
