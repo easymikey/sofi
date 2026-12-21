@@ -13,10 +13,9 @@ use sofi::{
 };
 use sofi_core::{
     command::VendorError,
-    config::{Dependency, Source},
     exchange::{
-        CodegenRequest, CustomDataOutputs, GenerationJob, VENDORED_FILE_MODE, VendorOutcome,
-        VendorRequest, VendorWrite, VendorWriteSource,
+        CodegenRequest, CustomDataOutputs, VENDORED_FILE_MODE, VendorOutcome, VendorRequest,
+        VendorWrite, VendorWriteSource,
     },
     file::{CopyPair, CopyStatus},
     package_json::{PackageJson, shipped_browser_plan},
@@ -94,13 +93,11 @@ fn collect_entry_specifiers(
             .selected_module_specifiers()
             .map_err(generator_lines);
     }
-    let jobs =
-        if request.jobs.is_empty() { jobs_from_config(request)? } else { request.jobs.clone() };
     let generated_roots: BTreeSet<PathBuf> =
-        jobs.iter().map(|job| canonicalize_or_keep(&job.dir)).collect();
+        request.jobs.iter().map(|job| canonicalize_or_keep(&job.dir)).collect();
     let codegen_request = CodegenRequest {
         config: request.config.clone(),
-        jobs,
+        jobs: request.jobs.clone(),
         custom_data: CustomDataOutputs::default(),
         format: Format::Text,
         used: request.used,
@@ -131,56 +128,6 @@ fn collect_entry_specifiers(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect())
-}
-
-fn jobs_from_config(request: &VendorRequest) -> Result<Vec<GenerationJob>, Vec<String>> {
-    let Ok(text) = filesystem::read_text(&request.config) else {
-        return Ok(Vec::new());
-    };
-    let (dir, entries) = sofi_core::config::read_file(&request.config, &text)
-        .map_err(|problems| report::render_errors(problems, Format::Text).stderr)?;
-    let cached_by_name: BTreeMap<&PackageName, &PathBuf> =
-        request.packages.iter().map(|(id, path)| (&id.name, path)).collect();
-    Ok(entries
-        .dependencies
-        .into_iter()
-        .filter_map(|(name, dep)| {
-            config_dep_job(&name, dep, &dir, (&cached_by_name, &entries.pins))
-        })
-        .collect())
-}
-
-fn config_dep_job(
-    name: &PackageName,
-    dep: Dependency,
-    config_dir: &Path,
-    (cached_by_name, pins): (&BTreeMap<&PackageName, &PathBuf>, &sofi::Pins),
-) -> Option<GenerationJob> {
-    let Dependency::WithOutput(lib) = dep else {
-        return None;
-    };
-    let pkg_dir = match &lib.source {
-        Source::Path(rel) => Some(config_dir.join(rel)),
-        Source::Registry(_) => cached_by_name.get(name).map(|p| (*p).clone()),
-    }?;
-    let custom_elements = read_custom_elements(&pkg_dir)?;
-    let mut settings = lib.settings;
-    settings.output = config_dir.join(&settings.output);
-    settings.types = settings.types.map(|path| config_dir.join(path));
-    settings.tokens = settings.tokens.into_iter().map(|path| config_dir.join(path)).collect();
-    Some(GenerationJob {
-        name: name.to_string(),
-        dir: pkg_dir,
-        custom_elements,
-        settings,
-        pins: pins.clone(),
-    })
-}
-
-fn read_custom_elements(pkg_dir: &Path) -> Option<String> {
-    let text = filesystem::read_text(pkg_dir.join("package.json")).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    json.get("customElements").and_then(serde_json::Value::as_str).map(str::to_owned)
 }
 
 fn vendor_only_specifiers(
@@ -574,8 +521,83 @@ fn is_bundle_filename(name: &str) -> bool {
 mod tests {
     use std::error::Error as _;
 
-    use crate::vendor_exec::{PlanningError, library_target, lines};
+    use clap::Parser as _;
     use sofi::build::bundle::{BundleError, PackageRegistry};
+    use sofi_core::{
+        Cli, Request, Responses, Round,
+        exchange::{InCache, VendorWrite, VendorWriteSource},
+        execute,
+    };
+    use sofi_test_common::fixture::{canonicalize, write};
+
+    use crate::{
+        shell::filesystem::read_file,
+        vendor_exec::{PlanningError, library_target, lines, plan},
+    };
+
+    #[rstest::rstest]
+    #[case::path(&["vendor"], None, ", output = 'ui.rs', only = ['x-button']", false)]
+    #[case::cached(&["vendor"], Some("^1"), ", output = 'ui.rs', only = ['x-button']", false)]
+    #[case::vendor_only(&["vendor"], None, "", true)]
+    #[case::sync_without_outputs(&["sync", "--offline"], None, "", true)]
+    fn vendor_uses_the_planned_selection_after_a_config_edit(
+        #[case] command: &[&str],
+        #[case] version: Option<&str>,
+        #[case] selection: &str,
+        #[case] includes_card: bool,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("sofi.toml");
+        let kit = canonicalize("../../tests/fixtures/sync-kit").unwrap();
+        let digest = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+        let (dependency, pins) = match version {
+            Some(range) => (
+                ["version = '", range, "'"].concat(),
+                ["[pins]\n'@acme/kit' = { version = '1.0.0', integrity = '", digest, "' }"]
+                    .concat(),
+            ),
+            None => (["path = '", kit.to_str().unwrap(), "'"].concat(), String::new()),
+        };
+        let project = |options: &str| {
+            [
+                "[vendor]\ndir = 'vendor'\n[dependencies]\n'@acme/kit' = { ",
+                &dependency,
+                options,
+                " }\n",
+                &pins,
+            ]
+            .concat()
+        };
+        write(&config, project(selection)).unwrap();
+        let args =
+            [&["sofi"], command, &["--bundle", "--config", config.to_str().unwrap()]].concat();
+        let cli = Cli::try_parse_from(args).unwrap();
+        let answers = Responses {
+            read: [config.clone(), root.path().join("Cargo.toml"), kit.join("package.json")]
+                .into_iter()
+                .map(|path| (path.clone(), read_file(&path)))
+                .collect(),
+            cached: [(digest.parse().unwrap(), InCache::Dir(kit))].into_iter().collect(),
+            ..Responses::default()
+        };
+        let Round::Requests { requests, .. } = execute(cli, &answers).unwrap() else {
+            panic!("expected a vendor request");
+        };
+        let Some(Request::Vendor(request)) = requests.first() else {
+            panic!("expected a vendor request, got {requests:?}");
+        };
+
+        write(config, project(", output = 'ui.rs', only = ['x-card']")).unwrap();
+        let outcome = plan(request, None).unwrap();
+        let [VendorWrite { source: VendorWriteSource::Bytes(code), .. }] =
+            outcome.writes.as_slice()
+        else {
+            panic!("expected a bundle");
+        };
+        let bundle = std::str::from_utf8(code).unwrap();
+        assert!(bundle.contains("x-button-v1"), "{bundle}");
+        assert_eq!(bundle.contains("x-card"), includes_card, "{bundle}");
+    }
 
     #[test]
     fn registry_error_does_not_repeat_raw_credentials_from_an_invalid_name() {

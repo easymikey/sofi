@@ -135,7 +135,7 @@ The results of processing several **Placements** together, including their manif
 _Avoid_: File changes, job queue
 
 **Managed Output**:
-The single generated file or module directory whose immediate Rust siblings fall under reconciliation ownership for a **Placement**.
+A file or directory declared by a **Placement**. A file owns only its path, even when named `mod.rs`. Only a directory placement permits cleanup of stale generated Rust files directly inside it.
 _Avoid_: Owned scope, target root
 
 **Foreign File**:
@@ -163,6 +163,10 @@ _Avoid_: Committed file, transaction
 **Plan**:
 A pure, deterministic command state machine advancing through typed stages from already-fetched answers without performing IO.
 _Avoid_: Runner, imperative workflow
+
+**Vendor Request**:
+A **Plan**'s instructions for selecting and copying or bundling browser modules. An empty list of generation jobs is final, not a request to reload configuration.
+_Avoid_: Config lookup
 
 **Requests**:
 The deduplicated batch of missing reads, directory listings, registry queries, or generation tasks a **Plan** pauses to request from the shell.

@@ -514,20 +514,35 @@ impl ConfigEntries {
 /// # Ok::<(), String>(())
 /// ```
 pub fn fetch_entries(path: &Path, text: &str) -> Result<FetchEntries, Vec<Problem>> {
+    fetch_inputs(path, text).map(|(entries, _)| entries)
+}
+
+/// Keeps the dependencies for commands that need component filters after locating packages.
+pub(crate) fn fetch_inputs(
+    path: &Path,
+    text: &str,
+) -> Result<(FetchEntries, BTreeMap<PackageName, Dependency>), Vec<Problem>> {
     let (dir, file) = read_file(path, text)?;
     let libraries = file
         .dependencies
-        .into_iter()
-        .filter_map(|(name, dependency)| Some((name, dependency.into_source().path_in(&dir)?)))
+        .iter()
+        .filter_map(|(name, dependency)| {
+            let source = match dependency {
+                Dependency::WithOutput(library) => &library.source,
+                Dependency::WithoutOutput(source, _) => source,
+            };
+            source.path_in(&dir).map(|library| (name.clone(), library))
+        })
         .collect();
-    Ok(FetchEntries {
+    let entries = FetchEntries {
         libraries,
         bundles: file.bundles,
         assets: file.assets,
         pins: file.pins,
         routes: file.routes,
         vendor: file.vendor,
-    })
+    };
+    Ok((entries, file.dependencies))
 }
 
 /// The path dependencies, by key and library directory, the `assets` of every

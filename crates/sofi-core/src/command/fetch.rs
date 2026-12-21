@@ -2,9 +2,10 @@
 //!
 //! Explicit manifests use the nearest `package.json`. Configured projects use `[pins]`.
 
+use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use sofi_types::pin::Pins;
+use sofi_types::{package_name::PackageName, pin::Pins};
 
 use crate::{
     command::{Command, add},
@@ -73,6 +74,7 @@ pub(in crate::command) enum PackageSource {
 pub(in crate::command) struct ProjectPackages {
     pub(in crate::command) source: PackageSource,
     pub(in crate::command) libraries: Vec<PathBuf>,
+    pub(in crate::command) dependencies: BTreeMap<PackageName, config::Dependency>,
     pub(in crate::command) assets: config::Assets,
     pub(in crate::command) bundles: config::Bundles,
     pub(in crate::command) vendor: Option<config::VendorConfig>,
@@ -85,6 +87,7 @@ impl ProjectPackages {
         Self {
             source: PackageSource::Manifest(manifest),
             libraries,
+            dependencies: BTreeMap::new(),
             assets: config::Assets::new(),
             bundles: config::Bundles::default(),
             vendor: None,
@@ -272,8 +275,8 @@ impl Fetch {
         let (command, config, _, _) = read.into_config_parts();
         let (path, text) =
             config.ok_or(file::Error::Missing { path: command.config })?.into_text()?;
-        let entries = config::fetch_entries(&path, &text)?;
-        Ok(Libraries { config: path, entries })
+        let (entries, dependencies) = config::fetch_inputs(&path, &text)?;
+        Ok(Libraries { config: path, entries, dependencies })
     }
 }
 
@@ -282,6 +285,7 @@ impl Fetch {
 struct Libraries {
     config: PathBuf,
     entries: config::FetchEntries,
+    dependencies: BTreeMap<PackageName, config::Dependency>,
 }
 
 impl Paths for Libraries {
@@ -300,7 +304,7 @@ impl EntryError {
 
 /// The package.json of every library read: each names the entry it is under.
 fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
-    let (Libraries { config, entries }, files) = read.into_parts();
+    let (Libraries { config, entries, dependencies }, files) = read.into_parts();
     let config::FetchEntries { libraries, assets, bundles, vendor, pins, routes } = entries;
     let problems: Vec<EntryError> = libraries
         .iter()
@@ -313,7 +317,16 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
     let libraries = libraries.into_iter().map(|(_, library)| library).collect();
     problems
         .is_empty()
-        .then_some(ProjectPackages { source, libraries, assets, bundles, vendor, pins, routes })
+        .then_some(ProjectPackages {
+            source,
+            libraries,
+            dependencies,
+            assets,
+            bundles,
+            vendor,
+            pins,
+            routes,
+        })
         .ok_or(Error::Libraries { problems })
 }
 

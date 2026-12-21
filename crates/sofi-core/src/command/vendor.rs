@@ -5,6 +5,7 @@ use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::path::{Path, PathBuf};
 
 use sofi_types::{
+    codegen::CodegenSettings,
     integrity::Integrity,
     package_json::{CaseFoldedPath, PackageJson, ordinary_package_file, shipped_browser_plan},
     package_name::{PackageId, PackageName},
@@ -19,7 +20,7 @@ use crate::{
         fetch::{self, Fetch, PackageSource},
         generate::libraries::GenerationJob,
     },
-    config::{AssetPath, Assets, Bundles, displayed_value},
+    config::{AssetPath, Assets, Bundles, Dependency, LibraryGeneration, Source, displayed_value},
     diagnostics,
     exchange::{CacheKeys, InCache},
     file::{self, CopyPair, CopyPairs, CopyStatus, Dir, Dirs, File, Paths},
@@ -70,7 +71,7 @@ pub struct VendorRequest {
     pub bundle: bool,
     /// Compute drift without modifying files on disk (`sofi sync --check`).
     pub check: bool,
-    /// Configured generation jobs so `--used`/`--bundle` know component filters.
+    /// Resolved generation jobs. A vendor-only project has none.
     pub jobs: Vec<GenerationJob>,
     /// Local path library roots from `[dependencies]`.
     pub libraries: Vec<PathBuf>,
@@ -306,6 +307,39 @@ impl CacheKeys for PendingOxcVendor {
     }
 }
 
+struct VendorLibraries {
+    request: VendorRequest,
+    outputs: BTreeMap<PackageName, (PathBuf, CodegenSettings)>,
+    pins: Pins,
+}
+
+impl Paths for VendorLibraries {
+    fn paths(&self) -> Vec<PathBuf> {
+        self.outputs.values().map(|(dir, _)| dir.join("package.json")).collect()
+    }
+}
+
+fn prepare_vendor(read: Read<VendorLibraries>) -> ReadyOxcVendor {
+    let (VendorLibraries { request, outputs, pins }, files) = read.into_parts();
+    let jobs = outputs
+        .into_iter()
+        .zip(files)
+        .filter_map(|((name, (dir, settings)), file)| {
+            // Packages without a manifest still contribute their browser entry points.
+            let json = parse_package_json(&file).ok()?;
+            let custom_elements = json.get("customElements")?.as_str()?.to_owned();
+            Some(GenerationJob {
+                name: name.to_string(),
+                dir,
+                custom_elements,
+                settings,
+                pins: pins.clone(),
+            })
+        })
+        .collect();
+    ReadyOxcVendor(VendorRequest { jobs, ..request })
+}
+
 struct ReadyOxcVendor(VendorRequest);
 
 impl VendorPlans for ReadyOxcVendor {
@@ -318,7 +352,7 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
     plan: Plan<'_, PendingOxcVendor, S>,
 ) -> Plan<'_, Report> {
     plan.cached()
-        .try_map(|cached| -> Result<ReadyOxcVendor, Error> {
+        .try_map(|cached| -> Result<VendorLibraries, Error> {
             let (pending, found) = cached.into_parts();
             let VendorInputs { project_packages: project, out } = pending.sources;
             let (config, manifest) = match project.source {
@@ -326,13 +360,14 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
                 PackageSource::Manifest(path) => (PathBuf::from("sofi.toml"), Some(path)),
             };
             let packages = collect_cached_packages(&project.pins, found)?;
+            let outputs = vendor_outputs(&config, project.dependencies, &packages);
             let vendor = project.vendor.as_ref();
             let url_prefix = vendor
                 .and_then(|v| v.url_prefix.as_ref())
                 .map(|b| b.as_str().to_owned())
                 .unwrap_or_else(|| "/vendor".to_owned());
             let scan = project.vendor.map(|v| v.scan).unwrap_or_default();
-            Ok(ReadyOxcVendor(VendorRequest {
+            let request = VendorRequest {
                 config,
                 manifest,
                 dir: out,
@@ -346,14 +381,43 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
                 assets: project.assets,
                 scan,
                 bundles: project.bundles,
-            }))
+            };
+            Ok(VendorLibraries { request, outputs, pins: project.pins })
         })
+        .read()
+        .map(prepare_vendor)
         .vendor()
         .map(|vendored| {
             let (ReadyOxcVendor(req), response) = vendored.into_parts();
             outcome_report(Some(&req.dir), response)
         })
         .report()
+}
+
+fn vendor_outputs(
+    config: &Path,
+    dependencies: BTreeMap<PackageName, Dependency>,
+    packages: &[(PackageId, PathBuf)],
+) -> BTreeMap<PackageName, (PathBuf, CodegenSettings)> {
+    let root = config.parent().unwrap_or_else(|| Path::new(""));
+    let cached: BTreeMap<_, _> = packages.iter().map(|(id, path)| (&id.name, path)).collect();
+    dependencies
+        .into_iter()
+        .filter_map(|(name, dependency)| {
+            let LibraryGeneration { source, settings } = dependency.into_generation()?;
+            let dir = match source {
+                Source::Path(path) => root.join(path),
+                Source::Registry(_) => (*cached.get(&name)?).clone(),
+            };
+            let settings = CodegenSettings {
+                output: root.join(settings.output),
+                types: settings.types.map(|path| root.join(path)),
+                tokens: settings.tokens.into_iter().map(|path| root.join(path)).collect(),
+                ..settings
+            };
+            Some((name, (dir, settings)))
+        })
+        .collect()
 }
 
 pub(in crate::command) fn collect_cached_packages(

@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- **sofi:** Use `codegen.reconcile(&disk)` to preview stale module cleanup. The free `reconcile(&want, &disk)` now compares only listed files and leaves `remove` and `keep` empty. A standalone `mod.rs` never owns its siblings.
 - **sofi:** With `default-features = false`, enable `codegen` for the HTML builders, `html` and `Codegen`. Add `pretty` for `Codegen::modules` and `Codegen::features`; `build` no longer enables it.
 - **sofi-core:** Supply `guard_root` and `original` for `WritePolicy::Reconciled` (`None` requires a free path). Set `FileOp::Remove.original` to the observed contents or `None` for removal without a snapshot. Add `data_attributes` to `BuildConfig` literals or use `..BuildConfig::default()`.
 - **sofi-core:** When driving `init --build-rs`, answer `Request::SofiVersion` by setting `Responses::sofi_version` to `Some(sofi::VERSION)`.
@@ -34,6 +35,7 @@
 
 ### Fixes
 
+- **cli:** `vendor` and `sync` use the planned module selection even when it is empty. Editing the configuration mid-command no longer changes that selection.
 - **build:** Keep otherwise selected components on CLI `--used` scan failures. Report the failing path in Cargo builds and watch missing scan inputs.
 - **cli:** Use the linked `sofi` library version for new dependencies and setup hints. `sofi --version` reports the CLI version.
 - **sofi:** Do not cache truncated alias defaults. Enforce the template expansion limit for mixed boolean unions and traverse deeply nested union hints iteratively.
