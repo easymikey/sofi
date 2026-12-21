@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [0.6.1] - 2026-12-21
+
+### Features
+
+- **maud:** Add `#[derive(Props)]` and `#[component(props)]` (or a `#[props]` parameter) for components that take one props struct instead of many positional arguments
+- **maud:** Add `prop?[cond]` and `prop[cond]` for runtime `bool` props, `prop=[opt]` for `Option` props, and `Option<String>` for `class`
+
+### Fixes
+
+- **maud:** Allow the generated render function of a `#[component]` to take more than seven arguments without a Clippy `too_many_arguments` error
+
 ## [0.6.0] - 2026-12-21
 
 ### Breaking
