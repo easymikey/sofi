@@ -1,6 +1,6 @@
 //! Configured code generation for Cargo build scripts and the `sofi` command.
 //!
-//! Add `sofi = { package = "sofi-cli", version = "0.5" }` under
+//! Add `sofi = { package = "sofi-cli", version = "0.6" }` under
 //! `[build-dependencies]`, then call `sofi::build()` in `build.rs`.
 #![cfg_attr(not(test), deny(clippy::disallowed_macros))]
 

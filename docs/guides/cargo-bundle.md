@@ -18,7 +18,7 @@ axum = "0.8"
 maud = { version = "0.27", features = ["axum"] }
 
 [build-dependencies]
-sofi = { version = "0.5", default-features = false, features = ["axum", "maud"] }
+sofi = { version = "0.6", default-features = false, features = ["axum", "maud"] }
 ```
 
 For [typed Maud templates](backends.md#typed-maud-templates), also add Sofi with only `maud-macro` to `[dependencies]`.

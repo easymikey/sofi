@@ -32,10 +32,10 @@ Enable `maud` in `build.rs` to generate the schema and `maud-macro` in the app t
 ```toml
 [dependencies]
 maud = "0.27"
-sofi = { version = "0.5", default-features = false, features = ["maud-macro"] }
+sofi = { version = "0.6", default-features = false, features = ["maud-macro"] }
 
 [build-dependencies]
-sofi = { version = "0.5", default-features = false, features = ["maud"] }
+sofi = { version = "0.6", default-features = false, features = ["maud"] }
 ```
 
 Both `experimental-components` and `experimental-htmx` include `maud-macro`. For unreleased features, use the same Sofi checkout for both dependencies, as in the [Lit and htmx example](../../examples/lit-htmx/Cargo.toml).
@@ -67,7 +67,7 @@ Without a setter, `aria-*`, `data-*`, `hx-*` and lowercase `on…` handlers pass
 ### Local components (experimental)
 
 > [!WARNING]
-> Local components and `#[component]` are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.5", default-features = false, features = ["experimental-components"] }`. Without this feature, an unknown hyphenated tag is an `unknown custom element` error.
+> Local components and `#[component]` are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.6", default-features = false, features = ["experimental-components"] }`. Without this feature, an unknown hyphenated tag is an `unknown custom element` error.
 
 A hyphenated tag that is not in the kit lowers to your own `maud::Render` builder, resolved by normal Rust name resolution in the caller's scope (`use crate::views::kit;`). No config file is needed. The first segment is the module, the rest is the PascalCase type: `kit-danger-button` is `kit::DangerButton`, `kit-notice` is `kit::Notice`.
 
@@ -119,7 +119,7 @@ Raw attributes (`hx-post`, `data-*`, `aria-*`, ...) need somewhere to go. Declar
 ### Typed `hx-*` attributes (experimental)
 
 > [!WARNING]
-> Typed `hx-*` attributes are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.5", default-features = false, features = ["experimental-htmx"] }`. Without this feature, `hx-*` stays raw pass-through.
+> Typed `hx-*` attributes are experimental and may change. Under `[dependencies]`, use `sofi = { version = "0.6", default-features = false, features = ["experimental-htmx"] }`. Without this feature, `hx-*` stays raw pass-through.
 
 With `experimental-htmx`, `maud_html!` checks `hx-*` attributes on native HTML tags, kit tags and the pass-through attributes of [local components](#local-components-experimental):
 
@@ -167,7 +167,7 @@ Add `sofi-cli` under `[build-dependencies]` as `sofi` in `Cargo.toml`, call `sof
 
 ```toml
 [build-dependencies]
-sofi = { package = "sofi-cli", version = "0.5" }
+sofi = { package = "sofi-cli", version = "0.6" }
 ```
 
 ```rust
@@ -191,7 +191,7 @@ For Cargo-managed packages and assets, see [Bundle used components with Cargo](c
 
 ```toml
 [build-dependencies]
-sofi = { version = "0.5", default-features = false, features = ["maud"] }
+sofi = { version = "0.6", default-features = false, features = ["maud"] }
 ```
 
 ```rust

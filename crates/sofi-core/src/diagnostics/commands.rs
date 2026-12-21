@@ -152,8 +152,8 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         explanation: "Sofi must parse the existing manifest before adding the build dependency \
             while preserving other settings. Check for incomplete table headers, unclosed \
             strings or duplicate keys.",
-        incorrect: "[build-dependencies\nsofi = \"0.5\"",
-        correct: "[build-dependencies]\nsofi = \"0.5\"",
+        incorrect: "[build-dependencies\nsofi = \"0.6\"",
+        correct: "[build-dependencies]\nsofi = \"0.6\"",
         related: &["SOFI0914"],
     },
     Entry {
@@ -163,7 +163,7 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         explanation: "Sofi cannot add a named build dependency to an array or scalar. Put each \
             dependency under its own key in the build-dependencies table.",
         incorrect: "build-dependencies = [\"sofi\"]",
-        correct: "[build-dependencies]\nsofi = \"0.5\"",
+        correct: "[build-dependencies]\nsofi = \"0.6\"",
         related: &["SOFI0915"],
     },
     Entry {
@@ -173,8 +173,8 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         explanation: "Sofi needs a dependency specification it can extend with the build \
             feature. Keep the existing source in a dependency table or use a quoted \
             version for a registry release.",
-        incorrect: "[build-dependencies]\nsofi = 0.5",
-        correct: "[build-dependencies]\nsofi = \"0.5\"",
+        incorrect: "[build-dependencies]\nsofi = 0.6",
+        correct: "[build-dependencies]\nsofi = \"0.6\"",
         related: &["SOFI0914", "SOFI0917"],
     },
     Entry {
@@ -185,7 +185,7 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
             a dependency that uses that name for a different crate. Give that crate its \
             own key and update any existing imports.",
         incorrect: "[build-dependencies]\nsofi = { package = \"cc\", version = \"1\" }",
-        correct: "[build-dependencies]\ncc = \"1\"\nsofi = \"0.5\"",
+        correct: "[build-dependencies]\ncc = \"1\"\nsofi = \"0.6\"",
         related: &["SOFI0915"],
     },
     Entry {
@@ -194,8 +194,8 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         help: "List the sofi build dependency features as an array of strings.",
         explanation: "Cargo expects an array even for one feature. Sofi needs an array to \
             enable build without replacing features already selected in Cargo.toml.",
-        incorrect: "[build-dependencies]\nsofi = { version = \"0.5\", features = \"build\" }",
-        correct: "[build-dependencies]\nsofi = { version = \"0.5\", features = [\"build\"] }",
+        incorrect: "[build-dependencies]\nsofi = { version = \"0.6\", features = \"build\" }",
+        correct: "[build-dependencies]\nsofi = { version = \"0.6\", features = [\"build\"] }",
         related: &["SOFI0915"],
     },
     Entry {
