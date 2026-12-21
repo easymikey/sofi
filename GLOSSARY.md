@@ -104,8 +104,20 @@ _Avoid_: Serializer, generic helper
 Imports and **Runtime Helpers** required by specific Leptos or Dioxus components. When a module is split by feature, each support item follows the components that use it.
 _Avoid_: Writer helper, backend utilities
 
+**Local Component**:
+A reusable piece of Maud markup defined by the application, not a **Custom Element** discovered in a manifest.
+_Avoid_: Custom tag, browser component
+
+**Component Prop**:
+A typed input to a **Local Component**. The component decides how to render it; it does not automatically become an HTML **Attribute**.
+_Avoid_: HTML attribute, JavaScript property
+
+**Attribute Forwarding**:
+Passing attributes such as `aria-label` or `hx-get` through a **Local Component** to its root element. The component must opt in and apply the collected attributes.
+_Avoid_: Prop spreading, attribute reflection
+
 **Component Builder**:
-The value returned when constructing a Maud component. Its setters return a new builder; discarding that result does not render markup.
+The value used to construct a **Local Component**. Its setters return a new builder; discarding that result does not render markup.
 _Avoid_: DOM node, rendered component
 
 ### Project & File Reconciliation
@@ -113,6 +125,10 @@ _Avoid_: DOM node, rendered component
 **Placement**:
 A declared mapping from one **Custom Elements Manifest** generation description and output layout to a relative path under an output root.
 _Avoid_: Output job
+
+**Placement Batch**:
+The results of processing several **Placements** together, including their manifests, generated files, and errors. A failed placement remains part of the batch.
+_Avoid_: File changes, job queue
 
 **Managed Output**:
 The single generated file or module directory whose immediate Rust siblings fall under reconciliation ownership for a **Placement**.
