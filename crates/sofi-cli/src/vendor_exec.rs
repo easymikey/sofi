@@ -309,9 +309,9 @@ fn plan_bundled(
         .filter(|path| *path != dest && !kept.contains(path.as_path()))
         .collect();
 
-    let bundle_matches = crate::check_link(&request.dir, &dest)
-        .and_then(|()| shell::output_matches(&dest, bundled.code.as_bytes()))
-        .map_err(lines)?;
+    let bundle_matches =
+        shell::guarded_output_matches(&request.dir, &dest, bundled.code.as_bytes())
+            .map_err(lines)?;
     if request.check {
         return bundled_check_outcome(bundle_url, dest, bundle_matches, (removals, &asset_pairs));
     }
@@ -569,8 +569,12 @@ fn is_bundle_filename(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::vendor_exec::*;
     use std::error::Error as _;
+
+    use crate::{
+        bundle::{BundleError, PackageRegistry},
+        vendor_exec::{PlanningError, library_target, lines},
+    };
 
     #[test]
     fn registry_error_does_not_repeat_raw_credentials_from_an_invalid_name() {

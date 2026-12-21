@@ -123,7 +123,7 @@ fn read_checked_entry(
 }
 
 fn check_read(root: &Path, path: &Path) -> Result<(), Error> {
-    match crate::link_under_io(root, path)
+    match sofi::link_under(root, path)
         .map_err(|source| Error::Read { path: path.to_owned(), source })?
     {
         Some(link) => Err(Error::Symlink { link }),
@@ -144,11 +144,18 @@ fn list_rs(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        path::PathBuf,
+    };
+
     use rstest::rstest;
+    use sofi::CodegenOutput;
+    use sofi_core::report::reconcile::{DiskEntry, GENERATED_HEADER};
 
     use crate::generate::{
-        changes::*,
-        job::{CodegenSettings, JobInputs, Layout, codegen},
+        changes::{reconcile_job, target_disk_entries},
+        job::{CodegenSettings, Job, JobInputs, Layout, codegen},
     };
 
     fn generated_output(file: &str) -> CodegenOutput {

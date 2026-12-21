@@ -3,6 +3,7 @@
 //! the core's plans make.
 
 mod archive;
+mod commit;
 mod filesystem;
 mod generation;
 mod http;
@@ -11,9 +12,9 @@ mod registry;
 
 use sofi_core::fetch::{self, RegistryError};
 
+pub(crate) use commit::commit_changes;
 pub(crate) use filesystem::{
-    check_copy, check_copy_as, check_project_edit, chmod, npmrc_beside, output_matches, read_file,
-    read_text, replace_project_file,
+    check_copy, check_copy_as, chmod, guarded_output_matches, npmrc_beside, read_file, read_text,
 };
 pub(crate) use generation::{compare_manifests, lint_markup};
 pub(crate) use http::{HttpPool, advisories, fetch_packument};
