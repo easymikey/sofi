@@ -79,8 +79,9 @@ pub(crate) fn json_write_statements(
     shape: &JsonShape,
     value: &Ident,
 ) -> (TokenStream, BTreeSet<Helper>) {
-    let json = &mut Json::new(Interop::ServerOnly, false, TypeNames::default());
-    (write(json, shape, value), std::mem::take(&mut json.helpers))
+    let mut json = Json::new(Interop::ServerOnly, false, TypeNames::default());
+    let tokens = write(&mut json, shape, value);
+    (tokens, json.helpers.iter().collect())
 }
 
 /// Raw declaration name, then exact definition in source order.
@@ -113,7 +114,7 @@ pub(in crate::engine) struct Json {
     /// Generated type methods already emitted, including JSON writers and client readers.
     pub(in crate::engine) emitted_methods: crate::engine::Seen<(String, MethodKind)>,
     /// The runtime helpers the emitted code calls.
-    helpers: BTreeSet<Helper>,
+    helpers: Requirements,
     /// With client readers, types get `from_js` and event details
     /// `from_event`.
     pub(in crate::engine) interop: Interop,
@@ -121,17 +122,47 @@ pub(in crate::engine) struct Json {
     pub(in crate::engine) serde: bool,
 }
 
-fn require_once(helpers: &mut BTreeSet<Helper>, helper: Helper) {
-    if helpers.contains(&helper) {
-        return;
+// Global attributes always need escaping, never the other way around.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Escaping {
+    #[default]
+    None,
+    Text,
+    Globals,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Requirements {
+    escaping: Escaping,
+    json_strings: bool,
+    js_numbers: bool,
+}
+
+impl Requirements {
+    fn with(self, helper: Helper) -> Self {
+        match helper {
+            Helper::WriteGlobals => Self { escaping: Escaping::Globals, ..self },
+            Helper::WriteEscaped => Self { escaping: self.escaping.max(Escaping::Text), ..self },
+            Helper::WriteJsonStr => Self { json_strings: true, ..self },
+            Helper::JsNumber => Self { js_numbers: true, ..self },
+        }
     }
-    let dependency = (helper == Helper::WriteGlobals).then_some(Helper::WriteEscaped);
-    *helpers = helpers.iter().copied().chain([helper]).chain(dependency).collect();
+
+    fn iter(self) -> impl Iterator<Item = Helper> {
+        [
+            self.json_strings.then_some(Helper::WriteJsonStr),
+            (self.escaping == Escaping::Globals).then_some(Helper::WriteGlobals),
+            (self.escaping >= Escaping::Text).then_some(Helper::WriteEscaped),
+            self.js_numbers.then_some(Helper::JsNumber),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 impl Json {
     pub(in crate::engine) fn require(&mut self, helper: Helper) {
-        require_once(&mut self.helpers, helper);
+        self.helpers = self.helpers.with(helper);
     }
 
     pub(in crate::engine) fn new(interop: Interop, serde: bool, taken: TypeNames) -> Self {
@@ -142,7 +173,7 @@ impl Json {
             objects: BTreeMap::new(),
             emitted_enums: crate::engine::Seen::default(),
             emitted_methods: crate::engine::Seen::default(),
-            helpers: BTreeSet::new(),
+            helpers: Requirements::default(),
             interop,
             serde,
         }
@@ -156,7 +187,12 @@ impl Json {
     pub(in crate::engine) fn finish(self, port: BackendOutput) -> BackendOutput {
         BackendOutput {
             items: core::iter::once(self.items).chain(port.items).collect(),
-            helpers: &self.helpers | &port.helpers,
+            helpers: port
+                .helpers
+                .into_iter()
+                .fold(self.helpers, Requirements::with)
+                .iter()
+                .collect(),
             ..port
         }
     }
@@ -906,8 +942,8 @@ mod tests {
     use rstest::rstest;
 
     use crate::engine::json::{
-        Field, Interop, Json, JsonShape, JsonWriter, Presence, TypeNames, Types, UnionMember,
-        named_union,
+        BackendOutput, Field, Helper, Interop, Json, JsonShape, JsonWriter, Presence, TokenStream,
+        TypeNames, Types, UnionMember, named_union, quote,
     };
 
     #[rstest]
@@ -958,14 +994,25 @@ mod tests {
         assert_eq!(emitted, expected);
     }
 
+    #[rstest]
+    #[case::globals(Helper::WriteGlobals, Helper::WriteEscaped)]
+    #[case::escaped(Helper::WriteEscaped, Helper::WriteGlobals)]
+    #[case::repeated(Helper::WriteGlobals, Helper::WriteGlobals)]
+    fn globals_always_include_escaping(#[case] local: Helper, #[case] backend: Helper) {
+        let mut json = Json::new(Interop::ServerOnly, false, TypeNames::default());
+        json.require(local);
+        let output =
+            json.finish(BackendOutput { helpers: [backend].into(), ..BackendOutput::default() });
+        assert_eq!(output.helpers, [Helper::WriteGlobals, Helper::WriteEscaped].into());
+    }
+
     #[test]
     fn types_precede_port_items_and_shared_helpers_are_emitted_once() {
-        use crate::engine::json::{BackendOutput, Helper, TokenStream, quote};
-
         let mut json = Json::new(Interop::ServerOnly, false, TypeNames::default());
         json.add(quote! { struct First; });
         json.add(quote! { struct Second; });
-        json.helpers = [Helper::WriteJsonStr, Helper::JsNumber].into();
+        json.require(Helper::WriteJsonStr);
+        json.require(Helper::JsNumber);
         let output = json.finish(BackendOutput {
             items: vec![quote! { struct Third; }, quote! { struct Fourth; }],
             helpers: [Helper::JsNumber, Helper::WriteEscaped].into(),
