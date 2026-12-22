@@ -662,9 +662,13 @@ fn object_field(
             out.push_str(#key);
             #write
         };
+        let name_str = name.to_string();
+        let opt = format_ident!("value_{}", name_str.strip_prefix("r#").unwrap_or(&name_str));
+        let required = quote! { { let value = &self.#name; #body } };
+        let optional = quote! { let #opt = &self.#name; if let Some(value) = #opt { #body } };
         match field.presence {
-            Presence::Required => quote! { { let value = &self.#name; #body } },
-            Presence::Optional => quote! { if let Some(value) = &self.#name { #body } },
+            Presence::Required => required,
+            Presence::Optional => optional,
         }
     });
     (read, def, entry)

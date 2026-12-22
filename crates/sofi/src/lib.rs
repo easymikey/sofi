@@ -350,3 +350,20 @@ macro_rules! bind_maud {
         pub(crate) use html;
     };
 }
+
+/// Includes a generated typed-Maud kit from `OUT_DIR` and binds its `html!` macro via [`bind_maud!`].
+///
+/// Defaults to `"/ui.rs"` when no path suffix is given; pass a second string literal
+/// (such as `sofi::include_ui!(crate::ui, "/elements.rs")`) to include another file under `OUT_DIR`.
+/// Pass the module's crate-qualified path, e.g. `sofi::include_ui!(crate::ui)`.
+#[cfg(feature = "maud-macro")]
+#[macro_export]
+macro_rules! include_ui {
+    ($($kit:ident)::+ $(,)?) => {
+        $crate::include_ui!($($kit)::+, "/ui.rs");
+    };
+    ($($kit:ident)::+, $file:literal $(,)?) => {
+        ::core::include!(::core::concat!(::core::env!("OUT_DIR"), $file));
+        $crate::bind_maud!($($kit)::+);
+    };
+}
