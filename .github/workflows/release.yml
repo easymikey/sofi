@@ -1,0 +1,144 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            native: true
+            archive: tar.gz
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            native: true
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            native: false
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            native: false
+            archive: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            native: true
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            native: true
+            archive: zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: add Rust target
+        shell: bash
+        run: rustup target add "${{ matrix.target }}"
+      - name: install musl toolchain
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: install aarch64 cross-compiler
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+      - name: resolve release version
+        id: version
+        shell: bash
+        run: |
+          pkgid="$(cargo pkgid -p sofi-cli)"
+          cargo_version="${pkgid##*#}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [[ "${tag_version}" != "${cargo_version}" ]]; then
+              echo "tag version (${tag_version}) does not match crates/sofi-cli/Cargo.toml (${cargo_version})" >&2
+              exit 1
+            fi
+            version="${tag_version}"
+          else
+            version="${cargo_version}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: build sofi-cli
+        shell: bash
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release --locked -p sofi-cli --target "${{ matrix.target }}"
+      - name: smoke-test binary
+        if: matrix.native
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/sofi"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            bin="${bin}.exe"
+          fi
+          "${bin}" --version
+      - name: package tarball
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          dir="sofi-v${version}-${{ matrix.target }}"
+          mkdir -p "dist/${dir}"
+          cp "target/${{ matrix.target }}/release/sofi" "dist/${dir}/sofi"
+          tar -C dist -czf "${dir}.tar.gz" "${dir}"
+      - name: package zip
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $dir = "sofi-v$version-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "dist/$dir" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/sofi.exe" "dist/$dir/sofi.exe"
+          Compress-Archive -Path "dist/$dir" -DestinationPath "$dir.zip" -Force
+      - name: upload release archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sofi-${{ matrix.target }}
+          path: sofi-v*-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: download release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sofi-*
+          merge-multiple: true
+          path: release-assets
+      - name: generate SHA256SUMS
+        working-directory: release-assets
+        run: sha256sum sofi-v* > SHA256SUMS
+      - name: publish GitHub release
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          files: |
+            release-assets/sofi-v*
+            release-assets/SHA256SUMS

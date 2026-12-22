@@ -19,7 +19,13 @@ Use HTML, Maud, Askama, Leptos or Dioxus. Regenerate bindings from [`build.rs`](
 
 ## Installation
 
-Requires Rust 1.96 or later.
+Install a prebuilt binary with [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall):
+
+```sh
+cargo binstall sofi-cli
+```
+
+Or build from source (requires Rust 1.96 or later):
 
 ```sh
 cargo install --locked sofi-cli

@@ -20,6 +20,14 @@ include = [
     "/LICENSE-MIT",
 ]
 
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/sofi-v{ version }-{ target }.{ archive-format }"
+bin-dir = "sofi-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
 [[bin]]
 name = "sofi"
 path = "src/main.rs"
