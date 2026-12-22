@@ -9,7 +9,7 @@ use alloc::{
 };
 use std::path::PathBuf;
 
-use sofi_types::codegen::{Diagnostic, Errors};
+use sofi_types::codegen::{DataAttributeName, Diagnostic, Errors};
 
 use crate::{command::generate::libraries::GenerationJob, report::Format};
 
@@ -41,6 +41,8 @@ pub struct CodegenRequest {
     pub skip_vendor_dir: Option<PathBuf>,
     /// Optional relative directories or glob patterns from `[vendor].scan`.
     pub scan: Vec<String>,
+    /// Configured `[build].data-attributes` names for typed Maud templates.
+    pub data_attributes: Option<BTreeSet<DataAttributeName>>,
     /// Optional single-file bundle URL override (e.g. `"/vendor/bundle.a1b2c3d4e5f6.js"`) for `IMPORT_MAP`.
     pub bundle_url: Option<String>,
     /// Optional ordered stylesheet URLs resolved for head helpers (`None` resolves unbundled URLs from config).
@@ -106,6 +108,8 @@ pub struct CodegenResponse {
     /// The custom data files with their text, or what is wrong. The errors are shared
     /// because a plan reads its response again each round.
     pub custom_data_files: Result<Vec<(PathBuf, String)>, Arc<Errors>>,
+    /// Project-level advisory diagnostics (such as unused `[build].data-attributes`), paired with the config path.
+    pub diagnostics: Vec<(PathBuf, Diagnostic)>,
 }
 
 /// A value that can be followed by `.generate()`: it names the jobs to run.

@@ -18,7 +18,15 @@ pub(crate) struct Setter {
 }
 
 type Setters = BTreeMap<String, Setter>;
-type Names = BTreeSet<String>;
+pub(crate) type Names = BTreeSet<String>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ParentSlots<'a> {
+    pub tag: &'a str,
+    pub names: &'a Names,
+}
+
+static EMPTY_NAMES: Names = BTreeSet::new();
 
 struct Deferred<T> {
     tokens: TokenStream,
@@ -42,6 +50,7 @@ struct Entry {
     builder: Ident,
     children: bool,
     excluded: Deferred<Names>,
+    slots: Option<Deferred<Names>>,
     attrs: Deferred<Setters>,
 }
 
@@ -51,6 +60,7 @@ pub(crate) struct Element<'a> {
     globals: &'a Setters,
     attrs: &'a Setters,
     excluded: &'a Names,
+    pub slots: &'a Names,
 }
 
 impl Element<'_> {
@@ -94,6 +104,7 @@ impl Kit {
             globals: self.globals.get(attributes)?,
             attrs: entry.attrs.get(attributes)?,
             excluded: entry.excluded.get(names)?,
+            slots: entry.slots.as_ref().map(|s| s.get(names)).transpose()?.unwrap_or(&EMPTY_NAMES),
         })
     }
 
@@ -127,6 +138,14 @@ fn entry(input: ParseStream<'_>) -> Result<(String, Entry)> {
     let children = input.parse::<LitBool>()?.value;
     let excluded;
     bracketed!(excluded in input);
+    let slots = input
+        .peek(token::Bracket)
+        .then(|| {
+            let inner;
+            bracketed!(inner in input);
+            Deferred::<Names>::read(&inner)
+        })
+        .transpose()?;
     let attrs;
     braced!(attrs in input);
     Ok((
@@ -135,6 +154,7 @@ fn entry(input: ParseStream<'_>) -> Result<(String, Entry)> {
             builder,
             children,
             excluded: Deferred::read(&excluded)?,
+            slots,
             attrs: Deferred::read(&attrs)?,
         },
     ))

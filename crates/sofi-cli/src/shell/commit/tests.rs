@@ -152,8 +152,12 @@ fn publication_orders_project_edits_outputs_module_roots_and_removals() {
 
 fn reconciled(job: CodegenChanges) -> FileChanges {
     let run = RunOptions { check: false, features: false, format: Format::Text };
-    run.report_response(CodegenResponse { jobs: vec![Ok(job)], custom_data_files: Ok(vec![]) })
-        .changes
+    run.report_response(CodegenResponse {
+        jobs: vec![Ok(job)],
+        custom_data_files: Ok(vec![]),
+        diagnostics: Vec::new(),
+    })
+    .changes
 }
 
 #[rstest::rstest]

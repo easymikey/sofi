@@ -24,7 +24,7 @@ used-bundle = ["dep:axum", "kitgen/axum", "kitgen/maud"]
 [dependencies]
 axum = { version = "0.8", default-features = false, optional = true }
 kitgen = { package = "sofi", path = "../../crates/sofi", default-features = false, features = ["maud-macro"] }
-maud = "=0.27.0"
+maud = "0.27"
 
 [dev-dependencies]
 trybuild.workspace = true

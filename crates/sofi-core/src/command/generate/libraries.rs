@@ -3,14 +3,14 @@
 //! folder. Every step is pure; what the world knows (the config file, the
 //! package.json of each library, what the cache holds) comes back as answers.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use sofi_types::{
-    codegen::{CodegenSettings, Layout},
+    codegen::{CodegenSettings, DataAttributeName, Layout},
     integrity::Integrity,
     package_name::{PackageId, PackageName},
     pin::Pins,
@@ -292,6 +292,8 @@ pub struct PlannedJobs {
     pub vendor_dir: Option<PathBuf>,
     /// Optional relative directories or globs from `[vendor].scan`.
     pub vendor_scan: Vec<String>,
+    /// Configured `[build].data-attributes` names for typed Maud templates.
+    pub data_attributes: Option<BTreeSet<DataAttributeName>>,
 }
 
 /// What every entry shares.
@@ -310,6 +312,7 @@ pub(in crate::command) struct GenerationProject {
     asset_order: Vec<PackageName>,
     bundles: Bundles,
     vendor: Option<VendorConfig>,
+    data_attributes: Option<BTreeSet<DataAttributeName>>,
 }
 
 /// The entries of the config file, each at the same step `P`.
@@ -586,6 +589,7 @@ impl LibraryJobs<LibrarySource> {
             asset_order: file.dependency_order,
             bundles: file.bundles,
             vendor: file.vendor,
+            data_attributes: file.build.data_attributes,
         };
         let entry_results = file
             .dependencies
@@ -724,6 +728,7 @@ impl LibraryJobs<LibraryDependencies> {
             vendor_used,
             vendor_dir,
             vendor_scan,
+            data_attributes: project.data_attributes,
         })
     }
 }
@@ -1172,6 +1177,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             used: false,
             skip_vendor_dir: None,
             scan: Vec::new(),
+            data_attributes: None,
             bundle_url: None,
             stylesheet_urls: None,
         })
@@ -1189,8 +1195,11 @@ b = { path = "b", output = "b", layout = "modules" }"#;
 
     /// The report of `sofi gen` with `flags` once the generator says `changes` of the one job.
     fn generation_report(flags: Generate, changes: CodegenChanges) -> TestResult<Report> {
-        let response =
-            Ok(CodegenResponse { jobs: vec![Ok(changes)], custom_data_files: Ok(Vec::new()) });
+        let response = Ok(CodegenResponse {
+            jobs: vec![Ok(changes)],
+            custom_data_files: Ok(Vec::new()),
+            diagnostics: Vec::new(),
+        });
         let request = CodegenRequest { format: flags.format, ..requested_jobs()? };
         let answers = generated(request, response)?;
         Ok(round_report(run(flags, &answers, Verbosity::Normal)).ok_or("not done")?)
@@ -1344,6 +1353,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
         let response = Ok(CodegenResponse {
             jobs: vec![Ok(CodegenChanges::default())],
             custom_data_files: Ok(vec![("app/html.json".into(), "{}\n".into())]),
+            diagnostics: Vec::new(),
         });
         let answers = generated(CodegenRequest { custom_data, ..requested_jobs()? }, response)?;
         let flags = Generate { vscode_data: Some("app/html.json".into()), ..flags(false) };

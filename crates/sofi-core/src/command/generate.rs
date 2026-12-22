@@ -159,6 +159,7 @@ impl Command for Generate {
                     used: used || planned.vendor_used,
                     skip_vendor_dir: planned.vendor_dir,
                     scan: planned.vendor_scan,
+                    data_attributes: planned.data_attributes,
                     bundle_url: None,
                     stylesheet_urls: None,
                 },
@@ -321,17 +322,33 @@ impl RunOptions {
     /// Combines every job and custom data result of a [`CodegenResponse`] into
     /// one [`Report`], preserving disjoint policies and flagging collisions.
     pub fn report_response(self, response: CodegenResponse) -> Report {
-        let CodegenResponse { jobs, custom_data_files } = response;
+        let CodegenResponse { jobs, custom_data_files, diagnostics } = response;
         let custom_data_report = match custom_data_files {
             Ok(files) => custom_data_report(files),
             Err(errors) => error_report(errors),
         };
+        let config_diagnostics = config_diagnostics_report(self.format, &diagnostics);
         let job_reports = jobs.into_iter().map(|job| match job {
             Ok(changes) => self.job_report(Cow::Owned(changes)),
             Err(errors) => error_report(errors),
         });
-        combine_reports(job_reports.chain([custom_data_report]), self.format)
+        combine_reports(
+            [config_diagnostics].into_iter().chain(job_reports).chain([custom_data_report]),
+            self.format,
+        )
     }
+}
+
+fn config_diagnostics_report(format: Format, diagnostics: &[(PathBuf, Diagnostic)]) -> Report {
+    let messages: Vec<String> = diagnostics
+        .iter()
+        .flat_map(|(path, diagnostic)| diagnostic_lines(format, path, diagnostic))
+        .collect();
+    let (lines, stderr) = match format {
+        Format::Json => (messages, Vec::new()),
+        Format::Text => (Vec::new(), messages),
+    };
+    Report { lines, stderr, status: ExitStatus::Success, ..Report::default() }
 }
 
 /// The lines about `changes`: what was skipped, the diff of each change under
@@ -543,6 +560,7 @@ mod tests {
                 ..CodegenChanges::default()
             })],
             custom_data_files: Ok(vec![("../editor.json".into(), "{}\n".into())]),
+            diagnostics: Vec::new(),
         };
         let report = RUN.report_response(response);
 

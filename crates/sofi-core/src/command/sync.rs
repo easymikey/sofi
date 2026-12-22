@@ -197,6 +197,7 @@ fn prepare_generate_step(vendored: Vendored<PendingVendor>) -> PendingGeneration
             used: flags.assets.used || planned.vendor_used,
             skip_vendor_dir: planned.vendor_dir,
             scan: planned.vendor_scan,
+            data_attributes: planned.data_attributes,
             bundle_url,
             stylesheet_urls,
         },

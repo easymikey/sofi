@@ -1,0 +1,5 @@
+error: unknown slot `bogus` on `sl-input` (valid slots: `clear-icon`, `help-text`, `hide-password-icon`, `label`, `prefix`, `show-password-icon`, `suffix`)
+ --> tests/ui_slot/custom_child.rs:6:26
+  |
+6 |             sl-icon slot="bogus" name="envelope";
+  |                          ^^^^^^^

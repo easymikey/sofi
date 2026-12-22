@@ -7,7 +7,7 @@ use syn::{Error, Result, Token, braced, parse::ParseStream, spanned::Spanned, to
 use crate::local;
 use crate::{
     attribute, parse,
-    schema::{self, Kit},
+    schema::{self, Kit, ParentSlots},
 };
 
 pub(crate) enum Target<'a> {
@@ -58,21 +58,24 @@ fn children(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> Result<To
     }
     let inner;
     braced!(inner in input);
-    let method = match target {
+    let (method, parent) = match target {
         _ if inner.is_empty() => return Ok(TokenStream::new()),
         Target::Generated { tag, schema } if !schema.children => {
             return Err(inner.error(format!("`{tag}` has no slots for children")));
         }
-        Target::Generated { .. } => quote!(__sofi_children),
+        Target::Generated { tag, schema } => {
+            (quote!(__sofi_children), Some(ParentSlots { tag, names: schema.slots }))
+        }
         #[cfg(feature = "experimental-components")]
-        Target::Local(_) => quote!(children),
+        Target::Local(_) => (quote!(children), None),
     };
-    let body = parse::body(kit, &inner)?;
+    let body = parse::body(kit, parent, &inner)?;
     Ok(quote! { .#method(::maud::html! { #body }) })
 }
 
 pub(crate) fn element(
     kit: &Kit,
+    parent: Option<ParentSlots<'_>>,
     input: ParseStream<'_>,
     tag: &attribute::Name,
 ) -> Result<TokenStream> {
@@ -89,7 +92,7 @@ pub(crate) fn element(
                 .ok_or_else(|| input.error("duplicate shorthand id on custom element")),
         )
     })
-    .map(|check| check.and_then(|()| attribute::lower(&target, kit, input)));
+    .map(|check| check.and_then(|()| attribute::lower(&target, parent, kit, input)));
     let slot = std::iter::once_with(|| children(&target, kit, input));
     let setters = attrs.chain(slot).collect::<Result<TokenStream>>()?;
     Ok(render(&target, kit, tag.tokens.span(), &setters))

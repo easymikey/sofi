@@ -211,13 +211,20 @@ fn schema_row(code: &ElementCode<'_>) -> TokenStream {
         quote! { #attr #setter #flag }
     });
     let excluded = code.global_schema;
+    let slots = code.element.named_slots().map(|(slot, _)| slot);
     let children =
         code.children == Children::Default || code.element.named_slots().next().is_some();
-    quote! { #tag #ty #children [#excluded] { #(#attrs)* } }
+    quote! { #tag #ty #children [#excluded] [#(#slots)*] { #(#attrs)* } }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::{
+        TypedMaud,
+        engine::PreparedModule,
+        ir::{Element, Module, ModulePath, Slot},
+    };
+
     #[test]
     fn bundle_head_markup_omits_style_when_no_elements() {
         let generated = crate::maud::bundle_head("/assets/bundle.abc.js", &[], &[]).to_string();
@@ -233,5 +240,29 @@ mod tests {
         assert!(generated.contains(
             r#"<link rel=\"stylesheet\" href=\"/assets/bundle.1234567890ab.css\"><link rel=\"modulepreload\" href=\"/assets/bundle.abc.js\">"#
         ));
+    }
+
+    #[test]
+    fn schema_emits_declared_named_slots_per_element() {
+        let module = Module::Path(ModulePath::new("./card.js"));
+        let slotted = Element {
+            slots: vec![
+                Slot::Default,
+                Slot::Named { name: "header".parse().unwrap(), description: None },
+                Slot::Named { name: "footer".parse().unwrap(), description: None },
+            ],
+            ..Element::new("x-card".parse().unwrap(), module.clone())
+        };
+        let plain = Element {
+            slots: vec![Slot::Default],
+            ..Element::new("x-badge".parse().unwrap(), module)
+        };
+        let generated = PreparedModule::new("kit.json", &[slotted, plain])
+            .emit(&TypedMaud)
+            .unwrap()
+            .root
+            .included();
+        assert!(generated.contains(r#"["header" "footer"]"#), "{generated}");
+        assert!(generated.contains(r#""x-badge" XBadge true[] []"#), "{generated}");
     }
 }

@@ -374,6 +374,27 @@ mod tests {
         assert_eq!(actual.0, expected.0);
     }
     #[test]
+    fn dynamic_slots_nested_elements_and_unslotted_parents_work_seamlessly() {
+        let dynamic = "prefix";
+        let actual = library::html! {
+            sl-input label="Email" {
+                span slot=(dynamic) { "@" }
+                div { span slot="nested-only" { "inner" } }
+                @if true { sl-icon slot="suffix" name="envelope"; }
+            }
+            sl-badge { span slot="anything" { "ok" } }
+        };
+        let expected = maud::html! {
+            sl-input label="Email" {
+                span slot=(dynamic) { "@" }
+                div { span slot="nested-only" { "inner" } }
+                sl-icon slot="suffix" name="envelope" {}
+            }
+            sl-badge { span slot="anything" { "ok" } }
+        };
+        assert_eq!(actual.0, expected.0);
+    }
+    #[test]
     fn hx_on_and_at_directives_in_attribute_values() {
         for (show, code, mode) in [(true, "<&", Some("fast")), (false, "unused", None)] {
             let actual = ui::html! {

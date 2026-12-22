@@ -26,7 +26,7 @@ use crate::{
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub struct DataAttributeName(Box<str>);
 
@@ -672,6 +672,12 @@ pub enum Diagnostic {
         /// `*`s, the nearest first.
         closest: Option<TagName>,
     },
+    /// A `[build].data-attributes` entry that never appears in scanned sources.
+    #[error("data-attribute \"{name}\" in [build].data-attributes is unused")]
+    UnusedDataAttribute {
+        /// The configured attribute name.
+        name: DataAttributeName,
+    },
 }
 
 impl Diagnostic {
@@ -702,6 +708,7 @@ impl Diagnostic {
             Self::UnusedRename { .. } => "SOFI0611",
             Self::PrefixConflict { .. } => "SOFI0612",
             Self::UnusedGlob { .. } => "SOFI0613",
+            Self::UnusedDataAttribute { .. } => "SOFI0622",
         }
     }
 }
@@ -929,6 +936,11 @@ mod tests {
         |tag| Diagnostic::UnusedGlob { glob: "x-b*".to_owned(), closest: Some(tag) },
         "tag glob \"x-b*\" matches no tag; did you mean \"x-a\"?",
         "SOFI0613"
+    )]
+    #[case::unused_data_attribute(
+        |_| Diagnostic::UnusedDataAttribute { name: "data-legacy".parse().unwrap() },
+        "data-attribute \"data-legacy\" in [build].data-attributes is unused",
+        "SOFI0622"
     )]
     #[case::duplicate_tag(
         |tag| Diagnostic::DuplicateTag { tag, module: "m.js".to_owned() },

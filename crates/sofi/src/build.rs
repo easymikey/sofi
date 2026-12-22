@@ -71,8 +71,8 @@ pub fn sync_used_bundle() -> Result<(), BuildError> {
     let (cache, inputs) = cache_inputs(build_host::env_path);
     inputs.into_iter().try_for_each(|key| writeln!(cargo, "cargo:rerun-if-env-changed={key}"))?;
     let result = sync_project(&root, &out, cache.as_ref())?;
-    if let Some(warning) = result.warning {
-        writeln!(cargo, "cargo:warning=[SOFI0701] {warning}")?;
+    for warning in result.warnings {
+        writeln!(cargo, "cargo:warning={warning}")?;
     }
     result.watches.into_iter().try_for_each(|path| {
         let value = path
@@ -106,7 +106,7 @@ pub fn sync_used_bundle_to_out_dir(
 
 struct SyncResult {
     watches: BTreeSet<PathBuf>,
-    warning: Option<String>,
+    warnings: Vec<String>,
 }
 
 fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncResult, BuildError> {
@@ -129,8 +129,9 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         artifacts: artifact_state(previous.as_ref(), &out),
     };
     if bundle_decision(previous.as_ref(), inputs) == BundleDecision::Reuse {
-        let warning = previous.as_ref().and_then(|state| state.warning(&mentions));
-        return Ok(SyncResult { watches: fingerprint.watches, warning });
+        let warnings =
+            previous.as_ref().map(|state| state.warnings(&project, &mentions)).unwrap_or_default();
+        return Ok(SyncResult { watches: fingerprint.watches, warnings });
     }
     let generated = catalog::generate(&project, cache)?;
     let selected = catalog::select(&generated.components, &mentions);
@@ -152,7 +153,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         write_changed(&state_path, &serde_json::to_vec(old)?)?;
     }
     let outputs = emit::write(&out, &project, &generated, &js)?;
-    let warning = selection_warning(selected.is_empty(), &generated.components, &mentions);
+    let warnings = sync_warnings(selected.is_empty(), &generated.components, &project, &mentions);
     let state = BundleState {
         inputs: fingerprint.key,
         components: generated.components,
@@ -165,7 +166,7 @@ fn sync_project(root: &Path, out: &Path, cache: Option<&Cache>) -> Result<SyncRe
         .filter(|p| p.starts_with("sofi-assets"))
         .try_for_each(|path| remove_stale(&out, path))?;
     write_changed(&state_path, &serde_json::to_vec(&state)?)?;
-    Ok(SyncResult { watches: fingerprint.watches, warning })
+    Ok(SyncResult { watches: fingerprint.watches, warnings })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -177,8 +178,8 @@ struct BundleState {
 }
 
 impl BundleState {
-    fn warning(&self, mentions: &UsedMentions) -> Option<String> {
-        selection_warning(self.selected.is_empty(), &self.components, mentions)
+    fn warnings(&self, project: &project::Project, mentions: &UsedMentions) -> Vec<String> {
+        sync_warnings(self.selected.is_empty(), &self.components, project, mentions)
     }
 }
 
@@ -225,12 +226,28 @@ fn bundle_decision(previous: Option<&BundleState>, inputs: ReuseInputs<'_>) -> B
     }
 }
 
-fn selection_warning(
+fn sync_warnings(
     empty: bool,
     components: &[Component],
+    project: &project::Project,
     mentions: &UsedMentions,
-) -> Option<String> {
-    if empty { catalog::unknown_warning(components, mentions) } else { None }
+) -> Vec<String> {
+    let unknown = empty
+        .then(|| catalog::unknown_warning(components, mentions))
+        .flatten()
+        .map(|warning| format!("[SOFI0701] {warning}"));
+    let unused_data = project
+        .data_attributes
+        .as_ref()
+        .filter(|_| !project.scan.is_empty())
+        .map(|names| {
+            crate::used::unused_data_attributes(names, mentions)
+                .into_iter()
+                .map(|diag| format!("[{}] {diag}", diag.diagnostic_code()))
+        })
+        .into_iter()
+        .flatten();
+    unknown.into_iter().chain(unused_data).collect()
 }
 
 fn remove_stale(out: &Path, path: &Path) -> io::Result<()> {
@@ -333,15 +350,54 @@ mod warning_tests {
         fixture::create_dir(root.join("src")).unwrap();
         let source = root.join("src/lib.rs");
         fixture::write(&source, "fn page() { html! { other-notice {} } }").unwrap();
-        let cold = sync_project(root, &out, None).unwrap().warning.unwrap();
-        assert!(cold.contains("<other-notice>") && cold.contains("Check the tag spelling"));
-        assert_eq!(sync_project(root, &out, None).unwrap().warning, Some(cold));
+        let cold = sync_project(root, &out, None).unwrap().warnings;
+        assert_eq!(cold.len(), 1, "{cold:?}");
+        assert!(cold[0].contains("<other-notice>") && cold[0].contains("Check the tag spelling"));
+        assert_eq!(sync_project(root, &out, None).unwrap().warnings, cold);
         fixture::write(&source, r#"const SLUG: &str = "non-ui-slug";"#).unwrap();
-        assert!(sync_project(root, &out, None).unwrap().warning.is_none());
+        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
         fixture::write(&source, "fn page() { html! { x-button {} other-notice {} } }").unwrap();
-        assert!(sync_project(root, &out, None).unwrap().warning.is_none());
+        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
         fixture::write(source, "").unwrap();
-        assert!(sync_project(root, &out, None).unwrap().warning.is_none());
+        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn unused_data_attributes_warn_only_when_scan_is_configured() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let out = root.join("out");
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sync-kit");
+        fixture::create_dir(root.join("src")).unwrap();
+        fixture::write(
+            root.join("src/lib.rs"),
+            "fn page() { html! { x-button data-id=\"1\" {} } }",
+        )
+        .unwrap();
+
+        // Without [vendor].scan, declared data-attributes do not emit unused warnings.
+        let without_scan = format!(
+            "[build]\ndata-attributes = ['data-id', 'data-unused']\n\
+             [dependencies]\n'@acme/kit'={{path={:?}}}\n",
+            project.to_str().unwrap()
+        );
+        fixture::write(root.join("sofi.toml"), without_scan).unwrap();
+        assert_eq!(sync_project(root, &out, None).unwrap().warnings, Vec::<String>::new());
+
+        // With [vendor].scan, unused data-attributes emit SOFI0622 on cold and warm builds.
+        let with_scan = format!(
+            "[build]\ndata-attributes = ['data-id', 'data-unused']\n\
+             [vendor]\ndir = 'vendor'\nscan = ['src']\n\
+             [dependencies]\n'@acme/kit'={{path={:?}}}\n",
+            project.to_str().unwrap()
+        );
+        fixture::write(root.join("sofi.toml"), with_scan).unwrap();
+        let cold = sync_project(root, &out, None).unwrap().warnings;
+        assert_eq!(
+            cold,
+            vec!["[SOFI0622] data-attribute \"data-unused\" in [build].data-attributes is unused"]
+        );
+        assert_eq!(sync_project(root, &out, None).unwrap().warnings, cold);
     }
 }
 
