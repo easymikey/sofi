@@ -66,6 +66,7 @@ pub struct Elements<B> {
     types: Option<PathBuf>,
     import_base: ImportBase,
     bundle_url: Option<String>,
+    stylesheet_urls: Vec<String>,
     loader: Loader,
     #[cfg(feature = "packages")]
     cache: Option<Cache>,
@@ -119,6 +120,7 @@ impl<B: Backend + Default> Elements<B> {
             types: None,
             import_base: ImportBase::default(),
             bundle_url: None,
+            stylesheet_urls: Vec::new(),
             loader: Loader::default(),
             #[cfg(feature = "packages")]
             cache: None,
@@ -240,6 +242,12 @@ impl<B: Backend + Default> Elements<B> {
     #[cfg(feature = "tooling")]
     pub fn bundle_url(self, url: Option<String>) -> Self {
         Self { bundle_url: url.or(self.bundle_url), ..self }
+    }
+
+    /// Sets the ordered public stylesheet URLs emitted into `STYLESHEET_URLS`,
+    /// `STYLESHEET_TAGS`, and `<head>` helpers.
+    pub fn stylesheet_urls(self, urls: impl IntoIterator<Item = String>) -> Self {
+        Self { stylesheet_urls: urls.into_iter().collect(), ..self }
     }
 
     /// Prunes generated elements to tags/idents referenced in `mentions` plus
@@ -445,6 +453,7 @@ impl<B: Backend + Default> Elements<B> {
         let prepared = PreparedModule {
             dependencies: &selected.dependencies,
             imports: module_imports(self.loader, bundle_url, scripts, selected),
+            stylesheets: &self.stylesheet_urls,
             #[cfg(feature = "maud")]
             bundle_url,
             #[cfg(feature = "maud")]

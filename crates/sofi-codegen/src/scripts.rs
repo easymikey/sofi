@@ -36,6 +36,35 @@ pub fn import_map(imports: &str) -> TokenStream {
     }
 }
 
+pub(crate) fn stylesheet_link(url: &str) -> String {
+    let escaped = guard::escape_attr(url);
+    format!("<link rel=\"stylesheet\" href=\"{escaped}\">")
+}
+
+/// Emits stylesheet URL constants and concatenated `<link rel="stylesheet">` HTML.
+///
+/// Preserves the caller's declaration order in `STYLESHEET_URLS` and
+/// escapes attribute characters into `STYLESHEET_TAGS`.
+///
+/// # Examples
+///
+/// ```
+/// let items = sofi_codegen::stylesheets(&["/vendor/kit@1.0.0/theme.css"]);
+/// # syn::parse2::<syn::File>(items)?;
+/// # Ok::<(), syn::Error>(())
+/// ```
+#[must_use]
+pub fn stylesheets(urls: &[&str]) -> TokenStream {
+    let tags_html: String = urls.iter().map(|url| stylesheet_link(url)).collect();
+    quote! {
+        /// Public URLs of configured stylesheets, in package declaration order.
+        pub const STYLESHEET_URLS: &[&str] = &[#(#urls),*];
+
+        /// Concatenated `<link rel="stylesheet" href="...">` tags for [`STYLESHEET_URLS`].
+        pub const STYLESHEET_TAGS: &str = #tags_html;
+    }
+}
+
 /// Describes one custom element's script and its allocated Rust names.
 ///
 /// # Examples
@@ -95,8 +124,16 @@ pub struct Script<'a> {
 /// ```
 #[must_use]
 pub fn registration(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
+    registration_with_stylesheets(tag, rows, false)
+}
+
+pub(crate) fn registration_with_stylesheets(
+    tag: &Ident,
+    rows: &[Script<'_>],
+    has_stylesheets: bool,
+) -> TokenStream {
     if rows.is_empty() {
-        return empty_registration(tag);
+        return empty_registration(tag, has_stylesheets);
     }
     let consts = rows.iter().filter_map(|row| {
         let name = row.builder?;
@@ -114,7 +151,7 @@ pub fn registration(tag: &Ident, rows: &[Script<'_>]) -> TokenStream {
     });
     let tags = tag_enum(tag, rows);
     let scripts = script_helpers(tag);
-    let page = page_helpers(tag);
+    let page = page_helpers(tag, has_stylesheets);
     quote! {
         #(#consts)*
         #tags
@@ -134,7 +171,18 @@ fn distinct_indices<'a>(keys: impl Iterator<Item = &'a str>) -> (Vec<usize>, usi
     (indices, ids.len())
 }
 
-fn empty_registration(tag: &Ident) -> TokenStream {
+fn empty_registration(tag: &Ident, has_stylesheets: bool) -> TokenStream {
+    let (head_body, head_doc) = if has_stylesheets {
+        (
+            quote! { format!("{IMPORT_MAP_TAG}{STYLESHEET_TAGS}") },
+            " [`IMPORT_MAP_TAG`], [`STYLESHEET_TAGS`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
+        )
+    } else {
+        (
+            quote! { IMPORT_MAP_TAG.to_owned() },
+            " [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
+        )
+    };
     quote! {
         /// A tag of the file, then each tag they render that the file leaves
         /// out: the tags whose modules [`script_tags`] can load.
@@ -192,18 +240,17 @@ fn empty_registration(tag: &Ident) -> TokenStream {
             String::new()
         }
 
-        /// [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of
-        /// [`fouc_css_for`], and [`script_tags`] for `tags`.
+        #[doc = #head_doc]
         #[must_use]
         pub fn head_tags(_tags: &[#tag]) -> String {
-            IMPORT_MAP_TAG.to_owned()
+            #head_body
         }
 
         /// Runs `render`, records every element tag formatted during it, and
         /// returns `(output, head_tags(&used))`.
         #[must_use]
         pub fn render_page<R>(render: impl FnOnce() -> R) -> (R, String) {
-            (render(), IMPORT_MAP_TAG.to_owned())
+            (render(), #head_body)
         }
     }
 }
@@ -445,7 +492,30 @@ fn script_helpers(tag: &Ident) -> TokenStream {
     }
 }
 
-fn page_helpers(tag: &Ident) -> TokenStream {
+fn page_helpers(tag: &Ident, has_stylesheets: bool) -> TokenStream {
+    let (head_body, head_doc) = if has_stylesheets {
+        (
+            quote! {
+                if css.is_empty() {
+                    format!("{IMPORT_MAP_TAG}{STYLESHEET_TAGS}{preloads}{scripts}")
+                } else {
+                    format!("{IMPORT_MAP_TAG}{STYLESHEET_TAGS}{preloads}<style>{css}</style>{scripts}")
+                }
+            },
+            " [`IMPORT_MAP_TAG`], [`STYLESHEET_TAGS`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
+        )
+    } else {
+        (
+            quote! {
+                if css.is_empty() {
+                    format!("{IMPORT_MAP_TAG}{preloads}{scripts}")
+                } else {
+                    format!("{IMPORT_MAP_TAG}{preloads}<style>{css}</style>{scripts}")
+                }
+            },
+            " [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.",
+        )
+    };
     quote! {
         /// FOUC-prevention CSS rules for `tags`, deduplicated in first-use order;
         /// empty when `tags` is empty.
@@ -466,18 +536,13 @@ fn page_helpers(tag: &Ident) -> TokenStream {
             out
         }
 
-        /// [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of
-        /// [`fouc_css_for`], and [`script_tags`] for `tags`.
+        #[doc = #head_doc]
         #[must_use]
         pub fn head_tags(tags: &[#tag]) -> String {
             let preloads = preload_tags(tags);
             let css = fouc_css_for(tags);
             let scripts = script_tags(tags);
-            if css.is_empty() {
-                format!("{IMPORT_MAP_TAG}{preloads}{scripts}")
-            } else {
-                format!("{IMPORT_MAP_TAG}{preloads}<style>{css}</style>{scripts}")
-            }
+            #head_body
         }
 
         /// Runs `render`, records every element tag formatted during it, and
@@ -534,4 +599,48 @@ fn dependencies(rows: &[Script<'_>]) -> Vec<TokenStream> {
             quote! { &[#(Self::#deps),*] }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::format_ident;
+
+    use crate::scripts::{Script, registration_with_stylesheets, stylesheets};
+
+    #[test]
+    fn stylesheets_escapes_urls_and_preserves_declaration_order() {
+        let code = stylesheets(&["/vendor/z@1.0.0/z.css", "/vendor/a@2.0.0/a\"&b.css"]).to_string();
+        assert!(code.contains(
+            r#"pub const STYLESHEET_URLS : & [& str] = & ["/vendor/z@1.0.0/z.css" , "/vendor/a@2.0.0/a\"&b.css"] ;"#
+        ));
+        assert!(code.contains(
+            r#"<link rel=\"stylesheet\" href=\"/vendor/z@1.0.0/z.css\"><link rel=\"stylesheet\" href=\"/vendor/a@2.0.0/a&quot;&amp;b.css\">"#
+        ));
+    }
+
+    #[test]
+    fn registration_leaves_head_helpers_unchanged_without_stylesheets_and_includes_them_when_set() {
+        let panel = Script {
+            tag: &"x-panel".parse().unwrap(),
+            variant: &format_ident!("XPanel"),
+            builder: None,
+            module: "kit/panel.js",
+            dependencies: &[],
+            preload: Some("/kit/panel.js"),
+        };
+        let without =
+            registration_with_stylesheets(&format_ident!("Tag"), &[panel], false).to_string();
+        assert!(!without.contains("STYLESHEET_TAGS"));
+
+        let with = registration_with_stylesheets(&format_ident!("Tag"), &[panel], true).to_string();
+        assert!(with.contains("STYLESHEET_TAGS"));
+
+        let empty_without =
+            registration_with_stylesheets(&format_ident!("Tag"), &[], false).to_string();
+        assert!(!empty_without.contains("STYLESHEET_TAGS"));
+
+        let empty_with =
+            registration_with_stylesheets(&format_ident!("Tag"), &[], true).to_string();
+        assert!(empty_with.contains("STYLESHEET_TAGS"));
+    }
 }

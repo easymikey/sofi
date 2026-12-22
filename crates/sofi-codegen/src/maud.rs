@@ -57,7 +57,8 @@ impl Generator for Maud {
 
     fn module_items(&self, module: &ModuleCode<'_>) -> BackendOutput {
         let scripts = module.tag.map(script_markup);
-        let bundle = module.bundle_url.map(|url| bundle_head(url, module.elements));
+        let bundle =
+            module.bundle_url.map(|url| bundle_head(url, module.stylesheets, module.elements));
         BackendOutput { tokens: quote! { #scripts #bundle }, ..BackendOutput::default() }
     }
 }
@@ -109,9 +110,11 @@ impl Generator for TypedMaud {
     }
 }
 
-fn bundle_head(url: &str, elements: &[ElementCode<'_>]) -> TokenStream {
+fn bundle_head(url: &str, stylesheets: &[String], elements: &[ElementCode<'_>]) -> TokenStream {
     let tags: Vec<_> = elements.iter().map(|code| &code.element.tag).collect();
-    let head = guard::bundle_head(url, &tags);
+    let style_links: String =
+        stylesheets.iter().map(|href| crate::scripts::stylesheet_link(href)).collect();
+    let head = format!("{style_links}{}", guard::bundle_head(url, &tags));
     quote! {
         /// Loads the self-contained module produced by `sofi sync --bundle`.
         /// Call once in the document head, not in individual fragments.
@@ -217,9 +220,18 @@ fn schema_row(code: &ElementCode<'_>) -> TokenStream {
 mod tests {
     #[test]
     fn bundle_head_markup_omits_style_when_no_elements() {
-        let generated = crate::maud::bundle_head("/assets/bundle.abc.js", &[]).to_string();
+        let generated = crate::maud::bundle_head("/assets/bundle.abc.js", &[], &[]).to_string();
         assert!(generated.contains("modulepreload"));
         assert!(!generated.contains("style"));
         assert!(!generated.contains("whenDefined"));
+    }
+
+    #[test]
+    fn bundle_head_markup_prepends_configured_stylesheets() {
+        let styles = vec!["/assets/bundle.1234567890ab.css".to_owned()];
+        let generated = crate::maud::bundle_head("/assets/bundle.abc.js", &styles, &[]).to_string();
+        assert!(generated.contains(
+            r#"<link rel=\"stylesheet\" href=\"/assets/bundle.1234567890ab.css\"><link rel=\"modulepreload\" href=\"/assets/bundle.abc.js\">"#
+        ));
     }
 }

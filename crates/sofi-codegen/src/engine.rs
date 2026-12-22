@@ -320,6 +320,8 @@ pub struct PreparedModule<'a> {
     pub dependencies: &'a [Element],
     /// Import map and preload hints, omitted for a bundle loader.
     pub imports: Option<ModuleImports<'a>>,
+    /// Public stylesheet URLs in package declaration order.
+    pub stylesheets: &'a [String],
     /// Public entry point of a self-contained Maud bundle.
     #[cfg(feature = "maud")]
     pub bundle_url: Option<&'a str>,
@@ -355,6 +357,7 @@ impl<'a> PreparedModule<'a> {
             elements,
             dependencies: &[],
             imports: None,
+            stylesheets: &[],
             #[cfg(feature = "maud")]
             bundle_url: None,
             #[cfg(feature = "maud")]
@@ -573,6 +576,10 @@ fn generate_module(
     let prelude = module_prelude(&context, html.as_ref(), &output.helpers);
     let import_map_code =
         input.imports.as_ref().map(|imports| crate::scripts::import_map(&imports.json));
+    let stylesheets_code = (input.imports.is_some() || !input.stylesheets.is_empty()).then(|| {
+        let urls: Vec<&str> = input.stylesheets.iter().map(String::as_str).collect();
+        crate::scripts::stylesheets(&urls)
+    });
     let tokens_mod = css::tokens_module(input.tokens_css, input.strip_prefix);
     let types = output.items;
     let module_tokens = output.tokens;
@@ -587,6 +594,7 @@ fn generate_module(
         #(#renders)*
         #handles
         #import_map_code
+        #stylesheets_code
         #scripts
         #module_tokens
         #(#helpers)*
@@ -721,6 +729,8 @@ fn backend_items(
         elements: element_code,
         #[cfg(feature = "maud")]
         bundle_url: context.input.bundle_url,
+        #[cfg(feature = "maud")]
+        stylesheets: context.input.stylesheets,
         #[cfg(feature = "maud")]
         data_attributes: context.input.data_attributes,
         #[cfg(any(feature = "maud", feature = "askama"))]

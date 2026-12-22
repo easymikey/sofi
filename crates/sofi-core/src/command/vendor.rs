@@ -79,6 +79,8 @@ pub struct VendorRequest {
     pub packages: Vec<(PackageId, PathBuf)>,
     /// Configured static package assets to keep alongside vendored JS.
     pub assets: Assets,
+    /// Package names in TOML `[dependencies]` declaration order.
+    pub asset_order: Vec<PackageName>,
     /// Optional relative directories or glob patterns from `[vendor].scan`.
     pub scan: Vec<String>,
     /// Configured pre-built package bundles.
@@ -104,6 +106,8 @@ pub struct VendorOutcome {
     pub drift: Vec<PathBuf>,
     /// Public bundle URL (`"<url-prefix>/bundle.<hash>.js"`) when bundled.
     pub bundle_url: Option<String>,
+    /// Public stylesheet URLs in package declaration order.
+    pub stylesheet_urls: Vec<String>,
     /// Summary lines for stdout reporting.
     pub lines: Vec<String>,
 }
@@ -379,6 +383,7 @@ fn plan_vendor_oxc<S: Stage<Settled = S> + Settled>(
                 libraries: project.libraries,
                 packages,
                 assets: project.assets,
+                asset_order: project.dependency_order,
                 scan,
                 bundles: project.bundles,
             };

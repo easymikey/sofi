@@ -173,8 +173,7 @@ pub(in crate::build) fn load(
         data_attributes: config.build.data_attributes.take(),
     };
     let additions = config
-        .dependencies
-        .iter()
+        .ordered_dependencies()
         .map(|(name, dep)| {
             add(&mut project, name, dep, &config)
                 .map_err(|source| BuildError::Library { name: name.clone(), source })

@@ -167,6 +167,7 @@ fn prepare_vendor_step(cached: Cached<SyncInputs>) -> Result<PendingVendor, Erro
         libraries: planned.libraries.clone(),
         packages,
         assets: planned.assets.clone(),
+        asset_order: planned.asset_order.clone(),
         scan: vendor.scan.clone(),
         bundles: planned.bundles.clone(),
     };
@@ -176,10 +177,16 @@ fn prepare_vendor_step(cached: Cached<SyncInputs>) -> Result<PendingVendor, Erro
 fn prepare_generate_step(vendored: Vendored<PendingVendor>) -> PendingGeneration {
     let (PendingVendor { planned, flags, vendor_request }, response) = vendored.into_parts();
     let vendor_dir = vendor_request.as_ref().map(|request| request.dir.as_path());
-    let bundle_url = response
+    let (bundle_url, stylesheet_urls) = response
         .as_ref()
         .and_then(|result| result.as_ref().ok())
-        .and_then(|outcome| outcome.bundle_url.clone());
+        .map(|outcome| {
+            (
+                outcome.bundle_url.clone(),
+                planned.vendor.is_some().then(|| outcome.stylesheet_urls.clone()),
+            )
+        })
+        .unwrap_or((None, None));
     let vendor_report = vendor::outcome_report(vendor_dir, response);
     let generation = GenerationPlan {
         request: CodegenRequest {
@@ -191,6 +198,7 @@ fn prepare_generate_step(vendored: Vendored<PendingVendor>) -> PendingGeneration
             skip_vendor_dir: planned.vendor_dir,
             scan: planned.vendor_scan,
             bundle_url,
+            stylesheet_urls,
         },
         run: RunOptions { check: flags.check, features: false, format: Format::Text },
     };

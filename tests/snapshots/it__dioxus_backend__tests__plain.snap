@@ -179,6 +179,12 @@ pub const IMPORT_MAP: &str = "{\"imports\":{}}";
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`].
 #[allow(dead_code)]
 pub const IMPORT_MAP_TAG: &str = "<script type=\"importmap\">{\"imports\":{}}</script>";
+/// Public URLs of configured stylesheets, in package declaration order.
+#[allow(dead_code)]
+pub const STYLESHEET_URLS: &[&str] = &[];
+/// Concatenated `<link rel="stylesheet" href="...">` tags for [`STYLESHEET_URLS`].
+#[allow(dead_code)]
+pub const STYLESHEET_TAGS: &str = "";
 /// Dioxus components, one per element, named like the element structs.
 #[allow(dead_code)]
 pub mod components {

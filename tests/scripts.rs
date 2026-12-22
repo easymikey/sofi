@@ -337,4 +337,28 @@ mod tests {
         assert!(mod_rs.contains("pub fn render_page<"));
         assert!(mod_rs.contains("#[allow(dead_code)]\n    fn record(self)"));
     }
+
+    #[test]
+    fn stylesheet_urls_emit_constants_and_update_head_tags_and_render_page() {
+        let plain = Elements::new(SHOELACE).generate().unwrap().to_string();
+        assert!(plain.contains("pub const STYLESHEET_URLS: &[&str] = &[];"));
+        assert!(plain.contains("pub const STYLESHEET_TAGS: &str = \"\";"));
+        assert!(!plain.contains("format!(\"{IMPORT_MAP_TAG}{STYLESHEET_TAGS}"));
+
+        let styled = Elements::new(SHOELACE)
+            .stylesheet_urls([
+                "/vendor/z@1.0.0/z.css".to_owned(),
+                "/vendor/a@2.0.0/a.css".to_owned(),
+            ])
+            .generate()
+            .unwrap()
+            .to_string();
+        assert!(styled.contains(
+            "pub const STYLESHEET_URLS: &[&str] = &[\"/vendor/z@1.0.0/z.css\", \"/vendor/a@2.0.0/a.css\"];"
+        ));
+        assert!(styled.contains(
+            "pub const STYLESHEET_TAGS: &str = \"<link rel=\\\"stylesheet\\\" href=\\\"/vendor/z@1.0.0/z.css\\\"><link rel=\\\"stylesheet\\\" href=\\\"/vendor/a@2.0.0/a.css\\\">\";"
+        ));
+        assert!(styled.contains("{IMPORT_MAP_TAG}{STYLESHEET_TAGS}{preloads}"));
+    }
 }

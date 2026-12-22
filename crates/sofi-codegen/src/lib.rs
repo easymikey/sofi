@@ -67,7 +67,7 @@ pub use guard::bundle_head;
 pub use leptos::Leptos;
 #[cfg(feature = "maud")]
 pub use maud::{Maud, TypedMaud};
-pub use scripts::{Script, import_map, registration};
+pub use scripts::{Script, import_map, registration, stylesheets};
 
 /// Emits the escaping writer shared by preload URLs, attributes and text.
 ///

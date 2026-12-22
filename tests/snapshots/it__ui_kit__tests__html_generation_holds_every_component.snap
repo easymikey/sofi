@@ -1281,6 +1281,12 @@ impl ::core::fmt::Display for UiListEvent {
 #[allow(dead_code)]
 /// The `<script type="importmap">` tag of [`IMPORT_MAP`].
 #[allow(dead_code)]
+/// Public URLs of configured stylesheets, in package declaration order.
+#[allow(dead_code)]
+pub const STYLESHEET_URLS: &[&str] = &[];
+/// Concatenated `<link rel="stylesheet" href="...">` tags for [`STYLESHEET_URLS`].
+#[allow(dead_code)]
+pub const STYLESHEET_TAGS: &str = "";
 #[allow(dead_code)]
 impl UiBadge {
     /// The import specifier of the module that defines the tag.
@@ -1593,8 +1599,7 @@ pub fn fouc_css_for(tags: &[Tag]) -> String {
     }
     out
 }
-/// [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of
-/// [`fouc_css_for`], and [`script_tags`] for `tags`.
+/// [`IMPORT_MAP_TAG`], [`preload_tags`], an optional `<style>` block of [`fouc_css_for`], and [`script_tags`] for `tags`.
 #[must_use]
 #[allow(dead_code)]
 pub fn head_tags(tags: &[Tag]) -> String {
