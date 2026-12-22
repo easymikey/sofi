@@ -634,10 +634,10 @@ pub fn preload_tags(tags: &[Tag]) -> String {
         *seen = true;
         queue.extend(tag.dependencies().iter().copied());
         let url = tag.url();
-        if url.is_empty() {
-            continue;
-        }
-        if let Some(url_seen @ false) = seen_urls.get_mut(tag.url_index()) {
+        if let Some(url_seen @ false) = (!url.is_empty())
+            .then(|| seen_urls.get_mut(tag.url_index()))
+            .flatten()
+        {
             *url_seen = true;
             let _ = core::fmt::Write::write_str(
                 &mut out,

@@ -114,13 +114,11 @@ struct ComponentCompileFail;
 
 /// Full Shoelace fixture.
 pub mod library {
-    include!(concat!(env!("OUT_DIR"), "/library.rs"));
-    kitgen::bind_maud!(crate::library);
+    kitgen::include_ui!(crate::library, "/library.rs");
 }
 /// A second kit with renamed tags.
 pub mod ui {
-    include!(concat!(env!("OUT_DIR"), "/ui.rs"));
-    kitgen::bind_maud!(ui);
+    kitgen::include_ui!(ui);
 }
 /// Public consumer API; generated helpers remain local to the defining crate.
 pub fn form() -> maud::Markup {
