@@ -451,9 +451,8 @@ mod tests {
         let violations: Vec<_> = ["sofi", "sofi-codegen", "sofi-fs"]
             .into_iter()
             .flat_map(|name| files(crates.join(name).join("src"), &[], rust_source))
-            .filter(|path| {
-                !hosts.contains(path) && accesses_host(&fixture::read_text(path).unwrap())
-            })
+            .filter(|path| !hosts.contains(path))
+            .filter(|path| accesses_host(&fixture::read_text(path).unwrap()))
             .collect();
         assert!(violations.is_empty(), "direct build-host access in {violations:?}");
     }
