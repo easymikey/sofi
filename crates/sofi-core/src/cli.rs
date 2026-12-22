@@ -6,8 +6,17 @@
 mod parse;
 mod reference;
 
-pub use self::{parse::binary_command, reference::reference};
+#[cfg(test)]
+use alloc::collections::BTreeMap;
+use std::{ffi::OsStr, path::PathBuf};
 
+use clap::builder::{
+    StringValueParser, TypedValueParser,
+    styling::{AnsiColor, Styles},
+};
+use sofi_types::registry_url::RegistryUrl;
+
+pub use self::{parse::binary_command, reference::reference};
 // The flags of the commands the binary still runs itself: it names them here.
 pub use crate::command::{
     add::{Add, Spec},
@@ -27,17 +36,6 @@ pub use crate::command::{
     vendor::Vendor,
     why::Why,
 };
-
-#[cfg(test)]
-use alloc::collections::BTreeMap;
-use std::{ffi::OsStr, path::PathBuf};
-
-use clap::builder::{
-    StringValueParser, TypedValueParser,
-    styling::{AnsiColor, Styles},
-};
-use sofi_types::registry_url::RegistryUrl;
-
 #[cfg(test)]
 use crate::file::{self, File};
 use crate::{

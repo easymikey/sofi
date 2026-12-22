@@ -12,10 +12,9 @@ use oxc_resolver::{FileSystem, FileSystemOs};
 #[cfg(feature = "packages")]
 use serde::{Deserialize, de::IgnoredAny};
 #[cfg(feature = "packages")]
-use sofi_types::{cargo_toml::CargoToml, integrity::Integrity, pin::Pins};
-
-#[cfg(feature = "packages")]
 use sofi_types::codegen::Error;
+#[cfg(feature = "packages")]
+use sofi_types::{cargo_toml::CargoToml, integrity::Integrity, pin::Pins};
 
 pub(crate) mod exports;
 #[cfg(test)]
@@ -306,14 +305,17 @@ pub(crate) fn sofi_toml_pins(dir: &Path) -> Result<Option<(PathBuf, Pins)>, Erro
 #[cfg(test)]
 #[cfg(feature = "packages")]
 mod tests {
-    use crate::packages::{Cache, PackageDir, sofi_toml_pins, user_root};
-    use crate::test_support::integrity;
-    use sofi_test_common::fixture;
-    use sofi_types::codegen::Error;
-    use sofi_types::{integrity::Integrity, package_name::PackageName};
     use std::{
         io,
         path::{Path, PathBuf},
+    };
+
+    use sofi_test_common::fixture;
+    use sofi_types::{codegen::Error, integrity::Integrity, package_name::PackageName};
+
+    use crate::{
+        packages::{Cache, PackageDir, sofi_toml_pins, user_root},
+        test_support::integrity,
     };
 
     /// The cache root when the environment holds `vars`.

@@ -70,8 +70,9 @@
 
 use std::path::PathBuf;
 
-pub use crate::{Codegen, Errors};
 pub use sofi_codegen::Leptos;
+
+pub use crate::{Codegen, Errors};
 
 /// The elements of a manifest, generated with [`Leptos`].
 pub type Elements = crate::Elements<Leptos>;

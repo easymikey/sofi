@@ -12,22 +12,24 @@ pub use trace::reachable_package_files;
 
 #[cfg(test)]
 mod tests {
-    use crate::build::bundle::{
-        error::BundleError,
-        link::{BundledJs, bundle_esm, minify_esm},
-        registry::{PackageRegistry, browser_resolver, canonicalize_or_keep, preloaded},
-        trace::reachable_package_files,
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        fmt::Write as _,
+        path::{Path, PathBuf},
     };
+
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;
     use oxc_span::SourceType;
     use sha2::{Digest as _, Sha256};
     use sofi_test_common::fixture;
     use sofi_types::package_name::PackageId;
-    use std::{
-        collections::{BTreeMap, BTreeSet},
-        fmt::Write as _,
-        path::{Path, PathBuf},
+
+    use crate::build::bundle::{
+        error::BundleError,
+        link::{BundledJs, bundle_esm, minify_esm},
+        registry::{PackageRegistry, browser_resolver, canonicalize_or_keep, preloaded},
+        trace::reachable_package_files,
     };
 
     #[rstest::rstest]

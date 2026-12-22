@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sofi_codegen::ir::{Element, Slot, ValueKind};
 pub use sofi_types::lint::{MarkupFinding, Syntax};
 
 use crate::GeneratedModule;
-use sofi_codegen::ir::{Element, Slot, ValueKind};
 
 /// Checks HTML and maud markup against the elements and tags of a [`GeneratedModule`].
 ///
@@ -388,9 +388,12 @@ fn is_doc_comment(source: &str, token: &proc_macro2::TokenTree) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::lint::{Linter, html_tags, maud_invocations::maud_tags};
-    use crate::plan::elements::html;
     use sofi_types::lint::{MarkupFinding, Syntax};
+
+    use crate::{
+        lint::{Linter, html_tags, maud_invocations::maud_tags},
+        plan::elements::html,
+    };
 
     type ExpectedAttr<'a> = (&'a str, Option<&'a str>);
     type ExpectedTag<'a> = (&'a str, &'a [ExpectedAttr<'a>]);

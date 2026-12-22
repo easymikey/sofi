@@ -35,8 +35,9 @@ impl GenerationError {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::error::GenerationError;
     use sofi_types::codegen::Errors;
+
+    use crate::engine::error::GenerationError;
 
     #[test]
     fn an_internal_error_prints_its_detail_on_one_line() {

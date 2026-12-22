@@ -43,6 +43,9 @@ pub mod secret;
 #[cfg(feature = "cli")]
 mod stack;
 
+#[cfg(feature = "config")]
+use core::fmt;
+
 #[cfg(feature = "cli")]
 pub use cli::{Cli, Round, Subcommand, execute};
 #[cfg(feature = "cli")]
@@ -56,9 +59,6 @@ pub use sofi_types::{
     codegen, exports, integrity, package_json, package_name, paths, pin, range, registry_url,
     validated,
 };
-
-#[cfg(feature = "config")]
-use core::fmt;
 
 #[cfg(all(test, feature = "config"))]
 type TestResult<T = ()> = Result<T, Box<dyn core::error::Error>>;

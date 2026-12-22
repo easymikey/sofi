@@ -1,10 +1,11 @@
 //! Failures of the Cargo adapter, before an error is rendered by a build script.
+use std::{error, fmt, io, path::PathBuf};
+
 use sofi_core::{config::Problem, diagnostics};
 use sofi_types::{
     codegen::{Error, Errors},
     package_name::{PackageId, PackageName},
 };
-use std::{error, fmt, io, path::PathBuf};
 
 /// The stage that stopped a Cargo bundle build. Match variants to suggest a repair;
 /// retain the source error when reporting a filesystem, manifest or codegen failure.
@@ -195,9 +196,10 @@ fn cause_ref<'a, T: error::Error + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use crate::build::error::BuildError;
     use sofi_test_common::fixture;
     use sofi_types::codegen::{Error, Errors};
+
+    use crate::build::error::BuildError;
 
     #[test]
     fn build_script_reports_generator_codes_in_source_order_without_changing_display() {

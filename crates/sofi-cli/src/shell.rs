@@ -9,7 +9,6 @@ pub(crate) mod listing;
 pub(crate) mod registry;
 
 use sofi_core::fetch::{self, RegistryError};
-
 #[cfg(test)]
 use sofi_core::{
     npmrc::Registries,

@@ -24,10 +24,23 @@ mod scripts;
 pub mod tooling;
 mod union;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::rc::Rc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    rc::Rc,
+};
 
+#[cfg(feature = "build")]
+pub use bundle::bundle_source;
+use element::{ElementFields, NamedElement};
+use error::GenerationError;
+#[cfg(feature = "pretty")]
+pub use files::{Gating, Link, ModuleLayout};
+#[cfg(any(feature = "leptos", feature = "dioxus"))]
+use ident::TypeNames;
+use json::TypeEmitter;
+use plan::ModuleNames;
+use pretty::{Bodies, VerifiedBodies};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 #[cfg(feature = "maud")]
@@ -39,6 +52,7 @@ use sofi_types::{
 
 #[cfg(any(all(test, feature = "pretty"), feature = "leptos", feature = "dioxus"))]
 use crate::backend::ComponentPlan;
+pub use crate::backend::Scripts;
 use crate::{
     backend::{
         Backend, BackendOutput, ElementCode, Erased, Interop, ModuleCode, Setters, WriterHelper,
@@ -48,19 +62,6 @@ use crate::{
         ValueKind,
     },
 };
-use element::{ElementFields, NamedElement};
-use error::GenerationError;
-#[cfg(any(feature = "leptos", feature = "dioxus"))]
-use ident::TypeNames;
-use json::TypeEmitter;
-use plan::ModuleNames;
-use pretty::{Bodies, VerifiedBodies};
-
-pub use crate::backend::Scripts;
-#[cfg(feature = "build")]
-pub use bundle::bundle_source;
-#[cfg(feature = "pretty")]
-pub use files::{Gating, Link, ModuleLayout};
 
 // Consecutive ordinals distinguish a first sighting from a repeat without a second lookup.
 type Seen<T> = BTreeMap<T, usize>;
@@ -884,6 +885,8 @@ impl WriterHelper {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(feature = "tooling", feature = "build"))]
+    use sofi_types::codegen::Loader;
     use sofi_types::reconcile::GENERATED_HEADER;
 
     #[cfg(all(feature = "tooling", feature = "build"))]
@@ -896,8 +899,6 @@ mod tests {
             ValueKind, ValueType,
         },
     };
-    #[cfg(all(feature = "tooling", feature = "build"))]
-    use sofi_types::codegen::Loader;
 
     #[test]
     fn manifest_names_stay_on_the_header_line() {

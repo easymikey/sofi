@@ -227,8 +227,10 @@ fn has_generated_text(
 mod tests {
     use std::{fs, io};
 
-    use crate::output::{OutputStatus, compare_output, snapshot_output, unchanged};
-    use crate::stage::OutputSnapshot;
+    use crate::{
+        output::{OutputStatus, compare_output, snapshot_output, unchanged},
+        stage::OutputSnapshot,
+    };
 
     #[test]
     fn comparison_reports_read_errors_instead_of_a_mismatch() {

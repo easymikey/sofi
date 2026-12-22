@@ -12,6 +12,7 @@ mod output;
 mod stage;
 mod watch;
 
+pub use std::fs::{DirEntry, File, Metadata};
 #[cfg(feature = "packages")]
 use std::io::Write as _;
 use std::{
@@ -22,7 +23,6 @@ use std::{
 
 pub use output::{OutputStatus, compare_output, module_siblings, snapshot_output, unchanged};
 pub use stage::{OutputSnapshot, StagedFile};
-pub use std::fs::{DirEntry, File, Metadata};
 pub use watch::absent_watch_path;
 
 const MAX_TEXT_FILE_BYTES: u32 = 64 * 1024 * 1024;

@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests {
-    use sofi_test_common::fixture;
     use std::{
         collections::{BTreeMap, BTreeSet},
         error::Error,
@@ -9,6 +8,7 @@ mod tests {
 
     use rstest::rstest;
     use sofi::{Codegen, Errors, Input, OutputFilePlan, html::Elements, reconcile};
+    use sofi_test_common::fixture;
 
     use crate::support::parsed;
 

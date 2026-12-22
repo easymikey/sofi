@@ -1,12 +1,12 @@
 //! Three-valued structural assignability for `extends` and utility types.
 
-use crate::model::eval::ir::{
-    EvalObject, EvalTupleElem, EvalType, ObjectLayer, PropKey, TupleKind, object_is_empty,
-};
-use crate::model::eval::object;
-use crate::model::eval::template;
-use crate::model::eval::{EvalState, tick_state};
 use sofi_codegen::ir::Presence;
+
+use crate::model::eval::{
+    EvalState,
+    ir::{EvalObject, EvalTupleElem, EvalType, ObjectLayer, PropKey, TupleKind, object_is_empty},
+    object, template, tick_state,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::model::eval) enum Extends {

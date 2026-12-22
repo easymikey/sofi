@@ -5,17 +5,16 @@
 use core::fmt;
 use std::path::PathBuf;
 
-pub use sofi_types::{
-    diff::{Change, Magnitude},
-    element::{InvalidTagName, TagName},
-    lint::{MarkupFinding, Syntax},
-};
-
 use sofi_types::{
     codegen::{RenameRule, TagGlob},
     integrity::Integrity,
     package_name::PackageId,
     pin::Pins,
+};
+pub use sofi_types::{
+    diff::{Change, Magnitude},
+    element::{InvalidTagName, TagName},
+    lint::{MarkupFinding, Syntax},
 };
 
 use crate::file;

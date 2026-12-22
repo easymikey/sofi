@@ -1,7 +1,8 @@
+use std::{collections::BTreeMap, env, error::Error, fs, path::PathBuf};
+
 use kitgen::{Codegen, Elements, maud::TypedMaud};
 use proc_macro2::{LexError, TokenStream};
 use quote::quote;
-use std::{collections::BTreeMap, env, error::Error, fs, path::PathBuf};
 
 const MANIFEST: &str = "../fixtures/shoelace-2.20.1.json";
 fn main() -> Result<(), Box<dyn Error>> {

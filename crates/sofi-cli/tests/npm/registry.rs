@@ -14,13 +14,18 @@ fn added_pins(output: &Output) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{io, path::Path, process::Command};
+    use std::{
+        io,
+        path::Path,
+        process::{Command, Output},
+    };
 
     use rstest::rstest;
 
-    use crate::npm::registry::added_pins;
-    use crate::support::{MiniRegistry, add, cached_dir, stderr, stdout};
-    use std::process::Output;
+    use crate::{
+        npm::registry::added_pins,
+        support::{MiniRegistry, add, cached_dir, stderr, stdout},
+    };
 
     fn sofi(project: &Path, args: &[&str]) -> io::Result<Output> {
         Command::new(env!("CARGO_BIN_EXE_sofi"))

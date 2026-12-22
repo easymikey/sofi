@@ -1,17 +1,22 @@
 //! Indexed access and `keyof` across objects, arrays, tuples and unions.
 
-use crate::model::eval::expression::eval_ts_type;
-use crate::model::eval::ir::{
-    EvalObject, EvalTupleElem, EvalType, NumKey, ObjectLayer, PropKey, TupleKind, eval_key,
-    make_union, number_literal, union_items,
-};
-use crate::model::eval::object;
-use crate::model::eval::template::TemplatePattern;
-use crate::model::eval::{EvalScope, EvalState, record_cutoff, tick_state};
+use std::collections::BTreeSet;
+
 use oxc_ast::ast::{TSIndexedAccessType, TSTypeOperator, TSTypeOperatorOperator};
 use oxc_ecmascript::ToUint32 as _;
 use sofi_codegen::ir::Presence;
-use std::collections::BTreeSet;
+
+use crate::model::eval::{
+    EvalScope, EvalState,
+    expression::eval_ts_type,
+    ir::{
+        EvalObject, EvalTupleElem, EvalType, NumKey, ObjectLayer, PropKey, TupleKind, eval_key,
+        make_union, number_literal, union_items,
+    },
+    object, record_cutoff,
+    template::TemplatePattern,
+    tick_state,
+};
 
 pub(in crate::model::eval) fn eval_indexed_access<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,

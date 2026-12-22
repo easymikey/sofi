@@ -5,11 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::build::bundle::error::BundleError;
-use crate::build::bundle::registry::{
-    BrowserResolver, PackageRegistry, canonicalize_or_keep, registry_resolver,
-};
-use crate::packages::exports::{is_relative_or_internal, split_bare};
 use oxc_allocator::Allocator;
 use oxc_ast::{
     AstKind,
@@ -19,6 +14,14 @@ use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{SourceType, Span};
 use sofi_types::package_name::PackageName;
+
+use crate::{
+    build::bundle::{
+        error::BundleError,
+        registry::{BrowserResolver, PackageRegistry, canonicalize_or_keep, registry_resolver},
+    },
+    packages::exports::{is_relative_or_internal, split_bare},
+};
 
 /// Traces all files reachable from `entry_specifiers` across `registry`, returning
 /// `(package_root -> BTreeSet<relative_file_path>)` for `--used` vendoring.

@@ -5,9 +5,9 @@ fn generated() -> String {
 
 #[cfg(test)]
 mod tests {
-    use sofi_compile_tests::for_html::button_serde::{SlButtonSize, SlButtonType, SlButtonVariant};
-    use sofi_compile_tests::for_html::json::{
-        XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue,
+    use sofi_compile_tests::for_html::{
+        button_serde::{SlButtonSize, SlButtonType, SlButtonVariant},
+        json::{XData, XDataItems, XDataItemsTags, XDataJob, XDataList, XDataPoint, XDataValue},
     };
 
     use crate::json::generated;

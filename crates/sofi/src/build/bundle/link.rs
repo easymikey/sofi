@@ -2,18 +2,14 @@
 
 use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
-use crate::build::bundle::{
-    error::BundleError,
-    registry::PackageRegistry,
-    trace::{ModuleGraph, ParsedModule, trace_graph},
-};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::ImportDeclarationSpecifier::{
-    ImportDefaultSpecifier, ImportNamespaceSpecifier, ImportSpecifier,
-};
 use oxc_ast::{
     ast::{
-        ExportDefaultDeclarationKind, Expression, ModuleDeclaration, ModuleExportName, Statement,
+        ExportDefaultDeclarationKind, Expression,
+        ImportDeclarationSpecifier::{
+            ImportDefaultSpecifier, ImportNamespaceSpecifier, ImportSpecifier,
+        },
+        ModuleDeclaration, ModuleExportName, Statement,
     },
     builder::AstBuilder,
 };
@@ -24,6 +20,12 @@ use oxc_minifier::{Minifier, MinifierOptions};
 use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::{GetSpan as _, SourceType, Span};
+
+use crate::build::bundle::{
+    error::BundleError,
+    registry::PackageRegistry,
+    trace::{ModuleGraph, ParsedModule, trace_graph},
+};
 
 /// Result of bundling and minifying the reachable ESM graph.
 #[derive(Debug, Clone, PartialEq, Eq)]

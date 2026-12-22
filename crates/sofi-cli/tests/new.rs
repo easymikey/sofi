@@ -1,11 +1,12 @@
 #[cfg(test)]
 mod tests {
-    use crate::support::stderr;
     use std::{
         fs,
         path::Path,
         process::{Command, Output},
     };
+
+    use crate::support::stderr;
 
     fn new(parent: &Path, name: &str) -> Output {
         Command::new(env!("CARGO_BIN_EXE_sofi"))

@@ -1,17 +1,19 @@
 //! The persisted selection index uses names assigned by codegen, including collisions and prefixes.
-use crate::build::{
-    error::BuildError,
-    project::{Library, Project},
-};
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use sofi_core::codegen::Backend;
+use sofi_types::element::TagName;
+
 use crate::{
+    build::{
+        error::BuildError,
+        project::{Library, Project},
+    },
     packages::Cache,
     plan::elements::{BundleSource, Elements},
     used::UsedMentions,
 };
-use serde::{Deserialize, Serialize};
-use sofi_core::codegen::Backend;
-use sofi_types::element::TagName;
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
 pub(in crate::build) struct Component {
@@ -237,9 +239,12 @@ mod tests;
 
 #[cfg(test)]
 mod selection_tests {
-    use crate::build::catalog::{Component, EntrySpecifier, Selected, select};
-    use crate::used::{SourceFile, SourceKind, UsedMentions};
     use std::collections::BTreeSet;
+
+    use crate::{
+        build::catalog::{Component, EntrySpecifier, Selected, select},
+        used::{SourceFile, SourceKind, UsedMentions},
+    };
 
     #[test]
     fn duplicate_tags_contribute_all_modules_and_dependencies() {

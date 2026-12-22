@@ -14,13 +14,16 @@ use sofi_core::{
     validated::{self, NonEmptyVec},
 };
 
-use crate::error::{Error, Nested};
-use crate::generate::{
-    CheckedEditorPaths, changes, check_editor_paths, editor_files,
-    job::{self, Job},
-    output_path_errors, read_module_name, report,
+use crate::{
+    error::{Error, Nested},
+    generate::{
+        CheckedEditorPaths, changes, check_editor_paths, editor_files,
+        job::{self, Job},
+        output_path_errors, read_module_name, report,
+    },
+    shell::filesystem,
+    vendor_exec,
 };
-use crate::{shell::filesystem, vendor_exec};
 
 /// What the generator makes of the jobs of `request`, reading dependency types from `cache`;
 /// the lines of every problem of the shell's own when the jobs cannot be run.

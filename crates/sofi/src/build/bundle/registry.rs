@@ -5,12 +5,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::build::bundle::error::BundleError;
-use crate::packages::exports::{ResolverFs, is_relative_or_internal, split_bare};
 use oxc_resolver::{EnforceExtension, ResolveOptions, ResolverGeneric};
 use serde_json::Value;
 use sofi_core::exports::{BROWSER, browser_entry, export_target};
 use sofi_types::package_name::{PackageId, PackageName};
+
+use crate::{
+    build::bundle::error::BundleError,
+    packages::exports::{ResolverFs, is_relative_or_internal, split_bare},
+};
 
 /// A resolved ESM package directory (canonicalized when available on disk).
 #[derive(Debug, Clone)]

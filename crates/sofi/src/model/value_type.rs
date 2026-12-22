@@ -4,9 +4,9 @@ use core::fmt::Write as _;
 
 use oxc_ast::ast::{TSType, TSTypeName, TSTypeReference};
 use oxc_span::GetSpan;
+use sofi_codegen::ir::HostKind;
 
 use crate::model::typescript::{TypeLookup, type_arguments, union_members, unparen};
-use sofi_codegen::ir::HostKind;
 
 /// Partitions a type's top-level union members into `(host_arms, rest_arms)`.
 pub(in crate::model) fn split_host_arms<'a>(
@@ -111,12 +111,16 @@ pub(in crate::model) fn host_name_kind<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::manifest::declarations::{self, Declarations};
-    use crate::model::typescript::{TypeLookup, parse_in, parse_type};
+    use std::path::Path;
+
     use sofi_codegen::ir::{
         Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
     };
-    use std::path::Path;
+
+    use crate::{
+        manifest::declarations::{self, Declarations},
+        model::typescript::{TypeLookup, parse_in, parse_type},
+    };
 
     fn lit(values: &[&str]) -> ValueKind {
         ValueKind::Union(

@@ -5,27 +5,29 @@ use std::collections::btree_map::Entry;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{TSType, TSTypeName};
+use sofi_codegen::ir::{
+    Access, Attribute, AttributeReflection, CssCustomProperty, Deprecated, Detail, Element, Event,
+    HostKind, HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath, Named, Nullish,
+    Property, Slot, SlotKey, Style, ValueKind, ValueType,
+};
 use sofi_types::{
     codegen::Diagnostic,
     element::{InvalidTagName, TagName},
 };
 
-use crate::manifest::{
-    cem::{self, Manifest},
-    declarations::{self, ArenaDeclarations},
-};
-use crate::model::{
-    eval::{analyze_arms_in_arena, analyze_ast_in_arena},
-    typescript::{
-        TypeLookup, parse_type_in_arena, parse_typed_analysis_in, type_arguments, union_members,
-        unparen,
+use crate::{
+    manifest::{
+        cem::{self, Manifest},
+        declarations::{self, ArenaDeclarations},
     },
-    value_type::{has_host_member, split_host_arms, union_text},
-};
-use sofi_codegen::ir::{
-    Access, Attribute, AttributeReflection, CssCustomProperty, Deprecated, Detail, Element, Event,
-    HostKind, HostValue, JsPropertyType, JsonShape, MarkupName, Module, ModulePath, Named, Nullish,
-    Property, Slot, SlotKey, Style, ValueKind, ValueType,
+    model::{
+        eval::{analyze_arms_in_arena, analyze_ast_in_arena},
+        typescript::{
+            TypeLookup, parse_type_in_arena, parse_typed_analysis_in, type_arguments,
+            union_members, unparen,
+        },
+        value_type::{has_host_member, split_host_arms, union_text},
+    },
 };
 
 fn parse_markup_name(tag: &TagName, name: &str) -> Result<MarkupName, Diagnostic> {
@@ -715,9 +717,9 @@ pub(in crate::model) fn noted(
 
 #[cfg(test)]
 mod tests {
-    use crate::manifest::cem::Manifest;
-    use crate::model::from_manifest::elements;
     use sofi_codegen::ir::{Access, ValueKind};
+
+    use crate::{manifest::cem::Manifest, model::from_manifest::elements};
 
     #[test]
     fn inherits_members_and_parents() {

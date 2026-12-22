@@ -1,14 +1,21 @@
 //! Lower evaluated values to host types, JSON shapes and certainty.
 
-use crate::model::eval::index::{IndexKey, index_key};
-use crate::model::eval::ir::{
-    EvalObject, EvalTupleElem, EvalType, ObjectLayer, TupleKind, flatten_eval_union, make_union,
-};
-use crate::model::eval::object;
-use crate::model::eval::{EvalState, MAX_EVAL_DEPTH};
-use crate::model::{TypeCertainty, typescript::TypeAnalysis};
 use sofi_codegen::ir::{
     Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember, ValueKind, ValueType,
+};
+
+use crate::model::{
+    TypeCertainty,
+    eval::{
+        EvalState, MAX_EVAL_DEPTH,
+        index::{IndexKey, index_key},
+        ir::{
+            EvalObject, EvalTupleElem, EvalType, ObjectLayer, TupleKind, flatten_eval_union,
+            make_union,
+        },
+        object,
+    },
+    typescript::TypeAnalysis,
 };
 
 pub(in crate::model::eval) fn to_type_analysis<'a>(

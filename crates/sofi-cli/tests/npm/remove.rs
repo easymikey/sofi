@@ -25,15 +25,18 @@ fn value(dir: &Path, pointer: &str) -> TestResult<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
-    use serde_json::Value;
     #[cfg(unix)]
     use std::io::Write as _;
-
-    use crate::npm::remove::{remove, value};
-    use crate::support::{ICONS, KIT, MiniRegistry, stderr, stdout};
     #[cfg(unix)]
     use std::{path::Path, process::Command};
+
+    use rstest::rstest;
+    use serde_json::Value;
+
+    use crate::{
+        npm::remove::{remove, value},
+        support::{ICONS, KIT, MiniRegistry, stderr, stdout},
+    };
 
     #[test]
     fn removing_preserves_a_locked_config_and_succeeds_on_retry() {

@@ -1,10 +1,10 @@
 //! Resolves only locked cache directories and explicitly configured local inputs.
-use crate::build::{bundle::registry::RegisteredPackage, error::BuildError, invalid};
-use crate::{
-    files::read::{scan_error, scan_metadata},
-    packages::{Cache, PackageDir},
-    used::{SourceFile, SourceKind, UsedMentions},
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::{Path, PathBuf},
 };
+
 use sha2::{Digest as _, Sha256};
 use sofi_codegen::OutputMode;
 use sofi_core::{
@@ -17,10 +17,12 @@ use sofi_types::{
     package_name::{PackageId, PackageName},
     pin::Pins,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-    path::{Path, PathBuf},
+
+use crate::{
+    build::{bundle::registry::RegisteredPackage, error::BuildError, invalid},
+    files::read::{scan_error, scan_metadata},
+    packages::{Cache, PackageDir},
+    used::{SourceFile, SourceKind, UsedMentions},
 };
 
 pub(in crate::build) struct Library {
@@ -583,18 +585,20 @@ mod url_policy_tests {
 
 #[cfg(test)]
 mod fingerprint_tests {
+    #[cfg(unix)]
+    use std::io;
+    use std::{collections::BTreeMap, path::Path};
+
+    use sofi_codegen::OutputMode;
+    #[cfg(unix)]
+    use sofi_test_common::fixture;
+
     use crate::build::project::{KeyInputs, ToolIdentity, fingerprint};
     #[cfg(unix)]
     use crate::{
         build::{error::BuildError, project::load},
         packages::Cache,
     };
-    use sofi_codegen::OutputMode;
-    #[cfg(unix)]
-    use sofi_test_common::fixture;
-    #[cfg(unix)]
-    use std::io;
-    use std::{collections::BTreeMap, path::Path};
 
     #[cfg(unix)]
     #[rstest::rstest]

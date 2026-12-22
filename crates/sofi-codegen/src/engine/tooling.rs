@@ -1,11 +1,12 @@
 //! Queries for consumers that need to predict names and types without emitting a module.
 
+use sofi_types::{codegen::Loader, element::TagName};
+
 use crate::{
     backend::Backend,
     engine::{self, global_attributes, ident, plan},
     ir::{Element, JsPropertyType},
 };
-use sofi_types::{codegen::Loader, element::TagName};
 
 /// Predicts the builder names used by emission before a usage filter prunes the elements.
 ///

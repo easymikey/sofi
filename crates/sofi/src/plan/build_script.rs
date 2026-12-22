@@ -5,12 +5,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sofi_types::reconcile::FeatureTable;
-
-use crate::plan::placement::{Codegen, HeaderFormat, PlacementMetadata, Warnings, WritePlan};
 #[cfg(feature = "pretty")]
 use sofi_codegen::engine::Link;
-use sofi_types::codegen::{Error, Errors, Input};
+use sofi_types::{
+    codegen::{Error, Errors, Input},
+    reconcile::FeatureTable,
+};
+
+use crate::plan::placement::{Codegen, HeaderFormat, PlacementMetadata, Warnings, WritePlan};
 
 /// [`Codegen::run`] with the `OUT_DIR` result and the output given.
 /// Without an `OUT_DIR` nothing is printed: cargo would watch files of a
@@ -210,18 +212,22 @@ impl Write for FailingWriter {
 
 #[cfg(test)]
 mod tests {
-    use crate::plan::build_script::{FailingWriter, print_all, rerun_lines, run_in, warning_lines};
-    #[cfg(feature = "packages")]
-    use crate::plan::build_script::{feature_hint, satisfied_features, warnings};
-    use crate::plan::{
-        elements::html,
-        placement::{Codegen, Warnings},
-    };
-    use sofi_types::codegen::{Error, Input};
-    use sofi_types::reconcile::FeatureTable;
     use std::{
         collections::BTreeSet,
         path::{Path, PathBuf},
+    };
+
+    use sofi_types::{
+        codegen::{Error, Input},
+        reconcile::FeatureTable,
+    };
+
+    #[cfg(feature = "packages")]
+    use crate::plan::build_script::{feature_hint, satisfied_features, warnings};
+    use crate::plan::{
+        build_script::{FailingWriter, print_all, rerun_lines, run_in, warning_lines},
+        elements::html,
+        placement::{Codegen, Warnings},
     };
 
     #[test]

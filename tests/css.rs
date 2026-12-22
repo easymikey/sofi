@@ -1,9 +1,8 @@
 #[cfg(test)]
 mod tests {
+    use css::{CssProperty, Part, Slot, State, XCss, XCssCssProperty, XCssPart, XCssState};
     use sofi_compile_tests::for_html::css;
     use sofi_test_common::fixture;
-
-    use css::{CssProperty, Part, Slot, State, XCss, XCssCssProperty, XCssPart, XCssState};
 
     #[test]
     fn generated_code_snapshot() {

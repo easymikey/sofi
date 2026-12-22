@@ -1,5 +1,6 @@
 //! Attributes forwarded to the root element of a `#[component]` (experimental).
 use core::iter::successors;
+
 use maud::{Markup, PreEscaped, Render};
 use sofi_types::element::is_attribute_name;
 
@@ -117,8 +118,9 @@ fn after_attribute(tail: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::components::Attrs;
     use maud::PreEscaped;
+
+    use crate::components::Attrs;
 
     #[test]
     fn applies_escaped_attributes_to_the_root_tag() {

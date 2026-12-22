@@ -14,10 +14,9 @@ mod markup;
 mod property;
 mod value;
 
-use sofi_types::element::TagName;
-
 pub use markup::{Attribute, InvalidMarkupName, MarkupName, Slot, SlotKey};
 pub use property::{Access, AttributeReflection, JsPropertyType, Property};
+use sofi_types::element::TagName;
 pub use value::{
     AttributeFormat, Field, HostKind, HostValue, JsonShape, Nullish, Presence, UnionMember,
     ValueKind, ValueType,

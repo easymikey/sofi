@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use sofi::dioxus::{Dioxus, Elements};
     use sofi_test_common::fixture;
 
     use crate::support::parsed;
-    use sofi::dioxus::{Dioxus, Elements};
 
     #[test]
     fn binding_locals_preserve_manifest_prop_names() {

@@ -1,47 +1,51 @@
 //! Resolve names, imports and type queries, binding and caching alias instances.
 
-use crate::manifest::declarations::{
-    ArenaDeclarations, ArenaTarget, Declarations, Namespace, TargetQuery,
-};
-#[cfg(test)]
-use crate::manifest::declarations::{Chain, LookupOutcome, ResolvedType};
-use crate::model::eval::builtin::eval_builtin_type;
-use crate::model::eval::expression::{enum_object, eval_array, eval_const_expr, eval_ts_type};
-use crate::model::eval::index::index_by_key;
-use crate::model::eval::ir::{
-    EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
-    prop_key_string,
-};
-#[cfg(test)]
-use crate::model::eval::lower::to_type_analysis;
-use crate::model::eval::object::eval_members;
-use crate::model::eval::printer::format_ts_type;
-#[cfg(test)]
-use crate::model::eval::root_eval_ctx;
-use crate::model::eval::{
-    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, MAX_EVAL_DEPTH, env_lookup, push_frame,
-    record_cutoff, span_pair,
-};
-#[cfg(test)]
-use crate::model::typescript::TypeLookup;
-use crate::model::typescript::{local_reference_module, type_arguments, unparen};
-use crate::model::value_type::host_name_kind;
-#[cfg(test)]
-use crate::model::{TypeCertainty, typescript::TypeAnalysis};
+use std::{collections::BTreeSet, path::Path, rc::Rc};
+
 #[cfg(test)]
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Expression, TSImportType, TSImportTypeQualifier, TSInterfaceHeritage, TSSignature, TSType,
     TSTypeName, TSTypeParameter, TSTypeQuery, TSTypeQueryExprName, TSTypeReference,
 };
-use oxc_span::GetSpan;
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 use sofi_codegen::ir::HostValue;
 #[cfg(test)]
 use sofi_codegen::ir::{Nullish, ValueKind, ValueType};
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::rc::Rc;
+
+#[cfg(test)]
+use crate::manifest::declarations::{Chain, LookupOutcome, ResolvedType};
+#[cfg(test)]
+use crate::model::eval::lower::to_type_analysis;
+#[cfg(test)]
+use crate::model::eval::root_eval_ctx;
+#[cfg(test)]
+use crate::model::typescript::TypeLookup;
+#[cfg(test)]
+use crate::model::{TypeCertainty, typescript::TypeAnalysis};
+use crate::{
+    manifest::declarations::{
+        ArenaDeclarations, ArenaTarget, Declarations, Namespace, TargetQuery,
+    },
+    model::{
+        eval::{
+            BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, MAX_EVAL_DEPTH,
+            builtin::eval_builtin_type,
+            env_lookup,
+            expression::{enum_object, eval_array, eval_const_expr, eval_ts_type},
+            index::index_by_key,
+            ir::{
+                EvalObject, EvalType, EvalUnion, eval_key, from_union_members, make_intersection,
+                prop_key_string,
+            },
+            object::eval_members,
+            printer::format_ts_type,
+            push_frame, record_cutoff, span_pair,
+        },
+        typescript::{local_reference_module, type_arguments, unparen},
+        value_type::host_name_kind,
+    },
+};
 
 const MAX_SELF_RECURSION: usize = 16;
 

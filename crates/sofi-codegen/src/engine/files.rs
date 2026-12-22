@@ -785,10 +785,13 @@ mod tests {
     use quote::ToTokens as _;
     use syn::parse_quote;
 
-    use crate::engine::files::{Gating, Link, ModuleLayout, closure, partition_items, split};
     use crate::{
         backend::{ComponentPlan, ComponentRole, ComponentSupport},
-        engine::{ModuleSource, pretty::Bodies},
+        engine::{
+            ModuleSource,
+            files::{Gating, Link, ModuleLayout, closure, partition_items, split},
+            pretty::Bodies,
+        },
         ir::{Element, Module, ModuleSpecifier, Style},
     };
 

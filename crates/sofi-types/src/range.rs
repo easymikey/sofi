@@ -2,13 +2,12 @@
 
 use core::{fmt, str::FromStr};
 
-use crate::integrity::Algorithm;
-
-#[cfg(feature = "config")]
-use crate::registry_url::RedactedUrl;
-
 // Already parsed and `Ord`; a wrapper would only forward.
 pub use nodejs_semver::Version;
+
+use crate::integrity::Algorithm;
+#[cfg(feature = "config")]
+use crate::registry_url::RedactedUrl;
 
 // Values pasted into the wrong configuration field can still contain URL
 // credentials. Keep the original value for API callers, not for display.

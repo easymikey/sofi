@@ -9,13 +9,14 @@ use std::{
 };
 
 use oxc_allocator::Allocator;
-use oxc_resolver::FileMetadata;
 use oxc_resolver::{
-    FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions, ResolverGeneric,
+    FileMetadata, FileSystem, FileSystemOs, ResolveContext, ResolveError, ResolveOptions,
+    ResolverGeneric,
 };
-use sofi_types::paths::normal;
 use sofi_types::{
+    codegen::{Diagnostic, Error},
     exports::{BROWSER, reverse_export},
+    paths::normal,
     pin::Pins,
 };
 
@@ -25,7 +26,6 @@ use crate::manifest::declarations::{
 };
 #[cfg(feature = "packages")]
 use crate::packages::Cache;
-use sofi_types::codegen::{Diagnostic, Error};
 
 /// Use the same filesystem for Oxc probes, boundary checks and declaration reads.
 pub(crate) trait PackageFs: FileSystem + Clone + 'static {
@@ -789,23 +789,13 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Err
 
 #[cfg(test)]
 mod tests {
-    use crate::manifest::declarations::{DeclarationSource, LoadedDeclarations, Resolution};
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+    };
     #[cfg(unix)]
-    use crate::packages::exports::first_file_candidate;
-    use crate::packages::exports::{
-        Boundary, DeclarationSources, Library, Loader, PackageFs, PackageRoots, VirtualPackageFs,
-        build_dts_resolver, declarations, declarations_with_fs, is_typescript, resolve, within,
-    };
-    #[cfg(feature = "packages")]
-    use crate::test_support::integrity;
-    #[cfg(feature = "packages")]
-    use crate::{
-        manifest::declarations::UncachedPackage,
-        packages::{
-            Cache,
-            exports::{ResolverFs, files_in},
-        },
-    };
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
     use oxc_allocator::Allocator;
     #[cfg(feature = "packages")]
     use oxc_resolver::FileSystem as _;
@@ -819,12 +809,27 @@ mod tests {
         codegen::Diagnostic,
         pin::{Pin, Pins},
     };
-    use std::{
-        collections::BTreeMap,
-        path::{Path, PathBuf},
-    };
+
     #[cfg(unix)]
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    use crate::packages::exports::first_file_candidate;
+    #[cfg(feature = "packages")]
+    use crate::test_support::integrity;
+    #[cfg(feature = "packages")]
+    use crate::{
+        manifest::declarations::UncachedPackage,
+        packages::{
+            Cache,
+            exports::{ResolverFs, files_in},
+        },
+    };
+    use crate::{
+        manifest::declarations::{DeclarationSource, LoadedDeclarations, Resolution},
+        packages::exports::{
+            Boundary, DeclarationSources, Library, Loader, PackageFs, PackageRoots,
+            VirtualPackageFs, build_dts_resolver, declarations, declarations_with_fs,
+            is_typescript, resolve, within,
+        },
+    };
 
     #[rstest]
     #[case::ts("/a/index.ts", true)]

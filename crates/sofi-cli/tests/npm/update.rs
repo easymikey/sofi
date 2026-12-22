@@ -34,11 +34,14 @@ fn loosen_ranges(dir: &Path) -> TestResult {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use rstest::rstest;
 
-    use crate::npm::update::{loosen_ranges, update, value};
-    use crate::support::{AddRun, KIT, MiniRegistry, cached_dir, stderr, stdout};
-    use std::path::Path;
+    use crate::{
+        npm::update::{loosen_ranges, update, value},
+        support::{AddRun, KIT, MiniRegistry, cached_dir, stderr, stdout},
+    };
 
     /// A project that added `specs` (each asking `~1.0.0`, which pins 1.0.0).
     fn added(registry: &MiniRegistry, specs: &[&str]) -> AddRun {

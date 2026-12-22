@@ -58,8 +58,9 @@
 
 use std::path::PathBuf;
 
-pub use crate::{Codegen, Errors};
 pub use sofi_codegen::{Maud, TypedMaud};
+
+pub use crate::{Codegen, Errors};
 
 /// The elements of a manifest, generated with [`Maud`].
 pub type Elements = crate::Elements<Maud>;

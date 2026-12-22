@@ -1135,15 +1135,15 @@ fn collect_dependencies<'a>(
 mod tests {
     use rstest::rstest;
     use sofi_codegen::ir::{Element, Module, ModuleSpecifier, Style};
-
-    use crate::plan::elements::{
-        Rename, Renamer, SelectionGlobs, collect_dependencies, first_by_tag, html,
-    };
     #[cfg(feature = "tooling")]
     use sofi_types::codegen::Loader;
     use sofi_types::{
         codegen::{Diagnostic, RenameRule, TagGlob},
         element::TagName,
+    };
+
+    use crate::plan::elements::{
+        Rename, Renamer, SelectionGlobs, collect_dependencies, first_by_tag, html,
     };
 
     #[test]

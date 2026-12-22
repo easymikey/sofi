@@ -1,17 +1,7 @@
 //! Build literal and mapped layers and evaluate their properties on demand.
 
-use crate::model::eval::expression::eval_ts_type;
-use crate::model::eval::index::{IndexKey, index_key};
-use crate::model::eval::ir::{
-    AstField, EvalObject, EvalType, FieldBody, LayerCtx, LazyValue, MappedGroup, NotLiteralKey,
-    ObjectLayer, PropKey, flatten_eval_union, make_union, object_with_index_sig, prop_key_numeric,
-    prop_key_string, union_items,
-};
-use crate::model::eval::template;
-use crate::model::eval::{
-    BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState, push_frame, span_pair,
-};
-use crate::model::typescript::unparen;
+use std::rc::Rc;
+
 use oxc_ast::ast::{
     PropertyKey, TSIndexSignature, TSMappedType, TSMappedTypeModifierOperator, TSPropertySignature,
     TSSignature, TSType, TSTypeOperatorOperator,
@@ -19,7 +9,21 @@ use oxc_ast::ast::{
 use oxc_ecmascript::PropName as _;
 use oxc_span::GetSpan;
 use oxc_syntax::number::ToJsString as _;
-use std::rc::Rc;
+
+use crate::model::{
+    eval::{
+        BoundParam, EnvFrame, EvalCtx, EvalScope, EvalState,
+        expression::eval_ts_type,
+        index::{IndexKey, index_key},
+        ir::{
+            AstField, EvalObject, EvalType, FieldBody, LayerCtx, LazyValue, MappedGroup,
+            NotLiteralKey, ObjectLayer, PropKey, flatten_eval_union, make_union,
+            object_with_index_sig, prop_key_numeric, prop_key_string, union_items,
+        },
+        push_frame, span_pair, template,
+    },
+    typescript::unparen,
+};
 
 pub(in crate::model::eval) fn eval_members<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,

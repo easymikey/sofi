@@ -8,19 +8,21 @@ mod error;
 pub use error::BuildError;
 mod project;
 
-use crate::{
-    build_host, files::write::link_under, packages::Cache, plan::elements::Elements,
-    used::UsedMentions,
+use std::{
+    collections::BTreeSet,
+    io::{self, Write as _},
+    path::{Path, PathBuf},
 };
+
 use catalog::Component;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sofi_codegen::{Backend, OutputMode};
 use sofi_fs::is_file;
-use std::{
-    collections::BTreeSet,
-    io::{self, Write as _},
-    path::{Path, PathBuf},
+
+use crate::{
+    build_host, files::write::link_under, packages::Cache, plan::elements::Elements,
+    used::UsedMentions,
 };
 
 const fn output_mode() -> OutputMode {
@@ -313,8 +315,9 @@ fn cache_inputs(
 
 #[cfg(test)]
 mod cache_inputs_tests {
-    use crate::build::cache_inputs;
     use std::path::PathBuf;
+
+    use crate::build::cache_inputs;
 
     #[rstest::rstest]
     #[case(Some("XDG_CACHE_HOME"), &["XDG_CACHE_HOME"])]
@@ -334,9 +337,11 @@ mod cache_inputs_tests {
 
 #[cfg(test)]
 mod warning_tests {
-    use crate::build::sync_project;
-    use sofi_test_common::fixture;
     use std::path::Path;
+
+    use sofi_test_common::fixture;
+
+    use crate::build::sync_project;
 
     #[test]
     fn no_selection_only_warns_about_markup_tags_on_cold_and_warm_builds() {
@@ -403,6 +408,14 @@ mod warning_tests {
 
 #[cfg(test)]
 mod plan_tests {
+    use std::{
+        collections::BTreeSet,
+        io,
+        path::{Path, PathBuf},
+    };
+
+    use sofi_test_common::fixture;
+
     #[cfg(unix)]
     use crate::build::write_changed;
     use crate::{
@@ -412,12 +425,6 @@ mod plan_tests {
         },
         packages::Cache,
         used::UsedMentions,
-    };
-    use sofi_test_common::fixture;
-    use std::{
-        collections::BTreeSet,
-        io,
-        path::{Path, PathBuf},
     };
 
     fn unpack_ui(dir: &Path) -> io::Result<()> {

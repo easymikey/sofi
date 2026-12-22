@@ -16,11 +16,14 @@ fn why(dir: &Path, args: &[&str]) -> io::Result<Output> {
 
 #[cfg(test)]
 mod tests {
+    use std::{io, path::Path};
+
     use rstest::rstest;
 
-    use crate::npm::why::why;
-    use crate::support::{ICONS, KIT, MiniRegistry, stderr, stdout};
-    use std::{io, path::Path};
+    use crate::{
+        npm::why::why,
+        support::{ICONS, KIT, MiniRegistry, stderr, stdout},
+    };
 
     #[rstest]
     #[case::text(&["lit"], "@acme/ui-kit > lit\n")]

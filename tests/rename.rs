@@ -3,13 +3,13 @@ mod tests {
     //! The same renames through [`sofi::html::Elements`] on the fixture
     //! files.
 
-    use sofi_test_common::fixture;
     use std::error::Error as StdError;
 
     use rstest::rstest;
+    use sofi::{Diagnostic, Error, Errors, html::Elements};
+    use sofi_test_common::fixture;
 
     use crate::support::parsed;
-    use sofi::{Diagnostic, Error, Errors, html::Elements};
 
     const BUTTON: &str = "fixtures/button.json";
     const SHOELACE: &str = "fixtures/shoelace-2.20.1.json";

@@ -2,14 +2,15 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        manifest::declarations::{self, Declarations, Resolution},
-        model::from_manifest::elements,
-    };
     use sofi_codegen::{
         Leptos,
         engine::{ModuleImports, PreparedModule},
         ir::Element,
+    };
+
+    use crate::{
+        manifest::declarations::{self, Declarations, Resolution},
+        model::from_manifest::elements,
     };
 
     fn getter_body<'a>(code: &'a str, name: &str) -> &'a str {

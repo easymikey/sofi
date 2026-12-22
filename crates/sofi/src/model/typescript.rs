@@ -6,15 +6,17 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{Statement, TSType, TSTypeOperatorOperator};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
+use sofi_codegen::ir::{Nullish, ValueKind, ValueType};
 
 #[cfg(test)]
 use crate::manifest::declarations::DeclarationSource;
-use crate::manifest::{
-    cem,
-    declarations::{self, ArenaDeclarations},
+use crate::{
+    manifest::{
+        cem,
+        declarations::{self, ArenaDeclarations},
+    },
+    model::{TypeCertainty, eval},
 };
-use crate::model::{TypeCertainty, eval};
-use sofi_codegen::ir::{Nullish, ValueKind, ValueType};
 
 /// Combined single-pass analysis result: modelled value type and expansion lattice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,17 +280,15 @@ mod tests {
     use std::path::Path;
 
     use oxc_allocator::Allocator;
+    use sofi_codegen::ir::{Nullish, ValueKind};
 
     use crate::{
         manifest::{
             cem,
             declarations::{self, DeclarationSource, Declarations},
         },
-        model::typescript::TypeLookup,
+        model::typescript::{TypeLookup, parse_typed_analysis_in},
     };
-
-    use crate::model::typescript::parse_typed_analysis_in;
-    use sofi_codegen::ir::{Nullish, ValueKind};
 
     #[rstest::rstest]
     #[case::first_local_wins(Some("first.js"), ValueKind::Number)]

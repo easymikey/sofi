@@ -1,7 +1,9 @@
 //! Resolves the binary's color policy once for human-readable stderr output.
 
-use std::ffi::{OsStr, OsString};
-use std::io::IsTerminal as _;
+use std::{
+    ffi::{OsStr, OsString},
+    io::IsTerminal as _,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ColorChoice {

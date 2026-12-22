@@ -541,10 +541,11 @@ fn attribute_value(attribute: &Attribute, field: &Ident) -> (TokenStream, BTreeS
 
 #[cfg(test)]
 mod tests {
-    use crate::dioxus::{rsx_body, rsx_literal};
     use proc_macro2::TokenStream;
     use quote::quote;
     use rstest::rstest;
+
+    use crate::dioxus::{rsx_body, rsx_literal};
 
     #[rstest]
     #[case::empty(vec![], vec![], "div {\n}")]

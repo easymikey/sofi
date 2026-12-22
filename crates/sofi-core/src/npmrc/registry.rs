@@ -4,8 +4,13 @@ use alloc::collections::BTreeMap;
 
 use sofi_types::registry_url::{RegistryUrl, TarballUrl};
 
-use crate::npmrc::registry::CertificateVerification::{Relaxed, Required};
-use crate::{npmrc::Tokens, secret::Bearer};
+use crate::{
+    npmrc::{
+        Tokens,
+        registry::CertificateVerification::{Relaxed, Required},
+    },
+    secret::Bearer,
+};
 
 /// The registry a package is asked from, and the tokens of `.npmrc` a request
 /// to it may take.

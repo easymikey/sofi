@@ -1,10 +1,12 @@
-use crate::support::TestResult;
-use sofi_core::integrity::Integrity;
 use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+
+use sofi_core::integrity::Integrity;
+
+use crate::support::TestResult;
 
 fn ui_kit() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui-kit")
@@ -71,16 +73,19 @@ fn project_with_library(package_json: &str) -> TestResult<tempfile::TempDir> {
 
 #[cfg(test)]
 mod tests {
-    use crate::sync_and_bundle::{copy_dir_all, fixture};
-    use rstest::rstest;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-
-    use crate::path_dependency::{
-        cache_lit, gen_in, lit_pin, project, project_with_library, sofi_in, ui_kit, vendor,
-    };
-    use crate::support::{TestResult, stderr};
     use std::{io, path::Path, process::Command};
+
+    use rstest::rstest;
+
+    use crate::{
+        path_dependency::{
+            cache_lit, gen_in, lit_pin, project, project_with_library, sofi_in, ui_kit, vendor,
+        },
+        support::{TestResult, stderr},
+        sync_and_bundle::{copy_dir_all, fixture},
+    };
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {

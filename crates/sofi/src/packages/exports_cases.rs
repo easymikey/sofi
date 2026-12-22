@@ -11,7 +11,6 @@
 //! - Cases that differ only by returning an array: sofi returns the first path.
 
 use serde_json::{Value, json};
-
 use sofi_types::exports::export_target;
 
 /// Name, `exports`, subpath, active conditions, the path sofi gives and, for a

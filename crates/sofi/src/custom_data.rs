@@ -1,7 +1,8 @@
 //! What editors show for the elements of a generated module: VS Code custom
 //! data and the like.
-use crate::GeneratedModule;
 use sofi_codegen::ir::{Element, Named, UnionMember};
+
+use crate::GeneratedModule;
 
 /// What editors show for one element: VS Code custom data and the like.
 #[derive(Debug, serde::Serialize)]

@@ -1,19 +1,21 @@
 //! Render source types with capture-avoiding substitution.
 
-use crate::model::eval::{EnvFrame, EvalScope, env_lookup};
-use crate::model::typescript::parse_type_in_arena;
-use crate::model::value_type::write_separated;
 use core::fmt::{self, Write as _};
+use std::{collections::BTreeMap, rc::Rc};
+
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     TSConditionalType, TSIndexedAccessType, TSInferType, TSMappedType, TSOptionalType, TSSignature,
     TSType, TSTypeName, TSTypeParameterDeclaration, TSTypeReference,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::GetSpan;
-use oxc_span::Span;
-use std::collections::BTreeMap;
-use std::rc::Rc;
+use oxc_span::{GetSpan, Span};
+
+use crate::model::{
+    eval::{EnvFrame, EvalScope, env_lookup},
+    typescript::parse_type_in_arena,
+    value_type::write_separated,
+};
 
 /// Copy source spelling except at free type references identified by Oxc.
 pub(in crate::model::eval) fn format_ts_type(

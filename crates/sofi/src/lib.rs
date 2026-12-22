@@ -64,8 +64,9 @@ pub mod custom_data;
 /// Comparing two generated custom-element modules.
 #[cfg(feature = "tooling")]
 pub mod diff {
-    pub use crate::plan::diff::diff;
     pub use sofi_types::diff::{Change, Magnitude};
+
+    pub use crate::plan::diff::diff;
 }
 #[cfg(feature = "askama")]
 pub mod askama;
@@ -214,35 +215,6 @@ impl std::fmt::Display for GeneratedModule {
     }
 }
 
-#[cfg(feature = "maud-macro")]
-#[doc(hidden)]
-pub use sofi_macros::lower_maud;
-
-/// Turns a function into a local component for `maud_html!`.
-///
-/// Generates a builder with one setter per argument and a `maud::Render` implementation.
-/// For larger components, pair `#[component(props)]` (or a `#[props]` parameter) with a
-/// [`Props`] struct instead of positional arguments.
-/// A prop is required unless it is `Option<T>`, `bool`, `children` or has `#[prop(default)]`.
-/// Missing required props prevent rendering at compile time.
-///
-/// # Examples
-///
-/// ```
-/// use maud::{Markup, Render, html};
-///
-/// #[sofi::component]
-/// fn notice(icon: &str, children: Markup) -> Markup {
-///     html! { aside { (icon) (children) } }
-/// }
-///
-/// let notice = Notice::new().icon("lock").children(html! { "Private" });
-/// let output: Markup = notice.render();
-/// assert_eq!(output.into_string(), "<aside>lockPrivate</aside>");
-/// ```
-#[cfg(feature = "experimental-components")]
-pub use sofi_macros::component;
-
 /// Derives a compile-time checked prop builder for a `#[component(props)]` struct.
 ///
 /// Supports the same field conventions as [`component`]: `Option<T>` (`prop=(val)` or
@@ -276,10 +248,36 @@ pub use sofi_macros::component;
 /// ```
 #[cfg(feature = "experimental-components")]
 pub use sofi_macros::Props;
-
 #[cfg(feature = "experimental-htmx")]
 #[doc(hidden)]
 pub use sofi_macros::checked_swap as __checked_swap;
+/// Turns a function into a local component for `maud_html!`.
+///
+/// Generates a builder with one setter per argument and a `maud::Render` implementation.
+/// For larger components, pair `#[component(props)]` (or a `#[props]` parameter) with a
+/// [`Props`] struct instead of positional arguments.
+/// A prop is required unless it is `Option<T>`, `bool`, `children` or has `#[prop(default)]`.
+/// Missing required props prevent rendering at compile time.
+///
+/// # Examples
+///
+/// ```
+/// use maud::{Markup, Render, html};
+///
+/// #[sofi::component]
+/// fn notice(icon: &str, children: Markup) -> Markup {
+///     html! { aside { (icon) (children) } }
+/// }
+///
+/// let notice = Notice::new().icon("lock").children(html! { "Private" });
+/// let output: Markup = notice.render();
+/// assert_eq!(output.into_string(), "<aside>lockPrivate</aside>");
+/// ```
+#[cfg(feature = "experimental-components")]
+pub use sofi_macros::component;
+#[cfg(feature = "maud-macro")]
+#[doc(hidden)]
+pub use sofi_macros::lower_maud;
 #[cfg(feature = "experimental-htmx")]
 #[doc(hidden)]
 pub use sofi_types::htmx::SwapLiteral as __SwapLiteral;

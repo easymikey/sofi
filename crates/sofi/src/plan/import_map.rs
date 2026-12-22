@@ -3,7 +3,6 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde_json::Value;
-
 use sofi_types::{
     codegen::Error,
     exports::{BROWSER, PackagePath, browser_entry, export_target},
@@ -252,20 +251,21 @@ fn export_file(subpath: &str, package_json: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
-    use serde_json::{Value, json};
     use std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
     };
 
-    use crate::plan::import_map::{
-        CachedPackage, DependencyImports, Entries, ImportMap, package_entries,
-    };
+    use rstest::rstest;
+    use serde_json::{Value, json};
     use sofi_types::{
         import_base::{ImportBase, ImportBaseProblem},
         package_name::PackageName,
         pin::{Pin, Pins},
+    };
+
+    use crate::plan::import_map::{
+        CachedPackage, DependencyImports, Entries, ImportMap, package_entries,
     };
 
     /// The package.json and the other files of each package of a cache.

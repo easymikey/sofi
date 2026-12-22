@@ -1,17 +1,19 @@
 //! Materializes the module and its compile-time-known asset table.
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Path, PathBuf},
+};
+
+use sofi_codegen::{Head, HeadMarkup, engine::bundle_source};
+use sofi_core::codegen::Backend;
+
 use crate::build::{
     bundle::link::BundledJs,
     catalog::{Bindings, Component},
     digest, invalid,
     project::Project,
     safe_destination, text_bytes, write_changed,
-};
-use sofi_codegen::{Head, HeadMarkup, engine::bundle_source};
-use sofi_core::codegen::Backend;
-use std::{
-    collections::BTreeSet,
-    io,
-    path::{Path, PathBuf},
 };
 
 fn head_markup(backend: Backend) -> HeadMarkup {
@@ -79,9 +81,10 @@ pub(in crate::build) fn write(
 
 #[cfg(test)]
 mod tests {
-    use crate::build::emit::head_markup;
     use sofi_codegen::{Head, OutputMode, engine::bundle_source};
     use sofi_core::codegen::Backend;
+
+    use crate::build::emit::head_markup;
 
     #[rstest::rstest]
     fn helper_syntax_and_router_presence_follow_the_selected_mode(

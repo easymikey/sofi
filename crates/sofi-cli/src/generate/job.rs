@@ -6,11 +6,11 @@ use std::{
     sync::Arc,
 };
 
+use DirectoryLayout::{Features, Modules};
 use sofi::{Backend, Codegen, Elements, used::UsedMentions};
 use sofi_core::codegen::{self, CodegenSettings, Layout};
 
 use crate::error::Error;
-use DirectoryLayout::{Features, Modules};
 
 /// How a directory of `layout` splits its modules; `None` for one file.
 const fn directory_layout(layout: Layout) -> Option<DirectoryLayout> {
@@ -290,11 +290,16 @@ mod tests {
     use std::{collections::BTreeSet, fmt::Debug};
 
     use clap::ValueEnum as _;
-
-    use crate::error::Error;
-    use crate::generate::job::{Destination, DirectoryLayout, Inputs, Job};
-    use crate::generate::{changes, read_module_name};
     use sofi_core::codegen::{self, CodegenSettings, Layout};
+
+    use crate::{
+        error::Error,
+        generate::{
+            changes,
+            job::{Destination, DirectoryLayout, Inputs, Job},
+            read_module_name,
+        },
+    };
 
     /// A failure value that is not an `Error`, as text.
     fn debug(failure: impl Debug) -> String {

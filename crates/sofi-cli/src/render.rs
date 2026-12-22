@@ -1,16 +1,11 @@
 //! Renders CLI diagnostics. JSON records include a `kind` and the nearest
 //! available help. Only text diagnostics use the stderr color policy.
 
-use core::error::Error;
-use core::fmt;
-use core::iter::successors;
-use core::num::NonZeroUsize;
+use core::{error::Error, fmt, iter::successors, num::NonZeroUsize};
 
 use miette::{Diagnostic, GraphicalReportHandler, GraphicalTheme, Severity, SourceCode};
 use serde_json::{Value, json};
-use sofi_core::diagnostics;
-
-use sofi_core::report::Format;
+use sofi_core::{diagnostics, report::Format};
 
 use crate::color::ColorChoice;
 
@@ -409,9 +404,11 @@ mod tests {
         report::Format,
     };
 
-    use crate::color::ColorChoice;
-    use crate::generate::report::render_errors;
-    use crate::render::{GenerationError, render, render_with_color};
+    use crate::{
+        color::ColorChoice,
+        generate::report::render_errors,
+        render::{GenerationError, render, render_with_color},
+    };
 
     const INVALID_TOML: &str = "[package]\ntoken = 'private-marker' !";
 

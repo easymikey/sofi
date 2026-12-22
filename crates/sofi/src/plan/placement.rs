@@ -13,6 +13,8 @@ use std::{
 
 #[cfg(feature = "pretty")]
 use sofi_codegen::engine::{Gating, Link, ModuleLayout};
+#[cfg(feature = "tooling")]
+use sofi_codegen::ir::Element;
 use sofi_codegen::{Backend, engine::RustFile};
 use sofi_fs::OutputSnapshot;
 use sofi_types::{
@@ -22,17 +24,15 @@ use sofi_types::{
     reconcile::{FeatureConflict, FeatureTable, ForeignFileConflict, ManagedOutput},
 };
 
-use crate::plan::{
-    elements::{Elements, GeneratedSource},
-    reconcile::{OutputFilePlan, compare},
-};
 use crate::{
     GeneratedModule, build_host,
     error::{GenerationError, all, both, check},
     files::write,
+    plan::{
+        elements::{Elements, GeneratedSource},
+        reconcile::{OutputFilePlan, compare},
+    },
 };
-#[cfg(feature = "tooling")]
-use sofi_codegen::ir::Element;
 
 /// Where the modules of several [`Elements`] go, relative to an output root
 /// that the interpreters choose: [`run`](Self::run) takes `OUT_DIR`,
@@ -1001,22 +1001,6 @@ fn counted_placement(path: &str, generation_count: &Arc<AtomicUsize>) -> Codegen
 
 #[cfg(test)]
 mod tests {
-    use sofi_test_common::fixture;
-
-    use crate::plan::{
-        elements::Elements,
-        placement::{
-            BUTTON, Codegen, Destination, HeaderFormat, PlacementMetadata, RelativePath, WritePlan,
-            counted_placement, deduplicate_diagnostics,
-        },
-    };
-    use sofi_codegen::Html;
-    #[cfg(feature = "pretty")]
-    use sofi_codegen::engine::Link;
-    use sofi_types::{
-        codegen::{CodegenOutput, Diagnostic, Errors},
-        reconcile::ManagedOutput,
-    };
     #[cfg(feature = "pretty")]
     use std::path::Path;
     use std::{
@@ -1026,6 +1010,23 @@ mod tests {
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use sofi_codegen::Html;
+    #[cfg(feature = "pretty")]
+    use sofi_codegen::engine::Link;
+    use sofi_test_common::fixture;
+    use sofi_types::{
+        codegen::{CodegenOutput, Diagnostic, Errors},
+        reconcile::ManagedOutput,
+    };
+
+    use crate::plan::{
+        elements::Elements,
+        placement::{
+            BUTTON, Codegen, Destination, HeaderFormat, PlacementMetadata, RelativePath, WritePlan,
+            counted_placement, deduplicate_diagnostics,
         },
     };
 

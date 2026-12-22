@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod tests {
-    use sofi_test_common::fixture;
     use std::{path::Path, time::Duration};
 
     use rstest::rstest;
+    use sofi_test_common::fixture;
     use tempfile::TempDir;
 
     /// A fresh directory holding `custom-elements.json` with `declarations`.

@@ -3,6 +3,7 @@
 mod prop;
 
 use proc_macro2::TokenStream;
+use prop::{Parameters, Prop, Setter, Storage, ValueSpec};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
     Data, DeriveInput, Error, Fields, FnArg, GenericArgument, GenericParam, Ident, ItemFn,
@@ -10,7 +11,6 @@ use syn::{
 };
 
 use crate::local;
-use prop::{Parameters, Prop, Setter, Storage, ValueSpec};
 
 fn validate_common_signature(render_fn: &ItemFn, allow_single_lifetime: bool) -> Result<()> {
     let sig = &render_fn.sig;

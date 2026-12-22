@@ -1,7 +1,9 @@
 use std::{io, path::Path};
 
-use crate::cli::bin;
-use crate::support::{stderr, stdout};
+use crate::{
+    cli::bin,
+    support::{stderr, stdout},
+};
 
 fn manifest(path: &Path, ty: &str, readonly: bool, attribute: Option<&str>) -> io::Result<()> {
     let attributes: Vec<_> = attribute

@@ -1,6 +1,5 @@
 //! Accesses the build host's environment, standard output and Rust formatter.
 
-use sofi_types::codegen::Error;
 use std::{
     env,
     fmt::{self, Write as _},
@@ -8,6 +7,8 @@ use std::{
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
 };
+
+use sofi_types::codegen::Error;
 
 /// Locks the stream Cargo reads for build script directives.
 pub(crate) fn cargo_output() -> io::StdoutLock<'static> {

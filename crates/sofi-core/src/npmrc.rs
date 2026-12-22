@@ -2,10 +2,9 @@
 
 mod registry;
 
-pub use registry::Registry;
-
 use alloc::{collections::BTreeMap, sync::Arc};
 
+pub use registry::Registry;
 use sofi_types::{
     package_name::PackageName,
     range::ParseError,

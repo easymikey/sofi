@@ -1,12 +1,11 @@
 #[cfg(test)]
 mod tests {
-    use sofi_compile_tests::for_html::events;
-    use sofi_test_common::fixture;
-
     use events::{
         ChangeDetail, Event, XEvents, XEventsEvent, XEventsSlInputDetail, XEventsSlPickDetail,
         XEventsSlSizeDetail,
     };
+    use sofi_compile_tests::for_html::events;
+    use sofi_test_common::fixture;
 
     #[test]
     fn generated_code_snapshot() {

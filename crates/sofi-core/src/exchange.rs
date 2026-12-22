@@ -2,16 +2,6 @@
 //!
 //! The shell fulfills each [`Request`] and reruns the plan with the updated [`Responses`].
 
-pub use crate::command::generate::{
-    RunOptions,
-    libraries::GenerationJob,
-    work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs},
-};
-pub use crate::command::vendor::{
-    VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite, VendorWriteSource,
-};
-pub use crate::npmrc::Registry;
-
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -31,6 +21,20 @@ use crate::{
     file::{self, CopyPair, CopyStatus, Dir, File},
     registry::Packument,
     secret::Text,
+};
+pub use crate::{
+    command::{
+        generate::{
+            RunOptions,
+            libraries::GenerationJob,
+            work::{CodegenChanges, CodegenRequest, CodegenResponse, CustomDataOutputs},
+        },
+        vendor::{
+            VENDORED_FILE_MODE, VendorOutcome, VendorPlans, VendorRequest, VendorWrite,
+            VendorWriteSource,
+        },
+    },
+    npmrc::Registry,
 };
 
 /// What the cache holds under a digest.

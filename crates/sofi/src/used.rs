@@ -1,21 +1,22 @@
 //! Project source scanning for `--used` tree-shaking of Rust bindings and JS assets.
 
-use proc_macro2::{TokenStream, TokenTree};
-use sofi_types::reconcile::GENERATED_HEADER;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+};
+
+use proc_macro2::{TokenStream, TokenTree};
+use sofi_codegen::ir::Element;
+use sofi_types::{
+    codegen::{DataAttributeName, Diagnostic},
+    element::TagName,
+    reconcile::GENERATED_HEADER,
 };
 use syn::ext::IdentExt as _;
 
 use crate::lint::{
     self,
     maud_invocations::{self, Event},
-};
-use sofi_codegen::ir::Element;
-use sofi_types::{
-    codegen::{DataAttributeName, Diagnostic},
-    element::TagName,
 };
 
 /// Kind of project source file scanned for component mentions.
@@ -287,8 +288,9 @@ fn collect_literal(literal: proc_macro2::Literal, mentions: &mut Scan) {
 
 #[cfg(test)]
 mod tests {
-    use crate::used::{SourceFile, SourceKind, UsedMentions, reachable_tags};
     use std::collections::BTreeSet;
+
+    use crate::used::{SourceFile, SourceKind, UsedMentions, reachable_tags};
 
     #[rstest::rstest]
     #[case::nested_raw_and_unicode(

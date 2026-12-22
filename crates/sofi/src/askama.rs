@@ -15,8 +15,9 @@
 
 use std::path::PathBuf;
 
-pub use crate::{Codegen, Errors};
 pub use sofi_codegen::Askama;
+
+pub use crate::{Codegen, Errors};
 
 /// The elements of a manifest, generated with [`Askama`].
 pub type Elements = crate::Elements<Askama>;

@@ -159,15 +159,19 @@ fn assert_public_aliases(dir: &Path, map: &serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
-    use crate::npm::manifest::{
-        alias_project, assert_public_aliases, cache_lit, contents, fetch, library, listed,
-        run_with_cache, vendor, vendor_from,
-    };
-    use crate::support::{MiniRegistry, stderr, stdout, tarball_integrity};
-    use sofi_core::integrity::Integrity;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+
+    use sofi_core::integrity::Integrity;
+
+    use crate::{
+        npm::manifest::{
+            alias_project, assert_public_aliases, cache_lit, contents, fetch, library, listed,
+            run_with_cache, vendor, vendor_from,
+        },
+        support::{MiniRegistry, stderr, stdout, tarball_integrity},
+    };
 
     #[test]
     fn gen_and_vendor_agree_on_public_dependency_aliases() {

@@ -51,9 +51,6 @@ mod leptos;
 mod maud;
 mod scripts;
 
-use proc_macro2::TokenStream;
-use quote::quote;
-
 #[cfg(feature = "askama")]
 pub use askama::Askama;
 #[cfg(feature = "assets")]
@@ -67,6 +64,8 @@ pub use guard::bundle_head;
 pub use leptos::Leptos;
 #[cfg(feature = "maud")]
 pub use maud::{Maud, TypedMaud};
+use proc_macro2::TokenStream;
+use quote::quote;
 pub use scripts::{Script, import_map, registration, stylesheets};
 
 /// Emits the escaping writer shared by preload URLs, attributes and text.

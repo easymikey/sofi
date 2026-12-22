@@ -1,9 +1,12 @@
 //! Template literal expansion, coarse patterns and concrete string matching.
 
-use crate::model::eval::expression::eval_ts_type;
-use crate::model::eval::ir::{EvalType, EvalType::StringLit, finite_number, make_union};
-use crate::model::eval::{EvalScope, EvalState};
 use oxc_ast::ast::{TSTemplateLiteralType, TemplateElement};
+
+use crate::model::eval::{
+    EvalScope, EvalState,
+    expression::eval_ts_type,
+    ir::{EvalType, EvalType::StringLit, finite_number, make_union},
+};
 
 const MAX_UNION_VARIANTS: usize = 4096;
 

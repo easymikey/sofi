@@ -99,13 +99,6 @@ fn is_css_bundle_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::support::{stderr, stdout};
-    use crate::sync_and_bundle::{
-        copy_dir_all, enable_lit_dep, find_bundle_file, fixture, setup_cached_lit, sofi_in,
-        sofi_in_with_home,
-    };
-    use sofi_core::integrity::Integrity;
-    use sofi_test_common::fixture::{create_dir, read_text, write};
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
     #[cfg(unix)]
@@ -113,6 +106,17 @@ mod tests {
     use std::{
         path::{Path, PathBuf},
         process::Command,
+    };
+
+    use sofi_core::integrity::Integrity;
+    use sofi_test_common::fixture::{create_dir, read_text, write};
+
+    use crate::{
+        support::{stderr, stdout},
+        sync_and_bundle::{
+            copy_dir_all, enable_lit_dep, find_bundle_file, fixture, setup_cached_lit, sofi_in,
+            sofi_in_with_home,
+        },
     };
 
     #[cfg(unix)]

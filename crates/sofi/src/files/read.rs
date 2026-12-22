@@ -20,20 +20,21 @@ use sofi_types::{
 
 #[cfg(feature = "packages")]
 use crate::plan::import_map::CachedPackage;
+#[cfg(feature = "tooling")]
+use crate::used::{SourceFile, SourceKind};
 #[cfg(feature = "packages")]
 use crate::{
     build_host::env_path,
     packages::{Cache, sofi_toml_pins},
 };
 use crate::{
-    manifest::cem::Manifest,
-    manifest::declarations::{self, LoadedDeclarations},
+    manifest::{
+        cem::Manifest,
+        declarations::{self, LoadedDeclarations},
+    },
     packages::exports::{self, DeclarationSources, Library, Packages, dir_or_here},
     plan::import_map::DependencyImports,
 };
-
-#[cfg(feature = "tooling")]
-use crate::used::{SourceFile, SourceKind};
 
 pub(crate) fn text(path: &Path) -> io::Result<String> {
     oxc_resolver::FileSystemOs::validate_string(sofi_fs::read_text_bytes(path)?)
@@ -823,12 +824,11 @@ fn should_skip_source_dir(dir: &Path, skip: Option<&Path>) -> bool {
 #[cfg(test)]
 #[cfg(feature = "packages")]
 mod tests {
-    use crate::files::read::{InputPaths, imports_from_pins, inputs, portable_source};
-    use crate::test_support::integrity;
-    use crate::{
-        packages::{Cache, exports::Packages, sofi_toml_pins},
-        plan::import_map::DependencyImports,
+    use std::{
+        io,
+        path::{Path, PathBuf},
     };
+
     use oxc_allocator::Allocator;
     use sofi_test_common::fixture;
     use sofi_types::{
@@ -838,9 +838,12 @@ mod tests {
         package_name::PackageId,
         pin::{Pin, Pins},
     };
-    use std::{
-        io,
-        path::{Path, PathBuf},
+
+    use crate::{
+        files::read::{InputPaths, imports_from_pins, inputs, portable_source},
+        packages::{Cache, exports::Packages, sofi_toml_pins},
+        plan::import_map::DependencyImports,
+        test_support::integrity,
     };
 
     /// A library in a temporary directory whose sofi.toml pins lit 3.3.1 by the
@@ -1014,12 +1017,18 @@ mod tests {
 #[cfg(test)]
 #[cfg(feature = "tooling")]
 mod scan_tests {
-    use crate::files::read::project_sources;
-    use crate::used::SourceKind::{Html, Rust};
-    use sofi_test_common::fixture;
     use std::path::Path;
 
-    use crate::used::{SourceFile, UsedMentions};
+    use sofi_test_common::fixture;
+
+    use crate::{
+        files::read::project_sources,
+        used::{
+            SourceFile,
+            SourceKind::{Html, Rust},
+            UsedMentions,
+        },
+    };
 
     #[rstest::rstest]
     #[case::zero_segments("src/**/lib.rs", "src/lib.rs", true)]

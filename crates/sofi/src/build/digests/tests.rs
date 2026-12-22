@@ -1,10 +1,12 @@
-use crate::build::digests::{Index, NAME, stamp};
-use sofi_test_common::fixture;
 use std::{
     io,
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
+
+use sofi_test_common::fixture;
+
+use crate::build::digests::{Index, NAME, stamp};
 
 fn measure(out: &Path, files: &[PathBuf]) -> io::Result<(Vec<String>, usize)> {
     let mut index = Index::load(out)?;

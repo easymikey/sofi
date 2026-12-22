@@ -164,8 +164,9 @@ fn spawn_error(bin: &Path, source: io::Error) -> CliBuildError {
 
 #[cfg(test)]
 mod tests {
-    use crate::cli_build::{CliBuildError, sync_out_dir, sync_to_writer};
     use std::path::Path;
+
+    use crate::cli_build::{CliBuildError, sync_out_dir, sync_to_writer};
 
     #[test]
     fn missing_out_dir_returns_clear_error() {

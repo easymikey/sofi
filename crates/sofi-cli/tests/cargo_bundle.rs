@@ -1,13 +1,15 @@
 //! The same library entrypoint a build script calls, with isolated project, cache and outputs.
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::Path};
+
+    use sofi::{Cache, build::sync_used_bundle_to_out_dir};
+    use sofi_test_common::fixture::{read_text, write};
+
     use crate::{
         support::TestResult,
         sync_and_bundle::{copy_dir_all, find_bundle_file, fixture, setup_cached_lit},
     };
-    use sofi::{Cache, build::sync_used_bundle_to_out_dir};
-    use sofi_test_common::fixture::{read_text, write};
-    use std::{fs, path::Path};
 
     fn write_project(root: &Path) -> TestResult {
         copy_dir_all(&fixture("sync-kit"), &root.join("kit"))?;

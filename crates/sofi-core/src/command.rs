@@ -18,13 +18,12 @@ pub(crate) mod update;
 pub(crate) mod vendor;
 pub(crate) mod why;
 
-pub use vendor::Error as VendorError;
-
 use alloc::collections::BTreeSet;
 use core::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use sofi_types::{package_name::PackageName, pin::Pins};
+pub use vendor::Error as VendorError;
 
 use crate::{
     config::{self, Config, ConfigDocument, Error::NoDependencies, Problem, Source},

@@ -5,11 +5,11 @@ fn tag_enum(item: &syn::Item) -> Option<&syn::ItemEnum> {
 
 #[cfg(test)]
 mod tests {
-    use sofi_test_common::fixture;
     use std::path::Path;
 
     use quote::{ToTokens, quote};
     use sofi::{Backend, Cache, Diagnostic, Elements, GeneratedModule, Html, Member, Pin, Pins};
+    use sofi_test_common::fixture;
 
     fn fixture(manifest: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

@@ -26,8 +26,10 @@ mod tests {
         lint::{Linter, Syntax},
     };
 
-    use crate::lint::{MANIFEST, findings, lines};
-    use crate::support::parsed;
+    use crate::{
+        lint::{MANIFEST, findings, lines},
+        support::parsed,
+    };
 
     #[test]
     fn html_findings() {

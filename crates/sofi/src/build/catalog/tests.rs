@@ -1,16 +1,17 @@
-use crate::build::catalog::{
-    Component, EntrySpecifier, Selected, catalog, select, unknown_warning,
-};
-use crate::{
-    build::error::BuildError,
-    plan::elements::Elements,
-    used::{SourceFile, SourceKind, UsedMentions},
-};
+use std::{collections::BTreeSet, path::Path};
+
 use sofi_codegen::Html;
 use sofi_test_common::fixture;
 use sofi_types::{codegen::Loader, element::TagName};
-use std::collections::BTreeSet;
-use std::path::Path;
+
+use crate::{
+    build::{
+        catalog::{Component, EntrySpecifier, Selected, catalog, select, unknown_warning},
+        error::BuildError,
+    },
+    plan::elements::Elements,
+    used::{SourceFile, SourceKind, UsedMentions},
+};
 
 fn mentions<'a>(tags: impl Iterator<Item = &'a TagName>) -> UsedMentions {
     let files: Vec<_> =

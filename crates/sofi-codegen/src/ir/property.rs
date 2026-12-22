@@ -171,8 +171,10 @@ pub enum Access {
 
 #[cfg(test)]
 mod tests {
-    use crate::ir::property::{Access, AttributeReflection, JsPropertyType, Property};
-    use crate::ir::value::{HostKind, HostValue, Nullish, ValueKind, ValueType};
+    use crate::ir::{
+        property::{Access, AttributeReflection, JsPropertyType, Property},
+        value::{HostKind, HostValue, Nullish, ValueKind, ValueType},
+    };
 
     #[test]
     fn reflection_removes_property_setters_without_changing_optionality() {

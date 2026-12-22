@@ -1,7 +1,6 @@
 //! Module specifier resolution from `package.json`.
 
 use serde_json::Value;
-
 use sofi_codegen::ir::{Element, Module, ModuleSpecifier};
 use sofi_types::exports::{BROWSER, reverse_export};
 
@@ -81,9 +80,9 @@ fn javascript_path(path: &str) -> String {
 mod tests {
     use rstest::rstest;
     use serde_json::json;
+    use sofi_codegen::ir::{Element, Module, ModulePath};
 
     use crate::model::specifier::with_specifiers;
-    use sofi_codegen::ir::{Element, Module, ModulePath};
 
     fn element_with_path(path: &str) -> Element {
         Element::new("x-button".parse().unwrap(), Module::Path(ModulePath::new(path)))

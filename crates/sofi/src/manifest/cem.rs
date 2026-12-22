@@ -1,7 +1,6 @@
 //! Supported Custom Elements Manifest fields.
 
 use serde::Deserialize;
-
 use sofi_codegen::ir::Deprecated;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]

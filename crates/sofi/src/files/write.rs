@@ -5,10 +5,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use sofi_types::reconcile::GENERATED_HEADER;
-
 use sofi_fs::{OutputSnapshot, OutputStatus, StagedFile};
-use sofi_types::codegen::Error;
+use sofi_types::{codegen::Error, reconcile::GENERATED_HEADER};
 
 pub(crate) type Target = OutputStatus<OutputSnapshot>;
 
@@ -159,21 +157,23 @@ fn place(root: &Path, staged: &StagedFile) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use crate::files::write::{Target, apply, place, stage_file_under, target_disk_entries};
-    #[cfg(all(feature = "pretty", feature = "maud"))]
-    use crate::{
-        maud::Elements,
-        plan::placement::{Codegen, HeaderFormat},
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        io::ErrorKind,
+        path::{Path, PathBuf},
     };
+
     #[cfg(all(feature = "pretty", feature = "maud"))]
     use sofi_codegen::engine::Link;
     use sofi_fs::OutputSnapshot;
     use sofi_test_common::fixture;
     use sofi_types::codegen::Error;
-    use std::{
-        collections::{BTreeMap, BTreeSet},
-        io::ErrorKind,
-        path::{Path, PathBuf},
+
+    use crate::files::write::{Target, apply, place, stage_file_under, target_disk_entries};
+    #[cfg(all(feature = "pretty", feature = "maud"))]
+    use crate::{
+        maud::Elements,
+        plan::placement::{Codegen, HeaderFormat},
     };
 
     fn write_under(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {

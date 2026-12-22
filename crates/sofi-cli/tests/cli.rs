@@ -1,13 +1,14 @@
 mod declarations;
 mod property_diff;
 
-use crate::support::{TestResult, stdout};
 use std::{
     ffi::OsStr,
     io,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+
+use crate::support::{TestResult, stdout};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures").join(name)
@@ -97,12 +98,6 @@ fn diff(extra: &[&OsStr]) -> io::Result<Output> {
 
 #[cfg(test)]
 mod tests {
-    use crate::cli::{
-        KIT_IN_METADATA, KIT_ONLY, bin, class, copy_dir, diff, fetch_in, fixture, gen_config,
-        generate, has, library, stdout_records,
-    };
-    use crate::support::{stderr, stdout};
-    use clap::Parser as _;
     #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt as _;
     #[cfg(unix)]
@@ -112,6 +107,16 @@ mod tests {
         io,
         path::Path,
         process::{Command, Output},
+    };
+
+    use clap::Parser as _;
+
+    use crate::{
+        cli::{
+            KIT_IN_METADATA, KIT_ONLY, bin, class, copy_dir, diff, fetch_in, fixture, gen_config,
+            generate, has, library, stdout_records,
+        },
+        support::{stderr, stdout},
     };
     /// The stdout of `sofi` run with `args`.
     fn help(args: &[&str]) -> String {

@@ -40,8 +40,10 @@ fn lines(bytes: &[u8]) -> TestResult<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::npm::outdated::{CONFIG, lines, outdated, project};
-    use crate::support::MiniRegistry;
+    use crate::{
+        npm::outdated::{CONFIG, lines, outdated, project},
+        support::MiniRegistry,
+    };
 
     #[test]
     fn each_entry_is_told_against_the_newest_version_and_the_file_is_untouched() {

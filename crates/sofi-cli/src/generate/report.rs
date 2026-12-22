@@ -20,10 +20,9 @@ mod tests {
     use std::path::PathBuf;
 
     use sofi::{Error, PlacementProblem};
-
-    use crate::generate::report::render_errors;
-    use crate::render::GenerationError;
     use sofi_core::report::Format;
+
+    use crate::{generate::report::render_errors, render::GenerationError};
 
     #[test]
     fn an_error_prints_its_cause() {

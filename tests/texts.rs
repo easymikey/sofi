@@ -25,8 +25,10 @@ fn chains(errors: Errors) -> Vec<Vec<String>> {
 mod tests {
     use sofi::{Codegen, html::Elements};
 
-    use crate::support::parsed;
-    use crate::texts::{button, chains, error};
+    use crate::{
+        support::parsed,
+        texts::{button, chains, error},
+    };
 
     #[test]
     fn a_selection_that_keeps_no_element_is_an_error() {

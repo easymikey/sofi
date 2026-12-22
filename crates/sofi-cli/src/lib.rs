@@ -26,16 +26,6 @@ mod starter;
 mod terminal;
 mod vendor_exec;
 
-use crate::{
-    color::ColorChoice,
-    presentation::Presentation,
-    shell::{
-        filesystem, generation,
-        http::{self, HttpPool},
-        listing, registry,
-    },
-};
-
 use clap::{
     FromArgMatches as _, Parser as _,
     error::{ContextKind, ContextValue, ErrorKind},
@@ -54,6 +44,16 @@ use sofi_core::{
     package_name::{PackageId, PackageName},
     range::ParseError,
     report::ExitStatus,
+};
+
+use crate::{
+    color::ColorChoice,
+    presentation::Presentation,
+    shell::{
+        filesystem, generation,
+        http::{self, HttpPool},
+        listing, registry,
+    },
 };
 
 fn binary_command() -> clap::Command {

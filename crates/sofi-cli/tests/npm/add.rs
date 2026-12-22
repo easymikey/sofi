@@ -69,11 +69,14 @@ fn app_beside_library(
 
 #[cfg(test)]
 mod tests {
+    use std::{path::Path, process::Command};
+
     use rstest::rstest;
 
-    use crate::npm::add::{app_beside_library, project, sofi, value};
-    use crate::support::{KIT, MiniRegistry, cached_dir, stderr, stdout};
-    use std::{path::Path, process::Command};
+    use crate::{
+        npm::add::{app_beside_library, project, sofi, value},
+        support::{KIT, MiniRegistry, cached_dir, stderr, stdout},
+    };
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn lines(dir: &Path) -> Vec<String> {

@@ -4,9 +4,10 @@ use maud::Markup;
 use sofi_typed_maud_tests::ui;
 
 mod kit {
-    use crate::kit;
     use kitgen::{Props, component, components::Attrs};
     use maud::{Markup, html};
+
+    use crate::kit;
 
     #[component]
     pub fn card(

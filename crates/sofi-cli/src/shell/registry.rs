@@ -91,7 +91,6 @@ fn resolve_tarball_url(
 mod tests {
     #[cfg(unix)]
     use rstest::rstest;
-
     #[cfg(unix)]
     use sofi::Cache;
     #[cfg(unix)]

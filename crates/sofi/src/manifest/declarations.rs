@@ -17,6 +17,9 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use oxc_syntax::number::ToJsString as _;
+use sofi_codegen::ir::UnionMember;
+#[cfg(test)]
+use sofi_codegen::ir::ValueType;
 
 use crate::manifest::cem::{self, Manifest, Reference};
 #[cfg(test)]
@@ -24,9 +27,6 @@ use crate::model::{
     eval::references,
     typescript::{TypeAnalysis, TypeLookup},
 };
-use sofi_codegen::ir::UnionMember;
-#[cfg(test)]
-use sofi_codegen::ir::ValueType;
 
 /// The `.d.ts` files of one package, indexed by module graph; every lookup is
 /// a pure function of this value. `packages::exports::declarations` reads them.
@@ -1057,30 +1057,32 @@ fn enum_member<'a>(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "packages")]
-    use crate::manifest::declarations::LoadedDeclarations;
-    use crate::manifest::declarations::{
-        Chain, DeclarationFile, DeclarationSource, Declarations, LookupOutcome, Namespace,
-        Resolution, parse, preferred_entry,
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
     };
-    use crate::model::typescript::TypeLookup;
-    use crate::model::typescript::parse_in;
-    #[cfg(feature = "packages")]
-    use crate::packages::exports::{PackageRoots, VirtualPackageFs, declarations_with_fs};
-    #[cfg(feature = "packages")]
-    use crate::packages::{Cache, exports::DeclarationSources};
+
     #[cfg(feature = "packages")]
     use oxc_allocator::Allocator;
-    use sofi_codegen::ir::{Field, JsonShape, Presence};
-    use sofi_codegen::ir::{UnionMember, ValueKind};
+    use sofi_codegen::ir::{Field, JsonShape, Presence, UnionMember, ValueKind};
     #[cfg(feature = "packages")]
     use sofi_types::{
         package_name::PackageName,
         pin::{Pin, Pins},
     };
-    use std::{
-        collections::BTreeMap,
-        path::{Path, PathBuf},
+
+    #[cfg(feature = "packages")]
+    use crate::manifest::declarations::LoadedDeclarations;
+    #[cfg(feature = "packages")]
+    use crate::packages::exports::{PackageRoots, VirtualPackageFs, declarations_with_fs};
+    #[cfg(feature = "packages")]
+    use crate::packages::{Cache, exports::DeclarationSources};
+    use crate::{
+        manifest::declarations::{
+            Chain, DeclarationFile, DeclarationSource, Declarations, LookupOutcome, Namespace,
+            Resolution, parse, preferred_entry,
+        },
+        model::typescript::{TypeLookup, parse_in},
     };
 
     #[rstest::rstest]

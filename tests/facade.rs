@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod tests {
-    use sofi_test_common::fixture;
     use std::path::Path;
 
     use sofi::Codegen;
+    use sofi_test_common::fixture;
 
     #[test]
     fn one_plan_writes_maud_and_leptos_files() {

@@ -1,12 +1,10 @@
 #[cfg(test)]
 mod tests {
-    use sofi_compile_tests::for_html::button;
-
-    use rstest::rstest;
-
     use button::{
         Html, SlButton, SlButtonSize, SlButtonStep, SlButtonTarget, SlButtonType, SlButtonVariant,
     };
+    use rstest::rstest;
+    use sofi_compile_tests::for_html::button;
 
     /// The generated source, or the error text so a failure shows in the diff.
     fn generated() -> String {

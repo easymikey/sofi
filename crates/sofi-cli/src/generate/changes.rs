@@ -151,8 +151,10 @@ mod tests {
 
     use rstest::rstest;
     use sofi::CodegenOutput;
-    use sofi_core::codegen::{self, CodegenSettings, Layout};
-    use sofi_core::report::reconcile::{DiskEntry, GENERATED_HEADER};
+    use sofi_core::{
+        codegen::{self, CodegenSettings, Layout},
+        report::reconcile::{DiskEntry, GENERATED_HEADER},
+    };
 
     use crate::generate::{
         changes::{read_output_entries, reconcile_outputs},

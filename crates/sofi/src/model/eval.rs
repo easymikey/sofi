@@ -14,10 +14,8 @@ mod printer;
 pub(crate) mod references;
 mod template;
 
-use crate::manifest::declarations::{ArenaDeclarations, Declarations};
-use crate::model::typescript::{
-    TypeAnalysis, TypeLookup, parse_type_in_arena, unparen, unparsed_analysis,
-};
+use std::{collections::BTreeMap, path::Path, rc::Rc};
+
 use expression::eval_ts_type;
 use ir::{EvalType, make_union};
 use lower::to_type_analysis;
@@ -28,9 +26,13 @@ use printer::{format_ts_type, format_union_arms};
 use references::{
     AliasCacheKey, EvalChain, package_fallback, single_named_ref_hint, single_nested_ref_hint,
 };
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::rc::Rc;
+
+use crate::{
+    manifest::declarations::{ArenaDeclarations, Declarations},
+    model::typescript::{
+        TypeAnalysis, TypeLookup, parse_type_in_arena, unparen, unparsed_analysis,
+    },
+};
 
 const MAX_EVAL_STEPS: usize = 32_768;
 const MAX_EVAL_DEPTH: usize = 48;
@@ -255,17 +257,23 @@ const fn span_pair(span: Span) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use crate::manifest::declarations::{self, Declarations};
-    use crate::model::eval::{
-        EvalScope, MAX_EVAL_DEPTH, MAX_EVAL_STEPS, expression::eval_ts_type, ir::EvalType,
-        make_root_eval, references::single_nested_ref_hint,
-    };
-    use crate::model::typescript::{TypeLookup, parse_in, parse_type, parse_type_in_arena};
     use core::fmt::Write as _;
+    use std::path::Path;
+
     use oxc_allocator::{Allocator, CloneIn};
     use oxc_ast::ast::TSType;
     use sofi_codegen::ir::ValueKind;
-    use std::path::Path;
+
+    use crate::{
+        manifest::declarations::{self, Declarations},
+        model::{
+            eval::{
+                EvalScope, MAX_EVAL_DEPTH, MAX_EVAL_STEPS, expression::eval_ts_type, ir::EvalType,
+                make_root_eval, references::single_nested_ref_hint,
+            },
+            typescript::{TypeLookup, parse_in, parse_type, parse_type_in_arena},
+        },
+    };
 
     #[test]
     fn cutoff_in_deep_default_does_not_poison_shallow_alias() {

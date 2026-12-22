@@ -70,11 +70,14 @@ fn project(registry: Option<&MiniRegistry>, pins: &str) -> TestResult<tempfile::
 
 #[cfg(test)]
 mod tests {
+    use std::{path::Path, process::Command};
+
     use rstest::rstest;
 
-    use crate::npm::registry_dependency::{pins_of, pins_text, project, sofi, ui_kit};
-    use crate::support::{KIT, MiniRegistry, stderr};
-    use std::{path::Path, process::Command};
+    use crate::{
+        npm::registry_dependency::{pins_of, pins_text, project, sofi, ui_kit},
+        support::{KIT, MiniRegistry, stderr},
+    };
 
     /// The lines of the file `sofi gen` wrote in `dir`, without what the comparison ignores.
     fn body(dir: &Path) -> Vec<String> {

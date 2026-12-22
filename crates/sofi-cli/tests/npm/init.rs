@@ -34,8 +34,10 @@ fn ui_kit() -> PathBuf {
 #[cfg(test)]
 mod tests {
 
-    use crate::npm::init::{project, sofi, ui_kit};
-    use crate::support::{KIT, MiniRegistry, stderr, stdout};
+    use crate::{
+        npm::init::{project, sofi, ui_kit},
+        support::{KIT, MiniRegistry, stderr, stdout},
+    };
 
     #[test]
     fn init_with_every_flag_and_no_terminal_does_what_sofi_add_does() {

@@ -123,9 +123,10 @@ mod tests {
         fetch::{self, RegistryError},
     };
 
-    use crate::shell::archive::{MAX_ENTRIES, MAX_UNPACKED_BYTES, store, unpack, unpack_error};
     use crate::shell::{
-        TINY_INTEGRITY, chain,
+        TINY_INTEGRITY,
+        archive::{MAX_ENTRIES, MAX_UNPACKED_BYTES, store, unpack, unpack_error},
+        chain,
         http::HttpPool,
         registry::{self, in_cache},
         tiny,

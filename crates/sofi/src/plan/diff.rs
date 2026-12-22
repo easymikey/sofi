@@ -2,16 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sofi_codegen::engine::tooling::property_type;
+use sofi_codegen::{
+    engine::tooling::property_type,
+    ir::{
+        Access, Element, JsPropertyType, JsonShape, Property, Slot, SlotKey, UnionMember, ValueKind,
+    },
+};
 use sofi_types::{
     diff::{Change, Magnitude},
     element::TagName,
 };
 
 use crate::GeneratedModule;
-use sofi_codegen::ir::{
-    Access, Element, JsPropertyType, JsonShape, Property, Slot, SlotKey, UnionMember, ValueKind,
-};
 
 enum Entry<'a, K, V> {
     Old(&'a K),
@@ -354,9 +356,10 @@ pub fn diff<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::GeneratedModule;
-    use crate::plan::diff::diff;
-    use crate::plan::elements::html;
+    use crate::{
+        GeneratedModule,
+        plan::{diff::diff, elements::html},
+    };
 
     #[test]
     fn diff_against_no_module_adds_or_removes_every_element() {

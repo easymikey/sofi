@@ -1,16 +1,20 @@
 //! Built-in utility types and string transformations.
 
-use crate::model::eval::assign::{Extends, eval_assignable};
-use crate::model::eval::expression::eval_ts_type;
-use crate::model::eval::ir::{
-    ComputedField, EvalObject, EvalType, LazyValue, PropKey, flatten_eval_union, make_union,
-    object_with_index_sig, union_items,
-};
-use crate::model::eval::object;
-use crate::model::eval::references::stamp_alias_name;
-use crate::model::eval::{EvalScope, EvalState};
-use oxc_ast::ast::TSType;
 use std::collections::BTreeSet;
+
+use oxc_ast::ast::TSType;
+
+use crate::model::eval::{
+    EvalScope, EvalState,
+    assign::{Extends, eval_assignable},
+    expression::eval_ts_type,
+    ir::{
+        ComputedField, EvalObject, EvalType, LazyValue, PropKey, flatten_eval_union, make_union,
+        object_with_index_sig, union_items,
+    },
+    object,
+    references::stamp_alias_name,
+};
 
 /// Standard DOM `ReferrerPolicy` literal union when not shadowed by the package.
 fn referrer_policy<'a>() -> EvalType<'a> {

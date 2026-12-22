@@ -6,22 +6,16 @@ mod edit;
 mod validation;
 mod vendor;
 
-#[cfg(feature = "cli")]
-pub(crate) use edit::NamedRegistryEdit;
-pub use edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit};
-pub use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
-#[cfg(feature = "cli")]
-pub(crate) use validation::read_validated;
-pub use validation::{read_file, select_config_file};
-pub(crate) use vendor::Bundles;
-pub use vendor::{AssetPath, AssetPathError, Assets};
-
 use alloc::collections::{BTreeMap, BTreeSet};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "cli")]
+pub(crate) use edit::NamedRegistryEdit;
+pub use edit::{ConfigDocument, DependencyEdit, DependencyKind, SourceEdit};
+pub use sofi_types::codegen::{DataAttributeName, InvalidDataAttributeName};
 use sofi_types::{
     codegen::{Backend, CodegenSettings, RenameRule, TagGlob},
     import_base::{ImportBase, ImportBaseProblem},
@@ -30,6 +24,11 @@ use sofi_types::{
     range::{ParseError, Range},
     registry_url::{RedactedUrl, RegistryUrl},
 };
+#[cfg(feature = "cli")]
+pub(crate) use validation::read_validated;
+pub use validation::{read_file, select_config_file};
+pub(crate) use vendor::Bundles;
+pub use vendor::{AssetPath, AssetPathError, Assets};
 
 use crate::{diagnostics, npmrc::Routes};
 #[cfg(feature = "cli")]

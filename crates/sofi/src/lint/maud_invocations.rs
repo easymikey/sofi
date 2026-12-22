@@ -1,8 +1,10 @@
 //! Discover template invocations in Rust token trees. Read markup from its
 //! original source range: string values, hyphens and diagnostic lines matter.
-use crate::lint::{Attribute, Levels, StartTag, enter, is_doc_comment};
-use proc_macro2::{Delimiter, Group, TokenStream, TokenTree, token_stream::IntoIter};
 use std::iter::Peekable;
+
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree, token_stream::IntoIter};
+
+use crate::lint::{Attribute, Levels, StartTag, enter, is_doc_comment};
 
 pub(crate) enum Event {
     Token(TokenTree),

@@ -17,8 +17,10 @@ fn text(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::npm::script::{sofi, text};
-    use crate::support::MiniRegistry;
+    use crate::{
+        npm::script::{sofi, text},
+        support::MiniRegistry,
+    };
 
     #[test]
     fn a_script_dependency_is_pinned_skipped_by_gen_and_vendored() {

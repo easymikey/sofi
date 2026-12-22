@@ -1,11 +1,13 @@
 //! A disposable `OUT_DIR` index. The fingerprint uses only paths and content digests,
 //! never filesystem timestamps. Unknown metadata means read the file, not cache it.
-use crate::build::{digest, safe_destination, write_changed};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::{collections::BTreeMap, io, path::Path};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+use crate::build::{digest, safe_destination, write_changed};
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 struct Stamp {

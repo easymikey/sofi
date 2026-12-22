@@ -35,8 +35,10 @@ mod tests {
     };
     use sofi_test_common::fixture;
 
-    use crate::scripts::{DIALOG_JS, ICON_BUTTON_JS, ICON_JS, OuterPage, PageSender, SHOELACE};
-    use crate::support::parsed;
+    use crate::{
+        scripts::{DIALOG_JS, ICON_BUTTON_JS, ICON_JS, OuterPage, PageSender, SHOELACE},
+        support::parsed,
+    };
 
     /// The full output of these libraries is snapshotted in `real.rs` and compiled by
     /// `sofi-compile-tests`; here only what the scripts layout adds is pinned: package

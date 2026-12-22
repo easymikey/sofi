@@ -11,10 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use crate::{
-    error::{Error, Nested},
-    shell::filesystem::read_text,
-};
 use job::Job;
 use sofi::{
     Cache,
@@ -30,6 +26,11 @@ use sofi_core::{
     paths,
     report::Report,
     validated::{self, NonEmptyVec, Validated},
+};
+
+use crate::{
+    error::{Error, Nested},
+    shell::filesystem::read_text,
 };
 
 /// Checked generation inputs. Config entries get their layouts when the plan reads them.
@@ -362,14 +363,14 @@ fn module_name(manifest: &Path, package_json: Option<&str>) -> String {
 mod tests {
     use std::path::Path;
 
-    #[cfg(unix)]
-    use crate::error::Error;
     use clap::Parser as _;
     use rstest::rstest;
     #[cfg(unix)]
     use sofi_core::exchange::CustomDataOutputs;
     use sofi_core::{Cli, Subcommand, report::ExitStatus};
 
+    #[cfg(unix)]
+    use crate::error::Error;
     use crate::generate::{module_name, plan_flags};
 
     #[rstest]

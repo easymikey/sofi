@@ -103,8 +103,10 @@ fn file_names(dir: &Path) -> BTreeSet<String> {
 mod tests {
     use std::{collections::BTreeSet, path::Path, process::Command};
 
-    use crate::cli_docs::{file_names, matches_diagnostic_pages, matches_file};
-    use crate::support::{stderr, stdout};
+    use crate::{
+        cli_docs::{file_names, matches_diagnostic_pages, matches_file},
+        support::{stderr, stdout},
+    };
 
     fn sofi(args: &[&str]) -> std::process::Output {
         Command::new(env!("CARGO_BIN_EXE_sofi")).args(args).output().unwrap()

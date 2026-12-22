@@ -1,21 +1,27 @@
 //! TypeScript AST dispatch and constant expression evaluation.
 
-use crate::model::eval::conditional::eval_conditional;
-use crate::model::eval::index::{eval_indexed_access, eval_operator};
-use crate::model::eval::ir::{
-    ComputedField, EvalObject, EvalTupleElem, EvalType, TupleKind, make_intersection, make_union,
-    number_literal, prop_key_string,
-};
-use crate::model::eval::object::{eval_mapped, eval_members, prop_key};
-use crate::model::eval::printer::format_ts_type;
-use crate::model::eval::references::{eval_import_common, eval_type_query, eval_type_ref};
-use crate::model::eval::template;
-use crate::model::eval::{EvalScope, EvalState, record_cutoff, span_pair, tick_state};
-use crate::model::typescript::unparen;
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ObjectPropertyKind, TSLiteral, TSTupleElement, TSType,
 };
 use sofi_codegen::ir::{HostKind, Presence, UnionMember};
+
+use crate::model::{
+    eval::{
+        EvalScope, EvalState,
+        conditional::eval_conditional,
+        index::{eval_indexed_access, eval_operator},
+        ir::{
+            ComputedField, EvalObject, EvalTupleElem, EvalType, TupleKind, make_intersection,
+            make_union, number_literal, prop_key_string,
+        },
+        object::{eval_mapped, eval_members, prop_key},
+        printer::format_ts_type,
+        record_cutoff,
+        references::{eval_import_common, eval_type_query, eval_type_ref},
+        span_pair, template, tick_state,
+    },
+    typescript::unparen,
+};
 
 pub(in crate::model::eval) fn eval_ts_type<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,

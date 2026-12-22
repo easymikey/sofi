@@ -1,9 +1,8 @@
 //! Evaluated types, structural keys and union and intersection normalization.
 
-use crate::model::eval::template::{self, TemplatePattern};
-use crate::model::eval::{EnvFrame, EvalScope, references::EvalChain};
-use crate::model::value_type::write_separated;
 use core::fmt::{self, Write as _};
+use std::{collections::BTreeMap, path::Path, rc::Rc};
+
 use oxc_ast::ast::TSType;
 use oxc_ecmascript::StringToNumber as _;
 use oxc_syntax::number::ToJsString as _;
@@ -12,9 +11,15 @@ use sofi_codegen::ir::{
     HostKind::{Date, Element, Opaque},
     HostValue, Presence, UnionMember,
 };
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::rc::Rc;
+
+use crate::model::{
+    eval::{
+        EnvFrame, EvalScope,
+        references::EvalChain,
+        template::{self, TemplatePattern},
+    },
+    value_type::write_separated,
+};
 
 const MAX_KEY_DEPTH: usize = 24;
 

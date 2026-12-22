@@ -47,11 +47,12 @@ pub(crate) fn all<T, E: Into<Errors>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::error::all;
     use sofi_types::{
         codegen::{Error, Errors},
         element::TagName,
     };
+
+    use crate::error::all;
 
     fn bad(text: &str) -> Result<(), Errors> {
         let renamed = |tag| Error::RenamedTag {

@@ -1,20 +1,23 @@
 //! Conditional distribution and `infer` matching, including template captures.
 
-use crate::model::eval::assign::{Extends, bool_extends, eval_assignable};
-use crate::model::eval::expression::eval_ts_type;
-use crate::model::eval::index::index_tuple_by_number;
-use crate::model::eval::ir::{EvalType, NumKey, eval_key, finite_number, make_union, union_items};
-use crate::model::eval::template;
-use crate::model::eval::{
-    BoundParam, EvalScope, EvalState, MAX_EVAL_STEPS, env_lookup, push_frame, record_cutoff,
-    tick_state,
-};
-use crate::model::typescript::{type_arguments, unparen};
 use oxc_ast::ast::{
     TSConditionalType, TSInferType, TSSignature, TSTemplateLiteralType, TSTupleElement, TSType,
     TSTypeName, TSTypeReference,
 };
 use oxc_syntax::number::ToJsString as _;
+
+use crate::model::{
+    eval::{
+        BoundParam, EvalScope, EvalState, MAX_EVAL_STEPS,
+        assign::{Extends, bool_extends, eval_assignable},
+        env_lookup,
+        expression::eval_ts_type,
+        index::index_tuple_by_number,
+        ir::{EvalType, NumKey, eval_key, finite_number, make_union, union_items},
+        push_frame, record_cutoff, template, tick_state,
+    },
+    typescript::{type_arguments, unparen},
+};
 
 pub(in crate::model::eval) fn eval_conditional<'ar, 'a>(
     scope: EvalScope<'_, 'ar, 'a>,
