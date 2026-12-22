@@ -55,6 +55,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod build;
 #[cfg(feature = "codegen")]
 mod build_host;
+pub mod cli_build;
 #[cfg(feature = "experimental-components")]
 pub mod components;
 #[cfg(feature = "tooling")]

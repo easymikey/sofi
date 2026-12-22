@@ -368,6 +368,19 @@ Exit status: 0 no advisory, 1 advisory, 2 error."
 Exit status: 0 done, also when every pin is needed; 2 error."
     )]
     Prune(Prune),
+    /// `sofi build`.
+    #[command(
+        display_order = 10,
+        about = "Build bindings and bundled assets into Cargo's OUT_DIR",
+        long_about = "Build bindings and bundled assets into Cargo's OUT_DIR\n\n\
+            Synchronizes the project's used custom-element bindings and bundled browser assets into the output directory using the local Sofi cache.",
+        after_help = "Examples:
+  $ sofi build --out-dir target/sofi-out
+  $ sofi build --workspace . --out-dir \"$OUT_DIR\" --emit-cargo-rerun
+
+Exit status: 0 done, 2 error."
+    )]
+    Build(Build),
     /// `sofi sync`.
     #[command(
         display_order = 10,
@@ -410,6 +423,46 @@ Exit status: 0 done."
 Exit status: 0 done, 2 no such command."
     )]
     Man(Man),
+}
+
+/// The flags of `sofi build`.
+///
+/// # Examples
+///
+/// ```
+/// # use clap::Parser;
+/// # use sofi_core::{Cli, Subcommand};
+/// # fn main() -> Result<(), clap::Error> {
+/// let cli = Cli::try_parse_from([
+///     "sofi",
+///     "build",
+///     "--workspace",
+///     "app",
+///     "--out-dir",
+///     "out",
+///     "--emit-cargo-rerun",
+/// ])?;
+/// assert!(matches!(
+///     cli.command,
+///     Subcommand::Build(ref args)
+///         if args.workspace == std::path::Path::new("app")
+///             && args.out_dir.as_deref() == Some(std::path::Path::new("out"))
+///             && args.emit_cargo_rerun
+/// ));
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, clap::Args)]
+pub struct Build {
+    /// Project directory containing `Cargo.toml` or `sofi.toml`
+    #[arg(long, value_name = "DIR", default_value = ".")]
+    pub workspace: PathBuf,
+    /// Output directory for generated bindings and bundled assets (defaults to `OUT_DIR`)
+    #[arg(long, value_name = "DIR")]
+    pub out_dir: Option<PathBuf>,
+    /// Print Cargo `rerun-if-env-changed` and `rerun-if-changed` directives to stdout
+    #[arg(long)]
+    pub emit_cargo_rerun: bool,
 }
 
 /// The flags of `sofi completions`.
@@ -532,7 +585,10 @@ pub fn execute(Cli { quiet, verbose, command }: Cli, responses: &Responses) -> O
         }
         Subcommand::Vendor(vendor) => Some(run(vendor, responses, verbosity)),
         Subcommand::Sync(sync) => Some(run(sync, responses, verbosity)),
-        Subcommand::New { .. } | Subcommand::Completions(_) | Subcommand::Man(_) => None,
+        Subcommand::Build(_)
+        | Subcommand::New { .. }
+        | Subcommand::Completions(_)
+        | Subcommand::Man(_) => None,
     }
 }
 

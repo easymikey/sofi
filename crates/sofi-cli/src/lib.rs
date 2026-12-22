@@ -13,6 +13,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod build;
 mod color;
 mod error;
 mod explain;
@@ -80,6 +81,7 @@ pub fn command() -> ExitCode {
         Err(error) => return print_clap(error.format(&mut binary_command())),
     };
     match &cli.command {
+        Subcommand::Build(args) => build::run(args, output),
         Subcommand::New { name } => write_out(starter::run(name, cli.quiet)),
         Subcommand::Generate(args) => ExitCode::from(run_generate(&cli, args, output)),
         Subcommand::Completions(args) => write_out(Ok(completion_script(args.shell))),
@@ -386,7 +388,8 @@ fn command_cache(cli: &Cli) -> Option<Cache> {
         Subcommand::Vendor(vendor) => vendor.cache.as_ref(),
         Subcommand::Sync(sync) => sync.cache.as_ref(),
         Subcommand::Lint(lint) => lint.cache.as_ref(),
-        Subcommand::Diff(_)
+        Subcommand::Build(_)
+        | Subcommand::Diff(_)
         | Subcommand::Registry(_)
         | Subcommand::Remove(_)
         | Subcommand::Why(_)
