@@ -12,7 +12,7 @@ use std::{
 use sofi_types::{
     codegen::{CodegenSettings, Layout},
     integrity::Integrity,
-    package_name::PackageId,
+    package_name::{PackageId, PackageName},
     pin::Pins,
     range::{Range, Version},
     validated::{self, NonEmptyVec},
@@ -280,6 +280,8 @@ pub struct PlannedJobs {
     pub libraries: Vec<PathBuf>,
     /// Configured static package assets.
     pub assets: Assets,
+    /// Package names in TOML `[dependencies]` declaration order.
+    pub asset_order: Vec<PackageName>,
     /// Configured package bundle settings.
     pub(crate) bundles: Bundles,
     /// Parsed `[vendor]` config, if present.
@@ -305,6 +307,7 @@ pub(in crate::command) struct GenerationProject {
     config: LibraryConfig,
     libraries: Vec<PathBuf>,
     assets: Assets,
+    asset_order: Vec<PackageName>,
     bundles: Bundles,
     vendor: Option<VendorConfig>,
 }
@@ -580,6 +583,7 @@ impl LibraryJobs<LibrarySource> {
             config: LibraryConfig { path, dir, pins: file.pins },
             libraries,
             assets: file.assets,
+            asset_order: file.dependency_order,
             bundles: file.bundles,
             vendor: file.vendor,
         };
@@ -714,6 +718,7 @@ impl LibraryJobs<LibraryDependencies> {
             pins: project.config.pins,
             libraries: project.libraries,
             assets: project.assets,
+            asset_order: project.asset_order,
             bundles: project.bundles,
             vendor: project.vendor,
             vendor_used,
@@ -1168,6 +1173,7 @@ b = { path = "b", output = "b", layout = "modules" }"#;
             skip_vendor_dir: None,
             scan: Vec::new(),
             bundle_url: None,
+            stylesheet_urls: None,
         })
     }
 

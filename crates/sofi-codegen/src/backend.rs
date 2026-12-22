@@ -752,6 +752,9 @@ pub(crate) struct ModuleCode<'a> {
     /// The bundled module entry, independent of per-tag import map helpers.
     #[cfg(feature = "maud")]
     pub(crate) bundle_url: Option<&'a str>,
+    /// Public stylesheet URLs rendered alongside `bundle_head_markup`.
+    #[cfg(feature = "maud")]
+    pub(crate) stylesheets: &'a [String],
     #[cfg(feature = "maud")]
     pub(crate) data_attributes: Option<&'a BTreeSet<DataAttributeName>>,
     /// The generated `Html` enum, when emitted.

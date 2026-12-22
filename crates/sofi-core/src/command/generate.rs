@@ -160,6 +160,7 @@ impl Command for Generate {
                     skip_vendor_dir: planned.vendor_dir,
                     scan: planned.vendor_scan,
                     bundle_url: None,
+                    stylesheet_urls: None,
                 },
                 run,
             }) //                      pure:   the jobs, asked of the generator

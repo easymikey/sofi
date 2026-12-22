@@ -75,6 +75,7 @@ pub(in crate::command) struct ProjectPackages {
     pub(in crate::command) source: PackageSource,
     pub(in crate::command) libraries: Vec<PathBuf>,
     pub(in crate::command) dependencies: BTreeMap<PackageName, config::Dependency>,
+    pub(in crate::command) dependency_order: Vec<PackageName>,
     pub(in crate::command) assets: config::Assets,
     pub(in crate::command) bundles: config::Bundles,
     pub(in crate::command) vendor: Option<config::VendorConfig>,
@@ -88,6 +89,7 @@ impl ProjectPackages {
             source: PackageSource::Manifest(manifest),
             libraries,
             dependencies: BTreeMap::new(),
+            dependency_order: Vec::new(),
             assets: config::Assets::new(),
             bundles: config::Bundles::default(),
             vendor: None,
@@ -305,7 +307,8 @@ impl EntryError {
 /// The package.json of every library read: each names the entry it is under.
 fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error> {
     let (Libraries { config, entries, dependencies }, files) = read.into_parts();
-    let config::FetchEntries { libraries, assets, bundles, vendor, pins, routes } = entries;
+    let config::FetchEntries { libraries, assets, bundles, dependency_order, vendor, pins, routes } =
+        entries;
     let problems: Vec<EntryError> = libraries
         .iter()
         .zip(files)
@@ -321,6 +324,7 @@ fn check_path_libraries(read: Read<Libraries>) -> Result<ProjectPackages, Error>
             source,
             libraries,
             dependencies,
+            dependency_order,
             assets,
             bundles,
             vendor,

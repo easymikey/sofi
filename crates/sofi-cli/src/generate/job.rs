@@ -145,6 +145,7 @@ pub(crate) struct Job {
     pins: Option<sofi::Pins>,
     used_mentions: Option<Arc<UsedMentions>>,
     bundle_url: Option<String>,
+    stylesheet_urls: Vec<String>,
     output: Destination,
 }
 
@@ -200,6 +201,7 @@ impl Job {
             pins: inputs.pins,
             used_mentions: None,
             bundle_url: None,
+            stylesheet_urls: Vec::new(),
             output,
         })
     }
@@ -217,6 +219,11 @@ impl Job {
     /// Overrides the generated import map so every component specifier maps to `bundle_url`.
     pub(crate) fn bundle_url(self, bundle_url: Option<String>) -> Self {
         Self { bundle_url, ..self }
+    }
+
+    /// Sets the ordered stylesheet URLs emitted into generated head helpers.
+    pub(crate) fn stylesheet_urls(self, stylesheet_urls: Vec<String>) -> Self {
+        Self { stylesheet_urls, ..self }
     }
 
     /// Where the modules go.
@@ -267,6 +274,7 @@ impl Job {
             .pins(self.pins.clone())
             .used_in(self.used_mentions.clone())
             .bundle_url(self.bundle_url.clone())
+            .stylesheet_urls(self.stylesheet_urls.clone())
     }
 
     fn place<B: Backend + Default + 'static>(&self, path: PathBuf, manifest: &Path) -> Codegen {

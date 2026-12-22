@@ -1,10 +1,15 @@
 //! Plans Rust modules and custom data for the libraries in the config file.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use sofi::{Cache, used::UsedMentions};
+use sofi::{Cache, PackageName, used::UsedMentions};
 use sofi_core::{
+    config::{AssetPath, ConfigEntries, Source},
     exchange::{CodegenRequest, CodegenResponse, GenerationJob},
+    package_name::PackageId,
     validated::{self, NonEmptyVec},
 };
 
@@ -14,6 +19,7 @@ use crate::generate::{
     job::{self, Job},
     output_path_errors, read_module_name, report,
 };
+use crate::{shell::filesystem, vendor_exec};
 
 /// What the generator makes of the jobs of `request`, reading dependency types from `cache`;
 /// the lines of every problem of the shell's own when the jobs cannot be run.
@@ -81,23 +87,119 @@ pub(crate) fn jobs(
             &request.scan,
         ))
     });
+    let stylesheet_urls = match &request.stylesheet_urls {
+        Some(urls) => urls.clone(),
+        None => resolve_config_stylesheet_urls(&request.config, cache),
+    };
     validated::collect(
-        request.jobs.iter().map(|entry| configure_job(request, entry, cache, mentions.as_ref())),
+        request.jobs.iter().map(|entry| {
+            configure_job(request, entry, cache, (mentions.as_ref(), &stylesheet_urls))
+        }),
     )
     .map_err(NonEmptyVec::into_vec)
+}
+
+fn resolve_config_stylesheet_urls(config_path: &Path, cache: Option<&Cache>) -> Vec<String> {
+    filesystem::read_text(config_path)
+        .ok()
+        .and_then(|text| sofi_core::config::read_file(config_path, &text).ok())
+        .map(|(config_dir, config)| collect_stylesheet_urls(&config_dir, &config, cache))
+        .unwrap_or_default()
+}
+
+fn collect_stylesheet_urls(
+    config_dir: &Path,
+    config: &ConfigEntries,
+    cache: Option<&Cache>,
+) -> Vec<String> {
+    let url_prefix = config
+        .vendor
+        .as_ref()
+        .and_then(|vendor| vendor.url_prefix.as_ref())
+        .map(sofi::ImportBase::as_str)
+        .unwrap_or("/vendor")
+        .trim_end_matches('/');
+    let urls = config.ordered_assets().flat_map(|(name, assets)| {
+        package_stylesheet_urls(config_dir, config, cache, (url_prefix, name, assets))
+    });
+    vendor_exec::unique_in_order(urls, String::clone)
+}
+
+fn resolve_package_location(
+    config_dir: &Path,
+    config: &ConfigEntries,
+    cache: Option<&Cache>,
+    name: &PackageName,
+) -> Option<(Option<PathBuf>, PathBuf)> {
+    let dep = config.dependencies.get(name)?;
+    match dep.clone().into_source() {
+        Source::Path(rel) => {
+            let target = vendor_exec::library_target(&config_dir.join(rel)).ok().flatten()?;
+            Some((Some(target.root), target.dest_subdir))
+        }
+        Source::Registry(_) => {
+            let pin = config.pins.get(name)?;
+            let id = PackageId::from((name, pin));
+            let root = cache.map(|store| store.package(&pin.integrity).path().to_path_buf());
+            Some((root, PathBuf::from(id.to_string())))
+        }
+    }
+}
+
+fn package_stylesheet_urls(
+    config_dir: &Path,
+    config: &ConfigEntries,
+    cache: Option<&Cache>,
+    (url_prefix, name, assets): (&str, &PackageName, &[AssetPath]),
+) -> Vec<String> {
+    resolve_package_location(config_dir, config, cache, name)
+        .map(|(root, dest_subdir)| {
+            resolve_urls_for_location(root.as_deref(), &dest_subdir, url_prefix, assets)
+        })
+        .unwrap_or_default()
+}
+
+fn resolve_urls_for_location(
+    root: Option<&Path>,
+    dest_subdir: &Path,
+    url_prefix: &str,
+    assets: &[AssetPath],
+) -> Vec<String> {
+    root.and_then(|dir| vendor_exec::package_css_urls(dir, dest_subdir, url_prefix, assets))
+        .unwrap_or_else(|| fallback_css_urls(url_prefix, dest_subdir, assets))
+}
+
+fn fallback_css_urls(url_prefix: &str, dest_subdir: &Path, assets: &[AssetPath]) -> Vec<String> {
+    vendor_exec::url_path(dest_subdir)
+        .map(|subdir| fallback_css_urls_for_subdir(url_prefix, &subdir, assets))
+        .unwrap_or_default()
+}
+
+fn fallback_css_urls_for_subdir(
+    url_prefix: &str,
+    subdir: &str,
+    assets: &[AssetPath],
+) -> Vec<String> {
+    assets
+        .iter()
+        .filter(|asset| vendor_exec::is_css_file(asset.as_path()))
+        .filter_map(|asset| vendor_exec::url_path(asset.as_path()))
+        .map(|path| format!("{url_prefix}/{subdir}/{path}"))
+        .collect()
 }
 
 fn configure_job(
     request: &CodegenRequest,
     entry: &GenerationJob,
     cache: Option<&Cache>,
-    mentions: Option<&Arc<UsedMentions>>,
+    (mentions, stylesheet_urls): (Option<&Arc<UsedMentions>>, &[String]),
 ) -> Result<(String, Job), NonEmptyVec<Error>> {
     let job = manifest_job(entry)
         .map_err(|problems| entry_errors(&request.config, &entry.name, problems))?
         .cache(cache.cloned())
         .used_in(mentions.filter(|_| request.used || entry.settings.used).cloned())
-        .bundle_url(request.bundle_url.clone());
+        .bundle_url(request.bundle_url.clone())
+        .stylesheet_urls(stylesheet_urls.to_vec());
     Ok((entry.name.clone(), job))
 }
 
@@ -188,6 +290,7 @@ mod tests {
             skip_vendor_dir: None,
             scan: Vec::new(),
             bundle_url: None,
+            stylesheet_urls: None,
         }
     }
 

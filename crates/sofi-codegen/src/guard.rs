@@ -56,6 +56,15 @@ fn write_names(f: &mut fmt::Formatter<'_>, tags: &[&TagName]) -> fmt::Result {
     Ok(())
 }
 
+pub(crate) fn escape_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\'', "&#39;")
+}
+
 /// Renders the page head for a prebuilt bundle, including its preload hint.
 ///
 /// The URL is escaped for use in attributes. For nonempty `tags`, the
@@ -73,8 +82,7 @@ fn write_names(f: &mut fmt::Formatter<'_>, tags: &[&TagName]) -> fmt::Result {
 #[must_use]
 pub fn bundle_head(url: &str, tags: &[&TagName]) -> String {
     let guard = markup(tags).unwrap_or_default();
-    let url =
-        url.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+    let url = escape_attr(url);
     format!(
         r#"<link rel="modulepreload" href="{url}">{guard}<script type="module" src="{url}"></script>"#
     )

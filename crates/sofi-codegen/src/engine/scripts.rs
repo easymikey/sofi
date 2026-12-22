@@ -9,7 +9,7 @@ use crate::{
         ident::{self, Names},
     },
     ir::Element,
-    scripts::{Script, registration},
+    scripts::{Script, registration_with_stylesheets},
 };
 
 /// The renderer and the build catalog must refer to the same allocated variants.
@@ -36,7 +36,7 @@ pub(in crate::engine) fn items(
             }
         })
         .collect();
-    let tokens = registration(tag, &scripts);
+    let tokens = registration_with_stylesheets(tag, &scripts, !input.stylesheets.is_empty());
     Some((variants, tokens))
 }
 

@@ -43,6 +43,8 @@ pub struct CodegenRequest {
     pub scan: Vec<String>,
     /// Optional single-file bundle URL override (e.g. `"/vendor/bundle.a1b2c3d4e5f6.js"`) for `IMPORT_MAP`.
     pub bundle_url: Option<String>,
+    /// Optional ordered stylesheet URLs resolved for head helpers (`None` resolves unbundled URLs from config).
+    pub stylesheet_urls: Option<Vec<String>>,
 }
 
 /// What one job changes on disk, and what the generator said of it.

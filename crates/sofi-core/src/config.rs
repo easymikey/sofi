@@ -479,6 +479,7 @@ pub struct ConfigEntries {
     pub vendor: Option<VendorConfig>,
     /// The entries by key.
     pub dependencies: BTreeMap<PackageName, Dependency>,
+    pub(crate) dependency_order: Vec<PackageName>,
     /// The `assets` of the entries that list some.
     pub assets: Assets,
     /// The `[pins]`.
@@ -490,6 +491,18 @@ impl ConfigEntries {
     #[must_use]
     pub fn bundle_file(&self, name: &PackageName) -> Option<&Path> {
         self.bundles.files.get(name).map(AssetPath::as_path)
+    }
+
+    /// Returns configured dependencies in TOML declaration order.
+    pub fn ordered_dependencies(&self) -> impl Iterator<Item = (&PackageName, &Dependency)> {
+        self.dependency_order.iter().filter_map(|name| self.dependencies.get_key_value(name))
+    }
+
+    /// Returns configured package `assets` in TOML dependency declaration order.
+    pub fn ordered_assets(&self) -> impl Iterator<Item = (&PackageName, &[AssetPath])> {
+        self.dependency_order
+            .iter()
+            .filter_map(|name| self.assets.get(name).map(|paths| (name, paths.as_slice())))
     }
 }
 
@@ -537,6 +550,7 @@ pub(crate) fn fetch_inputs(
     let entries = FetchEntries {
         libraries,
         bundles: file.bundles,
+        dependency_order: file.dependency_order,
         assets: file.assets,
         pins: file.pins,
         routes: file.routes,
@@ -559,6 +573,7 @@ pub(crate) fn fetch_inputs(
 pub struct FetchEntries {
     pub(crate) bundles: Bundles,
     pub(crate) routes: Routes,
+    pub(crate) dependency_order: Vec<PackageName>,
     /// Optional `[vendor]` settings.
     pub vendor: Option<VendorConfig>,
     /// Each path dependency: its key and library directory.
@@ -789,6 +804,31 @@ mod tests {
     };
     #[cfg(feature = "cli")]
     use crate::{config::Config, error, npmrc::Registries};
+
+    #[test]
+    fn ordered_dependencies_and_assets_preserve_toml_declaration_order() {
+        let text = r#"
+[dependencies]
+"@zeta/tokens" = { version = "^1", assets = ["z.css", "a.css"] }
+"@middle/plain" = "^1"
+"@alpha/kit" = { path = "kit", output = "src/ui.rs", assets = ["kit.css"] }
+"#;
+        let (_, entries) = read_file(Path::new("sofi.toml"), text).unwrap();
+        let deps: Vec<&str> =
+            entries.ordered_dependencies().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(deps, ["@zeta/tokens", "@middle/plain", "@alpha/kit"]);
+        let assets: Vec<(&str, Vec<&Path>)> = entries
+            .ordered_assets()
+            .map(|(name, paths)| (name.as_str(), paths.iter().map(AssetPath::as_path).collect()))
+            .collect();
+        assert_eq!(
+            assets,
+            [
+                ("@zeta/tokens", vec![Path::new("z.css"), Path::new("a.css")]),
+                ("@alpha/kit", vec![Path::new("kit.css")]),
+            ]
+        );
+    }
 
     #[test]
     fn data_attributes_distinguish_omitted_and_empty_lists() {

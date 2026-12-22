@@ -134,6 +134,36 @@ pub(in crate::config) fn read_document(
     validate_file(path, raw).map_err(NonEmptyVec::into_vec)
 }
 
+/// `[dependencies]` decoded in TOML declaration order.
+#[derive(Default)]
+struct OrderedDependencies(Vec<(String, DependencyEntry)>);
+
+struct OrderedDependenciesVisitor;
+
+impl<'de> serde::de::Visitor<'de> for OrderedDependenciesVisitor {
+    type Value = OrderedDependencies;
+
+    fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("a dependencies table")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        self,
+        mut map: A,
+    ) -> Result<OrderedDependencies, A::Error> {
+        let entries =
+            core::iter::from_fn(|| map.next_entry::<String, DependencyEntry>().transpose())
+                .collect::<Result<Vec<_>, _>>()?;
+        Ok(OrderedDependencies(entries))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OrderedDependencies {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(OrderedDependenciesVisitor)
+    }
+}
+
 /// The config file as written, its entries not yet checked.
 #[derive(Default, serde::Deserialize)]
 #[serde(rename = "WrittenFile", deny_unknown_fields)]
@@ -145,7 +175,7 @@ struct RawConfig {
     #[serde(default)]
     build: BuildConfig,
     // Absent is told apart from empty, for a clearer error.
-    dependencies: Option<BTreeMap<String, DependencyEntry>>,
+    dependencies: Option<OrderedDependencies>,
     #[serde(default)]
     pins: Pins,
 }
@@ -219,7 +249,7 @@ impl RawDependency {
         .find_map(|(key, given)| given.then_some(key))
     }
 
-    fn into_checked_entry(self, key: &str) -> Validated<CheckedEntry, Error> {
+    fn into_checked_entry(self, key: &str, order: usize) -> Validated<CheckedEntry, Error> {
         let name =
             key.parse::<PackageName>().map_err(|cause| NonEmptyVec::from(Error::from(cause)));
         let output_only_key = self.output_only_key();
@@ -278,7 +308,7 @@ impl RawDependency {
             }),
             ParsedSettings::WithoutOutput(options) => Dependency::WithoutOutput(source, options),
         };
-        Ok(CheckedEntry { name, dependency, delivery, registry })
+        Ok(CheckedEntry { order, name, dependency, delivery, registry })
     }
 }
 
@@ -332,15 +362,16 @@ struct ConfiguredFile {
     registries: BTreeMap<String, RawRegistry>,
     vendor: Option<RawVendor>,
     build: BuildConfig,
-    dependencies: BTreeMap<String, DependencyEntry>,
+    dependencies: Vec<(String, DependencyEntry)>,
     pins: Pins,
 }
 
 fn require_config(path: &Path, raw: RawConfig) -> Validated<ConfiguredFile, Problem> {
     let RawConfig { registry, registries, vendor, build, dependencies, pins } = raw;
     let dependencies = dependencies
+        .map(|OrderedDependencies(entries)| entries)
         .or_else(|| {
-            (registry.is_some() || !registries.is_empty() || vendor.is_some()).then(BTreeMap::new)
+            (registry.is_some() || !registries.is_empty() || vendor.is_some()).then(Vec::new)
         })
         .ok_or_else(|| {
             NonEmptyVec::from(Problem::File(Error::NoDependencies { path: path.to_path_buf() }))
@@ -361,9 +392,17 @@ fn validate_file(
     let ConfiguredFile { registry, registries, vendor, build, dependencies: raw_deps, pins } =
         require_config(path, raw_config.unwrap_or_default())?;
     let vendor = parse_vendor(vendor);
-    let parsed_entries = validated::collect(
-        raw_deps.into_iter().map(|(name, DependencyEntry(raw))| parse_dependency(path, &name, raw)),
-    );
+    // Validate in alphabetical key order for stable error reporting, then restore TOML declaration order.
+    let sorted_deps: BTreeMap<String, (usize, DependencyEntry)> =
+        raw_deps.into_iter().enumerate().map(|(order, (name, raw))| (name, (order, raw))).collect();
+    let parsed_entries =
+        validated::collect(sorted_deps.into_iter().map(|(name, (order, DependencyEntry(raw)))| {
+            parse_dependency(path, &name, raw, order)
+        }))
+        .map(|mut entries| {
+            entries.sort_by_key(|entry| entry.order);
+            entries
+        });
     let default = registry
         .as_deref()
         .map(RegistryUrl::try_from)
@@ -384,11 +423,21 @@ fn validate_file(
         validated::zip(validated::zip(default, vendor), entries_and_routes)?;
     let routes = Routes { default, scopes, strict_ssl };
     let roots = checked_entries.iter().map(|entry| entry.name.clone()).collect();
+    let dependency_order = checked_entries.iter().map(|entry| entry.name.clone()).collect();
     let (dependencies, assets, files) = checked_entries
         .into_iter()
         .fold((BTreeMap::new(), Assets::new(), BTreeMap::new()), collect_checked_entry);
     let bundles = Bundles { files, roots };
-    let file = ConfigEntries { build, bundles, routes, vendor, dependencies, assets, pins };
+    let file = ConfigEntries {
+        build,
+        bundles,
+        routes,
+        vendor,
+        dependencies,
+        dependency_order,
+        assets,
+        pins,
+    };
     Ok((path.parent().map(Path::to_path_buf).unwrap_or_default(), file))
 }
 
@@ -479,6 +528,7 @@ enum PackageDelivery {
 
 /// A checked dependency and the files and registry configured for it.
 struct CheckedEntry {
+    order: usize,
     name: PackageName,
     dependency: Dependency,
     delivery: PackageDelivery,
@@ -587,8 +637,9 @@ fn parse_dependency(
     path: &Path,
     key: &str,
     raw: RawDependency,
+    order: usize,
 ) -> Validated<CheckedEntry, Problem> {
-    raw.into_checked_entry(key).map_err(|errors| {
+    raw.into_checked_entry(key, order).map_err(|errors| {
         errors.map(|cause| Problem::Entry { path: path.to_path_buf(), name: key.to_owned(), cause })
     })
 }

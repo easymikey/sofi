@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use sha2::Digest as _;
 use sofi::{
     Cache, PackageName,
     build::bundle::{self, BundleError, PackageRegistry},
@@ -13,12 +14,13 @@ use sofi::{
 };
 use sofi_core::{
     command::VendorError,
+    config::AssetPath,
     exchange::{
         CodegenRequest, CustomDataOutputs, VENDORED_FILE_MODE, VendorOutcome, VendorRequest,
         VendorWrite, VendorWriteSource,
     },
-    file::{CopyPair, CopyStatus},
-    package_json::{PackageJson, shipped_browser_plan},
+    file::{Cause, CopyPair, CopyStatus, Error as FileError},
+    package_json::{PackageJson, ordinary_package_file, shipped_browser_plan},
     report::Format,
 };
 
@@ -108,6 +110,7 @@ fn collect_entry_specifiers(
         ),
         scan: request.scan.clone(),
         bundle_url: None,
+        stylesheet_urls: None,
     };
     let prepared = configured::jobs(&codegen_request, cache)
         .map_err(|problems| report::render_errors(problems, Format::Text).stderr)?;
@@ -188,10 +191,23 @@ fn has_root_entry(json: &serde_json::Value, pkg_dir: &Path) -> bool {
 }
 
 #[derive(Debug)]
-struct PackageTarget {
-    name: Option<PackageName>,
-    root: PathBuf,
-    dest_subdir: PathBuf,
+pub(crate) struct PackageTarget {
+    pub(crate) name: Option<PackageName>,
+    pub(crate) root: PathBuf,
+    pub(crate) dest_subdir: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+struct OrderedAsset {
+    pair: CopyPair,
+    url: Option<String>,
+}
+
+#[derive(Debug)]
+struct CssBundle {
+    dest: PathBuf,
+    url: String,
+    bytes: Vec<u8>,
 }
 
 fn collect_package_targets(request: &VendorRequest) -> Result<Vec<PackageTarget>, Vec<String>> {
@@ -209,7 +225,7 @@ fn collect_package_targets(request: &VendorRequest) -> Result<Vec<PackageTarget>
     Ok(cached.chain(lib_targets).collect())
 }
 
-fn library_target(root: &Path) -> Result<Option<PackageTarget>, VendorError> {
+pub(crate) fn library_target(root: &Path) -> Result<Option<PackageTarget>, VendorError> {
     let pkg_json_path = root.join("package.json");
     let Ok(text) = filesystem::read_text(&pkg_json_path) else {
         return Ok(None);
@@ -247,56 +263,97 @@ fn plan_bundled(
     let bundled = bundle::bundle_esm(registry, entry_specifiers)
         .map_err(|err| lines(PlanningError::Bundle(err)))?;
     let file_name = format!("bundle.{}.js", bundled.hash);
-    let dest = request.dir.join(&file_name);
+    let js_dest = request.dir.join(&file_name);
     let url_prefix = request.url_prefix.trim_end_matches('/');
     let bundle_url = format!("{url_prefix}/{file_name}");
-    let asset_pairs =
-        CopyPair::vendor_copies(collect_asset_pairs(request, targets)?).map_err(lines)?;
+    let ordered_assets = collect_ordered_assets(request, targets)?;
+    let css_assets: Vec<&OrderedAsset> =
+        ordered_assets.iter().filter(|asset| is_css_file(&asset.pair.to)).collect();
+    let css_bundle = bundle_css(&request.dir, url_prefix, &css_assets)?;
+    let stylesheet_urls: Vec<String> = css_bundle.iter().map(|css| css.url.clone()).collect();
+    let asset_pairs = CopyPair::vendor_copies(ordered_assets.into_iter().map(|asset| asset.pair))
+        .map_err(lines)?;
     let kept: BTreeSet<&Path> = asset_pairs.iter().map(|pair| pair.to.as_path()).collect();
+    let is_current_css = |path: &Path| css_bundle.as_ref().is_some_and(|css| path == css.dest);
     let removals: Vec<PathBuf> = stale
         .into_iter()
         .chain(unbundled_files(request, targets))
-        .filter(|path| *path != dest && !kept.contains(path.as_path()))
+        .filter(|path| *path != js_dest && !is_current_css(path) && !kept.contains(path.as_path()))
         .collect();
 
-    let bundle_matches =
-        filesystem::guarded_output_matches(&request.dir, &dest, bundled.code.as_bytes())
+    let js_matches =
+        filesystem::guarded_output_matches(&request.dir, &js_dest, bundled.code.as_bytes())
             .map_err(lines)?;
+    let css_matches = css_bundle
+        .as_ref()
+        .map(|css| filesystem::guarded_output_matches(&request.dir, &css.dest, &css.bytes))
+        .transpose()
+        .map_err(lines)?;
     if request.check {
-        return bundled_check_outcome(bundle_url, dest, bundle_matches, (removals, &asset_pairs));
+        return bundled_check_outcome(
+            (bundle_url, stylesheet_urls),
+            (js_dest, js_matches),
+            (css_bundle, css_matches),
+            (removals, &asset_pairs),
+        );
     }
 
     let code_len = bundled.code.len();
-    let writes = bundled_writes(dest.clone(), bundled.code, bundle_matches, &asset_pairs)?;
-    let lines = vec![format!("bundled {} ({code_len} bytes)", dest.display())];
-    Ok(VendorOutcome { writes, removals, drift: Vec::new(), bundle_url: Some(bundle_url), lines })
+    let css_line = css_bundle
+        .as_ref()
+        .map(|css| format!("bundled {} ({} bytes)", css.dest.display(), css.bytes.len()));
+    let writes = bundled_writes(
+        (js_dest.clone(), bundled.code, js_matches),
+        (css_bundle, css_matches),
+        &asset_pairs,
+    )?;
+    let lines = std::iter::once(format!("bundled {} ({code_len} bytes)", js_dest.display()))
+        .chain(css_line)
+        .collect();
+    Ok(VendorOutcome {
+        writes,
+        removals,
+        drift: Vec::new(),
+        bundle_url: Some(bundle_url),
+        stylesheet_urls,
+        lines,
+    })
 }
 
 fn bundled_check_outcome(
-    bundle_url: String,
-    dest: PathBuf,
-    bundle_matches: bool,
+    (bundle_url, stylesheet_urls): (String, Vec<String>),
+    (js_dest, js_matches): (PathBuf, bool),
+    (css_bundle, css_matches): (Option<CssBundle>, Option<bool>),
     (removals, asset_pairs): (Vec<PathBuf>, &[CopyPair]),
 ) -> Result<VendorOutcome, Vec<String>> {
     let asset_drift = changed_copy_pairs(asset_pairs)?.into_iter().map(|pair| pair.to.clone());
-    let missing_bundle = (!bundle_matches).then_some(dest);
+    let missing_js = (!js_matches).then_some(js_dest);
+    let missing_css = css_bundle.filter(|_| css_matches == Some(false)).map(|css| css.dest);
     let drift: Vec<PathBuf> =
-        missing_bundle.into_iter().chain(removals).chain(asset_drift).collect();
-    Ok(VendorOutcome { bundle_url: Some(bundle_url), drift, ..VendorOutcome::default() })
+        missing_js.into_iter().chain(missing_css).chain(removals).chain(asset_drift).collect();
+    Ok(VendorOutcome {
+        bundle_url: Some(bundle_url),
+        stylesheet_urls,
+        drift,
+        ..VendorOutcome::default()
+    })
 }
 
 fn bundled_writes(
-    dest: PathBuf,
-    code: String,
-    bundle_matches: bool,
+    (js_dest, code, js_matches): (PathBuf, String, bool),
+    (css_bundle, css_matches): (Option<CssBundle>, Option<bool>),
     asset_pairs: &[CopyPair],
 ) -> Result<Vec<VendorWrite>, Vec<String>> {
-    let bundle_write = (!bundle_matches).then(|| VendorWrite {
-        destination: dest,
+    let js_write = (!js_matches).then(|| VendorWrite {
+        destination: js_dest,
         source: VendorWriteSource::Bytes(code.into_bytes()),
     });
+    let css_write = css_bundle.filter(|_| css_matches == Some(false)).map(|css| VendorWrite {
+        destination: css.dest,
+        source: VendorWriteSource::Bytes(css.bytes),
+    });
     let asset_writes = changed_copy_pairs(asset_pairs)?.into_iter().map(copy_write);
-    Ok(bundle_write.into_iter().chain(asset_writes).collect())
+    Ok(js_write.into_iter().chain(css_write).chain(asset_writes).collect())
 }
 
 fn plan_unbundled(
@@ -317,14 +374,16 @@ fn plan_unbundled(
         .iter()
         .map(|target| target_pairs(request, target, reachable.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
-    let asset_pairs = collect_asset_pairs(request, targets)?;
+    let ordered_assets = collect_ordered_assets(request, targets)?;
+    let stylesheet_urls = css_urls_for(&ordered_assets)?;
+    let asset_pairs = ordered_assets.into_iter().map(|asset| asset.pair);
     let pairs = CopyPair::vendor_copies(target_pairs.into_iter().flatten().chain(asset_pairs))
         .map_err(lines)?;
 
     if request.check {
         let changed = changed_copy_pairs(&pairs)?.into_iter().map(|pair| pair.to.clone());
         let drift: Vec<PathBuf> = stale.into_iter().chain(changed).collect();
-        return Ok(VendorOutcome { drift, ..VendorOutcome::default() });
+        return Ok(VendorOutcome { drift, stylesheet_urls, ..VendorOutcome::default() });
     }
     let writes: Vec<VendorWrite> =
         changed_copy_pairs(&pairs)?.into_iter().map(copy_write).collect();
@@ -333,7 +392,14 @@ fn plan_unbundled(
     } else {
         vec![format!("vendored {} file(s) into {}", writes.len(), request.dir.display())]
     };
-    Ok(VendorOutcome { writes, removals: stale, drift: Vec::new(), bundle_url: None, lines })
+    Ok(VendorOutcome {
+        writes,
+        removals: stale,
+        drift: Vec::new(),
+        bundle_url: None,
+        stylesheet_urls,
+        lines,
+    })
 }
 
 fn target_pairs(
@@ -406,50 +472,192 @@ fn verify_bundle_file(
     Ok(selected)
 }
 
-fn collect_asset_pairs(
-    request: &VendorRequest,
-    targets: &[PackageTarget],
-) -> Result<impl Iterator<Item = CopyPair>, Vec<String>> {
-    let batches = targets
-        .iter()
-        .map(|target| target_asset_pairs(request, target))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(batches.into_iter().flatten())
+pub(crate) fn url_path(path: &Path) -> Option<String> {
+    path.components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_str().map(str::to_owned)),
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::CurDir
+            | std::path::Component::ParentDir => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join("/"))
 }
 
-fn target_asset_pairs(
+pub(crate) fn is_css_file(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
+}
+
+pub(crate) fn unique_in_order<T, K>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T>
+where
+    K: Ord,
+{
+    let mut seen = BTreeMap::new();
+    items
+        .filter(|item| {
+            let next = seen.len();
+            *seen.entry(key(item)).or_insert(next) == next
+        })
+        .collect()
+}
+
+pub(crate) fn package_css_urls(
+    root: &Path,
+    dest_subdir: &Path,
+    url_prefix: &str,
+    assets: &[AssetPath],
+) -> Option<Vec<String>> {
+    let all_files = listing::package_files(root, None, None).ok()?;
+    let mut ordinary: Vec<PathBuf> =
+        all_files.into_iter().filter(|file| ordinary_package_file(file)).collect();
+    ordinary.sort();
+    let prefix = url_prefix.trim_end_matches('/');
+    let subdir = url_path(dest_subdir)?;
+    let urls = assets
+        .iter()
+        .flat_map(|asset| {
+            ordinary
+                .iter()
+                .filter(|rel| sofi_core::paths::inside(rel, asset.as_path()))
+                .filter(|rel| is_css_file(rel))
+                .filter_map(|rel| url_path(rel).map(|path| format!("{prefix}/{subdir}/{path}")))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    Some(urls)
+}
+
+fn invalid_css_path_error(path: &Path) -> Vec<String> {
+    lines(VendorError::File(FileError::Read {
+        path: path.to_path_buf(),
+        cause: Cause::from(std::io::ErrorKind::InvalidData),
+    }))
+}
+
+fn css_urls_for(ordered_assets: &[OrderedAsset]) -> Result<Vec<String>, Vec<String>> {
+    ordered_assets
+        .iter()
+        .filter(|asset| is_css_file(&asset.pair.to))
+        .map(|asset| asset.url.clone().ok_or_else(|| invalid_css_path_error(&asset.pair.from)))
+        .collect()
+}
+
+fn concat_css(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let sep = *b"\n";
+    let parts: Vec<&[u8]> = chunks
+        .iter()
+        .enumerate()
+        .flat_map(|(idx, chunk)| {
+            let needs_newline = idx > 0
+                && chunks
+                    .get(idx.saturating_sub(1))
+                    .is_some_and(|prev| !prev.is_empty() && !prev.ends_with(b"\n"));
+            needs_newline.then_some(&sep[..]).into_iter().chain([chunk.as_slice()])
+        })
+        .collect();
+    parts.concat()
+}
+
+fn read_css_bytes(path: &Path) -> Result<Vec<u8>, Vec<String>> {
+    sofi_fs::read_text_bytes(path).map_err(|err| {
+        lines(VendorError::File(FileError::Read {
+            path: path.to_path_buf(),
+            cause: Cause::from(&err),
+        }))
+    })
+}
+
+fn bundle_css(
+    dir: &Path,
+    url_prefix: &str,
+    css_assets: &[&OrderedAsset],
+) -> Result<Option<CssBundle>, Vec<String>> {
+    if css_assets.is_empty() {
+        return Ok(None);
+    }
+    let chunks = css_assets
+        .iter()
+        .map(|asset| read_css_bytes(&asset.pair.from))
+        .collect::<Result<Vec<_>, _>>()?;
+    let bytes = concat_css(&chunks);
+    let mut hash = format!("{:x}", sha2::Sha256::digest(&bytes));
+    hash.truncate(12);
+    let file_name = format!("bundle.{hash}.css");
+    let dest = dir.join(&file_name);
+    let url = format!("{}/{file_name}", url_prefix.trim_end_matches('/'));
+    Ok(Some(CssBundle { dest, url, bytes }))
+}
+
+fn collect_ordered_assets(
     request: &VendorRequest,
-    target: &PackageTarget,
-) -> Result<Vec<CopyPair>, Vec<String>> {
-    let Some(name) = target.name.as_ref() else {
-        return Ok(Vec::new());
-    };
-    let Some(assets) = request.assets.get(name).filter(|list| !list.is_empty()) else {
-        return Ok(Vec::new());
-    };
+    targets: &[PackageTarget],
+) -> Result<Vec<OrderedAsset>, Vec<String>> {
+    let targets_by_name: BTreeMap<&PackageName, &PackageTarget> = targets
+        .iter()
+        .filter_map(|target| target.name.as_ref().map(|name| (name, target)))
+        .collect();
+    let ordered_names =
+        unique_in_order(request.asset_order.iter().chain(request.assets.keys()), |name| {
+            (*name).clone()
+        });
+    let url_prefix = request.url_prefix.trim_end_matches('/');
+    let batches = ordered_names
+        .into_iter()
+        .filter_map(|name| {
+            let assets = request.assets.get(name).filter(|list| !list.is_empty())?;
+            let target = targets_by_name.get(name)?;
+            Some(target_ordered_assets(request, url_prefix, (name, target, assets)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(unique_in_order(batches.into_iter().flatten(), |asset| asset.pair.to.clone()))
+}
+
+fn target_ordered_assets(
+    request: &VendorRequest,
+    url_prefix: &str,
+    (name, target, assets): (&PackageName, &PackageTarget, &[AssetPath]),
+) -> Result<Vec<OrderedAsset>, Vec<String>> {
     let all_files =
         listing::package_files(&target.root, Some(&request.dir), None).map_err(lines)?;
-    let ordinary: Vec<&PathBuf> = all_files
-        .iter()
-        .filter(|file| sofi_core::package_json::ordinary_package_file(file))
-        .collect();
+    let mut ordinary: Vec<PathBuf> =
+        all_files.into_iter().filter(|file| ordinary_package_file(file)).collect();
+    ordinary.sort();
     let batches = assets
         .iter()
-        .map(|asset| matched_asset_pairs((name, target, asset.as_path(), &request.dir), &ordinary))
+        .map(|asset| {
+            matched_asset_pairs(
+                (name, target, asset.as_path(), &request.dir, url_prefix),
+                &ordinary,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(batches.into_iter().flatten().collect())
 }
 
 fn matched_asset_pairs(
-    (name, target, asset_path, out_dir): (&PackageName, &PackageTarget, &Path, &Path),
-    ordinary: &[&PathBuf],
-) -> Result<Vec<CopyPair>, Vec<String>> {
-    let matched: Vec<CopyPair> = ordinary
+    (name, target, asset_path, out_dir, url_prefix): (
+        &PackageName,
+        &PackageTarget,
+        &Path,
+        &Path,
+        &str,
+    ),
+    ordinary: &[PathBuf],
+) -> Result<Vec<OrderedAsset>, Vec<String>> {
+    let subdir = url_path(&target.dest_subdir);
+    let matched: Vec<OrderedAsset> = ordinary
         .iter()
         .filter(|rel| sofi_core::paths::inside(rel, asset_path))
-        .map(|rel| CopyPair {
-            from: target.root.join(rel),
-            to: out_dir.join(&target.dest_subdir).join(rel),
+        .map(|rel| OrderedAsset {
+            pair: CopyPair {
+                from: target.root.join(rel),
+                to: out_dir.join(&target.dest_subdir).join(rel),
+            },
+            url: subdir
+                .as_ref()
+                .zip(url_path(rel))
+                .map(|(dir, file)| format!("{url_prefix}/{dir}/{file}")),
         })
         .collect();
     if matched.is_empty() {
@@ -511,10 +719,9 @@ fn stale_bundles(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn is_bundle_filename(name: &str) -> bool {
-    let Some(stem) = name.strip_prefix("bundle.").and_then(|s| s.strip_suffix(".js")) else {
-        return false;
-    };
-    stem.len() == 12 && stem.bytes().all(|b| b.is_ascii_hexdigit())
+    name.strip_prefix("bundle.")
+        .and_then(|rest| rest.strip_suffix(".js").or_else(|| rest.strip_suffix(".css")))
+        .is_some_and(|stem| stem.len() == 12 && stem.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]
