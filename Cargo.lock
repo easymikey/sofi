@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "sofi"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "data-encoding",
  "maud",
@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -4307,7 +4307,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "css-tokenize",
  "deunicode",
@@ -4346,7 +4346,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -4373,7 +4373,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-macros"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4420,7 +4420,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-types"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "data-encoding",

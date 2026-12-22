@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## [0.7.0] - 2026-12-22
+
+### Features
+
+- **cli:** Publish prebuilt release archives (`tar.gz` / `zip`) with `SHA256SUMS` and `[package.metadata.binstall]` for sub-second `cargo binstall sofi-cli` installation
+- **cli,build:** Add `sofi build --workspace <DIR> --out-dir <DIR> [--emit-cargo-rerun]` and zero-dependency `sofi::cli_build::sync_out_dir()` shim so downstream `build.rs` scripts can delegate bundling to `sofi-cli` without pulling `oxc_*` into their `Cargo.lock`
+- **browser:** Emit version-safe `STYLESHEET_URLS` / `STYLESHEET_TAGS`, include configured `.css` assets automatically in `head_tags` / `head_markup` / `render_page` / `bundle_head_markup`, and emit content-hashed `bundle.<hash>.css` under `--bundle` with stale pruning and `--check` drift detection
+- **assets:** Add zero-dependency `sofi::assets` (`AssetTable`, `AssetResponse`, `IMMUTABLE_CACHE_CONTROL`, RFC 9110 `matches_if_none_match`, `weak_etag`, `content_type_for_path`) for serving embedded static files
+- **maud:** Add declarative `sofi::include_ui!()` macro, validate static `slot="..."` literals against parent CEM named slots at compile time (with `did you mean` hints), and relax the `maud` dependency pin from `=0.27.0` to `0.27`
+- **diagnostics:** Emit `SOFI0622` advisory for unused `[build].data-attributes` entries during `sync_project`, `sofi sync --check`, and `sofi gen`
+
+### Fixes
+
+- **codegen:** Avoid consecutive `} if ` tokens in unformatted (`!pretty`) generated output so `include!(.../ui.rs)` passes `clippy::possible_missing_else` under `-D warnings` without `#[allow]` or `#[expect]`
+
 ## [0.6.1] - 2026-12-21
 
 ### Features
