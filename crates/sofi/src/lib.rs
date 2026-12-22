@@ -51,6 +51,7 @@ whose `Display` is the code. Include the generated module with
 /// The version of the `sofi` library linked into the caller, independent of `sofi-cli`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod assets;
 #[cfg(feature = "build")]
 pub mod build;
 #[cfg(feature = "codegen")]
