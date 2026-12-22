@@ -363,7 +363,7 @@ fn strip_weak_prefix(etag: &[u8]) -> &[u8] {
 mod tests {
     use rstest::rstest;
 
-    use super::{
+    use crate::assets::{
         AssetResponse, AssetTable, EmbeddedAsset, IMMUTABLE_CACHE_CONTROL, content_type_for_path,
         matches_if_none_match, weak_etag,
     };
