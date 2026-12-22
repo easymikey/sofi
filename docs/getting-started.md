@@ -5,7 +5,8 @@ Render a Shoelace button with Maud. Requires Rust 1.96 or later.
 ## Set up the project
 
 ```sh
-cargo install --locked sofi-cli
+cargo binstall sofi-cli
+# or build from source: cargo install --locked sofi-cli
 cargo new demo
 cd demo
 cargo add maud@0.27
