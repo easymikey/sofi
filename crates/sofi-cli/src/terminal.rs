@@ -51,7 +51,7 @@ pub(crate) fn event(output: Presentation, event: &Event) {
     }
 }
 
-fn diagnostic(output: Presentation, error: &dyn miette::Diagnostic) {
+pub(crate) fn diagnostic(output: Presentation, error: &dyn miette::Diagnostic) {
     let message = output.diagnostic(error);
     let mut stream = io::stderr().lock();
     for line in message.lines() {

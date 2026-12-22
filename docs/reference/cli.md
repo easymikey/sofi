@@ -23,6 +23,7 @@ Usage: sofi [OPTIONS] <COMMAND>
 - [`sofi prune`](#sofi-prune): Drop the pins no entry needs any more
 - [`sofi gen`](#sofi-gen): Write Rust code for each custom-elements.json
 - [`sofi diff`](#sofi-diff): Compare the elements of two manifests
+- [`sofi build`](#sofi-build): Build bindings and bundled assets into Cargo's OUT_DIR
 - [`sofi sync`](#sofi-sync): Fetch packages, scan used components, vendor or bundle JS, and generate Rust bindings
 - [`sofi vendor`](#sofi-vendor): Copy the JavaScript of the libraries into a directory a server serves
 - [`sofi lint`](#sofi-lint): Find unknown custom elements in HTML and maud files
@@ -433,6 +434,30 @@ Examples:
 
 Exit status: 0 no major change, 1 major change, 2 error.
 Output formats: https://github.com/easymikey/sofi/blob/main/docs/reference/errors.md#json-output
+```
+
+## `sofi build`
+
+Build bindings and bundled assets into Cargo's OUT_DIR
+
+Synchronizes the project's used custom-element bindings and bundled browser assets into the output directory using the local Sofi cache.
+
+```text
+Usage: sofi build [OPTIONS]
+```
+
+**Options**
+
+- `--workspace <DIR>`: Project directory containing `Cargo.toml` or `sofi.toml` Default: `.`.
+- `--out-dir <DIR>`: Output directory for generated bindings and bundled assets (defaults to `OUT_DIR`)
+- `--emit-cargo-rerun`: Print Cargo `rerun-if-env-changed` and `rerun-if-changed` directives to stdout
+
+```text
+Examples:
+  $ sofi build --out-dir target/sofi-out
+  $ sofi build --workspace . --out-dir "$OUT_DIR" --emit-cargo-rerun
+
+Exit status: 0 done, 2 error.
 ```
 
 ## `sofi sync`

@@ -106,7 +106,8 @@ pub(crate) fn summary(
         | Subcommand::Remove(_)
         | Subcommand::Init(_)
         | Subcommand::Fetch(_) => false,
-        Subcommand::New { .. }
+        Subcommand::Build(_)
+        | Subcommand::New { .. }
         | Subcommand::Diff(_)
         | Subcommand::Lint(_)
         | Subcommand::Registry(_)

@@ -3,6 +3,7 @@
 mod binstall;
 mod cargo_bundle;
 mod cli;
+mod cli_build;
 mod cli_docs;
 mod new;
 mod npm;
