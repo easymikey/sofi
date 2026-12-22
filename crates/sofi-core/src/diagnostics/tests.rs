@@ -140,6 +140,7 @@ const ALLOCATIONS: &[(&str, Option<&str>)] = &[
     ("SOFI0619", Some("Multiple rename wildcards")),
     ("SOFI0620", Some("Unpaired rename wildcard")),
     ("SOFI0621", Some("Question mark in rename pattern")),
+    ("SOFI0622", Some("Unused build data-attribute")),
     ("SOFI0701", Some("Unknown custom element")),
     ("SOFI0702", Some("Unknown element attribute")),
     ("SOFI0703", Some("Invalid attribute value")),

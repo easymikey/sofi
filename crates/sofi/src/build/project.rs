@@ -45,8 +45,7 @@ pub(in crate::build) struct Project {
     pub backend: Backend,
     pub mode: OutputMode,
     pub scan: Vec<String>,
-    #[cfg(feature = "maud")]
-    pub data_attributes: Option<crate::plan::elements::DataAttributes>,
+    pub data_attributes: Option<BTreeSet<sofi_types::codegen::DataAttributeName>>,
 }
 
 pub(in crate::build) struct Fingerprint {
@@ -169,7 +168,6 @@ pub(in crate::build) fn load(
         backend,
         mode: crate::build::output_mode(),
         scan,
-        #[cfg(feature = "maud")]
         data_attributes: config.build.data_attributes.take(),
     };
     let additions = config

@@ -13,7 +13,10 @@ use crate::lint::{
     maud_invocations::{self, Event},
 };
 use sofi_codegen::ir::Element;
-use sofi_types::element::TagName;
+use sofi_types::{
+    codegen::{DataAttributeName, Diagnostic},
+    element::TagName,
+};
 
 /// Kind of project source file scanned for component mentions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +42,7 @@ pub struct UsedMentions {
     tags: BTreeSet<String>,
     markup: BTreeSet<String>,
     idents: BTreeSet<String>,
+    data_attributes: BTreeSet<String>,
     incomplete: bool,
 }
 
@@ -47,6 +51,7 @@ struct Scan {
     quoted: crate::Seen<String>,
     markup: crate::Seen<String>,
     idents: crate::Seen<String>,
+    data_attributes: crate::Seen<String>,
     incomplete: bool,
 }
 
@@ -107,6 +112,7 @@ impl UsedMentions {
             tags: scan.quoted.into_keys().chain(scan.markup.iter().cloned()).collect(),
             markup: scan.markup.into_keys().collect(),
             idents: scan.idents.into_keys().collect(),
+            data_attributes: scan.data_attributes.into_keys().collect(),
             incomplete: scan.incomplete,
         }
     }
@@ -127,6 +133,12 @@ impl UsedMentions {
     #[must_use]
     pub fn idents(&self) -> &BTreeSet<String> {
         &self.idents
+    }
+
+    /// Discovered `data-*` attribute names from markup and Rust string literals.
+    #[must_use]
+    pub fn data_attributes(&self) -> &BTreeSet<String> {
+        &self.data_attributes
     }
 
     fn matches_name(&self, tag: &str, struct_name: &str) -> bool {
@@ -185,6 +197,23 @@ pub(crate) fn reachable_tags<'a>(
     visited.into_keys().filter_map(|idx| elements.get(idx).map(|el| el.tag.to_string())).collect()
 }
 
+/// Returns [`Diagnostic::UnusedDataAttribute`] for each configured name absent from complete scans.
+#[must_use]
+pub fn unused_data_attributes(
+    configured: &BTreeSet<DataAttributeName>,
+    mentions: &UsedMentions,
+) -> Vec<Diagnostic> {
+    if mentions.incomplete {
+        return Vec::new();
+    }
+    configured
+        .iter()
+        .filter(|name| !mentions.data_attributes.contains(name.as_str()))
+        .cloned()
+        .map(|name| Diagnostic::UnusedDataAttribute { name })
+        .collect()
+}
+
 fn is_generated(text: &str) -> bool {
     text.lines().next().is_some_and(|line| line.trim_start().starts_with(GENERATED_HEADER))
 }
@@ -198,9 +227,18 @@ fn scan_file(mut mentions: Scan, file: &SourceFile) -> Scan {
 }
 
 fn record_markup(mentions: &mut Scan, tags: impl IntoIterator<Item = lint::StartTag>) {
-    tags.into_iter().map(|tag| tag.name).filter(|name| is_custom_tag(name)).for_each(|tag| {
-        mentions.markup.record(tag);
-    });
+    for tag in tags {
+        record_tag(mentions, tag);
+    }
+}
+
+fn record_tag(mentions: &mut Scan, tag: lint::StartTag) {
+    if is_custom_tag(&tag.name) {
+        mentions.markup.record(tag.name);
+    }
+    for (attr, _) in tag.attributes.into_iter().filter(|(attr, _)| attr.starts_with("data-")) {
+        mentions.data_attributes.record(attr);
+    }
 }
 
 fn is_custom_tag(name: &str) -> bool {
@@ -240,7 +278,10 @@ fn collect_literal(literal: proc_macro2::Literal, mentions: &mut Scan) {
     let text = literal.value();
     record_markup(mentions, lint::html_tags(&text));
     if is_custom_tag(&text) {
-        mentions.quoted.record(text);
+        mentions.quoted.record(text.clone());
+    }
+    if text.starts_with("data-") {
+        mentions.data_attributes.record(text);
     }
 }
 
@@ -382,5 +423,48 @@ mod tests {
         assert!(!mentions.idents().contains("AlsoIgnoredAfterChar"));
         assert!(!mentions.idents().contains("SlAfterEscapedChar"));
         assert!(!mentions.idents().contains("SlNever"));
+    }
+
+    #[test]
+    fn scans_data_attributes_from_html_maud_and_literals_skipping_incomplete_scans() {
+        let configured: BTreeSet<sofi_types::codegen::DataAttributeName> =
+            ["data-confirm", "data-id", "data-attr", "data-unused"]
+                .into_iter()
+                .map(|name| name.parse().unwrap())
+                .collect();
+        let complete = UsedMentions::scan(&[
+            SourceFile {
+                kind: SourceKind::Html,
+                text: r#"<div data-confirm="yes"></div>"#.to_owned(),
+            },
+            SourceFile {
+                kind: SourceKind::Rust,
+                text: r#"
+                    fn view(flag: bool) {
+                        let _ = kit::html! { x-card data-id="1"; };
+                        let _ = sofi::maud_html!(crate::ui; div data-confirm[flag] {});
+                        let _ = ui::SlButton::new().attr("data-attr", "ok");
+                    }
+                "#
+                .to_owned(),
+            },
+        ]);
+        assert_eq!(
+            complete.data_attributes(),
+            &BTreeSet::from(["data-attr".into(), "data-confirm".into(), "data-id".into()])
+        );
+        let unused = crate::used::unused_data_attributes(&configured, &complete);
+        assert_eq!(
+            unused,
+            vec![sofi_types::codegen::Diagnostic::UnusedDataAttribute {
+                name: "data-unused".parse().unwrap(),
+            }]
+        );
+
+        let incomplete = UsedMentions::scan(&[SourceFile {
+            kind: SourceKind::Rust,
+            text: "fn broken(".to_owned(),
+        }]);
+        assert_eq!(crate::used::unused_data_attributes(&configured, &incomplete), Vec::new());
     }
 }

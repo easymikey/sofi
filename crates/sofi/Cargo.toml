@@ -76,7 +76,7 @@ tooling = [
 
 [dependencies]
 data-encoding = { workspace = true, optional = true }
-maud = { version = "=0.27.0", default-features = false, optional = true }
+maud = { version = "0.27", default-features = false, optional = true }
 oxc_allocator = { workspace = true, optional = true }
 oxc_ast = { workspace = true, optional = true }
 oxc_ast_visit = { workspace = true, optional = true }
@@ -105,7 +105,7 @@ wildmatch = { workspace = true, optional = true }
 
 [dev-dependencies]
 data-encoding.workspace = true
-maud = "=0.27.0"
+maud = "0.27"
 rstest.workspace = true
 sha2.workspace = true
 sofi-test-common.workspace = true

@@ -7,6 +7,7 @@ use std::{
 
 use sofi::{Cache, PackageName, used::UsedMentions};
 use sofi_core::{
+    codegen::Diagnostic,
     config::{AssetPath, ConfigEntries, Source},
     exchange::{CodegenRequest, CodegenResponse, GenerationJob},
     package_name::PackageId,
@@ -29,7 +30,9 @@ pub(crate) fn plan(
 ) -> Result<CodegenResponse, Vec<String>> {
     let format = request.format;
     let error_lines = |problems: Vec<Error>| report::render_errors(problems, format).stderr;
-    match jobs(request, cache) {
+    let mentions = scan_request_mentions(request);
+    let diagnostics = unused_data_diagnostics(request, mentions.as_deref());
+    match jobs_with_mentions(request, cache, mentions.as_ref()) {
         Err(problems) => Err(error_lines(problems)),
         Ok(named_jobs) => match output_path_errors(&request.config, &named_jobs) {
             path_errors if path_errors.is_empty() => {
@@ -38,7 +41,7 @@ pub(crate) fn plan(
                     &request.custom_data,
                 )
                 .map_err(|problems| error_lines(problems.into_vec()))?;
-                Ok(plan_outputs(&named_jobs, editor_paths))
+                Ok(CodegenResponse { diagnostics, ..plan_outputs(&named_jobs, editor_paths) })
             }
             path_errors => Err(error_lines(path_errors)),
         },
@@ -66,16 +69,14 @@ pub(in crate::generate) fn plan_outputs(
         .filter(|_| job_results.iter().all(Result::is_ok))
         .map(|checked| editor_files(checked.paths, &element_batches))
         .unwrap_or_default();
-    CodegenResponse { jobs: job_results, custom_data_files: Ok(files) }
+    CodegenResponse { jobs: job_results, custom_data_files: Ok(files), diagnostics: Vec::new() }
 }
 
-/// Builds one job per configured library and collects dependency errors.
-pub(crate) fn jobs(
-    request: &CodegenRequest,
-    cache: Option<&Cache>,
-) -> Result<Vec<(String, Job)>, Vec<Error>> {
-    let needs_scan = request.used || request.jobs.iter().any(|entry| entry.settings.used);
-    let mentions = needs_scan.then(|| {
+fn scan_request_mentions(request: &CodegenRequest) -> Option<Arc<UsedMentions>> {
+    let needs_used = request.used || request.jobs.iter().any(|entry| entry.settings.used);
+    let checks_data = !request.scan.is_empty()
+        && request.data_attributes.as_ref().is_some_and(|names| !names.is_empty());
+    (needs_used || checks_data).then(|| {
         let root = request
             .config
             .parent()
@@ -86,15 +87,53 @@ pub(crate) fn jobs(
             request.skip_vendor_dir.as_deref(),
             &request.scan,
         ))
-    });
+    })
+}
+
+fn unused_data_diagnostics(
+    request: &CodegenRequest,
+    mentions: Option<&UsedMentions>,
+) -> Vec<(PathBuf, Diagnostic)> {
+    if request.scan.is_empty() {
+        return Vec::new();
+    }
+    let Some(mentions) = mentions else {
+        return Vec::new();
+    };
+    request
+        .data_attributes
+        .as_ref()
+        .into_iter()
+        .flat_map(|names| sofi::used::unused_data_attributes(names, mentions))
+        .map(|diagnostic| (request.config.clone(), diagnostic))
+        .collect()
+}
+
+/// Builds one job per configured library and collects dependency errors.
+pub(crate) fn jobs(
+    request: &CodegenRequest,
+    cache: Option<&Cache>,
+) -> Result<Vec<(String, Job)>, Vec<Error>> {
+    let mentions = (request.used || request.jobs.iter().any(|entry| entry.settings.used))
+        .then(|| scan_request_mentions(request))
+        .flatten();
+    jobs_with_mentions(request, cache, mentions.as_ref())
+}
+
+fn jobs_with_mentions(
+    request: &CodegenRequest,
+    cache: Option<&Cache>,
+    mentions: Option<&Arc<UsedMentions>>,
+) -> Result<Vec<(String, Job)>, Vec<Error>> {
     let stylesheet_urls = match &request.stylesheet_urls {
         Some(urls) => urls.clone(),
         None => resolve_config_stylesheet_urls(&request.config, cache),
     };
     validated::collect(
-        request.jobs.iter().map(|entry| {
-            configure_job(request, entry, cache, (mentions.as_ref(), &stylesheet_urls))
-        }),
+        request
+            .jobs
+            .iter()
+            .map(|entry| configure_job(request, entry, cache, (mentions, &stylesheet_urls))),
     )
     .map_err(NonEmptyVec::into_vec)
 }
@@ -289,6 +328,7 @@ mod tests {
             used: false,
             skip_vendor_dir: None,
             scan: Vec::new(),
+            data_attributes: None,
             bundle_url: None,
             stylesheet_urls: None,
         }
@@ -390,5 +430,41 @@ mod tests {
                 "        Run `sofi explain SOFI0517` for details.".into(),
             ])
         );
+    }
+
+    #[test]
+    fn unused_data_attributes_require_scan_and_do_not_force_used_pruning() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("views")).unwrap();
+        std::fs::write(root.join("views/page.html"), "<x-button data-id=\"1\"></x-button>")
+            .unwrap();
+
+        let job = library("kit", "../../tests/fixtures/sync-kit", "dist/custom-elements.json");
+        let mut req = request(vec![job]);
+        req.config = root.join("sofi.toml");
+        req.data_attributes =
+            Some(["data-id", "data-unused"].into_iter().map(|s| s.parse().unwrap()).collect());
+
+        // No scan paths configured: no diagnostics emitted.
+        let without_scan = plan(&req, None).unwrap();
+        assert_eq!(without_scan.diagnostics, Vec::new());
+
+        // With scan configured (even with used = false): emits SOFI0622 for data-unused only
+        // and still generates all elements rather than pruning.
+        req.scan = vec!["views".into()];
+        let with_scan = plan(&req, None).unwrap();
+        assert_eq!(
+            with_scan.diagnostics,
+            vec![(
+                req.config,
+                sofi_core::codegen::Diagnostic::UnusedDataAttribute {
+                    name: "data-unused".parse().unwrap(),
+                },
+            )]
+        );
+        let changes = with_scan.jobs[0].as_ref().unwrap();
+        let (_, code) = changes.write.values().next().unwrap();
+        assert!(code.contains("pub struct XCard"), "{code}");
     }
 }

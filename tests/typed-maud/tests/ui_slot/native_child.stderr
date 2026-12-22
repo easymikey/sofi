@@ -1,0 +1,5 @@
+error: unknown slot `prefx` on `sl-input`; did you mean `prefix`? (valid slots: `clear-icon`, `help-text`, `hide-password-icon`, `label`, `prefix`, `show-password-icon`, `suffix`)
+ --> tests/ui_slot/native_child.rs:6:23
+  |
+6 |             span slot="prefx" { "@" }
+  |                       ^^^^^^^

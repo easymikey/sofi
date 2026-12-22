@@ -10,21 +10,25 @@ use syn::{
 use crate::htmx;
 use crate::{
     attribute, lower,
-    schema::{self, Kit, sequence},
+    schema::{self, Kit, ParentSlots, sequence},
 };
 
 pub(crate) fn template(input: ParseStream<'_>) -> Result<TokenStream> {
     let kit = schema::parse(input)?;
-    let body = body(&kit, input)?;
+    let body = body(&kit, None, input)?;
     Ok(quote! { ::maud::html! { #body } })
 }
-pub(crate) fn body(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
-    sequence(input, || node(Context::Markup(kit), input))
+pub(crate) fn body(
+    kit: &Kit,
+    parent: Option<ParentSlots<'_>>,
+    input: ParseStream<'_>,
+) -> Result<TokenStream> {
+    sequence(input, || node(Context::Markup(kit, parent), input))
 }
 
 #[derive(Clone, Copy)]
 enum Context<'a> {
-    Markup(&'a Kit),
+    Markup(&'a Kit, Option<ParentSlots<'a>>),
     NativeAttribute,
     BuilderAttribute(&'a Ident),
 }
@@ -43,47 +47,61 @@ fn node(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
         return block(context, input);
     }
     match context {
-        Context::Markup(kit) => markup(kit, input),
+        Context::Markup(kit, parent) => markup(kit, parent, input),
         Context::BuilderAttribute(buf) => attr_value(buf, input),
         Context::NativeAttribute => Ok(input.parse::<TokenTree>()?.into_token_stream()),
     }
 }
-fn markup(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+fn markup(
+    kit: &Kit,
+    parent: Option<ParentSlots<'_>>,
+    input: ParseStream<'_>,
+) -> Result<TokenStream> {
     if input.peek(Ident::peek_any) {
-        return named_element(kit, input);
+        return named_element(kit, parent, input);
     }
     if input.peek(Token![.]) || input.peek(Token![#]) {
-        return native_element(kit, input, &TokenStream::new());
+        return native_element(kit, parent, input, &TokenStream::new());
     }
     Ok(input.parse::<TokenTree>()?.into_token_stream())
 }
-fn named_element(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+fn named_element(
+    kit: &Kit,
+    parent: Option<ParentSlots<'_>>,
+    input: ParseStream<'_>,
+) -> Result<TokenStream> {
     let tag: attribute::Name = input.parse()?;
     if tag.text.contains('-') {
-        lower::element(kit, input, &tag)
+        lower::element(kit, parent, input, &tag)
     } else {
-        native_element(kit, input, &tag.tokens)
+        native_element(kit, parent, input, &tag.tokens)
     }
 }
-fn native_element(kit: &Kit, input: ParseStream<'_>, tag: &TokenStream) -> Result<TokenStream> {
+fn native_element(
+    kit: &Kit,
+    parent: Option<ParentSlots<'_>>,
+    input: ParseStream<'_>,
+    tag: &TokenStream,
+) -> Result<TokenStream> {
     let attrs: TokenStream = std::iter::from_fn(|| {
         (!input.is_empty() && !input.peek(Token![;]) && !input.peek(token::Brace))
-            .then(|| native_attr(kit, input))
+            .then(|| native_attr(kit, parent, input))
     })
     .collect::<Result<_>>()?;
     let end = if input.peek(token::Brace) {
-        block(Context::Markup(kit), input)?
+        block(Context::Markup(kit, None), input)?
     } else {
         input.parse::<Option<Token![;]>>()?.into_token_stream()
     };
     Ok(quote! { #tag #attrs #end })
 }
-fn native_attr(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
-    #[cfg(not(feature = "experimental-htmx"))]
-    let _: &Kit = kit;
-    #[cfg(feature = "experimental-htmx")]
+fn native_attr(
+    kit: &Kit,
+    parent: Option<ParentSlots<'_>>,
+    input: ParseStream<'_>,
+) -> Result<TokenStream> {
     if input.peek(Ident::peek_any) || input.peek(LitStr) {
-        return checked_attribute(kit, input);
+        return checked_native_attribute(kit, parent, input);
     }
     // Groups and directive bodies in attribute values are not element positions.
     let value_follows = input.peek(Token![=]) || input.peek(Token![.]) || input.peek(Token![#]);
@@ -91,7 +109,6 @@ fn native_attr(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     if !value_follows || input.is_empty() {
         return Ok(first.into_token_stream());
     }
-    #[cfg(feature = "experimental-htmx")]
     if !matches!(&first, TokenTree::Punct(p) if p.as_char() == '=') && input.peek(Ident::peek_any) {
         // A hyphenated class or id is one name, not a series of attributes.
         let name = input.parse::<attribute::Name>()?.tokens;
@@ -100,11 +117,35 @@ fn native_attr(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
     let value = node(Context::NativeAttribute, input)?;
     Ok(quote! { #first #value })
 }
-#[cfg(feature = "experimental-htmx")]
-fn checked_attribute(kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+fn checked_native_attribute(
+    kit: &Kit,
+    parent: Option<ParentSlots<'_>>,
+    input: ParseStream<'_>,
+) -> Result<TokenStream> {
     let attribute::Name { text: key, tokens } = input.parse()?;
-    let swap = htmx::attribute(kit, input, &tokens, &key)?;
-    Ok(quote! { #tokens #swap })
+    #[cfg(feature = "experimental-htmx")]
+    if let Some(swap) = htmx::attribute(kit, input, &tokens, &key)? {
+        return Ok(quote! { #tokens #swap });
+    }
+    #[cfg(not(feature = "experimental-htmx"))]
+    let _: &Kit = kit;
+    if key == "slot" && parent.is_some() && input.peek(Token![=]) {
+        return native_slot(parent, &tokens, input);
+    }
+    Ok(tokens)
+}
+fn native_slot(
+    parent: Option<ParentSlots<'_>>,
+    tokens: &TokenStream,
+    input: ParseStream<'_>,
+) -> Result<TokenStream> {
+    let eq = input.parse::<Token![=]>()?;
+    if !input.peek(LitStr) {
+        return Ok(quote! { #tokens #eq });
+    }
+    let literal = input.parse::<LitStr>()?;
+    attribute::check_slot(parent, &literal)?;
+    Ok(quote! { #tokens #eq #literal })
 }
 fn directive(context: Context<'_>, input: ParseStream<'_>) -> Result<TokenStream> {
     let at = marker(context, input)?;
@@ -123,7 +164,7 @@ fn marker(context: Context<'_>, input: ParseStream<'_>) -> Result<Option<Token![
     let at = input.parse::<Token![@]>()?;
     // Native Maud keeps `@`; builder values lower to ordinary Rust statements.
     Ok(match context {
-        Context::Markup(_) | Context::NativeAttribute => Some(at),
+        Context::Markup(_, _) | Context::NativeAttribute => Some(at),
         Context::BuilderAttribute(_) => None,
     })
 }
@@ -138,10 +179,10 @@ fn branch(
         (otherwise.is_none() || input.peek(Token![if])).then(|| header(input)).transpose()?;
     let body = match context {
         Context::NativeAttribute => input.parse::<TokenTree>()?.into_token_stream(),
-        Context::Markup(_) | Context::BuilderAttribute(_) if is_match => {
+        Context::Markup(_, _) | Context::BuilderAttribute(_) if is_match => {
             match_body(context, input)?
         }
-        Context::Markup(_) | Context::BuilderAttribute(_) => block(context, input)?,
+        Context::Markup(_, _) | Context::BuilderAttribute(_) => block(context, input)?,
     };
     Ok(quote! { #at #otherwise #header #body })
 }
@@ -349,6 +390,52 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "unknown attribute `variants` on `x-card`; did you mean `variant`?"
+        );
+    }
+
+    #[test]
+    fn validates_static_slot_literals_against_parent_cem_slots() {
+        let schema = quote! {
+            kit; [{ "slot" slot false };
+                "x-card" Card true [] ["footer" "header"] {}
+                "x-badge" Badge true [] [] {}
+            ]
+        };
+        template
+            .parse2(quote! {
+                #schema
+                x-card {
+                    span slot="header" { "Title" }
+                    x-badge slot="footer";
+                    span slot=(dynamic_slot) {}
+                    span slot=[maybe_slot] {}
+                    div { span slot="nested-native-ok" {} }
+                    @if show { x-badge slot="header"; }
+                }
+                x-badge { span slot="no-cem-slots-ok" {} }
+            })
+            .unwrap();
+
+        let native_err = template
+            .parse2(quote! {
+                #schema
+                x-card { span slot="headr" {} }
+            })
+            .unwrap_err();
+        assert_eq!(
+            native_err.to_string(),
+            "unknown slot `headr` on `x-card`; did you mean `header`? (valid slots: `footer`, `header`)"
+        );
+
+        let custom_err = template
+            .parse2(quote! {
+                #schema
+                x-card { @match mode { _ => x-badge slot="unknown"; } }
+            })
+            .unwrap_err();
+        assert_eq!(
+            custom_err.to_string(),
+            "unknown slot `unknown` on `x-card` (valid slots: `footer`, `header`)"
         );
     }
 }

@@ -17,7 +17,7 @@ use crate::local;
 use crate::{
     lower::Target,
     parse,
-    schema::{self, Kit, Setter},
+    schema::{self, Kit, ParentSlots, Setter},
 };
 
 pub(crate) struct Name {
@@ -149,7 +149,29 @@ struct NamedAttribute<'a> {
     assigned: bool,
 }
 
-pub(crate) fn lower(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> Result<TokenStream> {
+pub(crate) fn check_slot(parent: Option<ParentSlots<'_>>, literal: &LitStr) -> Result<()> {
+    let Some(parent) = parent else { return Ok(()) };
+    if parent.names.is_empty() {
+        return Ok(());
+    }
+    let slot = literal.value();
+    if parent.names.contains(&slot) {
+        return Ok(());
+    }
+    let hint = suggestion(&slot, parent.names.iter().map(String::as_str));
+    let valid = parent.names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
+    Err(Error::new(
+        literal.span(),
+        format!("unknown slot `{slot}` on `{}`{hint} (valid slots: {valid})", parent.tag),
+    ))
+}
+
+pub(crate) fn lower(
+    target: &Target<'_>,
+    parent: Option<ParentSlots<'_>>,
+    kit: &Kit,
+    input: ParseStream<'_>,
+) -> Result<TokenStream> {
     if input.peek(Token![.]) || input.peek(Token![#]) {
         return input.parse().map(|attr| shorthand(target, attr));
     }
@@ -169,15 +191,15 @@ pub(crate) fn lower(target: &Target<'_>, kit: &Kit, input: ParseStream<'_>) -> R
         Target::Generated { tag, schema } => {
             let setter = resolve_setter(input, &attr, tag, schema)?;
             setter
-                .map(|method| typed_setter(input, method, &attr))
-                .unwrap_or_else(|| raw_attribute(target, input, &attr))
+                .map(|method| typed_setter(input, method, &attr, parent))
+                .unwrap_or_else(|| raw_attribute(target, input, &attr, parent))
         }
         #[cfg(feature = "experimental-components")]
         Target::Local(_) if !allows_raw(&key) || matches!(key.as_str(), "id" | "class") => {
             local::prop_setter(input, &key, tokens.span(), attr.assigned)
         }
         #[cfg(feature = "experimental-components")]
-        Target::Local(_) => raw_attribute(target, input, &attr),
+        Target::Local(_) => raw_attribute(target, input, &attr, parent),
     }
 }
 
@@ -208,6 +230,7 @@ fn raw_attribute(
     target: &Target<'_>,
     input: ParseStream<'_>,
     attr: &NamedAttribute<'_>,
+    parent: Option<ParentSlots<'_>>,
 ) -> Result<TokenStream> {
     let NamedAttribute { key, tokens, assigned } = *attr;
     if !sofi_types::element::is_attribute_name(key) {
@@ -216,7 +239,7 @@ fn raw_attribute(
     if !assigned && is_global(key) && matches!(target, Target::Generated { .. }) {
         return Err(Error::new_spanned(tokens, format!("attribute `{key}` requires a value")));
     }
-    Ok(emit_raw(target, tokens.span(), key, RawValue::parse(input, assigned)?))
+    Ok(emit_raw(target, tokens.span(), key, RawValue::parse(input, assigned, key, parent)?))
 }
 
 fn emit_raw(target: &Target<'_>, span: Span, key: &str, value: RawValue) -> TokenStream {
@@ -243,9 +266,14 @@ enum RawValue {
     Flag(TokenStream),
 }
 impl RawValue {
-    fn parse(input: ParseStream<'_>, assigned: bool) -> Result<Self> {
+    fn parse(
+        input: ParseStream<'_>,
+        assigned: bool,
+        key: &str,
+        parent: Option<ParentSlots<'_>>,
+    ) -> Result<Self> {
         match (assigned, input.peek(token::Bracket)) {
-            (true, false) => value(input).map(Self::Required),
+            (true, false) => checked_value(input, key, parent).map(Self::Required),
             (true, true) => bracket(input).map(|v| Self::Optional(v.into_token_stream())),
             (false, true) => bracket(input).map(|v| Self::Flag(v.into_token_stream())),
             (false, false) => Ok(Self::Flag(quote!(true))),
@@ -266,6 +294,7 @@ fn typed_setter(
     input: ParseStream<'_>,
     setter: &Setter,
     attr: &NamedAttribute<'_>,
+    parent: Option<ParentSlots<'_>>,
 ) -> Result<TokenStream> {
     let mut method = setter.method.clone();
     method.set_span(attr.tokens.span());
@@ -277,10 +306,23 @@ fn typed_setter(
             ));
         }
         (_, _, true) => bracket_argument(input, attr.assigned, setter.flag)?,
-        (true, _, false) => value(input)?,
+        (true, _, false) => checked_value(input, attr.key, parent)?,
         (false, true, false) => quote!(true),
     };
     Ok(quote! { .#method(#arg) })
+}
+
+fn checked_value(
+    input: ParseStream<'_>,
+    key: &str,
+    parent: Option<ParentSlots<'_>>,
+) -> Result<TokenStream> {
+    if key == "slot" && parent.is_some() && input.peek(LitStr) {
+        let literal = input.parse::<LitStr>()?;
+        check_slot(parent, &literal)?;
+        return Ok(literal.into_token_stream());
+    }
+    value(input)
 }
 fn bracket_argument(input: ParseStream<'_>, assigned: bool, flag: bool) -> Result<TokenStream> {
     let expr = bracket(input)?;

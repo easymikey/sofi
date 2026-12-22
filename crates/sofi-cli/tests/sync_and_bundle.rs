@@ -1125,4 +1125,47 @@ fn main() {
         );
         assert_eq!(run_cargo_head_probe(dir).trim(), "OK");
     }
+
+    #[test]
+    fn sync_check_and_gen_report_unused_data_attributes_when_scan_is_configured() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        copy_dir_all(&fixture("sync-kit"), &dir.join("kit")).unwrap();
+        std::fs::create_dir_all(dir.join("views")).unwrap();
+        std::fs::write(
+            dir.join("views/page.rs"),
+            "fn view() { kit::html! { x-button data-id=\"1\"; } }\n",
+        )
+        .unwrap();
+
+        // Without [vendor].scan, declared data-attributes do not produce unused warnings.
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[build]\ndata-attributes = [\"data-id\", \"data-stale\"]\n\
+             [dependencies]\n\"@acme/kit\" = { path = \"kit\", output = \"src/ui.rs\" }\n",
+        )
+        .unwrap();
+        let gen_without_scan = sofi_in(dir, &["gen"]).unwrap();
+        assert!(gen_without_scan.status.success(), "{}", stderr(&gen_without_scan));
+        assert!(!stderr(&gen_without_scan).contains("SOFI0622"), "{}", stderr(&gen_without_scan));
+
+        // With [vendor].scan, unused entries emit an advisory warning without failing clean checks.
+        std::fs::write(
+            dir.join("sofi.toml"),
+            "[build]\ndata-attributes = [\"data-id\", \"data-stale\"]\n\
+             [vendor]\ndir = \"public/vendor\"\nscan = [\"views\"]\n\
+             [dependencies]\n\"@acme/kit\" = { path = \"kit\", output = \"src/ui.rs\" }\n",
+        )
+        .unwrap();
+        let sync = sofi_in(dir, &["sync", "--offline"]).unwrap();
+        assert!(sync.status.success(), "{}", stderr(&sync));
+        let err = stderr(&sync);
+        assert!(err.contains("SOFI0622") && err.contains("data-stale"), "{err}");
+        assert!(!err.contains("data-id"), "{err}");
+
+        let check = sofi_in(dir, &["sync", "--offline", "--check"]).unwrap();
+        assert!(check.status.success(), "{}", stderr(&check));
+        let check_err = stderr(&check);
+        assert!(check_err.contains("SOFI0622") && check_err.contains("data-stale"), "{check_err}");
+    }
 }

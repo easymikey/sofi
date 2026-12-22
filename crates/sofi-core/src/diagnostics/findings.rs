@@ -228,6 +228,17 @@ pub(in crate::diagnostics) static ENTRIES: &[Entry] = &[
         related: &["SOFI0619", "SOFI0620"],
     },
     Entry {
+        code: "SOFI0622",
+        title: "Unused build data-attribute",
+        help: "Use the attribute in scanned templates or remove it from [build].data-attributes.",
+        explanation: "This data-* name is declared under [build].data-attributes in sofi.toml, \
+            but did not appear in any scanned Rust or template source. Remove stale names or \
+            extend [vendor].scan if templates live outside the configured scan paths.",
+        incorrect: "[build]\ndata-attributes = [\"data-id\", \"data-legacy\"]",
+        correct: "[build]\ndata-attributes = [\"data-id\"]",
+        related: &["SOFI0613"],
+    },
+    Entry {
         code: "SOFI0701",
         title: "Unknown custom element",
         help: "Check the tag spelling, selected manifests and rename rules.",

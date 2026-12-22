@@ -137,6 +137,7 @@ For process exit codes and JSON records, see [Exit codes and JSON output](../ref
 | [SOFI0619](SOFI0619.md) | Multiple rename wildcards |
 | [SOFI0620](SOFI0620.md) | Unpaired rename wildcard |
 | [SOFI0621](SOFI0621.md) | Question mark in rename pattern |
+| [SOFI0622](SOFI0622.md) | Unused build data-attribute |
 | [SOFI0701](SOFI0701.md) | Unknown custom element |
 | [SOFI0702](SOFI0702.md) | Unknown element attribute |
 | [SOFI0703](SOFI0703.md) | Invalid attribute value |

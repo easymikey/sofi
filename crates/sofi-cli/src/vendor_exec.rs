@@ -109,6 +109,7 @@ fn collect_entry_specifiers(
                 .map_err(|err| lines(PlanningError::Destination(err)))?,
         ),
         scan: request.scan.clone(),
+        data_attributes: None,
         bundle_url: None,
         stylesheet_urls: None,
     };

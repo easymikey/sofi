@@ -25,7 +25,7 @@ dioxus = ["sofi/dioxus"]
 
 [dependencies]
 askama = { workspace = true, features = ["derive"], optional = true }
-maud = { version = "=0.27.0", optional = true }
+maud = { version = "0.27", optional = true }
 
 [dev-dependencies]
 insta.workspace = true
