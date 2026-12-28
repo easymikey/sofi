@@ -1571,7 +1571,7 @@ checksum = "e8e2fb0f499abb4d162f2bedad68f5ef91a1682b5a03596ddb67efd37768d100"
 
 [[package]]
 name = "sofi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "css-tokenize",
  "data-encoding",
@@ -1594,12 +1594,10 @@ dependencies = [
  "sofi-codegen",
  "sofi-core",
  "sofi-types",
- "strsim",
  "syn 3.0.11",
  "tempfile",
  "thiserror",
  "toml_edit",
- "wildmatch",
 ]
 
 [[package]]
@@ -1615,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-codegen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "css-tokenize",
  "deunicode",
@@ -1631,7 +1629,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "sofi-types",
@@ -1641,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "sofi-types"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "data-encoding",
  "nodejs-semver",
@@ -1662,12 +1660,6 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
-
-[[package]]
-name = "strsim"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "syn"
@@ -1981,12 +1973,6 @@ checksum = "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4"
 dependencies = [
  "unicode-ident",
 ]
-
-[[package]]
-name = "wildmatch"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f18219fbd41a807dec044965d4106bb4fdb1d3a4b70aac4e5510aacc80a9f140"
 
 [[package]]
 name = "winapi"

@@ -1078,15 +1078,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "proc-macro-crate"
-version = "3.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
-dependencies = [
- "toml_edit",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.112"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1309,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "sofi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "maud",
  "oxc_allocator",
@@ -1327,12 +1318,11 @@ dependencies = [
  "sofi-macros",
  "sofi-types",
  "thiserror",
- "wildmatch",
 ]
 
 [[package]]
 name = "sofi-codegen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "css-tokenize",
  "deunicode",
@@ -1347,24 +1337,20 @@ dependencies = [
 
 [[package]]
 name = "sofi-macros"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
- "proc-macro-crate",
  "proc-macro2",
  "quote",
  "sofi-types",
- "strsim",
  "syn 3.0.11",
- "thiserror",
 ]
 
 [[package]]
 name = "sofi-types"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "data-encoding",
  "nodejs-semver",
- "percent-encoding",
  "serde",
  "serde_json",
  "thiserror",
@@ -1381,12 +1367,6 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
-
-[[package]]
-name = "strsim"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "syn"
@@ -1492,36 +1472,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.11",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "1.1.3+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
-dependencies = [
- "serde_core",
-]
-
-[[package]]
-name = "toml_edit"
-version = "0.25.22+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
-dependencies = [
- "indexmap",
- "toml_datetime",
- "toml_parser",
- "winnow",
-]
-
-[[package]]
-name = "toml_parser"
-version = "1.1.7+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
-dependencies = [
- "winnow",
 ]
 
 [[package]]
@@ -1693,12 +1643,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wildmatch"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f18219fbd41a807dec044965d4106bb4fdb1d3a4b70aac4e5510aacc80a9f140"
-
-[[package]]
 name = "windows"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1850,15 +1794,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "186ef23b1710095987bf5281bd19e3669934d4353946f24cbdcfd0ed4f2deff6"
 dependencies = [
  "windows-core",
-]
-
-[[package]]
-name = "winnow"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
-dependencies = [
- "memchr",
 ]
 
 [[package]]

@@ -1331,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "sofi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1347,12 +1347,11 @@ dependencies = [
  "sofi-codegen",
  "sofi-types",
  "thiserror",
- "wildmatch",
 ]
 
 [[package]]
 name = "sofi-codegen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "css-tokenize",
  "deunicode",
@@ -1367,11 +1366,10 @@ dependencies = [
 
 [[package]]
 name = "sofi-types"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "data-encoding",
  "nodejs-semver",
- "percent-encoding",
  "serde",
  "serde_json",
  "thiserror",
@@ -1709,12 +1707,6 @@ checksum = "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4"
 dependencies = [
  "unicode-ident",
 ]
-
-[[package]]
-name = "wildmatch"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f18219fbd41a807dec044965d4106bb4fdb1d3a4b70aac4e5510aacc80a9f140"
 
 [[package]]
 name = "windows"
